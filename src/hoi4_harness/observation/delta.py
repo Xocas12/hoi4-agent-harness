@@ -28,6 +28,15 @@ SCALARS = [
 ]
 
 
+#: Always shown on a delta brief's second line, whether they changed or not.
+STATUS = [
+    ("political_power", "PP"),
+    ("stability", "stability"),
+    ("war_support", "war support"),
+    ("manpower", "manpower"),
+]
+
+
 def _fmt(field: str, value) -> str:
     if field in {"stability", "war_support"}:
         return f"{value * 100:.0f}%"
@@ -47,6 +56,12 @@ def _change(label: str, before: str, after: str) -> str:
 def render_delta(previous: GameState, current: GameState) -> str:
     """A short 'what changed' brief. Returns the date line at minimum."""
     lines = [f"## {current.country} -- {current.date} (changes since {previous.date})"]
+    # The numbers a decision turns on, every time, changed or not. Live 11-28 a model wrote "war
+    # support unknown" in its plan: the delta had left it out because it moved under 2 points.
+    status = [f"{label} {_fmt(field, getattr(current, field))}" for field, label in STATUS
+              if current.known(field)]
+    if status:
+        lines.append("Now: " + " | ".join(status))
 
     for field, label, threshold in SCALARS:
         was_known, is_known = previous.known(field), current.known(field)
