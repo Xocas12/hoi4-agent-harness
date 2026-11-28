@@ -91,3 +91,18 @@ def test_183_a_change_line_puts_the_current_value_first():
     after = GameState(country="GER", date="1936-07-10", political_power=19.0)
     text = render_delta(before, after)
     assert "PP: now 19 (was 59)" in text and "59 ->" not in text
+
+
+def test_183_a_delta_brief_always_states_the_key_numbers():
+    """Live 11-28: war support moved under the 2-point threshold, the delta left it out, and the
+    model wrote 'war support unknown' in its plan."""
+    from hoi4_harness.observation.delta import render_delta
+    from hoi4_harness.types import GameState
+
+    before = GameState(country="GER", date="1936-09-09", political_power=18.0, war_support=0.49,
+                       stability=0.86, manpower=1130848)
+    after = GameState(country="GER", date="1936-10-09", political_power=71.0, war_support=0.49,
+                      stability=0.86, manpower=1123990)
+    lines = render_delta(before, after).splitlines()
+    assert lines[1] == "Now: PP 71 | stability 86% | war support 49% | manpower 1,123,990"
+    assert "war support: now" not in "\n".join(lines)           # unchanged: not a change line
