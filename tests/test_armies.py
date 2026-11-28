@@ -254,7 +254,7 @@ def test_a_dry_run_lists_every_gesture_and_sends_nothing(tmp_path):
     assert "dry run: would give army 'alpha' a front against GER at province 3" in result.message
     assert "press z (front line tool)" in result.message
     assert [st.kind for st in ex.last_steps] == [
-        "click_recorded", "key", "confirm_warning", "gesture", "click_recorded", "open_pace",
+        "click_recorded", "key", "confirm_warning", "front_click", "click_recorded", "open_pace",
         "click_recorded"]
     assert s.gui.calls == []
 
@@ -265,7 +265,7 @@ def test_without_the_assign_button_recorded_it_is_skipped_not_required(tmp_path)
     s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
     assert ASSIGN_POINT not in " ".join(s.driver.log)
     assert [st.kind for st in ex.last_steps] == [
-        "click_recorded", "key", "confirm_warning", "gesture", "open_pace", "click_recorded"]
+        "click_recorded", "key", "confirm_warning", "front_click", "open_pace", "click_recorded"]
 
 
 # --- the other actions --------------------------------------------------------------------------
@@ -430,7 +430,7 @@ def test_plan_and_steps_are_pure_functions_of_the_map_and_camera(s):
                              s.state(), COORDS)
     camera = s.executor.record().camera_for(s.layer, order.centre_province)
     steps = army_steps(s.layer, camera, order, s.state(), COORDS)
-    assert [st.kind for st in steps][:4] == ["click_recorded", "key", "confirm_warning", "gesture"]
+    assert [st.kind for st in steps][:4] == ["click_recorded", "key", "confirm_warning", "front_click"]
     with pytest.raises(OrderRefused, match="not an opponent"):
         plan_army_action(s.layer, call("assign_army_front", army="alpha", enemy="SWE"),
                          s.state(), COORDS)
@@ -500,7 +500,9 @@ def test_the_standing_orders_warning_is_answered_with_ok_before_the_front_click(
     """Live: the front tool on an army with orders raises "Warning ... [Ok]" every time; Enter
     dismisses it but turns the tool off, so Ok is clicked where the screen shows it."""
     s, ex = army_stack(tmp_path)
-    ex.screen = lambda: [Line("Warning", 960, 420), Line("Ok", 958, 677)]
+    shown = [[Line("Warning", 960, 420), Line("Ok", 958, 677)]]
+    ex.screen = lambda: shown.pop(0) if shown else [Line("Click to make the Defensive Line", 0, 0)]
+    s.driver.hover = lambda point, label="": s.driver.log.append(f"hover {point}")
     s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
     log = s.driver.log
     ok = next(i for i, line in enumerate(log) if "Ok on the standing-orders warning" in line)
@@ -544,3 +546,33 @@ def test_the_front_click_is_on_the_border_not_the_provinces_middle(s):
     assert s.layer.province_at(x, y) == order.target_province
     around = {s.layer.province_at(x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))}
     assert order.contact_province in around
+
+
+def test_the_front_click_moves_to_where_the_tooltip_says_the_line_can_be_drawn(tmp_path):
+    """Live 11-28: off the highlighted front the tooltip says "You cannot draw Front Line here";
+    on it, "Click to make the Defensive Line on the entire border". The click goes to the
+    nearest point that says the second."""
+    s, ex = army_stack(tmp_path)
+    hovered = []
+    s.driver.hover = lambda point, label="": hovered.append(point)
+
+    def screen():
+        if len(hovered) < 3:
+            return [Line("You cannot draw Front Line here.", 0, 0)]
+        return [Line("Click to make the Defensive Line on the entire", 0, 0)]
+
+    ex.screen = screen
+    result = s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
+    assert result.error_kind == "unverified"
+    click = next(line for line in s.driver.log if "enemy province" in line)
+    assert click.endswith(str(hovered[2]))
+    assert hovered[0] != hovered[2]
+
+
+def test_no_drawable_point_near_the_front_refuses_and_clicks_nothing_on_the_map(tmp_path):
+    s, ex = army_stack(tmp_path)
+    s.driver.hover = lambda point, label="": None
+    ex.screen = lambda: [Line("You cannot draw Front Line here.", 0, 0)]
+    result = s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
+    assert result.error_kind == "rejected" and "Defensive Line" in result.message
+    assert not any("enemy province" in line for line in s.driver.log)

@@ -108,6 +108,9 @@ class AStep:
             return f"press {self.value} unless the pace window is open ({self.label})"
         if self.kind == "confirm_warning":
             return "click Ok if the standing-orders warning shows"
+        if self.kind == "front_click":
+            return (f"{self.value.describe()} (or the nearest point whose tooltip says the line "
+                    "can be drawn)")
         if self.kind == "drag_to_recorded":
             return f"drag {self.value[0]} onto {self.value[1]} ({self.label})"
         return f"click {self.value} ({self.label})"
@@ -328,7 +331,7 @@ def army_steps(layer: MapLayer, camera, order: ArmyOrder, state: GameState, coor
     steps = [AStep("click_recorded", card, "select the army"),
              AStep("key", FRONT_LINE_KEY, "front line tool"),
              AStep("confirm_warning", None, "Ok on the standing-orders warning, if it shows"),
-             AStep("gesture", Gesture("click", point, label=f"enemy province {order.target_province}"),
+             AStep("front_click", Gesture("click", point, label=f"enemy province {order.target_province}"),
                    "draw the front")]
     if ASSIGN_POINT in coordinates:
         steps.append(AStep("click_recorded", ASSIGN_POINT, "assign units"))
@@ -556,11 +559,42 @@ class ArmyExecutor:
     @staticmethod
     def _spread(steps: list[AStep]) -> None:
         """Two clicks on the map under MIN_SEPARATION px apart are one click to the game."""
-        points = [s.value.point for s in steps if s.kind == "gesture" and s.value.kind == "click"]
+        points = [s.value.point for s in steps
+                  if s.kind in ("gesture", "front_click") and s.value.kind == "click"]
         for a, b in zip(points, points[1:], strict=False):
             if abs(a[0] - b[0]) + abs(a[1] - b[1]) < MIN_SEPARATION:
                 raise OrderRefused(f"two clicks are under {MIN_SEPARATION} px apart on screen: "
                                    "zoom in first")
+
+    #: Offsets tried around the computed point, nearest first (px). Live 11-28 the highlighted
+    #: front was a few tens of pixels from the province border the map files give.
+    SEARCH = tuple((dx, dy) for r in (0, 12, 24, 36, 48, 64) for dx, dy in (
+        [(0, 0)] if r == 0 else [(r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, -r), (r, -r), (-r, r)]))
+
+    def _front_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        """Where to click the front tool: the computed point if its tooltip says the line can be
+        drawn there, else the nearest point around it that says so. Live 11-28: a click off the
+        highlighted front does nothing ("You cannot draw Front Line here"), while one on it shows
+        "Click to make the Defensive Line on the entire border" and draws it. Without a screen
+        reader or a hover the computed point is clicked as it is."""
+        if self.screen is None or self.driver.dry_run or not hasattr(self.driver, "hover"):
+            return point
+        for dx, dy in self.SEARCH:
+            here = (point[0] + dx, point[1] + dy)
+            try:
+                self.driver.hover(here, label="look for the front")
+            except ValueError:
+                continue                              # off the screen
+            self._sleep(0.9)
+            lines = self._texts() or []
+            words = " ".join(_norm(ln.text) for ln in lines)
+            if "defensiveline" in words and "cannotdraw" not in words:
+                if (dx, dy) != (0, 0):
+                    self._note(f"the front is drawable at {here}, {dx},{dy} px from the computed point")
+                return here
+        raise OrderRefused(f"no point within 64 px of {point} shows the front tool's 'Click to make "
+                           "the Defensive Line' tooltip: the highlighted front is not there; nothing "
+                           "was drawn")
 
     def _texts(self) -> list | None:
         if self.screen is None or self.driver.dry_run:
@@ -589,6 +623,9 @@ class ArmyExecutor:
                                        "not read; stopped before the front click")
                 d.click_at(ok[0].centre, "left", label="Ok on the standing-orders warning")
                 self._sleep(0.4)
+            return
+        if step.kind == "front_click":
+            d.click_at(self._front_point(step.value.point), "left", label=step.value.label)
             return
         if step.kind == "open_pace":
             lines = self._texts()
