@@ -314,3 +314,31 @@ def test_a_popup_is_closed_by_clicking_the_ok_the_ocr_read():
 
 def test_the_front_tools_warning_is_not_taken_for_a_popup():
     assert OcrProbe(lambda: _lines("Warning", "Ok"))() is None
+
+
+def test_under_the_model_policy_an_event_the_reader_cannot_name_is_answered_blind():
+    """Live 11-28: an unidentified event under policy model refused every mouse tool while
+    choose_event_option refused too: a deadlock."""
+    from hoi4_harness.adapters.event_windows import EventGuard
+
+    open_ = [True]
+    steps_run = []
+
+    class Driver:
+        config = _NS(coordinates={"event.option1": (1, 1)})
+        log = []
+
+        def run_event_steps(self, steps):
+            steps_run.append(steps)
+            open_[0] = False
+
+    guard = EventGuard(lambda: EventSighting("country") if open_[0] else None,
+                       sleep=lambda s: None, policy="model")
+    guard.reading = True
+    guard.namer = lambda: ""                 # the reader could not identify it
+    answered = guard.clear(Driver(), "assign_army_front")
+    assert steps_run and answered[0]["answer"].startswith("first option")
+    open_[0] = True
+    guard.namer = lambda: "Second Vienna Award"
+    with pytest.raises(Exception, match="your country's event"):
+        guard.clear(Driver(), "assign_army_front")

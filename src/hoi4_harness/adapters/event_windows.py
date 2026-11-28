@@ -243,7 +243,8 @@ class EventGuard:
                     f"a {sighting.kind} event window is open and {tool} was not run: there is no "
                     f"recorded way to close it (record {', '.join(missing) or sighting.kind}: "
                     f"hoi4-harness calibrate {' '.join(missing)}). Nothing was clicked")
-            if sighting.kind == "country" and self._leaves_to_others():
+            known = sighting.title or (self.namer() if self.namer else "")
+            if sighting.kind == "country" and self._leaves_to_others(known):
                 self._refuse(driver, sighting, tool, attempt)
             entry = {"t": round(time.time(), 3), "tool": tool, "kind": sighting.kind,
                      "title": sighting.title or (self.namer() if self.namer else ""),
@@ -272,8 +273,12 @@ class EventGuard:
                             f"{tool} was not run. Nothing further was clicked")
         return answered
 
-    def _leaves_to_others(self) -> bool:
-        return self.policy == "refuse" or (self.policy == "model" and self.reading)
+    def _leaves_to_others(self, known: str = "x") -> bool:
+        """Whether a country event is left to the model (or a person) instead of answered blind.
+        Under ``model`` only an event the reader identified: one it cannot name cannot be chosen
+        with choose_event_option either, and refusing the tool then deadlocked the run (11-28,
+        "Bessarabia": the brief said the next mouse tool would answer it, the guard refused it)."""
+        return self.policy == "refuse" or (self.policy == "model" and self.reading and bool(known))
 
     def _refuse(self, driver, sighting: EventSighting, tool: str, attempt: int) -> None:
         """Policy: this event is not answered here. Record the refusal, click nothing."""
