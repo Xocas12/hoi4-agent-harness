@@ -25,7 +25,6 @@ from hoi4_harness.adapters.headless import MOUSE_ACTIONS
 from hoi4_harness.adapters.input_driver import InputConfig, InputDriverAdapter, MouseDisabled
 from hoi4_harness.adapters.unit_orders import OrderRefused, stamp_now
 from hoi4_harness.control import DELEGATION_ACTIONS, resolve
-from hoi4_harness.mapcamera import screen_point
 from hoi4_harness.types import ActionCall, ArmyGroup, ArmyPlan, GameState
 from orders_helpers import camera_record, stack, write_grid_game
 from orders_helpers import load_layer as load_grid
@@ -218,7 +217,12 @@ def test_a_front_selects_the_army_picks_the_tool_clicks_the_province_and_sets_th
     assert "UNVERIFIED" in result.message and "next text save" in result.message
     log = s.driver.log
     log = log[next(i for i, line in enumerate(log) if line.startswith("click army.alpha")):]
-    point = screen_point(s.layer, "province", 3, s.executor.record().camera_for(s.layer, 3))
+    camera = s.executor.record().camera_for(s.layer, 3)
+    order = plan_army_action(s.layer, call("assign_army_front", army="alpha", enemy="GER"),
+                             s.state(), COORDS)
+    assert order.contact_province is not None
+    mx, my = s.layer.border_point(3, order.contact_province)
+    point = tuple(round(v) for v in camera.to_screen(mx + 0.5, my + 0.5))
     assert log[0].startswith("click army.alpha at (100, 100)")
     assert log[1] == "press z"
     assert log[2] == f"left-click enemy province 3 at {point}"
@@ -529,3 +533,14 @@ def test_shift_s_is_not_pressed_when_the_pace_window_is_already_open(tmp_path):
     assert "press shift+s" not in s.driver.log
     assert any("already open" in line for line in s.driver.log)
     assert s.driver.log[-1].startswith("click plan.execute_rush")
+
+
+def test_the_front_click_is_on_the_border_not_the_provinces_middle(s):
+    """Live 11-28: a click at the enemy province's centre got "You cannot draw Front Line here.
+    Please move your mouse over one of the highlighted fronts"."""
+    order = plan_army_action(s.layer, call("assign_army_front", army="alpha", enemy="GER"),
+                             s.state(), COORDS)
+    x, y = s.layer.border_point(order.target_province, order.contact_province)
+    assert s.layer.province_at(x, y) == order.target_province
+    around = {s.layer.province_at(x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+    assert order.contact_province in around

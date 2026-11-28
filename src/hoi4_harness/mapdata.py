@@ -453,6 +453,12 @@ class MapLayer:
 
     # --- the click point ------------------------------------------------------
 
+    def border_point(self, a: int, b: int) -> tuple[int, int]:
+        """A pixel of ``a`` on its border with ``b``, near the border's middle: where the front
+        tool wants the cursor (live 11-28: a click at a province's centre said "You cannot draw
+        Front Line here. Please move your mouse over one of the highlighted fronts")."""
+        return _border_point(self, a, b)
+
     def interior_point(self, kind: str, ident: int) -> tuple[int, int]:
         """A pixel certainly inside the province (``kind='province'``) or state
         (``'state'``): the one farthest from anything outside it, ties broken
@@ -482,6 +488,33 @@ class MapLayer:
         point = (x0 + mx, y0 + my)
         self._interior[(kind, ident)] = point
         return point
+
+
+def _border_point(layer, a: int, b: int) -> tuple[int, int]:
+    """A pixel of province ``a`` that touches province ``b`` (4-neighbour), the one nearest the
+    middle of their shared border. MapError when they share none."""
+    pa, pb = layer.provinces.get(a), layer.provinces.get(b)
+    if pa is None or pb is None or not pa.pixels or not pb.pixels:
+        raise MapError(f"province {a} or {b} is not on the map")
+    bmp = layer.picture()
+    x0, y0, x1, y1 = pa.bbox
+    ca, cb = pa.colour, pb.colour
+    found: list[tuple[int, int]] = []
+    for y in range(max(0, y0), min(bmp.height - 1, y1) + 1):
+        row = bmp.row(y)
+        up = bmp.row(y - 1) if y > 0 else None
+        down = bmp.row(y + 1) if y + 1 < bmp.height else None
+        for x in range(max(0, x0), min(bmp.width - 1, x1) + 1):
+            if row[x] != ca:
+                continue
+            if ((x > 0 and row[x - 1] == cb) or (x + 1 < bmp.width and row[x + 1] == cb)
+                    or (up is not None and up[x] == cb) or (down is not None and down[x] == cb)):
+                found.append((x, y))
+    if not found:
+        raise MapError(f"provinces {a} and {b} share no border on the map")
+    mx = sum(x for x, _ in found) / len(found)
+    my = sum(y for _, y in found) / len(found)
+    return min(found, key=lambda q: (q[0] - mx) ** 2 + (q[1] - my) ** 2)
 
 
 def _deepest(mask: list[list[int]], cx: float, cy: float) -> tuple[int, int]:

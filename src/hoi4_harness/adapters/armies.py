@@ -124,6 +124,9 @@ class ArmyOrder:
     from_province: int | None = None
     from_provinces: tuple[int, ...] = ()
     target_province: int | None = None
+    #: The player's province across the border from ``target_province``: the front click goes on
+    #: the border between the two.
+    contact_province: int | None = None
     states: tuple[int, ...] = ()
     enemy: str | None = None
     mode: str | None = None
@@ -224,8 +227,11 @@ def plan_army_action(layer: MapLayer, call: ActionCall, state: GameState,
                                    f"(front picture); on the border: {border[:8]}")
         else:
             target = border[0]
+        own = {p for sid, f in forces.items() if _is_own(f, own_tag)
+               for p in (getattr(layer.states.get(sid), "provinces", []) or [])}
+        contact = next((n for n in land_neighbours(layer, target) if n in own), None)
         return ArmyOrder(name, own_tag, army=army, centre_province=target, target_province=target,
-                         enemy=enemy, mode=mode)
+                         contact_province=contact, enemy=enemy, mode=mode)
     if name == "release_army":
         return ArmyOrder(name, own_tag, army=_known_army(args.get("army"), coordinates))
     if name == "draw_fallback_line":
@@ -307,7 +313,16 @@ def army_steps(layer: MapLayer, camera, order: ArmyOrder, state: GameState, coor
         return [AStep(s.kind, s.value, s.label) for s in steps]
     # assign_army_front: the army, the front tool, one click on the enemy province on the border.
     try:
-        point = screen_point(layer, "province", order.target_province, camera)
+        if order.contact_province is not None:
+            # On the border itself: the tool draws only over a highlighted front.
+            mx, my = layer.border_point(order.target_province, order.contact_province)
+            sx, sy = camera.to_screen(mx + 0.5, my + 0.5)
+            if not _on_screen(camera, sx, sy):
+                raise OffScreen(f"the border of province {order.target_province} is at screen "
+                                f"({sx:.0f}, {sy:.0f}), outside the view")
+            point = (round(sx), round(sy))
+        else:
+            point = screen_point(layer, "province", order.target_province, camera)
     except OffScreen as exc:
         raise OrderRefused(f"{exc}; the front's province has to be in view") from None
     steps = [AStep("click_recorded", card, "select the army"),
