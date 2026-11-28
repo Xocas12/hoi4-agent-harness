@@ -314,11 +314,9 @@ def _dlc_text(playset) -> str:
     which DLCs are active" and hedged every DLC-gated path, while the run knew all 19."""
     active = playset.dlcs if playset is not None else None
     if active is None:
-        return "
-DLCs: not known for this run (the game's dlc folder and log were not read)"
+        return "\nDLCs: not known for this run (the game's dlc folder and log were not read)"
     names = sorted(active)
-    return (f"
-DLCs active ({len(names)}): " + ", ".join(names)
+    return (f"\nDLCs active ({len(names)}): " + ", ".join(names)
             + ". Content that needs a DLC not in this list does not exist in this game.")
 
 
