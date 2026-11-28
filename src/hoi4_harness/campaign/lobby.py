@@ -117,6 +117,7 @@ def run_steps(steps: list[Step], clicker: Clicker, log: Callable[[str], None],
                 continue
             log(f"lobby: {step.label} reads "
                 + ("ticked; clicking to untick it" if ticked else "unreadable; clicking (assumed on)"))
+        log(f"lobby: click {step.label} at {step.point}")
         clicker.click(step.point, step.label)
         done += 1
         pause(settle)

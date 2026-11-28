@@ -220,7 +220,7 @@ def test_160_a_campaign_with_the_lobby_rule_on_runs_the_click_path(tmp_path):
     _, log, _ = play(tmp_path, client, clicker=rec, campaign_lobby_rule=True,
                      campaign_lobby_points=POINTS)
     assert len(rec.clicks) == 6
-    assert "lobby: SWE_ai_behavior=FASCIST and Historical AI Focuses off clicked" in log
+    assert "lobby: SWE_ai_behavior=FASCIST and Historical AI Focuses off set" in log
 
 
 def test_160_a_failed_lobby_step_ends_the_start_with_a_reason(tmp_path):

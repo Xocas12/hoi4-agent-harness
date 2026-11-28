@@ -183,8 +183,9 @@ def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, lo
             except lobby.LobbyError as exc:
                 log.line(f"cannot start: the lobby step failed: {exc}")
                 raise CampaignStartError(f"the lobby step failed: {exc}") from exc
-            log.line(f"lobby: {choice.rule}={choice.option} and Historical AI Focuses off "
-                     "clicked; the first save is read back to confirm")
+            log.line(f"lobby: {choice.rule}={choice.option} and Historical AI Focuses off set "
+                     "(see the lines above for what was clicked); the first save is read back "
+                     "to confirm")
         else:
             log.line(f"the rule is NOT set in the lobby (campaign_lobby_rule is off): set "
                      f"{choice.rule}={choice.option} and Historical AI Focuses off by hand "
