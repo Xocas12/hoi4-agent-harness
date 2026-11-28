@@ -195,7 +195,7 @@ def test_the_models_research_call_reaches_the_fake_game_and_is_verified(tmp_path
     slots = {s.technology for s in world.fake.world.state.research}
     assert "infantry_at" in slots
     assert any("Return" in line for line in world.fake.ui_log)
-    keys = world.fake.keylog
+    keys = research_keys(world.fake.keylog)
     assert keys.index("y") < keys.index("w") < keys.index("enter")      # production first: hotkeys toggle
     assert keys[:4] == ["y", "w", "enter", "enter"]                     # the second answers the chooser
 
@@ -562,3 +562,12 @@ def test_battle_plans_need_what_division_orders_need(tmp_path):
     world = make_world(tmp_path, battle_plans=True, camera="missing")
     assert not offered_after_start(world) & PLAN_TOOLS
     assert "battle plans not offered: battle plans need what division orders need" in world.log
+
+
+def research_keys(keylog):
+    """The keys from the research path on: the start now types a console request first (it waits
+    for a state line newer than the request), so the log no longer begins with research."""
+    for i in range(len(keylog) - 1):
+        if keylog[i:i + 2] == ["y", "w"]:
+            return keylog[i:]
+    return keylog
