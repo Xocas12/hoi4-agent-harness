@@ -354,6 +354,8 @@ class Pending:
     settled: str | None = None
     #: assign_army_front only: the province zone the front must pass through.
     zone: frozenset = frozenset()
+    #: The settled verdict has been in a brief once: only then may the order leave the list.
+    reported: bool = False
 
     def line(self) -> str:
         return f"Army order #{self.number} ({self.order.describe()}): {self.status}"
@@ -406,13 +408,19 @@ class ArmyLedger:
         keep = []
         for o in self.orders:
             self._judge(o, state)
-            if o.settled is not None:
+            if o.settled is not None and o.reported:
+                # Dropped only once the verdict has been shown: live 11-28 a wake 30 days later
+                # found order #1 settled AND past the window, and the model never saw the outcome.
                 age = _days(o.settled, state.date)
                 if age is not None and age > 3:
                     continue
             keep.append(o)
         self.orders = keep
-        return [o.line() for o in self.orders]
+        lines = [o.line() for o in self.orders]
+        for o in self.orders:
+            if o.settled is not None:
+                o.reported = True
+        return lines
 
     def _judge(self, o: Pending, state: GameState) -> None:
         if o.settled is not None:

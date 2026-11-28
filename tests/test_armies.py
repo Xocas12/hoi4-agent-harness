@@ -588,3 +588,12 @@ def test_a_line_drawn_with_no_division_assigned_says_so_and_is_not_delegated(led
         assert state.delegated_armies == []
         assert "the line is drawn but no division is assigned" in state.order_status[0]
         assert "23 division(s)" in state.order_status[0]
+
+
+def test_a_settled_order_is_shown_once_before_it_leaves_the_list(ledger):
+    """Live 11-28: wakes a month apart; the order settled and dropped between two briefs, and
+    its verdict was never shown."""
+    ledger.add(front_order(), at("1939.9.1", [group()]))
+    first = ledger.update(at("1939.10.15", [group()]))         # settled AND long past
+    assert first and "not seen in the save after" in first[0]
+    assert ledger.update(at("1939.11.20", [group()])) == []     # shown once, then gone
