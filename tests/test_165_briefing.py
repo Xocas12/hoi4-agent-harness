@@ -511,3 +511,15 @@ def test_165_a_save_later_than_the_game_date_is_never_briefed(tmp_path):
     old = tmp_path / "GER_1936.hoi4"
     old.write_text('HOI4txt\ndate="1936.1.1.12"\nplayer="GER"\n', encoding="utf-8")
     assert _newest_not_after(tmp_path, "1936-01-01", "GER") == old
+
+
+def test_165_the_dossier_lists_the_active_dlcs_or_says_they_are_unknown():
+    """Live 11-28: the briefing hedged every DLC-gated path because the dossier did not say
+    which DLCs were on."""
+    from types import SimpleNamespace
+
+    known = SimpleNamespace(name="vanilla", mods=[], dlcs=frozenset({"Gotterdammerung", "No Step Back"}))
+    text = B._dlc_text(known)
+    assert "DLCs active (2): Gotterdammerung, No Step Back" in text
+    assert "does not exist in this game" in text
+    assert "not known" in B._dlc_text(SimpleNamespace(name="vanilla", mods=[], dlcs=None))
