@@ -80,6 +80,9 @@ class Division:
     acclimatisation: float | None = None
     #: Share of the template's combat battalions that are tanks (None: composition not in the save).
     armour: float | None = None
+    #: The name the army screen shows ("7. Infanterie-Division"), when the playset's name lists
+    #: tell it (division_names.py); "" when they do not.
+    name: str = ""
 
 
 @dataclass
@@ -237,12 +240,31 @@ def read_controllers(text: str) -> dict[int, str]:
 
 def read_templates(text: str) -> dict[str, dict[str, str]]:
     """country -> template id -> name."""
-    out: dict[str, dict[str, str]] = {}
+    return {tag: {k: v[0] for k, v in by_id.items()} for tag, by_id in _read_templates(text).items()}
+
+
+def _read_templates(text: str) -> dict[str, dict[str, tuple[str, str]]]:
+    """country -> template id -> (name, division names group)."""
+    out: dict[str, dict[str, tuple[str, str]]] = {}
     templates = sg.top_block(text, "division_templates") or {}
     for t in sg._as_list(templates.get("division_template")):
         if isinstance(t, dict) and isinstance(t.get("country"), str):
-            out.setdefault(t["country"], {})[sg._ident(t.get("id"))] = str(t.get("name", ""))
+            group = t.get("division_names_group")
+            out.setdefault(t["country"], {})[sg._ident(t.get("id"))] = (
+                str(t.get("name", "")), str(group) if isinstance(group, str) else "")
     return out
+
+
+def _division_name(d: dict, group: str, names) -> str:
+    """The game's name for division ``d`` (division_names.py), or ""."""
+    if names is None:
+        return ""
+    raw = d.get("division_name")
+    if not isinstance(raw, dict):
+        return ""
+    own = raw.get("name") if isinstance(raw.get("name"), str) else None
+    order = _int(raw.get("name_order"))
+    return names.name(group, order, own) or ""
 
 
 def _capitulated(block: dict) -> bool:
@@ -347,7 +369,8 @@ def _acclimatisation(block) -> float | None:
 
 
 def read_divisions(country: dict, tag: str, templates: dict[str, str], layer,
-                   armour: dict[str, float] | None = None) -> list[Division]:
+                   armour: dict[str, float] | None = None, groups: dict[str, str] | None = None,
+                   names=None) -> list[Division]:
     units = country.get("units") if isinstance(country, dict) else None
     out = []
     if not isinstance(units, dict):
@@ -364,9 +387,11 @@ def read_divisions(country: dict, tag: str, templates: dict[str, str], layer,
         terrain = ""
         if layer is not None and province in layer.provinces:
             terrain = layer.provinces[province].terrain
+        template_id = sg._ident(d.get("division_template_id"))
         out.append(Division(
             id=ident, country=tag,
-            template=templates.get(sg._ident(d.get("division_template_id")), "") or "?",
+            template=templates.get(template_id, "") or "?",
+            name=_division_name(d, (groups or {}).get(template_id, ""), names),
             province=province, state=state, terrain=terrain,
             organisation=sg._number(d.get("organisation")),
             manpower=_ratio(d.get("army_manpower"), "army_manpower_value", "army_manpower_need"),
@@ -439,7 +464,8 @@ def _read_shared(text: str, world: World, me: str, layer, names):
         return None
 
 
-def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = ()) -> World:
+def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
+               division_names=None) -> World:
     """The save at ``path``, read for country ``me``: its own block, and the countries next to it
     or named in ``also`` (its enemies, the person's country), up to MAX_COUNTRIES."""
     started = time.time()
@@ -455,7 +481,9 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = ()) -
     world.date = sg.save_date(world.date) if world.date else None
     world.states = read_states(text)
     world.controllers, world.vp, world.logistics = read_provinces(text)
-    templates = read_templates(text)
+    full_templates = _read_templates(text)
+    templates = {tag: {k: v[0] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
+    groups = {tag: {k: v[1] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
     try:
         armour = read_template_armour(text)
     except Exception:  # noqa: BLE001 - template composition is an extra; the army reads without it
@@ -492,7 +520,8 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = ()) -
         if block is None:
             continue
         country = CountryPicture(tag, read_divisions(block, tag, templates.get(tag, {}), layer,
-                                                   armour.get(tag)),
+                                                   armour.get(tag), groups.get(tag, {}),
+                                                   division_names),
                                  read_production(block, names),
                                  capitulated=_capitulated(block))
         world.countries[tag] = country
@@ -853,6 +882,8 @@ def _foreign_division(d: Division, index, pic: Picture) -> dict:
 def _division(d: Division, index) -> dict:
     out = {"id": d.id, "template": d.template, "state": _state_name(index, d.state),
            "province": d.province, "terrain": d.terrain}
+    if d.name:
+        out["name"] = d.name
     if d.organisation is not None:
         out["org"] = round(d.organisation, 1)
     if d.manpower is not None:
@@ -945,6 +976,7 @@ class WorldObserver:
         self._key: tuple | None = None
         self.world: World | None = None
         self.error: str | None = None
+        self._names = None
         self._history = None
 
     def _me(self, state: GameState) -> str:
@@ -962,13 +994,25 @@ class WorldObserver:
             try:
                 enemies = tuple(w.against for w in state.wars if getattr(w, "against", None))
                 self.world = read_world(path, self.me, layer=self.layer,
-                                        also=enemies + tuple(self.others))
+                                        also=enemies + tuple(self.others),
+                                        division_names=self.names())
                 self.error = None
                 self._record_fronts(self.world)
             except (OSError, ValueError) as exc:
                 self.error = str(exc)
             self._key = key
         return self.world
+
+    def names(self):
+        """The playset's division name lists (division_names.py), read once; None without one."""
+        if self._names is None and self.index is not None:
+            from .division_names import DivisionNames
+
+            try:
+                self._names = DivisionNames.from_playset(self.index.playset)
+            except Exception:  # noqa: BLE001 - names are an extra; the army reads without them
+                self._names = False
+        return self._names or None
 
     @property
     def history(self):

@@ -74,6 +74,41 @@ are: that is "the model owns the country, the game's AI runs the armies" (#161 s
 7. Which `order_instance` `type` numbers mean what beyond garrison (5): the reader names kinds by
    `postfix` and `fallback`, and falls back to `line`.
 
+## Seen live (1.20, 2026-11-28, a GER 1940 save at war with France, 1920x1080)
+
+What the session settled, through the harness (sovereign mode, the mailbox as the model):
+
+- **A1 holds**, and the reliable point is the army's shield in the **theatre panel** on the right
+  (it stays put whatever is selected), not the card bar, which shows only the selected army
+  group's armies. The shield's tooltip names the army. Record `army.<name>` there.
+- **A2: one left click draws the whole front, but only ON the highlighted front.** Off it the
+  tooltip says "You cannot draw Front Line here. Please move your mouse over one of the
+  highlighted fronts". On it: "Click to make the Defensive Line on the entire border". The
+  province border from the map files can be tens of pixels off at strategic zoom, so the step
+  hovers, reads the tooltip (OCR) and clicks the nearest point within 64 px that offers the line.
+  A province's middle is never used: a battle icon sits there and a click opens the battle.
+- **The front tool raises a modal on an army with orders**: "If you draw an order with this tool,
+  any other standing orders the group has will be removed. [Ok]". Enter dismisses it and turns
+  the tool off; the step clicks the Ok it reads.
+- **A3: `shift+s` toggles the Execution window**: pressed while open, it shuts it. The step reads
+  the screen first. The buttons were at (592, 770), (640, 770), (692, 770).
+- **Confirmed from the save**: Army 4 (3 divisions) got "line over 17 provinces, executes
+  balanced", with its divisions scheduled. Army 7 (23 divisions) got the line drawn (a new
+  `order_instance` dated the click) but **no division assigned**: its toolbar had said
+  "0 divisions will be assigned", the divisions being held by their army group's plan. The brief
+  says exactly that ("the line is drawn but no division is assigned"); the army is not counted
+  as delegated.
+- Windows piled up over the map in a game the player owns (news, "Research Finished!", "Belgian
+  equipment seized", country events) and swallowed the clicks. The event guard now has an OCR
+  probe for news windows and Ok popups (`event_windows.ocr = true`), and clicks the Ok it reads.
+
+- **A6 holds**: `release_army` (the army, `ctrl+h`) and the next save said "confirmed: Army 4
+  carries out no plan".
+- **The pace click holds**: `set_army_execution` Army 7 rush, and the next save said "confirmed:
+  Army 7 executes rush".
+
+Still open: A4 (create an army from a box selection) and A5 (drag a selection onto an army).
+
 ## Live check (a person at the game, at war, not the model)
 
 1. Profile: `army_ui = true`, `unit_orders = true`, a fresh `camera.json`, `save_as_binary=no`.

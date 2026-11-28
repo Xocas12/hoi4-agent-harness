@@ -48,12 +48,15 @@ from pathlib import Path
 from .ui_scripts import parse_steps
 
 #: The window kinds the guard knows, and the default answer to each (steps of ui_scripts.py).
-KINDS = ("country", "news")
+KINDS = ("country", "news", "popup")
 DEFAULT_ANSWERS: dict[str, list[dict]] = {
     # The first option of a country event: its position depends on the text, so it is a recorded
     # point (a person puts it where the first option usually is), not a computed one.
     "country": [{"click": "event.option1"}, {"wait": 0.8}],
     "news": [{"click": "event.news_close"}, {"wait": 0.8}],
+    # A notice with one OK button ("Belgian equipment seized", "National Focus Completed"): live
+    # (11-28) Return closed it; it did not close a news window.
+    "popup": [{"press": "enter"}, {"wait": 0.6}],
 }
 #: What a person records for each kind: ``hoi4-harness calibrate event.option1 event.news_close``.
 ANSWER_POINTS = {"country": "event.option1", "news": "event.news_close"}
@@ -73,8 +76,10 @@ class EventOpen(RuntimeError):
 
 @dataclass(frozen=True)
 class EventSighting:
-    kind: str                # country | news
+    kind: str                # country | news | popup
     title: str = ""
+    #: Where the window's button was READ (OCR), when it was: clicked instead of the recorded steps.
+    point: tuple[int, int] | None = None
 
 
 class PixelProbe:
@@ -110,6 +115,71 @@ class PixelProbe:
             seen = self._grab(x, y)
             if all(abs(a - b) <= tolerance for a, b in zip(seen, rgb, strict=True)):
                 return EventSighting(kind)
+        return None
+
+
+def _norm(text: str) -> str:
+    return "".join(c for c in (text or "").lower() if c.isalnum())
+
+
+#: How OCR reads a lone "Ok"/"OK" button (live 11-28: "0k").
+OK_READINGS = frozenset({"ok", "0k", "o k", "okay"})
+
+
+class OcrProbe:
+    """Reads the window kind from the screen's text: a "World News" title is a news window, a line
+    that is just "OK" is a popup (live 11-28: the windows that pile up in a game the player owns
+    differ in size and place, so one pixel per kind does not find them). Country events are left
+    to the pixel probe and the event reader. ``read`` returns the game window's OCR lines. The
+    answer is kept ``ttl`` seconds, since the driver probes before every click of a tool;
+    ``invalidate`` drops it (the guard calls it after answering)."""
+
+    def __init__(self, read: Callable[[], list], ttl: float = 3.0,
+                 clock: Callable[[], float] = time.monotonic):
+        self.read, self.ttl, self.clock = read, ttl, clock
+        self._cached: tuple[float, EventSighting | None] | None = None
+
+    def invalidate(self) -> None:
+        self._cached = None
+
+    def __call__(self) -> EventSighting | None:
+        now = self.clock()
+        if self._cached is not None and now - self._cached[0] <= self.ttl:
+            return self._cached[1]
+        try:
+            lines = list(self.read())
+        except Exception:  # noqa: BLE001 - an unreadable screen is "not seen", not a crash
+            lines = []
+        texts = [_norm(getattr(ln, "text", "")) for ln in lines]
+        oks = [ln for ln, t in zip(lines, texts, strict=True) if t in OK_READINGS]
+        found = None
+        # OCR's usual slips: "0k" for "Ok" (seen live on "Research Finished!"), "Wor1d".
+        if any(("world" in t or "wor1d" in t) and "news" in t and len(t) <= 12 for t in texts):
+            found = EventSighting("news")
+        elif oks and "warning" not in texts:
+            # (the front tool's own "Warning ... Ok" is answered by the army step, armies.py)
+            centre = getattr(oks[0], "centre", None)
+            found = EventSighting("popup", point=tuple(centre) if centre else None)
+        self._cached = (now, found)
+        return found
+
+
+class CombinedProbe:
+    """The pixel probe first (country events), then the OCR probe (news, popups)."""
+
+    def __init__(self, *probes):
+        self.probes = [p for p in probes if p is not None]
+
+    def invalidate(self) -> None:
+        for p in self.probes:
+            if hasattr(p, "invalidate"):
+                p.invalidate()
+
+    def __call__(self) -> EventSighting | None:
+        for probe in self.probes:
+            seen = probe()
+            if seen is not None:
+                return seen
         return None
 
 
@@ -173,15 +243,26 @@ class EventGuard:
                     f"a {sighting.kind} event window is open and {tool} was not run: there is no "
                     f"recorded way to close it (record {', '.join(missing) or sighting.kind}: "
                     f"hoi4-harness calibrate {' '.join(missing)}). Nothing was clicked")
-            if sighting.kind == "country" and self._leaves_to_others():
+            # None: nothing names events here (no reader wired), so nothing says it is unknown.
+            known = sighting.title or (self.namer() if self.namer else None)
+            if sighting.kind == "country" and self._leaves_to_others(known):
                 self._refuse(driver, sighting, tool, attempt)
             entry = {"t": round(time.time(), 3), "tool": tool, "kind": sighting.kind,
                      "title": sighting.title or (self.namer() if self.namer else ""),
                      "attempt": attempt,
                      "answer": ("first option (event.option1), blind" if sighting.kind == "country"
+                                else "closed (Return)" if sighting.kind == "popup"
                                 else "closed (event.news_close)")}
-            driver.run_event_steps(steps)
+            if sighting.point is not None and hasattr(driver, "click_event_option"):
+                # Live 11-28: Return closed one popup and not another; the Ok the OCR read is
+                # where a person clicks.
+                driver.click_event_option(sighting.point, f"Ok of a {sighting.kind} window")
+                entry["answer"] = f"clicked its Ok at {sighting.point}"
+            else:
+                driver.run_event_steps(steps)
             self._sleep(self.settle)
+            if hasattr(self.probe, "invalidate"):
+                self.probe.invalidate()
             entry["closed"] = self.probe() is None
             self.record.append(entry)
             answered.append(entry)
@@ -193,8 +274,13 @@ class EventGuard:
                             f"{tool} was not run. Nothing further was clicked")
         return answered
 
-    def _leaves_to_others(self) -> bool:
-        return self.policy == "refuse" or (self.policy == "model" and self.reading)
+    def _leaves_to_others(self, known: str | None = None) -> bool:
+        """Whether a country event is left to the model (or a person) instead of answered blind.
+        Under ``model`` only an event the reader identified: one it cannot name cannot be chosen
+        with choose_event_option either, and refusing the tool then deadlocked the run (11-28,
+        "Bessarabia": the brief said the next mouse tool would answer it, the guard refused it)."""
+        return self.policy == "refuse" or (self.policy == "model" and self.reading
+                                            and (known is None or bool(known)))
 
     def _refuse(self, driver, sighting: EventSighting, tool: str, attempt: int) -> None:
         """Policy: this event is not answered here. Record the refusal, click nothing."""
@@ -231,10 +317,31 @@ def guard_from_config(spec: dict, run_dir: Path, *, sleep: Callable[[float], Non
     fake game's window)."""
     if probe is None:
         probes = spec.get("probes")
-        if not probes:
+        ocr = spec.get("ocr")
+        if not probes and not ocr:
             raise ValueError("event_windows needs probes (a screen pixel and colour per window "
-                             "kind: docs/live-session.md section 14c)")
-        probe = PixelProbe(probes)
+                             "kind: docs/live-session.md section 14c) or \"ocr\": true")
+        pixel = PixelProbe(probes) if probes else None
+        reader = ocr if callable(ocr) else (_live_lines() if ocr else None)
+        if ocr and reader is None:
+            raise ValueError("event_windows.ocr is on but Windows OCR cannot run here")
+        probe = CombinedProbe(pixel, OcrProbe(reader) if reader else None)
     return EventGuard(probe, spec.get("answers"), sleep=sleep,
                       attempts=int(spec.get("attempts", 3)), settle=float(spec.get("settle", 0.5)),
                       log_path=Path(run_dir) / "events.jsonl", policy=spec.get("policy", "default"))
+
+
+def _live_lines():
+    """The game window's OCR lines as a callable, or None when OCR cannot run."""
+    from .ocr import WindowsOcr
+    from .window import client_rect
+
+    ocr = WindowsOcr()
+    if ocr.available():
+        return None
+
+    def read() -> list:
+        rect = client_rect()
+        return ocr.read(rect).lines if rect else []
+
+    return read

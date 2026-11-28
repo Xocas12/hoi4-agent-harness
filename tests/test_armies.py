@@ -25,7 +25,6 @@ from hoi4_harness.adapters.headless import MOUSE_ACTIONS
 from hoi4_harness.adapters.input_driver import InputConfig, InputDriverAdapter, MouseDisabled
 from hoi4_harness.adapters.unit_orders import OrderRefused, stamp_now
 from hoi4_harness.control import DELEGATION_ACTIONS, resolve
-from hoi4_harness.mapcamera import screen_point
 from hoi4_harness.types import ActionCall, ArmyGroup, ArmyPlan, GameState
 from orders_helpers import camera_record, stack, write_grid_game
 from orders_helpers import load_layer as load_grid
@@ -218,7 +217,12 @@ def test_a_front_selects_the_army_picks_the_tool_clicks_the_province_and_sets_th
     assert "UNVERIFIED" in result.message and "next text save" in result.message
     log = s.driver.log
     log = log[next(i for i, line in enumerate(log) if line.startswith("click army.alpha")):]
-    point = screen_point(s.layer, "province", 3, s.executor.record().camera_for(s.layer, 3))
+    camera = s.executor.record().camera_for(s.layer, 3)
+    order = plan_army_action(s.layer, call("assign_army_front", army="alpha", enemy="GER"),
+                             s.state(), COORDS)
+    assert order.contact_province is not None
+    mx, my = s.layer.border_point(3, order.contact_province)
+    point = tuple(round(v) for v in camera.to_screen(mx + 0.5, my + 0.5))
     assert log[0].startswith("click army.alpha at (100, 100)")
     assert log[1] == "press z"
     assert log[2] == f"left-click enemy province 3 at {point}"
@@ -250,7 +254,8 @@ def test_a_dry_run_lists_every_gesture_and_sends_nothing(tmp_path):
     assert "dry run: would give army 'alpha' a front against GER at province 3" in result.message
     assert "press z (front line tool)" in result.message
     assert [st.kind for st in ex.last_steps] == [
-        "click_recorded", "key", "gesture", "click_recorded", "key", "click_recorded"]
+        "click_recorded", "key", "confirm_warning", "front_click", "click_recorded", "open_pace",
+        "click_recorded"]
     assert s.gui.calls == []
 
 
@@ -260,7 +265,7 @@ def test_without_the_assign_button_recorded_it_is_skipped_not_required(tmp_path)
     s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
     assert ASSIGN_POINT not in " ".join(s.driver.log)
     assert [st.kind for st in ex.last_steps] == [
-        "click_recorded", "key", "gesture", "key", "click_recorded"]
+        "click_recorded", "key", "confirm_warning", "front_click", "open_pace", "click_recorded"]
 
 
 # --- the other actions --------------------------------------------------------------------------
@@ -342,7 +347,7 @@ def test_the_save_with_the_plan_and_the_pace_confirms_and_lists_the_army(ledger)
     ledger.add(front_order(), at("1939.9.1", [group(plans=[])]))
     plan = ArmyPlan("line", [2, 3, 4], assigned=3)
     state = ledger.decorate(at("1939.9.3", [group(plans=[plan], execution=1)]))
-    assert "confirmed: alpha holds a line line through province 3, executing balanced" in (
+    assert "confirmed: alpha holds a line through province 3, executing balanced" in (
         state.order_status[0])
     assert state.delegated_armies == ["alpha"]
 
@@ -425,7 +430,7 @@ def test_plan_and_steps_are_pure_functions_of_the_map_and_camera(s):
                              s.state(), COORDS)
     camera = s.executor.record().camera_for(s.layer, order.centre_province)
     steps = army_steps(s.layer, camera, order, s.state(), COORDS)
-    assert [st.kind for st in steps][:3] == ["click_recorded", "key", "gesture"]
+    assert [st.kind for st in steps][:4] == ["click_recorded", "key", "confirm_warning", "front_click"]
     with pytest.raises(OrderRefused, match="not an opponent"):
         plan_army_action(s.layer, call("assign_army_front", army="alpha", enemy="SWE"),
                          s.state(), COORDS)
@@ -481,3 +486,114 @@ def test_a_text_save_with_armies_reaches_the_state_and_confirms_an_order(tmp_pat
     ledger.add(front_order(), at("1938.2.1", [group(plans=[])]))
     state.date = "1938.2.4"
     assert ledger.decorate(state).delegated_armies == ["alpha"]
+
+
+# --- what the live game showed (2026-11-28) ------------------------------------------------------
+
+
+class Line:
+    def __init__(self, text, x, y):
+        self.text, self.centre = text, (x, y)
+
+
+def test_the_standing_orders_warning_is_answered_with_ok_before_the_front_click(tmp_path):
+    """Live: the front tool on an army with orders raises "Warning ... [Ok]" every time; Enter
+    dismisses it but turns the tool off, so Ok is clicked where the screen shows it."""
+    s, ex = army_stack(tmp_path)
+    shown = [[Line("Warning", 960, 420), Line("Ok", 958, 677)]]
+    ex.screen = lambda: shown.pop(0) if shown else [Line("Click to make the Defensive Line", 0, 0)]
+    s.driver.hover = lambda point, label="": s.driver.log.append(f"hover {point}")
+    s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
+    log = s.driver.log
+    ok = next(i for i, line in enumerate(log) if "Ok on the standing-orders warning" in line)
+    front = next(i for i, line in enumerate(log) if "enemy province" in line)
+    assert log[ok - 1] == "press z" and ok < front
+    assert "(958, 677)" in log[ok]
+
+
+def test_no_warning_on_screen_means_no_extra_click(tmp_path):
+    s, ex = army_stack(tmp_path)
+    ex.screen = lambda: [Line("Army 4", 100, 100)]
+    s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
+    assert not any("standing-orders" in line for line in s.driver.log)
+
+
+def test_a_warning_without_a_readable_ok_stops_before_the_front_click(tmp_path):
+    s, ex = army_stack(tmp_path)
+    ex.screen = lambda: [Line("Warning", 960, 420)]
+    result = s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
+    assert result.ok is False
+    assert not any("enemy province" in line for line in s.driver.log)
+
+
+def test_shift_s_is_not_pressed_when_the_pace_window_is_already_open(tmp_path):
+    """Live: shift+s toggles the Execution window; pressed while open it closed it, and the pace
+    click would have landed on the map."""
+    s, ex = army_stack(tmp_path)
+    ex.screen = lambda: [Line("Execution", 600, 735)]
+    s.adapter.apply(call("set_army_execution", army="alpha", mode="rush"))
+    assert "press shift+s" not in s.driver.log
+    assert any("already open" in line for line in s.driver.log)
+    assert s.driver.log[-1].startswith("click plan.execute_rush")
+
+
+def test_the_front_click_is_on_the_border_not_the_provinces_middle(s):
+    """Live 11-28: a click at the enemy province's centre got "You cannot draw Front Line here.
+    Please move your mouse over one of the highlighted fronts"."""
+    order = plan_army_action(s.layer, call("assign_army_front", army="alpha", enemy="GER"),
+                             s.state(), COORDS)
+    x, y = s.layer.border_point(order.target_province, order.contact_province)
+    assert s.layer.province_at(x, y) == order.target_province
+    around = {s.layer.province_at(x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+    assert order.contact_province in around
+
+
+def test_the_front_click_moves_to_where_the_tooltip_says_the_line_can_be_drawn(tmp_path):
+    """Live 11-28: off the highlighted front the tooltip says "You cannot draw Front Line here";
+    on it, "Click to make the Defensive Line on the entire border". The click goes to the
+    nearest point that says the second."""
+    s, ex = army_stack(tmp_path)
+    hovered = []
+    s.driver.hover = lambda point, label="": hovered.append(point)
+
+    def screen():
+        if len(hovered) < 3:
+            return [Line("You cannot draw Front Line here.", 0, 0)]
+        return [Line("Click to make the Defensive Line on the entire", 0, 0)]
+
+    ex.screen = screen
+    result = s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
+    assert result.error_kind == "unverified"
+    click = next(line for line in s.driver.log if "enemy province" in line)
+    assert click.endswith(str(hovered[2]))
+    assert hovered[0] != hovered[2]
+
+
+def test_no_drawable_point_near_the_front_refuses_and_clicks_nothing_on_the_map(tmp_path):
+    s, ex = army_stack(tmp_path)
+    s.driver.hover = lambda point, label="": None
+    ex.screen = lambda: [Line("You cannot draw Front Line here.", 0, 0)]
+    result = s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
+    assert result.error_kind == "rejected" and "Defensive Line" in result.message
+    assert not any("enemy province" in line for line in s.driver.log)
+
+
+def test_a_line_drawn_with_no_division_assigned_says_so_and_is_not_delegated(ledger):
+    """Live 11-28 (Army 7): the click drew the front (a new plan in the save) but the game
+    assigned none of the army's 23 divisions to it. The brief says that, not 'not seen'."""
+    ledger.add(front_order(), at("1939.9.1", [group(members=23)]))
+    plan = ArmyPlan("line", [2, 3, 4], assigned=0)
+    for day in ("1939.9.2", "1939.9.9"):
+        state = ledger.decorate(at(day, [group(plans=[plan], members=23)]))
+        assert state.delegated_armies == []
+        assert "the line is drawn but no division is assigned" in state.order_status[0]
+        assert "23 division(s)" in state.order_status[0]
+
+
+def test_a_settled_order_is_shown_once_before_it_leaves_the_list(ledger):
+    """Live 11-28: wakes a month apart; the order settled and dropped between two briefs, and
+    its verdict was never shown."""
+    ledger.add(front_order(), at("1939.9.1", [group()]))
+    first = ledger.update(at("1939.10.15", [group()]))         # settled AND long past
+    assert first and "not seen in the save after" in first[0]
+    assert ledger.update(at("1939.11.20", [group()])) == []     # shown once, then gone

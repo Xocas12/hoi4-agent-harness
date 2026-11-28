@@ -677,8 +677,11 @@ def _wire_hands(driver, console, config: HarnessConfig, hands: Hands, fake):
                                       "a recorded camera): "
                      + hands.refused.get("move_division", "unit_orders is off"))
     else:
+        from .armies import live_screen
+
+        screen = live_screen() if fake is None and not config.dry_run else None
         armies = enable_armies(driver, orders_ok.layer, orders_ok._camera, orders_ok.centre,
-                               unattended=bool(config.campaign))
+                               unattended=bool(config.campaign), screen=screen)
         driver.army_ledger = armies.ledger
     _wire_production(driver, console, config, hands, driver.index)
     _wire_events(driver, config, hands, fake)
@@ -750,6 +753,7 @@ def _wire_event_reader(driver, config: HarnessConfig, hands: Hands, fake) -> Non
     if driver.event_guard is not None:
         driver.event_guard.namer = reader.open_title
         driver.event_guard.reading = True
+        reader.tools_refused = driver.event_guard.policy in ("model", "refuse")
     ec.enable_events(driver, reader, settle=float(spec.get("settle", 0.8)))
     hands.event_reader = reader
     hands.event_reading = {"on": True, "ocr": type(backend).__name__,

@@ -253,6 +253,9 @@ class LogTailAdapter(GameAdapter):
         self._pp_seen: dict[str, float] = {}
         self._pending: list[GameEvent] = []
         self._seen_any = False
+        #: State lines read so far: the campaign start waits for one newer than its request, since
+        #: the log can still hold the previous game's lines after a save was loaded (11-28).
+        self.state_lines = 0
         #: tag -> last counter values seen, for completion events.
         self._counters: dict[str, dict[str, int]] = {}
         #: tag -> the tick being read / the last tick that was complete. A tick
@@ -366,6 +369,7 @@ class LogTailAdapter(GameAdapter):
 
         if kind in {"state", "boot"}:
             self._seen_any = True
+            self.state_lines += 1
             if "tag" in fields:
                 state.country = fields["tag"]
             iso = fields.get("_engine_date") or parse_date(

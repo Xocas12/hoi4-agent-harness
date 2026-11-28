@@ -112,6 +112,7 @@ def parse_output(raw: str, rect: tuple[int, int, int, int]) -> OcrPage:
 #: HOI4_OCR_SCALE (upscale), HOI4_OCR_PROBE=1 (only report whether an engine exists).
 _SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 function Out-Json($o) { [Console]::Out.Write(($o | ConvertTo-Json -Depth 5 -Compress)) }
 try {
   Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -201,7 +202,8 @@ class WindowsOcr:
             done = self._run(
                 ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                  "-EncodedCommand", _encoded()],
-                capture_output=True, text=True, timeout=self.timeout, env=env)
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=self.timeout, env=env)
         except FileNotFoundError:
             raise OcrUnavailable("powershell.exe was not found, so Windows OCR cannot run") from None
         except subprocess.TimeoutExpired:

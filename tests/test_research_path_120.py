@@ -53,7 +53,7 @@ def test_on_120_research_runs_through_the_popup_with_no_recorded_points(tmp_path
     assert not result["is_error"], result
     assert "verified" in result["content"]
     assert "infantry_at" in {s.technology for s in world.fake.world.state.research}
-    assert world.fake.keylog[:3] == ["y", "w", "grave"]      # no Return before the console
+    assert research_keys(world.fake.keylog)[:3] == ["y", "w", "grave"]   # no Return before the console
     log = " ".join(world.fake.ui_log)
     assert "popup Research" in log and "without an organisation" in log
     assert "research path: 1.20 click path" in world.log
@@ -78,5 +78,14 @@ def test_1_19_keeps_return_twice(tmp_path, version):
     world = make_world(tmp_path, version=version)
     play(world, Recorder(RESEARCH))
     assert not results(tmp_path)["start_research"]["is_error"]
-    assert world.fake.keylog[:4] == ["y", "w", "enter", "enter"]
+    assert research_keys(world.fake.keylog)[:4] == ["y", "w", "enter", "enter"]
     assert "research path: 1.19 click path" in world.log
+
+
+def research_keys(keylog):
+    """The keys from the research path on: the start now types a console request first (it waits
+    for a state line newer than the request), so the log no longer begins with research."""
+    for i in range(len(keylog) - 1):
+        if keylog[i:i + 2] == ["y", "w"]:
+            return keylog[i:]
+    return keylog

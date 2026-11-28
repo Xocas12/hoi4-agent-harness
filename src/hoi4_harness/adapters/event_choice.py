@@ -381,8 +381,12 @@ class EventReader:
                 tag = " [never shown to this country]"
             lines.append(f"  Option {option.index}{tag}: {option.text or option.key} -> "
                          + option.describe()["effects"][:240])
-        lines.append("  Choose with choose_event_option (read_event has the full text). If you "
-                     "send another mouse tool first, option 1 is taken blind.")
+        if getattr(self, "tools_refused", False):
+            lines.append("  Choose with choose_event_option (read_event has the full text). Mouse "
+                         "tools are refused until it is answered.")
+        else:
+            lines.append("  Choose with choose_event_option (read_event has the full text). If you "
+                         "send another mouse tool first, option 1 is taken blind.")
         return lines
 
     def record(self, entry: dict) -> None:

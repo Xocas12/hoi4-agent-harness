@@ -69,6 +69,8 @@ class Condition:
     encircled: bool | None = None
     pocket: int | None = None
     problems: list[str] = field(default_factory=list)
+    #: The army screen's name for it ("7. Infanterie-Division"), "" when unknown.
+    name: str = ""
 
 
 def _share(value, reference):
@@ -140,7 +142,8 @@ def assess(world, me: str, layer, in_battle: dict[str, str] | None = None) -> li
             manpower=d.manpower, supply=d.supply, supply_share=supply_share,
             out_of_supply_days=d.out_of_supply_days or 0, dig_in=d.dig_in, dig_in_cap=d.dig_in_cap,
             experience=d.experience, equipment_fill=fill, acclimatisation=d.acclimatisation,
-            recent_damage=recent, last_combat=d.last_combat, in_battle=in_battle.get(d.key))
+            recent_damage=recent, last_combat=d.last_combat, in_battle=in_battle.get(d.key),
+            name=getattr(d, "name", "") or "")
         if cond.out_of_supply_days and layer is not None:
             size, touches = pocket_of(d.province, layer,
                                       lambda p: world.controller_of(p, layer), world.enemies)
@@ -218,6 +221,8 @@ def brief_lines(conds: list[Condition], name_of) -> list[str]:
 def row(c: Condition, name_of) -> dict:
     out: dict = {"id": c.id, "template": c.template, "state": name_of(c.state), "province": c.province,
                  "terrain": c.terrain}
+    if c.name:
+        out["name"] = c.name
     if c.org is not None:
         out["org"] = round(c.org, 1)
     if c.org_share is not None:

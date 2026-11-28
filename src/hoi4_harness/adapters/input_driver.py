@@ -473,6 +473,22 @@ class InputDriverAdapter(GameAdapter):
                 gui.click(button=button)
             self._sent()
 
+    def hover(self, point: tuple[int, int], *, label: str = "") -> None:
+        """Move the cursor to a computed point without clicking, to read a tooltip there. The same
+        guards as ``click_at`` (mouse, focus, bounds, dry run)."""
+        if not self.config.mouse:
+            raise MouseDisabled(f"hover at {point}: this driver has no mouse (headless)")
+        x, y = self._checked_point(point)
+        with self._guarded("hover", label or f"({x}, {y})"):
+            self._require_focus()
+            self.log.append(f"hover {label or 'point'} at ({x}, {y})")
+            if self.dry_run:
+                return
+            gui = self._gui()
+            self._checkpoint()
+            gui.moveTo(x, y, duration=self.config.move_duration)
+            self._sent()
+
     def drag(self, start: tuple[int, int], end: tuple[int, int], *, label: str = "") -> None:
         """Press at ``start``, move to ``end``, release: a selection box."""
         if not self.config.mouse:

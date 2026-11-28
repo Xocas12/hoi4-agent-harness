@@ -539,3 +539,13 @@ def test_125_refuse_policy_never_answers_a_country_event_but_still_closes_news(t
 def test_125_an_unknown_policy_is_refused_naming_the_choices():
     with pytest.raises(ValueError, match="default, model, refuse"):
         EventGuard(lambda: None, policy="ask")
+
+
+def test_under_the_model_policy_the_brief_says_mouse_tools_wait_not_that_option_1_is_taken(tmp_path):
+    """Live 11-28 (policy model): the brief said option 1 would be taken blind, while the guard
+    refused the tool instead."""
+    screen, _, reader, _ = build(tmp_path)
+    screen.open("germany.75")
+    reader.tools_refused = True
+    text = "\n".join(reader.brief_lines(GameState(date="1936-03-07")))
+    assert "refused until it is answered" in text and "taken blind" not in text

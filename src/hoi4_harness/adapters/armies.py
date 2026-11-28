@@ -35,6 +35,19 @@ The click path, as assumptions (A):
      the issue's author on 1.19.5);
   A5 dragging a selected division counter onto an army's card adds the selection to it;
   A6 ``ctrl+h`` with the army selected takes its divisions off the plan.
+
+Seen live (1.20, 2026-11-28, a 1940 save at war with France):
+
+* A1 holds: clicking a card selects the army ("Army 4", its three divisions listed). The card bar
+  shows only the armies of the selected army group; the tooltip names each card.
+* The front tool on an army that already has orders raises a modal, "If you draw an order with
+  this tool, any other standing orders the group has will be removed. [Ok]", every time. Enter
+  dismisses it but leaves the tool off; Ok keeps the tool on. So the step after the key reads the
+  screen and clicks Ok when the warning is there (``confirm_warning``).
+* ``shift+s`` TOGGLES the Execution window: pressed while it is open, it closes it, and the click
+  meant for a pace button lands on the map. So the pace step reads the screen first and presses
+  the key only when no "Execution" title shows (``open_pace``). The window's buttons were at
+  (592, 770), (640, 770), (692, 770) at 1920x1080.
 """
 
 from __future__ import annotations
@@ -80,7 +93,7 @@ def execute_point(mode: str) -> str:
 
 @dataclass(frozen=True)
 class AStep:
-    kind: str                         # key | click_recorded | gesture | path | drag_to_recorded
+    kind: str  # key | click_recorded | gesture | path | drag_to_recorded | open_pace | confirm_warning
     value: object
     label: str = ""
 
@@ -91,6 +104,13 @@ class AStep:
             return f"drag {self.label}: " + " -> ".join(str(p) for p in self.value)
         if self.kind == "key":
             return f"press {self.value} ({self.label})"
+        if self.kind == "open_pace":
+            return f"press {self.value} unless the pace window is open ({self.label})"
+        if self.kind == "confirm_warning":
+            return "click Ok if the standing-orders warning shows"
+        if self.kind == "front_click":
+            return (f"{self.value.describe()} (or the nearest point whose tooltip says the line "
+                    "can be drawn)")
         if self.kind == "drag_to_recorded":
             return f"drag {self.value[0]} onto {self.value[1]} ({self.label})"
         return f"click {self.value} ({self.label})"
@@ -107,6 +127,9 @@ class ArmyOrder:
     from_province: int | None = None
     from_provinces: tuple[int, ...] = ()
     target_province: int | None = None
+    #: The player's province across the border from ``target_province``: the front click goes on
+    #: the border between the two.
+    contact_province: int | None = None
     states: tuple[int, ...] = ()
     enemy: str | None = None
     mode: str | None = None
@@ -207,8 +230,11 @@ def plan_army_action(layer: MapLayer, call: ActionCall, state: GameState,
                                    f"(front picture); on the border: {border[:8]}")
         else:
             target = border[0]
+        own = {p for sid, f in forces.items() if _is_own(f, own_tag)
+               for p in (getattr(layer.states.get(sid), "provinces", []) or [])}
+        contact = next((n for n in land_neighbours(layer, target) if n in own), None)
         return ArmyOrder(name, own_tag, army=army, centre_province=target, target_province=target,
-                         enemy=enemy, mode=mode)
+                         contact_province=contact, enemy=enemy, mode=mode)
     if name == "release_army":
         return ArmyOrder(name, own_tag, army=_known_army(args.get("army"), coordinates))
     if name == "draw_fallback_line":
@@ -277,7 +303,7 @@ def army_steps(layer: MapLayer, camera, order: ArmyOrder, state: GameState, coor
                 AStep("drag_to_recorded", (counter, card), "drop the selection on the army")]
     if name == "set_army_execution":
         return [AStep("click_recorded", card, "select the army"),
-                AStep("key", EXECUTE_KEY, "open the pace window"),
+                AStep("open_pace", EXECUTE_KEY, "open the pace window, unless it is open"),
                 AStep("click_recorded", execute_point(order.mode), f"execute {order.mode}")]
     if name == "release_army":
         return [AStep("click_recorded", card, "select the army"),
@@ -290,16 +316,26 @@ def army_steps(layer: MapLayer, camera, order: ArmyOrder, state: GameState, coor
         return [AStep(s.kind, s.value, s.label) for s in steps]
     # assign_army_front: the army, the front tool, one click on the enemy province on the border.
     try:
-        point = screen_point(layer, "province", order.target_province, camera)
+        if order.contact_province is not None:
+            # On the border itself: the tool draws only over a highlighted front.
+            mx, my = layer.border_point(order.target_province, order.contact_province)
+            sx, sy = camera.to_screen(mx + 0.5, my + 0.5)
+            if not _on_screen(camera, sx, sy):
+                raise OffScreen(f"the border of province {order.target_province} is at screen "
+                                f"({sx:.0f}, {sy:.0f}), outside the view")
+            point = (round(sx), round(sy))
+        else:
+            point = screen_point(layer, "province", order.target_province, camera)
     except OffScreen as exc:
         raise OrderRefused(f"{exc}; the front's province has to be in view") from None
     steps = [AStep("click_recorded", card, "select the army"),
              AStep("key", FRONT_LINE_KEY, "front line tool"),
-             AStep("gesture", Gesture("click", point, label=f"enemy province {order.target_province}"),
+             AStep("confirm_warning", None, "Ok on the standing-orders warning, if it shows"),
+             AStep("front_click", Gesture("click", point, label=f"enemy province {order.target_province}"),
                    "draw the front")]
     if ASSIGN_POINT in coordinates:
         steps.append(AStep("click_recorded", ASSIGN_POINT, "assign units"))
-    steps += [AStep("key", EXECUTE_KEY, "open the pace window"),
+    steps += [AStep("open_pace", EXECUTE_KEY, "open the pace window, unless it is open"),
               AStep("click_recorded", execute_point(order.mode), f"execute {order.mode}")]
     return steps
 
@@ -318,6 +354,8 @@ class Pending:
     settled: str | None = None
     #: assign_army_front only: the province zone the front must pass through.
     zone: frozenset = frozenset()
+    #: The settled verdict has been in a brief once: only then may the order leave the list.
+    reported: bool = False
 
     def line(self) -> str:
         return f"Army order #{self.number} ({self.order.describe()}): {self.status}"
@@ -370,13 +408,19 @@ class ArmyLedger:
         keep = []
         for o in self.orders:
             self._judge(o, state)
-            if o.settled is not None:
+            if o.settled is not None and o.reported:
+                # Dropped only once the verdict has been shown: live 11-28 a wake 30 days later
+                # found order #1 settled AND past the window, and the model never saw the outcome.
                 age = _days(o.settled, state.date)
                 if age is not None and age > 3:
                     continue
             keep.append(o)
         self.orders = keep
-        return [o.line() for o in self.orders]
+        lines = [o.line() for o in self.orders]
+        for o in self.orders:
+            if o.settled is not None:
+                o.reported = True
+        return lines
 
     def _judge(self, o: Pending, state: GameState) -> None:
         if o.settled is not None:
@@ -410,18 +454,28 @@ class ArmyLedger:
                 done = f"confirmed: {group.name} has a fallback line through the states"
             elif held:
                 if group.execution == EXECUTION_CODE[order.mode]:
-                    done = (f"confirmed: {group.name} holds a {held[0].kind} line through province "
+                    kind = "line" if held[0].kind == "line" else f"{held[0].kind} line"
+                    done = (f"confirmed: {group.name} holds a {kind} through province "
                             f"{order.target_province}, executing {order.mode}")
                     self.fronts[group.name] = o.zone
                 else:
                     o.status = (f"the line is there but {group.name} executes "
                                 f"{EXECUTION.get(group.execution, 'an unread pace')}, not {order.mode}")
+            elif wanted is None and any(set(p.path) & o.zone and p.assigned == 0 for p in group.plans):
+                # Live 11-28: the click drew the line (a new plan in the save) but the game assigned
+                # no division to it: "0 divisions will be assigned", the army's divisions being
+                # held elsewhere. Say that, not "not seen": the click path worked.
+                o.status = (f"the line is drawn but no division is assigned to it: {group.name}'s "
+                            f"{group.members} division(s) are not given to the new plan (the game "
+                            "showed '0 divisions will be assigned'). Not delegated")
         if done:
             o.status, o.settled = done, state.date
+        elif o.status.startswith("the line is drawn") and age is not None and age >= NO_CHANGE_DAYS:
+            o.settled = state.date                # final: the line exists, nobody carries it out
         elif age is not None and age >= NO_CHANGE_DAYS:
             o.status = f"not seen in the save after {age} days: the click path may not have taken"
             o.settled = state.date
-        elif not o.status.startswith("the line is there"):
+        elif not o.status.startswith(("the line is there", "the line is drawn")):
             o.status = "sent, nothing in the save yet"
 
     def delegated(self, state: GameState) -> list[str]:
@@ -457,6 +511,9 @@ class ArmyExecutor:
     now: Callable[[], datetime] = datetime.now
     settle: float = 0.8
     unattended: bool = False
+    #: The game window's text lines (OCR), for the two steps that depend on what is open; None
+    #: when nothing can read the screen (the fake game, a dry run).
+    screen: Callable[[], list] | None = None
     actions = ARMY_UI_ACTIONS
 
     def __post_init__(self):
@@ -499,8 +556,12 @@ class ArmyExecutor:
                 driver.press("production")
                 driver.open_panel = None
                 self._sleep(self.settle)
-        for step in steps:
-            self._perform(step)
+        for done, step in enumerate(steps):
+            try:
+                self._perform(step)
+            except OrderRefused as exc:
+                return self._result(call, "rejected", f"stopped after {done} of {len(steps)} steps: "
+                                    f"{exc}. Check the screen before trying again")
             if not driver.dry_run:
                 self._sleep(0.25)
         if driver.dry_run:
@@ -516,14 +577,81 @@ class ArmyExecutor:
     @staticmethod
     def _spread(steps: list[AStep]) -> None:
         """Two clicks on the map under MIN_SEPARATION px apart are one click to the game."""
-        points = [s.value.point for s in steps if s.kind == "gesture" and s.value.kind == "click"]
+        points = [s.value.point for s in steps
+                  if s.kind in ("gesture", "front_click") and s.value.kind == "click"]
         for a, b in zip(points, points[1:], strict=False):
             if abs(a[0] - b[0]) + abs(a[1] - b[1]) < MIN_SEPARATION:
                 raise OrderRefused(f"two clicks are under {MIN_SEPARATION} px apart on screen: "
                                    "zoom in first")
 
+    #: Offsets tried around the computed point, nearest first (px). Live 11-28 the highlighted
+    #: front was a few tens of pixels from the province border the map files give.
+    SEARCH = tuple((dx, dy) for r in (0, 12, 24, 36, 48, 64) for dx, dy in (
+        [(0, 0)] if r == 0 else [(r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, -r), (r, -r), (-r, r)]))
+
+    def _front_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        """Where to click the front tool: the computed point if its tooltip says the line can be
+        drawn there, else the nearest point around it that says so. Live 11-28: a click off the
+        highlighted front does nothing ("You cannot draw Front Line here"), while one on it shows
+        "Click to make the Defensive Line on the entire border" and draws it. Without a screen
+        reader or a hover the computed point is clicked as it is."""
+        if self.screen is None or self.driver.dry_run or not hasattr(self.driver, "hover"):
+            return point
+        for dx, dy in self.SEARCH:
+            here = (point[0] + dx, point[1] + dy)
+            try:
+                self.driver.hover(here, label="look for the front")
+            except ValueError:
+                continue                              # off the screen
+            self._sleep(0.9)
+            lines = self._texts() or []
+            words = " ".join(_norm(ln.text) for ln in lines)
+            if "defensiveline" in words and "cannotdraw" not in words:
+                if (dx, dy) != (0, 0):
+                    self._note(f"the front is drawable at {here}, {dx},{dy} px from the computed point")
+                return here
+        raise OrderRefused(f"no point within 64 px of {point} shows the front tool's 'Click to make "
+                           "the Defensive Line' tooltip: the highlighted front is not there; nothing "
+                           "was drawn")
+
+    def _texts(self) -> list | None:
+        if self.screen is None or self.driver.dry_run:
+            return None
+        try:
+            return list(self.screen())
+        except Exception as exc:  # noqa: BLE001 - an unreadable screen is reported, not fatal
+            self._note(f"the screen could not be read ({type(exc).__name__}: {exc})")
+            return None
+
+    def _note(self, text: str) -> None:
+        log = getattr(self.driver, "log", None)
+        if isinstance(log, list):
+            log.append(text)
+
     def _perform(self, step: AStep) -> None:
         d = self.driver
+        if step.kind == "confirm_warning":
+            lines = self._texts()
+            if lines is None:
+                return                   # nothing reads the screen here (the fake, a dry run)
+            if any(_norm(ln.text) == "warning" for ln in lines):
+                ok = [ln for ln in lines if _norm(ln.text) == "ok"]
+                if not ok:
+                    raise OrderRefused("the standing-orders warning is open but its Ok button was "
+                                       "not read; stopped before the front click")
+                d.click_at(ok[0].centre, "left", label="Ok on the standing-orders warning")
+                self._sleep(0.4)
+            return
+        if step.kind == "front_click":
+            d.click_at(self._front_point(step.value.point), "left", label=step.value.label)
+            return
+        if step.kind == "open_pace":
+            lines = self._texts()
+            if lines is not None and any(_norm(ln.text) == "execution" for ln in lines):
+                self._note("the pace window is already open: shift+s not pressed (it toggles)")
+                return
+            d.press(str(step.value))
+            return
         if step.kind == "key":
             d.press(str(step.value))
         elif step.kind == "gesture":
@@ -544,6 +672,30 @@ class ArmyExecutor:
     def _result(call: ActionCall, kind: str, message: str, changed: dict | None = None) -> ActionResult:
         return ActionResult(ok=False, action=call.name, call_id=call.call_id, message=message,
                             error_kind=kind, changed=changed or {})
+
+
+def _norm(text: str) -> str:
+    return "".join(c for c in (text or "").lower() if c.isalnum())
+
+
+def live_screen(window_title: str = "Hearts of Iron IV"):
+    """The game window's OCR lines as a callable, or None when OCR cannot run here."""
+    try:
+        from .ocr import WindowsOcr
+        from .window import client_rect
+    except Exception:  # noqa: BLE001
+        return None
+    ocr = WindowsOcr()
+    if ocr.available():
+        return None
+
+    def read() -> list:
+        rect = client_rect()
+        if not rect:
+            raise OrderRefused("the game window's rectangle could not be read")
+        return ocr.read(rect).lines
+
+    return read
 
 
 def enable_armies(driver, layer: MapLayer, camera, centre, **kw) -> ArmyExecutor:

@@ -208,3 +208,137 @@ def test_125_refuse_policy_still_closes_a_news_window_and_the_research_runs(tmp_
     play(world, Recorder(RESEARCH))
     assert not results(tmp_path)["start_research"]["is_error"]
     assert [a["kind"] for a in world.fake.event_answers] == ["news"]
+
+
+# --- the OCR probe (live 11-28: windows of every size piled up in a game the player owns) ----------
+
+from types import SimpleNamespace as _NS  # noqa: E402
+
+from hoi4_harness.adapters.event_windows import (  # noqa: E402
+    DEFAULT_ANSWERS,
+    CombinedProbe,
+    OcrProbe,
+)
+
+
+def _lines(*texts):
+    return [_NS(text=t) for t in texts]
+
+
+def test_the_ocr_probe_names_a_news_window_and_a_popup_and_nothing_else():
+    screens = [_lines("World News", "Great news!"), _lines("Belgian equipment seized", "OK"),
+               _lines("Army 6", "Hannover")]
+    clock = [0.0]
+    probe = OcrProbe(lambda: screens.pop(0), ttl=0, clock=lambda: clock[0])
+    kinds = []
+    for _ in range(3):
+        clock[0] += 1
+        seen = probe()
+        kinds.append(seen.kind if seen else None)
+    assert kinds == ["news", "popup", None]
+
+
+def test_the_ocr_probe_keeps_its_answer_for_ttl_and_invalidate_drops_it():
+    reads = []
+    clock = [0.0]
+    probe = OcrProbe(lambda: reads.append(1) or _lines("OK"), ttl=3, clock=lambda: clock[0])
+    probe()
+    probe()
+    assert len(reads) == 1
+    probe.invalidate()
+    probe()
+    assert len(reads) == 2
+    clock[0] += 5
+    probe()
+    assert len(reads) == 3
+
+
+def test_an_unreadable_screen_is_not_seen_as_a_window():
+    def boom():
+        raise RuntimeError("no OCR")
+    assert OcrProbe(boom)() is None
+
+
+def test_the_pixel_probe_comes_first_in_the_combined_probe():
+    combined = CombinedProbe(lambda: EventSighting("country"), lambda: EventSighting("news"))
+    assert combined().kind == "country"
+    assert CombinedProbe(lambda: None, lambda: EventSighting("popup"))().kind == "popup"
+
+
+def test_a_popup_is_answered_with_return():
+    assert DEFAULT_ANSWERS["popup"][0] == {"press": "enter"}
+
+
+def test_the_config_takes_ocr_without_pixel_probes(tmp_path):
+    from hoi4_harness.adapters.event_windows import guard_from_config
+    guard = guard_from_config({"ocr": lambda: _lines("World News")}, tmp_path, sleep=lambda s: None)
+    assert guard.probe().kind == "news"
+
+
+def test_ocr_slips_on_ok_and_world_news_still_count():
+    """Live 11-28 the "Research Finished!" popup's button read as "0k"."""
+    clock = [0.0]
+    for texts, kind in ((("RESEARCH FINISHED!", "0k"), "popup"), (("Wor1d News",), "news")):
+        clock[0] += 10
+        assert OcrProbe(lambda t=texts: _lines(*t), clock=lambda: clock[0])().kind == kind
+
+
+def test_a_popup_is_closed_by_clicking_the_ok_the_ocr_read():
+    """Live 11-28: Return left "Research Finished!" open three times; its Ok was read at a point."""
+    from hoi4_harness.adapters.event_windows import EventGuard
+
+    class Line:
+        def __init__(self, text, centre):
+            self.text, self.centre = text, centre
+
+    screens = [[Line("RESEARCH FINISHED!", (960, 390)), Line("0k", (1180, 616))], []]
+    probe = OcrProbe(lambda: screens[0] if len(screens) > 1 else [], ttl=0)
+    clicks = []
+
+    class Driver:
+        config = _NS(coordinates={})
+        log = []
+
+        def click_event_option(self, point, label):
+            clicks.append(point)
+            screens.pop(0)
+
+        def run_event_steps(self, steps):
+            raise AssertionError("the recorded steps are not used when the Ok was read")
+
+    guard = EventGuard(probe, sleep=lambda s: None)
+    answered = guard.clear(Driver(), "assign_army_front")
+    assert clicks == [(1180, 616)]
+    assert answered[0]["closed"] and "clicked its Ok" in answered[0]["answer"]
+
+
+def test_the_front_tools_warning_is_not_taken_for_a_popup():
+    assert OcrProbe(lambda: _lines("Warning", "Ok"))() is None
+
+
+def test_under_the_model_policy_an_event_the_reader_cannot_name_is_answered_blind():
+    """Live 11-28: an unidentified event under policy model refused every mouse tool while
+    choose_event_option refused too: a deadlock."""
+    from hoi4_harness.adapters.event_windows import EventGuard
+
+    open_ = [True]
+    steps_run = []
+
+    class Driver:
+        config = _NS(coordinates={"event.option1": (1, 1)})
+        log = []
+
+        def run_event_steps(self, steps):
+            steps_run.append(steps)
+            open_[0] = False
+
+    guard = EventGuard(lambda: EventSighting("country") if open_[0] else None,
+                       sleep=lambda s: None, policy="model")
+    guard.reading = True
+    guard.namer = lambda: ""                 # the reader could not identify it
+    answered = guard.clear(Driver(), "assign_army_front")
+    assert steps_run and answered[0]["answer"].startswith("first option")
+    open_[0] = True
+    guard.namer = lambda: "Second Vienna Award"
+    with pytest.raises(Exception, match="your country's event"):
+        guard.clear(Driver(), "assign_army_front")
