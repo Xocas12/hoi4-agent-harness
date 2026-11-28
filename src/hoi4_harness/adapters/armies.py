@@ -454,7 +454,8 @@ class ArmyLedger:
                 done = f"confirmed: {group.name} has a fallback line through the states"
             elif held:
                 if group.execution == EXECUTION_CODE[order.mode]:
-                    done = (f"confirmed: {group.name} holds a {held[0].kind} line through province "
+                    kind = "line" if held[0].kind == "line" else f"{held[0].kind} line"
+                    done = (f"confirmed: {group.name} holds a {kind} through province "
                             f"{order.target_province}, executing {order.mode}")
                     self.fronts[group.name] = o.zone
                 else:

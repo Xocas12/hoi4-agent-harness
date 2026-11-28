@@ -347,7 +347,7 @@ def test_the_save_with_the_plan_and_the_pace_confirms_and_lists_the_army(ledger)
     ledger.add(front_order(), at("1939.9.1", [group(plans=[])]))
     plan = ArmyPlan("line", [2, 3, 4], assigned=3)
     state = ledger.decorate(at("1939.9.3", [group(plans=[plan], execution=1)]))
-    assert "confirmed: alpha holds a line line through province 3, executing balanced" in (
+    assert "confirmed: alpha holds a line through province 3, executing balanced" in (
         state.order_status[0])
     assert state.delegated_armies == ["alpha"]
 
