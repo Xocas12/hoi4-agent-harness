@@ -102,8 +102,12 @@ What the session settled, through the harness (sovereign mode, the mailbox as th
   equipment seized", country events) and swallowed the clicks. The event guard now has an OCR
   probe for news windows and Ok popups (`event_windows.ocr = true`), and clicks the Ok it reads.
 
-Still open: A4 (create), A5 (drag to the card), A6 (ctrl+h release), and the pace click itself
-(sent, not yet confirmed changing an army's pace in a save).
+- **A6 holds**: `release_army` (the army, `ctrl+h`) and the next save said "confirmed: Army 4
+  carries out no plan".
+- **The pace click holds**: `set_army_execution` Army 7 rush, and the next save said "confirmed:
+  Army 7 executes rush".
+
+Still open: A4 (create an army from a box selection) and A5 (drag a selection onto an army).
 
 ## Live check (a person at the game, at war, not the model)
 
