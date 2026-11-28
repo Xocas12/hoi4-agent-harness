@@ -49,6 +49,7 @@ def _rig(tmp_path, political_power=200.0):
     game = FakeGame(tmp_path / "user", index=index, variance=0)
     game.paused = False
     game.world.state.political_power = political_power
+    game.world.state.war_support = game.war_support       # the state line says what the game holds
     reader = LogTailAdapter(game.log_path, country=game.country)
     game.emit_state()
     channel = ConsoleChannel(_Driver(), index=index, read_state=reader.read_state,
@@ -108,7 +109,7 @@ def test_a_law_change_checks_the_laws_conditions_replaces_the_old_law_and_charge
 
 def test_the_game_declines_a_law_whose_available_block_fails_and_nothing_is_charged(tmp_path):
     game, channel, _ = _rig(tmp_path)
-    game.war_support = 0.1                                          # war_economy needs > 0.5
+    game.war_support = 0.1          # war_economy needs > 0.5; the state line still says 0.6 (stale)
     result = _do(channel, "change_law", law="war_economy")
     assert not result.ok and result.error_kind == "rejected"
     assert "Nothing changed" in result.message
@@ -134,6 +135,26 @@ def test_a_law_a_player_cannot_pick_is_refused_before_anything_is_posted(tmp_pat
         result = _do(channel, "change_law", law=law)
         assert not result.ok and why in result.message and "nothing was sent" in result.message
     assert channel.inbox.pending == []
+
+
+def test_183_a_law_whose_war_support_threshold_the_state_line_shows_unmet_is_refused(tmp_path):
+    """Live 11-28: war_economy at 49% war support went out and came back 'unverified'; the state
+    line already showed the law's 'has_war_support > 0.5' unmet."""
+    game, channel, _ = _rig(tmp_path)
+    game.world.state.war_support = game.war_support = 0.49
+    game.emit_state()
+    result = _do(channel, "change_law", law="war_economy")
+    assert not result.ok and result.error_kind == "rejected"
+    assert "needs war support > 50%, 49% held" in result.message
+    assert "nothing was sent" in result.message and channel.inbox.pending == []
+
+
+def test_183_a_threshold_inside_an_or_is_left_to_the_game():
+    from hoi4_harness.modcontext import script as S
+    from hoi4_harness.policy_effects import top_thresholds
+
+    block = S.parse("available = { has_war_support > 0.5 OR = { has_stability > 0.9 } }")[0][2]
+    assert top_thresholds(block) == [("war_support", ">", 0.5)]
 
 
 def test_a_law_costing_more_than_you_hold_is_refused(tmp_path):
