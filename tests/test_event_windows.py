@@ -273,3 +273,11 @@ def test_the_config_takes_ocr_without_pixel_probes(tmp_path):
     from hoi4_harness.adapters.event_windows import guard_from_config
     guard = guard_from_config({"ocr": lambda: _lines("World News")}, tmp_path, sleep=lambda s: None)
     assert guard.probe().kind == "news"
+
+
+def test_ocr_slips_on_ok_and_world_news_still_count():
+    """Live 11-28 the "Research Finished!" popup's button read as "0k"."""
+    clock = [0.0]
+    for texts, kind in ((("RESEARCH FINISHED!", "0k"), "popup"), (("Wor1d News",), "news")):
+        clock[0] += 10
+        assert OcrProbe(lambda t=texts: _lines(*t), clock=lambda: clock[0])().kind == kind

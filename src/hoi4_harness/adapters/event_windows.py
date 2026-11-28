@@ -120,6 +120,10 @@ def _norm(text: str) -> str:
     return "".join(c for c in (text or "").lower() if c.isalnum())
 
 
+#: How OCR reads a lone "Ok"/"OK" button (live 11-28: "0k").
+OK_READINGS = frozenset({"ok", "0k", "o k", "okay"})
+
+
 class OcrProbe:
     """Reads the window kind from the screen's text: a "World News" title is a news window, a line
     that is just "OK" is a popup (live 11-28: the windows that pile up in a game the player owns
@@ -146,9 +150,10 @@ class OcrProbe:
             lines = []
         texts = [_norm(getattr(ln, "text", "")) for ln in lines]
         found = None
-        if "worldnews" in texts:
+        # OCR's usual slips: "0k" for "Ok" (seen live on "Research Finished!"), "Wor1d".
+        if any(("world" in t or "wor1d" in t) and "news" in t and len(t) <= 12 for t in texts):
             found = EventSighting("news")
-        elif "ok" in texts:
+        elif any(t in OK_READINGS for t in texts):
             found = EventSighting("popup")
         self._cached = (now, found)
         return found
