@@ -52,12 +52,13 @@ class ScanLayout:
     #: Header texts (case-insensitive, matched whole after trimming). Extend from a calibration run.
     section_names: tuple = (
         "major nation buffs", "foreign policy", "ai behavior", "ai behaviour", "ai behaviours",
-        "ai behavior rules", "game difficulty")
+        "ai behavior rules", "game difficulty", "covert actions", "gameplay rules", "game setup",
+        "ui", "ul", "peace score distribution")
     #: Live the headers read in capitals ("COVERT ACTIONS") and the rows in mixed case, so a line
     #: inside the panel that is all capitals (at least this many letters) is a header too: the
     #: section list is longer than any names given here (11-28: "Covert Actions", "Gameplay
-    #: Rules" were missing, and their rows were taken for Foreign Policy's).
-    caps_header_letters: int = 6
+    #: Rules" were missing, and their rows were taken for Foreign Policy's; then "UI", two letters).
+    caps_header_letters: int = 2
     #: A header whose text contains one of these is the AI behaviour section.
     ai_section: tuple = ("ai behavio",)
     #: Footer buttons' right edge to the panel's right edge, and the collapse arrow / dropdown

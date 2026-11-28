@@ -192,8 +192,8 @@ def test_160_headers_in_capitals_count_even_when_their_name_is_not_listed():
 
 def test_160_a_header_is_never_clicked_twice_when_the_next_one_is_unknown():
     fake = FakeLobby()
-    fake.sections.insert(2, ("Covert Actions", ["Coups", "Boosting Party Popularity"]))
-    fake.open.add("Covert Actions")
+    fake.sections.insert(2, ("Secret Rules", ["Coups", "Boosting Party Popularity"]))
+    fake.open.add("Secret Rules")
     sc, _ = scanner(fake, layout=ScanLayout(settle=0))
     with pytest.raises(ScanError, match="still looks open"):
         sc.run(["Germany"], ["Fascist"])
