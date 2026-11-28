@@ -208,3 +208,68 @@ def test_125_refuse_policy_still_closes_a_news_window_and_the_research_runs(tmp_
     play(world, Recorder(RESEARCH))
     assert not results(tmp_path)["start_research"]["is_error"]
     assert [a["kind"] for a in world.fake.event_answers] == ["news"]
+
+
+# --- the OCR probe (live 11-28: windows of every size piled up in a game the player owns) ----------
+
+from types import SimpleNamespace as _NS  # noqa: E402
+
+from hoi4_harness.adapters.event_windows import (  # noqa: E402
+    DEFAULT_ANSWERS,
+    CombinedProbe,
+    OcrProbe,
+)
+
+
+def _lines(*texts):
+    return [_NS(text=t) for t in texts]
+
+
+def test_the_ocr_probe_names_a_news_window_and_a_popup_and_nothing_else():
+    screens = [_lines("World News", "Great news!"), _lines("Belgian equipment seized", "OK"),
+               _lines("Army 6", "Hannover")]
+    clock = [0.0]
+    probe = OcrProbe(lambda: screens.pop(0), ttl=0, clock=lambda: clock[0])
+    kinds = []
+    for _ in range(3):
+        clock[0] += 1
+        seen = probe()
+        kinds.append(seen.kind if seen else None)
+    assert kinds == ["news", "popup", None]
+
+
+def test_the_ocr_probe_keeps_its_answer_for_ttl_and_invalidate_drops_it():
+    reads = []
+    clock = [0.0]
+    probe = OcrProbe(lambda: reads.append(1) or _lines("OK"), ttl=3, clock=lambda: clock[0])
+    probe()
+    probe()
+    assert len(reads) == 1
+    probe.invalidate()
+    probe()
+    assert len(reads) == 2
+    clock[0] += 5
+    probe()
+    assert len(reads) == 3
+
+
+def test_an_unreadable_screen_is_not_seen_as_a_window():
+    def boom():
+        raise RuntimeError("no OCR")
+    assert OcrProbe(boom)() is None
+
+
+def test_the_pixel_probe_comes_first_in_the_combined_probe():
+    combined = CombinedProbe(lambda: EventSighting("country"), lambda: EventSighting("news"))
+    assert combined().kind == "country"
+    assert CombinedProbe(lambda: None, lambda: EventSighting("popup"))().kind == "popup"
+
+
+def test_a_popup_is_answered_with_return():
+    assert DEFAULT_ANSWERS["popup"][0] == {"press": "enter"}
+
+
+def test_the_config_takes_ocr_without_pixel_probes(tmp_path):
+    from hoi4_harness.adapters.event_windows import guard_from_config
+    guard = guard_from_config({"ocr": lambda: _lines("World News")}, tmp_path, sleep=lambda s: None)
+    assert guard.probe().kind == "news"
