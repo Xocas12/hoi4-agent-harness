@@ -209,6 +209,7 @@ def test_the_mod_logs_intel_weekly_and_the_reader_keeps_it(tmp_path):
 def test_a_run_with_the_observer_gets_the_section_and_the_tool(save, grid):
     adapter = MockAdapter()
     adapter.state.country = "SWE"
+    adapter.date = __import__("datetime").date(1936, 3, 1)   # the save's date: a later save is not read
     env = HOI4Env(adapter, HarnessConfig())
     assert "inspect_world" not in env.allowed_actions
     env.attach_world(W.WorldObserver("SWE", save.parent, layer=grid))
