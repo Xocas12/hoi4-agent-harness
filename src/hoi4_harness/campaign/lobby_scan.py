@@ -185,10 +185,11 @@ class RuleScanner:
                 and (top is None or ln.y > top + 10)]
 
     def _title_y(self, page: OcrPage) -> int | None:
-        for line in page.lines:
-            if _same(line.text, self.layout.title, self.layout.match):
-                return line.y
-        return None
+        """The window title's y: the TOPMOST match, since the lobby's own "Custom Game Rules"
+        button reads the same (live 11-28 the button, at y 757, was taken for the title and every
+        row above it counted as outside the panel)."""
+        ys = [line.y for line in page.lines if _same(line.text, self.layout.title, self.layout.match)]
+        return min(ys) if ys else None
 
     def arrow(self, head: OcrLine, right: int) -> tuple[int, int]:
         if self.layout.arrow_side == "left":

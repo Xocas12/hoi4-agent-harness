@@ -365,3 +365,15 @@ def test_160_the_tick_is_told_from_the_empty_box_by_its_bright_pixels():
     for x in range(6, 20):                       # an orange stroke
         ticked.putpixel((x, 14), (230, 140, 40))
     assert lobby.box_is_ticked(ticked) and not lobby.box_is_ticked(empty)
+
+
+def test_160_the_lobbys_custom_game_rules_button_is_not_taken_for_the_title():
+    """Live 11-28: the button (same words, lower down) was read first and taken for the title,
+    so the Germany row counted as outside the panel and its value read as None."""
+    fake = FakeLobby()
+    base = fake.lines
+    fake.lines = lambda rect=None: [OcrLine("Custom Game Rules", 1689, 990, 174, 14)] + base(rect)
+    sc, lines = scanner(fake, layout=ScanLayout(settle=0))
+    sc.run(["Germany"], ["Fascist"])
+    assert fake.values["Germany"] == "Fascist" and fake.applied
+    assert any("now shows 'Fascist'" in line for line in lines)
