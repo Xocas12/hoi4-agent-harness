@@ -81,7 +81,7 @@ def steps_for(token: str | None, option: str | None,
                  "position of the close/confirm button not recorded yet"),
         ]
     steps += [
-        Step("historical_ai", "Historical AI Focuses box (toggle, assumed on at entry)",
+        Step("historical_ai", "Historical AI Focuses box (toggle; read first where it can be)",
              pick("historical_ai", default=HISTORICAL_BOX)),
         Step("start", "START", pick("start", default=START_BUTTON)),
     ]
@@ -108,11 +108,26 @@ def run_steps(steps: list[Step], clicker: Clicker, log: Callable[[str], None],
         if not clicker.in_front():
             raise LobbyError(f"the game window is not in front before '{step.label}'; stopped "
                              f"after {done} of {len(steps)} clicks, nothing more was clicked")
-        log(f"lobby: click {step.label} at {step.point}")
+        if step.key == "historical_ai" and hasattr(clicker, "box_ticked"):
+            # The box is a toggle: live 11-28 it came up unticked after a relaunch, and the blind
+            # click turned it ON. Read it, and click only to turn it off.
+            ticked = clicker.box_ticked(step.point)
+            if ticked is False:
+                log(f"lobby: {step.label} is already unticked; not clicked")
+                continue
+            log(f"lobby: {step.label} reads "
+                + ("ticked; clicking to untick it" if ticked else "unreadable; clicking (assumed on)"))
         clicker.click(step.point, step.label)
         done += 1
         pause(settle)
     return done
+
+
+def box_is_ticked(image) -> bool:
+    """A checkbox image is ticked when enough of its pixels are bright (the orange tick)."""
+    pixels = list(image.convert("RGB").getdata())
+    bright = sum(1 for r, g, b in pixels if r + g + b > 300)
+    return bright >= 6
 
 
 class LiveClicker:
@@ -136,6 +151,16 @@ class LiveClicker:
     def click(self, point: tuple[int, int], label: str) -> None:
         self._gui.moveTo(point[0], point[1], duration=self.move_duration)
         self._gui.click()
+
+    def box_ticked(self, point: tuple[int, int]) -> bool | None:
+        """Whether the checkbox at ``point`` shows its tick: the tick is bright orange, the empty
+        box near black (live 11-28 at 1920x1080: ticked 20 pixels over a channel sum of 300 in
+        the 26x28 box, max 407; unticked none, max 58). None when the screen cannot be read."""
+        try:
+            shot = self._gui.screenshot(region=(int(point[0]) - 12, int(point[1]) - 14, 26, 28))
+        except Exception:  # noqa: BLE001 - an unreadable screen falls back to the blind click
+            return None
+        return box_is_ticked(shot)
 
     def scroll(self, point: tuple[int, int], clicks: int) -> None:
         """Wheel at ``point``: positive clicks scroll up, negative down."""

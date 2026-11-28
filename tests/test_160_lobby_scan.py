@@ -302,7 +302,7 @@ def test_160_the_whole_lobby_path_opens_the_window_scans_then_ticks_the_box_and_
                              pause=lambda s: None)
     labels = [c[2] for c in fake.clicks()]
     assert labels[0] == "Custom Game Rules button"
-    assert labels[-2:] == ["Historical AI Focuses box (toggle, assumed on at entry)", "START"]
+    assert labels[-2:] == ["Historical AI Focuses box (toggle; read first where it can be)", "START"]
     assert "Apply" in labels and fake.values["Germany"] == "Fascist"
 
 
@@ -317,3 +317,51 @@ def test_160_the_lobby_scan_flags_set_the_config():
 
     args = build_parser().parse_args(["play", "--campaign", "--choose-path", "--lobby-calibrate"])
     assert args.lobby_calibrate and not getattr(args, "lobby_scan", False)
+
+
+# --- the Historical AI Focuses box is read before it is toggled (live 11-28) ---------------------
+
+
+class BoxClicker:
+    def __init__(self, ticked):
+        self.ticked, self.clicked = ticked, []
+
+    def in_front(self):
+        return True
+
+    def click(self, point, label):
+        self.clicked.append(label)
+
+    def box_ticked(self, point):
+        return self.ticked
+
+
+def _box_steps():
+    return [s for s in lobby.steps_for("GER_ai_behavior", "FASCIST", None, scan=True)
+            if s.key in ("historical_ai", "start")]
+
+
+def test_160_an_unticked_historical_box_is_left_alone():
+    """Live 11-28: after a relaunch the box came up unticked, and the blind toggle turned it on."""
+    clicker, lines = BoxClicker(False), []
+    lobby.run_steps(_box_steps(), clicker, lines.append, pause=lambda s: None)
+    assert clicker.clicked == ["START"]
+    assert any("already unticked; not clicked" in line for line in lines)
+
+
+def test_160_a_ticked_box_is_clicked_once_and_an_unreadable_one_as_before():
+    for state, says in ((True, "ticked; clicking"), (None, "unreadable; clicking")):
+        clicker, lines = BoxClicker(state), []
+        lobby.run_steps(_box_steps(), clicker, lines.append, pause=lambda s: None)
+        assert clicker.clicked[0].startswith("Historical AI Focuses box") and len(clicker.clicked) == 2
+        assert any(says in line for line in lines)
+
+
+def test_160_the_tick_is_told_from_the_empty_box_by_its_bright_pixels():
+    Image = pytest.importorskip("PIL.Image")
+
+    empty = Image.new("RGB", (26, 28), (18, 16, 15))
+    ticked = empty.copy()
+    for x in range(6, 20):                       # an orange stroke
+        ticked.putpixel((x, 14), (230, 140, 40))
+    assert lobby.box_is_ticked(ticked) and not lobby.box_is_ticked(empty)
