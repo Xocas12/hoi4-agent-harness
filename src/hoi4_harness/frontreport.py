@@ -130,8 +130,14 @@ class FrontHistory:
         if day is None:
             return False
         last_day = ordinal(self.last_date)
-        if last_day is not None and day <= last_day:
+        if last_day is not None and day == last_day:
             return False
+        if last_day is not None and day < last_day:
+            # An older save than the history's newest: the game was restarted or rewound, or the
+            # history came from another game (11-28: a 1940 snapshot in a 1939 campaign). What
+            # it holds is another timeline: start over from this save.
+            self.snapshots = []
+            self.since, self.open, self.closed = {}, {}, []
         enemies = set(world.enemies)
         taken: dict[str, set[int]] = {}
         lost: dict[str, set[int]] = {}

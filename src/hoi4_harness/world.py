@@ -998,8 +998,12 @@ class WorldObserver:
 
     def refresh(self, state: GameState) -> World | None:
         self.me = self._me(state)
-        path = newest_save(self.save_dir, state.date if state.date != "1936-01-01" else None,
-                           self.player)
+        # Bounded by the game's date whenever it is known, 1936-01-01 included: live 11-28 a
+        # campaign starting on that date read a 1940 save left in the folder by another run, and
+        # its front history then refused every real save as older (front report "first look"
+        # for months). The date counts as unknown only where the reader says so.
+        known = state.date and not (state.date == "1936-01-01" and not state.known("date"))
+        path = newest_save(self.save_dir, state.date if known else None, self.player)
         if path is None:
             return self.world
         key = (str(path), path.stat().st_mtime)

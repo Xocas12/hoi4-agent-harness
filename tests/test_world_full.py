@@ -599,6 +599,7 @@ def test_the_brief_stays_short_and_names_faction_wars_agency_fleet_air(save, gri
 def test_inspect_world_serves_every_new_view_and_the_catalog_lists_them(save, grid):
     adapter = MockAdapter()
     adapter.state.country = "SWE"
+    adapter.date = __import__("datetime").date(1936, 3, 1)   # the save's date: a later save is not read
     env = HOI4Env(adapter, HarnessConfig())
     env.attach_world(W.WorldObserver("SWE", save.parent, layer=grid))
     spec = next(a for a in ACTIONS if a.name == "inspect_world")
