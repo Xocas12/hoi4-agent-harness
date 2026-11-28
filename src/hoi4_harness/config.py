@@ -353,6 +353,10 @@ class HarnessConfig:
     #: Stop, with a reason, when the game log has grown by nothing for this long while
     #: the game should be running.
     campaign_silence_minutes: float = 20.0
+    #: How long the start keeps asking the mod for its first line before giving up. A game just
+    #: started from the lobby sits on "Initializing Game..." for minutes on a loaded PC
+    #: (11-28), and console lines typed then are lost; the request is repeated every 45 s.
+    campaign_start_wait_s: float = 600.0
     #: How long the focus guard waits for the game to come back to the front, in all,
     #: before it gives up and stops the run.
     campaign_focus_wait_minutes: float = 360.0
