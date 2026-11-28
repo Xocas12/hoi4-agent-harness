@@ -79,6 +79,10 @@ class ScanLayout:
     scrollbar_dx: int = 17
     title: str = "custom game rules"
     scrollbar_top_dy: int = 66
+    #: Collapse every section before looking for the AI behaviour one. Off by default: the
+    #: window keeps its sections' state between openings, a header OCR misses ("UI") makes an
+    #: open section look like its neighbour's, and the scrollbar reaches the row anyway.
+    collapse_first: bool = False
     #: Wheel clicks per scroll step; 0 = do not use the wheel. Live the wheel did not scroll this
     #: list, and the tooltip it raised changed the screen, which read as a scroll.
     wheel_clicks: int = 0
@@ -315,8 +319,22 @@ class RuleScanner:
         wanted_opts = [o for o in option_labels if o]
         page, head = self.find(lambda ln: any(a in norm(ln.text) for a in self.layout.ai_section)
                                and len(norm(ln.text)) < 40, "the AI behaviour section header")
-        right, _ = self.geometry(page)
-        self.click(self.arrow(head, right), f"expand '{head.text}'")
+        is_ai = lambda ln: any(a in norm(ln.text) for a in self.layout.ai_section)  # noqa: E731
+        right, footer_top = self.geometry(page)
+        below = [ln for ln in self.body(page, footer_top) if ln.y > head.bottom]
+        if not below and self.scroll(True, page):
+            # The header is the last line shown: whether it is open shows only below it.
+            page = self.read()
+            right, footer_top = self.geometry(page)
+            heads = [h for h in self.headers(page) if is_ai(h)]
+            if not heads:
+                raise ScanError("the AI behaviour header went out of view after one scroll step")
+            head = heads[0]
+            below = [ln for ln in self.body(page, footer_top) if ln.y > head.bottom]
+        if below and not self._is_header(below[0]):
+            self.log(f"lobby scan: '{head.text}' is open ('{below[0].text}' under it)")
+        else:
+            self.click(self.arrow(head, right), f"expand '{head.text}'")
         page, row = self.find(lambda ln: not self._is_header(ln) and any(
                                   _same(ln.text, label, self.layout.match)
                                   for label in row_labels if label),
@@ -373,7 +391,8 @@ class RuleScanner:
         if self.calibrate:
             self.report()
             return 0
-        self.collapse_all()
+        if self.layout.collapse_first:
+            self.collapse_all()
         self.set_rule(row_labels, option_labels)
         self.apply()
         return self.clicks

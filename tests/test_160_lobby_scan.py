@@ -133,7 +133,8 @@ def scanner(fake, **kwargs):
 
 def test_160_the_scan_collapses_every_section_finds_the_row_and_sets_the_option():
     fake = FakeLobby()
-    sc, lines = scanner(fake)
+    sc, lines = scanner(fake, layout=ScanLayout(settle=0, wheel_clicks=5, drag_step=160,
+                                                collapse_first=True))
     sc.run(["Germany", "GER_ai_behavior"], ["Fascist"])
     assert fake.values["Germany"] == "Fascist"
     assert fake.applied
@@ -157,6 +158,7 @@ def test_160_the_live_layout_clicks_left_of_the_header_drags_and_never_the_reset
     did not scroll and its tooltip read as a scroll), the scrollbar under the title, and only
     lines inside the panel counted (the lobby behind it is read too)."""
     fake = FakeLobby()
+    fake.open.discard("AI Behavior")
     sc, lines = scanner(fake, layout=ScanLayout(settle=0))
     sc.run(["Germany", "GER_ai_behavior"], ["Fascist"])
     assert fake.values["Germany"] == "Fascist" and fake.applied
@@ -171,7 +173,7 @@ def test_160_the_live_layout_clicks_left_of_the_header_drags_and_never_the_reset
 
 def test_160_the_old_right_end_arrow_hits_the_reset_icon_and_stops():
     fake = FakeLobby()
-    sc, _ = scanner(fake, layout=ScanLayout(settle=0, arrow_side="right"))
+    sc, _ = scanner(fake, layout=ScanLayout(settle=0, arrow_side="right", collapse_first=True))
     with pytest.raises(ScanError, match="changed nothing"):
         sc.run(["Germany"], ["Fascist"])
     assert fake.resets == 1 and not fake.applied
@@ -183,7 +185,7 @@ def test_160_headers_in_capitals_count_even_when_their_name_is_not_listed():
     fake = FakeLobby()
     fake.sections.insert(2, ("COVERT ACTIONS", ["Coups", "Boosting Party Popularity"]))
     fake.open.add("COVERT ACTIONS")
-    sc, _ = scanner(fake, layout=ScanLayout(settle=0))
+    sc, _ = scanner(fake, layout=ScanLayout(settle=0, collapse_first=True))
     sc.run(["Germany"], ["Fascist"])
     assert fake.values["Germany"] == "Fascist"
     collapsed = [c[2] for c in fake.clicks() if c[2].startswith("collapse")]
@@ -194,11 +196,25 @@ def test_160_a_header_is_never_clicked_twice_when_the_next_one_is_unknown():
     fake = FakeLobby()
     fake.sections.insert(2, ("Secret Rules", ["Coups", "Boosting Party Popularity"]))
     fake.open.add("Secret Rules")
-    sc, _ = scanner(fake, layout=ScanLayout(settle=0))
+    sc, _ = scanner(fake, layout=ScanLayout(settle=0, collapse_first=True))
     with pytest.raises(ScanError, match="still looks open"):
         sc.run(["Germany"], ["Fascist"])
     clicked = [c[2] for c in fake.clicks() if c[2].startswith("collapse")]
     assert len(clicked) == len(set(clicked))
+
+
+def test_160_by_default_only_the_ai_section_is_touched_whatever_state_the_window_kept():
+    """Live 11-28 the window kept the sections as the last run left them, and a missed header
+    ('UI') made an open section look like its neighbour's. By default nothing is collapsed: an
+    open AI section is left open, a closed one is opened, once."""
+    for open_ai in (True, False):
+        fake = FakeLobby(open_sections=["Foreign Policy"] + (["AI Behavior"] if open_ai else []))
+        sc, lines = scanner(fake, layout=ScanLayout(settle=0))
+        sc.run(["Germany"], ["Fascist"])
+        assert fake.values["Germany"] == "Fascist" and fake.applied
+        toggles = [c[2] for c in fake.clicks() if c[2].startswith(("collapse", "expand"))]
+        assert toggles == ([] if open_ai else ["expand 'AI Behavior'"])
+        assert "Foreign Policy" in fake.open
 
 
 def test_160_an_option_that_is_already_set_is_left_alone():
@@ -221,7 +237,7 @@ def test_160_every_click_is_behind_the_window_in_front_check():
 
 def test_160_a_click_that_changes_nothing_stops_the_scan_instead_of_toggling_again():
     fake = FakeLobby()
-    layout = ScanLayout(settle=0, arrow_left_dx=300)     # a wrong arrow offset
+    layout = ScanLayout(settle=0, arrow_left_dx=300, collapse_first=True)     # a wrong arrow offset
     sc, _ = scanner(fake, layout=layout)
     with pytest.raises(ScanError, match="changed nothing"):
         sc.run(["Germany"], ["Fascist"])
