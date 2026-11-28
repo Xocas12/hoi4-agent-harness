@@ -46,6 +46,9 @@ class PolicyPlan:
     nonce: str = ""
     #: What the result says when the game logged the marker.
     done: str = ""
+    #: Top-level thresholds of the law's ``available`` block the state line can check before
+    #: anything is sent: ``(field, op, value)`` with field ``war_support`` or ``stability``.
+    requires: list = field(default_factory=list)
 
     @property
     def executable(self) -> bool:
@@ -104,6 +107,38 @@ def _inline(*blocks) -> str:
 # --- laws ---------------------------------------------------------------------------------
 
 
+_THRESHOLDS = {"has_war_support": "war_support", "has_stability": "stability"}
+
+
+def top_thresholds(block) -> list[tuple[str, str, float]]:
+    """``has_war_support > 0.5`` and ``has_stability`` comparisons at the TOP level of a block
+    (all ANDed there). Ones inside OR / NOT / if are left to the game."""
+    out = []
+    for item in block or []:
+        if not isinstance(item, tuple) or len(item) != 3:
+            continue
+        key, op, value = item
+        if key in _THRESHOLDS and op in (">", "<") and isinstance(value, str):
+            try:
+                out.append((_THRESHOLDS[key], op, float(value)))
+            except ValueError:
+                continue
+    return out
+
+
+def threshold_failure(requires, state) -> str | None:
+    """Why the state line already shows a law's threshold unmet, or None."""
+    names = {"war_support": "war support", "stability": "stability"}
+    for field_name, op, value in requires or []:
+        if not state.known(field_name):
+            continue
+        held = getattr(state, field_name)
+        if (op == ">" and not held > value) or (op == "<" and not held < value):
+            return (f"needs {names[field_name]} {op} {value:.0%}, {held:.0%} held "
+                    "(the law's available block)")
+    return None
+
+
 def plan_law(law: dict, siblings: list[dict], country: str, *, effect_command: str = "eval_effect",
              console: bool = True, dlcs=None) -> PolicyPlan:
     """The line that changes ``country``'s ``law.category`` group to ``law``, or why it cannot.
@@ -150,9 +185,11 @@ def plan_law(law: dict, siblings: list[dict], country: str, *, effect_command: s
     unchecked = [COST_MODIFIER_NOTE.format(names="the law group's <group>_cost_factor, "
                                                 "political_power_cost"),
                  "the law you leave being known: whichever of the group is held is replaced"]
-    return _finish(country, guard, body.strip(), cost, unchecked,
+    plan = _finish(country, guard, body.strip(), cost, unchecked,
                    f"law changed to {ident}" + (f": {cost:g} political power spent" if cost else ""),
                    effect_command, console)
+    plan.requires = top_thresholds(law.get("available") or [])
+    return plan
 
 
 # --- advisors -----------------------------------------------------------------------------

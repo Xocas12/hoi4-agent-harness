@@ -855,6 +855,13 @@ class ConsoleChannel:
                 if state.political_power < plan.cost:
                     raise Refused(f"{law} costs {plan.cost:g} political power, "
                                   f"{state.political_power:g} held")
+            # Live 11-28: war_economy at 49% war support went out and came back "unverified";
+            # the game's own condition (has_war_support > 0.5) was unmet and the state line said so.
+            from ..policy_effects import threshold_failure
+
+            unmet = threshold_failure(plan.requires, state)
+            if unmet:
+                raise Refused(f"{law} {unmet}")
         else:
             state_arg = args.get("state")
             if state_arg is not None and self.index is not None and self.index.states:
