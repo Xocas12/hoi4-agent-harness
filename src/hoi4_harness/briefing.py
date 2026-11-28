@@ -309,6 +309,19 @@ def read_save_world(index, country: str, save: Path, layer=None, majors: int = 1
     return W.read_world(save, country, layer=layer, also=chosen)
 
 
+def _dlc_text(playset) -> str:
+    """The active DLCs for the dossier. Live 11-28 the briefing said "the dossier does not state
+    which DLCs are active" and hedged every DLC-gated path, while the run knew all 19."""
+    active = playset.dlcs if playset is not None else None
+    if active is None:
+        return "
+DLCs: not known for this run (the game's dlc folder and log were not read)"
+    names = sorted(active)
+    return (f"
+DLCs active ({len(names)}): " + ", ".join(names)
+            + ". Content that needs a DLC not in this list does not exist in this game.")
+
+
 def build_dossier(config, index, country: str, *, save: Path | None = None, layer=None,
                   offline: bool = True, opener=None, cache_dir: Path | None = None,
                   previous: tuple[str, str] | None = None, world=None,
@@ -326,7 +339,8 @@ def build_dossier(config, index, country: str, *, save: Path | None = None, laye
         "None given. The player chooses its own course; give the paths evenly.")
     playset = index.playset if index is not None else None
     add("Playset", (playset.name if playset else "unknown")
-        + (f"; mods: {', '.join(m.name for m in playset.mods)}" if playset and playset.mods else ""))
+        + (f"; mods: {', '.join(m.name for m in playset.mods)}" if playset and playset.mods else "")
+        + _dlc_text(playset))
 
     if world is None and save is not None:
         try:
