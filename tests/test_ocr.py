@@ -147,3 +147,15 @@ def test_the_real_engine_reads_an_image_drawn_by_the_test(tmp_path):
     assert abs(title.x - 60) <= 6 and abs(title.y - 20) <= 8      # boxes are in the image's pixels
     option = found["Protest loudly"]
     assert abs(option.x - 230) <= 6 and abs(option.y - 150) <= 8
+
+
+def test_the_script_output_is_read_as_utf8_whatever_the_console_code_page():
+    """Live 11-28: the game window held text the cp1252 default could not decode (byte 0x81),
+    the reader thread died and the read came back empty."""
+    runner = Runner(payload(lines=[]), payload())
+    ocr = WindowsOcr(runner=runner, platform="win32")
+    ocr.read(RECT)
+    for _, kw in runner.calls:
+        assert kw["encoding"] == "utf-8" and kw["errors"] == "replace"
+    from hoi4_harness.adapters import ocr as ocr_module
+    assert "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8" in ocr_module._SCRIPT
