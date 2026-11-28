@@ -12,6 +12,13 @@ written down (``harness_saves.json`` in the run directory) with its size and mod
 time, and deleted only while the file still has exactly those: a save the person
 overwrote, or anything never recorded, is never touched. Everything else in the folder,
 the person's saves above all, is not looked at beyond its name.
+
+One exception to "a new name": the game names a save by its date and hour, so a second run
+over the same dates writes over a file of the same name (11-28: two runs from 1936-01-01, and
+the run's first save was never claimed, so the lobby rule was never read back from it). A
+file that was there already but whose modification time changed after ``savegame`` was sent is
+claimed too, as
+``replaced``: it is read like any other, but never deleted, since the name was the person's.
 """
 
 from __future__ import annotations
@@ -81,7 +88,15 @@ class SaveTracker:
 
     def before_send(self, date: str) -> None:
         """Call just before ``savegame`` is sent: remember what was there already."""
-        self.data["pending"] = {"before": sorted(self._listing()), "at": self.clock(), "date": date}
+        listing = sorted(self._listing())
+        stamps = {}
+        for name in listing:
+            if SAVEGAME_NAME.match(name):
+                record = _stat_record(self.save_dir / name)
+                if record:
+                    stamps[name] = record["mtime_ns"]
+        self.data["pending"] = {"before": listing, "stamps": stamps, "at": self.clock(),
+                                "date": date}
         self._write()
 
     def collect(self) -> None:
@@ -91,19 +106,26 @@ class SaveTracker:
             return
         known = {s["name"] for s in self.data["saves"]}
         before = set(pending.get("before", []))
-        for name in sorted(self._listing() - before - known):
+        stamps = pending.get("stamps") or {}
+        for name in sorted(self._listing() - known):
             if not SAVEGAME_NAME.match(name):
                 continue
             record = _stat_record(self.save_dir / name)
-            if record:
+            if not record:
+                continue
+            if name not in before:
                 self.data["saves"].append({**record, "date": pending.get("date")})
                 self._say(f"recovery save on disk: {name}")
+            elif name in stamps and record["mtime_ns"] != stamps[name]:
+                self.data["saves"].append({**record, "date": pending.get("date"), "replaced": True})
+                self._say(f"recovery save on disk: {name} (written over an older file of that "
+                          "name, so it is read but never deleted)")
         # A save may still be growing: refresh the claimed records inside the window only.
         inside = self.clock() - float(pending.get("at", 0)) <= CLAIM_SECONDS
         if inside:
             for saved in self.data["saves"]:
                 fresh = _stat_record(self.save_dir / saved["name"])
-                if fresh and saved["name"] not in before:
+                if fresh and (saved["name"] not in before or saved.get("replaced")):
                     saved.update(size=fresh["size"], mtime_ns=fresh["mtime_ns"])
         else:
             self.data["pending"] = None
@@ -120,7 +142,7 @@ class SaveTracker:
         keep = {saves[0]["name"], *(s["name"] for s in saves[-self.keep:])}
         removed: list[str] = []
         for saved in list(saves):
-            if saved["name"] in keep:
+            if saved["name"] in keep or saved.get("replaced"):
                 continue
             path = self.save_dir / saved["name"]
             now = _stat_record(path)

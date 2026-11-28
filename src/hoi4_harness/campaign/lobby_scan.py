@@ -52,17 +52,40 @@ class ScanLayout:
     #: Header texts (case-insensitive, matched whole after trimming). Extend from a calibration run.
     section_names: tuple = (
         "major nation buffs", "foreign policy", "ai behavior", "ai behaviour", "ai behaviours",
-        "ai behavior rules", "game difficulty")
+        "ai behavior rules", "game difficulty", "covert actions", "gameplay rules", "game setup",
+        "ui", "ul", "peace score distribution")
+    #: Live the headers read in capitals ("COVERT ACTIONS") and the rows in mixed case, so a line
+    #: inside the panel that is all capitals (at least this many letters) is a header too: the
+    #: section list is longer than any names given here (11-28: "Covert Actions", "Gameplay
+    #: Rules" were missing, and their rows were taken for Foreign Policy's; then "UI", two letters).
+    caps_header_letters: int = 2
     #: A header whose text contains one of these is the AI behaviour section.
     ai_section: tuple = ("ai behavio",)
     #: Footer buttons' right edge to the panel's right edge, and the collapse arrow / dropdown
     #: click point measured leftwards from the panel's right edge.
     panel_pad: int = 40
+    #: Where a section's collapse arrow is. Live (1.20, 11-28) it sits LEFT of the header text
+    #: (``arrow_left_dx`` px before it); the icon at the header's right end resets the section,
+    #: so "right" (``arrow_dx`` from the panel's right edge) is only for another layout.
+    arrow_side: str = "left"
+    arrow_left_dx: int = 28
     arrow_dx: int = 30
     dropdown_dx: int = 130
-    #: Scrollbar x, relative to the panel's right edge (positive = right of it), and the wheel.
-    scrollbar_dx: int = 10
-    wheel_clicks: int = 5
+    #: Lines left of the Apply button by more than this are outside the panel (the lobby behind
+    #: it is read too: the country panel, the difficulty row).
+    panel_left_pad: int = 60
+    #: Scrollbar x, relative to the panel's right edge (positive = right of it); its top, below
+    #: the window's title line. Live: x 1364 for an edge of 1347, top 188 for a title at 122.
+    scrollbar_dx: int = 17
+    title: str = "custom game rules"
+    scrollbar_top_dy: int = 66
+    #: Collapse every section before looking for the AI behaviour one. Off by default: the
+    #: window keeps its sections' state between openings, a header OCR misses ("UI") makes an
+    #: open section look like its neighbour's, and the scrollbar reaches the row anyway.
+    collapse_first: bool = False
+    #: Wheel clicks per scroll step; 0 = do not use the wheel. Live the wheel did not scroll this
+    #: list, and the tooltip it raised changed the screen, which read as a scroll.
+    wheel_clicks: int = 0
     drag_step: int = 160
     max_passes: int = 60
     max_scrolls: int = 40
@@ -136,15 +159,45 @@ class RuleScanner:
         return right, min(line.y for line in footer.values())
 
     def headers(self, page: OcrPage) -> list[OcrLine]:
-        return sorted((ln for ln in page.lines if any(
-            _same(ln.text, name, self.layout.match) for name in self.layout.section_names)),
-            key=lambda ln: ln.y)
+        return sorted((ln for ln in self._inside(page) if self._is_header(ln)), key=lambda ln: ln.y)
 
     def _is_header(self, line: OcrLine) -> bool:
-        return any(_same(line.text, name, self.layout.match) for name in self.layout.section_names)
+        if any(_same(line.text, name, self.layout.match) for name in self.layout.section_names):
+            return True
+        letters = [c for c in line.text if c.isalpha()]
+        need = self.layout.caps_header_letters
+        return bool(need) and len(letters) >= need and all(c.isupper() for c in letters)
+
+    def _bounds(self, page: OcrPage) -> tuple[int, int]:
+        """``(left, right)`` of the panel: from the Apply button and the footer's right end."""
+        footer = self._footer(page)
+        right = max(line.x + line.w for line in footer.values()) + self.layout.panel_pad
+        left = footer["apply"].x - self.layout.panel_left_pad if "apply" in footer else 0
+        return left, right
+
+    def _inside(self, page: OcrPage):
+        try:
+            left, right = self._bounds(page)
+        except ValueError:                      # no footer: geometry() reports it
+            return list(page.lines)
+        top = self._title_y(page)
+        return [ln for ln in page.lines if ln.x >= left and ln.x + ln.w <= right
+                and (top is None or ln.y > top + 10)]
+
+    def _title_y(self, page: OcrPage) -> int | None:
+        for line in page.lines:
+            if _same(line.text, self.layout.title, self.layout.match):
+                return line.y
+        return None
+
+    def arrow(self, head: OcrLine, right: int) -> tuple[int, int]:
+        if self.layout.arrow_side == "left":
+            return head.x - self.layout.arrow_left_dx, head.centre[1]
+        return right - self.layout.arrow_dx, head.centre[1]
 
     def body(self, page: OcrPage, footer_top: int) -> list[OcrLine]:
-        return sorted((ln for ln in page.lines if ln.y + ln.h <= footer_top), key=lambda ln: ln.y)
+        return sorted((ln for ln in self._inside(page) if ln.y + ln.h <= footer_top),
+                      key=lambda ln: ln.y)
 
     @staticmethod
     def signature(page: OcrPage) -> tuple:
@@ -173,7 +226,7 @@ class RuleScanner:
         rect = self.window_rect()
         anchor = (right - 300, (rect[1] + footer_top) // 2)
         before = self.signature(page)
-        if self._wheel_works is not False and hasattr(self.clicker, "scroll"):
+        if self.layout.wheel_clicks and self._wheel_works is not False and hasattr(self.clicker, "scroll"):
             self._guard("scroll the list")
             self.clicker.scroll(anchor, -self.layout.wheel_clicks if down else self.layout.wheel_clicks)
             self.pause(self.layout.settle)
@@ -185,7 +238,9 @@ class RuleScanner:
                 self.log("lobby scan: the mouse wheel did not scroll the list; dragging the scrollbar")
         if not hasattr(self.clicker, "drag"):
             return False
-        x, top = right + self.layout.scrollbar_dx, rect[1] + 60
+        title = self._title_y(page)
+        top = title + self.layout.scrollbar_top_dy if title is not None else rect[1] + 60
+        x = right + self.layout.scrollbar_dx
         if self._thumb is None:
             self._thumb = top
         target = self._thumb + (self.layout.drag_step if down else -self.layout.drag_step)
@@ -209,6 +264,7 @@ class RuleScanner:
     def collapse_all(self) -> int:
         """Collapse every section; returns the number of arrows clicked."""
         clicked, passes = 0, 0
+        done: set[str] = set()
         self.to_top()
         while passes < self.layout.max_passes:
             passes += 1
@@ -227,14 +283,21 @@ class RuleScanner:
                 if self.scroll(True, page):
                     continue
                 return clicked
+            if norm(expanded.text) in done:
+                # A collapse arrow is a toggle: a second click would open it again. Rows still
+                # under a header already collapsed mean the next header was not recognised.
+                raise ScanError(f"'{expanded.text}' still looks open after its arrow was clicked; "
+                                "the header below it is probably not recognised (run the "
+                                "calibration; add it to scan_section_names). Nothing more clicked")
+            done.add(norm(expanded.text))
             before = self.signature(page)
-            self.click((right - self.layout.arrow_dx, expanded.centre[1]),
-                       f"collapse '{expanded.text}'")
+            self.click(self.arrow(expanded, right), f"collapse '{expanded.text}'")
             clicked += 1
             if self.signature(self.read()) == before:
                 raise ScanError(f"clicking the collapse arrow of '{expanded.text}' changed nothing "
-                                f"on screen; arrow_dx={self.layout.arrow_dx} is probably wrong "
-                                "(run the calibration; scan_arrow_dx in campaign_lobby_points)")
+                                f"on screen; the arrow offset ({self.layout.arrow_side}) is probably "
+                                "wrong (run the calibration; scan_arrow_left_dx / scan_arrow_dx in "
+                                "campaign_lobby_points)")
         raise ScanError(f"sections were still open after {self.layout.max_passes} passes")
 
     def find(self, match: Callable[[OcrLine], bool], what: str) -> tuple[OcrPage, OcrLine]:
@@ -256,8 +319,22 @@ class RuleScanner:
         wanted_opts = [o for o in option_labels if o]
         page, head = self.find(lambda ln: any(a in norm(ln.text) for a in self.layout.ai_section)
                                and len(norm(ln.text)) < 40, "the AI behaviour section header")
-        right, _ = self.geometry(page)
-        self.click((right - self.layout.arrow_dx, head.centre[1]), f"expand '{head.text}'")
+        is_ai = lambda ln: any(a in norm(ln.text) for a in self.layout.ai_section)  # noqa: E731
+        right, footer_top = self.geometry(page)
+        below = [ln for ln in self.body(page, footer_top) if ln.y > head.bottom]
+        if not below and self.scroll(True, page):
+            # The header is the last line shown: whether it is open shows only below it.
+            page = self.read()
+            right, footer_top = self.geometry(page)
+            heads = [h for h in self.headers(page) if is_ai(h)]
+            if not heads:
+                raise ScanError("the AI behaviour header went out of view after one scroll step")
+            head = heads[0]
+            below = [ln for ln in self.body(page, footer_top) if ln.y > head.bottom]
+        if below and not self._is_header(below[0]):
+            self.log(f"lobby scan: '{head.text}' is open ('{below[0].text}' under it)")
+        else:
+            self.click(self.arrow(head, right), f"expand '{head.text}'")
         page, row = self.find(lambda ln: not self._is_header(ln) and any(
                                   _same(ln.text, label, self.layout.match)
                                   for label in row_labels if label),
@@ -289,14 +366,17 @@ class RuleScanner:
         self.log(f"lobby scan: {row.text} now shows {shown!r}")
 
     def _find_again(self, page: OcrPage, row_labels: list[str]):
-        for line in page.lines:
+        for line in self._inside(page):
             if any(_same(line.text, label, self.layout.match) for label in row_labels if label):
                 return page, line
         return page, None
 
     def _row_value(self, page: OcrPage, row: OcrLine, right: int) -> str | None:
         """The text on the row's line to the right of its label (the dropdown's shown value)."""
-        same_line = [ln for ln in page.lines if ln is not row and ln.x > row.x + row.w
+        # Inside the panel only: the lobby behind it has text at the same heights (11-28 the
+        # check read 'Next Election Never' from the country panel as Germany's value).
+        same_line = [ln for ln in self._inside(page) if ln is not row and ln.x > row.x + row.w
+                     and ln.x + ln.w <= right
                      and abs(ln.centre[1] - row.centre[1]) <= max(row.h, ln.h) // 2 + 2]
         return " ".join(ln.text for ln in sorted(same_line, key=lambda ln: ln.x)) or None
 
@@ -314,7 +394,8 @@ class RuleScanner:
         if self.calibrate:
             self.report()
             return 0
-        self.collapse_all()
+        if self.layout.collapse_first:
+            self.collapse_all()
         self.set_rule(row_labels, option_labels)
         self.apply()
         return self.clicks
@@ -327,8 +408,12 @@ class RuleScanner:
         try:
             right, footer_top = self.geometry(page)
             self.log(f"lobby calibration: panel right edge {right}, footer top {footer_top}, "
-                     f"arrow click x {right - self.layout.arrow_dx}, dropdown x "
-                     f"{right - self.layout.dropdown_dx}")
+                     f"panel left edge {self._bounds(page)[0]}, dropdown x "
+                     f"{right - self.layout.dropdown_dx}, scrollbar x "
+                     f"{right + self.layout.scrollbar_dx}")
+            for head in self.headers(page):
+                self.log(f"lobby calibration: arrow of {head.text!r} at {self.arrow(head, right)} "
+                         f"({self.layout.arrow_side})")
         except ScanError as exc:
             self.log(f"lobby calibration: {exc}")
         self.log("lobby calibration: headers recognised: "

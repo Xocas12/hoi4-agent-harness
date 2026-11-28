@@ -116,3 +116,27 @@ def test_an_autosave_or_named_save_in_the_window_is_never_claimed(tmp_path):
         take(tracker, saves, f"GER_1937_{n:02d}_01_14.hoi4", f"1937-{n:02d}-01")
     tracker.prune()
     assert (saves / "autosave.hoi4").exists() and (saves / "my germany.hoi4").exists()
+
+
+def test_a_save_written_over_an_older_file_of_the_same_name_is_claimed_but_never_deleted(tmp_path):
+    """The game names saves by date: a second run from 1936-01-01 writes over the first run's
+    GER_1936_01_01_12.hoi4 (live 11-28), which was then never claimed or read."""
+    import os
+    import time
+
+    saves, run = dirs(tmp_path)
+    old = make(saves, "GER_1936_01_01_12.hoi4", size=5)
+    os.utime(old, (time.time() - 86400, time.time() - 86400))   # from an earlier run
+    untouched = make(saves, "GER_1936_02_01_12.hoi4", size=5)
+    os.utime(untouched, (time.time() - 86400, time.time() - 86400))
+    tracker = SaveTracker(run, saves, keep=1)
+    tracker.before_send("1936-01-01")
+    make(saves, "GER_1936_01_01_12.hoi4", size=50)               # the game writes over it
+    tracker.collect()
+    claimed = tracker.data["saves"]
+    assert [s["name"] for s in claimed] == ["GER_1936_01_01_12.hoi4"] and claimed[0]["replaced"]
+    for n in range(4):
+        take(tracker, saves, f"GER_1937_{n + 1:02d}_01_14.hoi4", f"1937-{n + 1:02d}-01")
+    tracker.prune()
+    assert old.exists() and untouched.exists()
+    assert "GER_1936_02_01_12.hoi4" not in {s["name"] for s in tracker.data["saves"]}

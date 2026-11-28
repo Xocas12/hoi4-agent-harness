@@ -684,13 +684,23 @@ def begin(env: HOI4Env, config: HarnessConfig, log: CampaignLog,
             raise CampaignStartError(
                 f"{exc} Pass --country, so the harness can ask the mod for a first line.") from exc
         log.line("no telemetry in game.log yet: asking the mod for a line")
-        console.send_lines(console.refresh_lines(config.country.upper()))
-        try:
-            env.reset()
-        except RuntimeError as exc2:
-            raise CampaignStartError(
-                f"the game logs nothing from the LLM Bridge mod after a request ({exc2}). "
-                "Is the mod enabled, and HOI4_LOG_PATH the live game.log?") from exc2
+        waited, step = 0.0, 45.0
+        while True:
+            console.send_lines(console.refresh_lines(config.country.upper()))
+            try:
+                env.reset()
+                break
+            except RuntimeError as exc2:
+                if waited >= float(config.campaign_start_wait_s or 0):
+                    raise CampaignStartError(
+                        f"the game logs nothing from the LLM Bridge mod after requests for "
+                        f"{waited:.0f} s ({exc2}). Is the mod enabled, and HOI4_LOG_PATH the "
+                        "live game.log?") from exc2
+                # Still loading (a lobby START takes minutes on a loaded PC): ask again.
+                log.line(f"no line yet after {waited:.0f} s: the game may still be loading; "
+                         f"asking again in {step:.0f} s")
+                sleep(step)
+                waited += step
     state = env.read_state()
     tag = (state.country if state.country and state.country != "___" else config.country) or ""
     if not tag:

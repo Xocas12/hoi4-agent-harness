@@ -75,22 +75,28 @@ class SetupError(Exception):
 def list_processes() -> list[str]:
     """Image names of the running processes. Read-only; raises SetupError if unreadable."""
     if sys.platform == "win32":
-        command = ["tasklist", "/FO", "CSV", "/NH"]
+        # Filtered by image name: the unfiltered list took over 200 s on a loaded PC (11-27, 11-28)
+        # and timed out, while the filtered one answers in about a second.
+        commands = [["tasklist", "/FI", "IMAGENAME eq hoi4.exe", "/FO", "CSV", "/NH"]]
     else:
-        command = ["ps", "-A", "-o", "comm="]
-    try:
-        out = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True).stdout
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise SetupError(f"cannot read the process list ({type(exc).__name__}), so I cannot "
-                         "tell whether HOI4 is running; refusing") from exc
+        commands = [["ps", "-A", "-o", "comm="]]
     names = []
-    for line in out.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        if sys.platform == "win32":
-            line = line.split('","')[0].strip('"')
-        names.append(Path(line).name)
+    for command in commands:
+        try:
+            out = subprocess.run(command, capture_output=True, text=True, timeout=60,
+                                 check=True).stdout
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise SetupError(f"cannot read the process list ({type(exc).__name__}), so I cannot "
+                             "tell whether HOI4 is running; refusing") from exc
+        for line in out.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if sys.platform == "win32":
+                if not line.startswith('"'):        # "INFO: No tasks are running ..."
+                    continue
+                line = line.split('","')[0].strip('"')
+            names.append(Path(line).name)
     return names
 
 

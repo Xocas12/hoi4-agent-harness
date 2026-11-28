@@ -17,6 +17,7 @@ spec.loader.exec_module(ls)
 
 NOT_RUNNING = lambda: ["explorer.exe", "hoi4-harness", "python.exe"]  # noqa: E731
 RUNNING = lambda: ["explorer.exe", "hoi4.exe"]  # noqa: E731
+REAL_LIST_PROCESSES = ls.list_processes
 
 
 @pytest.fixture(autouse=True)
@@ -280,3 +281,23 @@ def test_without_user_dir_the_harness_discovery_is_used_and_a_miss_is_an_error(m
 
 def test_a_named_user_dir_that_does_not_exist_is_an_error_with_no_fallback(tmp_path, capsys):
     assert ls.main(["prepare", "--user-dir", str(tmp_path / "missing")], lister=NOT_RUNNING) == 2
+
+
+def test_list_processes_filters_by_image_name_on_windows(monkeypatch):
+    """The unfiltered tasklist timed out on a loaded PC; the check asks only for hoi4.exe."""
+    calls = []
+
+    class Done:
+        def __init__(self, stdout):
+            self.stdout = stdout
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return Done('INFO: No tasks are running which match the specified criteria.\n'
+                    if len(calls) == 1 else '"hoi4.exe","123","Console","1","7,000 K"\n')
+
+    monkeypatch.setattr(ls.sys, "platform", "win32")
+    monkeypatch.setattr(ls.subprocess, "run", fake_run)
+    assert REAL_LIST_PROCESSES() == []
+    assert "IMAGENAME eq hoi4.exe" in calls[0]
+    assert REAL_LIST_PROCESSES() == ["hoi4.exe"]
