@@ -674,35 +674,43 @@ they have no VP marker to predict. Everything above is outside the view, so it
 cannot be checked from this one screenshot. Pan or zoom out one step, take the
 points from the new view, and use the procedure below, which holds cities out.
 
-### UNVERIFIED: settle these in a live game
+### Settled live, and what is still open
 
-Nothing below has been run against the real game; each is a configuration value,
-not a code change. `docs/live-session.md` step 7 has the exact checks.
+Settled in a live 1.19.5 game on 2026-11-19 (issue #83, third session), unless a later date is
+given:
 
-1. **Which folder `run` reads.** Default: the game's user directory (the folder
-   with `logs/` and `mod/`). Alternatives: the install folder, a `script/` folder.
-   Set `console_dir` to what the check shows.
-2. **That `eval_effect` takes its effect on the same line**, and that a scope
-   name inside it (`SWE = { ... }`, `1 = { ... }`) is accepted. The docs give no
-   argument syntax. If it does not, `effect <tag> <name>` is documented but takes
-   a scripted-effect name, not inline script: only the hybrid actions would work,
-   and the others would need scripted effects added to the mod.
-3. **`-debug`.** Whether `run` and the console need the game started with `-debug`.
-4. **Ironman.** The console is expected to be off in ironman, and its use may mark
-   the save. Play non-ironman.
-5. **Whether `add_building_construction` goes through the construction queue**
-   (uses civilian factories, respects slots) or adds levels directly, and whether
-   `level = 1` blocks queue one item each, as the verification counts.
-6. **Whether `add_equipment_production` without `amount`** makes an unlimited
-   line like the UI's.
-7. **Whether an open console is closed by `grave`**, and whether the console
-   keeps text between uses (a stale line would prefix the `run`).
-8. **The rotated tech tabs' click points**: settled on 1.19.5 for nsb armour, bba air,
-   industry and electronics (see the tech tree section); still open for the non-DLC
-   armour and air trees and for artillery. Originally:
-   **The rotated tech tabs' click points** (armour, air, industry, electronics),
-   which are computed from the interface file but not measured:
-   `docs/live-session.md` step 6b.
+1. **Which folder `run` reads:** the game's user directory, the folder that holds `logs/` and
+   `mod/`. `console_dir` defaults to it.
+2. **`eval_effect` takes an inline effect on the same line**, with a scope:
+   `eval_effect SWE = { ... }` works.
+   - The console splits a line on spaces and `=` even inside quotes: `log = "a b"` fails with
+     "Unknown effect-type: b".
+   - Such a line is refused before anything is written (`check_console_line`).
+3. **`-debug` is not needed.** The console opens with the key left of `1` (scan code 0x29) in a
+   normal launch. The campaign runs still start the game with `-debug_mode`, for the mod's file
+   reload (docs/inbox.md); the console does not need it.
+4. **Ironman: NOT TESTED.** The console is expected to be off in ironman, and its use may mark the
+   save. Play non-ironman. The harness has never been run against an ironman game.
+5. **`add_building_construction` goes through the construction queue.** A civilian factory in
+   Gävleborg (state 38) appeared in the queue and was built by civilian factories. A state with no
+   free slot (Södermanland, 141) was declined by the effect's own `limit`.
+6. **`add_equipment_production` opens a production line** (Infantry Equipment I) and the game gives
+   it the free military factory. The line kept producing, as an unlimited one does; its amount was
+   not set or read.
+7. **The console is a toggle on `grave`.** A console left open swallows the pause key: 11-27,
+   `ClockUnobservable`. The clock now closes it and retries (PR #181). Whether it keeps stale text
+   between uses was not seen to matter: every run line is typed whole.
+8. **The rotated tech tabs' click points:** settled on 1.19.5 for nsb armour, bba air, industry
+   and electronics (see the tech tree section). Still open for the non-DLC armour and air trees and
+   for artillery (`docs/live-session.md` step 6b).
+
+The console is the default channel for queue_construction, set_production, hire_advisor,
+set_ai_directive, set_ai_posture and take_decision. Each was verified live through the harness on
+11-19:
+- the construction above;
+- the line above;
+- Olof Thörnell hired, political power 1138 -> 1038;
+- `protect POL` logged as `kind=14|detail=protect POL` and "done and verified".
 
 ## map layer -- province coordinates for unit orders (#85)
 
