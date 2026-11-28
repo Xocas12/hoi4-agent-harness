@@ -111,7 +111,7 @@ def test_the_brief_shows_the_queue_and_the_line_the_save_found(tmp_path):
     briefs = [e["brief"] for e in transcript if e["kind"] == "observe"]
     assert "Production: infantry_equipment_1 x3 (50% eff) | 2 MIL FACTORIES IDLE" in briefs[0]
     assert "Construction: QUEUE EMPTY" in briefs[0]
-    assert "Construction queue: 0 -> 1" in briefs[1]
+    assert "Construction queue: now 1 (was 0)" in briefs[1]
 
 
 def test_a_queue_that_is_not_there_is_not_reported_as_verified(tmp_path):

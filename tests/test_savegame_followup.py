@@ -143,10 +143,10 @@ def test_delta_reports_collection_visibility_changes_without_invented_zeros():
     before = GameState(research=[ResearchSlot(1)], production=[ProductionLine("infantry", 1)])
     after = GameState(unknown_fields=["research", "production"])
     delta = render_delta(before, after)
-    assert "Research slots free: 1 -> unknown" in delta
+    assert "Research slots free: now unknown (was 1)" in delta
     assert "Production: unknown" in delta and "-> 0 factories" not in delta
     delta = render_delta(after, before)
-    assert "Research slots free: unknown -> 1" in delta
+    assert "Research slots free: now 1 (was unknown)" in delta
     assert "Production: unknown -> 1 line(s)" in delta and "Production infantry" not in delta
 
 

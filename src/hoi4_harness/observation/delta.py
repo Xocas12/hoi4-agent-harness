@@ -38,6 +38,12 @@ def _fmt(field: str, value) -> str:
     return str(value)
 
 
+def _change(label: str, before: str, after: str) -> str:
+    """The current value first. Live 11-28 a model read "PP: 59 -> 19" and wrote "59 PP" for a
+    country holding 19: the old value came first and was taken for the new one."""
+    return f"{label}: now {after} (was {before})"
+
+
 def render_delta(previous: GameState, current: GameState) -> str:
     """A short 'what changed' brief. Returns the date line at minimum."""
     lines = [f"## {current.country} -- {current.date} (changes since {previous.date})"]
@@ -49,18 +55,18 @@ def render_delta(previous: GameState, current: GameState) -> str:
             # no value until the next full brief.
             before = _fmt(field, getattr(previous, field)) if was_known else "unknown"
             after = _fmt(field, getattr(current, field)) if is_known else "unknown"
-            lines.append(f"{label}: {before} -> {after}")
+            lines.append(_change(label, before, after))
             continue
         if not is_known:
             continue
         before, after = getattr(previous, field), getattr(current, field)
         if abs(after - before) >= threshold:
-            lines.append(f"{label}: {_fmt(field, before)} -> {_fmt(field, after)}")
+            lines.append(_change(label, _fmt(field, before), _fmt(field, after)))
 
     if previous.national_focus != current.national_focus and current.known("national_focus"):
         was = previous.national_focus or "none"
         now = current.national_focus or "NONE SELECTED"
-        lines.append(f"Focus: {was} -> {now}")
+        lines.append(_change("Focus", was, now))
 
     def free_slots(state: GameState) -> int | str:
         if not state.known("research"):
@@ -69,10 +75,11 @@ def render_delta(previous: GameState, current: GameState) -> str:
 
     before_free, after_free = free_slots(previous), free_slots(current)
     if after_free != before_free:
-        lines.append(f"Research slots free: {before_free} -> {after_free}")
+        lines.append(_change("Research slots free", str(before_free), str(after_free)))
 
     if len(previous.construction) != len(current.construction):
-        lines.append(f"Construction queue: {len(previous.construction)} -> {len(current.construction)}")
+        lines.append(_change("Construction queue", str(len(previous.construction)),
+                             str(len(current.construction))))
 
     def production_counts(state: GameState) -> dict[str, int | None]:
         counts: dict[str, int | None] = {}

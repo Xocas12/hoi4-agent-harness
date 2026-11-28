@@ -19,5 +19,5 @@ def test_field_becoming_unknown_is_reported():
 def test_the_lines_say_unknown_rather_than_zero():
     before = GameState(war_support=0.45)
     after = GameState(unknown_fields=["war_support"])
-    assert "war support: 45% -> unknown" in render_delta(before, after)
-    assert "war support: unknown -> 45%" in render_delta(after, before)
+    assert "war support: now unknown (was 45%)" in render_delta(before, after)
+    assert "war support: now 45% (was unknown)" in render_delta(after, before)
