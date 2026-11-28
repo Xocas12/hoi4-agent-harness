@@ -366,14 +366,17 @@ class RuleScanner:
         self.log(f"lobby scan: {row.text} now shows {shown!r}")
 
     def _find_again(self, page: OcrPage, row_labels: list[str]):
-        for line in page.lines:
+        for line in self._inside(page):
             if any(_same(line.text, label, self.layout.match) for label in row_labels if label):
                 return page, line
         return page, None
 
     def _row_value(self, page: OcrPage, row: OcrLine, right: int) -> str | None:
         """The text on the row's line to the right of its label (the dropdown's shown value)."""
-        same_line = [ln for ln in page.lines if ln is not row and ln.x > row.x + row.w
+        # Inside the panel only: the lobby behind it has text at the same heights (11-28 the
+        # check read 'Next Election Never' from the country panel as Germany's value).
+        same_line = [ln for ln in self._inside(page) if ln is not row and ln.x > row.x + row.w
+                     and ln.x + ln.w <= right
                      and abs(ln.centre[1] - row.centre[1]) <= max(row.h, ln.h) // 2 + 2]
         return " ".join(ln.text for ln in sorted(same_line, key=lambda ln: ln.x)) or None
 

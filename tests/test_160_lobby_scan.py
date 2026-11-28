@@ -70,6 +70,10 @@ class FakeLobby:
         # The lobby behind the window: right of the panel, at the list's heights.
         out.append(OcrLine("Ideology", 1870, LIST_TOP + 5, 40, 24))
         out.append(OcrLine("Fascist", 1870, LIST_TOP + 45, 40, 24))
+        # ... and at every row's height, as 'Next Election Never' was beside Germany's row.
+        for index, (_kind, text) in enumerate(self.items()):
+            if text == "Germany" and LIST_TOP <= self.y_of(index) <= LIST_BOTTOM - 24:
+                out.append(OcrLine("Next Election Never", 1860, self.y_of(index) + 2, 50, 24))
         for label, x in FOOTER:
             width = 10 * len(label) + (20 if label == "Save Preset" else 0)
             out.append(OcrLine(label, x, FOOTER_Y, width, 24))
