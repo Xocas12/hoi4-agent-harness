@@ -51,9 +51,6 @@ class Division:
     country: str
     template: str
     province: int
-    #: The name the army screen shows ("7. Infanterie-Division"), when the playset's name lists
-    #: tell it (division_names.py); "" when they do not.
-    name: str = ""
     state: int | None = None
     terrain: str = ""
     organisation: float | None = None
@@ -83,6 +80,9 @@ class Division:
     acclimatisation: float | None = None
     #: Share of the template's combat battalions that are tanks (None: composition not in the save).
     armour: float | None = None
+    #: The name the army screen shows ("7. Infanterie-Division"), when the playset's name lists
+    #: tell it (division_names.py); "" when they do not.
+    name: str = ""
 
 
 @dataclass
