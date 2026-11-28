@@ -50,3 +50,14 @@ def test_183_results_that_are_not_failures_are_not_counted():
     for _ in range(3):
         m.record_result("1940-01-01", "inspect_world", {"view": "x"}, False, "over_budget", "cap")
     assert m.failures == {}
+
+
+def test_183_an_unknown_action_counts_and_an_old_failure_expires():
+    """Live 11-28: declare_war (not an action) was sent twice and not counted; and a refused
+    law stayed in the summary after the AI had taken it."""
+    m = Memory()
+    for date in ("1938-01-15", "1938-02-28"):
+        m.record_result(date, "declare_war", {"target": "AUS"}, False, "invalid_action", "No such")
+    assert "declare_war target=AUS: 2 times" in m.context_block()
+    m.record_turn("1938-12-01", ["advance_time"])                 # over 180 days later
+    assert "Tried and did not work" not in m.context_block()
