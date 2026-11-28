@@ -677,8 +677,11 @@ def _wire_hands(driver, console, config: HarnessConfig, hands: Hands, fake):
                                       "a recorded camera): "
                      + hands.refused.get("move_division", "unit_orders is off"))
     else:
+        from .armies import live_screen
+
+        screen = live_screen() if fake is None and not config.dry_run else None
         armies = enable_armies(driver, orders_ok.layer, orders_ok._camera, orders_ok.centre,
-                               unattended=bool(config.campaign))
+                               unattended=bool(config.campaign), screen=screen)
         driver.army_ledger = armies.ledger
     _wire_production(driver, console, config, hands, driver.index)
     _wire_events(driver, config, hands, fake)

@@ -35,6 +35,19 @@ The click path, as assumptions (A):
      the issue's author on 1.19.5);
   A5 dragging a selected division counter onto an army's card adds the selection to it;
   A6 ``ctrl+h`` with the army selected takes its divisions off the plan.
+
+Seen live (1.20, 2026-11-28, a 1940 save at war with France):
+
+* A1 holds: clicking a card selects the army ("Army 4", its three divisions listed). The card bar
+  shows only the armies of the selected army group; the tooltip names each card.
+* The front tool on an army that already has orders raises a modal, "If you draw an order with
+  this tool, any other standing orders the group has will be removed. [Ok]", every time. Enter
+  dismisses it but leaves the tool off; Ok keeps the tool on. So the step after the key reads the
+  screen and clicks Ok when the warning is there (``confirm_warning``).
+* ``shift+s`` TOGGLES the Execution window: pressed while it is open, it closes it, and the click
+  meant for a pace button lands on the map. So the pace step reads the screen first and presses
+  the key only when no "Execution" title shows (``open_pace``). The window's buttons were at
+  (592, 770), (640, 770), (692, 770) at 1920x1080.
 """
 
 from __future__ import annotations
@@ -80,7 +93,7 @@ def execute_point(mode: str) -> str:
 
 @dataclass(frozen=True)
 class AStep:
-    kind: str                         # key | click_recorded | gesture | path | drag_to_recorded
+    kind: str  # key | click_recorded | gesture | path | drag_to_recorded | open_pace | confirm_warning
     value: object
     label: str = ""
 
@@ -91,6 +104,10 @@ class AStep:
             return f"drag {self.label}: " + " -> ".join(str(p) for p in self.value)
         if self.kind == "key":
             return f"press {self.value} ({self.label})"
+        if self.kind == "open_pace":
+            return f"press {self.value} unless the pace window is open ({self.label})"
+        if self.kind == "confirm_warning":
+            return "click Ok if the standing-orders warning shows"
         if self.kind == "drag_to_recorded":
             return f"drag {self.value[0]} onto {self.value[1]} ({self.label})"
         return f"click {self.value} ({self.label})"
@@ -277,7 +294,7 @@ def army_steps(layer: MapLayer, camera, order: ArmyOrder, state: GameState, coor
                 AStep("drag_to_recorded", (counter, card), "drop the selection on the army")]
     if name == "set_army_execution":
         return [AStep("click_recorded", card, "select the army"),
-                AStep("key", EXECUTE_KEY, "open the pace window"),
+                AStep("open_pace", EXECUTE_KEY, "open the pace window, unless it is open"),
                 AStep("click_recorded", execute_point(order.mode), f"execute {order.mode}")]
     if name == "release_army":
         return [AStep("click_recorded", card, "select the army"),
@@ -295,11 +312,12 @@ def army_steps(layer: MapLayer, camera, order: ArmyOrder, state: GameState, coor
         raise OrderRefused(f"{exc}; the front's province has to be in view") from None
     steps = [AStep("click_recorded", card, "select the army"),
              AStep("key", FRONT_LINE_KEY, "front line tool"),
+             AStep("confirm_warning", None, "Ok on the standing-orders warning, if it shows"),
              AStep("gesture", Gesture("click", point, label=f"enemy province {order.target_province}"),
                    "draw the front")]
     if ASSIGN_POINT in coordinates:
         steps.append(AStep("click_recorded", ASSIGN_POINT, "assign units"))
-    steps += [AStep("key", EXECUTE_KEY, "open the pace window"),
+    steps += [AStep("open_pace", EXECUTE_KEY, "open the pace window, unless it is open"),
               AStep("click_recorded", execute_point(order.mode), f"execute {order.mode}")]
     return steps
 
@@ -457,6 +475,9 @@ class ArmyExecutor:
     now: Callable[[], datetime] = datetime.now
     settle: float = 0.8
     unattended: bool = False
+    #: The game window's text lines (OCR), for the two steps that depend on what is open; None
+    #: when nothing can read the screen (the fake game, a dry run).
+    screen: Callable[[], list] | None = None
     actions = ARMY_UI_ACTIONS
 
     def __post_init__(self):
@@ -499,8 +520,12 @@ class ArmyExecutor:
                 driver.press("production")
                 driver.open_panel = None
                 self._sleep(self.settle)
-        for step in steps:
-            self._perform(step)
+        for done, step in enumerate(steps):
+            try:
+                self._perform(step)
+            except OrderRefused as exc:
+                return self._result(call, "rejected", f"stopped after {done} of {len(steps)} steps: "
+                                    f"{exc}. Check the screen before trying again")
             if not driver.dry_run:
                 self._sleep(0.25)
         if driver.dry_run:
@@ -522,8 +547,41 @@ class ArmyExecutor:
                 raise OrderRefused(f"two clicks are under {MIN_SEPARATION} px apart on screen: "
                                    "zoom in first")
 
+    def _texts(self) -> list | None:
+        if self.screen is None or self.driver.dry_run:
+            return None
+        try:
+            return list(self.screen())
+        except Exception as exc:  # noqa: BLE001 - an unreadable screen is reported, not fatal
+            self._note(f"the screen could not be read ({type(exc).__name__}: {exc})")
+            return None
+
+    def _note(self, text: str) -> None:
+        log = getattr(self.driver, "log", None)
+        if isinstance(log, list):
+            log.append(text)
+
     def _perform(self, step: AStep) -> None:
         d = self.driver
+        if step.kind == "confirm_warning":
+            lines = self._texts()
+            if lines is None:
+                return                   # nothing reads the screen here (the fake, a dry run)
+            if any(_norm(ln.text) == "warning" for ln in lines):
+                ok = [ln for ln in lines if _norm(ln.text) == "ok"]
+                if not ok:
+                    raise OrderRefused("the standing-orders warning is open but its Ok button was "
+                                       "not read; stopped before the front click")
+                d.click_at(ok[0].centre, "left", label="Ok on the standing-orders warning")
+                self._sleep(0.4)
+            return
+        if step.kind == "open_pace":
+            lines = self._texts()
+            if lines is not None and any(_norm(ln.text) == "execution" for ln in lines):
+                self._note("the pace window is already open: shift+s not pressed (it toggles)")
+                return
+            d.press(str(step.value))
+            return
         if step.kind == "key":
             d.press(str(step.value))
         elif step.kind == "gesture":
@@ -544,6 +602,30 @@ class ArmyExecutor:
     def _result(call: ActionCall, kind: str, message: str, changed: dict | None = None) -> ActionResult:
         return ActionResult(ok=False, action=call.name, call_id=call.call_id, message=message,
                             error_kind=kind, changed=changed or {})
+
+
+def _norm(text: str) -> str:
+    return "".join(c for c in (text or "").lower() if c.isalnum())
+
+
+def live_screen(window_title: str = "Hearts of Iron IV"):
+    """The game window's OCR lines as a callable, or None when OCR cannot run here."""
+    try:
+        from .ocr import WindowsOcr
+        from .window import client_rect
+    except Exception:  # noqa: BLE001
+        return None
+    ocr = WindowsOcr()
+    if ocr.available():
+        return None
+
+    def read() -> list:
+        rect = client_rect()
+        if not rect:
+            raise OrderRefused("the game window's rectangle could not be read")
+        return ocr.read(rect).lines
+
+    return read
 
 
 def enable_armies(driver, layer: MapLayer, camera, centre, **kw) -> ArmyExecutor:
