@@ -32,7 +32,19 @@ _KEY_ARGS = ("target", "tag", "country", "enemy", "id", "kind", "law", "decision
              "technology", "state", "army", "directive", "advisor", "equipment", "building")
 #: Results that did not do what was asked. "unverified" counts: an action sent again and again
 #: while nothing shows it working is the pattern the 11-22 and 11-27 campaigns repeated.
-FAILED_KINDS = frozenset({"rejected", "unverified", "not_executed", "invalid_args", "unsupported"})
+FAILED_KINDS = frozenset({"rejected", "unverified", "not_executed", "invalid_args", "unsupported",
+                          "invalid_action"})
+#: A failure not repeated for this many game days leaves the summary: by then what refused it
+#: has usually changed (11-28: "war_economy costs 150, 8.7 held" stayed after the AI took it).
+FAILURE_EXPIRY_DAYS = 180
+
+
+def _day_number(date: str) -> int | None:
+    try:
+        y, m, d = (int(x) for x in str(date)[:10].split("-"))
+    except ValueError:
+        return None
+    return y * 372 + m * 31 + d
 
 
 @dataclass
@@ -73,7 +85,17 @@ class Memory:
         self.journal.append(JournalEntry(date=date, turn=turn, text=text))
         del self.journal[: max(0, len(self.journal) - self.max_journal)]
 
+    def expire_failures(self, date: str) -> None:
+        now = _day_number(date)
+        if now is None:
+            return
+        for key, f in list(self.failures.items()):
+            last = _day_number(f.last)
+            if last is not None and now - last > FAILURE_EXPIRY_DAYS:
+                del self.failures[key]
+
     def record_turn(self, date: str, actions: list[str]) -> None:
+        self.expire_failures(date)
         summary = ", ".join(actions) if actions else "no action"
         self.digest.append(f"{date}: {summary}")
         del self.digest[: max(0, len(self.digest) - self.max_digest)]
