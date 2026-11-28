@@ -454,7 +454,7 @@ class MapLayer:
     # --- the click point ------------------------------------------------------
 
     def border_point(self, a: int, b: int) -> tuple[int, int]:
-        """A pixel of ``a`` on its border with ``b``, near the border's middle: where the front
+        """A pixel of ``a`` on its border with ``b``, part-way from its middle: where the front
         tool wants the cursor (live 11-28: a click at a province's centre said "You cannot draw
         Front Line here. Please move your mouse over one of the highlighted fronts")."""
         return _border_point(self, a, b)
@@ -490,9 +490,9 @@ class MapLayer:
         return point
 
 
-def _border_point(layer, a: int, b: int) -> tuple[int, int]:
-    """A pixel of province ``a`` that touches province ``b`` (4-neighbour), the one nearest the
-    middle of their shared border. MapError when they share none."""
+def _border_point(layer, a: int, b: int, along: float = 0.35) -> tuple[int, int]:
+    """A pixel of province ``a`` that touches province ``b`` (4-neighbour), ``along`` of the way
+    from the middle of their shared border to its far end. MapError when they share none."""
     pa, pb = layer.provinces.get(a), layer.provinces.get(b)
     if pa is None or pb is None or not pa.pixels or not pb.pixels:
         raise MapError(f"province {a} or {b} is not on the map")
@@ -514,7 +514,12 @@ def _border_point(layer, a: int, b: int) -> tuple[int, int]:
         raise MapError(f"provinces {a} and {b} share no border on the map")
     mx = sum(x for x, _ in found) / len(found)
     my = sum(y for _, y in found) / len(found)
-    return min(found, key=lambda q: (q[0] - mx) ** 2 + (q[1] - my) ** 2)
+    # Not the middle itself: the game draws a battle's icon at the middle of the border, and a
+    # click there opens the battle (live 11-28). A point part-way to one end is still on the
+    # border, which is what the front tool needs.
+    dist = {q: ((q[0] - mx) ** 2 + (q[1] - my) ** 2) ** 0.5 for q in found}
+    want = max(dist.values()) * along
+    return min(found, key=lambda q: (abs(dist[q] - want), q))
 
 
 def _deepest(mask: list[list[int]], cx: float, cy: float) -> tuple[int, int]:
