@@ -576,3 +576,15 @@ def test_no_drawable_point_near_the_front_refuses_and_clicks_nothing_on_the_map(
     result = s.adapter.apply(call("assign_army_front", army="alpha", enemy="GER"))
     assert result.error_kind == "rejected" and "Defensive Line" in result.message
     assert not any("enemy province" in line for line in s.driver.log)
+
+
+def test_a_line_drawn_with_no_division_assigned_says_so_and_is_not_delegated(ledger):
+    """Live 11-28 (Army 7): the click drew the front (a new plan in the save) but the game
+    assigned none of the army's 23 divisions to it. The brief says that, not 'not seen'."""
+    ledger.add(front_order(), at("1939.9.1", [group(members=23)]))
+    plan = ArmyPlan("line", [2, 3, 4], assigned=0)
+    for day in ("1939.9.2", "1939.9.9"):
+        state = ledger.decorate(at(day, [group(plans=[plan], members=23)]))
+        assert state.delegated_armies == []
+        assert "the line is drawn but no division is assigned" in state.order_status[0]
+        assert "23 division(s)" in state.order_status[0]

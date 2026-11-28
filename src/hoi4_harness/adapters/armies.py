@@ -452,12 +452,21 @@ class ArmyLedger:
                 else:
                     o.status = (f"the line is there but {group.name} executes "
                                 f"{EXECUTION.get(group.execution, 'an unread pace')}, not {order.mode}")
+            elif wanted is None and any(set(p.path) & o.zone and p.assigned == 0 for p in group.plans):
+                # Live 11-28: the click drew the line (a new plan in the save) but the game assigned
+                # no division to it: "0 divisions will be assigned", the army's divisions being
+                # held elsewhere. Say that, not "not seen": the click path worked.
+                o.status = (f"the line is drawn but no division is assigned to it: {group.name}'s "
+                            f"{group.members} division(s) are not given to the new plan (the game "
+                            "showed '0 divisions will be assigned'). Not delegated")
         if done:
             o.status, o.settled = done, state.date
+        elif o.status.startswith("the line is drawn") and age is not None and age >= NO_CHANGE_DAYS:
+            o.settled = state.date                # final: the line exists, nobody carries it out
         elif age is not None and age >= NO_CHANGE_DAYS:
             o.status = f"not seen in the save after {age} days: the click path may not have taken"
             o.settled = state.date
-        elif not o.status.startswith("the line is there"):
+        elif not o.status.startswith(("the line is there", "the line is drawn")):
             o.status = "sent, nothing in the save yet"
 
     def delegated(self, state: GameState) -> list[str]:
