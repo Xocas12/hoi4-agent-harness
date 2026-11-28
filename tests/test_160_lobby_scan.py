@@ -11,9 +11,11 @@ from hoi4_harness.campaign.lobby_scan import RuleScanner, ScanError, ScanLayout
 
 RECT = (0, 0, 1920, 1080)
 LIST_TOP, LIST_BOTTOM, ROW_H, FOOTER_Y = 100, 960, 40, 1000
-# Footer: Save Preset ends at 1810, so the panel right edge is 1850 (pad 40), the arrow is
-# clicked at 1820 (dx 30) and the dropdown at 1720 (dx 130); the fake accepts +-12 and +-60.
-FOOTER = [("Apply", 1300), ("Reset", 1420), ("Load Preset", 1520), ("Save Preset", 1680)]
+# Footer: Save Preset ends at 1810, so the panel right edge is 1850 (pad 40) and the dropdown is
+# clicked at 1720 (dx 130). As live (11-28): a header's collapse arrow is LEFT of its text
+# (header x 900, arrow 872), and the icon at the header's right end (1820) resets the section.
+# The title sits 66 px above the scrollbar's top; the lobby behind the window is read too.
+FOOTER = [("Apply", 880), ("Reset", 1420), ("Load Preset", 1520), ("Save Preset", 1680)]
 
 
 class FakeLobby:
@@ -32,7 +34,8 @@ class FakeLobby:
         self.options = ["Default", "Fascist", "Kaiser"]
         self.wheel, self.offset, self.dropdown = wheel, 0, None
         self.applied, self.front, self.log = False, True, []
-        self.arrow_x, self.dd_x = 1810, 1710
+        self.arrow_x, self.reset_x, self.dd_x = 872, 1820, 1710
+        self.resets = 0
 
     # content ----------------------------------------------------------------------
     def items(self):
@@ -63,6 +66,10 @@ class FakeLobby:
             for option in self.options:
                 out.append(OcrLine(option, 1650, y, 70, 24))
                 y += 30
+        out.append(OcrLine("CUSTOM GAME RULES", 1200, LIST_TOP - 40 + 60 - 66, 330, 24))
+        # The lobby behind the window: right of the panel, at the list's heights.
+        out.append(OcrLine("Ideology", 1870, LIST_TOP + 5, 40, 24))
+        out.append(OcrLine("Fascist", 1870, LIST_TOP + 45, 40, 24))
         for label, x in FOOTER:
             width = 10 * len(label) + (20 if label == "Save Preset" else 0)
             out.append(OcrLine(label, x, FOOTER_Y, width, 24))
@@ -83,14 +90,16 @@ class FakeLobby:
                     self.values["Germany"] = option
             self.dropdown = None
             return
-        if abs(y - FOOTER_Y - 12) <= 14 and 1290 <= x <= 1400:
+        if abs(y - FOOTER_Y - 12) <= 14 and 870 <= x <= 990:
             self.applied = True
             return
         for index, (kind, text) in enumerate(self.items()):
             cy = self.y_of(index) + 12
             if abs(y - cy) > 14 or not LIST_TOP <= cy <= LIST_BOTTOM:
                 continue
-            if kind == "header" and abs(x - self.arrow_x) <= 12:
+            if kind == "header" and abs(x - self.reset_x) <= 12:
+                self.resets += 1
+            elif kind == "header" and abs(x - self.arrow_x) <= 12:
                 self.open ^= {text}
                 self.offset = min(self.offset, max(0, self.height() - (LIST_BOTTOM - LIST_TOP)))
             elif kind == "row" and text in self.values and abs(x - self.dd_x) <= 60:
@@ -143,6 +152,31 @@ def test_160_the_scan_drags_the_scrollbar_when_the_wheel_does_nothing():
     assert any("mouse wheel did not scroll" in line for line in lines)
 
 
+def test_160_the_live_layout_clicks_left_of_the_header_drags_and_never_the_reset_icon():
+    """The defaults are the 11-28 live measurements: the arrow left of the header, no wheel (it
+    did not scroll and its tooltip read as a scroll), the scrollbar under the title, and only
+    lines inside the panel counted (the lobby behind it is read too)."""
+    fake = FakeLobby()
+    sc, lines = scanner(fake, layout=ScanLayout(settle=0))
+    sc.run(["Germany", "GER_ai_behavior"], ["Fascist"])
+    assert fake.values["Germany"] == "Fascist" and fake.applied
+    assert fake.resets == 0
+    assert not any(entry[0] == "scroll" for entry in fake.log)
+    drags = [entry for entry in fake.log if entry[0] == "drag"]
+    assert drags and all(d[1][0] == 1850 + 17 for d in drags)
+    assert drags[0][1][1] == LIST_TOP - 40 + 60           # the title's y + 66
+    arrows = [c[1] for c in fake.clicks() if c[2].startswith(("collapse", "expand"))]
+    assert arrows and all(x == 872 for x, _ in arrows)
+
+
+def test_160_the_old_right_end_arrow_hits_the_reset_icon_and_stops():
+    fake = FakeLobby()
+    sc, _ = scanner(fake, layout=ScanLayout(settle=0, arrow_side="right"))
+    with pytest.raises(ScanError, match="changed nothing"):
+        sc.run(["Germany"], ["Fascist"])
+    assert fake.resets == 1 and not fake.applied
+
+
 def test_160_an_option_that_is_already_set_is_left_alone():
     fake = FakeLobby()
     fake.values["Germany"] = "Fascist"
@@ -163,7 +197,7 @@ def test_160_every_click_is_behind_the_window_in_front_check():
 
 def test_160_a_click_that_changes_nothing_stops_the_scan_instead_of_toggling_again():
     fake = FakeLobby()
-    layout = ScanLayout(settle=0, arrow_dx=300)     # a wrong arrow offset
+    layout = ScanLayout(settle=0, arrow_left_dx=300)     # a wrong arrow offset
     sc, _ = scanner(fake, layout=layout)
     with pytest.raises(ScanError, match="changed nothing"):
         sc.run(["Germany"], ["Fascist"])

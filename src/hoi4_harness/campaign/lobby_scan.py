@@ -58,11 +58,24 @@ class ScanLayout:
     #: Footer buttons' right edge to the panel's right edge, and the collapse arrow / dropdown
     #: click point measured leftwards from the panel's right edge.
     panel_pad: int = 40
+    #: Where a section's collapse arrow is. Live (1.20, 11-28) it sits LEFT of the header text
+    #: (``arrow_left_dx`` px before it); the icon at the header's right end resets the section,
+    #: so "right" (``arrow_dx`` from the panel's right edge) is only for another layout.
+    arrow_side: str = "left"
+    arrow_left_dx: int = 28
     arrow_dx: int = 30
     dropdown_dx: int = 130
-    #: Scrollbar x, relative to the panel's right edge (positive = right of it), and the wheel.
-    scrollbar_dx: int = 10
-    wheel_clicks: int = 5
+    #: Lines left of the Apply button by more than this are outside the panel (the lobby behind
+    #: it is read too: the country panel, the difficulty row).
+    panel_left_pad: int = 60
+    #: Scrollbar x, relative to the panel's right edge (positive = right of it); its top, below
+    #: the window's title line. Live: x 1364 for an edge of 1347, top 188 for a title at 122.
+    scrollbar_dx: int = 17
+    title: str = "custom game rules"
+    scrollbar_top_dy: int = 66
+    #: Wheel clicks per scroll step; 0 = do not use the wheel. Live the wheel did not scroll this
+    #: list, and the tooltip it raised changed the screen, which read as a scroll.
+    wheel_clicks: int = 0
     drag_step: int = 160
     max_passes: int = 60
     max_scrolls: int = 40
@@ -136,15 +149,43 @@ class RuleScanner:
         return right, min(line.y for line in footer.values())
 
     def headers(self, page: OcrPage) -> list[OcrLine]:
-        return sorted((ln for ln in page.lines if any(
+        return sorted((ln for ln in self._inside(page) if any(
             _same(ln.text, name, self.layout.match) for name in self.layout.section_names)),
             key=lambda ln: ln.y)
 
     def _is_header(self, line: OcrLine) -> bool:
         return any(_same(line.text, name, self.layout.match) for name in self.layout.section_names)
 
+    def _bounds(self, page: OcrPage) -> tuple[int, int]:
+        """``(left, right)`` of the panel: from the Apply button and the footer's right end."""
+        footer = self._footer(page)
+        right = max(line.x + line.w for line in footer.values()) + self.layout.panel_pad
+        left = footer["apply"].x - self.layout.panel_left_pad if "apply" in footer else 0
+        return left, right
+
+    def _inside(self, page: OcrPage):
+        try:
+            left, right = self._bounds(page)
+        except ValueError:                      # no footer: geometry() reports it
+            return list(page.lines)
+        top = self._title_y(page)
+        return [ln for ln in page.lines if ln.x >= left and ln.x + ln.w <= right
+                and (top is None or ln.y > top + 10)]
+
+    def _title_y(self, page: OcrPage) -> int | None:
+        for line in page.lines:
+            if _same(line.text, self.layout.title, self.layout.match):
+                return line.y
+        return None
+
+    def arrow(self, head: OcrLine, right: int) -> tuple[int, int]:
+        if self.layout.arrow_side == "left":
+            return head.x - self.layout.arrow_left_dx, head.centre[1]
+        return right - self.layout.arrow_dx, head.centre[1]
+
     def body(self, page: OcrPage, footer_top: int) -> list[OcrLine]:
-        return sorted((ln for ln in page.lines if ln.y + ln.h <= footer_top), key=lambda ln: ln.y)
+        return sorted((ln for ln in self._inside(page) if ln.y + ln.h <= footer_top),
+                      key=lambda ln: ln.y)
 
     @staticmethod
     def signature(page: OcrPage) -> tuple:
@@ -173,7 +214,7 @@ class RuleScanner:
         rect = self.window_rect()
         anchor = (right - 300, (rect[1] + footer_top) // 2)
         before = self.signature(page)
-        if self._wheel_works is not False and hasattr(self.clicker, "scroll"):
+        if self.layout.wheel_clicks and self._wheel_works is not False and hasattr(self.clicker, "scroll"):
             self._guard("scroll the list")
             self.clicker.scroll(anchor, -self.layout.wheel_clicks if down else self.layout.wheel_clicks)
             self.pause(self.layout.settle)
@@ -185,7 +226,9 @@ class RuleScanner:
                 self.log("lobby scan: the mouse wheel did not scroll the list; dragging the scrollbar")
         if not hasattr(self.clicker, "drag"):
             return False
-        x, top = right + self.layout.scrollbar_dx, rect[1] + 60
+        title = self._title_y(page)
+        top = title + self.layout.scrollbar_top_dy if title is not None else rect[1] + 60
+        x = right + self.layout.scrollbar_dx
         if self._thumb is None:
             self._thumb = top
         target = self._thumb + (self.layout.drag_step if down else -self.layout.drag_step)
@@ -228,13 +271,13 @@ class RuleScanner:
                     continue
                 return clicked
             before = self.signature(page)
-            self.click((right - self.layout.arrow_dx, expanded.centre[1]),
-                       f"collapse '{expanded.text}'")
+            self.click(self.arrow(expanded, right), f"collapse '{expanded.text}'")
             clicked += 1
             if self.signature(self.read()) == before:
                 raise ScanError(f"clicking the collapse arrow of '{expanded.text}' changed nothing "
-                                f"on screen; arrow_dx={self.layout.arrow_dx} is probably wrong "
-                                "(run the calibration; scan_arrow_dx in campaign_lobby_points)")
+                                f"on screen; the arrow offset ({self.layout.arrow_side}) is probably "
+                                "wrong (run the calibration; scan_arrow_left_dx / scan_arrow_dx in "
+                                "campaign_lobby_points)")
         raise ScanError(f"sections were still open after {self.layout.max_passes} passes")
 
     def find(self, match: Callable[[OcrLine], bool], what: str) -> tuple[OcrPage, OcrLine]:
@@ -257,7 +300,7 @@ class RuleScanner:
         page, head = self.find(lambda ln: any(a in norm(ln.text) for a in self.layout.ai_section)
                                and len(norm(ln.text)) < 40, "the AI behaviour section header")
         right, _ = self.geometry(page)
-        self.click((right - self.layout.arrow_dx, head.centre[1]), f"expand '{head.text}'")
+        self.click(self.arrow(head, right), f"expand '{head.text}'")
         page, row = self.find(lambda ln: not self._is_header(ln) and any(
                                   _same(ln.text, label, self.layout.match)
                                   for label in row_labels if label),
@@ -327,8 +370,12 @@ class RuleScanner:
         try:
             right, footer_top = self.geometry(page)
             self.log(f"lobby calibration: panel right edge {right}, footer top {footer_top}, "
-                     f"arrow click x {right - self.layout.arrow_dx}, dropdown x "
-                     f"{right - self.layout.dropdown_dx}")
+                     f"panel left edge {self._bounds(page)[0]}, dropdown x "
+                     f"{right - self.layout.dropdown_dx}, scrollbar x "
+                     f"{right + self.layout.scrollbar_dx}")
+            for head in self.headers(page):
+                self.log(f"lobby calibration: arrow of {head.text!r} at {self.arrow(head, right)} "
+                         f"({self.layout.arrow_side})")
         except ScanError as exc:
             self.log(f"lobby calibration: {exc}")
         self.log("lobby calibration: headers recognised: "
