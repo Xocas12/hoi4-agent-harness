@@ -79,4 +79,15 @@ def test_deltas_on_later_turns_are_unchanged():
     env.advance()                         # 7 quiet days in early 1936
     observation = env.observe()
     assert observation.is_delta is True
-    assert "PP: 25 -> 32" in observation.brief
+    assert "PP: now 32 (was 25)" in observation.brief
+
+
+def test_183_a_change_line_puts_the_current_value_first():
+    """Live 11-28: the model read 'PP: 59 -> 19' and wrote '59 PP' for a country holding 19."""
+    from hoi4_harness.observation.delta import render_delta
+    from hoi4_harness.types import GameState
+
+    before = GameState(country="GER", date="1936-05-10", political_power=59.0)
+    after = GameState(country="GER", date="1936-07-10", political_power=19.0)
+    text = render_delta(before, after)
+    assert "PP: now 19 (was 59)" in text and "59 ->" not in text
