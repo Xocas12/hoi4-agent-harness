@@ -231,3 +231,16 @@ def test_divisions_in_a_sea_province_read_as_at_sea():
         organisation, manpower, dig_in, terrain, template = 30, 1.0, 0, "ocean", "Infantry"
 
     assert W._group_line(None, None, [Div(), Div()]).startswith("At sea, on transports: 2 (2 Infantry)")
+
+
+def test_183_the_brief_names_the_countrys_laws_from_the_save():
+    """Live 11-28: PP fell 188 -> 9 in three weeks and the brief did not say the AI had taken
+    war_economy. The save's laws are now one brief line."""
+    from types import SimpleNamespace
+
+    country = SimpleNamespace(ideas={"laws": ["war_economy", "limited_exports",
+                                              "limited_conscription"], "spirits": [], "advisors": []})
+    world = SimpleNamespace(full=SimpleNamespace(countries={"GER": country}))
+    pic = SimpleNamespace(me="GER", world=world)
+    assert W._own_laws(pic) == ["war_economy", "limited_exports", "limited_conscription"]
+    assert W._own_laws(SimpleNamespace(me="GER", world=None)) == []

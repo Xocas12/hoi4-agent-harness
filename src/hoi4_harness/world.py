@@ -716,6 +716,14 @@ def _group_line(index, state, divisions: list[Division], foe: list[Division] | N
     return text
 
 
+def _own_laws(pic: Picture) -> list[str]:
+    """The country's economy, trade and conscription laws from the save, or [] when unread."""
+    full = getattr(getattr(pic, "world", None), "full", None)
+    country = getattr(full, "countries", {}).get(pic.me) if full is not None else None
+    ideas = getattr(country, "ideas", None)
+    return list(ideas.get("laws", [])) if isinstance(ideas, dict) else []
+
+
 def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countries: int = 4) -> list[str]:
     lines = [f"Forces and map (save of {pic.date or '?'}; own army in full, others as your intel "
              "and the map show them; inspect_world for more):"]
@@ -752,6 +760,11 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
         lines.append(f"  Industry: {fac.get('civ', 0)} civ / {fac.get('mil', 0)} mil / "
                      f"{fac.get('dock', 0)} dock; producing {making}"
                      + (f" (+{len(lines_) - 5} more lines)" if len(lines_) > 5 else ""))
+    laws = _own_laws(pic)
+    if laws:
+        # Live 11-28: PP fell 188 -> 9 in three weeks and nothing said why; the AI had taken
+        # war_economy. The laws are in the save; one line shows them, and a change, every brief.
+        lines.append("  Laws: " + ", ".join(laws))
     order = sorted(by_state, key=lambda s: (-len(foe_by_neighbour.get(s, [])), -len(by_state[s])))
     for s in order[:states]:
         lines.append("  " + _group_line(index, s, by_state[s], foe_by_neighbour.get(s)))
