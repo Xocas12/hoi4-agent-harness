@@ -281,3 +281,36 @@ def test_ocr_slips_on_ok_and_world_news_still_count():
     for texts, kind in ((("RESEARCH FINISHED!", "0k"), "popup"), (("Wor1d News",), "news")):
         clock[0] += 10
         assert OcrProbe(lambda t=texts: _lines(*t), clock=lambda: clock[0])().kind == kind
+
+
+def test_a_popup_is_closed_by_clicking_the_ok_the_ocr_read():
+    """Live 11-28: Return left "Research Finished!" open three times; its Ok was read at a point."""
+    from hoi4_harness.adapters.event_windows import EventGuard
+
+    class Line:
+        def __init__(self, text, centre):
+            self.text, self.centre = text, centre
+
+    screens = [[Line("RESEARCH FINISHED!", (960, 390)), Line("0k", (1180, 616))], []]
+    probe = OcrProbe(lambda: screens[0] if len(screens) > 1 else [], ttl=0)
+    clicks = []
+
+    class Driver:
+        config = _NS(coordinates={})
+        log = []
+
+        def click_event_option(self, point, label):
+            clicks.append(point)
+            screens.pop(0)
+
+        def run_event_steps(self, steps):
+            raise AssertionError("the recorded steps are not used when the Ok was read")
+
+    guard = EventGuard(probe, sleep=lambda s: None)
+    answered = guard.clear(Driver(), "assign_army_front")
+    assert clicks == [(1180, 616)]
+    assert answered[0]["closed"] and "clicked its Ok" in answered[0]["answer"]
+
+
+def test_the_front_tools_warning_is_not_taken_for_a_popup():
+    assert OcrProbe(lambda: _lines("Warning", "Ok"))() is None

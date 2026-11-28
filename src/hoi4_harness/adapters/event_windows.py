@@ -78,6 +78,8 @@ class EventOpen(RuntimeError):
 class EventSighting:
     kind: str                # country | news | popup
     title: str = ""
+    #: Where the window's button was READ (OCR), when it was: clicked instead of the recorded steps.
+    point: tuple[int, int] | None = None
 
 
 class PixelProbe:
@@ -149,12 +151,15 @@ class OcrProbe:
         except Exception:  # noqa: BLE001 - an unreadable screen is "not seen", not a crash
             lines = []
         texts = [_norm(getattr(ln, "text", "")) for ln in lines]
+        oks = [ln for ln, t in zip(lines, texts, strict=True) if t in OK_READINGS]
         found = None
         # OCR's usual slips: "0k" for "Ok" (seen live on "Research Finished!"), "Wor1d".
         if any(("world" in t or "wor1d" in t) and "news" in t and len(t) <= 12 for t in texts):
             found = EventSighting("news")
-        elif any(t in OK_READINGS for t in texts):
-            found = EventSighting("popup")
+        elif oks and "warning" not in texts:
+            # (the front tool's own "Warning ... Ok" is answered by the army step, armies.py)
+            centre = getattr(oks[0], "centre", None)
+            found = EventSighting("popup", point=tuple(centre) if centre else None)
         self._cached = (now, found)
         return found
 
@@ -246,7 +251,13 @@ class EventGuard:
                      "answer": ("first option (event.option1), blind" if sighting.kind == "country"
                                 else "closed (Return)" if sighting.kind == "popup"
                                 else "closed (event.news_close)")}
-            driver.run_event_steps(steps)
+            if sighting.point is not None and hasattr(driver, "click_event_option"):
+                # Live 11-28: Return closed one popup and not another; the Ok the OCR read is
+                # where a person clicks.
+                driver.click_event_option(sighting.point, f"Ok of a {sighting.kind} window")
+                entry["answer"] = f"clicked its Ok at {sighting.point}"
+            else:
+                driver.run_event_steps(steps)
             self._sleep(self.settle)
             if hasattr(self.probe, "invalidate"):
                 self.probe.invalidate()
