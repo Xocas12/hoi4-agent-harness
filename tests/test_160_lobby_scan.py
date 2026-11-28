@@ -347,6 +347,7 @@ def test_160_an_unticked_historical_box_is_left_alone():
     lobby.run_steps(_box_steps(), clicker, lines.append, pause=lambda s: None)
     assert clicker.clicked == ["START"]
     assert any("already unticked; not clicked" in line for line in lines)
+    assert any(line.startswith("lobby: click START at") for line in lines)   # every click is logged
 
 
 def test_160_a_ticked_box_is_clicked_once_and_an_unreadable_one_as_before():
