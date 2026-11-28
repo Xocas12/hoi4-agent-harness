@@ -37,12 +37,32 @@ def tool_specs(allowed: set[str] | None = None) -> list[ToolSpec]:
     ]
 
 
+def _as_argument(name: str, allowed: set[str] | None) -> list[str]:
+    """Calls of offered actions that take ``name`` as an enum argument value."""
+    out = []
+    for spec in catalog.ACTIONS:
+        if allowed is not None and spec.name not in allowed:
+            continue
+        for arg, schema in (spec.parameters.get("properties") or {}).items():
+            if isinstance(schema, dict) and name in (schema.get("enum") or []):
+                out.append(f"{spec.name}({arg}={name}, ...)")
+    return out
+
+
 def check(call: ActionCall, allowed: set[str] | None = None) -> ActionResult | None:
     """Validate one call. Returns ``None`` when the call is fine."""
     spec = catalog.get(call.name)
     if spec is None:
-        close = [n for n in catalog.names() if n.startswith(call.name[:4])]
-        hint = f" Did you mean: {', '.join(close)}?" if close else ""
+        routes = _as_argument(call.name, allowed)
+        close = [n for n in catalog.names() if n.startswith(call.name[:4])
+                 and (allowed is None or n in allowed)]
+        hint = ""
+        if routes:
+            # Live 11-28: Haiku called declare_war, a value of set_ai_directive's directive and of
+            # diplomacy_act's action; "No such action" alone told it nothing.
+            hint = f" It is an argument value, not an action: {'; '.join(routes)}."
+        elif close:
+            hint = f" Did you mean: {', '.join(close)}?"
         return ActionResult(
             ok=False,
             action=call.name,
