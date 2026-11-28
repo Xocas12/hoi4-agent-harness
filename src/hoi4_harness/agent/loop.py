@@ -642,6 +642,9 @@ class AgentLoop:
                     actions_spent += 1
                     result = self.env.act(action, turn_date)
                 self._tally([result])
+                if action.name not in ("note", "advance_time"):
+                    self.memory.record_result(turn_date, action.name, action.arguments or {},
+                                              result.ok, result.error_kind, result.message)
                 taken.append(f"{action.name}{'' if result.ok else ' (rejected)'}")
                 results.append(
                     ToolResult(
