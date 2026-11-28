@@ -177,6 +177,30 @@ def test_160_the_old_right_end_arrow_hits_the_reset_icon_and_stops():
     assert fake.resets == 1 and not fake.applied
 
 
+def test_160_headers_in_capitals_count_even_when_their_name_is_not_listed():
+    """Live 11-28: 'COVERT ACTIONS' and 'GAMEPLAY RULES' were not in the names, their rows were
+    taken for Foreign Policy's, and its arrow was clicked three times."""
+    fake = FakeLobby()
+    fake.sections.insert(2, ("COVERT ACTIONS", ["Coups", "Boosting Party Popularity"]))
+    fake.open.add("COVERT ACTIONS")
+    sc, _ = scanner(fake, layout=ScanLayout(settle=0))
+    sc.run(["Germany"], ["Fascist"])
+    assert fake.values["Germany"] == "Fascist"
+    collapsed = [c[2] for c in fake.clicks() if c[2].startswith("collapse")]
+    assert len(collapsed) == len(set(collapsed)) == 5
+
+
+def test_160_a_header_is_never_clicked_twice_when_the_next_one_is_unknown():
+    fake = FakeLobby()
+    fake.sections.insert(2, ("Covert Actions", ["Coups", "Boosting Party Popularity"]))
+    fake.open.add("Covert Actions")
+    sc, _ = scanner(fake, layout=ScanLayout(settle=0))
+    with pytest.raises(ScanError, match="still looks open"):
+        sc.run(["Germany"], ["Fascist"])
+    clicked = [c[2] for c in fake.clicks() if c[2].startswith("collapse")]
+    assert len(clicked) == len(set(clicked))
+
+
 def test_160_an_option_that_is_already_set_is_left_alone():
     fake = FakeLobby()
     fake.values["Germany"] = "Fascist"

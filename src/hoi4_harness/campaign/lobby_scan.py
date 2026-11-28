@@ -53,6 +53,11 @@ class ScanLayout:
     section_names: tuple = (
         "major nation buffs", "foreign policy", "ai behavior", "ai behaviour", "ai behaviours",
         "ai behavior rules", "game difficulty")
+    #: Live the headers read in capitals ("COVERT ACTIONS") and the rows in mixed case, so a line
+    #: inside the panel that is all capitals (at least this many letters) is a header too: the
+    #: section list is longer than any names given here (11-28: "Covert Actions", "Gameplay
+    #: Rules" were missing, and their rows were taken for Foreign Policy's).
+    caps_header_letters: int = 6
     #: A header whose text contains one of these is the AI behaviour section.
     ai_section: tuple = ("ai behavio",)
     #: Footer buttons' right edge to the panel's right edge, and the collapse arrow / dropdown
@@ -149,12 +154,14 @@ class RuleScanner:
         return right, min(line.y for line in footer.values())
 
     def headers(self, page: OcrPage) -> list[OcrLine]:
-        return sorted((ln for ln in self._inside(page) if any(
-            _same(ln.text, name, self.layout.match) for name in self.layout.section_names)),
-            key=lambda ln: ln.y)
+        return sorted((ln for ln in self._inside(page) if self._is_header(ln)), key=lambda ln: ln.y)
 
     def _is_header(self, line: OcrLine) -> bool:
-        return any(_same(line.text, name, self.layout.match) for name in self.layout.section_names)
+        if any(_same(line.text, name, self.layout.match) for name in self.layout.section_names):
+            return True
+        letters = [c for c in line.text if c.isalpha()]
+        need = self.layout.caps_header_letters
+        return bool(need) and len(letters) >= need and all(c.isupper() for c in letters)
 
     def _bounds(self, page: OcrPage) -> tuple[int, int]:
         """``(left, right)`` of the panel: from the Apply button and the footer's right end."""
@@ -252,6 +259,7 @@ class RuleScanner:
     def collapse_all(self) -> int:
         """Collapse every section; returns the number of arrows clicked."""
         clicked, passes = 0, 0
+        done: set[str] = set()
         self.to_top()
         while passes < self.layout.max_passes:
             passes += 1
@@ -270,6 +278,13 @@ class RuleScanner:
                 if self.scroll(True, page):
                     continue
                 return clicked
+            if norm(expanded.text) in done:
+                # A collapse arrow is a toggle: a second click would open it again. Rows still
+                # under a header already collapsed mean the next header was not recognised.
+                raise ScanError(f"'{expanded.text}' still looks open after its arrow was clicked; "
+                                "the header below it is probably not recognised (run the "
+                                "calibration; add it to scan_section_names). Nothing more clicked")
+            done.add(norm(expanded.text))
             before = self.signature(page)
             self.click(self.arrow(expanded, right), f"collapse '{expanded.text}'")
             clicked += 1
