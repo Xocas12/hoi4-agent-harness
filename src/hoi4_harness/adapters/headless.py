@@ -753,6 +753,7 @@ def _wire_event_reader(driver, config: HarnessConfig, hands: Hands, fake) -> Non
     if driver.event_guard is not None:
         driver.event_guard.namer = reader.open_title
         driver.event_guard.reading = True
+        reader.tools_refused = driver.event_guard.policy in ("model", "refuse")
     ec.enable_events(driver, reader, settle=float(spec.get("settle", 0.8)))
     hands.event_reader = reader
     hands.event_reading = {"on": True, "ocr": type(backend).__name__,
