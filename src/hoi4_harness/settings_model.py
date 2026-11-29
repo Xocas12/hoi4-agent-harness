@@ -60,6 +60,7 @@ GROUP_EXACT: dict[str, str] = {
     "enabled_actions": "Actions", "disabled_actions": "Actions", "require_confirmation": "Actions",
     "action_channels": "Console channel",
     "days_per_turn": "Pacing and wake rules", "max_actions_per_turn": "Pacing and wake rules",
+    "economy_pass_every": "Pacing and wake rules",
     "max_tool_rounds_per_turn": "Pacing and wake rules",
     "max_consecutive_llm_errors": "Pacing and wake rules", "full_brief_every": "Pacing and wake rules",
     "planner_enabled": "Pacing and wake rules", "reflex_enabled": "Pacing and wake rules",
@@ -193,6 +194,8 @@ HELP_FALLBACK: dict[str, str] = {
     "require_confirmation": "Gate irreversible actions behind a confirmation. Turning it off only "
                             "matters with a live run.",
     "max_actions_per_turn": "The most actions the model may issue in one turn.",
+    "economy_pass_every": "Require the economy pass (templates, production, research, construction "
+                          "and laws, air) every N planner wakes and on the first wake of a war; 0 is off.",
     "max_tool_rounds_per_turn": "The most tool-call rounds the model gets in one turn.",
     "full_brief_every": "Send the full situation brief every this many turns (others get a delta).",
     "wake_on_free_research_slot": "Wake the model when a research slot is free.",
