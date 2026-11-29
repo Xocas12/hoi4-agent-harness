@@ -64,4 +64,4 @@ def test_the_observer_reads_guarantees_from_the_guarantors_blocks(tmp_path):
     observer.refresh = lambda state: world
     observer._key = ("k",)
     assert observer.defenders(None, "pol") == {"guarantors": ["ENG"], "faction": [],
-                                               "faction_name": None}
+                                               "faction_name": None, "truce_until": None}

@@ -577,8 +577,19 @@ class HOI4Env:
         if not found:
             return ""
         joiners = list(dict.fromkeys(found.get("guarantors", []) + found.get("faction", [])))
+        # #246 item 18: a truce blocks the war outright; justifying takes time and PP
+        # (BASE_GENERATE_WARGOAL_DAILY_PP 0.2 a day, x1.5 per war or justification already
+        # running, at least 10 days; cheaper at high world tension and against a major at war).
+        extra = ""
+        if found.get("truce_until"):
+            extra += (f" A TRUCE with {tag} runs until {found['truce_until']}: no war goal and no "
+                      "declaration before then.")
+        extra += (" Without a war goal the AI first justifies one: about 0.2 PP a day (x1.5 for each "
+                  "war or justification already running) for at least 10 days, and it raises world "
+                  "tension; a democracy can only justify once world tension is high enough.")
         if not joiners:
-            return f"Before it starts: {tag} has no guarantor and no faction in the newest save."
+            return (f"Before it starts: {tag} has no guarantor and no faction in the newest save."
+                    + extra)
         bits = []
         if found.get("guarantors"):
             bits.append("guaranteed by " + ", ".join(found["guarantors"]))
@@ -590,7 +601,7 @@ class HOI4Env:
         if vetoed:
             text += (f" You hold avoid_war {', '.join(vetoed)}: that keeps the AI from declaring on "
                      "them, not them from joining; this war overrides it.")
-        return text
+        return text + extra
 
     def _track_directive(self, call: ActionCall) -> None:
         if call.name == "set_ai_directive":
