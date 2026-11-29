@@ -1264,6 +1264,40 @@ def truce_until(text: str, me: str, other: str, today: str | None) -> str | None
     return until if until and (not today or until > today) else None
 
 
+def faction_members(world) -> dict[str, set[str]] | None:
+    """Faction (its template name, else its leader) -> members, from a world's save; None when
+    the save's factions were not read."""
+    full = getattr(world, "full", None) if world is not None else None
+    if full is None:
+        return None
+    out: dict[str, set[str]] = {}
+    for f in getattr(full, "factions", []) or []:
+        members = [m for m in f.get("members", []) if m]
+        name = f.get("template") or (members[0] if members else "")
+        if name:
+            out[name] = set(members)
+    return out
+
+
+def faction_changes(before: dict[str, set[str]], after: dict[str, set[str]] | None) -> list[str]:
+    """Joins, departures, new and dissolved factions between two saves (#246 item 30: the game's
+    on_join_faction does not fire on add_to_faction, so the weekly member count was the only
+    catch). Faction membership is public (the diplomacy screen)."""
+    if after is None:
+        return []
+    out = []
+    for name in sorted(set(before) | set(after)):
+        was, now = before.get(name, set()), after.get(name, set())
+        if not was:
+            out.append(f"new faction {name} ({', '.join(sorted(now))})")
+        elif not now:
+            out.append(f"faction {name} dissolved")
+        else:
+            out += [f"{t} joined {name}" for t in sorted(now - was)]
+            out += [f"{t} left {name}" for t in sorted(was - now)]
+    return out
+
+
 class WorldObserver:
     """Keeps the picture current for one country: rereads the newest save when it changes, and
     answers the brief and ``inspect_world`` from it."""
@@ -1302,9 +1336,12 @@ class WorldObserver:
         if key != self._key:
             try:
                 enemies = tuple(w.against for w in state.wars if getattr(w, "against", None))
+                before = faction_members(self.world)
                 self.world = read_world(path, self.me, layer=self.layer,
                                         also=enemies + tuple(self.others),
                                         division_names=self.names())
+                if before is not None:
+                    self.faction_changes = faction_changes(before, faction_members(self.world))
                 self.error = None
                 self._record_fronts(self.world)
             except (OSError, ValueError) as exc:
@@ -1417,6 +1454,9 @@ class WorldObserver:
         steers = SteerStanding(self.run_dir).line()
         lines += [line for line in (standing, steers) if line]
         lines += self.fuel_lines(pic)
+        changes = getattr(self, "faction_changes", None)
+        if changes:
+            lines.append("  Factions since the previous save: " + "; ".join(changes[:6]))
         return lines + self.intent_lines(state) + self.event_lines(state)
 
     def fuel_lines(self, pic) -> list[str]:
