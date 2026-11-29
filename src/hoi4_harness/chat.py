@@ -110,6 +110,9 @@ class ChatChannel:
         self.tag = _norm(tag)
         self.seen_path = Path(seen_path) if seen_path else None
         self.seen = self._load_seen()
+        #: The newest message the last brief showed: what a woken turn has really seen.
+        self.shown: int | None = None
+        self._announced: set[int] = set()
 
     def _load_seen(self) -> int:
         if self.seen_path and self.seen_path.exists():
@@ -137,16 +140,33 @@ class ChatChannel:
         who = ", ".join(sorted({m.frm for m in direct}))
         return f"a message from {who}"
 
+    def waiting(self) -> bool:
+        """For the clock wait: True once for each direct message that arrived while the game
+        ran, so the wait ends and the next turn wakes the model for it."""
+        fresh = {m.id for m in self.new() if m.to == self.tag} - self._announced
+        if not fresh:
+            return False
+        self._announced |= fresh
+        return True
+
     def mark_seen(self) -> None:
-        known = self.log.visible_to(self.tag)
-        if known:
-            self.seen = max(self.seen, known[-1].id)
+        """After a woken turn: what its brief showed is seen. A message that arrived while the
+        model was thinking was not in that brief and stays new (it wakes the next turn)."""
+        if self.shown is not None:
+            upto = self.shown
+        else:
+            known = self.log.visible_to(self.tag)
+            upto = known[-1].id if known else None
+        if upto is not None and upto > self.seen:
+            self.seen = upto
             self._save_seen()
 
     def brief_lines(self, state=None) -> list[str]:
         visible = self.log.visible_to(self.tag)
         if not visible:
+            self.shown = self.seen
             return []
+        self.shown = visible[-1].id
         fresh = [m for m in visible if m.id > self.seen and m.frm != self.tag]
         older = [m for m in visible if m not in fresh][-CONTEXT:]
         lines = ["Messages (reply with send_message to=person|global|<TAG>; talk binds nothing, "
