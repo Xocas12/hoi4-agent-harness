@@ -352,7 +352,8 @@ def ask(world, grid, view, ident=None, intel=None, me="SWE"):
 
 EXACT = {"GER": W.Intel(civilian=0.9, army=0.9, navy=0.9, air=0.9)}
 MIDDLE = {"GER": W.Intel(civilian=0.5, army=0.5, navy=0.5, air=0.5)}
-BLIND = {"GER": W.Intel(civilian=0.1, army=0.1, navy=0.1, air=0.1)}
+# Below the 5% floor at which the game shows anything (intel.py; it was 0.1 when 0.33 was the floor).
+BLIND = {"GER": W.Intel(civilian=0.02, army=0.02, navy=0.02, air=0.02)}
 
 
 # --- the shared parts ------------------------------------------------------------------------------
@@ -512,15 +513,18 @@ def test_foreign_fleet_and_wings_show_as_the_matching_intel_allows(save, grid):
     assert exact["ships"] == 8 and exact["by_type"] == {"destroyer": 7, "battleship": 1}
     assert exact["task_forces"][0]["state"] is None or exact["task_forces"][0]["location"] == 5
     estimate = ask(world, grid, "navy", "GER", MIDDLE)
-    assert estimate["ships"] == "~8" and estimate["by_type"] == {"destroyer": "~7", "battleship": "~1"}
+    low, high = (int(x) for x in estimate["ships"].split("-"))     # a range at 50%, not "~8"
+    assert low <= 8 <= high and high > low
+    assert set(estimate["by_type"]) == {"destroyer", "battleship"}
     assert "task_forces" not in estimate
     assert ask(world, grid, "navy", "GER", BLIND)["ships"] == "unknown"
     # each branch has its own intel: army intel high, air low shows the army but not the wings
-    split = {"GER": W.Intel(civilian=0.9, army=0.9, navy=0.1, air=0.9)}
+    split = {"GER": W.Intel(civilian=0.9, army=0.9, navy=0.02, air=0.9)}
     assert ask(world, grid, "navy", "GER", split)["ships"] == "unknown"
     assert ask(world, grid, "air", "GER", split)["planes"] == 130
     assert ask(world, grid, "air", "GER", BLIND)["planes"] == "unknown"
-    assert ask(world, grid, "air", "GER", MIDDLE)["planes"] == "~130"
+    low, high = (int(x) for x in ask(world, grid, "air", "GER", MIDDLE)["planes"].split("-"))
+    assert low <= 130 <= high and high > low
 
 
 def test_own_air_wings_by_type_base_and_mission(save, grid):
@@ -551,7 +555,9 @@ def test_economy_stockpile_what_divisions_hold_and_trade(save, grid):
 def test_a_foreign_stockpile_follows_army_intel(save, grid):
     world = world_of(save, grid)
     assert ask(world, grid, "economy", "GER", EXACT)["stockpile"] == {"infantry_equipment_1": 1234}
-    assert ask(world, grid, "economy", "GER", MIDDLE)["stockpile"] == {"infantry_equipment_1": "~1230"}
+    middle = ask(world, grid, "economy", "GER", MIDDLE)["stockpile"]["infantry_equipment_1"]
+    low, high = (int(x) for x in middle.split("-"))        # a range at 50%, not "~1230"
+    assert low <= 1234 <= high and high > low
     assert ask(world, grid, "economy", "GER", BLIND)["stockpile"] == "unknown"
 
 

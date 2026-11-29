@@ -86,8 +86,12 @@ def test_the_wake_rule_reacts_to_a_war_the_log_showed(tmp_path):
 def test_the_brief_says_what_the_enemy_is(tmp_path):
     state = _read(tmp_path, _day(1), _day(2, {"POL": (40, 0, 12)}), _day(3, {"POL": (40, 0, 12)}))
     brief = render_full(state)
-    assert ("AT WAR with POL since 1939-09-02 (enemy 40 divisions, no shared border, "
-            "surrender progress 12%)") in brief
+    # Fair play (#246): with no intel reading the enemy's total is unknown, not the mod's count.
+    assert ("AT WAR with POL since 1939-09-02 (enemy divisions unknown (by your intel), "
+            "no shared border, surrender progress 12%)") in brief
+    state.intel = {"POL": {"army": 0.9}}
+    assert ("AT WAR with POL since 1939-09-02 (enemy divisions 40 (by your intel), "
+            "no shared border, surrender progress 12%)") in render_full(state)
 
 
 def test_a_war_line_that_did_not_expand_is_a_missing_number_not_zero(tmp_path):

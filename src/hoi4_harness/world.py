@@ -33,11 +33,11 @@ from pathlib import Path
 from .adapters import savegame as sg
 from .types import GameState, ProductionLine
 
-#: Intel at or above this is shown exactly; at or above ESTIMATE as an estimate; below, unknown.
-EXACT, ESTIMATE = 0.66, 0.33
-#: The band assumed for a country the mod has logged no intel line for (an older mod, or the
-#: first week): an estimate, and the brief says it is assumed.
-DEFAULT_INTEL = 0.4
+#: The game's intel bands (intel.py): exact from 70%, a range from 5%, unknown below.
+EXACT, ESTIMATE = 0.70, 0.05
+#: A country the mod has logged no intel line for: unknown, never an assumed level (it was 0.4,
+#: which put every unlogged country in the estimate band; fair play, #246 item 4).
+DEFAULT_INTEL = None
 #: How many foreign countries the reader parses (each is ~0.25 s on a 60 MB save).
 MAX_COUNTRIES = 16
 #: A save older than this many days before the game's date is another moment, not this one.
@@ -167,10 +167,10 @@ class Intel:
     assumed: bool = False
 
 
-def band(value: float | None) -> str:
-    if value is None:
-        return "unknown"
-    return "exact" if value >= EXACT else "estimate" if value >= ESTIMATE else "unknown"
+def band(value: float | None, kind: str = "army") -> str:
+    from . import intel as I
+
+    return I.band(value, kind)
 
 
 # --- reading the save -------------------------------------------------------------------------
@@ -684,6 +684,8 @@ def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
 
 
 def _foreign(world: World, country: CountryPicture, near: list[Division], intel: Intel) -> dict:
+    from . import intel as I
+
     out: dict = {"tag": country.tag, "intel": {
         "army": band(intel.army), "civilian": band(intel.civilian),
         **({"assumed": True} if intel.assumed else {})}}
@@ -693,17 +695,18 @@ def _foreign(world: World, country: CountryPicture, near: list[Division], intel:
         out["divisions"] = str(total)
         out["templates"] = _templates(country.divisions)
     elif army == "estimate":
-        out["divisions"] = _about(total)
+        out["divisions"] = I.shown(total, intel.army, f"{country.tag}|army|{world.date}")
     else:
         out["divisions"] = f"at least {len(near)} seen" if near else "unknown"
     factories = world.factories(country.tag)
-    civ = band(intel.civilian)
+    civ = band(intel.civilian, "civilian")
     if civ == "exact":
         out["factories"] = factories
         out["production"] = [{"equipment": line.equipment, "factories": line.factories}
                              for line in sorted(country.production, key=lambda x: -x.factories)]
     elif civ == "estimate":
-        out["factories"] = {k: _about(v) for k, v in factories.items()}
+        out["factories"] = {k: I.shown(v, intel.civilian, f"{country.tag}|{k}|{world.date}",
+                                       "civilian") for k, v in factories.items()}
         out["production"] = sorted({line.equipment for line in sorted(
             country.production, key=lambda x: -x.factories)[:4]})
     else:

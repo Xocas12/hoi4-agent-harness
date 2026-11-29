@@ -38,7 +38,13 @@ llm_bridge_emit_front = {
 		every_state = {
 			limit = {
 				OR = {
-					CONTROLLER = { has_war_with = ROOT }
+					# Fair play (#246 item 2): an enemy-held state only where it borders ours,
+					# which a player sees across the line. It used to be every enemy-held state
+					# in the world (at war with the UK: India, Egypt, Britain itself).
+					AND = {
+						CONTROLLER = { has_war_with = ROOT }
+						any_neighbor_state = { is_controlled_by = ROOT }
+					}
 					AND = {
 						is_controlled_by = ROOT
 						any_neighbor_state = { CONTROLLER = { has_war_with = ROOT } }
@@ -61,7 +67,8 @@ llm_bridge_emit_front = {
 				limit = { OWNER = { has_war_with = ROOT } }
 				add_to_temp_variable = { llmb_foe = 1 }
 				if = {
-					limit = { unit_strength < 0.5 }
+					# An enemy's strength shows only in contact: where ours stand in the same state.
+					limit = { unit_strength < 0.5 check_variable = { llmb_own > 0 } }
 					add_to_temp_variable = { llmb_foe_weak = 1 }
 				}
 			}

@@ -59,11 +59,14 @@ def _unnamed_war_line(state: GameState) -> str:
             f"war line names them, so who and how strong is unknown: read the front picture)")
 
 
-def _war_line(war) -> str:
-    """One war. What a reader could not see is left out, never filled in."""
+def _war_line(war, shown: str | None = None) -> str:
+    """One war. What a reader could not see is left out, never filled in. ``shown`` is the enemy's
+    division count as intel shows it (intel.py), when the caller gates it."""
     since = f" since {war.since}" if war.since else " (already on when telemetry began)"
+    count = shown if shown is not None else war.enemy_divisions
     seen = [
-        f"enemy {war.enemy_divisions} divisions" if war.enemy_divisions is not None else None,
+        (f"enemy divisions {count} (by your intel)" if shown is not None
+         else f"enemy {count} divisions") if count is not None else None,
         None if war.borders is None else ("borders us" if war.borders else "no shared border"),
         None if war.surrender_progress is None
         else f"surrender progress {war.surrender_progress * 100:.0f}%",
@@ -79,10 +82,20 @@ def _war_line(war) -> str:
 WARS_IN_FULL = 5
 
 
-def war_lines(wars) -> list[str]:
+def war_lines(wars, intel: dict | None = None, date: str | None = None) -> list[str]:
     """A line per war; with many (a world war: Germany at war with 17 in 1940, most of them a
     British dominion or mandate with no border and no divisions), the far ones share one line."""
     wars = list(wars)
+    # Fair play (#246 item 3): the mod reads every enemy's exact division total; a player sees it
+    # only by army intel (exact from 70%, a range from 5%, unknown below or with no reading).
+    shown: dict[str, str] = {}
+    if intel is not None:
+        from ..intel import shown as by_intel
+
+        for w in wars:
+            if w.enemy_divisions is not None:
+                level = (intel.get(w.against) or {}).get("army")
+                shown[w.against] = by_intel(w.enemy_divisions, level, f"{w.against}|army|{date}")
     # Live 11-29 two of four headline war lines were POL and EST at 100% surrender: gone
     # countries read as live wars. They share one line at the end.
     fallen = [w for w in wars if (w.surrender_progress or 0) >= 0.999]
@@ -90,19 +103,27 @@ def war_lines(wars) -> list[str]:
     tail = (["Capitulated, still formally at war (nothing to fight): "
              + ", ".join(w.against for w in fallen)] if fallen else [])
     if len(wars) <= WARS_IN_FULL:
-        return [_war_line(w) for w in wars] + tail
+        return [_war_line(w, shown.get(w.against)) for w in wars] + tail
     near = [w for w in wars if w.borders or (w.surrender_progress or 0) > 0 or w.borders is None]
     far = [w for w in wars if w not in near]
-    lines = [_war_line(w) for w in near]
+    lines = [_war_line(w, shown.get(w.against)) for w in near]
     if far:
-        far.sort(key=lambda w: -(w.enemy_divisions or 0))
-        armed = [f"{w.against} {w.enemy_divisions}" for w in far if w.enemy_divisions]
-        empty = [w.against for w in far if not w.enemy_divisions]
+        if shown:
+            # Ordered by tag, not by the true count, which would leak the ranking.
+            far.sort(key=lambda w: w.against)
+            armed = [f"{w.against} {shown[w.against]}" for w in far
+                     if shown.get(w.against) not in (None, "unknown", "0")]
+            empty = [w.against for w in far if shown.get(w.against) in (None, "unknown", "0")]
+        else:
+            far.sort(key=lambda w: -(w.enemy_divisions or 0))
+            armed = [f"{w.against} {w.enemy_divisions}" for w in far if w.enemy_divisions]
+            empty = [w.against for w in far if not w.enemy_divisions]
         text = f"AT WAR also with {len(far)} more, no shared border, none surrendering"
         if armed:
             text += ": divisions " + ", ".join(armed)
         if empty:
-            text += ("; " if armed else ": ") + ", ".join(empty) + " with none"
+            text += (("; " if armed else ": ") + ", ".join(empty)
+                     + (" unknown to your intel" if shown else " with none"))
         lines.append(text)
     return lines + tail
 
@@ -224,7 +245,7 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> s
         lines.append("Stockpile: " + ", ".join(f"{k} {v:,}" for k, v in top))
 
     if state.wars:
-        lines.extend(war_lines(state.wars))
+        lines.extend(war_lines(state.wars, getattr(state, "intel", None) or {}, state.date))
     elif unnamed_enemies(state):
         lines.append(_unnamed_war_line(state))
     lines.extend(mechanics_lines(state))
