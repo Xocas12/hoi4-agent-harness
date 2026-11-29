@@ -12,7 +12,8 @@ def test_on_actions_the_mod_hooks_are_found_in_the_install():
     report = check_tokens(GAME)
     assert report.on_actions_found == [
         "on_annex", "on_capitulation", "on_daily", "on_declare_war", "on_join_faction",
-        "on_justifying_wargoal_pulse", "on_puppet", "on_startup", "on_war_relation_added",
+        "on_justifying_wargoal_pulse", "on_puppet", "on_startup", "on_state_control_changed",
+        "on_war_relation_added",
         "on_weekly"]
     assert report.on_actions_missing == []
     assert report.ok

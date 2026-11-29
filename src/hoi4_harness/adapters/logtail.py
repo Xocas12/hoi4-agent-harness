@@ -73,6 +73,9 @@ EVENT_CODES = {
     "23": ("annexed", "notable"),           # ROOT annexed FROM
     "24": ("puppeted", "notable"),          # ROOT became FROM's puppet
     "25": ("joined_faction", "notable"),    # ROOT joined FROM's faction
+    # A state changing hands, to or from the player; detail is the state's name (#234 item 5).
+    "26": ("state_control", "notable"),     # ROOT took control of the state from FROM
+    "27": ("core_state_lost", "critical"),  # ROOT took one of FROM's (the player's) cores
 }
 
 #: Event kinds that say the same thing every pulse: reported once per (kind, tag, other).
@@ -208,6 +211,10 @@ def _event_text(event_kind: str, detail: str, fields: dict[str, str] | None = No
             if said:
                 return said
         return label
+    if event_kind in ("state_control", "core_state_lost"):
+        tag, other = (fields or {}).get("tag", "").strip(), (fields or {}).get("other", "").strip()
+        lost = " (one of your own cores)" if event_kind == "core_state_lost" else ""
+        return f"{detail}: {tag} took control from {other}{lost}"
     if event_kind == "telemetry_cadence":
         return f"telemetry cadence: every {detail} in-game hours"
     if event_kind == "directive_target_selected":
