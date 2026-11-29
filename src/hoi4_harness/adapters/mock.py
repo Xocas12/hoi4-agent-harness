@@ -56,6 +56,29 @@ BUILD_DAYS = {
     "synthetic_refinery": 130,
 }
 
+#: The game's own economy numbers (``common/defines/00_defines.lua``), so a
+#: score earned here is earned against the same rates a real campaign runs on.
+PP_PER_DAY = 2.0                 # BASE_POLITICAL_POWER_INCREASE, as the harness reads it
+START_EFFICIENCY = 0.10          # BASE_FACTORY_START_EFFICIENCY_FACTOR 10
+MAX_EFFICIENCY = 0.50            # BASE_FACTORY_MAX_EFFICIENCY_FACTOR 50
+EFFICIENCY_GAIN_PER_DAY = 0.004  # the mock's own pace (the game's depends on factory count)
+#: Share of a line's efficiency kept when it is changed to other equipment
+#: (BASE_FACTORY_EFFICIENCY_VARIANT_CHANGE_FACTOR 90: same family, a later
+#: variant; any other change starts again at START_EFFICIENCY).
+VARIANT_RETENTION = 0.90
+FACTORIES_PER_PROJECT = 15       # the most civilian factories one construction takes
+#: Manpower: a conscription share of a fixed population, refilled a little each
+#: day; the pool never rises past what the share allows.
+POPULATION = 6_000_000
+CONSCRIPTION_SHARE = 0.03
+MANPOWER_REFILL_PER_DAY = 0.001  # of the pool ceiling
+
+def _equipment_family(equipment: str) -> str:
+    """``infantry_equipment_1`` and ``infantry_equipment_2`` are one family."""
+    head, _, tail = equipment.rpartition("_")
+    return head if tail.isdigit() else equipment
+
+
 # Scripted history, so a run is comparable between agents.
 SCRIPTED_EVENTS = {
     "1936-03-07": ("rhineland", "Germany remilitarises the Rhineland.", "notable"),
@@ -157,7 +180,8 @@ class MockAdapter(GameAdapter):
             national_focus=None,
             ideology="neutrality",
             research=[ResearchSlot(index=i) for i in range(3)],
-            production=[ProductionLine(equipment="infantry_equipment_1", factories=5)],
+            production=[ProductionLine(equipment="infantry_equipment_1", factories=5,
+                                    efficiency=0.30)],
             construction=[],
             stockpiles={"infantry_equipment_1": 4200, "support_equipment": 300},
             divisions=[DivisionGroup(template="Infantry", count=12, location="home")],
@@ -176,6 +200,7 @@ class MockAdapter(GameAdapter):
         if start_state is not None:
             self._apply_start(start_state)
         self._jitter_opening()
+        self._manpower_ceiling = max(int(POPULATION * CONSCRIPTION_SHARE), self.state.manpower)
 
     # --- seeded noise --------------------------------------------------------
 
@@ -227,7 +252,7 @@ class MockAdapter(GameAdapter):
                 factor = 1 + self._band(f"open/stock/{equipment}", START_STOCK_BAND)
                 s.stockpiles[equipment] = int(s.stockpiles[equipment] * factor)
         for line in s.production:
-            line.efficiency = round(min(1.0, max(0.0, line.efficiency + self._band(
+            line.efficiency = round(min(MAX_EFFICIENCY, max(0.0, line.efficiency + self._band(
                 f"open/efficiency/{line.equipment}", START_EFFICIENCY_BAND))), 3)
         for front in s.fronts:
             self._jitter_enemy(front, front.divisions_enemy, f"open/{front.name}")
@@ -338,8 +363,11 @@ class MockAdapter(GameAdapter):
         s = self.state
         iso = self.date.isoformat()
 
-        s.political_power = min(999.0, s.political_power + 1.0 + self._advisor_pp_bonus)
-        s.manpower += 120 + 10 * s.civilian_factories
+        s.political_power = min(999.0, s.political_power + PP_PER_DAY + self._advisor_pp_bonus)
+        s.manpower = min(
+            max(self._manpower_ceiling, s.manpower),
+            s.manpower + int(self._manpower_ceiling * MANPOWER_REFILL_PER_DAY),
+        )
 
         if s.focus_days_remaining is not None:
             s.focus_days_remaining -= 1
@@ -355,17 +383,25 @@ class MockAdapter(GameAdapter):
                     self._emit("research_done", f"Research complete: {slot.technology}", "notable")
                     slot.technology, slot.days_remaining = None, None
 
-        if s.construction:
-            item = s.construction[0]
-            speed = max(1, s.civilian_factories - len(s.construction) + 1)
+        # Civilian factories are handed out in queue order, at most
+        # FACTORIES_PER_PROJECT to a project; what is left idles.
+        free = s.civilian_factories
+        done = []
+        for item in s.construction:
+            if free <= 0:
+                break
+            speed = min(FACTORIES_PER_PROJECT, free)
+            free -= speed
             cost = BUILD_DAYS.get(item.building, 100) * 5 * self._overrun.get(id(item), 1.0)
             item.progress = min(1.0, item.progress + speed / cost)
             if item.days_remaining is not None:
                 item.days_remaining = max(0, item.days_remaining - 1)
             if item.progress >= 1.0:
-                self._finish_building(item)
-                self._overrun.pop(id(item), None)
-                s.construction.pop(0)
+                done.append(item)
+        for item in done:
+            self._finish_building(item)
+            self._overrun.pop(id(item), None)
+            s.construction.remove(item)
 
         # Crudest possible shortage model: military lines run at half output
         # while the country has no rubber. Rubber stands in for every resource a
@@ -375,9 +411,9 @@ class MockAdapter(GameAdapter):
         # resource bar, so nothing accrues into it here.
         shortage = 0.5 if s.resources.get("rubber", 0) <= 0 else 1.0
         for line in s.production:
-            line.efficiency = min(1.0, line.efficiency + 0.004)
+            line.efficiency = min(MAX_EFFICIENCY, line.efficiency + EFFICIENCY_GAIN_PER_DAY)
             line.output_per_day = round(
-                line.factories * 4.5 * (0.35 + 0.65 * line.efficiency) * shortage, 2
+                line.factories * 4.5 * (line.efficiency / MAX_EFFICIENCY) * shortage, 2
             )
             got = int(line.output_per_day)
             s.stockpiles[line.equipment] = s.stockpiles.get(line.equipment, 0) + got
@@ -682,7 +718,9 @@ class MockAdapter(GameAdapter):
         if existing:
             existing.factories = factories
         else:
-            self.state.production.append(ProductionLine(equipment=equipment, factories=factories))
+            self.state.production.append(
+                ProductionLine(equipment=equipment, factories=factories,
+                               efficiency=START_EFFICIENCY))
         return self._ok(call, f"{equipment}: {factories} factories.", equipment=equipment)
 
     def _do_change_production_equipment(self, call: ActionCall) -> ActionResult:
@@ -693,6 +731,10 @@ class MockAdapter(GameAdapter):
             return self._fail(call, f"There is no {source} line to change.")
         if source == dest or any(x.equipment == dest for x in self.state.production):
             return self._fail(call, f"A {dest} line already exists; edit it with set_production.")
+        if _equipment_family(source) == _equipment_family(dest):
+            line.efficiency = max(START_EFFICIENCY, line.efficiency * VARIANT_RETENTION)
+        else:
+            line.efficiency = START_EFFICIENCY
         line.equipment = dest
         return self._ok(call, f"{source} line now makes {dest} ({line.factories} factories).",
                         equipment=dest)
