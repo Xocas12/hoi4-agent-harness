@@ -510,7 +510,18 @@ def build_for_run(config, adapter, log, load_state, save_state, save_dir) -> Gam
         menu_settle=config.campaign_restart_menu_settle_seconds,
         load_wait=config.campaign_restart_load_wait_seconds,
         focus_wait=config.campaign_restart_focus_wait_seconds)
+    log_path = config.log_path
+    if not log_path:
+        # Live 11-29 the benchmark built a restarter before any reader had resolved game.log:
+        # "no game.log to watch", a blind 90 s wait, and the save and Load clicks landed while
+        # the lobby was still building. The menu walk needs the log; find it here.
+        try:
+            from ..adapters.logtail import find_log
+
+            log_path = find_log(None)
+        except Exception:  # noqa: BLE001 - no log found: the walk falls back to waiting
+            log_path = None
     return GameRestarter(
-        seams=live_seams(config, adapter, config.log_path), save_dir=save_dir,
+        seams=live_seams(config, adapter, log_path), save_dir=save_dir,
         game_dir=config.game_dir, process_name=config.campaign_game_process or "hoi4.exe",
         timings=timings, log=log, load_state=load_state, save_state=save_state)
