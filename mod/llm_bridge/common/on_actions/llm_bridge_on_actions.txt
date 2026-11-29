@@ -161,6 +161,75 @@ on_actions = {
 		}
 	}
 
+	# --- landings, peace conferences, nukes, operatives, governments (#246 item 19) --------------
+	# Scopes from vanilla's own comments (1.20): on_naval_invasion and on_paradrop ROOT the invading
+	# country, THIS the state invaded (14_sea_on_actions.txt); on_peaceconference_started/_ended
+	# ROOT a winner, FROM a loser (_documentation.md); on_operative_captured ROOT the country the
+	# operative worked in, FROM the one it worked for (05_lar); on_nuke_drop ROOT the dropper;
+	# on_ruling_party_change THIS the country (the player, a neighbour or an enemy). Kinds 30-37 (logtail.EVENT_CODES): a landing or a
+	# drop on the player is critical.
+	on_naval_invasion = {
+		effect = {
+			if = {
+				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=30|detail=[THIS.GetName]"
+			}
+			else_if = {
+				limit = { ROOT = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=31|detail=[THIS.GetName]"
+			}
+		}
+	}
+	on_paradrop = {
+		effect = {
+			if = {
+				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=32|detail=[THIS.GetName]"
+			}
+			else_if = {
+				limit = { ROOT = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=33|detail=[THIS.GetName]"
+			}
+		}
+	}
+	on_peaceconference_started = {
+		effect = {
+			if = {
+				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=34|detail=started"
+			}
+		}
+	}
+	on_peaceconference_ended = {
+		effect = {
+			if = {
+				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=35|detail=ended"
+			}
+		}
+	}
+	on_nuke_drop = {
+		effect = {
+			log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=36|detail=nuke"
+		}
+	}
+	on_operative_captured = {
+		effect = {
+			if = {
+				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=37|detail=operative"
+			}
+		}
+	}
+	on_ruling_party_change = {
+		effect = {
+			if = {
+				limit = { OR = { llm_bridge_is_harness = yes any_neighbor_country = { llm_bridge_is_harness = yes } any_enemy_country = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[THIS.GetTag]|kind=38|detail=ruling_party"
+			}
+		}
+	}
+
 	# Focus, research and construction completion have no on_action in 1.19.5
 	# (only the military-industrial-organisation ones do). The harness derives
 	# them from the daily state line and the probe lines instead: see
