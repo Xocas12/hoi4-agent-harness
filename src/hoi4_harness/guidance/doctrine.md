@@ -9,5 +9,6 @@ How to think about the game:
   early usually beats saving it.
 - Keep a focus running and every research slot busy. Idle slots are the most
   common unforced error in this game.
-- Prefer positions you can hold to gambles you cannot recover from. A campaign
-  ends the moment you lose the capital.
+- Prefer positions you can hold to gambles you cannot recover from. The capital
+  is a big victory point and your supply source: losing it brings surrender close,
+  and a country capitulates when its lost victory points reach its surrender limit.
