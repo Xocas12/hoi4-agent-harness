@@ -1187,6 +1187,11 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
         supervisor=supervisor,
     )
     supervisor.loop = loop
+    routine = getattr(config, "routine_planner", None)
+    if routine is not None and routine.provider and config.planner_active and planner is None:
+        loop.routine_planner = build_llm(routine)
+        log.line(f"tiered wakes: routine wakes on {routine.model}, critical ones on "
+                 f"{config.planner.model}")
     if first:
         loop.memory.briefing = first[0]
     env.brief_hooks.append(supervisor.guidance.brief_lines)
