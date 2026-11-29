@@ -523,3 +523,28 @@ asking a model.
 The reviewer sees only the digest, so it can't tell a harness bug from a model mistake when the
 failure message doesn't say which (11-29: four turns of `note({})` it blamed on the model came from
 a parser bug, #215). Read the review as leads to check, not a verdict.
+
+## Country switching
+
+A campaign follows the player to another country: a civil war side, a mod's tag switch, or `tag`
+typed by hand. HOI4 has no on_action for this, so each turn the runner (`campaign/switch.py`):
+
+1. Takes a state line under another tag that reads `ai=0` as a **hint** and asks for a save
+   straight away, once per tag. In co-op every human friend reads ai=0 too, so a hint alone
+   never switches anything.
+2. Reads the newest harness save's header. `player="TAG"` is the **proof**.
+
+On a switch the runner:
+
+- moves the mod's mark (`llm_bridge_mark_harness` on the new tag, unmark on the old one);
+- points the log reader and chat at the new tag;
+- runs the campaign start again for it (cadence, and `human_ai` in game_ai mode);
+- replaces that turn's state with the new country's;
+- puts a critical "YOU NOW PLAY X (was Y)" event in the brief;
+- briefs again when a briefing agent is on.
+
+`campaign_state.json` records `country` and `country_switches`, so `--resume` plays the new tag
+whatever `--country` says.
+
+When `human_ai` carries over to the new country, that country reads ai=1 and gives no hint, so
+the switch is only seen at the next recovery save (`campaign_save_months`).

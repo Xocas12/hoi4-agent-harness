@@ -298,6 +298,10 @@ class LogTailAdapter(GameAdapter):
         #: State lines read so far: the campaign start waits for one newer than its request, since
         #: the log can still hold the previous game's lines after a save was loaded (11-28).
         self.state_lines = 0
+        #: Tags other than the kept one whose state line read ai=0, with the date last seen: a human
+        #: country the reader does not keep. A hint that the player switched country (a civil war
+        #: side, a mod's tag switch), confirmed by a save's player= (campaign/switch.py).
+        self.human_tags: dict[str, str] = {}
         #: tag -> last counter values seen, for completion events.
         self._counters: dict[str, dict[str, int]] = {}
         #: tag -> the tick being read / the last tick that was complete. A tick
@@ -414,6 +418,9 @@ class LogTailAdapter(GameAdapter):
     def _apply(self, kind: str, fields: dict[str, str]) -> None:
         state = self._state
         if self.country and not self._concerns_player(kind, fields):
+            if kind == "state" and fields.get("ai", "").strip() == "0" and fields.get("tag"):
+                when = fields.get("_engine_date") or parse_date(fields.get("date", "")) or ""
+                self.human_tags[fields["tag"].strip().upper()] = when
             return
 
         if kind in {"state", "boot"}:
