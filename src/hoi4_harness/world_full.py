@@ -483,7 +483,8 @@ def read_decisions(block: dict) -> dict:
                                           if e.get("state") == "available" and e.get("decision")}),
             "focus_tree": block.get("focus_tree"), "focus_current": focus.get("current"),
             "focus_progress": round(_num(focus.get("progress")), 1) if focus.get("progress") else None,
-            "focuses_completed": len(sg._as_list(focus.get("completed")))}
+            "focuses_completed": len(sg._as_list(focus.get("completed"))),
+            "focuses_done": [str(f) for f in sg._as_list(focus.get("completed"))]}
 
 
 def _by_amount(amounts: dict[str, int]) -> dict[str, int]:

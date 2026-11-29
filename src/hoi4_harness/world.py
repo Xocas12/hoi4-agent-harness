@@ -801,6 +801,26 @@ def _civil_war_line(pic: Picture, shown: str) -> list[str]:
     return ["  Civil-war sides (split from a country by a civil war): " + "; ".join(parts)]
 
 
+def _path_lines(pic: Picture, index) -> list[str]:
+    """Where the tree's territorial focuses stand (pathchoice.path_progress), from the save's
+    completed focuses. Nothing without a playset index or a full read of the country."""
+    if index is None:
+        return []
+    full = getattr(getattr(pic, "world", None), "full", None)
+    country = getattr(full, "countries", {}).get(pic.me) if full is not None else None
+    decisions = getattr(country, "decisions", None)
+    if not isinstance(decisions, dict) or "focuses_done" not in decisions:
+        return []
+    from .pathchoice import path_progress
+
+    try:
+        lines = path_progress(index, pic.me, decisions["focuses_done"],
+                              decisions.get("focus_current"))
+    except Exception:  # noqa: BLE001 - an extra line; the brief must not fail on it
+        return []
+    return ["  " + line for line in lines]
+
+
 def _own_laws(pic: Picture) -> list[str]:
     """The country's economy, trade and conscription laws from the save, or [] when unread."""
     full = getattr(getattr(pic, "world", None), "full", None)
@@ -852,6 +872,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
         # Live 11-28: PP fell 188 -> 9 in three weeks and nothing said why; the AI had taken
         # war_economy. The laws are in the save; one line shows them, and a change, every brief.
         lines.append("  Laws: " + ", ".join(laws))
+    lines += _path_lines(pic, index)
     order = sorted(by_state, key=lambda s: (-len(foe_by_neighbour.get(s, [])), -len(by_state[s])))
     for s in order[:states]:
         lines.append("  " + _group_line(index, s, by_state[s], foe_by_neighbour.get(s)))
