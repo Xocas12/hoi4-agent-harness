@@ -506,3 +506,20 @@ player's country) and declares the war; that `on_weekly` and the `camp` counters
 controllable and pausable under `human_ai` (no event popups taking focus); `gamespeed`
 and the pause key at campaign speed; how long a day takes late in the game; real brief size
 and wake rate.
+
+
+## Reviewing a finished run: `review-run` (#219)
+
+`hoi4-harness review-run --run-dir DIR` asks a model (Sonnet over claude-cli by default:
+`--provider`, `--model`) to read a digest of the run and write `review.md` there, with these
+sections: what happened, the mistakes (each dated, with evidence), harness gaps, fixes for the
+guidance and fixes for the harness. The digest (`review-digest.md`, written too) has every refused
+or failed call, the turn timeline from campaign.log, the PP / stability / war support / manpower
+line per turn, the messages the brief marked new, and each turn's reasoning and calls. A long run
+is sampled evenly to the budget (`--budget`, 60000 characters), always keeping the first and last
+turns and every turn with a failure or a message. `--digest-only` writes the digest without
+asking a model.
+
+The reviewer sees only the digest, so it can't tell a harness bug from a model mistake when the
+failure message doesn't say which (11-29: four turns of `note({})` it blamed on the model came from
+a parser bug, #215). Read the review as leads to check, not a verdict.

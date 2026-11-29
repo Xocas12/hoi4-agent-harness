@@ -531,6 +531,28 @@ def cmd_campaign_check(args: argparse.Namespace) -> int:
     return 1 if fails else 0
 
 
+def cmd_review_run(args: argparse.Namespace) -> int:
+    """#219: a model reads a finished run and writes mistakes and fixes (review.md)."""
+    from .review import DEFAULT_BUDGET, review_run
+
+    client = None
+    if not args.digest_only:
+        from .agent.llm import build_llm
+        from .config import LLMConfig
+
+        client = build_llm(LLMConfig(provider=args.provider, model=args.model,
+                                     max_tokens=args.max_tokens))
+    try:
+        paths = review_run(Path(args.run_dir), client, digest_only=args.digest_only,
+                           budget=args.budget or DEFAULT_BUDGET)
+    except FileNotFoundError as exc:
+        print(f"review-run: {exc}", file=sys.stderr)
+        return 1
+    for path in paths:
+        print(f"wrote {path}")
+    return 0
+
+
 def cmd_campaign_report(args: argparse.Namespace) -> int:
     from .campaign.report import write_report
 
@@ -2246,6 +2268,19 @@ def build_parser() -> argparse.ArgumentParser:
     chat.add_argument("--chat", metavar="PATH", help="the chat file (default ~/.hoi4-harness/chat.jsonl "
                                                      "or HOI4_CHAT)")
     chat.set_defaults(func=cmd_chat)
+
+    rev = sub.add_parser(
+        "review-run", help="after a campaign: a model reads the run and writes review.md "
+                           "(mistakes, harness gaps, fixes) (#219)")
+    rev.add_argument("--run-dir", dest="run_dir", required=True, metavar="PATH")
+    rev.add_argument("--digest-only", dest="digest_only", action="store_true",
+                     help="write review-digest.md (what the model would read) and stop")
+    rev.add_argument("--provider", default="claude-cli")
+    rev.add_argument("--model", default="sonnet")
+    rev.add_argument("--max-tokens", dest="max_tokens", type=int, default=6000)
+    rev.add_argument("--budget", type=int, default=0,
+                     help="digest size in characters (default 60000, about 15k tokens)")
+    rev.set_defaults(func=cmd_review_run)
 
     report = sub.add_parser(
         "campaign-report", help="write the markdown report of a campaign run directory")
