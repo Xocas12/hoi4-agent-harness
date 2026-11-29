@@ -452,3 +452,15 @@ def test_160_a_value_that_never_shows_is_still_an_error_saying_what_was_read():
     with pytest.raises(ScanError, match=r"in 4 reads.*row found: 'Germany'"):
         sc.run(["Germany"], ["Fascist"])
     assert not fake.applied
+
+
+def test_160_the_check_after_choosing_never_takes_the_section_header_for_the_row():
+    # Live 11-29: the labels were ["Germany", "GER_ai_behavior"]; the token matched the header
+    # 'AI BEHAVIOR' at 0.83 and the check read the header's line ("row shows None").
+    fake = FakeLobby()
+    fake.sections[2] = ("AI BEHAVIOR", ["Germany", "Soviet Union", "Japan"])
+    fake.open = {name for name, _ in fake.sections}
+    sc, lines = scanner(fake)
+    sc.run(["Germany", "GER_ai_behavior"], ["Fascist"])
+    assert fake.values["Germany"] == "Fascist" and fake.applied
+    assert any("Germany now shows 'Fascist'" in line for line in lines)

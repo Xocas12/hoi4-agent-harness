@@ -383,7 +383,12 @@ class RuleScanner:
         self.log(f"lobby scan: {row.text} now shows {shown!r}")
 
     def _find_again(self, page: OcrPage, row_labels: list[str]):
+        # Headers are skipped as in the first search: live 11-29 the token GER_ai_behavior
+        # ("geraibehavior") matched the section header 'AI BEHAVIOR' at 0.83, above the 0.82
+        # threshold, so the check read the header's line and called the rule unset.
         for line in self._inside(page):
+            if self._is_header(line):
+                continue
             if any(_same(line.text, label, self.layout.match) for label in row_labels if label):
                 return page, line
         return page, None
