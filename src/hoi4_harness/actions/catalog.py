@@ -436,7 +436,8 @@ ACTIONS += [
             "research (slots, doctrines, decisions, focus), occupation (resistance, victory points), "
             "supply (hubs, railways, trucks, divisions short of supply), commanders (generals, "
             "marshals and admirals with skills and traits), templates (your division templates: battalions, "
-            "support, combat width, divisions using each, and your army, navy and air experience). A panel whose feature the active DLCs "
+            "support, combat width, divisions using each, and your army, navy and air experience). "
+            "A panel whose feature the active DLCs "
             "leave out (projects, the MIOs in economy) says it does not exist and which DLC it "
             "needs. The result comes back on your next call."
         ),
