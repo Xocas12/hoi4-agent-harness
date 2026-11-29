@@ -37,6 +37,16 @@ STATUS = [
 ]
 
 
+def own_surrender_text(state: GameState) -> str:
+    """The country's own surrender progress, when it has any. Live 11-29 Germany went from a
+    stable-looking 59 states to capitulation in 1942-05 and no brief ever showed this number;
+    the war lines showed only the enemies' progress."""
+    value = getattr(state, "surrender_progress", None)
+    if value is None or value < 0.005:
+        return ""
+    return f"YOUR OWN surrender progress {value * 100:.0f}% (100% = you capitulate)"
+
+
 def _fmt(field: str, value) -> str:
     if field in {"stability", "war_support"}:
         return f"{value * 100:.0f}%"
@@ -60,6 +70,9 @@ def render_delta(previous: GameState, current: GameState) -> str:
     # support unknown" in its plan: the delta had left it out because it moved under 2 points.
     status = [f"{label} {_fmt(field, getattr(current, field))}" for field, label in STATUS
               if current.known(field)]
+    surrender = own_surrender_text(current)
+    if surrender:
+        status.append(surrender)
     if status:
         lines.append("Now: " + " | ".join(status))
 

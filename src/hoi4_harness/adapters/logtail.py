@@ -91,6 +91,8 @@ FIELDS = {
     "mil": ("military_factories", int),
     "doc": ("dockyards", int),
     "mp": ("manpower", int),
+    # Own surrender progress, 0-1 (additive in v5; absent from older mods: stays None).
+    "surr": ("surrender_progress", lambda v: float(v) / 100.0),
 }
 
 #: How much of the log's start identifies it: a session's first line carries
