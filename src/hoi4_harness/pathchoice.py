@@ -488,3 +488,140 @@ def guidance_text(choice: PathChoice) -> str:
         text += " (The playset has no rule to set it, so only you hold to it.)"
     return text
 
+
+
+# --- progress along the tree, for the brief -------------------------------------------------
+
+#: The game's own label for focuses that take land; with the war-goal and puppet rewards it
+#: marks the focuses a conquest path waits for (Anschluss gives no war goal: an event does it).
+ANNEX_FILTER = "FOCUS_FILTER_ANNEXATION"
+_CONTROL = {"OR", "AND", "NOT", "IF", "ELSE", "ELSE_IF", "if", "else", "else_if", "limit",
+            "custom_trigger_tooltip", "tooltip", "hidden_trigger", "count_triggers", "amount"}
+_TREES: dict[tuple[int, str], tuple[dict[str, dict], dict[str, str]]] = {}
+
+
+def _tree(index: IdentifierIndex, tag: str) -> tuple[dict[str, dict], dict[str, str]]:
+    key = (id(index), tag)
+    if key not in _TREES:
+        blocks = _focus_blocks(index, {t.id for t in index.trees_for(tag)})
+        by_id = {str(b["id"]): b for b in blocks}
+        loc = _localisation(index, set(by_id))
+        names = {fid: _clean(loc.get(fid, fid)) for fid in by_id}
+        # A name that is another key ("$GER_ussr_war_goal$") is that key's text, else the id.
+        for fid, name in names.items():
+            if name.startswith("$") and name.endswith("$"):
+                ref = name.strip("$")
+                names[fid] = _clean(_localisation(index, {ref}).get(ref, fid))
+        _TREES[key] = (by_id, names)
+    return _TREES[key]
+
+
+def _territorial(fid: str, block: dict) -> bool:
+    raw = block.get("search_filters")
+    if isinstance(raw, dict):                 # a bare list parses as {"_items": [...]}
+        raw = raw.get("_items")
+    filters = [f for item in _as_list(raw) for f in str(item).split()]
+    if ANNEX_FILTER in filters:
+        return True
+    return any(c.kind in ("war goal", "war", "puppet")
+               for c in _commits(fid, fid, block.get("completion_reward")))
+
+
+def _gates(block: dict, limit: int = 5) -> list[str]:
+    """The trigger names in a focus's ``available`` block: what a player reads in its tooltip."""
+    found: list[str] = []
+
+    def visit(value) -> None:
+        if isinstance(value, list):
+            for item in value:
+                visit(item)
+            return
+        if not isinstance(value, dict):
+            return
+        for key, inner in value.items():
+            if key == "_items" or key in ("has_dlc", "limit"):
+                continue
+            if key in _CONTROL or (len(key) == 3 and key.isupper()):
+                # into OR / IF / a country scope; a trigger's own arguments are not gates
+                for item in _as_list(inner):
+                    visit(item)
+            elif key not in found:
+                found.append(key)
+
+    visit(block.get("available"))
+    return found[:limit]
+
+
+def _days(block: dict) -> float:
+    try:
+        return float(block.get("cost", 10)) * 7
+    except (TypeError, ValueError):
+        return 70.0
+
+
+def path_progress(index: IdentifierIndex, tag: str, done, current: str | None = None,
+                  n: int = 4) -> list[str]:
+    """Where the tree's territorial focuses stand: done, takeable now (prerequisites met; the
+    gates its ``available`` checks), or how many focuses and days away along the cheapest chain.
+
+    Live 11-29 Germany's model waited two years for "the Anschluss focus to fire" while the AI
+    took other focuses: the prerequisite was long done, and the brief never said so or what the
+    focus still needed (a deployed army stronger than Austria's)."""
+    by_id, names = _tree(index, tag.upper())
+    done = set(done)
+    if not by_id:
+        return []
+    closed = set()
+    for fid in done:
+        closed |= set(_exclusive(by_id.get(fid, {})))
+    memo: dict[str, tuple[float, float, list[str]] | None] = {}
+
+    def chain(fid: str, depth: int = 0):
+        if fid in done:
+            return (0, 0.0, [])
+        if fid in closed or fid not in by_id or depth > 60:
+            return None
+        if fid in memo:
+            return memo[fid]
+        memo[fid] = None                     # a cycle reads as unreachable
+        steps, days, path = 1, _days(by_id[fid]), [fid]
+        for entry in _as_list(by_id[fid].get("prerequisite")):
+            options = [str(f) for f in _as_list(entry.get("focus"))] if isinstance(entry, dict) else []
+            best = None
+            for option in options:
+                got = chain(option, depth + 1)
+                if got is not None and (best is None or got[1] < best[1]):
+                    best = got
+            if options and best is None:
+                return None
+            if best is not None:
+                steps, days, path = steps + best[0], days + best[1], best[2] + path
+        memo[fid] = (steps, days, path)
+        return memo[fid]
+
+    rows = []
+    for fid, block in by_id.items():
+        if fid in done or not _territorial(fid, block):
+            continue
+        got = chain(fid)
+        if got is None:
+            continue
+        steps, days, path = got
+        rows.append((days, fid, steps, path))
+    rows.sort()
+    if not rows:
+        return []
+    now = f"; the current focus is {names.get(current, current)}" if current else ""
+    out = [f"Territorial focuses of your tree (nearest first{now}):"]
+    for days, fid, steps, path in rows[:n]:
+        name = f"{names.get(fid, fid)} [{fid}]"
+        if fid == current:
+            out.append(f"  {name}: in progress now")
+        elif steps == 1:
+            gates = _gates(by_id[fid])
+            out.append(f"  {name}: takeable now (prerequisites done), {days:.0f} days to complete"
+                       + (f"; its availability checks {', '.join(gates)}" if gates else ""))
+        else:
+            via = " -> ".join(names.get(p, p) for p in path[:-1][:4])
+            out.append(f"  {name}: {steps} focuses away, ~{days:.0f} days (via {via})")
+    return out
