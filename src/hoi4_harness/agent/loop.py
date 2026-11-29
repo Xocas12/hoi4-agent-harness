@@ -492,7 +492,7 @@ class AgentLoop:
                 text=turn_prompt(
                     brief=observation.brief,
                     objective=self.config.objective,
-                    memory_block=self.memory.context_block(),
+                    memory_block=self.memory.context_block(getattr(self.env, "allowed_actions", None)),
                     wake_reason=reason,
                     turn=self.env.turn,
                     actions_left=self.config.max_actions_per_turn,

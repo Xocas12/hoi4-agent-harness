@@ -282,6 +282,26 @@ CONTESTED = (
 )
 
 
+#: #246 item 26: mechanics of HOI4 1.20 that exist in the game and that no tool reaches (checked
+#: against the action catalog 11-29: no raid, nuke, missile, project, MIO, commander or peace-bid
+#: action). Said once, so the model does not plan a move it cannot make.
+OUT_OF_REACH = ("raids (the By Blood Alone raid mechanic; convoy raiding is reachable), "
+                "nuclear bombs, missiles and rocket sites' launches, "
+                "special projects (facility and scientist choices), military-industrial "
+                "organisation (MIO) assignment and traits, generals', marshals' and admirals' "
+                "assignment and traits, peace conference bids")
+
+
+def out_of_reach(independent: bool) -> str:
+    if independent:
+        return ("Out of reach in this run: " + OUT_OF_REACH + ". They exist in the game; no tool of "
+                "yours reaches them and, with the game's AI off, nobody does them for you. Do not "
+                "plan around a move you cannot make.")
+    return ("Out of reach of your tools: " + OUT_OF_REACH + ". They exist in the game and the "
+            "game's AI does them for your country as it sees fit; plan with what the AI will do, "
+            "not as moves of yours.")
+
+
 def build_system(
     guidance: str | Path | None = "doctrine",
     extra: str = "",
@@ -331,6 +351,7 @@ def build_system(
         # a campaign's tool list is narrower than that for a different reason.
         parts.append(CAMPAIGN_MODULAR if modular
                      else campaign_llm(campaign_hands) if independent else CAMPAIGN)
+        parts.append(out_of_reach(independent))
     elif headless:
         from ..adapters.headless import unavailable_actions
 
