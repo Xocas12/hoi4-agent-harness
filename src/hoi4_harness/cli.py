@@ -566,6 +566,26 @@ def cmd_ai_intent(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sensing_audit(args: argparse.Namespace) -> int:
+    """#234 item 7: the save facts each wake's brief left out."""
+    from .adapters.savegame import find_save_dir
+    from .sensing_audit import audit, render
+
+    run_dir = Path(args.run_dir)
+    if not (run_dir / "transcript.jsonl").exists():
+        print(f"sensing-audit: {run_dir} has no transcript.jsonl", file=sys.stderr)
+        return 1
+    save_dir = Path(args.save_dir) if args.save_dir else find_save_dir()
+    if save_dir is None:
+        print("sensing-audit: no save folder (--save-dir)", file=sys.stderr)
+        return 1
+    text = render(audit(run_dir, save_dir, args.country, limit=args.limit))
+    out = run_dir / "sensing-audit.md"
+    out.write_text(text, encoding="utf-8")
+    print(text if args.print_report else f"wrote {out}")
+    return 0
+
+
 def cmd_review_run(args: argparse.Namespace) -> int:
     """#219: a model reads a finished run and writes mistakes and fixes (review.md)."""
     from .review import DEFAULT_BUDGET, review_run
@@ -2314,6 +2334,15 @@ def build_parser() -> argparse.ArgumentParser:
     intent.add_argument("--calibrate", action="store_true",
                         help="read a save taken after those lines and store the type table")
     intent.set_defaults(func=cmd_ai_intent)
+
+    sens = sub.add_parser(
+        "sensing-audit", help="for each wake of a run: the save facts its brief left out (#234)")
+    sens.add_argument("--run-dir", dest="run_dir", required=True, metavar="PATH")
+    sens.add_argument("--save-dir", dest="save_dir", metavar="PATH")
+    sens.add_argument("--country", default="GER")
+    sens.add_argument("--limit", type=int, default=0)
+    sens.add_argument("--print", dest="print_report", action="store_true")
+    sens.set_defaults(func=cmd_sensing_audit)
 
     rev = sub.add_parser(
         "review-run", help="after a campaign: a model reads the run and writes review.md "

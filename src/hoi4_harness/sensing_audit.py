@@ -1,0 +1,135 @@
+"""The sensing audit (#234 item 7): what the save knew that the brief left out, wake by wake.
+
+The 11-29 gaps were found after the damage: a capitulation no brief warned of, a war on a guaranteed
+country, wars whose cause nobody named. This reads a run's transcript and, for each wake, the
+newest text save on or before its date, extracts a handful of facts a player would want in front
+of them, and lists the ones the brief that wake does not mention. It looks for the fact's name
+(a tag, a law) in the brief's text: a heuristic, so read the report as leads, not proof.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+#: Saves this many days older than the wake are too old to judge it by.
+MAX_SAVE_AGE = 31
+
+
+@dataclass
+class Fact:
+    what: str        # "at war with ENG"
+    token: str       # what the brief must contain to count as saying it ("ENG")
+
+
+def _save_date(path: Path) -> str | None:
+    found = re.match(r"\w+_(\d{4})_(\d{2})_(\d{2})", path.stem)
+    return f"{found.group(1)}-{found.group(2)}-{found.group(3)}" if found else None
+
+
+#: The economy, trade and conscription laws (1.20), as the politics block lists them.
+LAWS = frozenset({
+    "civilian_economy", "low_economic_mobilisation", "partial_economic_mobilisation",
+    "war_economy", "tot_economic_mobilisation", "isolation", "undisturbed_isolation",
+    "free_trade", "export_focus", "limited_exports", "closed_economy",
+    "disarmed_nation", "volunteer_only", "limited_conscription", "extensive_conscription",
+    "service_by_requirement", "all_adults_serve", "scraping_the_barrel"})
+
+
+def saves_by_date(save_dir: Path, player: str, run_dir: Path | None = None) -> list[tuple[str, Path]]:
+    """The saves to judge by: the run's own (``harness_saves.json``) when it lists them, since
+    every campaign of a country writes the same file names (two runs of GER on 11-29)."""
+    out = []
+    listed = None
+    if run_dir is not None:
+        try:
+            listed = {s["name"]: s.get("date") for s in json.loads(
+                (Path(run_dir) / "harness_saves.json").read_text(encoding="utf-8"))["saves"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            listed = None
+    for path in Path(save_dir).glob(f"{player.upper()}_*.hoi4"):
+        if listed is not None and path.name not in listed:
+            continue
+        when = (listed or {}).get(path.name) or _save_date(path)
+        if when:
+            out.append((when, path))
+    return sorted(out)
+
+
+def facts(text: str, me: str) -> list[Fact]:
+    """The facts the audit checks, from one save."""
+    from .world import war_opponents
+
+    me = me.upper()
+    out = [Fact(f"at war with {tag}", tag) for tag in sorted(war_opponents(text, me))]
+    start = text.find("\ncountries={")
+    head = re.compile(rf"\n\t{re.escape(me)}=\{{\n").search(text, max(start, 0))
+    block = ""
+    if start >= 0 and head:
+        end = text.find("\n\t}\n", head.end())
+        block = "\n" + text[head.end():end if end > 0 else len(text)]   # politics may lead
+    ideas = re.search(r"\n\t\tpolitics=\{.*?\n\t\t\tideas=\{([^}]*)\}", block, re.S)
+    for law in sorted(set((ideas.group(1) if ideas else "").split()) & LAWS):
+        out.append(Fact(f"law {law}", law))
+    for guaranteed in sorted(set(re.findall(
+            rf'guarantee=\{{\s*first="{re.escape(me)}"\s*second="(\w+)"', text))):
+        out.append(Fact(f"you guarantee {guaranteed}", guaranteed))
+    if re.search(r"\n\t\tcapitulated=yes", block):
+        out.append(Fact("you have capitulated", "capitulat"))
+    return out
+
+
+def audit(run_dir: Path, save_dir: Path, me: str, limit: int = 0) -> list[dict]:
+    """One row per wake: its date, the save used and its age, and the facts the brief missed."""
+    transcript = Path(run_dir) / "transcript.jsonl"
+    saves = saves_by_date(save_dir, me, run_dir)
+    cache: dict[Path, list[Fact]] = {}
+    rows = []
+    for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("kind") != "observe" or not row.get("date"):
+            continue
+        when, brief = str(row["date"]), str(row.get("brief", ""))
+        usable = [(d, p) for d, p in saves if d <= when]
+        if not usable:
+            continue
+        save_date, path = usable[-1]
+        from datetime import date
+
+        age = (date.fromisoformat(when) - date.fromisoformat(save_date)).days
+        if age > MAX_SAVE_AGE:
+            continue
+        if path not in cache:
+            cache[path] = facts(path.read_text(encoding="utf-8", errors="replace"), me)
+        missed = [f.what for f in cache[path] if f.token.lower() not in brief.lower()]
+        rows.append({"date": when, "save": path.name, "save_age": age,
+                     "facts": len(cache[path]), "missed": missed})
+        if limit and len(rows) >= limit:
+            break
+    return rows
+
+
+def render(rows: list[dict]) -> str:
+    if not rows:
+        return "No wake had a save within 31 days before it: nothing to audit."
+    total = sum(r["facts"] for r in rows)
+    missed = sum(len(r["missed"]) for r in rows)
+    out = [f"# Sensing audit: {len(rows)} wakes, {missed} of {total} save facts not in the brief",
+           ""]
+    counts: dict[str, int] = {}
+    for row in rows:
+        for what in row["missed"]:
+            kind = what.rsplit(" ", 1)[0] if what.startswith(("at war with", "you guarantee")) else what
+            counts[kind] = counts.get(kind, 0) + 1
+    out.append("## Most often missed")
+    out += [f"- {kind}: {n} wakes" for kind, n in sorted(counts.items(), key=lambda kv: -kv[1])[:15]]
+    out += ["", "## By wake", ""]
+    for row in rows:
+        if row["missed"]:
+            out.append(f"- {row['date']} (save {row['save_age']}d old): " + "; ".join(row["missed"]))
+    return "\n".join(out) + "\n"
