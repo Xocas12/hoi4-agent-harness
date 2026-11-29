@@ -73,6 +73,16 @@ TACTICS = (
     "fortify", "special forces ambush",
 )
 
+#: Combat width by terrain (common/terrain/00_terrain.txt, 1.20.1: combat_width and the extra
+#: width each further attack direction adds), and the stacking and over-width rules
+#: (common/defines: COMBAT_STACKING_START 5, _EXTRA 3 a direction, -2% a division;
+#: COMBAT_OVER_WIDTH_PENALTY -1% per 1% over, at most -33%). #246 item 24.
+TERRAIN_WIDTH = {"forest": (60, 30), "hills": (70, 35), "mountain": (50, 25), "plains": (70, 35),
+                 "urban": (80, 40), "jungle": (60, 30), "marsh": (50, 25), "desert": (70, 35)}
+STACKING_START = 5
+#: Fort level at which a push order is warned about.
+FORT_WARN = 5
+
 #: A side that has not lost organisation recently counts as lasting this long (hours).
 MAX_HOURS = 999.0
 #: Verdict bands on the attacker's share.
@@ -282,6 +292,8 @@ class Side:
     ships: dict[str, int] = field(default_factory=dict)
     convoys: int = 0
     carrier_planes: int = 0
+    #: Combat width of the observer's own divisions on the line, when every one's template is known.
+    width: int | None = None
 
 
 @dataclass
@@ -301,6 +313,8 @@ class Battle:
     basis: str = ""
     verdict: str = ""
     size: int = 0
+    #: Land fort level in the battle's province (world.forts), 0 when none.
+    fort: int = 0
 
     @property
     def own(self) -> bool:
@@ -398,6 +412,8 @@ def resolve(world, me: str, layer, seen: set[int] | None = None) -> list[Battle]
     by_key = {d.key: d for c in world.countries.values() for d in c.divisions if d.key}
     own_keys = {d.key for d in world.countries.get(me, _EMPTY).divisions if d.key}
     ref_org, ref_str = reference_maxima(world)
+    widths = {t.name: t.width for t in getattr(world, "own_templates", None) or []}
+    forts = getattr(world, "forts", None) or {}
     out: list[Battle] = []
     for raw in getattr(world, "combat", []) or []:
         sides = (raw.attacker, raw.defender)
@@ -411,7 +427,7 @@ def resolve(world, me: str, layer, seen: set[int] | None = None) -> list[Battle]
         for name, side, other in (("attacker", raw.attacker, raw.defender),
                                   ("defender", raw.defender, raw.attacker)):
             built.append(_side(raw, name, side, other, by_key, own_keys, ref_org, ref_str,
-                               detail=own_side is not None, own=name == own_side))
+                               detail=own_side is not None, own=name == own_side, widths=widths))
         att, dfn = built
         share, basis = estimate(att, dfn, sides if raw.kind == "naval" else None)
         state = layer.state_of(raw.province) if layer is not None else None
@@ -419,7 +435,7 @@ def resolve(world, me: str, layer, seen: set[int] | None = None) -> list[Battle]
         battle = Battle(raw.kind, raw.ident, raw.province, state, terrain, raw.hours, att, dfn,
                         own_side, share, basis, share_words(share, own_side),
                         size=att.divisions + dfn.divisions + len(raw.attacker.ships)
-                        + len(raw.defender.ships))
+                        + len(raw.defender.ships), fort=forts.get(raw.province, 0))
         out.append(battle)
     out.sort(key=lambda b: (not b.own, -b.size, b.ident))
     return out
@@ -433,7 +449,7 @@ _EMPTY = _Empty()
 
 
 def _side(raw: RawBattle, name: str, side: RawSide, other: RawSide, by_key, own_keys, ref_org,
-          ref_str, *, detail: bool, own: bool) -> Side:
+          ref_str, *, detail: bool, own: bool, widths: dict | None = None) -> Side:
     out = Side(countries=list(side.tags))
     out.tactic = tactic_name(side.tactic) if detail else None
     if raw.kind == "naval":
@@ -455,6 +471,11 @@ def _side(raw: RawBattle, name: str, side: RawSide, other: RawSide, by_key, own_
     out.flanked = side.flanked
     # An own-involved battle shows both sides' divisions as the window does; elsewhere only counts.
     orgs, strs = [], []
+    if own and widths:
+        on_line = [by_key.get(k) for k in side.keys if k in front or not front]
+        known = [widths.get(d.template) for d in on_line if d is not None]
+        if on_line and len(known) == len(on_line) and all(w is not None for w in known):
+            out.width = sum(known)
     for k in side.keys:
         d = by_key.get(k)
         if d is None:
@@ -523,7 +544,36 @@ def battle_line(b: Battle, name_of) -> str:
             text += f"; tactics {tactics}"
     if b.share is not None:
         text += f"; {b.verdict} (attacker {b.share:.0%})"
+    flags = _flags(b) if b.own and b.kind == "land" else []
+    if flags:
+        text += "; " + "; ".join(flags)
     return text
+
+
+def _flags(b: Battle) -> list[str]:
+    """What costs the player in its own land battle: stacking, over-width, forts (#246 item 24).
+    The save does not say from how many directions a battle is fought, so width and stacking are
+    judged against one direction, with the extra a second direction would add named."""
+    own = b.attacker if b.own_side == "attacker" else b.defender
+    out = []
+    if own.front > STACKING_START:
+        out.append(f"STACKING: {own.front} of your divisions on the line, past {STACKING_START} "
+                   "(+3 per extra attack direction) each costs 2%")
+    base = TERRAIN_WIDTH.get((b.terrain or "").lower())
+    if own.width is not None and base is not None:
+        width, extra = base
+        if own.width > width + extra:
+            over = (own.width - width) / width
+            out.append(f"OVER-WIDTH: your line is {own.width} wide on {b.terrain} ({width}, +{extra} "
+                       f"per extra direction): about {min(over, 0.33):.0%} penalty even from two "
+                       "directions; send fewer or narrower divisions")
+        elif own.width > width:
+            out.append(f"width {own.width} on {b.terrain} ({width}): over-width unless attacked "
+                       "from two or more directions")
+    if b.fort and b.own_side == "attacker":
+        out.append(f"FORT level {b.fort} in the province: each level adds to the defence; "
+                   "artillery, engineers and air support or going around it")
+    return out
 
 
 def brief_lines(battles: list[Battle], name_of, limit: int = 5) -> list[str]:

@@ -134,12 +134,16 @@ class World:
     vp: dict[int, int] = field(default_factory=dict)
     #: Supply hub and railway levels by province (the logistics screen): province -> (hub, rail).
     logistics: dict[int, tuple[int, int]] = field(default_factory=dict)
+    #: Land fort level by province (``bunker``), for battles and push orders (#246 item 24).
+    forts: dict[int, int] = field(default_factory=dict)
     full: object | None = None
     full_error: str | None = None
     #: The observed country's own tank, ship and plane designs (designers.Variant).
     variants: list = field(default_factory=list)
     #: Civil-war countries (D01, ...) and the country each split from (dynamic_tags).
     dynamic: dict[str, str] = field(default_factory=dict)
+    #: Ships and convoys the observed country lost or sank (losses.Losses, #246 item 10).
+    losses: object | None = None
     #: The observed country's own division templates and experience pools (templates.py, #246 12).
     own_templates: list = field(default_factory=list)
     xp: dict = field(default_factory=dict)
@@ -215,7 +219,8 @@ def read_states(text: str) -> dict[int, StatePicture]:
     return out
 
 
-def read_provinces(text: str) -> tuple[dict[int, str], dict[int, int], dict[int, tuple[int, int]]]:
+def read_provinces(text: str, forts: dict[int, int] | None = None
+                   ) -> tuple[dict[int, str], dict[int, int], dict[int, tuple[int, int]]]:
     """``provinces={ N={ controller=TAG victory_points=V buildings={ supply_node={ level } } } }``:
     who holds a province that is not its state's owner's, the victory points (the map's numbers),
     and the supply hubs and railways (province buildings, not state ones)."""
@@ -237,6 +242,10 @@ def read_provinces(text: str) -> tuple[dict[int, str], dict[int, int], dict[int,
             hub, rail = _level(buildings.get("supply_node")), _level(buildings.get("rail_way"))
             if hub or rail:
                 logistics[ident] = (hub, rail)
+            fort = _level(buildings.get("bunker"))
+            if fort and forts is not None:
+                # Land forts (#246 item 24), public on the map; coastal_bunker is a separate key.
+                forts[ident] = fort
     return controllers, points, logistics
 
 
@@ -506,7 +515,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                   path=path, player=head.get("player") if isinstance(head.get("player"), str) else None)
     world.date = sg.save_date(world.date) if world.date else None
     world.states = read_states(text)
-    world.controllers, world.vp, world.logistics = read_provinces(text)
+    world.controllers, world.vp, world.logistics = read_provinces(text, world.forts)
     full_templates = _read_templates(text)
     templates = {tag: {k: v[0] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
     groups = {tag: {k: v[1] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
@@ -533,6 +542,12 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         world.variants = read_variants(text, me)
     except Exception as exc:  # noqa: BLE001 - designs that cannot be read must not cost the army
         world.full_error = world.full_error or f"designs: {type(exc).__name__}: {exc}"
+    try:
+        from . import losses as LS
+
+        world.losses = LS.read(text, me)
+    except Exception as exc:  # noqa: BLE001 - losses that cannot be read must not cost the army
+        world.full_error = world.full_error or f"losses: {type(exc).__name__}: {exc}"
     try:
         from .battles import read_combat
 
@@ -995,6 +1010,10 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     lines += C.brief_lines(pic.conditions, name_of)
     lines += B.brief_lines(pic.battles, name_of)
     lines += _air_lines(pic, index)
+    if pic.world is not None and pic.world.losses is not None:
+        from . import losses as LS
+
+        lines += LS.brief_lines(pic.world.losses, pic.world.date)
     lines += _abroad_lines(pic, layer, name_of)
     lines += _war_cause_lines(pic)
     lines += _war_vp_lines(pic, layer, index)
@@ -1226,6 +1245,25 @@ def build_observer(config, index, fake=None) -> WorldObserver:
                          run_dir=Path(config.run_dir))
 
 
+def truce_until(text: str, me: str, other: str, today: str | None) -> str | None:
+    """The date a truce between ``me`` and ``other`` runs to, when it is still running (#246 item
+    18). The save keeps it in the country's relation entry for the other side
+    (``MAN={ cached_sum=-100 truce_until="1939.8.1.1" ... }``, read on a 1940 save 11-29)."""
+    if not me or not other:
+        return None
+    start = text.find("\ncountries={")
+    head = re.compile(rf"\n\t{re.escape(me.upper())}=\{{\n").search(text, max(start, 0))
+    if head is None:
+        return None
+    end = text.find("\n\t}\n", head.end())
+    block = text[head.end():end if end > 0 else len(text)]
+    found = re.search(rf'\n\t+{re.escape(other.upper())}=\{{[^{{}}]*?truce_until="([\d.]+)"', block)
+    if not found:
+        return None
+    until = sg.save_date(found.group(1))
+    return until if until and (not today or until > today) else None
+
+
 class WorldObserver:
     """Keeps the picture current for one country: rereads the newest save when it changes, and
     answers the brief and ``inspect_world`` from it."""
@@ -1330,7 +1368,8 @@ class WorldObserver:
         faction = full.faction_of(tag) if full is not None and hasattr(full, "faction_of") else None
         members = sorted(m for m in (faction or {}).get("members", []) if m not in (tag, self.me))
         found = {"guarantors": guarantors, "faction": members,
-                 "faction_name": (faction or {}).get("template")}
+                 "faction_name": (faction or {}).get("template"),
+                 "truce_until": truce_until(text, self.me, tag, getattr(state, "date", None))}
         cache[1][tag] = found
         return found
 

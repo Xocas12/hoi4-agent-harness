@@ -7,7 +7,7 @@ A player of a country sees the map, every one of their divisions, the enemy unit
 - **The newest text save of the campaign.** `live_setup prepare` sets `save_as_binary=no`; the game autosaves monthly, and any newer save is used. The observer picks the newest `HOI4txt` save dated no later than the game and no more than 62 days before it, and rereads it only when the file changes. It reads the country's own block, the blocks of its neighbours, its enemies, its faction partners and the person's country (up to 16), the states (owners, factories, manpower, resistance), the provinces (who holds them, victory points, supply hubs, railways) and a few shared blocks (factions, air bases, intelligence networks, doctrines, supply, characters). On a 60 MB 1936 save that is 3 to 4 s; on a 66 MB 1941 save with 17 countries about 7 s.
 - **The mod's intel line**, weekly (`llm_bridge_emit_intel`): the country's civilian, army, navy and air intel against each enemy, neighbour and major, from the 1.20 dynamic variables `civilian_intel` and friends. UNVERIFIED live: the `ROOT.army_intel@THIS` form. Without a reading the observer assumes an "estimate" band and says so. The save holds the intel *sources* (static and dynamic pools), not the percentage the intel ledger shows, so the mod line is the only source of the levels.
 - **The mod's daily telemetry** (`LLMB|v5|state`, `war`, `bop`, `camp`, `div`, `evt` lines): the top bar and what moves between saves. It stays the source for stability and war support (the save has only the base value).
-- **The mod's weekly `observe` lines** (`llm_bridge_emit_observe`, `llm_bridge_observe.txt`): the numbers the save does not hold but the game computes for script: resource income, equipment against need, world tension, garrison, the peace conference, faction influence, volunteers, collaboration. Every token is taken from the installed `documentation/` and **none has run in a live game** (UNVERIFIED, as the intel line is): a token the game does not expand prints `[?llmb_x]` and the reader leaves that field out, so the brief says nothing rather than 0. They are read into `GameState.observed` and shown in the brief ("Resources", "Equipment gap", "World and war") and as extras on the `economy`, `diplomacy`, `faction` and `occupation` views of the country's own.
+- **The mod's weekly `observe` lines** (`llm_bridge_emit_observe`, `llm_bridge_observe.txt`): the numbers the save does not hold but the game computes for script: resource income, equipment against need, world tension, garrison, the peace conference, faction influence, volunteers, collaboration. Every token is taken from the installed `documentation/`. The `res`, `tension`, `equip` and `garrison` lines are **verified live** (they print in every 1936-37 game.log of 11-29, e.g. `garrison|tag=SPR|need=9054`). The `peace`, `fac`, `vol` and `collab` blocks were **removed on 11-22** after the game crashed right after the effect, so those rows read nothing until an emitter comes back (the reader and renderer stay for it). A token the game does not expand prints `[?llmb_x]` and the reader leaves that field out, so the brief says nothing rather than 0. They are read into `GameState.observed` and shown in the brief ("Resources", "Equipment gap", "World and war") and as extras on the `economy`, `diplomacy`, `faction` and `occupation` views of the country's own.
 
 ## What is shown
 
@@ -76,7 +76,7 @@ Status: **have** (the harness read it before this work), **built** (read now, ke
 | 4 | Top bar | factories (civilian, military, dockyard, trade-lent) | state line; save `states` buildings | have |
 | 5 | Top bar | fuel | save `fuel_status`; `economy` adds maximum, gain, cost | have |
 | 6 | Top bar | convoys, command power, nukes | save `convoys.equipment`, `command_power`, `nukes` | built (`economy`) |
-| 7 | Top bar | resource income (steel, aluminium, oil, ...) | the mod's weekly `res` lines: `resource_produced`, `_consumed`, `_imported`, `_exported` and `resource` (the surplus), each `@<resource>` (dynamic_variables_documentation.md:777-790); the save does not hold it | built (mod, unverified live) |
+| 7 | Top bar | resource income (steel, aluminium, oil, ...) | the mod's weekly `res` lines: `resource_produced`, `_consumed`, `_imported`, `_exported` and `resource` (the surplus), each `@<resource>` (dynamic_variables_documentation.md:777-790); the save does not hold it | built (mod, verified live 11-29) |
 | 8 | Top bar | date, speed, alerts, events | state line, `evt` lines | have |
 | 9 | Politics | laws (economy, trade, conscription) | save `politics.ideas`, told apart by token | built |
 | 10 | Politics | national spirits | save `politics.ideas` | built |
@@ -86,7 +86,7 @@ Status: **have** (the harness read it before this work), **built** (read now, ke
 | 14 | Faction | members, leader | top-level `faction.members` (no leader field: the first member is read as the leader, which is right for GER, ENG, SOV and USA in the saves checked) | built |
 | 15 | Faction | manifest, goals and their status, rules | `faction.goal_status`, `rule_status` | built |
 | 16 | Faction | upgrade slots (spymaster perks), tech and manpower sharing | `faction.upgrades.slots`, `research`, `manpower`, `tech_sharing_group` | built |
-| 17 | Faction | influence per member, initiative, faction level and perks (1.17) | influence score, ratio and rank per member from the mod's `fac` lines (`faction_influence_score`, `_ratio`, `_rank`, `faction_manifest_fulfillment`, `faction_power_projection`); initiative, level and perks have no variable, and the save's `faction_system` keys are not decoded | partial (mod, unverified live) |
+| 17 | Faction | influence per member, initiative, faction level and perks (1.17) | influence score, ratio and rank per member from the mod's `fac` lines (`faction_influence_score`, `_ratio`, `_rank`, `faction_manifest_fulfillment`, `faction_power_projection`); initiative, level and perks have no variable, and the save's `faction_system` keys are not decoded | not built (the mod's emitter was removed 11-22: it crashed the game) |
 | 18 | Diplomacy | guarantees, non-aggression pacts, military access, docking, air-base access, market access | `diplomacy.active_relations.<TAG>.guarantee` and siblings | built |
 | 19 | Diplomacy | opinion and attitude | `cached_sum`, `attitude` | built |
 | 20 | Diplomacy | wars and participants, casualties | `war_relation` (also the mod's `war` lines) | have, built |
@@ -95,9 +95,9 @@ Status: **have** (the harness read it before this work), **built** (read now, ke
 | 23 | Diplomacy | war goals held | `diplomacy.wargoals` | built |
 | 24 | Diplomacy | puppets, autonomy level, overlord | `relation.puppet.autonomy_state`; autonomy progress is not read | partial |
 | 25 | Diplomacy | lend-lease | `relation.lend_lease` (direction, since); amounts in `lend_lease_to_allies_history` not read | partial |
-| 26 | Diplomacy | volunteers | the mod's `vol` lines: `has_volunteers_amount_from` only compares, so each direction is a lower bound from a comparison chain (1, 5, 10, 20, 50); the save has no per-country record | partial (mod, lower bounds, unverified live) |
-| 27 | Diplomacy | world tension | the mod's `tension` line: the global `threat`, 0-1 (dynamic_variables_documentation.md:1058) | built (mod, unverified live) |
-| 28 | Peace conference | the table, claims, points | the mod's `peace` line: `is_in_peace_conference`, `pc_current_score`, `pc_total_score`, `pc_turn`; the table and claims have no variable, and the save's `peace_conference` is empty | partial (mod, unverified live) |
+| 26 | Diplomacy | volunteers | the mod's `vol` lines: `has_volunteers_amount_from` only compares, so each direction is a lower bound from a comparison chain (1, 5, 10, 20, 50); the save has no per-country record | not built (the mod's emitter was removed 11-22: it crashed the game) |
+| 27 | Diplomacy | world tension | the mod's `tension` line: the global `threat`, 0-1 (dynamic_variables_documentation.md:1058) | built (mod, verified live 11-29) |
+| 28 | Peace conference | the table, claims, points | the mod's `peace` line: `is_in_peace_conference`, `pc_current_score`, `pc_total_score`, `pc_turn`; the table and claims have no variable, and the save's `peace_conference` is empty | not built (the mod's emitter was removed 11-22: it crashed the game) |
 | 29 | Intelligence | agency name, upgrades by branch and level, upgrade in progress, counter-intelligence, slots | `intelligence_agency.upgrades`, `upgrade`, `defense`, `max_operative_count` | built |
 | 30 | Intelligence | operatives: skill, traits, state, mission and target, recruitable pool, captured | `intelligence_agency.operative`, `recruitment`, `captured` | built |
 | 31 | Intelligence | operations finished, decryption targets | `operations.finished`, `cryptology.targets` | built |
@@ -117,7 +117,7 @@ Status: **have** (the harness read it before this work), **built** (read now, ke
 | 45 | Construction | queue | `general_lines` | have |
 | 46 | Equipment | stockpile by type | `production.equipments.equipment` (id, amount) | built |
 | 47 | Equipment | what divisions hold | each division's `equipment` | built |
-| 48 | Equipment | deficit against need | the mod's `equip` lines: `num_equipment`, `num_equipment_in_armies` and `num_target_equipment_in_armies` per archetype (dynamic_variables_documentation.md:564-570, :694); the deficit is need minus what the armies hold; per division the fill is read from the save's reinforcement requests | built (mod, unverified live) |
+| 48 | Equipment | deficit against need | the mod's `equip` lines: `num_equipment`, `num_equipment_in_armies` and `num_target_equipment_in_armies` per archetype (dynamic_variables_documentation.md:564-570, :694); the deficit is need minus what the armies hold; per division the fill is read from the save's reinforcement requests | built (mod, verified live 11-29) |
 | 49 | International market | stockpile, price levels, requests | only `has_market_access_with` exists in script (a yes/no, already read from the save, row 18); no stockpile, price or request variable; `equipment_market` is empty in every save checked | not feasible |
 | 50 | Trade | routes and partners | `resources.delivery_routes`, relation `trade` | built |
 | 51 | Logistics | supply per division | each division's `army_current_supply_ratio` over `max_supply`, and `out_of_supply_days` | have |
@@ -136,8 +136,8 @@ Status: **have** (the harness read it before this work), **built** (read now, ke
 | 64 | Air | air zones, air base capacity | `strategic_air.air_base` (state, capacity); not exposed | partial |
 | 65 | Occupation | resistance, target, compliance per state | state `resistance`, `controller` | built |
 | 66 | Occupation | occupation law | `occupation_status.default_law` | built |
-| 67 | Occupation | garrison needed and present | the mod's `garrison` line: `garrison_manpower_need`, `foreign_manpower`, `num_occupied_states` (country totals, not per state) | partial (mod, unverified live) |
-| 68 | Occupation | collaboration governments | the mod's `collab` line: `has_collaboration@<enemy>` for each enemy of the country; the governments themselves are not exposed, and the save's `collaboration` is empty | partial (mod, unverified live) |
+| 67 | Occupation | garrison needed and present | the mod's `garrison` line: `garrison_manpower_need`, `foreign_manpower`, `num_occupied_states` (country totals, not per state) | partial (mod, verified live 11-29) |
+| 68 | Occupation | collaboration governments | the mod's `collab` line: `has_collaboration@<enemy>` for each enemy of the country; the governments themselves are not exposed, and the save's `collaboration` is empty | not built (the mod's emitter was removed 11-22: it crashed the game) |
 | 69 | Map | victory points and who holds them | `provinces.<id>.victory_points`, `controller` | built |
 | 70 | Map | state owner, controller, buildings | `states` | have |
 | 71 | Decisions | active timed decisions, targeted decisions available | `decision_status` | built |
@@ -146,7 +146,7 @@ Status: **have** (the harness read it before this work), **built** (read now, ke
 | 74 | Balance of power | bars | the mod's `bop` lines | have |
 | 75 | Weather | weather map | top-level `weather` (readable, 80,000 lines, not an input to a decision the strategist makes) | not built |
 
-Counts, 75 rows: **have** 17, **have and built** 2 (rows 20 and 73), **built** 37, **partial** 14, **not built** 2 (rows 58 and 75), **not feasible** 3 (rows 39, 49 and 54). Before the mod's `observe` lines there were 12 not feasible: rows 7, 27, 48 are now built, 17, 26, 28, 67, 68 partial, and 22 was already read from the `war` line. Every mod-sourced status carries "unverified live": the tokens come from the installed documentation and have not run in a game.
+Counts, 75 rows: **have** 17, **have and built** 2 (rows 20 and 73), **built** 37, **partial** 10, **not built** 6 (rows 17, 26, 28, 58, 68 and 75), **not feasible** 3 (rows 39, 49 and 54). Before the mod's `observe` lines there were 12 not feasible: rows 7, 27, 48 are now built, 17, 26, 28, 67, 68 partial, and 22 was already read from the `war` line. Rows 7, 27, 48 and 67 were verified in live logs on 11-29; rows 17, 26, 28 and 68 lost their emitter on 11-22 (see the paragraph at the top) and read nothing now.
 
 ## Not read
 
