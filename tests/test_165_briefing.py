@@ -541,3 +541,33 @@ def test_165_a_small_far_enemy_joining_a_war_does_not_call_for_a_rebriefing():
         War("XXX")])                                   # nothing observed: counted, not missed
     assert BR.major_wars_of(state) == {"FRA", "POL", "LUX", "XXX"}
     assert BR.wars_of(state) == {"FRA", "IRE", "POL", "LUX", "XXX"}
+
+
+def test_165_a_start_that_failed_before_the_game_ran_keeps_its_briefing(tmp_path):
+    # Live 11-29: the lobby step failed twice and each retry paid for a new start briefing.
+    import pytest
+
+    from hoi4_harness.campaign.runner import CampaignStartError
+    from test_160_choose_path import POINTS, Recorder
+
+    choose = say(json.dumps({"choice": "FASCIST", "reason": "Because."}))
+    config = config_for(tmp_path, campaign_choose_path=True, campaign_lobby_rule=True,
+                        campaign_lobby_points=POINTS)
+    with pytest.raises(CampaignStartError):
+        run_campaign(config, planner=LazyClient(script=[choose], nap=20), env=build_env(config),
+                     briefer=Briefer(), lobby_clicker=Recorder(front=lambda n: False))
+    again, player = Briefer("## Strengths\nNEW"), LazyClient(nap=20)
+    run_campaign(config, planner=player, env=build_env(config), briefer=again,
+                 lobby_clicker=Recorder())
+    assert again.sent == []
+    log = (tmp_path / "run" / "campaign.log").read_text(encoding="utf-8")
+    assert "briefing already written by an earlier run, kept (that start never reached" in log
+
+
+def test_165_a_new_start_after_a_played_run_writes_a_new_briefing(tmp_path):
+    config = config_for(tmp_path)
+    run_campaign(config, planner=LazyClient(nap=20), env=build_env(config), briefer=Briefer())
+    again = Briefer("## Strengths\nNEW")
+    run_campaign(config_for(tmp_path), planner=LazyClient(nap=20), env=build_env(config),
+                 briefer=again)
+    assert again.sent != []
