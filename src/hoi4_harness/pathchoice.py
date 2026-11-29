@@ -512,6 +512,11 @@ def _tree(index: IdentifierIndex, tag: str) -> tuple[dict[str, dict], dict[str, 
             if name.startswith("$") and name.endswith("$"):
                 ref = name.strip("$")
                 names[fid] = _clean(_localisation(index, {ref}).get(ref, fid))
+        # Scripted names the game fills in at run time ("War with [GER.GetTheUSSRName]", live
+        # 11-29): "the USSR" where the function names it, else the bracket is dropped.
+        for fid, name in names.items():
+            name = re.sub(r"\[(?:\w+\.)?GetThe(\w+?)Name\]", lambda m: "the " + m.group(1), name)
+            names[fid] = re.sub(r"\s*\[[^\]]*\]\s*", " ", name).strip() or fid
         _TREES[key] = (by_id, names)
     return _TREES[key]
 

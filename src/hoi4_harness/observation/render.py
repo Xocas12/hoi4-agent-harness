@@ -83,8 +83,14 @@ def war_lines(wars) -> list[str]:
     """A line per war; with many (a world war: Germany at war with 17 in 1940, most of them a
     British dominion or mandate with no border and no divisions), the far ones share one line."""
     wars = list(wars)
+    # Live 11-29 two of four headline war lines were POL and EST at 100% surrender: gone
+    # countries read as live wars. They share one line at the end.
+    fallen = [w for w in wars if (w.surrender_progress or 0) >= 0.999]
+    wars = [w for w in wars if w not in fallen]
+    tail = (["Capitulated, still formally at war (nothing to fight): "
+             + ", ".join(w.against for w in fallen)] if fallen else [])
     if len(wars) <= WARS_IN_FULL:
-        return [_war_line(w) for w in wars]
+        return [_war_line(w) for w in wars] + tail
     near = [w for w in wars if w.borders or (w.surrender_progress or 0) > 0 or w.borders is None]
     far = [w for w in wars if w not in near]
     lines = [_war_line(w) for w in near]
@@ -98,7 +104,7 @@ def war_lines(wars) -> list[str]:
         if empty:
             text += ("; " if armed else ": ") + ", ".join(empty) + " with none"
         lines.append(text)
-    return lines
+    return lines + tail
 
 
 def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> str:
@@ -128,15 +134,20 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> s
     trend = trend_text(state)
     if trend:
         lines.append(trend)
+    # Live 11-29 the brief read "fuel unknown | convoys unknown" above "Fuel 561,352 of 762,000;
+    # convoys 301" from the save: what the live telemetry lacks is left out here, not denied.
+    extra = "".join(
+        f" | {label} {_val(state, field, fmt)}" for field, label, fmt in (
+            ("fuel", "fuel", lambda v: f"{v:.0f}"), ("convoys", "convoys", str))
+        if state.known(field))
     lines.append(
-        "Factories: {civ} / {mil} mil / {dock} dockyards | fuel {fuel} | convoys {conv}".format(
+        "Factories: {civ} / {mil} mil / {dock} dockyards{extra}".format(
             civ=_val(state, "civilian_factories") + " civ" + (
                 f" (+{state.trade_civilian_factories} from trade)"
                 if state.trade_civilian_factories else ""),
             mil=_val(state, "military_factories"),
             dock=_val(state, "dockyards"),
-            fuel=_val(state, "fuel", lambda v: f"{v:.0f}"),
-            conv=_val(state, "convoys"),
+            extra=extra,
         )
     )
 
@@ -237,6 +248,7 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> s
             lines.append(f"  ... and {len(state.events) - max_events} more")
 
     if state.unknown_fields:
-        lines.append(f"(not observable with this adapter: {', '.join(state.unknown_fields[:8])})")
+        lines.append("(not in the live telemetry: " + ", ".join(state.unknown_fields[:8])
+                     + "; the save-based sections show what the newest save has of them)")
 
     return "\n".join(lines)

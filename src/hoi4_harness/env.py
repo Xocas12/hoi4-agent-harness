@@ -100,6 +100,8 @@ class HOI4Env:
         self.brief_hooks.append(observer.brief_lines)
         if hasattr(observer, "guarantees"):
             self.directives.guarantees = observer.guarantees
+        if hasattr(observer, "exists"):
+            self.directives.exists = observer.exists
         # design_equipment starts from the country's own designs: the console reads them here.
         console = getattr(self.adapter, "console", None)
         if console is not None and hasattr(console, "designs"):
@@ -267,8 +269,22 @@ class HOI4Env:
         """Tell the adapter the loop has answered these events (see GameAdapter)."""
         self.adapter.acknowledge_events(events)
 
+    def _name_states(self, state: GameState) -> None:
+        """Give the mod's per-state force lines their names. Live 11-29 the brief read "CONTACT
+        state 99 [DEN]" and the model set an order on state "978": numbers it could not place."""
+        index = getattr(self, "index", None)
+        forces = getattr(state, "state_forces", None)
+        if index is None or not forces:
+            return
+        for entry in forces:
+            if not entry.name:
+                info = index.states.get(str(entry.state))
+                if info is not None and info.name:
+                    entry.name = f"{info.name} ({entry.state})"
+
     def observe(self, notes: list[str] | None = None, *, remember: bool = True) -> Observation:
         state = self.adapter.read_state()
+        self._name_states(state)
         observation = self.builder.build(
             state,
             turn=self.turn,
