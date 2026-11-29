@@ -818,7 +818,7 @@ def vp_names(index) -> dict[int, str]:
     return _VP_NAMES[key]
 
 
-def _war_vp_lines(pic: "Picture", layer, index, top: int = 3) -> list[str]:
+def _war_vp_lines(pic: Picture, layer, index, top: int = 3) -> list[str]:
     """#246 item 20: per enemy in contact, the victory points that decide its surrender (public on
     the map), largest first, and who holds them; and the player's own victory points held by others.
     Surrender progress follows the share of victory points lost (with modifiers), so these are
