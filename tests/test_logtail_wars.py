@@ -114,3 +114,14 @@ def test_a_war_line_shows_at_once_but_a_missing_one_waits_for_the_day_to_close(t
     assert [w.against for w in state.wars] == ["POL"]          # day 3 is open: day 2 had it
     state = _read(tmp_path, _day(1), _day(2, {"POL": (40, 1, 0)}), _day(3), _day(4))
     assert state.wars == []
+
+
+def test_183_a_small_far_enemy_joining_is_notable_not_critical(tmp_path):
+    """Live 11-28: Liberia joining the war against Germany woke the planner as a critical event."""
+    state = _read(tmp_path, _day(1), _day(2, {"LIB": (2, 0, 0)}), _day(3, {"LIB": (2, 0, 0)}),
+                  _day(4))
+    (event,) = [e for e in state.events if e.kind == "war_declared"]
+    assert event.severity == "notable" and "no border, 2 divisions" in event.text
+    state = _read(tmp_path, _day(1), _day(2, {"POL": (40, 0, 0)}), _day(3, {"POL": (40, 0, 0)}),
+                  _day(4))
+    assert [e.severity for e in state.events if e.kind == "war_declared"] == ["critical"]
