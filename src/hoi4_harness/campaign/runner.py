@@ -294,10 +294,14 @@ def _start_briefing(config, planner, briefer, env, run_dir: Path, log: CampaignL
         return None, None
     run = BriefingRun(config, client, env, run_dir, log, lambda: load_state(run_dir),
                       lambda **kw: save_state(run_dir, **kw), _save_dir(config), opener)
-    if resume:
+    # A start that failed before the game ran (no date recorded yet: live 11-29 the lobby step
+    # failed twice) left a briefing of the same start; the retry keeps it instead of paying
+    # for a new one each time.
+    if resume or not load_state(run_dir).get("date"):
         kept = run.recorded()
         if kept:
-            log.line("briefing already written by an earlier run, kept")
+            log.line("briefing already written by an earlier run, kept"
+                     + ("" if resume else " (that start never reached the game)"))
             return run, kept
     return run, run.run("the campaign start", (config.country or "").upper())
 
