@@ -134,8 +134,13 @@ def box_is_ticked(image) -> bool:
 class LiveClicker:
     """The real one: pyautogui, behind the focused-window guard (adapters/window.py)."""
 
-    def __init__(self, window_title: str, move_duration: float = 0.25):
+    def __init__(self, window_title: str, move_duration: float = 0.25, take=None,
+                 wait_seconds: float = 0.0, sleep=time.sleep, clock=time.monotonic):
         self.window_title, self.move_duration = window_title, move_duration
+        #: Brings the game to the front (idle-gated: a person keeps their window), or None.
+        #: Live 11-29 the lobby step of an unattended start stopped at its first click because
+        #: another program's window was in front; it now asks for the focus and waits.
+        self.take, self.wait_seconds, self._sleep, self._clock = take, wait_seconds, sleep, clock
         try:
             import pyautogui
         except ImportError as exc:
@@ -147,7 +152,19 @@ class LiveClicker:
     def in_front(self) -> bool:
         from ..adapters.window import check_focus
 
-        return check_focus(self.window_title).focused
+        if check_focus(self.window_title).focused:
+            return True
+        if self.take is None:
+            return False
+        deadline = self._clock() + self.wait_seconds
+        while True:
+            self.take(self.window_title)
+            self._sleep(2.0)
+            if check_focus(self.window_title).focused:
+                return True
+            if self._clock() >= deadline:
+                return False
+            self._sleep(20.0)
 
     def click(self, point: tuple[int, int], label: str) -> None:
         self._gui.moveTo(point[0], point[1], duration=self.move_duration)

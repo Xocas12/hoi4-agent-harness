@@ -251,6 +251,30 @@ class Refused(Exception):
     """A precondition failed; nothing was written and nothing will be sent."""
 
 
+_DEFAULT_ADVISOR_COST = {"political": 150.0, "military": 50.0}
+
+
+def default_advisor_cost(index, slot: str | None) -> float | None:
+    """The political power an advisor with no ``cost`` takes: the playset's define, else the
+    vanilla 1.20 value. Political advisors have one default, every other slot the military one."""
+    kind = "political" if slot == "political_advisor" else "military"
+    name = f"DEFAULT_PP_COST_FOR_{kind.upper()}_ADVISOR"
+    try:
+        files = index.playset.layered("common/defines", "*.lua")
+    except Exception:  # noqa: BLE001 - no playset: the vanilla value
+        files = []
+    found = None
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        m = re.search(rf"\b{name}\s*=\s*([\d.]+)", text)
+        if m:
+            found = float(m.group(1))
+    return found if found is not None else _DEFAULT_ADVISOR_COST[kind]
+
+
 class ConsoleChannel:
     def __init__(
         self,
@@ -732,9 +756,14 @@ class ConsoleChannel:
             roles = [r for r in roles if r.slot == slot]
             if not roles:
                 raise Refused(f"{advisor} has no {slot} role")
-        costs = {r.cost for r in roles}
+        # A role with no cost costs the game's default (common/defines: DEFAULT_PP_COST_FOR_
+        # POLITICAL_ADVISOR 150, _MILITARY_ADVISOR 50). Live 11-29 most of Germany's advisors
+        # name none, and every one of them was refused as "what to charge is unknown".
+        costs = {r.cost if r.cost is not None else default_advisor_cost(index, r.slot)
+                 for r in roles}
         if None in costs:
-            raise Refused(f"{advisor}'s definition names no cost, so what to charge is unknown")
+            raise Refused(f"{advisor}'s definition names no cost and the default could not be "
+                          "read, so what to charge is unknown")
         if len(costs) > 1:
             raise Refused(f"{advisor} costs {sorted(costs)} depending on the role; "
                           "pass slot to say which")
@@ -855,6 +884,13 @@ class ConsoleChannel:
                 if state.political_power < plan.cost:
                     raise Refused(f"{law} costs {plan.cost:g} political power, "
                                   f"{state.political_power:g} held")
+            # Live 11-28: war_economy at 49% war support went out and came back "unverified";
+            # the game's own condition (has_war_support > 0.5) was unmet and the state line said so.
+            from ..policy_effects import threshold_failure
+
+            unmet = threshold_failure(plan.requires, state)
+            if unmet:
+                raise Refused(f"{law} {unmet}")
         else:
             state_arg = args.get("state")
             if state_arg is not None and self.index is not None and self.index.states:

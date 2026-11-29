@@ -226,6 +226,10 @@ def parse_line(line: str) -> tuple[str, dict[str, str]] | None:
     return match.group("kind"), fields
 
 
+#: A war with an enemy that has fewer divisions than this and no border is reported as notable,
+#: not critical (it does not wake the planner by itself).
+MINOR_ENEMY_DIVISIONS = 10
+
 class LogTailAdapter(GameAdapter):
     """Follows game.log and rebuilds GameState from the mod's telemetry."""
 
@@ -629,9 +633,16 @@ class LogTailAdapter(GameAdapter):
                 if self._declared > 0:
                     self._declared -= 1
                 else:
+                    # A small enemy far away (no border, under 10 divisions) is news, not an
+                    # emergency: 11-28 Liberia joining the war against Germany woke the planner
+                    # as a critical event. An unread border or size stays critical.
+                    found = self._war(enemy, fields)
+                    minor = (found.borders is False and found.enemy_divisions is not None
+                             and found.enemy_divisions < MINOR_ENEMY_DIVISIONS)
                     self._pending.append(GameEvent(
-                        kind="war_declared", text=f"at war with {enemy}", severity="critical",
-                        date=self._state.date))
+                        kind="war_declared", text=f"at war with {enemy}"
+                        + (f" (no border, {found.enemy_divisions} divisions)" if minor else ""),
+                        severity="notable" if minor else "critical", date=self._state.date))
         # Positive evidence shows at once, like a probe line; only a complete day
         # without the enemy takes it off the list.
         if not any(w.against == enemy for w in self._state.wars):

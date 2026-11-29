@@ -171,6 +171,18 @@ class PersonActive(InputInterrupted):
         self.phase, self.path, self.label = phase, path, label
 
 
+
+def research_hint(index, tech: str) -> str:
+    """Why a technology may not have started: the ones that lead to it in the tree. Live 11-29
+    excavation1 was clicked twice before construction1, its prerequisite, was researched; the
+    popup's Research button said "Requires Technology (Construction I)" and nothing started."""
+    leads = getattr(index, "tech_leads", None) or {}
+    parents = sorted(t for t, kids in leads.items() if tech in kids)
+    if not parents:
+        return ""
+    return (f" {tech} is reached from {', '.join(parents)} in the tree: if none of them is "
+            "researched yet, research that first.")
+
 class InputDriverAdapter(GameAdapter):
     """Applies actions through synthetic input. Reads nothing on its own.
 
@@ -678,7 +690,10 @@ class InputDriverAdapter(GameAdapter):
                 pass          # the verification below reports what the reader can see
         outcome = verify(call, before, self._read_state, timeout=self.verify_timeout,
                          sleep=self._sleep)
-        return self._result(call, outcome.ok, outcome.kind, outcome.message)
+        message = outcome.message
+        if call.name == "start_research" and outcome.kind == "rejected":
+            message += research_hint(self.index, str(call.arguments.get("technology", "")))
+        return self._result(call, outcome.ok, outcome.kind, message)
 
     @staticmethod
     def _result(call: ActionCall, ok: bool, kind: str | None, message: str) -> ActionResult:

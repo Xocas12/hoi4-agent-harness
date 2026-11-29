@@ -464,6 +464,26 @@ def _read_shared(text: str, world: World, me: str, layer, names):
         return None
 
 
+_WAR_RELATION = re.compile(r'war_relation=\{[^{}]*?\bfirst="?([A-Z][A-Z0-9]{2})"?'
+                           r'[^{}]*?\bsecond="?([A-Z][A-Z0-9]{2})"?')
+
+
+def war_opponents(text: str, me: str) -> set[str]:
+    """Every country at war with ``me``, from every ``war_relation`` in the save.
+
+    A war is written once per pair, in the active_relations of the country listed ``first``.
+    Live 11-28 France, Poland and Romania joined Czechoslovakia against Germany: their war
+    relations sat in THEIR blocks (first=FRA, second=GER), Germany's own block had none, and the
+    brief called them "at peace" and the front report left them out."""
+    out: set[str] = set()
+    for first, second in _WAR_RELATION.findall(text):
+        if first == me and second != me:
+            out.add(second)
+        elif second == me and first != me:
+            out.add(first)
+    return out
+
+
 def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                division_names=None) -> World:
     """The save at ``path``, read for country ``me``: its own block, and the countries next to it
@@ -499,7 +519,8 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         enemies = [t for t, r in F.read_relations(mine, me)[0].items() if "war" in r]
         found = shared.faction_of(me)
         members = [m for m in (found["members"] if found else []) if m != me]
-    world.enemies = set(enemies)
+    world.enemies = set(enemies) | war_opponents(text, me)
+    enemies = sorted(world.enemies)
     try:
         from .designers import read_variants
 
@@ -716,6 +737,14 @@ def _group_line(index, state, divisions: list[Division], foe: list[Division] | N
     return text
 
 
+def _own_laws(pic: Picture) -> list[str]:
+    """The country's economy, trade and conscription laws from the save, or [] when unread."""
+    full = getattr(getattr(pic, "world", None), "full", None)
+    country = getattr(full, "countries", {}).get(pic.me) if full is not None else None
+    ideas = getattr(country, "ideas", None)
+    return list(ideas.get("laws", [])) if isinstance(ideas, dict) else []
+
+
 def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countries: int = 4) -> list[str]:
     lines = [f"Forces and map (save of {pic.date or '?'}; own army in full, others as your intel "
              "and the map show them; inspect_world for more):"]
@@ -752,6 +781,11 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
         lines.append(f"  Industry: {fac.get('civ', 0)} civ / {fac.get('mil', 0)} mil / "
                      f"{fac.get('dock', 0)} dock; producing {making}"
                      + (f" (+{len(lines_) - 5} more lines)" if len(lines_) > 5 else ""))
+    laws = _own_laws(pic)
+    if laws:
+        # Live 11-28: PP fell 188 -> 9 in three weeks and nothing said why; the AI had taken
+        # war_economy. The laws are in the save; one line shows them, and a change, every brief.
+        lines.append("  Laws: " + ", ".join(laws))
     order = sorted(by_state, key=lambda s: (-len(foe_by_neighbour.get(s, [])), -len(by_state[s])))
     for s in order[:states]:
         lines.append("  " + _group_line(index, s, by_state[s], foe_by_neighbour.get(s)))
@@ -985,8 +1019,12 @@ class WorldObserver:
 
     def refresh(self, state: GameState) -> World | None:
         self.me = self._me(state)
-        path = newest_save(self.save_dir, state.date if state.date != "1936-01-01" else None,
-                           self.player)
+        # Bounded by the game's date whenever it is known, 1936-01-01 included: live 11-28 a
+        # campaign starting on that date read a 1940 save left in the folder by another run, and
+        # its front history then refused every real save as older (front report "first look"
+        # for months). The date counts as unknown only where the reader says so.
+        known = state.date and not (state.date == "1936-01-01" and not state.known("date"))
+        path = newest_save(self.save_dir, state.date if known else None, self.player)
         if path is None:
             return self.world
         key = (str(path), path.stat().st_mtime)
@@ -1028,6 +1066,18 @@ class WorldObserver:
             self.history.record(world, self.me, self.layer)
         except Exception as exc:  # noqa: BLE001 - a history that cannot be kept must not cost the brief
             world.full_error = world.full_error or f"fronts: {type(exc).__name__}: {exc}"
+
+    def guarantees(self, state: GameState) -> set[str] | None:
+        """The countries this one guarantees in the newest save, or None when no save (or no
+        full read of it) is there: the directive feedback compares this, so unknown stays
+        unknown rather than reading as "guarantees nobody"."""
+        world = self.refresh(state)
+        full = getattr(world, "full", None) if world is not None else None
+        own = full.countries.get(self.me) if full is not None else None
+        if own is None:
+            return None
+        return {tag for tag, rel in own.relations.items()
+                if rel.get("guarantee", {}).get("direction") == "to"}
 
     def picture(self, state: GameState) -> Picture | None:
         world = self.refresh(state)

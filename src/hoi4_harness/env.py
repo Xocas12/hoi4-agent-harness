@@ -98,6 +98,8 @@ class HOI4Env:
         """Give the brief a forces-and-map section and the model the inspect_world tool."""
         self.world = observer
         self.brief_hooks.append(observer.brief_lines)
+        if hasattr(observer, "guarantees"):
+            self.directives.guarantees = observer.guarantees
         # design_equipment starts from the country's own designs: the console reads them here.
         console = getattr(self.adapter, "console", None)
         if console is not None and hasattr(console, "designs"):

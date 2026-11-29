@@ -126,6 +126,25 @@ def wars_of(state) -> set[str]:
     return {w.against for w in getattr(state, "wars", [])}
 
 
+#: An enemy that neither borders the player nor fields this many divisions does not call for a
+#: re-briefing by joining a war (11-28: Luxembourg, Latvia, Lithuania and Ireland each triggered a
+#: three-minute Sonnet briefing while the game waited).
+MINOR_ENEMY_DIVISIONS = 10
+
+
+def major_wars_of(state) -> set[str]:
+    """The wars that call for a re-briefing: an enemy on the border or with a real army. One whose
+    size or border is not observed counts, rather than being missed."""
+    out = set()
+    for w in getattr(state, "wars", []):
+        minor = (w.borders is False and w.enemy_divisions is not None
+                 and w.enemy_divisions < MINOR_ENEMY_DIVISIONS)
+        if minor:
+            continue
+        out.add(w.against)
+    return out
+
+
 def snapshot(state) -> dict:
     return {"wars": sorted(wars_of(state)), "faction": state.faction}
 

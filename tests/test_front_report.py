@@ -104,12 +104,25 @@ def test_the_first_save_has_nothing_to_compare_with(tmp_path, grid):
     assert FR.report(history, pic, grid)[0]["reading"] is None
 
 
-def test_an_older_or_repeated_save_is_not_recorded(tmp_path, grid):
+def test_a_repeated_save_is_not_recorded(tmp_path, grid):
+    history = FR.FrontHistory()
+    path = write_save(tmp_path, "a.hoi4", "1941.8.31.12", {11: "SWE"})
+    feed(history, path, grid)
+    assert history.record(W.read_world(path, "SWE", layer=grid), "SWE", grid) is False
+    assert len(history.snapshots) == 1
+
+
+def test_an_older_save_starts_the_history_over(tmp_path, grid):
+    """Live 11-28: a 1940 save from another run became the first snapshot of a 1936 campaign,
+    and every real save after it was refused as older: the front report said 'first look' for
+    months. An older save means another timeline (a restart, a rewind, another game)."""
     history = FR.FrontHistory()
     feed(history, write_save(tmp_path, "a.hoi4", "1941.8.31.12", {11: "SWE"}), grid)
-    world = W.read_world(write_save(tmp_path, "b.hoi4", "1941.6.30.12", {11: "SWE"}), "SWE", layer=grid)
-    assert history.record(world, "SWE", grid) is False
-    assert len(history.snapshots) == 1
+    world = W.read_world(write_save(tmp_path, "b.hoi4", "1939.6.30.12", {11: "SWE"}), "SWE", layer=grid)
+    assert history.record(world, "SWE", grid)
+    assert [s["date"] for s in history.snapshots] == ["1939-06-30"]
+    feed(history, write_save(tmp_path, "c.hoi4", "1939.8.31.12", {11: "SWE"}), grid)
+    assert len(history.snapshots) == 2                       # and it grows again
 
 
 def test_fronts_view_has_the_battles_over_the_period_and_the_force_picture(tmp_path, grid):
@@ -340,3 +353,15 @@ def test_a_medium_tank_template_from_a_real_save_counts_as_armoured():
         template = "Infantry 1941"
 
     assert not FR._is_armoured(Foot())
+
+
+def test_a_known_1936_01_01_bounds_the_save_the_observer_reads(tmp_path, grid):
+    """Live 11-28: at a campaign's 1936-01-01 start the observer treated the date as unknown
+    and read a 1940 save another run had left in the folder."""
+    from hoi4_harness.types import GameState
+
+    write_save(tmp_path, "GER_1940_12_29_01.hoi4", "1940.12.29.1", {11: "SWE"})
+    observer = W.WorldObserver("SWE", tmp_path / "save games", layer=grid)
+    assert observer.refresh(GameState(date="1936-01-01", country="SWE")) is None
+    unknown = GameState(date="1936-01-01", country="SWE", unknown_fields=["date"])
+    assert observer.refresh(unknown) is not None             # no date known: the newest is read

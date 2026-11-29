@@ -209,6 +209,7 @@ def test_the_mod_logs_intel_weekly_and_the_reader_keeps_it(tmp_path):
 def test_a_run_with_the_observer_gets_the_section_and_the_tool(save, grid):
     adapter = MockAdapter()
     adapter.state.country = "SWE"
+    adapter.date = __import__("datetime").date(1936, 3, 1)   # the save's date: a later save is not read
     env = HOI4Env(adapter, HarnessConfig())
     assert "inspect_world" not in env.allowed_actions
     env.attach_world(W.WorldObserver("SWE", save.parent, layer=grid))
@@ -231,3 +232,35 @@ def test_divisions_in_a_sea_province_read_as_at_sea():
         organisation, manpower, dig_in, terrain, template = 30, 1.0, 0, "ocean", "Infantry"
 
     assert W._group_line(None, None, [Div(), Div()]).startswith("At sea, on transports: 2 (2 Infantry)")
+
+
+def test_183_the_brief_names_the_countrys_laws_from_the_save():
+    """Live 11-28: PP fell 188 -> 9 in three weeks and the brief did not say the AI had taken
+    war_economy. The save's laws are now one brief line."""
+    from types import SimpleNamespace
+
+    country = SimpleNamespace(ideas={"laws": ["war_economy", "limited_exports",
+                                              "limited_conscription"], "spirits": [], "advisors": []})
+    world = SimpleNamespace(full=SimpleNamespace(countries={"GER": country}))
+    pic = SimpleNamespace(me="GER", world=world)
+    assert W._own_laws(pic) == ["war_economy", "limited_exports", "limited_conscription"]
+    assert W._own_laws(SimpleNamespace(me="GER", world=None)) == []
+
+
+def test_139_enemies_include_wars_written_in_the_other_countrys_block():
+    """Live 11-28: FRA, POL and ROM joined CZE against GER. Each war is written once per pair, in
+    the block of the country listed first (first=FRA second=GER sits in France's block), so
+    reading Germany's block alone called them 'at peace'."""
+    text = """
+countries={
+ GER={ diplomacy={ active_relations={
+   CZE={ war_relation={ start_date="1938.11.23" first="GER" second="CZE" } } } } }
+ FRA={ diplomacy={ active_relations={
+   GER={ war_relation={ start_date="1938.11.24" first="FRA" second="GER" } } } } }
+ POL={ diplomacy={ active_relations={
+   GER={ war_relation={ first="POL" second="GER" } } } } }
+ ITA={ diplomacy={ active_relations={
+   ETH={ war_relation={ first="ITA" second="ETH" } } } } }
+}"""
+    assert W.war_opponents(text, "GER") == {"CZE", "FRA", "POL"}
+    assert W.war_opponents(text, "ITA") == {"ETH"}
