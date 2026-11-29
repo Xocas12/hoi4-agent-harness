@@ -52,6 +52,24 @@ def test_a_save_that_never_lands_is_said_not_claimed(tmp_path):
     assert sup.saves.data["saves"] == []
 
 
+def test_a_monthly_save_still_being_written_is_claimed_first(tmp_path):
+    """Otherwise the new request replaces its pending record and the file is never pruned."""
+    sup, console = _sup(tmp_path, "SPR_1937_06_04_02.hoi4")
+    sup.saves.before_send("1937-06-01")
+    late = tmp_path / "saves" / "SPR_1937_06_01_02.hoi4"
+    sup.sleep = lambda _s: late.write_bytes(b"monthly")
+    assert sup.final_save("1937-06-04") is True
+    assert [s["name"] for s in sup.saves.data["saves"]] == ["SPR_1937_06_01_02.hoi4",
+                                                            "SPR_1937_06_04_02.hoi4"]
+
+
+def test_no_final_save_when_the_run_takes_no_saves(tmp_path):
+    sup, console = _sup(tmp_path, "X.hoi4")
+    sup.config.campaign_save_months = 0
+    assert sup.final_save("1937-06-04") is False
+    assert console.sent == []
+
+
 def test_no_second_save_on_the_day_of_the_last_one(tmp_path):
     sup, console = _sup(tmp_path, "X.hoi4")
     assert sup.final_save("1937-05-10") is False
