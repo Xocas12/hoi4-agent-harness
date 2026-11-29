@@ -91,6 +91,8 @@ class DirectiveTracker:
         #: The countries this one guarantees, read from the newest save (WorldObserver.
         #: guarantees), or None when no save can be read. Unset: guarantees are unknown.
         self.guarantees = guarantees
+        #: Whether a country still exists (WorldObserver.exists); None: unknown.
+        self.exists = None
 
     def _guarantees(self, state: GameState) -> set[str] | None:
         if self.guarantees is None:
@@ -116,16 +118,45 @@ class DirectiveTracker:
     def clear(self) -> None:
         self.standing.clear()
 
+    #: A directive with nothing observable this long is folded into one line, not repeated.
+    QUIET_DAYS = 180
+
     def render(self, state: GameState) -> list[str]:
         if not self.standing:
             return []
         lines = ["Directive effect (observed, not intended):"]
-        items = list(self.standing.values())
-        for item in items[: self.max_lines]:
-            lines.append("  " + self._line(item, state))
-        if len(items) > self.max_lines:
-            lines.append(f"  + {len(items) - self.max_lines} more")
-        return lines
+        gone, quiet, shown = [], [], []
+        for item in self.standing.values():
+            alive = self._exists(state, item.target)
+            if alive is False:
+                gone.append(f"{item.directive} {item.target}")
+                continue
+            line = self._line(item, state)
+            days = _days(item.raised_on, state.date)
+            if "not observable" in line and days is not None and days >= self.QUIET_DAYS:
+                # Live 11-29: "avoid_war SOV, raised 1587d ago: effect not observable" and
+                # "+ 9 more" every wake, about a quarter of a late-war brief.
+                quiet.append(f"{item.directive} {item.target}")
+                continue
+            shown.append(line)
+        for line in shown[: self.max_lines]:
+            lines.append("  " + line)
+        if len(shown) > self.max_lines:
+            lines.append(f"  + {len(shown) - self.max_lines} more")
+        if quiet:
+            lines.append(f"  standing {self.QUIET_DAYS}+ days, nothing observable: " + ", ".join(quiet))
+        if gone:
+            lines.append("  aimed at countries that no longer exist (clear_ai_directives removes "
+                         "them): " + ", ".join(gone))
+        return lines if len(lines) > 1 else []
+
+    def _exists(self, state: GameState, tag: str) -> bool | None:
+        if self.exists is None:
+            return None
+        try:
+            return self.exists(state, tag)
+        except Exception:  # noqa: BLE001 - unknown is not gone
+            return None
 
     def _line(self, item: Standing, state: GameState) -> str:
         now = Footprint.of(state, item.target, self._guarantees(state))
@@ -170,6 +201,13 @@ class DirectiveTracker:
             return f"{head}: NO OBSERVABLE CHANGE"
         line = f"{head}: " + "; ".join(changes)
         return f"{line} ({caveat})" if caveat else line
+
+
+def _days(start: str, end: str) -> int | None:
+    try:
+        return (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days
+    except (TypeError, ValueError):
+        return None
 
 
 def _days_between(start: str, end: str) -> str:

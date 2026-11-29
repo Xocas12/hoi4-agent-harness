@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 from .adapters import savegame as sg
@@ -1249,6 +1250,17 @@ class WorldObserver:
 
         pic = self.picture(state)
         lines = brief_lines(pic, self.index, self.layer) if pic is not None else []
+        if lines and pic is not None and pic.date and state.date:
+            try:
+                age = (date.fromisoformat(state.date) - date.fromisoformat(pic.date)).days
+            except ValueError:
+                age = None
+            if age is not None and age > 3:
+                # Live 11-29 a brief reprinted battles from a 14-day-old save as current; the age
+                # was in no line. Everything in this section is that old.
+                lines[0] = lines[0].replace(f"(save of {pic.date};",
+                                            f"(save of {pic.date}, {age} days old, so older than "
+                                            "the live lines above;", 1)
         if pic is not None:
             from . import frontreport as FR
 

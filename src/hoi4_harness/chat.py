@@ -26,7 +26,10 @@ from .home import home_dir
 
 MAX_CHARS = 800
 #: Lines of context the brief shows besides the new ones.
-CONTEXT = 6
+CONTEXT = 2
+#: Older messages are cut to this many characters: live 11-29 six messages from 1937 filled
+#: 1,800 characters of a 1940 brief.
+CONTEXT_CHARS = 200
 
 
 def default_path() -> Path:
@@ -171,7 +174,8 @@ class ChatChannel:
         older = [m for m in visible if m not in fresh][-CONTEXT:]
         lines = ["Messages (reply with send_message to=person|global|<TAG>; talk binds nothing, "
                  "acts do):"]
-        lines += ["  " + m.line() for m in older]
+        lines += ["  " + (m.line() if len(m.line()) <= CONTEXT_CHARS
+                          else m.line()[:CONTEXT_CHARS - 3] + "...") for m in older]
         lines += ["  NEW " + m.line() for m in fresh]
         return lines
 

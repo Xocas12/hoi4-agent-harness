@@ -23,8 +23,15 @@ def test_in_a_world_war_the_far_ones_share_a_line():
             _w("ENG", 131, False), _w("RAJ", 25, False), _w("CAN", 14, False),
             _w("JOR", 0, False), _w("KUW", 0, False)]
     lines = war_lines(wars)
-    assert [line.split(" since")[0] for line in lines[:3]] == [
-        "AT WAR with FRA", "AT WAR with NOR", "AT WAR with POL"]
-    assert lines[3] == ("AT WAR also with 5 more, no shared border, none surrendering: "
+    assert [line.split(" since")[0] for line in lines[:2]] == ["AT WAR with FRA", "AT WAR with NOR"]
+    assert lines[2] == ("AT WAR also with 5 more, no shared border, none surrendering: "
                         "divisions ENG 131, RAJ 25, CAN 14; JOR, KUW with none")
+    # Live 11-29: a country at 100% surrender read as a live war; it goes to the end instead.
+    assert lines[3] == "Capitulated, still formally at war (nothing to fight): POL"
     assert len(lines) == 4
+
+
+def test_a_few_wars_with_a_capitulated_one():
+    lines = war_lines([_w("POL", 0, True, 1.0), _w("ENG", 131, False)])
+    assert lines == [lines[0], "Capitulated, still formally at war (nothing to fight): POL"]
+    assert lines[0].startswith("AT WAR with ENG")
