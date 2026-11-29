@@ -128,15 +128,19 @@ def test_intel_decides_how_much_of_a_foreign_country_shows(save, grid):
     assert exact["divisions"] == "5" and exact["templates"] == {"Infanterie": 3, "Panzer": 2}
     assert exact["factories"] == {"civ": 23, "mil": 17, "dock": 0}
     assert exact["production"][0] == {"equipment": "infantry_equipment_1", "factories": 10}
+    # Fair play (#246): at 50% the game shows a range, not the number rounded (it was "~5").
     estimate = ger(civilian=0.5, army=0.5)
-    assert estimate["divisions"] == "~5" and estimate["factories"]["civ"] == "~25"
+    low, high = (int(x) for x in estimate["divisions"].split("-"))
+    assert low <= 5 <= high and high > low
+    low, high = (int(x) for x in estimate["factories"]["civ"].split("-"))
+    assert low <= 23 <= high and high > low
     assert estimate["production"] == ["artillery_equipment_1", "infantry_equipment_1"]
-    blind = ger(civilian=0.1, army=0.1)
+    blind = ger(civilian=0.02, army=0.02)        # below the game's 5% floor
     assert blind["divisions"] == "at least 3 seen" and blind["factories"] == "unknown"
     assert blind["production"] == "unknown"
-    # no reading at all: the default band, and it says so
+    # no reading at all: unknown, never an assumed band (it was 40%), and it says so
     assumed = W.picture(world, "SWE", {}, grid).foreign["GER"]
-    assert assumed["intel"]["assumed"] is True and assumed["divisions"].startswith("~")
+    assert assumed["intel"]["assumed"] is True and assumed["divisions"] == "at least 3 seen"
 
 
 def test_the_brief_section_and_the_query_views(save, grid):

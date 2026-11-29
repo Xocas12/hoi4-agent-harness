@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass, field
 
 from .adapters import savegame as sg
-from .world import Intel, _about, band
+from .world import Intel, band
 
 #: The laws of the economy, trade and manpower screens (``politics.ideas`` lists them with the
 #: national spirits and the hired advisors; the three kinds are told apart by token).
@@ -750,11 +750,17 @@ def _band(intel: dict[str, Intel], tag: str, kind: str) -> tuple[str, bool]:
     assumed = got is None
     value = getattr(got, kind, None) if got else None
     if value is None:
-        from .world import DEFAULT_INTEL
-
-        value = DEFAULT_INTEL
+        # No intel reading: unknown, not an assumed band (fair play, #246 item 4).
         assumed = True
-    return band(value), assumed
+    return band(value, kind), assumed
+
+
+def _shown(intel: dict, tag: str, kind: str, true: int, what: str) -> str:
+    """A foreign number as the game shows it at this branch's intel (intel.py, fair play)."""
+    from . import intel as I
+
+    got = intel.get(tag)
+    return I.shown(int(true), getattr(got, kind, None) if got else None, f"{tag}|{kind}|{what}", kind)
 
 
 def _round5(value: float) -> int:
@@ -846,8 +852,9 @@ def view_navy(full: FullWorld, me: str, tag: str | None, intel, limit: int) -> d
                 "task_forces": [{k: v for k, v in f.items() if k in (
                     "task_force", "ships", "location", "state", "mission")} for f in fleets[:limit]]}
     if level == "estimate":
-        return {"view": "navy", "tag": tag, "intel": note, "ships": _about(total),
-                "by_type": {k: _about(v) for k, v in ships.items()}}
+        return {"view": "navy", "tag": tag, "intel": note,
+                "ships": _shown(intel, tag, "navy", total, "ships"),
+                "by_type": {k: _shown(intel, tag, "navy", v, k) for k, v in ships.items()}}
     return {"view": "navy", "tag": tag, "intel": note, "ships": "unknown"}
 
 
@@ -868,8 +875,9 @@ def view_air(full: FullWorld, me: str, tag: str | None, intel, limit: int) -> di
                 "wings": [{k: v for k, v in w.items() if k in ("type", "planes", "state", "mission")}
                           for w in wings[:limit]]}
     if level == "estimate":
-        return {"view": "air", "tag": tag, "intel": note, "planes": _about(total),
-                "by_type": {k: _about(v) for k, v in by_type.items()}}
+        return {"view": "air", "tag": tag, "intel": note,
+                "planes": _shown(intel, tag, "air", total, "planes"),
+                "by_type": {k: _shown(intel, tag, "air", v, k) for k, v in by_type.items()}}
     return {"view": "air", "tag": tag, "intel": note, "planes": "unknown"}
 
 
@@ -890,7 +898,8 @@ def view_economy(full: FullWorld, me: str, tag: str | None, intel, production) -
         return {"view": "economy", "tag": tag, "intel": note, "stockpile": country.stockpile}
     if level == "estimate":
         return {"view": "economy", "tag": tag, "intel": note,
-                "stockpile": {k: _about(v) for k, v in list(country.stockpile.items())[:6]}}
+                "stockpile": {k: _shown(intel, tag, "army", v, k)
+                              for k, v in list(country.stockpile.items())[:6]}}
     return {"view": "economy", "tag": tag, "intel": note, "stockpile": "unknown"}
 
 
@@ -903,7 +912,7 @@ def view_intel(full: FullWorld, me: str, intel: dict[str, Intel]) -> dict:
            "networks": full.networks,
            "agency": own.agency if own else {}}
     if not ledger:
-        out["note"] = "no intel line from the mod yet: estimates are assumed (~40%)"
+        out["note"] = "no intel line from the mod yet: other countries are unknown until it logs one"
     return out
 
 
