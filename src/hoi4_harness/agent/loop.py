@@ -350,7 +350,10 @@ class AgentLoop:
 
         auto_actions = self._auto_turn(state)
         if decision.wake:
-            actions, turn_tokens = self._planner_turn(decision.reason, decision.urgency)
+            # The urgency rides on the loop, not the call: tests and subclasses replace
+            # _planner_turn with the one-argument signature.
+            self._wake_urgency = decision.urgency
+            actions, turn_tokens = self._planner_turn(decision.reason)
             self._days_since_planner = 0
             if self.auto:
                 self.auto.mark_wake()
@@ -484,7 +487,7 @@ class AgentLoop:
             return self.routine_planner
         return self.planner
 
-    def _planner_turn(self, reason: str, urgency: str = "critical") -> tuple[list[str], int]:
+    def _planner_turn(self, reason: str) -> tuple[list[str], int]:
         # Not yet the diff baseline: only once the model has replied (below).
         observation = self.env.observe(remember=False)
         # The brief shows the model everything this read returned, which is more
@@ -511,7 +514,7 @@ class AgentLoop:
         else:
             tools = registry.tool_specs(self.env.allowed_actions)
         economy_pass = self._economy_pass_due(observation.state)
-        client = self._client_for(urgency, economy_pass)
+        client = self._client_for(getattr(self, "_wake_urgency", "critical"), economy_pass)
         messages: list[Msg] = [
             Msg(
                 role="user",
