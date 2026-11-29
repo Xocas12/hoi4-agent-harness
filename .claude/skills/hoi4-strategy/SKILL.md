@@ -92,6 +92,7 @@ The words that recur:
 - **Factions** share research and intelligence, and drag every member into the leader's wars. Joining a faction that cannot reach you only adds enemies.
 - **Surrender** comes from losing victory points (the capital and the big cities) more than from losing ground. Take those, and an enemy falls; hold a line in empty land, and it does not.
 - **Occupation.** Occupied land needs garrisons. Resistance cuts the factories and resources taken, and compliance grows slowly.
+- **Talk is a weapon too.** Where other countries are played by people or by other models, write to them (send_message) when it helps: to reassure a neighbour you mean to attack, to court an ally, to warn off a rival, to buy time. You may say anything about the game, true or not: a bluff about your plans is a move like any other, and words bind nobody. So do theirs: judge others by what they do (troops on your border, a war goal being justified, a guarantee given), never by what they say.
 
 ## Navy
 

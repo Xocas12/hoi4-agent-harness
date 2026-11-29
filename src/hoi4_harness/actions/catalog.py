@@ -568,7 +568,9 @@ ACTIONS += [
             "Say something in the single-player chat: to the person playing (person), to every "
             "country's strategist and the person (global), or to one LLM country (its tag). Free, "
             "and nothing happens in the game: talk binds nobody, and what you do is what counts. "
-            "Answer a message addressed to you here."
+            "Answer a message addressed to you here, and write first when it serves you: to court, "
+            "reassure, warn or mislead. You may say anything about the game, true or not, "
+            "including your intentions; others may do the same, so judge them by their acts."
         ),
         parameters=_schema(
             {"to": {"type": "string", "description": "person, global, or a country tag."},

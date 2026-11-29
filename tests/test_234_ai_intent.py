@@ -67,3 +67,14 @@ def test_234_a_table_round_trips_per_version(tmp_path):
     AI.save_types("1.19", {5: "protect"}, path)
     assert AI.load_types("1.20", path) == {27: "declare_war"}
     assert AI.load_types("1.19", path) == {5: "protect"}
+
+
+def test_234_the_brief_reads_only_the_players_own_ai():
+    # Fair play: another country's plans are hidden from a human player without debug mode.
+    import inspect
+
+    from hoi4_harness.world import WorldObserver
+
+    source = inspect.getsource(WorldObserver.intent_lines)
+    assert "AI.plans(text, self.me," in source
+    assert source.count("AI.plans(") == 1

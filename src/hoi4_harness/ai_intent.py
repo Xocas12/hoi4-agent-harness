@@ -6,6 +6,12 @@ plans all along: 150+ ``ai_strategy={ type=N id=I value=V }`` entries in Germany
 with ``id`` a country's index in the save's country list (1-based) and ``type`` a number the
 save never names.
 
+Fair play: only the player's OWN country's ``ai`` block is read into the brief, the game's AI
+that the model steers under game_ai. Another country's plans are what no human player sees
+without debug mode, so ``WorldObserver.intent_lines`` reads ``self.me`` and nothing else, and no
+tool lets the model ask for another tag. (The calibration plants weights on a remote country; run
+it in a throwaway game, not a campaign.)
+
 The names come from a calibration (``calibration_lines`` / ``calibrate``): a remote country gets
 one strategy of each kind through the console, each with its own weight, the game saves, and the
 weights read back give number -> name. The table is kept per game version in
