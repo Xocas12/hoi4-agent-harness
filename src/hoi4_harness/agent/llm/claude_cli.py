@@ -212,7 +212,13 @@ class ClaudeCliClient(LLMClient):
         for raw in data.get("calls") or []:
             if not isinstance(raw, dict) or not raw.get("name"):
                 continue
-            args = raw.get("arguments") or {}
+            args = raw.get("arguments")
+            if not isinstance(args, dict) or (not args and len(raw) > 2):
+                # Live 11-29 Sonnet's first call was `note` with no arguments, and it was
+                # refused ("missing required field 'text'"): the fields sat beside "name"
+                # instead of under "arguments". Take them from there.
+                flat = {k: v for k, v in raw.items() if k not in ("name", "id", "arguments")}
+                args = flat if flat else (args if isinstance(args, dict) else {})
             calls.append(ToolCall(id=f"cli-{self.seq}-{next(self._ids)}", name=str(raw["name"]),
                                   arguments=args if isinstance(args, dict) else {}))
         return LLMResponse(text=str(data.get("text") or ""), tool_calls=calls,
