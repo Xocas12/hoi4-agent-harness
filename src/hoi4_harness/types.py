@@ -313,6 +313,9 @@ class GameState:
     #: model invented a "-13/day bleed from occupation" (overnight campaign, 2026-11-22).
     pp_per_day: float | None = None
     pp_trend_days: int | None = None
+    #: Political power the country spent in one go, ``(date, amount)``, newest last: the drops
+    #: of PP_SPEND_MIN or more between two days of state lines (a law, an advisor, a decision).
+    pp_spends: list = field(default_factory=list)
     #: Change a month of a slow-moving number (manpower, surrender_progress) over up to
     #: TREND_DAYS of readings, and over how many days. Live 11-29 manpower fell from 1.27M to 0 over
     #: a year while every brief showed only the current number.

@@ -37,6 +37,16 @@ STATUS = [
 ]
 
 
+def pp_spend_text(state: GameState) -> str:
+    """The country's recent one-go purchases of political power (#234 item 2)."""
+    spends = getattr(state, "pp_spends", None) or []
+    if not spends:
+        return ""
+    shown = ", ".join(f"{amount} on {when}" for when, amount in spends[-4:])
+    return (f"PP spent in one go (newest last): {shown}. A law, an advisor or a decision: the Laws "
+            "line shows what changed; the game's AI spends unless steer_spending holds it back.")
+
+
 def own_surrender_text(state: GameState) -> str:
     """The country's own surrender progress, when it has any. Live 11-29 Germany went from a
     stable-looking 59 states to capitulation in 1942-05 and no brief ever showed this number;
@@ -96,6 +106,9 @@ def render_delta(previous: GameState, current: GameState) -> str:
         status.append(surrender)
     if status:
         lines.append("Now: " + " | ".join(status))
+    spent = pp_spend_text(current)
+    if spent and pp_spend_text(previous) != spent:
+        lines.append(spent)
     trend = trend_text(current)
     if trend:
         lines.append(trend)
