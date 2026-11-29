@@ -323,3 +323,25 @@ def test_provider_check_with_no_key_says_nothing_will_run(monkeypatch, capsys):
         monkeypatch.delenv(name, raising=False)
     assert cli.main(["provider-check", "--plan", "--provider", "anthropic"]) == 2
     assert "nothing will run" in capsys.readouterr().out
+
+
+def _cli_reply(tmp_path, result: str):
+    envelope = {"type": "result", "is_error": False, "result": result,
+                "usage": {"input_tokens": 10, "output_tokens": 5}}
+    return ask(make("claude-cli", tmp_path, envelope))
+
+
+def test_cli_fields_written_beside_the_name_are_taken_as_the_arguments(tmp_path):
+    # Live 11-29: `note` reached the harness with no arguments and was refused.
+    response = _cli_reply(tmp_path, json.dumps(
+        {"text": "ok", "calls": [{"name": "note", "text": "plan: Rhineland first"},
+                                 {"name": "note", "arguments": {}, "text": "second"}]}))
+    assert [c.arguments for c in response.tool_calls] == [
+        {"text": "plan: Rhineland first"}, {"text": "second"}]
+
+
+def test_cli_arguments_given_properly_are_used_as_they_are(tmp_path):
+    response = _cli_reply(tmp_path, json.dumps(
+        {"text": "ok", "calls": [{"name": "note", "arguments": {"text": "x"}, "id": "a"},
+                                 {"name": "advance_time", "arguments": {}}]}))
+    assert [c.arguments for c in response.tool_calls] == [{"text": "x"}, {}]
