@@ -863,6 +863,26 @@ def _war_vp_lines(pic: Picture, layer, index, top: int = 3) -> list[str]:
     return lines
 
 
+def _air_lines(pic: Picture, index) -> list[str]:
+    """#246 item 9: the air map's colour over the regions the player's wings fly in (airsup.py)."""
+    world = pic.world
+    full = getattr(world, "full", None) if world is not None else None
+    if full is None or getattr(full, "air_top", None) is None:
+        return []
+    from . import airsup as AS
+    from . import world_full as F
+
+    try:
+        faction = full.faction_of(pic.me) if hasattr(full, "faction_of") else None
+        friends = {m for m in (faction or {}).get("members", []) if m != pic.me}
+        foes = set(world.enemies)
+        air = {tag: F.read_air(full.air_top, tag, {}, full.base_state)
+               for tag in {pic.me, *friends, *foes}}
+        return AS.brief_lines(AS.estimate(air, pic.me, friends, foes), AS.region_names(index))
+    except Exception:  # noqa: BLE001 - an estimate that fails costs only its line
+        return []
+
+
 def _war_cause_lines(pic: Picture, limit: int = 8) -> list[str]:
     """Why each enemy is at war with the country, from the save: a guarantee of a country it
     fights, a faction shared with another enemy, a civil war. Live 11-29 wars arrived as "at
@@ -974,6 +994,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     name_of = lambda state: _state_name(index, state)  # noqa: E731
     lines += C.brief_lines(pic.conditions, name_of)
     lines += B.brief_lines(pic.battles, name_of)
+    lines += _air_lines(pic, index)
     lines += _abroad_lines(pic, layer, name_of)
     lines += _war_cause_lines(pic)
     lines += _war_vp_lines(pic, layer, index)
