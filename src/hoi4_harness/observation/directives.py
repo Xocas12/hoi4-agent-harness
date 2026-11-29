@@ -12,7 +12,11 @@ that reports them against that baseline:
 
 * divisions on fronts facing the target, and how many such fronts exist;
 * whether this country is at war with the target;
-* whether the target is fighting on this country's side.
+* whether the target is fighting on this country's side;
+* whether this country guarantees the target, where a save reader is attached
+  (``guarantees``): the one thing ``protect`` does in peacetime. Live 11-29 Sweden held
+  ``protect FIN`` for four months and every brief read "not observable" while the save said
+  plainly that no guarantee had been given.
 
 These are crude and adapter-agnostic on purpose: they read only ``fronts`` and
 ``wars``, which every adapter either fills or marks unknown. "No observable
@@ -29,6 +33,7 @@ not observable with this reader.
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..types import GameState
@@ -47,9 +52,13 @@ class Footprint:
     #: unknown field reads as empty, so its zeros are not a measurement.
     fronts_known: bool = True
     wars_known: bool = True
+    #: Whether this country guarantees the target, from the newest save; unknown without one.
+    guaranteed: bool = False
+    guarantees_known: bool = False
 
     @classmethod
-    def of(cls, state: GameState, target: str) -> Footprint:
+    def of(cls, state: GameState, target: str,
+           guarantees: frozenset[str] | set[str] | None = None) -> Footprint:
         facing = [f for f in state.fronts if f.enemy == target]
         return cls(
             fronts=len(facing),
@@ -58,6 +67,8 @@ class Footprint:
             allied=any(target in w.allies for w in state.wars),
             fronts_known=state.known("fronts"),
             wars_known=state.known("wars"),
+            guaranteed=guarantees is not None and target in guarantees,
+            guarantees_known=guarantees is not None,
         )
 
 
@@ -73,9 +84,21 @@ class Standing:
 class DirectiveTracker:
     """Baselines for standing directives, and the status lines diffed against them."""
 
-    def __init__(self, max_lines: int = 4):
+    def __init__(self, max_lines: int = 4,
+                 guarantees: Callable[[GameState], set[str] | None] | None = None):
         self.max_lines = max_lines
         self.standing: dict[tuple[str, str], Standing] = {}
+        #: The countries this one guarantees, read from the newest save (WorldObserver.
+        #: guarantees), or None when no save can be read. Unset: guarantees are unknown.
+        self.guarantees = guarantees
+
+    def _guarantees(self, state: GameState) -> set[str] | None:
+        if self.guarantees is None:
+            return None
+        try:
+            return self.guarantees(state)
+        except Exception:  # noqa: BLE001 - an extra; the other parts still report
+            return None
 
     def raised(self, directive: str, target: str, weight: int, state: GameState) -> None:
         key = (directive, target)
@@ -87,7 +110,7 @@ class DirectiveTracker:
             return
         self.standing[key] = Standing(
             directive=directive, target=target, weight=weight,
-            raised_on=state.date, before=Footprint.of(state, target),
+            raised_on=state.date, before=Footprint.of(state, target, self._guarantees(state)),
         )
 
     def clear(self) -> None:
@@ -105,7 +128,7 @@ class DirectiveTracker:
         return lines
 
     def _line(self, item: Standing, state: GameState) -> str:
-        now = Footprint.of(state, item.target)
+        now = Footprint.of(state, item.target, self._guarantees(state))
         was = item.before
         age = _days_between(item.raised_on, state.date)
         head = f"{item.directive} {item.target}, raised {age}"
@@ -113,6 +136,7 @@ class DirectiveTracker:
         # unknown side is an empty list, not a zero worth diffing against.
         fronts_seen = was.fronts_known and now.fronts_known
         wars_seen = was.wars_known and now.wars_known
+        guarantees_seen = now.guarantees_known
         unseen = [name for name, seen in (("fronts", fronts_seen), ("wars", wars_seen))
                   if not seen]
         changes = []
@@ -125,6 +149,9 @@ class DirectiveTracker:
             changes.append("now at war" if now.at_war else "war ended")
         if wars_seen and was.allied != now.allied:
             changes.append("now fighting on our side" if now.allied else "no longer allied")
+        if guarantees_seen and was.guarantees_known and was.guaranteed != now.guaranteed:
+            changes.append(f"now guarantees {item.target}" if now.guaranteed
+                           else f"guarantee of {item.target} ended")
         caveat = f"{' and '.join(unseen)} unknown" if unseen else ""
         if not changes and wars_seen and item.directive == "declare_war" and not now.at_war:
             # The overnight campaign (2026-11-22) held declare_war CZE for 222 days and read
@@ -132,6 +159,11 @@ class DirectiveTracker:
             return (f"{head}: not at war yet. The AI declares only with a war goal: raise "
                     f"prepare_war {item.target} too (it justifies one), or take the focus or "
                     f"decision that gives it")
+        if not changes and guarantees_seen and item.directive == "protect":
+            # In peacetime a guarantee is what protect produces; the save says whether it came.
+            said = (f"guarantees {item.target} (already did when raised)" if now.guaranteed
+                    else f"no guarantee of {item.target} yet (the newest save)")
+            return f"{head}: {said}"
         if not changes:
             if unseen:
                 return f"{head}: effect not observable with this reader ({caveat})"

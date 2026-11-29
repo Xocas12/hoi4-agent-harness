@@ -1067,6 +1067,18 @@ class WorldObserver:
         except Exception as exc:  # noqa: BLE001 - a history that cannot be kept must not cost the brief
             world.full_error = world.full_error or f"fronts: {type(exc).__name__}: {exc}"
 
+    def guarantees(self, state: GameState) -> set[str] | None:
+        """The countries this one guarantees in the newest save, or None when no save (or no
+        full read of it) is there: the directive feedback compares this, so unknown stays
+        unknown rather than reading as "guarantees nobody"."""
+        world = self.refresh(state)
+        full = getattr(world, "full", None) if world is not None else None
+        own = full.countries.get(self.me) if full is not None else None
+        if own is None:
+            return None
+        return {tag for tag, rel in own.relations.items()
+                if rel.get("guarantee", {}).get("direction") == "to"}
+
     def picture(self, state: GameState) -> Picture | None:
         world = self.refresh(state)
         if world is None:
