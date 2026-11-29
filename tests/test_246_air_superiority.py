@@ -37,3 +37,13 @@ def test_the_line_names_colours_not_counts():
     line = AS.brief_lines(AS.estimate(AIR, "GER", {"ITA"}, {"ENG"}), {7: "Western Europe"})[0]
     assert "Western Europe ENEMY's (red)" in line and "region 130 yours (green)" in line
     assert "900" not in line and "200" not in line
+
+
+def test_an_overloaded_base_is_flagged():
+    rows = [{"air_base": 93, "state": 1, "planes": 150}, {"air_base": 93, "state": 1, "planes": 100},
+            {"air_base": 94, "state": 2, "planes": 50}]
+    found = AS.overloaded(rows, {93: 200, 94: 200})
+    assert found == [(1, 250, 200)]
+    line = AS.overload_lines(found, lambda s: f"S{s}")[0]
+    assert "S1 250 planes for 200" in line
+    assert AS.overloaded(rows, {93: 400}) == []
