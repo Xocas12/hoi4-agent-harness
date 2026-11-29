@@ -61,8 +61,16 @@ def lines(state: GameState) -> list[str]:
         bits.append(f"world tension {observed.tension:.0%}")
     garrison = observed.garrison
     if "need" in garrison:
-        bits.append(f"garrison need {_n(garrison['need'])} manpower"
-                    + (f" in {_n(garrison['occupied'])} occupied states" if "occupied" in garrison else ""))
+        text = (f"garrison need {_n(garrison['need'])} manpower"
+                + (f" in {_n(garrison['occupied'])} occupied states" if "occupied" in garrison else ""))
+        free = state.manpower if state.known("manpower") else None
+        if free is not None and garrison["need"] > 0:
+            # #246 item 21: the need beside what is free, so a shortfall is a number, not a guess.
+            text += f" against {_n(free)} free"
+            if free < garrison["need"]:
+                text += (f" (SHORT {_n(garrison['need'] - free)}: garrisons go unfilled, resistance "
+                         "rises; a lighter occupation law or fewer new divisions frees manpower)")
+        bits.append(text)
     if observed.peace.get("in"):
         peace = observed.peace
         bits.append("IN A PEACE CONFERENCE" + (f" (score {_n(peace['score'])} of {_n(peace['total'])})"
