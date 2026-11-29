@@ -3,8 +3,8 @@
 The mod side is generated (modgen.py) and cannot run here, so the chain is checked by running
 the generated script text in a small interpreter: it knows the handful of effects and triggers
 the cadence file uses and the clock of the game's own scheduling (an event with ``hours = N``
-fires N - 1 hours later, as seen live on 1.20;``on_daily`` fires every 24th hour). The reader and the fake game are the
-real ones; no test sends a key.
+fires N - 1 hours later, as seen live on 1.20; ``on_daily`` fires every 24th hour). The reader
+and the fake game are the real ones; no test sends a key.
 """
 
 from __future__ import annotations
