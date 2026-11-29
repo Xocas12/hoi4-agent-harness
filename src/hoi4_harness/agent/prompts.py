@@ -321,6 +321,7 @@ def build_system(
     instruction: str = "",
     skills_text: str = "",
     contested: bool = False,
+    country: str = "",
 ) -> str:
     """Assemble the system prompt.
 
@@ -352,6 +353,11 @@ def build_system(
         parts.append(CAMPAIGN_MODULAR if modular
                      else campaign_llm(campaign_hands) if independent else CAMPAIGN)
         parts.append(out_of_reach(independent))
+        from ..playbook import section as playbook_section
+
+        book = playbook_section(country, playset)
+        if book:
+            parts.append(book)
     elif headless:
         from ..adapters.headless import unavailable_actions
 
@@ -445,6 +451,7 @@ def system_for(config, index=None) -> str:
         instruction=getattr(config, "instruction", ""),
         contested=bool(getattr(config, "campaign_contested_production", False)
                        and getattr(config, "campaign", False)),
+        country=getattr(config, "country", "") or "",
     )
 
 

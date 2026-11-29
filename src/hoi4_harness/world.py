@@ -989,7 +989,10 @@ def _economy_lines(pic: Picture, laws: list[str]) -> list[str]:
             in_use = sum(1 for t in TP.count_divisions(world.own_templates, pic.own)
                          if t.divisions and not t.obsolete)
         at_war = bool(getattr(world, "enemies", None))
-        return EC.brief_lines(EC.checks(pic.production, pic.industry, in_use, laws, at_war, pic.date))
+        from .playbook import switch_date
+
+        return EC.brief_lines(EC.checks(pic.production, pic.industry, in_use, laws, at_war, pic.date,
+                                        switch_date(pic.me)))
     except Exception:  # noqa: BLE001 - a check that fails costs only its line
         return []
 
