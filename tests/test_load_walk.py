@@ -23,7 +23,7 @@ LIST = page(("Gathering Storm", 900, 50), ("No Country Selected", 1600, 40), ("L
             ("BENCH_5pr-1936-civit-war", 100, 450), ("SPR 1937 03 22 04", 100, 520),
             ("Back to Menu", 100, 1020), ("Load", 300, 1020), ("START", 1740, 1020))
 LOADING = LIST
-READY = page(("BENCH_SPR-1936-CIVIL-WAR.HOI4", 900, 50), ("Spain", 1650, 40),
+READY = page(("BENCH", 820, 50), ("SPR-1936-CIVIL-WAR.H01t1", 900, 50), ("Spain", 1650, 40),
              ("Back to Menu", 100, 1020), ("Load", 300, 1020), ("START", 1740, 1020))
 GAME = page(("1936", 900, 20), ("Spain", 50, 20))
 

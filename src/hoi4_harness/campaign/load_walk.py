@@ -52,8 +52,13 @@ class LoadWalker(NewGameWalker):
         return out
 
     def _in_header(self, page: OcrPage) -> bool:
+        """The lobby header names the save. OCR splits it (live 11-29: 'BENCH' and
+        'SPR-1936-CIVIL-WAR.H01t1' on two lines), so the header's lines are read as one."""
         top = page.rect[1] + (page.rect[3] or 1080) * 0.12
-        return any(ln.y < top for ln in self._named(page))
+        if any(ln.y < top for ln in self._named(page)):
+            return True
+        joined = "".join(norm(ln.text).replace(" ", "") for ln in page.lines if ln.y < top)
+        return bool(self.save) and self.save.replace(" ", "") in joined
 
     def screen(self, page: OcrPage) -> str:
         has = lambda text: bool(self._find(page, text))  # noqa: E731
