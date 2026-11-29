@@ -965,6 +965,11 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
         from ..world import build_observer
 
         env.attach_world(build_observer(config, env.index, getattr(adapter, "fake_game", None)))
+    from ..cadence import console as _console_of
+
+    channel = _console_of(adapter)
+    if channel is not None and hasattr(channel, "late_brief_lines"):
+        env.brief_hooks.append(channel.late_brief_lines)
     if config.chat and env.chat is None:
         # #133: `hoi4-harness chat --to <TAG>` reaches the campaign's country. Live 11-29 a
         # campaign with chat on never showed the message: only the co-op path attached it.

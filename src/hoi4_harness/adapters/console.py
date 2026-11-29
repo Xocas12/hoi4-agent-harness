@@ -324,6 +324,45 @@ class ConsoleChannel:
         self.line_pending: dict[int, dict] = {}
         from ..steering import Standing as SteerStanding
         self.steer_standing = SteerStanding(getattr(self.config, 'archive_dir', None))
+        #: Marker-verified calls whose line had not appeared by the timeout: checked again in
+        #: the next briefs (late_brief_lines), so "treat it as not done until a later brief
+        #: shows its effect" has a later brief that says. Live 11-29 an add_production_line
+        #: for medium tanks came back unverified in a five-front war and nothing followed up.
+        self.late_clicks: list[dict] = []
+
+    #: Briefs a late click is looked for in before it is called not run.
+    LATE_BRIEFS = 2
+
+    def late_brief_lines(self, state=None) -> list[str]:
+        """What became of the clicks that were unverified when sent, each said once."""
+        if not self.late_clicks:
+            return []
+        out, keep = [], []
+        for item in self.late_clicks:
+            try:
+                with open(item["path"], "rb") as fh:
+                    fh.seek(item["offset"])
+                    text = fh.read().decode("utf-8", errors="replace")
+            except OSError:
+                text = ""
+            if f"|click|{item['nonce']}" in text:
+                out.append(f"  confirmed after all: {item['what']} (the game logged it late)")
+                continue
+            item["briefs"] += 1
+            if item["briefs"] >= self.LATE_BRIEFS:
+                out.append(f"  never ran: {item['what']} (no trace in the log since it was sent; "
+                           "send it again if you still want it)")
+                continue
+            keep.append(item)
+        self.late_clicks = keep
+        return ["Earlier unverified actions:"] + out if out else []
+
+    def _remember_late(self, call: ActionCall, nonce: str, path, offset: int) -> None:
+        if not nonce or path is None:
+            return
+        args = ", ".join(f"{k}={v}" for k, v in sorted(call.arguments.items()))[:120]
+        self.late_clicks.append({"nonce": nonce, "what": f"{call.name}({args})", "path": path,
+                                 "offset": offset, "briefs": 0})
 
     @property
     def transport(self) -> str:
@@ -1018,11 +1057,13 @@ class ConsoleChannel:
             from .logtail import find_log
             path = find_log()
         waited = 0.0
+        offset = 0
         while path is not None:
             try:
                 with open(path, "rb") as fh:
                     fh.seek(0, 2)
-                    fh.seek(max(0, fh.tell() - 512_000))
+                    offset = max(0, fh.tell() - 512_000)
+                    fh.seek(offset)
                     tail = fh.read().decode("utf-8", errors="replace")
             except OSError:
                 tail = ""
@@ -1060,8 +1101,9 @@ class ConsoleChannel:
             return False, "rejected", (
                 "the game ran the batch but not the click: the window's open_when or the "
                 "button's enabled_when did not hold. Nothing changed.")
+        self._remember_late(call, nonce, path, offset)
         return False, "unverified", ("sent, but the click's log line has not appeared yet. "
-                                     "Treat it as not done until a later brief shows its effect.")
+                                     "Treat it as not done: a later brief says whether it ran.")
 
     def _verify_decision(self, call: ActionCall, before: GameState, planned: Planned):
         """Decisions are not in the telemetry, so the only trace is political power.
