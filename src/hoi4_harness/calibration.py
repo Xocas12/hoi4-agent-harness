@@ -46,6 +46,8 @@ DEFAULT_TARGETS = (
     "construction.building.radar",
     "construction.building.fortification",
     "construction.building.synthetic_refinery",
+    "construction.building.energy_infrastructure",
+    "construction.building.industrial_infrastructure",
     "map.search.first_result",
     "map.centre",
     "production.factories_field",
