@@ -54,6 +54,20 @@ def own_capitulation(state: GameState, tag: str) -> tuple[str, str] | None:
     return None
 
 
+#: Own surrender progress marks that wake the model when crossed upward.
+SURRENDER_MARKS = (0.25, 0.5, 0.75, 0.9)
+
+
+def surrender_crossed(previous: GameState | None, state: GameState) -> float | None:
+    """The highest mark the country's own surrender progress rose past since ``previous``."""
+    now = getattr(state, "surrender_progress", None)
+    before = getattr(previous, "surrender_progress", None) if previous is not None else None
+    if now is None or before is None:
+        return None
+    passed = [mark for mark in SURRENDER_MARKS if before < mark <= now]
+    return passed[-1] if passed else None
+
+
 def player_tag(state: GameState, fallback: str = "") -> str:
     return state.country if state.country and state.country != "___" else (fallback or "")
 
@@ -189,6 +203,13 @@ class Policy:
             return WakeDecision(
                 True, f"your own country capitulated on {date}" + (f" to {victor}" if victor else ""),
                 "critical")
+
+        crossed = surrender_crossed(previous, state)
+        if crossed is not None:
+            # Like the capitulation itself, no gap holds this back.
+            return WakeDecision(True, f"your own surrender progress passed {crossed:.0%} (now "
+                                f"{state.surrender_progress:.0%}; 100% is capitulation)",
+                                "critical")
 
         if self.campaign is not None:
             return self._campaign_wake(state, days_since_planner, previous)

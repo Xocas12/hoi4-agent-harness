@@ -316,6 +316,8 @@ class GameState:
     stability: float = 0.0
     war_support: float = 0.0
     manpower: int = 0
+    #: The country's own surrender progress, 0-1 (100% is capitulation); None when unread.
+    surrender_progress: float | None = None
     civilian_factories: int = 0
     #: Civilian factories on loan through trade, counted in the game's own
     #: civilian figure but gone when the trade ends. None when unseen.
