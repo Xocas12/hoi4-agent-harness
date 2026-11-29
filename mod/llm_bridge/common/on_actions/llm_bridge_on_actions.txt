@@ -83,6 +83,66 @@ on_actions = {
 		}
 	}
 
+	# --- why the world changed (#234 item 4) ----------------------------------
+	# Live 11-29 wars arrived as "at war with CHL" with no cause, and Germany's AI declared on
+	# the USSR with no warning. These name who entered a war against whom, who is justifying a
+	# war goal, and who annexed or puppeted whom. Scopes from vanilla's own comments (1.20):
+	# on_war_relation_added ROOT attacker / FROM defender; on_justifying_wargoal_pulse ROOT the
+	# justifier / FROM the target; on_annex ROOT winner / FROM annexed; on_puppet ROOT the
+	# puppet / FROM the overlord; on_join_faction ROOT the joiner / FROM the leader.
+	# Kinds 21-25 (logtail.EVENT_CODES); the harness names the cause from the save.
+
+	# A country entering a war that involves the player: either side is the player, or is at
+	# war with it (so the other side is joining one of the two camps).
+	on_war_relation_added = {
+		effect = {
+			if = {
+				limit = {
+					OR = {
+						llm_bridge_is_harness = yes
+						FROM = { llm_bridge_is_harness = yes }
+						any_enemy_country = { llm_bridge_is_harness = yes }
+						FROM = { any_enemy_country = { llm_bridge_is_harness = yes } }
+					}
+				}
+				set_variable = { llmb_event_kind = 21 }   # war_joined
+				llm_bridge_emit_war = yes
+			}
+		}
+	}
+
+	# A war goal being justified by the player, or against it. Fires as a pulse while the
+	# justification runs; the harness reports each pair once.
+	on_justifying_wargoal_pulse = {
+		effect = {
+			if = {
+				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				set_variable = { llmb_event_kind = 22 }   # justifying
+				llm_bridge_emit_war = yes
+			}
+		}
+	}
+
+	# Annexations, puppets and faction joins anywhere: rare, and they move the map.
+	on_annex = {
+		effect = {
+			set_variable = { llmb_event_kind = 23 }   # annexed
+			llm_bridge_emit_war = yes
+		}
+	}
+	on_puppet = {
+		effect = {
+			set_variable = { llmb_event_kind = 24 }   # puppeted
+			llm_bridge_emit_war = yes
+		}
+	}
+	on_join_faction = {
+		effect = {
+			set_variable = { llmb_event_kind = 25 }   # joined_faction
+			llm_bridge_emit_war = yes
+		}
+	}
+
 	# Focus, research and construction completion have no on_action in 1.19.5
 	# (only the military-industrial-organisation ones do). The harness derives
 	# them from the daily state line and the probe lines instead: see
