@@ -500,6 +500,10 @@ class HarnessConfig:
     #: The briefing model. An empty provider means the planner's own client briefs. The
     #: price per million tokens may go in ``extra`` (``usd_per_m_input``/``usd_per_m_output``).
     briefing: LLMConfig = field(default_factory=lambda: LLMConfig(provider=""))
+    #: The cheaper model for routine (scheduled) wakes; provider "" (the default) is off, and
+    #: every wake goes to ``planner``. Critical wakes, a new war and the economy pass always use
+    #: ``planner``.
+    routine_planner: LLMConfig = field(default_factory=lambda: LLMConfig(provider=""))
     #: The AI the game runs underneath (docs/expert-ai.md): ``vanilla``, ``expert_ai`` (the
     #: Workshop mod; the campaign then turns on the strong directive weights, because its own
     #: plans would drown the normal ones) or ``auto`` (read dlc_load.json at the start).
@@ -700,8 +704,8 @@ class HarnessConfig:
                     else:
                         raise KeyError(f"Unknown configuration key {key}.{sub_key!r}")
                 role.__post_init__()
-            elif key == "briefing" and isinstance(value, dict):
-                role = self.briefing
+            elif key in ("briefing", "routine_planner") and isinstance(value, dict):
+                role = getattr(self, key)
                 for sub_key, sub_value in value.items():
                     if sub_key == "provider":
                         role.switch_provider(sub_value)

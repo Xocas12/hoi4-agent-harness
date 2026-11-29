@@ -128,6 +128,10 @@ class AgentLoop:
                 "planner_enabled=False for a reflex-only run"
             )
         self.planner = planner
+        #: The cheaper model for routine (scheduled) wakes, when the config names one: critical
+        #: and opportunity wakes, a new war and the economy pass go to ``planner`` (step 3 of
+        #: the plan: wake more often at war, pay for the strong model only when it matters).
+        self.routine_planner = None
         self.memory = memory or Memory()
         self.progress = progress  # optional per-turn line for humans, e.g. to stderr
         self.policy = Policy(
@@ -346,6 +350,9 @@ class AgentLoop:
 
         auto_actions = self._auto_turn(state)
         if decision.wake:
+            # The urgency rides on the loop, not the call: tests and subclasses replace
+            # _planner_turn with the one-argument signature.
+            self._wake_urgency = decision.urgency
             actions, turn_tokens = self._planner_turn(decision.reason)
             self._days_since_planner = 0
             if self.auto:
@@ -473,6 +480,13 @@ class AgentLoop:
         self._economy_was_at_war = at_war
         return new_war or self._economy_wakes % every == 1 or every == 1
 
+    def _client_for(self, urgency: str, economy_pass: bool):
+        """The model this wake goes to: the routine one for a scheduled wake without the economy
+        pass, the strong one for everything else."""
+        if self.routine_planner is not None and urgency == "scheduled" and not economy_pass:
+            return self.routine_planner
+        return self.planner
+
     def _planner_turn(self, reason: str) -> tuple[list[str], int]:
         # Not yet the diff baseline: only once the model has replied (below).
         observation = self.env.observe(remember=False)
@@ -500,6 +514,7 @@ class AgentLoop:
         else:
             tools = registry.tool_specs(self.env.allowed_actions)
         economy_pass = self._economy_pass_due(observation.state)
+        client = self._client_for(getattr(self, "_wake_urgency", "critical"), economy_pass)
         messages: list[Msg] = [
             Msg(
                 role="user",
@@ -554,7 +569,7 @@ class AgentLoop:
             if not self.budget.allows_call():
                 break
             try:
-                response = self.planner.complete(self.system, messages, tools)
+                response = client.complete(self.system, messages, tools)
             except Exception as exc:  # noqa: BLE001 - the provider is not ours
                 self._record_llm_failure(exc, turn_date)
                 if heard_back:
@@ -577,8 +592,9 @@ class AgentLoop:
             self.report.planner_calls += 1
             self.transcript.write(
                 "llm",
-                provider=getattr(self.planner, "name", ""),
+                provider=getattr(client, "name", ""),
                 model=response.model,
+                tier="routine" if client is not self.planner else "strong",
                 stop_reason=response.stop_reason,
                 text=response.text,
                 tool_calls=[c.__dict__ for c in response.tool_calls],
