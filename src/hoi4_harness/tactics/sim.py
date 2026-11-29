@@ -245,6 +245,7 @@ class World:
         if self._supply_dirty:
             self._update_supply()
         self._recover()
+        self._entrench_and_plan()
         for s in ("A", "B"):
             self.territory_hours[s] += len(self.controlled(s))
 
@@ -281,7 +282,9 @@ class World:
                     if river:
                         am += c.combat("river_attack_large" if river == 2 else "river_attack_small")
                         am += ut.get("river", 0.0)
+                    am += u.planning
                 else:
+                    dm += c.combat("dig_in_factor") * u.dig_in
                     am += c.combat("supply_lack_defender_attack") * lack
                     dm += c.combat("supply_lack_defender_defend") * lack
                     if directions > 1:
@@ -414,6 +417,7 @@ class World:
             self._destroy(u)
             return
         u.province = min(options)[2]
+        u.dig_in = 0.0
         self._clear(u)
         u.engaged = False
         self._supply_dirty = True
@@ -438,9 +442,25 @@ class World:
             if d.move_left > 0:
                 continue
             d.province = nxt
+            d.dig_in = 0.0
             d.path.pop(0)
             d.move_left = 0
             self._supply_dirty = True
+
+    def _entrench_and_plan(self) -> None:
+        """Dig-in grows while a division stands still; planning grows while it holds an attack order."""
+        c = self.c
+        dig = c.combat("dig_in_per_day") / 24
+        gain, decay = c.combat("planning_gain_per_day") / 24, c.combat("planning_decay_per_day") / 24
+        for d in self.alive():
+            if d.path:
+                d.dig_in = 0.0
+            else:
+                d.dig_in = min(c.combat("dig_in_cap"), d.dig_in + dig)
+            if d.attack_target is not None:
+                d.planning = min(c.combat("planning_max"), d.planning + gain)
+            else:
+                d.planning = max(0.0, d.planning - decay)
 
     def _update_control(self) -> None:
         for pid, p in self.provinces.items():

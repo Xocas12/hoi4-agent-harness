@@ -1,18 +1,19 @@
 """One hour of one battle: the math, kept free of map and movement so it can be checked by hand.
 
-Each side shoots at the other at the same time. For a side with total attack A against targets
-with total defense D (and, for an attacker, breakthrough B):
-
-    effective defense   D' = max(D - B, 0.25 D)           breakthrough chews through defense
-    attempts            n  = round(A * hit_rate)          stochastic rounding
-    chance per attempt  p  = min(1, hit_pass_scale * A / (A + D'))
-    each hit lands on a random enemy division and does
+Each side shoots at the other at the same time. A side with total attack A makes
+n = round(A * hit_rate) attempts (stochastic rounding). The game's two-tier hit rule decides
+which attempts land: the target side has a pool that soaks up attacks, and an attempt against
+a pool that is not used up hits 10% of the time, afterwards 40% of the time. The pool is the
+defender's total defense when the attacker shoots, and the attacker's own breakthrough when
+the defender shoots back (breakthrough never lowers the defender's defense). The first
+pool * hit_rate attempts are the 10% ones, the rest 40%. Each hit lands on a random enemy
+division and does
         strength  randint(1, str_dice) * 0.06      organisation  randint(1, org_dice) * 0.053
     with extra dice when the shooters' armor beats the target's piercing, and half damage when
     the target's armor beats the shooters' piercing.
 
-The dice sizes and damage factors are the game's (data/constants.json); the A/(A+D') hit rule and
-hit_rate are the simulator's own, standing in for the game's per-battalion hit resolution.
+The dice sizes, damage factors and the 10% / 40% chances are the game's (data/constants.json,
+1.20.1); hit_rate is the simulator's own, standing in for the game's per-battalion resolution.
 """
 
 from __future__ import annotations
@@ -51,15 +52,24 @@ def breakthrough_total(units: Sequence[Division]) -> float:
     return sum(d.template.breakthrough * d.strength_frac for d in units)
 
 
-def hit_chance(attack: float, defense: float, breakthrough: float, c: Constants) -> float:
+def absorbing_pool(shooter_is_attacker: bool, targets: Sequence[Division], shooters: Sequence[Division],
+                   target_def_mods: Mapping[str, float]) -> float:
+    """What soaks up this side's attacks: the defenders' defense, or the attackers' breakthrough."""
+    if shooter_is_attacker:
+        return defense_total(targets, target_def_mods)
+    return breakthrough_total(targets)
+
+
+def hit_chance(attack: float, pool: float, c: Constants) -> float:
+    """Average chance that one attempt hits: 10% for the attacks the pool soaks up, 40% for the rest."""
     if attack <= 0:
         return 0.0
-    eff = max(defense - breakthrough, 0.25 * defense)
-    return min(1.0, c.combat("hit_pass_scale") * attack / (attack + eff))
+    soaked = min(attack, max(pool, 0.0))
+    return (c.combat("hit_chance_pool") * soaked + c.combat("hit_chance_open") * (attack - soaked)) / attack
 
 
-def expected_hits(attack: float, defense: float, breakthrough: float, c: Constants) -> float:
-    return attack * c.combat("hit_rate") * hit_chance(attack, defense, breakthrough, c)
+def expected_hits(attack: float, pool: float, c: Constants) -> float:
+    return attack * c.combat("hit_rate") * hit_chance(attack, pool, c)
 
 
 @dataclass
@@ -88,13 +98,13 @@ def shoot(
     if not shooters or not targets:
         return dmg
     a = attack_total(shooters, targets, shooter_mods)
-    d = defense_total(targets, target_def_mods)
-    b = breakthrough_total(shooters) if shooter_is_attacker else 0.0
-    p = hit_chance(a, d, b, c)
+    pool = absorbing_pool(shooter_is_attacker, targets, shooters, target_def_mods)
     attempts = stochastic_round(a * c.combat("hit_rate"), rng)
+    soaked = min(pool * c.combat("hit_rate"), attempts)
     armor = _weighted(shooters, "armor")
     piercing = _weighted(shooters, "piercing")
-    for _ in range(attempts):
+    for i in range(attempts):
+        p = c.combat("hit_chance_pool") if i < soaked else c.combat("hit_chance_open")
         if rng.random() >= p:
             continue
         target = targets[rng.randrange(len(targets))]

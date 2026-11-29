@@ -118,7 +118,7 @@ def test_teacher_choice_maps_provinces_to_the_aggregated_regions():
 
 def test_cloning_reproduces_the_teachers_choices_on_a_fixed_set():
     data = collect_teacher(make_jobs([load_scenario("close_encirclement"), load_scenario("break_line")],
-                                     [0, 1], ["vanilla"]))
+                                     [0, 1, 2, 3], ["vanilla"]))
     assert len(data) >= 20
     zero, acc0 = clone(data, epochs=0)
     policy, acc = clone(data, epochs=14)

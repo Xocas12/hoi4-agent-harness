@@ -33,11 +33,18 @@ river flag (none, small, large). Divisions come from templates summed from a bat
 
 - Attack is soft/hard blended by the targets' hardness, scaled by remaining strength, times
   `1 + modifiers`. Defense is summed the same way.
-- Hits: `attempts = round(A * hit_rate)`, each lands with `p = min(1, 2A / (A + D'))`, where
-  `D' = max(D - breakthrough, 0.25 D)`. Each hit lands on a random enemy division and does
+- Hits: `attempts = round(A * hit_rate)`, and the game's two-tier rule says which land. The
+  target side has a pool that soaks up attacks: the defenders' total defense when the attacker
+  shoots, the attackers' total breakthrough when the defender shoots back. The first
+  `pool * hit_rate` attempts hit 10% of the time, the rest 40% (`defines:925-926`). Breakthrough
+  never lowers the defender's defense. Each hit lands on a random enemy division and does
   `randint(1, str_dice) * 0.06` strength and `randint(1, org_dice) * 0.053` organisation.
   Armor above the shooters' piercing adds dice (+2 strength, +6 org); armor above their
   piercing halves damage taken. Dice sizes and damage factors are the game's.
+- Entrenchment: a division that stays put digs in one level a day to 5; each level adds 2% to
+  its defense (`DIG_IN_FACTOR`, `UNIT_DIGIN_CAP`, `UNIT_DIGIN_SPEED`). Moving or retreating
+  resets it. Planning: a division holding an attack order gains 2% attack a day to 30%
+  (`PLANNING_GAIN`, `PLANNING_MAX`) and loses 1% a day without one (`PLANNING_DECAY`).
 - Modifiers (additive): attacker terrain (forest -0.15 ... mountain -0.5), attacker river
   crossing (-0.3 / -0.6), armor's per-terrain penalties, supply lack, encirclement (-0.3),
   over-width (-1 per unit fraction, floor -0.33), stacking (-0.02 per division past five),
@@ -105,29 +112,34 @@ divisions and pulls back what a lost choke would strand.
 ## Results
 
 Controller under test plays side A; side B is the vanilla-like controller. 30 seeds (0-29) per row.
+Re-run on 11-29 after the two-tier hit rule, entrenchment and planning went in (`hit_rate` 3.0, the
+scripted controller's odds now computed from the game's hit rule, and two more defenders on the weak
+ring provinces of `escape_encirclement`). The held-out, plan and learned-plan tables below were
+regenerated into `data/*_results.json` the same day; their prose figures are from the old rule and
+the JSON files are the record. The learned policies were not retrained.
 Casualty ratio is enemy strength lost over own (above 1 is good); the other columns are means.
 
 | scenario | controller | win rate | casualty ratio | hours | territory | destroyed | lost | pockets |
 |---|---|---|---|---|---|---|---|---|
-| break_line | vanilla | 22/30 (73%) | 0.905 | 555.5 | 15.83 | 0 | 0 | 0 |
-| break_line | scripted | 29/30 (97%) | 3.102 | 255.5 | 12.67 | 0 | 0 | 0 |
-| close_encirclement | vanilla | 1/30 (3%) | 0.913 | 356.6 | 20.4 | 0.13 | 0 | 0.37 |
-| close_encirclement | scripted | 30/30 (100%) | 4.375 | 237.8 | 27.7 | 2 | 0 | 3 |
-| escape_encirclement | vanilla | 15/30 (50%) | 0.23 | 47.7 | 8.5 | 0 | 1 | 1 |
-| escape_encirclement | scripted | 30/30 (100%) | 1.417 | 59.8 | 8 | 0 | 0 | 1 |
-| hold_line | vanilla | 0/30 (0%) | 1.326 | 101.4 | 10.93 | 0 | 0 | 0 |
-| hold_line | scripted | 20/30 (67%) | 1.681 | 186 | 11.53 | 0 | 0 | 0 |
+| break_line | vanilla | 6/30 (20%) | 0.519 | 678.9 | 10.7 | 0 | 0 | 0 |
+| break_line | scripted | 30/30 (100%) | 2.938 | 194 | 12.57 | 0.83 | 0 | 0.47 |
+| close_encirclement | vanilla | 6/30 (20%) | 1.076 | 331.6 | 22.57 | 0.7 | 0.03 | 1.1 |
+| close_encirclement | scripted | 30/30 (100%) | 3.438 | 37.7 | 23 | 0 | 0 | 1 |
+| escape_encirclement | vanilla | 8/30 (27%) | 0.529 | 123.0 | 8.53 | 0.2 | 2.07 | 1 |
+| escape_encirclement | scripted | 30/30 (100%) | 0.576 | 84.9 | 7.63 | 0 | 0.9 | 2 |
+| hold_line | vanilla | 6/30 (20%) | 1.977 | 92.7 | 11.07 | 0 | 0 | 0 |
+| hold_line | scripted | 23/30 (77%) | 1.272 | 197.0 | 11.77 | 0 | 0 | 0 |
 
 The scripted controller wins on win rate in all four. Where it does not look better:
 
-- `hold_line` is its weakest result (67%): a hold needs every province, and the sim's single
+- `hold_line` is its weakest result (77%): a hold needs every province, and the sim's single
   weak flank division still breaks under two attackers before reserves arrive.
-- Casualty ratio on `hold_line` is close (1.68 vs 1.33): the vanilla-like defender loses the
+- Casualty ratio on `hold_line` is below the vanilla-like defender's (1.27 vs 1.98): the vanilla-like defender loses the
   line fast but trades evenly until it does.
 - The scenarios and both controllers were tuned together against this sim. A 97-100% win rate
   says the scenario rewards the scripted ideas, not that the controller is strong. Scripted
-  against a scripted opponent: `break_line` 30/30, `escape_encirclement` 30/30, `hold_line`
-  30/30 (the scripted attacker is a poor attacker), `close_encirclement` 7/30.
+  against a scripted opponent: `break_line` 30/30, `escape_encirclement` 2/30, `hold_line`
+  28/30, `close_encirclement` 9/30.
 - Both controllers see everything (no fog of war), and the scripted one runs hypothetical
   supply analyses the real game's UI would not hand a player.
 
@@ -858,11 +870,13 @@ the small maps cannot, as they never draw a second axis).
 Simplifications, each with the mechanic it stands in for:
 
 1. **Hit resolution.** The game resolves hits per battalion with its own dice and targeting;
-   here `attempts = A * hit_rate` and `p = 2A/(A+D')` stand in. `hit_rate` (0.30) is a
-   calibration knob, not a game value. Targets are uniform among engaged divisions (the game
+   here `attempts = A * hit_rate` with the game's 10% / 40% tiers stands in. `hit_rate` (3.0) is a
+   calibration knob, not a game value; it was 0.30 under the old `2A/(A+D')` rule, which was the
+   simulator's own invention. Targets are uniform among engaged divisions (the game
    weights the first target).
-2. **Breakthrough.** Read as armour-piercing against the defender's defense. The game's exact
-   use of breakthrough is not in the data files.
+2. **Breakthrough.** The attacker's own pool against the defender's attacks (as in the game);
+   it no longer lowers the defender's defense. Planning accrues from the order alone (the game
+   needs a prepared battle plan) and is kept through the battle.
 3. **Division stats.** Summed from per-battalion equipment values (1936 infantry equipment read
    from the install); armor battalion hp, attack, piercing and breakthrough are estimates.
    No support companies, artillery, engineers, leaders, doctrine or research.
@@ -881,7 +895,8 @@ Simplifications, each with the mechanic it stands in for:
    organisation loss while moving, no unit stacking limits on provinces.
 10. **No fog of war**, perfect information for both sides.
 11. **Fidelity of constants.** Values marked `install` in the fixture were read by hand from
-    1.19.5 and are not re-read automatically.
+    1.19.5 and re-read for 1.20.1 on 11-29 (dice, modifiers, widths, terrain, river, stacking and
+    supply values are unchanged); they are not re-read automatically.
 
 ## How stage 1 plugs in
 

@@ -36,15 +36,70 @@ def test_terrain_widths_match_the_game_files():
     }
 
 
-def test_hit_chance_by_hand():
-    # attack 54 against defense 198 with breakthrough 27: defense falls to 171, p = 2 * 54 / (54 + 171)
-    assert hit_chance(54, 198, 27, C) == pytest.approx(0.48)
-    # breakthrough can only remove three quarters of the defense
-    assert hit_chance(54, 198, 900, C) == 1.0  # 2 * 54 / (54 + 49.5) is above 1, so capped
-    assert hit_chance(20, 198, 900, C) == pytest.approx(2 * 20 / (20 + 0.25 * 198))
-    assert hit_chance(0, 100, 0, C) == 0.0
-    assert hit_chance(500, 1, 0, C) == 1.0  # capped
-    assert expected_hits(54, 198, 27, C) == pytest.approx(54 * C.combat("hit_rate") * 0.48)
+def test_hit_chance_is_the_games_two_tier_rule_by_hand():
+    # 54 attacks into a pool of 198: all of them are soaked up, 10% each
+    assert hit_chance(54, 198, C) == pytest.approx(0.10)
+    # 54 attacks into a pool of 27: 27 at 10%, 27 at 40%
+    assert hit_chance(54, 27, C) == pytest.approx((27 * 0.10 + 27 * 0.40) / 54)
+    # no pool left: 40%; no attack: nothing
+    assert hit_chance(54, 0, C) == pytest.approx(0.40)
+    assert hit_chance(0, 100, C) == 0.0
+    assert expected_hits(54, 27, C) == pytest.approx(54 * C.combat("hit_rate") * 0.25)
+
+
+def test_the_attacker_shoots_at_defense_and_the_defender_at_breakthrough():
+    # breakthrough does not lower the defender's defense: only the defender's own pool soaks the attack
+    _, a, b = pair("inf_9", "inf_9")
+    dmg_att = shoot([a], [b], {}, {}, True, StubRng(), C)
+    dmg_def = shoot([b], [a], {}, {}, False, StubRng(), C)
+    # attacker: 54 attacks, pool 198 (defense), all at 10%; defender: 54 attacks, pool 27 (breakthrough)
+    n = stochastic_round(54 * C.combat("hit_rate"), StubRng())
+    assert dmg_att.hits == n  # StubRng rolls 0, so every attempt hits whichever tier it is in
+    assert dmg_def.hits == n
+    assert expected_hits(54, 198, C) < expected_hits(54, 27, C)
+
+
+def test_dug_in_defenders_and_planning_attackers_change_the_modifiers():
+    from tactics_helpers import tiny_world
+
+    w = tiny_world(["plains", "plains"], ["A", "B"], INF_PAIR)
+    a, b = w.divisions["A1"], w.divisions["B1"]
+    b.dig_in = 5
+    a.planning = 0.3
+    a_mod, d_mod = w._modifiers([a], [b], "p1", {a.id: "p0"}, 70, 70)
+    assert d_mod[b.id] == pytest.approx(0.10)  # 5 levels x 2%
+    assert a_mod[a.id] == pytest.approx(0.30)  # plains attack 0, no river, supplied
+
+
+def test_digging_in_takes_a_stationary_division_to_the_cap_and_moving_resets_it():
+    from tactics_helpers import tiny_world
+
+    w = tiny_world(["plains", "plains"], ["A", "B"], INF_PAIR)
+    b = w.divisions["B1"]
+    for _ in range(24 * 7):
+        w._entrench_and_plan()
+    assert b.dig_in == C.combat("dig_in_cap")
+    b.path = ["p0"]
+    w._entrench_and_plan()
+    assert b.dig_in == 0.0
+
+
+def test_planning_grows_two_percent_a_day_to_thirty_and_decays_without_an_order():
+    from tactics_helpers import tiny_world
+
+    w = tiny_world(["plains", "plains"], ["A", "B"], INF_PAIR)
+    a = w.divisions["A1"]
+    a.attack_target = "p1"
+    for _ in range(24 * 5):
+        w._entrench_and_plan()
+    assert a.planning == pytest.approx(0.10)
+    for _ in range(24 * 30):
+        w._entrench_and_plan()
+    assert a.planning == pytest.approx(0.30)
+    a.attack_target = None
+    for _ in range(24 * 10):
+        w._entrench_and_plan()
+    assert a.planning == pytest.approx(0.20)
 
 
 def test_stochastic_round_is_unbiased_at_the_ends():
@@ -63,7 +118,7 @@ def test_stochastic_round_is_unbiased_at_the_ends():
 def test_infantry_on_infantry_damage_with_top_dice():
     _, a, b = pair("inf_9", "inf_9")
     dmg = shoot([a], [b], {}, {}, True, StubRng(), C)
-    attempts = int(54 * C.combat("hit_rate")) + 1  # fractional part rounds up on a zero roll
+    attempts = stochastic_round(54 * C.combat("hit_rate"), StubRng())
     assert dmg.hits == attempts
     assert dmg.strength["B1"] == pytest.approx(attempts * 2 * 0.060)
     assert dmg.org["B1"] == pytest.approx(attempts * 4 * 0.053)
@@ -72,7 +127,7 @@ def test_infantry_on_infantry_damage_with_top_dice():
 def test_armor_outclassing_piercing_adds_dice():
     _, tank, inf = pair("armor_6", "inf_9")
     dmg = shoot([tank], [inf], {}, {}, True, StubRng(), C)
-    attempts = int(48 * C.combat("hit_rate")) + 1  # soft attack 6 * 8 against unarmoured infantry
+    attempts = stochastic_round(48 * C.combat("hit_rate"), StubRng())  # soft attack 6 * 8
     assert dmg.hits == attempts
     # armor 30 beats the infantry's piercing of 4: dice grow from 2/4 to 4/10
     assert dmg.strength["B1"] == pytest.approx(attempts * 4 * 0.060)
@@ -83,7 +138,7 @@ def test_target_armor_deflects_half_the_damage():
     _, inf, tank = pair("inf_9", "armor_6")
     dmg = shoot([inf], [tank], {}, {}, True, StubRng(), C)
     # hardness .85 blends soft 54 and hard 9 into 54 * .15 + 9 * .85 = 15.75 attack
-    attempts = int(15.75 * C.combat("hit_rate")) + 1
+    attempts = stochastic_round(15.75 * C.combat("hit_rate"), StubRng())
     assert dmg.hits == attempts
     assert dmg.strength["B1"] == pytest.approx(attempts * 2 * 0.060 * 0.5)
     assert dmg.org["B1"] == pytest.approx(attempts * 4 * 0.053 * 0.5)

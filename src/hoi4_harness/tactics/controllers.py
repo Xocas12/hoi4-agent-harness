@@ -6,6 +6,7 @@ side's orders; both can see the whole board, because the simulator has no fog of
 
 from __future__ import annotations
 
+from .combat import attack_total, breakthrough_total, defense_total, expected_hits
 from .env import View, assign_line
 from .model import Division, Order
 from .sim import World, other
@@ -215,10 +216,19 @@ class ScriptedController:
             line.append(d)
             used += d.template.width
         pen = min(self._terrain_pen(w, tgt, d.province) for d in line)
-        ours = sum(power(d) for d in line) * max(0.2, 1 + pen)
-        foes = sum(power(u) for u in w.units_at(tgt, foe))
-        support = sum(power(u) for nb in w.provinces[tgt].neighbors for u in w.units_at(nb, foe))
-        return line, ours / max(foes + 0.4 * support, 1e-9)
+        defenders = w.units_at(tgt, foe)
+        support = [u for nb in w.provinces[tgt].neighbors for u in w.units_at(nb, foe)]
+        if not defenders:
+            return line, 3.0
+        # the exchange of hits an hour of this battle would give, by the game's two-tier rule:
+        # our attacks fall against their defense (dug in), theirs against our breakthrough
+        att_mod = {d.id: max(-0.8, pen + d.planning) for d in line}
+        def_mod = {u.id: w.c.combat("dig_in_factor") * u.dig_in for u in defenders}
+        c = w.c
+        ours = expected_hits(attack_total(line, defenders, att_mod), defense_total(defenders, def_mod), c)
+        theirs = expected_hits(attack_total(defenders, line, {}), breakthrough_total(line), c)
+        theirs += 0.4 * expected_hits(attack_total(support, line, {}), breakthrough_total(line), c)
+        return line, ours / max(theirs, 1e-9)
 
     def _offense(self, view: View, orders: dict[str, Order], busy: set[str]) -> None:
         w, side, foe = view.world, view.side, view.foe
