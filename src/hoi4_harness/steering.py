@@ -288,6 +288,10 @@ def spec_for(area: str, kind: str) -> Spec | None:
 
 #: Names a model uses for a steer id the game spells otherwise (live 2026-11-22: Haiku sent
 #: "oil_refinery" and "motorized_equipment").
+#: The game's resources (common/resources): bought by trade, never on the equipment market.
+RESOURCES = frozenset({"oil", "aluminium", "rubber", "tungsten", "steel", "chromium",
+                       "aluminum"})
+
 ALIASES = {"oil_refinery": "synthetic_refinery", "refinery": "synthetic_refinery",
            "civilian_factory": "industrial_complex", "civ": "industrial_complex",
            "military_factory": "arms_factory", "mil": "arms_factory", "factory": "arms_factory",
@@ -330,6 +334,13 @@ def refusal(area: str, kind: str, ident: str | None, level: str,
             return f"{kind} needs an id: {what}"
         have = (known or {}).get(spec.source)
         if have and str(ident) not in have:
+            if spec.source == "archetype" and str(ident) in RESOURCES:
+                # Live 11-29 the model sent steer_market buy rubber and buy tungsten in a
+                # resource crisis; both were refused with no word on where resources come from.
+                return (f"{ident!r} is a resource, not equipment: the market trades equipment. "
+                        "Resources come by trade: steer_market trade_desire <TAG> (a country "
+                        "that exports it) raises the AI's wish to trade with them, and the "
+                        "trade law sets how much can be imported.")
             return f"{ident!r} is not {what} in this playset"
     elif spec.ids:
         if not ident:
