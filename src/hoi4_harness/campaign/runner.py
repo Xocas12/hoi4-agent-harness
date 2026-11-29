@@ -198,6 +198,9 @@ def _run_lobby(config, menu_rule, choice, clicker, log: CampaignLog, pause, run_
     from . import lobby
 
     try:
+        if config.campaign_new_game:
+            clicker = clicker or _lobby_clicker(config)
+            _walk_to_lobby(config, clicker, log, pause)
         if config.campaign_lobby_scan:
             _scan_lobby(config, menu_rule, choice, clicker, log, pause)
         else:
@@ -210,6 +213,20 @@ def _run_lobby(config, menu_rule, choice, clicker, log: CampaignLog, pause, run_
     log.line(f"lobby: {choice.rule}={choice.option} and Historical AI Focuses off set "
              "(see the lines above for what was clicked); the first save is read back "
              "to confirm")
+
+
+def _walk_to_lobby(config, clicker, log: CampaignLog, pause, ocr=None, window_rect=None) -> None:
+    """campaign/new_game.py: from the main menu to the lobby with the country selected."""
+    from .new_game import NewGameWalker
+
+    if ocr is None:
+        from ..adapters.ocr import WindowsOcr
+
+        ocr = WindowsOcr()
+    if window_rect is None:
+        from ..adapters.window import client_rect as window_rect
+    NewGameWalker(ocr, clicker, window_rect, log.line, tag=config.country or "",
+                  label=config.campaign_new_game_label or None, pause=pause).run()
 
 
 def _lobby_clicker(config):  # pragma: no cover - live only

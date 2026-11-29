@@ -272,6 +272,8 @@ def _config_from_args(args: argparse.Namespace) -> HarnessConfig:
         config.campaign_lobby_rule = True
     if getattr(args, "lobby_scan", False):
         config.campaign_lobby_rule = config.campaign_lobby_scan = True
+    if getattr(args, "new_game", False):
+        config.campaign_new_game = True
     if getattr(args, "lobby_calibrate", False):
         config.campaign_lobby_rule = config.campaign_lobby_scan = True
         config.campaign_lobby_calibrate = True
@@ -2131,6 +2133,9 @@ def build_parser() -> argparse.ArgumentParser:
                       help="with --choose-path: click the rule and Historical AI Focuses off into "
                            "the new-game lobby before starting (needs calibration; see "
                            "docs/campaign.md)")
+    play.add_argument("--new-game", dest="new_game", action="store_true",
+                      help="with --lobby-scan or --lobby-rule: first walk from the main menu to "
+                           "the lobby with the country selected (OCR; the majors by name)")
     play.add_argument("--lobby-scan", dest="lobby_scan", action="store_true",
                       help="with --choose-path: set the rule by reading the Custom Game Rules "
                            "window (OCR: collapse sections, find the row, pick the option) "

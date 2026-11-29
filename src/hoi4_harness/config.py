@@ -463,6 +463,12 @@ class HarnessConfig:
     #: hand first. ``campaign_lobby_dump`` names a JSON file the lines are also written to.
     campaign_lobby_calibrate: bool = False
     campaign_lobby_dump: str = ""
+    #: Before the lobby step, walk from the main menu to the lobby with the country selected
+    #: (campaign/new_game.py, OCR): Single Player, New Game, Select Scenario, the country,
+    #: Select Country. Already at the lobby: nothing is clicked. Majors only by name;
+    #: ``campaign_new_game_label`` gives the name the Select Country screen shows otherwise.
+    campaign_new_game: bool = False
+    campaign_new_game_label: str = ""
     #: A briefing agent (#165, docs/briefing.md): before the first turn a separately configured
     #: model reads a dossier of the world and the country and writes an orientation (the
     #: situation and the viable paths, no plan), saved in the run dir, shown to the person and

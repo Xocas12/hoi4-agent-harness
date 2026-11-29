@@ -309,6 +309,22 @@ AI Focuses box (1862, 929) and START (1742, 1028) at 1920x1080 are recorded. Giv
 [x, y]}`; a path with a missing point is refused before the first click. The Historical box is
 a toggle the harness cannot read: the path assumes the lobby opened with it on.
 
+### From the main menu to the lobby: `--new-game`
+
+The lobby step starts at the lobby: the screen with Custom Game Rules, Historical AI Focuses and
+START, with the country chosen. `campaign_new_game = true` (`--new-game`) walks there first
+(`campaign/new_game.py`): it reads the window with OCR and clicks Single Player, New Game, Select
+Scenario (1936 is preselected), the country's name under its portrait, and Select Country. It
+clicks by text rather than by points, because the menu rows move (a Continue row appears once
+there are saves). It waits for screens that are still drawing. A click that changes nothing, or
+a screen it doesn't know, stops it with what it read. Already at the lobby, it clicks nothing.
+At the lobby it checks that the country's name is shown.
+
+Only the majors are named on the Select Country screen (France, United States, United Kingdom,
+Italy, Japanese Empire, German Reich, Soviet Union); for another country it stops there and says
+to pick it by hand, or `campaign_new_game_label` gives the name to look for. Built from the
+screens seen live on 2026-11-29 (1920x1080, 1.20). The walk itself has not run live yet.
+
 ### Reading the window instead of points: `--lobby-scan`
 
 The Custom Game Rules window is a long list of collapsible sections; the country's AI behaviour
