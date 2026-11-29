@@ -185,7 +185,7 @@ What control gates:
 
 - Countries that produce more of a resource than they use can export it. Countries that lack one can buy it. Trade needs convoys when the route crosses water.
 - Trade laws set how much of your surplus is offered to the market, and what that costs or gives your economy. Selling more helps your economy and starves your own war effort if you need the resource.
-- Buying a resource costs civilian factories' output. A country that must import steel, oil, aluminium, rubber, tungsten or chromium pays for it from its building budget.
+- Buying a resource costs civilian factories' output. A country that must import steel, oil, aluminium, rubber, tungsten, chromium or coal pays for it from its building budget.
 - A resource short in a production line slows it. A fuel shortage grounds the army.
 - Overseas states, and lines across the sea, are vulnerable to raiding. Keep important resources on land you can defend.
 - Synthetic refineries and domestic mines are slow insurance against the market. Take them when the war is long and the sea is not yours.
@@ -373,6 +373,7 @@ Sources are marked. **[files]**: read from the 1.20 game files, so exact. **[not
   | Scraping the Barrel | 25% |
 
   The higher laws cost factory output. Raise the law before manpower runs out, not after.
+- **Energy [files] (1.17+).** Factories are powered or unpowered. Coal is the energy resource: energy is 10 plus 9 per coal (`ENERGY_RESOURCE`, defines). Each factory draws about 0.25, rising with the number of factories. A powered factory gives 5 (civilian 4.5, dockyard 2.5), an unpowered one 4 (3.5, 2.0): short of energy, every line runs about a fifth slower. Civilian economy cuts factory energy use 30%, low mobilisation 15%; war economy raises it 25%. Energy and industrial infrastructure (state buildings, 12,000 each) add energy. Import coal before you outgrow your mines.
 - **Stability and war support [files].** Stability over 50% gives up to +20% factory output, -20% consumer goods and +10% political power; under 50%, up to -50% output and -20% political power. War support under 50% costs up to -50% mobilisation speed and -95% command power, and lowers the surrender limit by up to 30% (`common/modifiers/00_static_modifiers.txt`).
 - **Air superiority [files].** The side without it loses up to 35% defence and breakthrough and 30% speed; close air support gives the other side up to +25% attack (`defines` air superiority and CAS values).
 - **War goals [files].** Declaring a war with a war goal (a casus belli) raises world tension by 10, without one by 14; claims and cores change the tension of annexing. Annexing states raises it further.

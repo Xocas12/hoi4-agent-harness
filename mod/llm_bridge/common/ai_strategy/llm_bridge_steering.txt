@@ -874,6 +874,30 @@ llmb_steer_production_building_naval_facility_much_more = {
 	ai_strategy = { type = build_building id = naval_facility value = 400 }
 }
 
+llmb_steer_production_building_energy_infrastructure_more = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_steer_production_building_energy_infrastructure_more }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_steer_production_building_energy_infrastructure_more } } }
+	ai_strategy = { type = build_building id = energy_infrastructure value = 100 }
+}
+
+llmb_steer_production_building_energy_infrastructure_much_more = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_steer_production_building_energy_infrastructure_much_more }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_steer_production_building_energy_infrastructure_much_more } } }
+	ai_strategy = { type = build_building id = energy_infrastructure value = 400 }
+}
+
+llmb_steer_production_building_industrial_infrastructure_more = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_steer_production_building_industrial_infrastructure_more }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_steer_production_building_industrial_infrastructure_more } } }
+	ai_strategy = { type = build_building id = industrial_infrastructure value = 100 }
+}
+
+llmb_steer_production_building_industrial_infrastructure_much_more = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_steer_production_building_industrial_infrastructure_much_more }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_steer_production_building_industrial_infrastructure_much_more } } }
+	ai_strategy = { type = build_building id = industrial_infrastructure value = 400 }
+}
+
 llmb_steer_production_garrison_any_less = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_steer_production_garrison_any_less }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_steer_production_garrison_any_less } } }
