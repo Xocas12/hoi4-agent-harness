@@ -331,7 +331,9 @@ def test_the_console_key_and_filename_are_configurable(tmp_path, index):
     (HIRE, {"political_power": 24.0}, "costs 25 political power, 24 held"),
     (HIRE, {"unknown_fields": ["political_power"]}, "cannot see political power"),
     (ActionCall("hire_advisor", {"advisor_id": "SWE_ghost"}), {}, "no advisor 'SWE_ghost'"),
-    (ActionCall("hire_advisor", {"advisor_id": "SWE_no_cost"}), {}, "names no cost"),
+    # No cost in the definition: the game's default for a political advisor (150), live 11-29.
+    (ActionCall("hire_advisor", {"advisor_id": "SWE_no_cost"}), {"political_power": 100.0},
+     "costs 150 political power, 100 held"),
     (ActionCall("hire_advisor", {"advisor_id": "SWE_two_roles"}), {}, "pass slot"),
     (ActionCall("hire_advisor", {"advisor_id": "SWE_two_roles", "slot": "chief_of_navy"}), {},
      "no chief_of_navy role"),
@@ -530,3 +532,18 @@ def test_lines_without_quoted_text_pass_the_console_check():
     check_console_line('eval_effect SWE = { log = "LLMBPROBE:[?x]" }')
     check_console_line("eval_effect SWE = { 38 = { add_building_construction = { "
                        "type = industrial_complex level = 1 instant_build = no } } }")
+
+
+def test_3_an_advisor_without_a_cost_takes_the_defines_default(tmp_path):
+    """Live 11-29 most of Germany's advisors name no cost and were all refused."""
+    from types import SimpleNamespace
+
+    from hoi4_harness.adapters.console import default_advisor_cost
+
+    defines = tmp_path / "00_defines.lua"
+    defines.write_text("DEFAULT_PP_COST_FOR_MILITARY_ADVISOR = 40,\n"
+                       "DEFAULT_PP_COST_FOR_POLITICAL_ADVISOR = 120,\n", encoding="utf-8")
+    index = SimpleNamespace(playset=SimpleNamespace(layered=lambda folder, pattern: [defines]))
+    assert default_advisor_cost(index, "political_advisor") == 120.0
+    assert default_advisor_cost(index, "army_chief") == 40.0
+    assert default_advisor_cost(SimpleNamespace(), "political_advisor") == 150.0   # no playset
