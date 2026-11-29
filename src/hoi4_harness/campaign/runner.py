@@ -760,6 +760,35 @@ class CampaignSupervisor(Supervisor):
         self.last_save, self.saves_taken = state.date, self.saves_taken + 1
         self.log.line(f"recovery save asked for at {state.date} (#{self.saves_taken})")
 
+    def final_save(self, date: str | None, wait: float = 90.0) -> bool:
+        """At the end date, one more save, claimed before the run ends. The benchmark scores the
+        newest save; live 11-29 the AI arm ended on 1937-06-04 and was scored on its 1937-05-10
+        monthly save, three and a half weeks short of where the run stopped."""
+        if self.saves is None or self.config.dry_run or not date or self.last_save == date:
+            return False
+        console = getattr(getattr(self.env.adapter, "writer", None), "router", None)
+        console = getattr(console, "console", None)
+        if console is None:
+            return False
+        before = len(self.saves.data["saves"])
+        try:
+            self.saves.before_send(date)
+            console.send_lines(["savegame"])
+        except Exception as exc:  # noqa: BLE001 - the run is over either way
+            self.log.line(f"final save at {date} failed: {type(exc).__name__}: {exc}")
+            return False
+        waited = 0.0
+        while waited < wait:
+            self.sleep(2.0)
+            waited += 2.0
+            self.saves.collect()
+            if len(self.saves.data["saves"]) > before:
+                self.last_save = date
+                self.log.line(f"final save at {date}: {self.saves.data['saves'][-1]['name']}")
+                return True
+        self.log.line(f"final save at {date}: asked for, not on disk after {wait:.0f}s")
+        return False
+
     def note_rule(self) -> None:
         """Once the first recovery save is on disk, read the Historical AI Focuses rule
         (and the chosen path's AI behaviour rule, #160) from its header, log them, and keep
@@ -1210,6 +1239,8 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
                  f"${loop.budget.spend.usd:.2f} already spent")
     try:
         report = loop.run(config.turns, until=end)
+        if report.reached_end_date:
+            supervisor.final_save(report.end_date)
     except Exception as exc:
         log.line(f"CRASH: {type(exc).__name__}: {exc}")
         loop.transcript.write("crash", error=f"{type(exc).__name__}: {exc}",
