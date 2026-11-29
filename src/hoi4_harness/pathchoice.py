@@ -557,11 +557,36 @@ def _gates(block: dict, limit: int = 5) -> list[str]:
     return found[:limit]
 
 
-def _days(block: dict) -> float:
+def _days_of(block: dict) -> float:
     try:
         return float(block.get("cost", 10)) * 7
     except (TypeError, ValueError):
         return 70.0
+
+
+def focus_days_left(index: IdentifierIndex, tag: str, decisions: dict | None, focus: str | None,
+                    save_date: str | None, today: str | None) -> int | None:
+    """Days left on the running focus (#246 item 25): the tree's ``cost`` x 7 (FOCUS_POINT_DAYS)
+    less the save's ``focus.progress``, which counts days (checked on 1936-37 saves 11-29: SPR's
+    progress 40 on 03-16 for a focus taken early February), less the days since the save. None
+    when the save is on another focus, or the tree is not readable. Focus-speed modifiers are not
+    in the save, so this is the base time: an upper bound when the country has any."""
+    from .world import _days
+
+    if not focus or not isinstance(decisions, dict) or decisions.get("focus_current") != focus:
+        return None
+    progress = decisions.get("focus_progress")
+    if progress is None:
+        return None
+    try:
+        by_id, _names = _tree(index, tag.upper())
+    except Exception:  # noqa: BLE001 - no tree files: no estimate
+        return None
+    block = by_id.get(focus)
+    if block is None:
+        return None
+    age = max((_days(save_date, today) if save_date and today else 0) or 0, 0)
+    return max(round(_days_of(block) - float(progress) - age), 0)
 
 
 def path_progress(index: IdentifierIndex, tag: str, done, current: str | None = None,
@@ -589,7 +614,7 @@ def path_progress(index: IdentifierIndex, tag: str, done, current: str | None = 
         if fid in memo:
             return memo[fid]
         memo[fid] = None                     # a cycle reads as unreachable
-        steps, days, path = 1, _days(by_id[fid]), [fid]
+        steps, days, path = 1, _days_of(by_id[fid]), [fid]
         for entry in _as_list(by_id[fid].get("prerequisite")):
             options = [str(f) for f in _as_list(entry.get("focus"))] if isinstance(entry, dict) else []
             best = None
