@@ -106,3 +106,20 @@ def test_the_text_parses_as_clausewitz_script(fake):
     text = fake.write_save().read_text(encoding="utf-8")
     assert text.count("{") == text.count("}")
     assert "countries" in parse_clausewitz(text)
+
+
+def test_building_costs_follow_the_installs_file():
+    import os
+    import re
+
+    from hoi4_harness.fakesave import BUILDING_COST, BUILDING_TEMPLATE
+
+    game = os.environ.get("HOI4_GAME_DIR")
+    path = Path(game) / "common" / "buildings" / "00_buildings.txt" if game else None
+    if path is None or not path.exists():
+        pytest.skip("HOI4_GAME_DIR is not set or has no buildings file")
+    text = path.read_text(encoding="utf-8-sig")
+    for name, template in BUILDING_TEMPLATE.items():
+        m = re.search(r"^\t" + template + r" = \{.*?base_cost = (\d+)", text, re.M | re.S)
+        assert m, template
+        assert BUILDING_COST[name] == int(m.group(1)), name

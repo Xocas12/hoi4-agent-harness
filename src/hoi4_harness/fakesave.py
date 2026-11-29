@@ -18,10 +18,11 @@ from __future__ import annotations
 
 from .types import GameState
 
-#: Points one level of each building costs (the real queue's ``cost``).
+#: Points one level of each building costs (the install's ``base_cost`` in
+#: ``common/buildings/00_buildings.txt``, checked by a test when the game is there).
 BUILDING_COST = {
-    "civilian_factory": 10800, "military_factory": 7200, "dockyard": 7200, "infrastructure": 3000,
-    "air_base": 1000, "anti_air": 1000, "radar": 1000, "synthetic_refinery": 7200,
+    "civilian_factory": 10800, "military_factory": 7200, "dockyard": 6400, "infrastructure": 6000,
+    "air_base": 1250, "anti_air": 2500, "radar": 3375, "synthetic_refinery": 14500,
 }
 BUILDING_TEMPLATE = {
     "civilian_factory": "industrial_complex", "military_factory": "arms_factory",
