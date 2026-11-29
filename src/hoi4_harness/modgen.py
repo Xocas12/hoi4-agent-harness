@@ -106,6 +106,10 @@ EVENT_DIRECTIVE_RAISED = 14
 EVENT_THEATER_POSTURE = 15
 #: The telemetry cadence was set (cadence.py); detail is the hours between two ticks.
 EVENT_TELEMETRY_CADENCE = 20
+#: The game fires an event delayed by ``hours = N`` one hour early. Live on 1.20 (2026-11-29,
+#: Sweden 1936) the 12-hour chain printed at 01:00, 12:00, 23:00, 10:00 and 21:00: every 11
+#: hours. The chain asks for one hour more, so the period is the one the cadence names.
+EVENT_HOUR_EARLY = 1
 
 #: Theater posture -> the front_unit_request value it raises against the tag.
 #: Mirrors the global posture blocks in llm_bridge_directives.txt, which use 50
@@ -442,7 +446,7 @@ def _cadence_effects() -> str:
         out += [
             f"llm_bridge_tick_schedule_{hours} = {{",
             f"\tadd_to_variable = {{ llmb_tick_inflight_{hours} = 1 }}",
-            f"\tcountry_event = {{ id = llmb_tick.{hours} hours = {hours} }}",
+            f"\tcountry_event = {{ id = llmb_tick.{hours} hours = {hours + EVENT_HOUR_EARLY} }}",
             "}",
             "",
             f"llm_bridge_tick_fire_{hours} = {{",

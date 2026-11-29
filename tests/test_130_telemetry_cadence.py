@@ -3,7 +3,7 @@
 The mod side is generated (modgen.py) and cannot run here, so the chain is checked by running
 the generated script text in a small interpreter: it knows the handful of effects and triggers
 the cadence file uses and the clock of the game's own scheduling (an event with ``hours = N``
-fires N hours later; ``on_daily`` fires every 24th hour). The reader and the fake game are the
+fires N - 1 hours later, as seen live on 1.20;``on_daily`` fires every 24th hour). The reader and the fake game are the
 real ones; no test sends a key.
 """
 
@@ -95,7 +95,8 @@ class Mod:
             elif key == "country_event":
                 body = {e.key: e.value for e in entry.value}
                 assert body["id"] in self.events, f"{body['id']} has no event"
-                self.queue.append((self.now + int(body["hours"]), body["id"]))
+                # As the game does (live 1.20, 2026-11-29): an hour early.
+                self.queue.append((self.now + int(body["hours"]) - 1, body["id"]))
                 self.max_waiting = max(self.max_waiting, len(self.queue))
             elif key == "llm_bridge_emit_tick":
                 self.ticks.append(self.now)
@@ -233,7 +234,8 @@ def test_the_generator_writes_a_setter_for_every_supported_value_and_an_event_pe
         assert f"llm_bridge_telemetry_every_{hours}h = {{" in effects
     for hours in cadence.SUBDAILY_HOURS:
         assert f"id = llmb_tick.{hours}" in events
-        assert f"country_event = {{ id = llmb_tick.{hours} hours = {hours} }}" in effects
+        # One hour more than the cadence: the game fires a delayed event an hour early.
+        assert f"country_event = {{ id = llmb_tick.{hours} hours = {hours + 1} }}" in effects
     # The delay is a literal each time: no variable form is documented.
     assert not re.search(r"hours = (?!\d+ \})\S", effects)
     assert "add_namespace = llmb_tick" in events
