@@ -488,7 +488,7 @@ def test_research_slots_points_doctrines_decisions_and_focus(save, grid):
     assert research["researching"] == [{"technology": "infantry_weapons1", "points": 23.5,
                                         "design_team": "Bofors organization"}]
     assert research["researched"] == 2 and research["latest"][0] == "gw_artillery"
-    assert research["timed_active"] == [{"decision": "SWE_rearm_mission", "days_left": 30}]
+    assert research["timed_active"] == [{"decision": "SWE_rearm_mission", "days_left": 30, "state": "active"}]
     assert research["targeted_available"] == ["SWE_press"]
     assert research["focus_current"] == "SWE_rearm" and research["focuses_completed"] == 2
     assert research["doctrines"][0]["doctrine"] == "new_grand_battleplan"
