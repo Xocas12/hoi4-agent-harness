@@ -245,3 +245,22 @@ def test_183_the_brief_names_the_countrys_laws_from_the_save():
     pic = SimpleNamespace(me="GER", world=world)
     assert W._own_laws(pic) == ["war_economy", "limited_exports", "limited_conscription"]
     assert W._own_laws(SimpleNamespace(me="GER", world=None)) == []
+
+
+def test_139_enemies_include_wars_written_in_the_other_countrys_block():
+    """Live 11-28: FRA, POL and ROM joined CZE against GER. Each war is written once per pair, in
+    the block of the country listed first (first=FRA second=GER sits in France's block), so
+    reading Germany's block alone called them 'at peace'."""
+    text = """
+countries={
+ GER={ diplomacy={ active_relations={
+   CZE={ war_relation={ start_date="1938.11.23" first="GER" second="CZE" } } } } }
+ FRA={ diplomacy={ active_relations={
+   GER={ war_relation={ start_date="1938.11.24" first="FRA" second="GER" } } } } }
+ POL={ diplomacy={ active_relations={
+   GER={ war_relation={ first="POL" second="GER" } } } } }
+ ITA={ diplomacy={ active_relations={
+   ETH={ war_relation={ first="ITA" second="ETH" } } } } }
+}"""
+    assert W.war_opponents(text, "GER") == {"CZE", "FRA", "POL"}
+    assert W.war_opponents(text, "ITA") == {"ETH"}
