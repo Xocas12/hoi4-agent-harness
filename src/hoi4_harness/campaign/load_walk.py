@@ -19,6 +19,7 @@ how the walk knows the load finished.
 
 from __future__ import annotations
 
+import difflib
 import time
 from collections.abc import Callable
 
@@ -39,7 +40,16 @@ class LoadWalker(NewGameWalker):
         self._started = False
 
     def _named(self, page: OcrPage) -> list[OcrLine]:
-        return [ln for ln in page.lines if self.save and self.save in norm(ln.text)]
+        """Lines that name the save. OCR misreads letters (live 11-29: "BENCH_5pr-1936-civit-war"
+        for BENCH_spr-1936-civil-war), so a close match counts, not only the exact name."""
+        out = []
+        for ln in page.lines:
+            text = norm(ln.text)
+            if not self.save or not text:
+                continue
+            if self.save in text or difflib.SequenceMatcher(None, self.save, text).ratio() >= 0.8:
+                out.append(ln)
+        return out
 
     def _in_header(self, page: OcrPage) -> bool:
         top = page.rect[1] + (page.rect[3] or 1080) * 0.12

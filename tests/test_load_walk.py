@@ -20,7 +20,7 @@ def page(*rows):
 MAIN = page(("Single Player", 900, 220), ("Multiplayer", 900, 270))
 SP = page(("Continue", 900, 330), ("New Game", 900, 380), ("Load", 900, 430), ("Back", 900, 580))
 LIST = page(("Gathering Storm", 900, 50), ("No Country Selected", 1600, 40), ("Local", 100, 390),
-            ("BENCH_spr-1936-civil-war", 100, 450), ("SPR_1937_03_22_04", 100, 520),
+            ("BENCH_5pr-1936-civit-war", 100, 450), ("SPR 1937 03 22 04", 100, 520),
             ("Back to Menu", 100, 1020), ("Load", 300, 1020), ("START", 1740, 1020))
 LOADING = LIST
 READY = page(("BENCH_SPR-1936-CIVIL-WAR.HOI4", 900, 50), ("Spain", 1650, 40),
