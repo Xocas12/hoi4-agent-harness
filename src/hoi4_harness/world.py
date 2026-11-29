@@ -137,6 +137,8 @@ class World:
     full_error: str | None = None
     #: The observed country's own tank, ship and plane designs (designers.Variant).
     variants: list = field(default_factory=list)
+    #: Civil-war countries (D01, ...) and the country each split from (dynamic_tags).
+    dynamic: dict[str, str] = field(default_factory=dict)
 
     def owner_of(self, province: int, layer) -> str | None:
         state = layer.state_of(province) if layer is not None else None
@@ -558,8 +560,33 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
             except Exception as exc:  # noqa: BLE001 - a panel that cannot be read must not cost the army
                 world.full_error = f"{tag}: {type(exc).__name__}: {exc}"
     world.full = shared
+    world.dynamic = dynamic_tags(text)
     world.seconds = round(time.time() - started, 2)
     return world
+
+
+_DYNAMIC = re.compile(r"\n\t(D\d\d)=\{\n")
+_ORIGINAL = re.compile(r'\n\t\toriginal_tag="?(\w{3})"?')
+
+
+def dynamic_tags(text: str) -> dict[str, str]:
+    """The civil-war countries in the save (D01, D02, ...) and the country each split from.
+
+    Live 11-29 Germany's brief showed battles of D02 and D08 and divisions "out of supply in
+    Extremadura, Vladivostok" while at peace: its volunteers in the Spanish and a Soviet civil
+    war. The tags meant nothing to the model, which logged a "POL skirmish" it could not explain.
+    """
+    start = text.find("\ncountries={")
+    if start < 0:
+        return {}
+    out: dict[str, str] = {}
+    for m in _DYNAMIC.finditer(text, start):
+        # original_tag sits late in the block (126k characters in on a 1938 save).
+        end = text.find("\n\t}\n", m.end())
+        found = _ORIGINAL.search(text, m.end(), end if end > 0 else len(text))
+        if found:
+            out[m.group(1)] = found.group(1)
+    return out
 
 
 # --- what the country can see -------------------------------------------------------------------
@@ -737,6 +764,43 @@ def _group_line(index, state, divisions: list[Division], foe: list[Division] | N
     return text
 
 
+def _abroad_lines(pic: Picture, layer, name_of) -> list[str]:
+    """Own divisions standing in another country's land while not at war with it: volunteers
+    (or troops with access). The civil-war tags among those countries are named by the country
+    they split from, so 'D08' reads as a Soviet civil war and not as an unknown enemy."""
+    world = getattr(pic, "world", None)
+    if world is None or layer is None:
+        return []
+    enemies = getattr(world, "enemies", set()) or set()
+    abroad: dict[str, list] = {}
+    for d in pic.own:
+        owner = world.owner_of(d.province, layer)
+        if owner and owner != pic.me and owner not in enemies:
+            abroad.setdefault(owner, []).append(d)
+    if not abroad:
+        return []
+
+    parts = []
+    for tag, divs in sorted(abroad.items(), key=lambda kv: -len(kv[1])):
+        places = sorted({name_of(d.state) for d in divs})
+        parts.append(f"{len(divs)} in {tag}'s land ({', '.join(places[:3])})")
+    return ["  Abroad, not at war with the owner (volunteers or access; battles there are not "
+            "wars of yours): " + "; ".join(parts)]
+
+
+def _civil_war_line(pic: Picture, shown: str) -> list[str]:
+    """Name the civil-war tags (D01, ...) the lines above mention by the country they split from."""
+    dynamic = getattr(getattr(pic, "world", None), "dynamic", {}) or {}
+    named = sorted(set(re.findall(r"\bD\d\d\b", shown)) & set(dynamic))
+    if not named:
+        return []
+    by_parent: dict[str, list[str]] = {}
+    for tag in named:
+        by_parent.setdefault(dynamic[tag], []).append(tag)
+    parts = [f"{', '.join(tags)} from {parent}" for parent, tags in sorted(by_parent.items())]
+    return ["  Civil-war sides (split from a country by a civil war): " + "; ".join(parts)]
+
+
 def _own_laws(pic: Picture) -> list[str]:
     """The country's economy, trade and conscription laws from the save, or [] when unread."""
     full = getattr(getattr(pic, "world", None), "full", None)
@@ -774,6 +838,8 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     name_of = lambda state: _state_name(index, state)  # noqa: E731
     lines += C.brief_lines(pic.conditions, name_of)
     lines += B.brief_lines(pic.battles, name_of)
+    lines += _abroad_lines(pic, layer, name_of)
+    lines += _civil_war_line(pic, "\n".join(lines))
     if pic.industry or pic.production:
         lines_ = sorted(pic.production, key=lambda x: -x.factories)
         making = ", ".join(f"{p.equipment} x{p.factories}" for p in lines_[:5]) or "nothing"
