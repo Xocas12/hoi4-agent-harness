@@ -464,6 +464,26 @@ def _read_shared(text: str, world: World, me: str, layer, names):
         return None
 
 
+_WAR_RELATION = re.compile(r'war_relation=\{[^{}]*?\bfirst="?([A-Z][A-Z0-9]{2})"?'
+                           r'[^{}]*?\bsecond="?([A-Z][A-Z0-9]{2})"?')
+
+
+def war_opponents(text: str, me: str) -> set[str]:
+    """Every country at war with ``me``, from every ``war_relation`` in the save.
+
+    A war is written once per pair, in the active_relations of the country listed ``first``.
+    Live 11-28 France, Poland and Romania joined Czechoslovakia against Germany: their war
+    relations sat in THEIR blocks (first=FRA, second=GER), Germany's own block had none, and the
+    brief called them "at peace" and the front report left them out."""
+    out: set[str] = set()
+    for first, second in _WAR_RELATION.findall(text):
+        if first == me and second != me:
+            out.add(second)
+        elif second == me and first != me:
+            out.add(first)
+    return out
+
+
 def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                division_names=None) -> World:
     """The save at ``path``, read for country ``me``: its own block, and the countries next to it
@@ -499,7 +519,8 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         enemies = [t for t, r in F.read_relations(mine, me)[0].items() if "war" in r]
         found = shared.faction_of(me)
         members = [m for m in (found["members"] if found else []) if m != me]
-    world.enemies = set(enemies)
+    world.enemies = set(enemies) | war_opponents(text, me)
+    enemies = sorted(world.enemies)
     try:
         from .designers import read_variants
 
