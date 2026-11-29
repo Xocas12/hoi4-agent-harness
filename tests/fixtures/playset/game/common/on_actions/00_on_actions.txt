@@ -15,4 +15,11 @@ on_actions = {
 	on_puppet = { effect = { } }
 	on_join_faction = { effect = { } }
 	on_fixture_focus_done = { effect = { } }
+	on_naval_invasion = { }
+	on_paradrop = { }
+	on_peaceconference_started = { }
+	on_peaceconference_ended = { }
+	on_nuke_drop = { }
+	on_operative_captured = { }
+	on_ruling_party_change = { }
 }

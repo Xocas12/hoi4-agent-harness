@@ -552,9 +552,11 @@ class HOI4Env:
 
     def _annotate(self, call: ActionCall, result: ActionResult) -> ActionResult:
         result = targets.annotate(call, result)
-        if (result.ok and call.name == "set_front_order"
-                and call.arguments.get("order") in ("push", "attack")):
-            note = self._fort_note(str(call.arguments.get("state", "")))
+        if result.ok and call.name == "set_front_order":
+            order = call.arguments.get("order")
+            ident = str(call.arguments.get("state", ""))
+            note = (self._invasion_preflight(ident) if order == "invade"
+                    else self._fort_note(ident) if order in ("push", "attack") else "")
             if note:
                 import dataclasses
 
@@ -570,13 +572,42 @@ class HOI4Env:
 
         return dataclasses.replace(result, message=f"{result.message} {note}".strip())
 
+    def _state_id(self, ident: str) -> int | None:
+        if ident.strip().isdigit():
+            return int(ident.strip())
+        index = getattr(self, "index", None)
+        for sid, info in (getattr(index, "states", None) or {}).items():
+            if info is not None and getattr(info, "name", "") and info.name.lower() == ident.strip().lower():
+                return int(sid)
+        return None
+
+    def _invasion_preflight(self, ident: str) -> str:
+        """#246 item 23: what a naval invasion at a state needs (common/defines: 60 days to plan,
+        4 divisions per invasion, one planned at a time, before techs and doctrines), and whether
+        the state has a coast at all (the map's province table)."""
+        text = ("Naval invasion: about 60 days to prepare, at most 4 divisions and one invasion "
+                "planned at a time (more with transport techs and doctrine), convoys to carry them "
+                "and naval superiority over the crossing, or the landing fails at sea.")
+        state = self.adapter.read_state()
+        if state.known("convoys") and state.convoys is not None:
+            text += f" You have {state.convoys} convoys."
+        layer = getattr(self.world, "layer", None) if self.world is not None else None
+        sid = self._state_id(ident)
+        found = layer.states.get(sid) if layer is not None and sid is not None else None
+        if found is not None:
+            coastal = [p for p in getattr(found, "provinces", []) or []
+                       if getattr(layer.provinces.get(p), "coastal", False)]
+            if not coastal:
+                text = (f"State {ident} has no coastal province: it cannot be invaded from the sea. "
+                        "Pick a coastal state. ") + text
+        return text
     def _fort_note(self, ident: str) -> str:
         """#246 item 24: a push or attack order on a state with forts at FORT_WARN or more."""
         from .battles import FORT_WARN
 
         world = getattr(self.world, "world", None) if self.world is not None else None
         layer = getattr(self.world, "layer", None) if self.world is not None else None
-        sid = int(ident) if ident.strip().isdigit() else None
+        sid = self._state_id(ident)
         found = layer.states.get(sid) if layer is not None and sid is not None else None
         forts = getattr(world, "forts", None) or {}
         if found is None or not forts:
@@ -602,8 +633,19 @@ class HOI4Env:
         if not found:
             return ""
         joiners = list(dict.fromkeys(found.get("guarantors", []) + found.get("faction", [])))
+        # #246 item 18: a truce blocks the war outright; justifying takes time and PP
+        # (BASE_GENERATE_WARGOAL_DAILY_PP 0.2 a day, x1.5 per war or justification already
+        # running, at least 10 days; cheaper at high world tension and against a major at war).
+        extra = ""
+        if found.get("truce_until"):
+            extra += (f" A TRUCE with {tag} runs until {found['truce_until']}: no war goal and no "
+                      "declaration before then.")
+        extra += (" Without a war goal the AI first justifies one: about 0.2 PP a day (x1.5 for each "
+                  "war or justification already running) for at least 10 days, and it raises world "
+                  "tension; a democracy can only justify once world tension is high enough.")
         if not joiners:
-            return f"Before it starts: {tag} has no guarantor and no faction in the newest save."
+            return (f"Before it starts: {tag} has no guarantor and no faction in the newest save."
+                    + extra)
         bits = []
         if found.get("guarantors"):
             bits.append("guaranteed by " + ", ".join(found["guarantors"]))
@@ -615,7 +657,7 @@ class HOI4Env:
         if vetoed:
             text += (f" You hold avoid_war {', '.join(vetoed)}: that keeps the AI from declaring on "
                      "them, not them from joining; this war overrides it.")
-        return text
+        return text + extra
 
     def _track_directive(self, call: ActionCall) -> None:
         if call.name == "set_ai_directive":

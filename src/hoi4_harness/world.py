@@ -1212,6 +1212,25 @@ def build_observer(config, index, fake=None) -> WorldObserver:
                          run_dir=Path(config.run_dir))
 
 
+def truce_until(text: str, me: str, other: str, today: str | None) -> str | None:
+    """The date a truce between ``me`` and ``other`` runs to, when it is still running (#246 item
+    18). The save keeps it in the country's relation entry for the other side
+    (``MAN={ cached_sum=-100 truce_until="1939.8.1.1" ... }``, read on a 1940 save 11-29)."""
+    if not me or not other:
+        return None
+    start = text.find("\ncountries={")
+    head = re.compile(rf"\n\t{re.escape(me.upper())}=\{{\n").search(text, max(start, 0))
+    if head is None:
+        return None
+    end = text.find("\n\t}\n", head.end())
+    block = text[head.end():end if end > 0 else len(text)]
+    found = re.search(rf'\n\t+{re.escape(other.upper())}=\{{[^{{}}]*?truce_until="([\d.]+)"', block)
+    if not found:
+        return None
+    until = sg.save_date(found.group(1))
+    return until if until and (not today or until > today) else None
+
+
 class WorldObserver:
     """Keeps the picture current for one country: rereads the newest save when it changes, and
     answers the brief and ``inspect_world`` from it."""
@@ -1316,7 +1335,8 @@ class WorldObserver:
         faction = full.faction_of(tag) if full is not None and hasattr(full, "faction_of") else None
         members = sorted(m for m in (faction or {}).get("members", []) if m not in (tag, self.me))
         found = {"guarantors": guarantors, "faction": members,
-                 "faction_name": (faction or {}).get("template")}
+                 "faction_name": (faction or {}).get("template"),
+                 "truce_until": truce_until(text, self.me, tag, getattr(state, "date", None))}
         cache[1][tag] = found
         return found
 

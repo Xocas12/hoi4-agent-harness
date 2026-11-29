@@ -57,6 +57,7 @@ def test_width_is_summed_from_own_templates():
 def test_a_push_into_big_forts_is_warned():
     layer = SimpleNamespace(states={7: SimpleNamespace(provinces=[310, 311])})
     env = SimpleNamespace(world=SimpleNamespace(world=SimpleNamespace(forts={310: 6}), layer=layer))
+    env._state_id = lambda ident: int(ident)
     assert "forts up to level 6" in HOI4Env._fort_note(env, "7")
     env.world.world.forts = {310: 3}
     assert HOI4Env._fort_note(env, "7") == ""
