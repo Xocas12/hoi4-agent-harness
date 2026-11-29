@@ -67,7 +67,19 @@ EVENT_CODES = {
     # The telemetry cadence was set (cadence.py, modgen.EVENT_TELEMETRY_CADENCE); detail is
     # the hours between two ticks.
     "20": ("telemetry_cadence", "info"),
+    # Why the world changed (#234 item 4, mod on_actions): tag = ROOT, other = FROM.
+    "21": ("war_joined", "notable"),        # ROOT entered a war against FROM
+    "22": ("justifying", "notable"),        # ROOT is justifying a war goal against FROM
+    "23": ("annexed", "notable"),           # ROOT annexed FROM
+    "24": ("puppeted", "notable"),          # ROOT became FROM's puppet
+    "25": ("joined_faction", "notable"),    # ROOT joined FROM's faction
 }
+
+#: Event kinds that say the same thing every pulse: reported once per (kind, tag, other).
+ONCE_PER_PAIR = ("justifying",)
+#: Codes the mod emits for wars touching the player or map changes anywhere: never filtered
+#: by tag (the mod did that).
+WORLD_CODES = ("21", "23", "24", "25")
 
 #: Counters on the state line that only ever go up. The game has no on_action
 #: for a finished tech or building (1.19.5.0), so a rise between two state
@@ -184,6 +196,14 @@ def _event_text(event_kind: str, detail: str, fields: dict[str, str] | None = No
             return f"war declared: {tag} on {other}"
         if event_kind == "capitulation" and tag:
             return f"capitulation: {tag}" + (f" (to {other})" if other else "")
+        if tag and other:
+            said = {"war_joined": f"{tag} entered the war against {other}",
+                    "justifying": f"{tag} is justifying a war goal against {other}",
+                    "annexed": f"{tag} annexed {other}",
+                    "puppeted": f"{tag} became a puppet of {other}",
+                    "joined_faction": f"{tag} joined {other}'s faction"}.get(event_kind)
+            if said:
+                return said
         return label
     if event_kind == "telemetry_cadence":
         return f"telemetry cadence: every {detail} in-game hours"
@@ -260,6 +280,7 @@ class LogTailAdapter(GameAdapter):
         self._state = GameState(unknown_fields=list(NOT_EMITTED), telemetry_ticks=0)
         #: Political power by date from the state lines, for the net trend (PP_TREND_DAYS).
         self._pp_seen: dict[str, float] = {}
+        self._once_seen: set[tuple[str, str, str]] = set()
         self._trend_seen: dict[str, dict[str, float]] = {}
         self._pending: list[GameEvent] = []
         self._seen_any = False
@@ -369,6 +390,11 @@ class LogTailAdapter(GameAdapter):
         """
         tags = [fields.get("tag")]
         if kind == "evt":
+            if fields.get("kind", "").strip() in WORLD_CODES:
+                # The mod already kept these to wars that touch the player, or to rare map
+                # changes anywhere (#234 item 4): "ENG entered the war against CZE" while CZE
+                # fights the player names neither side as the player.
+                return True
             tags.append(fields.get("other"))
         tags = [t.strip().upper() for t in tags if t]
         return not tags or self.country.upper() in tags
@@ -462,6 +488,11 @@ class LogTailAdapter(GameAdapter):
                     state.ai_directives.append(entry)
                 if "ai_directives" in state.unknown_fields:
                     state.unknown_fields.remove("ai_directives")
+            if event_kind in ONCE_PER_PAIR:
+                pair = (event_kind, fields.get("tag", ""), fields.get("other", ""))
+                if pair in self._once_seen:
+                    return
+                self._once_seen.add(pair)
             self._pending.append(
                 GameEvent(
                     kind=event_kind,

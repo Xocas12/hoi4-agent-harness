@@ -788,6 +788,43 @@ def _abroad_lines(pic: Picture, layer, name_of) -> list[str]:
             "wars of yours): " + "; ".join(parts)]
 
 
+def _war_cause_lines(pic: Picture, limit: int = 8) -> list[str]:
+    """Why each enemy is at war with the country, from the save: a guarantee of a country it
+    fights, a faction shared with another enemy, a civil war. Live 11-29 wars arrived as "at
+    war with CHL" with nothing on how one war became twelve (#234 item 4)."""
+    world = getattr(pic, "world", None)
+    full = getattr(world, "full", None) if world is not None else None
+    enemies = sorted(getattr(world, "enemies", set()) or set()) if world is not None else []
+    if full is None or not enemies:
+        return []
+    dynamic = getattr(world, "dynamic", {}) or {}
+    causes: dict[str, list[str]] = {}
+    for enemy in enemies:
+        country = full.countries.get(enemy)
+        relations = (getattr(country, "relations", None) or {}) if country is not None else {}
+        # A guarantee of a country that is itself at war with us: it came in to protect it.
+        guarded = sorted(t for t, r in relations.items()
+                         if r.get("guarantee", {}).get("direction") == "to" and t in enemies)
+        why = ""
+        if guarded:
+            why = f"guarantees {', '.join(guarded[:3])}"
+        else:
+            faction = full.faction_of(enemy) if hasattr(full, "faction_of") else None
+            mates = [m for m in (faction or {}).get("members", []) if m in enemies and m != enemy]
+            if faction and mates:
+                why = (f"in the faction {faction.get('template', '?')} (leader "
+                       f"{faction.get('leader', '?')})")
+            elif enemy in dynamic:
+                why = f"civil-war side of {dynamic[enemy]}"
+        if why:
+            causes.setdefault(why, []).append(enemy)
+    if not causes:
+        return []
+    parts = [f"{', '.join(tags[:6])}{' +' + str(len(tags) - 6) if len(tags) > 6 else ''}: {why}"
+             for why, tags in sorted(causes.items(), key=lambda kv: -len(kv[1]))[:limit]]
+    return ["  Why they fight you (from the save): " + "; ".join(parts)]
+
+
 def _civil_war_line(pic: Picture, shown: str) -> list[str]:
     """Name the civil-war tags (D01, ...) the lines above mention by the country they split from."""
     dynamic = getattr(getattr(pic, "world", None), "dynamic", {}) or {}
@@ -859,6 +896,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     lines += C.brief_lines(pic.conditions, name_of)
     lines += B.brief_lines(pic.battles, name_of)
     lines += _abroad_lines(pic, layer, name_of)
+    lines += _war_cause_lines(pic)
     lines += _civil_war_line(pic, "\n".join(lines))
     if pic.industry or pic.production:
         lines_ = sorted(pic.production, key=lambda x: -x.factories)

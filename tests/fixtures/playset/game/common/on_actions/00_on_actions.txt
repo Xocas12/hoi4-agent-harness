@@ -6,5 +6,12 @@ on_actions = {
 	on_declare_war = { effect = { } }
 	on_capitulation = { effect = { } }
 	on_weekly = { effect = { } }
+	# 1.20 defines these too (vanilla common/on_actions, checked 11-29); the bridge hooks them
+	# for why the world changed (#234 item 4).
+	on_war_relation_added = { effect = { } }
+	on_justifying_wargoal_pulse = { effect = { } }
+	on_annex = { effect = { } }
+	on_puppet = { effect = { } }
+	on_join_faction = { effect = { } }
 	on_fixture_focus_done = { effect = { } }
 }
