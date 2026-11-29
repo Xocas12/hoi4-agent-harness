@@ -435,7 +435,9 @@ ACTIONS += [
             "score, guarantees, puppets, lend-lease, world tension, volunteers), "
             "research (slots, doctrines, decisions, focus), occupation (resistance, victory points), "
             "supply (hubs, railways, trucks, divisions short of supply), commanders (generals, "
-            "marshals and admirals with skills and traits). A panel whose feature the active DLCs "
+            "marshals and admirals with skills and traits), templates (your division templates: battalions, "
+            "support, combat width, divisions using each, and your army, navy and air experience). "
+            "A panel whose feature the active DLCs "
             "leave out (projects, the MIOs in economy) says it does not exist and which DLC it "
             "needs. The result comes back on your next call."
         ),
@@ -445,7 +447,7 @@ ACTIONS += [
                 "projects",
                 "navy",
                 "air", "politics", "economy", "diplomacy", "research", "occupation", "supply",
-                "commanders"]},
+                "commanders", "templates"]},
              "id": {"type": "string", "description": "State id for view=state; a country tag for "
                     "country, faction, navy, air, politics, economy and diplomacy."},
              "limit": {"type": "integer", "minimum": 1, "maximum": 120}},

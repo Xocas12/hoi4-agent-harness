@@ -140,6 +140,9 @@ class World:
     variants: list = field(default_factory=list)
     #: Civil-war countries (D01, ...) and the country each split from (dynamic_tags).
     dynamic: dict[str, str] = field(default_factory=dict)
+    #: The observed country's own division templates and experience pools (templates.py, #246 12).
+    own_templates: list = field(default_factory=list)
+    xp: dict = field(default_factory=dict)
 
     def owner_of(self, province: int, layer) -> str | None:
         state = layer.state_of(province) if layer is not None else None
@@ -536,6 +539,13 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         world.combat = read_combat(text)
     except Exception as exc:  # noqa: BLE001 - battles that cannot be read must not cost the army
         world.full_error = world.full_error or f"combat: {type(exc).__name__}: {exc}"
+    try:
+        from . import templates as TP
+
+        world.own_templates = TP.read_own(text, me)
+        world.xp = TP.read_xp(mine)
+    except Exception as exc:  # noqa: BLE001 - templates that cannot be read must not cost the army
+        world.full_error = world.full_error or f"templates: {type(exc).__name__}: {exc}"
     wanted = [me] + [t for t in (*also, world.player, *enemies) if t and t != me]
     wanted += [t for t in neighbours_of(me, world.states, world.controllers, layer) if t not in wanted]
     wanted += [t for t in members if t not in wanted]
@@ -895,7 +905,11 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
                  + (f", manpower {mp:.0%}" if mp is not None else ""))
     from . import battles as B
     from . import condition as C
+    from . import templates as TP
 
+    world = pic.world
+    if world is not None and (world.own_templates or world.xp):
+        lines += TP.brief_lines(TP.count_divisions(world.own_templates, pic.own), world.xp)
     name_of = lambda state: _state_name(index, state)  # noqa: E731
     lines += C.brief_lines(pic.conditions, name_of)
     lines += B.brief_lines(pic.battles, name_of)
@@ -978,6 +992,13 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
             data["industrial_organisations"] = "none exist in this game"
             data["industrial_organisations_note"] = gap
         return data
+    if view == "templates":
+        from . import templates as TP
+
+        world = pic.world
+        if world is None:
+            return {"view": view, "note": "no save read yet"}
+        return TP.view(TP.count_divisions(world.own_templates, pic.own), world.xp, limit)
     if view == "battles":
         from . import battles as B
 
