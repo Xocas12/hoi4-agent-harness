@@ -893,7 +893,11 @@ def _air_lines(pic: Picture, index) -> list[str]:
         foes = set(world.enemies)
         air = {tag: F.read_air(full.air_top, tag, {}, full.base_state)
                for tag in {pic.me, *friends, *foes}}
-        return AS.brief_lines(AS.estimate(air, pic.me, friends, foes), AS.region_names(index))
+        lines = AS.brief_lines(AS.estimate(air, pic.me, friends, foes), AS.region_names(index))
+        lines += AS.overload_lines(AS.overloaded(air.get(pic.me, []),
+                                                 F.read_air_capacity(full.air_top)),
+                                   lambda state: _state_name(index, state))
+        return lines
     except Exception:  # noqa: BLE001 - an estimate that fails costs only its line
         return []
 

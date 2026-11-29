@@ -80,3 +80,27 @@ def brief_lines(found: list[tuple[int, float | None]], names: dict[int, str], to
     bits = [f"{names.get(r) or f'region {r}'} {band(s)}" for r, s in found[:top]]
     return ["  Air over your missions (estimate from fighters on superiority/interception): "
             + "; ".join(bits) + (f" (+{len(found) - top} more)" if len(found) > top else "")]
+
+
+def overloaded(rows: list[dict], capacity: dict[int, int]) -> list[tuple[int | None, int, int]]:
+    """(state, planes, capacity) for each of the player's air bases holding more planes than its
+    capacity (#246 item 9): the wings past it fly less."""
+    by_base: dict[int, list] = {}
+    for w in rows:
+        if w.get("air_base"):
+            by_base.setdefault(w["air_base"], []).append(w)
+    out = []
+    for base, wings in by_base.items():
+        planes = sum(int(w.get("planes") or 0) for w in wings)
+        cap = capacity.get(base)
+        if cap and planes > cap:
+            out.append((wings[0].get("state"), planes, cap))
+    return sorted(out, key=lambda t: -(t[1] - t[2]))
+
+
+def overload_lines(found: list[tuple[int | None, int, int]], name_of, top: int = 3) -> list[str]:
+    if not found:
+        return []
+    bits = [f"{name_of(state)} {planes} planes for {cap}" for state, planes, cap in found[:top]]
+    return ["  Air bases OVERLOADED (wings past capacity fly less; spread them or build air bases): "
+            + "; ".join(bits)]

@@ -725,6 +725,13 @@ def read_air_bases(air_top: dict | None) -> dict[int, int]:
         if isinstance(b, dict) and b.get("state")}
 
 
+def read_air_capacity(air_top: dict | None) -> dict[int, int]:
+    """Air base id -> its plane ``capacity`` (200 a level; read on a 1940 save 11-29)."""
+    return {_int(sg._ident(b.get("id"))): _int(b.get("capacity")) for b in sg._as_list(
+        air_top.get("air_base") if isinstance(air_top, dict) else None)
+        if isinstance(b, dict) and b.get("capacity")}
+
+
 @dataclass
 class FullWorld:
     order: list[str] = field(default_factory=list)
