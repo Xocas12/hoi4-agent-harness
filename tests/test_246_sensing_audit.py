@@ -31,3 +31,13 @@ def test_a_percentage_says_it_only_when_it_is_low():
     assert stab.said("Now: PP 30 | stability 24% | war support 60%")
     assert not stab.said("Now: PP 30 | stability 70%")
     assert not stab.said("no numbers at all")
+
+
+def test_ships_lost_recently_are_a_fact():
+    save = ('HOI4txt\ndate="1940.2.8.7"\ncountries={\n\tGER={\n\t\tstability=0.8\n\t}\n}\n'
+            '\t\tsunk_ship={\n\t\t\tname="U-41"\n\t\t\tcountry="GER"\n\t\t\tkiller_country="ENG"\n'
+            '\t\t\tdefinition=submarine\n\t\t\tdate="1940.2.3.1"\n\t\t\tconvoy=no\n\t\t}\n')
+    found = [f for f in SA.facts(save, "GER") if "ships sunk" in f.what]
+    assert found and found[0].what == "1 of your ships sunk in the last 60 days"
+    assert found[0].said("  Ships sunk, last 60 days: you LOST 1 (U-41 [submarine] to ENG)")
+    assert not found[0].said("nothing about the sea")

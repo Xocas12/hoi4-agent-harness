@@ -86,6 +86,7 @@ def facts(text: str, me: str) -> list[Fact]:
             rf'guarantee=\{{\s*first="{re.escape(me)}"\s*second="(\w+)"', text))):
         out.append(Fact(f"you guarantee {guaranteed}", guaranteed))
     _low_facts(block, out)
+    _loss_facts(text, me, out)
     if re.search(r"\n\t\tcapitulated=yes", block):
         out.append(Fact("you have capitulated", "capitulat"))
     return out
@@ -103,6 +104,23 @@ def _low_facts(block: str, out: list[Fact]) -> None:
     if fuel and float(fuel.group(2)) > 0 and float(fuel.group(1)) / float(fuel.group(2)) < 0.25:
         share = float(fuel.group(1)) / float(fuel.group(2))
         out.append(Fact(f"fuel at {share * 100:.0f}% of capacity (under 25%)", "fuel"))
+
+
+def _loss_facts(text: str, me: str, out: list[Fact]) -> None:
+    """#246 item 28: ships the country lost in the 60 days before the save (said by the brief's
+    "Ships sunk" line, #268)."""
+    from . import losses as LS
+    from .adapters import savegame as sg
+    from .world import _days
+
+    date = sg.save_date(sg._head(text).get("date") or "") if text else None
+    if not date:
+        return
+    lost = [r for r in LS.read(text, me).lost
+            if r[0] and 0 <= (_days(r[0], date) or 0) <= LS.WINDOW_DAYS]
+    if lost:
+        out.append(Fact(f"{len(lost)} of your ships sunk in the last {LS.WINDOW_DAYS} days",
+                        "Ships sunk"))
 
 
 def audit(run_dir: Path, save_dir: Path, me: str, limit: int = 0) -> list[dict]:
