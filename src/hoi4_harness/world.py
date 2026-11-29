@@ -140,6 +140,8 @@ class World:
     variants: list = field(default_factory=list)
     #: Civil-war countries (D01, ...) and the country each split from (dynamic_tags).
     dynamic: dict[str, str] = field(default_factory=dict)
+    #: The observed country's capital state (the country block's ``capital``), for supply paths.
+    capital: int | None = None
     #: The observed country's own division templates and experience pools (templates.py, #246 12).
     own_templates: list = field(default_factory=list)
     xp: dict = field(default_factory=dict)
@@ -526,6 +528,8 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         found = shared.faction_of(me)
         members = [m for m in (found["members"] if found else []) if m != me]
     world.enemies = set(enemies) | war_opponents(text, me)
+    if isinstance(mine, dict):
+        world.capital = _int(mine.get("capital"))
     enemies = sorted(world.enemies)
     try:
         from .designers import read_variants
@@ -974,6 +978,14 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     name_of = lambda state: _state_name(index, state)  # noqa: E731
     lines += C.brief_lines(pic.conditions, name_of)
     lines += B.brief_lines(pic.battles, name_of)
+    if pic.world is not None and layer is not None:
+        from . import supply as SU
+
+        try:
+            lines += SU.brief_lines(SU.bottlenecks(pic.world, pic.me, layer, pic.world.capital,
+                                                   pic.own), name_of)
+        except Exception:  # noqa: BLE001 - a path that cannot be walked costs only its line
+            pass
     lines += _abroad_lines(pic, layer, name_of)
     lines += _war_cause_lines(pic)
     lines += _war_vp_lines(pic, layer, index)
