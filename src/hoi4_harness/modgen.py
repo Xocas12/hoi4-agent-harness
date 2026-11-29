@@ -78,6 +78,10 @@ STRATEGIES: dict[str, tuple[tuple[str, int], ...]] = {
     # these would force the other side's answer, or skip the justification time).
     "prepare_war": (("prepare_for_war", 150),),
     "declare_war": (("declare_war", 150),),
+    # The veto: vanilla keeps its AI out of a war the same way (GER.txt: declare_war HOL -2000,
+    # BUL.txt: declare_war SOV -2000). Live 11-29 the AI declared war on the USSR in 1939-09
+    # while at war with Poland and Britain, and the model had no way to say no.
+    "avoid_war": (("declare_war", -2000), ("prepare_for_war", -2000)),
     "volunteers": (("send_volunteers_desire", 200),),
     "lend_lease": (("send_lend_lease_desire", 200),),
     "ally": (("alliance", 150),),
@@ -214,8 +218,10 @@ def _strategies(tags: tuple[str, ...]) -> str:
                 out.append(f"\tai_strategy = {{ {_strategy_body(kind, tag, value)} }}")
             out.append("}")
             out.append("")
-            out += _strong_block(flag, [_strategy_body(kind, tag, STRONG_BOOST)
-                                        for kind, _ in STRATEGIES[directive]])
+            # The boost follows the directive's sign: a veto gets stronger, never flipped.
+            out += _strong_block(flag, [_strategy_body(kind, tag,
+                                                       STRONG_BOOST if value > 0 else -STRONG_BOOST)
+                                        for kind, value in STRATEGIES[directive]])
     return "\n".join(out)
 
 

@@ -1708,6 +1708,121 @@ llm_bridge_raise_declare_war = {
 	if = { limit = { has_country_flag = llmb_target_D20 } set_country_flag = llmb_declare_war_D20 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=declare_war D20" }
 }
 
+llm_bridge_raise_avoid_war = {
+	if = { limit = { has_country_flag = llmb_target_GER } set_country_flag = llmb_avoid_war_GER log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war GER" }
+	if = { limit = { has_country_flag = llmb_target_ENG } set_country_flag = llmb_avoid_war_ENG log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war ENG" }
+	if = { limit = { has_country_flag = llmb_target_FRA } set_country_flag = llmb_avoid_war_FRA log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war FRA" }
+	if = { limit = { has_country_flag = llmb_target_ITA } set_country_flag = llmb_avoid_war_ITA log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war ITA" }
+	if = { limit = { has_country_flag = llmb_target_SOV } set_country_flag = llmb_avoid_war_SOV log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SOV" }
+	if = { limit = { has_country_flag = llmb_target_USA } set_country_flag = llmb_avoid_war_USA log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war USA" }
+	if = { limit = { has_country_flag = llmb_target_JAP } set_country_flag = llmb_avoid_war_JAP log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war JAP" }
+	if = { limit = { has_country_flag = llmb_target_CHI } set_country_flag = llmb_avoid_war_CHI log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war CHI" }
+	if = { limit = { has_country_flag = llmb_target_PRC } set_country_flag = llmb_avoid_war_PRC log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war PRC" }
+	if = { limit = { has_country_flag = llmb_target_MAN } set_country_flag = llmb_avoid_war_MAN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war MAN" }
+	if = { limit = { has_country_flag = llmb_target_POL } set_country_flag = llmb_avoid_war_POL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war POL" }
+	if = { limit = { has_country_flag = llmb_target_CZE } set_country_flag = llmb_avoid_war_CZE log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war CZE" }
+	if = { limit = { has_country_flag = llmb_target_AUS } set_country_flag = llmb_avoid_war_AUS log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war AUS" }
+	if = { limit = { has_country_flag = llmb_target_HUN } set_country_flag = llmb_avoid_war_HUN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war HUN" }
+	if = { limit = { has_country_flag = llmb_target_ROM } set_country_flag = llmb_avoid_war_ROM log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war ROM" }
+	if = { limit = { has_country_flag = llmb_target_YUG } set_country_flag = llmb_avoid_war_YUG log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war YUG" }
+	if = { limit = { has_country_flag = llmb_target_GRE } set_country_flag = llmb_avoid_war_GRE log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war GRE" }
+	if = { limit = { has_country_flag = llmb_target_BUL } set_country_flag = llmb_avoid_war_BUL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war BUL" }
+	if = { limit = { has_country_flag = llmb_target_ALB } set_country_flag = llmb_avoid_war_ALB log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war ALB" }
+	if = { limit = { has_country_flag = llmb_target_TUR } set_country_flag = llmb_avoid_war_TUR log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war TUR" }
+	if = { limit = { has_country_flag = llmb_target_SPR } set_country_flag = llmb_avoid_war_SPR log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SPR" }
+	if = { limit = { has_country_flag = llmb_target_POR } set_country_flag = llmb_avoid_war_POR log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war POR" }
+	if = { limit = { has_country_flag = llmb_target_BEL } set_country_flag = llmb_avoid_war_BEL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war BEL" }
+	if = { limit = { has_country_flag = llmb_target_HOL } set_country_flag = llmb_avoid_war_HOL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war HOL" }
+	if = { limit = { has_country_flag = llmb_target_LUX } set_country_flag = llmb_avoid_war_LUX log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war LUX" }
+	if = { limit = { has_country_flag = llmb_target_DEN } set_country_flag = llmb_avoid_war_DEN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war DEN" }
+	if = { limit = { has_country_flag = llmb_target_NOR } set_country_flag = llmb_avoid_war_NOR log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war NOR" }
+	if = { limit = { has_country_flag = llmb_target_SWE } set_country_flag = llmb_avoid_war_SWE log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SWE" }
+	if = { limit = { has_country_flag = llmb_target_FIN } set_country_flag = llmb_avoid_war_FIN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war FIN" }
+	if = { limit = { has_country_flag = llmb_target_EST } set_country_flag = llmb_avoid_war_EST log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war EST" }
+	if = { limit = { has_country_flag = llmb_target_LAT } set_country_flag = llmb_avoid_war_LAT log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war LAT" }
+	if = { limit = { has_country_flag = llmb_target_LIT } set_country_flag = llmb_avoid_war_LIT log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war LIT" }
+	if = { limit = { has_country_flag = llmb_target_SWI } set_country_flag = llmb_avoid_war_SWI log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SWI" }
+	if = { limit = { has_country_flag = llmb_target_IRE } set_country_flag = llmb_avoid_war_IRE log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war IRE" }
+	if = { limit = { has_country_flag = llmb_target_CAN } set_country_flag = llmb_avoid_war_CAN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war CAN" }
+	if = { limit = { has_country_flag = llmb_target_AST } set_country_flag = llmb_avoid_war_AST log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war AST" }
+	if = { limit = { has_country_flag = llmb_target_NZL } set_country_flag = llmb_avoid_war_NZL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war NZL" }
+	if = { limit = { has_country_flag = llmb_target_SAF } set_country_flag = llmb_avoid_war_SAF log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SAF" }
+	if = { limit = { has_country_flag = llmb_target_RAJ } set_country_flag = llmb_avoid_war_RAJ log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war RAJ" }
+	if = { limit = { has_country_flag = llmb_target_SIA } set_country_flag = llmb_avoid_war_SIA log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SIA" }
+	if = { limit = { has_country_flag = llmb_target_PHI } set_country_flag = llmb_avoid_war_PHI log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war PHI" }
+	if = { limit = { has_country_flag = llmb_target_MEX } set_country_flag = llmb_avoid_war_MEX log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war MEX" }
+	if = { limit = { has_country_flag = llmb_target_BRA } set_country_flag = llmb_avoid_war_BRA log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war BRA" }
+	if = { limit = { has_country_flag = llmb_target_ARG } set_country_flag = llmb_avoid_war_ARG log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war ARG" }
+	if = { limit = { has_country_flag = llmb_target_PER } set_country_flag = llmb_avoid_war_PER log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war PER" }
+	if = { limit = { has_country_flag = llmb_target_IRQ } set_country_flag = llmb_avoid_war_IRQ log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war IRQ" }
+	if = { limit = { has_country_flag = llmb_target_SAU } set_country_flag = llmb_avoid_war_SAU log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SAU" }
+	if = { limit = { has_country_flag = llmb_target_EGY } set_country_flag = llmb_avoid_war_EGY log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war EGY" }
+	if = { limit = { has_country_flag = llmb_target_ETH } set_country_flag = llmb_avoid_war_ETH log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war ETH" }
+	if = { limit = { has_country_flag = llmb_target_AFA } set_country_flag = llmb_avoid_war_AFA log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war AFA" }
+	if = { limit = { has_country_flag = llmb_target_AFG } set_country_flag = llmb_avoid_war_AFG log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war AFG" }
+	if = { limit = { has_country_flag = llmb_target_BHU } set_country_flag = llmb_avoid_war_BHU log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war BHU" }
+	if = { limit = { has_country_flag = llmb_target_BOL } set_country_flag = llmb_avoid_war_BOL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war BOL" }
+	if = { limit = { has_country_flag = llmb_target_BRM } set_country_flag = llmb_avoid_war_BRM log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war BRM" }
+	if = { limit = { has_country_flag = llmb_target_CHL } set_country_flag = llmb_avoid_war_CHL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war CHL" }
+	if = { limit = { has_country_flag = llmb_target_COL } set_country_flag = llmb_avoid_war_COL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war COL" }
+	if = { limit = { has_country_flag = llmb_target_COS } set_country_flag = llmb_avoid_war_COS log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war COS" }
+	if = { limit = { has_country_flag = llmb_target_CUB } set_country_flag = llmb_avoid_war_CUB log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war CUB" }
+	if = { limit = { has_country_flag = llmb_target_DOM } set_country_flag = llmb_avoid_war_DOM log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war DOM" }
+	if = { limit = { has_country_flag = llmb_target_ECU } set_country_flag = llmb_avoid_war_ECU log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war ECU" }
+	if = { limit = { has_country_flag = llmb_target_ELS } set_country_flag = llmb_avoid_war_ELS log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war ELS" }
+	if = { limit = { has_country_flag = llmb_target_GUA } set_country_flag = llmb_avoid_war_GUA log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war GUA" }
+	if = { limit = { has_country_flag = llmb_target_GXC } set_country_flag = llmb_avoid_war_GXC log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war GXC" }
+	if = { limit = { has_country_flag = llmb_target_HAI } set_country_flag = llmb_avoid_war_HAI log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war HAI" }
+	if = { limit = { has_country_flag = llmb_target_HON } set_country_flag = llmb_avoid_war_HON log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war HON" }
+	if = { limit = { has_country_flag = llmb_target_ICE } set_country_flag = llmb_avoid_war_ICE log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war ICE" }
+	if = { limit = { has_country_flag = llmb_target_INS } set_country_flag = llmb_avoid_war_INS log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war INS" }
+	if = { limit = { has_country_flag = llmb_target_JOR } set_country_flag = llmb_avoid_war_JOR log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war JOR" }
+	if = { limit = { has_country_flag = llmb_target_KUW } set_country_flag = llmb_avoid_war_KUW log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war KUW" }
+	if = { limit = { has_country_flag = llmb_target_LEB } set_country_flag = llmb_avoid_war_LEB log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war LEB" }
+	if = { limit = { has_country_flag = llmb_target_LIB } set_country_flag = llmb_avoid_war_LIB log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war LIB" }
+	if = { limit = { has_country_flag = llmb_target_MAL } set_country_flag = llmb_avoid_war_MAL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war MAL" }
+	if = { limit = { has_country_flag = llmb_target_MEN } set_country_flag = llmb_avoid_war_MEN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war MEN" }
+	if = { limit = { has_country_flag = llmb_target_MON } set_country_flag = llmb_avoid_war_MON log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war MON" }
+	if = { limit = { has_country_flag = llmb_target_NEP } set_country_flag = llmb_avoid_war_NEP log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war NEP" }
+	if = { limit = { has_country_flag = llmb_target_NIC } set_country_flag = llmb_avoid_war_NIC log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war NIC" }
+	if = { limit = { has_country_flag = llmb_target_OMA } set_country_flag = llmb_avoid_war_OMA log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war OMA" }
+	if = { limit = { has_country_flag = llmb_target_PAL } set_country_flag = llmb_avoid_war_PAL log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war PAL" }
+	if = { limit = { has_country_flag = llmb_target_PAN } set_country_flag = llmb_avoid_war_PAN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war PAN" }
+	if = { limit = { has_country_flag = llmb_target_PAR } set_country_flag = llmb_avoid_war_PAR log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war PAR" }
+	if = { limit = { has_country_flag = llmb_target_PRU } set_country_flag = llmb_avoid_war_PRU log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war PRU" }
+	if = { limit = { has_country_flag = llmb_target_SHX } set_country_flag = llmb_avoid_war_SHX log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SHX" }
+	if = { limit = { has_country_flag = llmb_target_SIK } set_country_flag = llmb_avoid_war_SIK log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SIK" }
+	if = { limit = { has_country_flag = llmb_target_SLO } set_country_flag = llmb_avoid_war_SLO log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SLO" }
+	if = { limit = { has_country_flag = llmb_target_SYR } set_country_flag = llmb_avoid_war_SYR log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war SYR" }
+	if = { limit = { has_country_flag = llmb_target_TAN } set_country_flag = llmb_avoid_war_TAN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war TAN" }
+	if = { limit = { has_country_flag = llmb_target_TIB } set_country_flag = llmb_avoid_war_TIB log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war TIB" }
+	if = { limit = { has_country_flag = llmb_target_URG } set_country_flag = llmb_avoid_war_URG log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war URG" }
+	if = { limit = { has_country_flag = llmb_target_VEN } set_country_flag = llmb_avoid_war_VEN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war VEN" }
+	if = { limit = { has_country_flag = llmb_target_XSM } set_country_flag = llmb_avoid_war_XSM log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war XSM" }
+	if = { limit = { has_country_flag = llmb_target_YEM } set_country_flag = llmb_avoid_war_YEM log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war YEM" }
+	if = { limit = { has_country_flag = llmb_target_YUN } set_country_flag = llmb_avoid_war_YUN log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war YUN" }
+	if = { limit = { has_country_flag = llmb_target_D01 } set_country_flag = llmb_avoid_war_D01 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D01" }
+	if = { limit = { has_country_flag = llmb_target_D02 } set_country_flag = llmb_avoid_war_D02 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D02" }
+	if = { limit = { has_country_flag = llmb_target_D03 } set_country_flag = llmb_avoid_war_D03 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D03" }
+	if = { limit = { has_country_flag = llmb_target_D04 } set_country_flag = llmb_avoid_war_D04 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D04" }
+	if = { limit = { has_country_flag = llmb_target_D05 } set_country_flag = llmb_avoid_war_D05 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D05" }
+	if = { limit = { has_country_flag = llmb_target_D06 } set_country_flag = llmb_avoid_war_D06 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D06" }
+	if = { limit = { has_country_flag = llmb_target_D07 } set_country_flag = llmb_avoid_war_D07 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D07" }
+	if = { limit = { has_country_flag = llmb_target_D08 } set_country_flag = llmb_avoid_war_D08 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D08" }
+	if = { limit = { has_country_flag = llmb_target_D09 } set_country_flag = llmb_avoid_war_D09 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D09" }
+	if = { limit = { has_country_flag = llmb_target_D10 } set_country_flag = llmb_avoid_war_D10 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D10" }
+	if = { limit = { has_country_flag = llmb_target_D11 } set_country_flag = llmb_avoid_war_D11 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D11" }
+	if = { limit = { has_country_flag = llmb_target_D12 } set_country_flag = llmb_avoid_war_D12 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D12" }
+	if = { limit = { has_country_flag = llmb_target_D13 } set_country_flag = llmb_avoid_war_D13 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D13" }
+	if = { limit = { has_country_flag = llmb_target_D14 } set_country_flag = llmb_avoid_war_D14 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D14" }
+	if = { limit = { has_country_flag = llmb_target_D15 } set_country_flag = llmb_avoid_war_D15 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D15" }
+	if = { limit = { has_country_flag = llmb_target_D16 } set_country_flag = llmb_avoid_war_D16 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D16" }
+	if = { limit = { has_country_flag = llmb_target_D17 } set_country_flag = llmb_avoid_war_D17 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D17" }
+	if = { limit = { has_country_flag = llmb_target_D18 } set_country_flag = llmb_avoid_war_D18 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D18" }
+	if = { limit = { has_country_flag = llmb_target_D19 } set_country_flag = llmb_avoid_war_D19 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D19" }
+	if = { limit = { has_country_flag = llmb_target_D20 } set_country_flag = llmb_avoid_war_D20 log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=avoid_war D20" }
+}
+
 llm_bridge_raise_volunteers = {
 	if = { limit = { has_country_flag = llmb_target_GER } set_country_flag = llmb_volunteers_GER log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=volunteers GER" }
 	if = { limit = { has_country_flag = llmb_target_ENG } set_country_flag = llmb_volunteers_ENG log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=14|detail=volunteers ENG" }
@@ -3867,6 +3982,118 @@ llm_bridge_clear_target_directives = {
 	clr_country_flag = llmb_declare_war_D18
 	clr_country_flag = llmb_declare_war_D19
 	clr_country_flag = llmb_declare_war_D20
+	clr_country_flag = llmb_avoid_war_GER
+	clr_country_flag = llmb_avoid_war_ENG
+	clr_country_flag = llmb_avoid_war_FRA
+	clr_country_flag = llmb_avoid_war_ITA
+	clr_country_flag = llmb_avoid_war_SOV
+	clr_country_flag = llmb_avoid_war_USA
+	clr_country_flag = llmb_avoid_war_JAP
+	clr_country_flag = llmb_avoid_war_CHI
+	clr_country_flag = llmb_avoid_war_PRC
+	clr_country_flag = llmb_avoid_war_MAN
+	clr_country_flag = llmb_avoid_war_POL
+	clr_country_flag = llmb_avoid_war_CZE
+	clr_country_flag = llmb_avoid_war_AUS
+	clr_country_flag = llmb_avoid_war_HUN
+	clr_country_flag = llmb_avoid_war_ROM
+	clr_country_flag = llmb_avoid_war_YUG
+	clr_country_flag = llmb_avoid_war_GRE
+	clr_country_flag = llmb_avoid_war_BUL
+	clr_country_flag = llmb_avoid_war_ALB
+	clr_country_flag = llmb_avoid_war_TUR
+	clr_country_flag = llmb_avoid_war_SPR
+	clr_country_flag = llmb_avoid_war_POR
+	clr_country_flag = llmb_avoid_war_BEL
+	clr_country_flag = llmb_avoid_war_HOL
+	clr_country_flag = llmb_avoid_war_LUX
+	clr_country_flag = llmb_avoid_war_DEN
+	clr_country_flag = llmb_avoid_war_NOR
+	clr_country_flag = llmb_avoid_war_SWE
+	clr_country_flag = llmb_avoid_war_FIN
+	clr_country_flag = llmb_avoid_war_EST
+	clr_country_flag = llmb_avoid_war_LAT
+	clr_country_flag = llmb_avoid_war_LIT
+	clr_country_flag = llmb_avoid_war_SWI
+	clr_country_flag = llmb_avoid_war_IRE
+	clr_country_flag = llmb_avoid_war_CAN
+	clr_country_flag = llmb_avoid_war_AST
+	clr_country_flag = llmb_avoid_war_NZL
+	clr_country_flag = llmb_avoid_war_SAF
+	clr_country_flag = llmb_avoid_war_RAJ
+	clr_country_flag = llmb_avoid_war_SIA
+	clr_country_flag = llmb_avoid_war_PHI
+	clr_country_flag = llmb_avoid_war_MEX
+	clr_country_flag = llmb_avoid_war_BRA
+	clr_country_flag = llmb_avoid_war_ARG
+	clr_country_flag = llmb_avoid_war_PER
+	clr_country_flag = llmb_avoid_war_IRQ
+	clr_country_flag = llmb_avoid_war_SAU
+	clr_country_flag = llmb_avoid_war_EGY
+	clr_country_flag = llmb_avoid_war_ETH
+	clr_country_flag = llmb_avoid_war_AFA
+	clr_country_flag = llmb_avoid_war_AFG
+	clr_country_flag = llmb_avoid_war_BHU
+	clr_country_flag = llmb_avoid_war_BOL
+	clr_country_flag = llmb_avoid_war_BRM
+	clr_country_flag = llmb_avoid_war_CHL
+	clr_country_flag = llmb_avoid_war_COL
+	clr_country_flag = llmb_avoid_war_COS
+	clr_country_flag = llmb_avoid_war_CUB
+	clr_country_flag = llmb_avoid_war_DOM
+	clr_country_flag = llmb_avoid_war_ECU
+	clr_country_flag = llmb_avoid_war_ELS
+	clr_country_flag = llmb_avoid_war_GUA
+	clr_country_flag = llmb_avoid_war_GXC
+	clr_country_flag = llmb_avoid_war_HAI
+	clr_country_flag = llmb_avoid_war_HON
+	clr_country_flag = llmb_avoid_war_ICE
+	clr_country_flag = llmb_avoid_war_INS
+	clr_country_flag = llmb_avoid_war_JOR
+	clr_country_flag = llmb_avoid_war_KUW
+	clr_country_flag = llmb_avoid_war_LEB
+	clr_country_flag = llmb_avoid_war_LIB
+	clr_country_flag = llmb_avoid_war_MAL
+	clr_country_flag = llmb_avoid_war_MEN
+	clr_country_flag = llmb_avoid_war_MON
+	clr_country_flag = llmb_avoid_war_NEP
+	clr_country_flag = llmb_avoid_war_NIC
+	clr_country_flag = llmb_avoid_war_OMA
+	clr_country_flag = llmb_avoid_war_PAL
+	clr_country_flag = llmb_avoid_war_PAN
+	clr_country_flag = llmb_avoid_war_PAR
+	clr_country_flag = llmb_avoid_war_PRU
+	clr_country_flag = llmb_avoid_war_SHX
+	clr_country_flag = llmb_avoid_war_SIK
+	clr_country_flag = llmb_avoid_war_SLO
+	clr_country_flag = llmb_avoid_war_SYR
+	clr_country_flag = llmb_avoid_war_TAN
+	clr_country_flag = llmb_avoid_war_TIB
+	clr_country_flag = llmb_avoid_war_URG
+	clr_country_flag = llmb_avoid_war_VEN
+	clr_country_flag = llmb_avoid_war_XSM
+	clr_country_flag = llmb_avoid_war_YEM
+	clr_country_flag = llmb_avoid_war_YUN
+	clr_country_flag = llmb_avoid_war_D01
+	clr_country_flag = llmb_avoid_war_D02
+	clr_country_flag = llmb_avoid_war_D03
+	clr_country_flag = llmb_avoid_war_D04
+	clr_country_flag = llmb_avoid_war_D05
+	clr_country_flag = llmb_avoid_war_D06
+	clr_country_flag = llmb_avoid_war_D07
+	clr_country_flag = llmb_avoid_war_D08
+	clr_country_flag = llmb_avoid_war_D09
+	clr_country_flag = llmb_avoid_war_D10
+	clr_country_flag = llmb_avoid_war_D11
+	clr_country_flag = llmb_avoid_war_D12
+	clr_country_flag = llmb_avoid_war_D13
+	clr_country_flag = llmb_avoid_war_D14
+	clr_country_flag = llmb_avoid_war_D15
+	clr_country_flag = llmb_avoid_war_D16
+	clr_country_flag = llmb_avoid_war_D17
+	clr_country_flag = llmb_avoid_war_D18
+	clr_country_flag = llmb_avoid_war_D19
+	clr_country_flag = llmb_avoid_war_D20
 	clr_country_flag = llmb_volunteers_GER
 	clr_country_flag = llmb_volunteers_ENG
 	clr_country_flag = llmb_volunteers_FRA

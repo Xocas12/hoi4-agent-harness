@@ -13668,6 +13668,1574 @@ llmb_declare_war_D20_strong = {
 	ai_strategy = { type = declare_war id = "D20" value = 10000 }
 }
 
+llmb_avoid_war_GER = {
+	enable = { has_country_flag = llmb_avoid_war_GER }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_GER } }
+	ai_strategy = { type = declare_war id = "GER" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "GER" value = -2000 }
+}
+
+llmb_avoid_war_GER_strong = {
+	enable = { has_country_flag = llmb_avoid_war_GER has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_GER } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "GER" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "GER" value = -10000 }
+}
+
+llmb_avoid_war_ENG = {
+	enable = { has_country_flag = llmb_avoid_war_ENG }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_ENG } }
+	ai_strategy = { type = declare_war id = "ENG" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "ENG" value = -2000 }
+}
+
+llmb_avoid_war_ENG_strong = {
+	enable = { has_country_flag = llmb_avoid_war_ENG has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_ENG } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "ENG" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "ENG" value = -10000 }
+}
+
+llmb_avoid_war_FRA = {
+	enable = { has_country_flag = llmb_avoid_war_FRA }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_FRA } }
+	ai_strategy = { type = declare_war id = "FRA" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "FRA" value = -2000 }
+}
+
+llmb_avoid_war_FRA_strong = {
+	enable = { has_country_flag = llmb_avoid_war_FRA has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_FRA } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "FRA" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "FRA" value = -10000 }
+}
+
+llmb_avoid_war_ITA = {
+	enable = { has_country_flag = llmb_avoid_war_ITA }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_ITA } }
+	ai_strategy = { type = declare_war id = "ITA" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "ITA" value = -2000 }
+}
+
+llmb_avoid_war_ITA_strong = {
+	enable = { has_country_flag = llmb_avoid_war_ITA has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_ITA } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "ITA" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "ITA" value = -10000 }
+}
+
+llmb_avoid_war_SOV = {
+	enable = { has_country_flag = llmb_avoid_war_SOV }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SOV } }
+	ai_strategy = { type = declare_war id = "SOV" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SOV" value = -2000 }
+}
+
+llmb_avoid_war_SOV_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SOV has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SOV } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SOV" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SOV" value = -10000 }
+}
+
+llmb_avoid_war_USA = {
+	enable = { has_country_flag = llmb_avoid_war_USA }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_USA } }
+	ai_strategy = { type = declare_war id = "USA" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "USA" value = -2000 }
+}
+
+llmb_avoid_war_USA_strong = {
+	enable = { has_country_flag = llmb_avoid_war_USA has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_USA } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "USA" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "USA" value = -10000 }
+}
+
+llmb_avoid_war_JAP = {
+	enable = { has_country_flag = llmb_avoid_war_JAP }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_JAP } }
+	ai_strategy = { type = declare_war id = "JAP" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "JAP" value = -2000 }
+}
+
+llmb_avoid_war_JAP_strong = {
+	enable = { has_country_flag = llmb_avoid_war_JAP has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_JAP } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "JAP" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "JAP" value = -10000 }
+}
+
+llmb_avoid_war_CHI = {
+	enable = { has_country_flag = llmb_avoid_war_CHI }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_CHI } }
+	ai_strategy = { type = declare_war id = "CHI" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "CHI" value = -2000 }
+}
+
+llmb_avoid_war_CHI_strong = {
+	enable = { has_country_flag = llmb_avoid_war_CHI has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_CHI } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "CHI" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "CHI" value = -10000 }
+}
+
+llmb_avoid_war_PRC = {
+	enable = { has_country_flag = llmb_avoid_war_PRC }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_PRC } }
+	ai_strategy = { type = declare_war id = "PRC" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "PRC" value = -2000 }
+}
+
+llmb_avoid_war_PRC_strong = {
+	enable = { has_country_flag = llmb_avoid_war_PRC has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_PRC } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "PRC" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "PRC" value = -10000 }
+}
+
+llmb_avoid_war_MAN = {
+	enable = { has_country_flag = llmb_avoid_war_MAN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_MAN } }
+	ai_strategy = { type = declare_war id = "MAN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "MAN" value = -2000 }
+}
+
+llmb_avoid_war_MAN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_MAN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_MAN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "MAN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "MAN" value = -10000 }
+}
+
+llmb_avoid_war_POL = {
+	enable = { has_country_flag = llmb_avoid_war_POL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_POL } }
+	ai_strategy = { type = declare_war id = "POL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "POL" value = -2000 }
+}
+
+llmb_avoid_war_POL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_POL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_POL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "POL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "POL" value = -10000 }
+}
+
+llmb_avoid_war_CZE = {
+	enable = { has_country_flag = llmb_avoid_war_CZE }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_CZE } }
+	ai_strategy = { type = declare_war id = "CZE" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "CZE" value = -2000 }
+}
+
+llmb_avoid_war_CZE_strong = {
+	enable = { has_country_flag = llmb_avoid_war_CZE has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_CZE } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "CZE" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "CZE" value = -10000 }
+}
+
+llmb_avoid_war_AUS = {
+	enable = { has_country_flag = llmb_avoid_war_AUS }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_AUS } }
+	ai_strategy = { type = declare_war id = "AUS" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "AUS" value = -2000 }
+}
+
+llmb_avoid_war_AUS_strong = {
+	enable = { has_country_flag = llmb_avoid_war_AUS has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_AUS } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "AUS" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "AUS" value = -10000 }
+}
+
+llmb_avoid_war_HUN = {
+	enable = { has_country_flag = llmb_avoid_war_HUN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_HUN } }
+	ai_strategy = { type = declare_war id = "HUN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "HUN" value = -2000 }
+}
+
+llmb_avoid_war_HUN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_HUN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_HUN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "HUN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "HUN" value = -10000 }
+}
+
+llmb_avoid_war_ROM = {
+	enable = { has_country_flag = llmb_avoid_war_ROM }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_ROM } }
+	ai_strategy = { type = declare_war id = "ROM" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "ROM" value = -2000 }
+}
+
+llmb_avoid_war_ROM_strong = {
+	enable = { has_country_flag = llmb_avoid_war_ROM has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_ROM } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "ROM" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "ROM" value = -10000 }
+}
+
+llmb_avoid_war_YUG = {
+	enable = { has_country_flag = llmb_avoid_war_YUG }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_YUG } }
+	ai_strategy = { type = declare_war id = "YUG" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "YUG" value = -2000 }
+}
+
+llmb_avoid_war_YUG_strong = {
+	enable = { has_country_flag = llmb_avoid_war_YUG has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_YUG } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "YUG" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "YUG" value = -10000 }
+}
+
+llmb_avoid_war_GRE = {
+	enable = { has_country_flag = llmb_avoid_war_GRE }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_GRE } }
+	ai_strategy = { type = declare_war id = "GRE" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "GRE" value = -2000 }
+}
+
+llmb_avoid_war_GRE_strong = {
+	enable = { has_country_flag = llmb_avoid_war_GRE has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_GRE } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "GRE" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "GRE" value = -10000 }
+}
+
+llmb_avoid_war_BUL = {
+	enable = { has_country_flag = llmb_avoid_war_BUL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_BUL } }
+	ai_strategy = { type = declare_war id = "BUL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "BUL" value = -2000 }
+}
+
+llmb_avoid_war_BUL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_BUL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_BUL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "BUL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "BUL" value = -10000 }
+}
+
+llmb_avoid_war_ALB = {
+	enable = { has_country_flag = llmb_avoid_war_ALB }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_ALB } }
+	ai_strategy = { type = declare_war id = "ALB" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "ALB" value = -2000 }
+}
+
+llmb_avoid_war_ALB_strong = {
+	enable = { has_country_flag = llmb_avoid_war_ALB has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_ALB } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "ALB" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "ALB" value = -10000 }
+}
+
+llmb_avoid_war_TUR = {
+	enable = { has_country_flag = llmb_avoid_war_TUR }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_TUR } }
+	ai_strategy = { type = declare_war id = "TUR" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "TUR" value = -2000 }
+}
+
+llmb_avoid_war_TUR_strong = {
+	enable = { has_country_flag = llmb_avoid_war_TUR has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_TUR } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "TUR" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "TUR" value = -10000 }
+}
+
+llmb_avoid_war_SPR = {
+	enable = { has_country_flag = llmb_avoid_war_SPR }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SPR } }
+	ai_strategy = { type = declare_war id = "SPR" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SPR" value = -2000 }
+}
+
+llmb_avoid_war_SPR_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SPR has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SPR } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SPR" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SPR" value = -10000 }
+}
+
+llmb_avoid_war_POR = {
+	enable = { has_country_flag = llmb_avoid_war_POR }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_POR } }
+	ai_strategy = { type = declare_war id = "POR" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "POR" value = -2000 }
+}
+
+llmb_avoid_war_POR_strong = {
+	enable = { has_country_flag = llmb_avoid_war_POR has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_POR } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "POR" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "POR" value = -10000 }
+}
+
+llmb_avoid_war_BEL = {
+	enable = { has_country_flag = llmb_avoid_war_BEL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_BEL } }
+	ai_strategy = { type = declare_war id = "BEL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "BEL" value = -2000 }
+}
+
+llmb_avoid_war_BEL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_BEL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_BEL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "BEL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "BEL" value = -10000 }
+}
+
+llmb_avoid_war_HOL = {
+	enable = { has_country_flag = llmb_avoid_war_HOL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_HOL } }
+	ai_strategy = { type = declare_war id = "HOL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "HOL" value = -2000 }
+}
+
+llmb_avoid_war_HOL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_HOL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_HOL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "HOL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "HOL" value = -10000 }
+}
+
+llmb_avoid_war_LUX = {
+	enable = { has_country_flag = llmb_avoid_war_LUX }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_LUX } }
+	ai_strategy = { type = declare_war id = "LUX" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "LUX" value = -2000 }
+}
+
+llmb_avoid_war_LUX_strong = {
+	enable = { has_country_flag = llmb_avoid_war_LUX has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_LUX } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "LUX" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "LUX" value = -10000 }
+}
+
+llmb_avoid_war_DEN = {
+	enable = { has_country_flag = llmb_avoid_war_DEN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_DEN } }
+	ai_strategy = { type = declare_war id = "DEN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "DEN" value = -2000 }
+}
+
+llmb_avoid_war_DEN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_DEN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_DEN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "DEN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "DEN" value = -10000 }
+}
+
+llmb_avoid_war_NOR = {
+	enable = { has_country_flag = llmb_avoid_war_NOR }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_NOR } }
+	ai_strategy = { type = declare_war id = "NOR" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "NOR" value = -2000 }
+}
+
+llmb_avoid_war_NOR_strong = {
+	enable = { has_country_flag = llmb_avoid_war_NOR has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_NOR } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "NOR" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "NOR" value = -10000 }
+}
+
+llmb_avoid_war_SWE = {
+	enable = { has_country_flag = llmb_avoid_war_SWE }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SWE } }
+	ai_strategy = { type = declare_war id = "SWE" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SWE" value = -2000 }
+}
+
+llmb_avoid_war_SWE_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SWE has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SWE } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SWE" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SWE" value = -10000 }
+}
+
+llmb_avoid_war_FIN = {
+	enable = { has_country_flag = llmb_avoid_war_FIN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_FIN } }
+	ai_strategy = { type = declare_war id = "FIN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "FIN" value = -2000 }
+}
+
+llmb_avoid_war_FIN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_FIN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_FIN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "FIN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "FIN" value = -10000 }
+}
+
+llmb_avoid_war_EST = {
+	enable = { has_country_flag = llmb_avoid_war_EST }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_EST } }
+	ai_strategy = { type = declare_war id = "EST" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "EST" value = -2000 }
+}
+
+llmb_avoid_war_EST_strong = {
+	enable = { has_country_flag = llmb_avoid_war_EST has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_EST } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "EST" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "EST" value = -10000 }
+}
+
+llmb_avoid_war_LAT = {
+	enable = { has_country_flag = llmb_avoid_war_LAT }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_LAT } }
+	ai_strategy = { type = declare_war id = "LAT" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "LAT" value = -2000 }
+}
+
+llmb_avoid_war_LAT_strong = {
+	enable = { has_country_flag = llmb_avoid_war_LAT has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_LAT } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "LAT" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "LAT" value = -10000 }
+}
+
+llmb_avoid_war_LIT = {
+	enable = { has_country_flag = llmb_avoid_war_LIT }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_LIT } }
+	ai_strategy = { type = declare_war id = "LIT" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "LIT" value = -2000 }
+}
+
+llmb_avoid_war_LIT_strong = {
+	enable = { has_country_flag = llmb_avoid_war_LIT has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_LIT } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "LIT" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "LIT" value = -10000 }
+}
+
+llmb_avoid_war_SWI = {
+	enable = { has_country_flag = llmb_avoid_war_SWI }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SWI } }
+	ai_strategy = { type = declare_war id = "SWI" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SWI" value = -2000 }
+}
+
+llmb_avoid_war_SWI_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SWI has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SWI } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SWI" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SWI" value = -10000 }
+}
+
+llmb_avoid_war_IRE = {
+	enable = { has_country_flag = llmb_avoid_war_IRE }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_IRE } }
+	ai_strategy = { type = declare_war id = "IRE" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "IRE" value = -2000 }
+}
+
+llmb_avoid_war_IRE_strong = {
+	enable = { has_country_flag = llmb_avoid_war_IRE has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_IRE } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "IRE" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "IRE" value = -10000 }
+}
+
+llmb_avoid_war_CAN = {
+	enable = { has_country_flag = llmb_avoid_war_CAN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_CAN } }
+	ai_strategy = { type = declare_war id = "CAN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "CAN" value = -2000 }
+}
+
+llmb_avoid_war_CAN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_CAN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_CAN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "CAN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "CAN" value = -10000 }
+}
+
+llmb_avoid_war_AST = {
+	enable = { has_country_flag = llmb_avoid_war_AST }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_AST } }
+	ai_strategy = { type = declare_war id = "AST" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "AST" value = -2000 }
+}
+
+llmb_avoid_war_AST_strong = {
+	enable = { has_country_flag = llmb_avoid_war_AST has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_AST } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "AST" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "AST" value = -10000 }
+}
+
+llmb_avoid_war_NZL = {
+	enable = { has_country_flag = llmb_avoid_war_NZL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_NZL } }
+	ai_strategy = { type = declare_war id = "NZL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "NZL" value = -2000 }
+}
+
+llmb_avoid_war_NZL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_NZL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_NZL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "NZL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "NZL" value = -10000 }
+}
+
+llmb_avoid_war_SAF = {
+	enable = { has_country_flag = llmb_avoid_war_SAF }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SAF } }
+	ai_strategy = { type = declare_war id = "SAF" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SAF" value = -2000 }
+}
+
+llmb_avoid_war_SAF_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SAF has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SAF } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SAF" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SAF" value = -10000 }
+}
+
+llmb_avoid_war_RAJ = {
+	enable = { has_country_flag = llmb_avoid_war_RAJ }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_RAJ } }
+	ai_strategy = { type = declare_war id = "RAJ" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "RAJ" value = -2000 }
+}
+
+llmb_avoid_war_RAJ_strong = {
+	enable = { has_country_flag = llmb_avoid_war_RAJ has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_RAJ } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "RAJ" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "RAJ" value = -10000 }
+}
+
+llmb_avoid_war_SIA = {
+	enable = { has_country_flag = llmb_avoid_war_SIA }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SIA } }
+	ai_strategy = { type = declare_war id = "SIA" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SIA" value = -2000 }
+}
+
+llmb_avoid_war_SIA_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SIA has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SIA } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SIA" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SIA" value = -10000 }
+}
+
+llmb_avoid_war_PHI = {
+	enable = { has_country_flag = llmb_avoid_war_PHI }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_PHI } }
+	ai_strategy = { type = declare_war id = "PHI" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "PHI" value = -2000 }
+}
+
+llmb_avoid_war_PHI_strong = {
+	enable = { has_country_flag = llmb_avoid_war_PHI has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_PHI } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "PHI" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "PHI" value = -10000 }
+}
+
+llmb_avoid_war_MEX = {
+	enable = { has_country_flag = llmb_avoid_war_MEX }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_MEX } }
+	ai_strategy = { type = declare_war id = "MEX" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "MEX" value = -2000 }
+}
+
+llmb_avoid_war_MEX_strong = {
+	enable = { has_country_flag = llmb_avoid_war_MEX has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_MEX } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "MEX" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "MEX" value = -10000 }
+}
+
+llmb_avoid_war_BRA = {
+	enable = { has_country_flag = llmb_avoid_war_BRA }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_BRA } }
+	ai_strategy = { type = declare_war id = "BRA" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "BRA" value = -2000 }
+}
+
+llmb_avoid_war_BRA_strong = {
+	enable = { has_country_flag = llmb_avoid_war_BRA has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_BRA } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "BRA" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "BRA" value = -10000 }
+}
+
+llmb_avoid_war_ARG = {
+	enable = { has_country_flag = llmb_avoid_war_ARG }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_ARG } }
+	ai_strategy = { type = declare_war id = "ARG" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "ARG" value = -2000 }
+}
+
+llmb_avoid_war_ARG_strong = {
+	enable = { has_country_flag = llmb_avoid_war_ARG has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_ARG } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "ARG" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "ARG" value = -10000 }
+}
+
+llmb_avoid_war_PER = {
+	enable = { has_country_flag = llmb_avoid_war_PER }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_PER } }
+	ai_strategy = { type = declare_war id = "PER" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "PER" value = -2000 }
+}
+
+llmb_avoid_war_PER_strong = {
+	enable = { has_country_flag = llmb_avoid_war_PER has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_PER } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "PER" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "PER" value = -10000 }
+}
+
+llmb_avoid_war_IRQ = {
+	enable = { has_country_flag = llmb_avoid_war_IRQ }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_IRQ } }
+	ai_strategy = { type = declare_war id = "IRQ" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "IRQ" value = -2000 }
+}
+
+llmb_avoid_war_IRQ_strong = {
+	enable = { has_country_flag = llmb_avoid_war_IRQ has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_IRQ } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "IRQ" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "IRQ" value = -10000 }
+}
+
+llmb_avoid_war_SAU = {
+	enable = { has_country_flag = llmb_avoid_war_SAU }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SAU } }
+	ai_strategy = { type = declare_war id = "SAU" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SAU" value = -2000 }
+}
+
+llmb_avoid_war_SAU_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SAU has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SAU } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SAU" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SAU" value = -10000 }
+}
+
+llmb_avoid_war_EGY = {
+	enable = { has_country_flag = llmb_avoid_war_EGY }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_EGY } }
+	ai_strategy = { type = declare_war id = "EGY" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "EGY" value = -2000 }
+}
+
+llmb_avoid_war_EGY_strong = {
+	enable = { has_country_flag = llmb_avoid_war_EGY has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_EGY } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "EGY" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "EGY" value = -10000 }
+}
+
+llmb_avoid_war_ETH = {
+	enable = { has_country_flag = llmb_avoid_war_ETH }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_ETH } }
+	ai_strategy = { type = declare_war id = "ETH" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "ETH" value = -2000 }
+}
+
+llmb_avoid_war_ETH_strong = {
+	enable = { has_country_flag = llmb_avoid_war_ETH has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_ETH } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "ETH" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "ETH" value = -10000 }
+}
+
+llmb_avoid_war_AFA = {
+	enable = { has_country_flag = llmb_avoid_war_AFA }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_AFA } }
+	ai_strategy = { type = declare_war id = "AFA" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "AFA" value = -2000 }
+}
+
+llmb_avoid_war_AFA_strong = {
+	enable = { has_country_flag = llmb_avoid_war_AFA has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_AFA } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "AFA" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "AFA" value = -10000 }
+}
+
+llmb_avoid_war_AFG = {
+	enable = { has_country_flag = llmb_avoid_war_AFG }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_AFG } }
+	ai_strategy = { type = declare_war id = "AFG" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "AFG" value = -2000 }
+}
+
+llmb_avoid_war_AFG_strong = {
+	enable = { has_country_flag = llmb_avoid_war_AFG has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_AFG } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "AFG" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "AFG" value = -10000 }
+}
+
+llmb_avoid_war_BHU = {
+	enable = { has_country_flag = llmb_avoid_war_BHU }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_BHU } }
+	ai_strategy = { type = declare_war id = "BHU" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "BHU" value = -2000 }
+}
+
+llmb_avoid_war_BHU_strong = {
+	enable = { has_country_flag = llmb_avoid_war_BHU has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_BHU } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "BHU" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "BHU" value = -10000 }
+}
+
+llmb_avoid_war_BOL = {
+	enable = { has_country_flag = llmb_avoid_war_BOL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_BOL } }
+	ai_strategy = { type = declare_war id = "BOL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "BOL" value = -2000 }
+}
+
+llmb_avoid_war_BOL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_BOL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_BOL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "BOL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "BOL" value = -10000 }
+}
+
+llmb_avoid_war_BRM = {
+	enable = { has_country_flag = llmb_avoid_war_BRM }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_BRM } }
+	ai_strategy = { type = declare_war id = "BRM" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "BRM" value = -2000 }
+}
+
+llmb_avoid_war_BRM_strong = {
+	enable = { has_country_flag = llmb_avoid_war_BRM has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_BRM } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "BRM" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "BRM" value = -10000 }
+}
+
+llmb_avoid_war_CHL = {
+	enable = { has_country_flag = llmb_avoid_war_CHL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_CHL } }
+	ai_strategy = { type = declare_war id = "CHL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "CHL" value = -2000 }
+}
+
+llmb_avoid_war_CHL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_CHL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_CHL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "CHL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "CHL" value = -10000 }
+}
+
+llmb_avoid_war_COL = {
+	enable = { has_country_flag = llmb_avoid_war_COL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_COL } }
+	ai_strategy = { type = declare_war id = "COL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "COL" value = -2000 }
+}
+
+llmb_avoid_war_COL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_COL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_COL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "COL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "COL" value = -10000 }
+}
+
+llmb_avoid_war_COS = {
+	enable = { has_country_flag = llmb_avoid_war_COS }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_COS } }
+	ai_strategy = { type = declare_war id = "COS" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "COS" value = -2000 }
+}
+
+llmb_avoid_war_COS_strong = {
+	enable = { has_country_flag = llmb_avoid_war_COS has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_COS } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "COS" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "COS" value = -10000 }
+}
+
+llmb_avoid_war_CUB = {
+	enable = { has_country_flag = llmb_avoid_war_CUB }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_CUB } }
+	ai_strategy = { type = declare_war id = "CUB" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "CUB" value = -2000 }
+}
+
+llmb_avoid_war_CUB_strong = {
+	enable = { has_country_flag = llmb_avoid_war_CUB has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_CUB } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "CUB" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "CUB" value = -10000 }
+}
+
+llmb_avoid_war_DOM = {
+	enable = { has_country_flag = llmb_avoid_war_DOM }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_DOM } }
+	ai_strategy = { type = declare_war id = "DOM" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "DOM" value = -2000 }
+}
+
+llmb_avoid_war_DOM_strong = {
+	enable = { has_country_flag = llmb_avoid_war_DOM has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_DOM } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "DOM" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "DOM" value = -10000 }
+}
+
+llmb_avoid_war_ECU = {
+	enable = { has_country_flag = llmb_avoid_war_ECU }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_ECU } }
+	ai_strategy = { type = declare_war id = "ECU" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "ECU" value = -2000 }
+}
+
+llmb_avoid_war_ECU_strong = {
+	enable = { has_country_flag = llmb_avoid_war_ECU has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_ECU } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "ECU" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "ECU" value = -10000 }
+}
+
+llmb_avoid_war_ELS = {
+	enable = { has_country_flag = llmb_avoid_war_ELS }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_ELS } }
+	ai_strategy = { type = declare_war id = "ELS" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "ELS" value = -2000 }
+}
+
+llmb_avoid_war_ELS_strong = {
+	enable = { has_country_flag = llmb_avoid_war_ELS has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_ELS } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "ELS" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "ELS" value = -10000 }
+}
+
+llmb_avoid_war_GUA = {
+	enable = { has_country_flag = llmb_avoid_war_GUA }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_GUA } }
+	ai_strategy = { type = declare_war id = "GUA" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "GUA" value = -2000 }
+}
+
+llmb_avoid_war_GUA_strong = {
+	enable = { has_country_flag = llmb_avoid_war_GUA has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_GUA } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "GUA" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "GUA" value = -10000 }
+}
+
+llmb_avoid_war_GXC = {
+	enable = { has_country_flag = llmb_avoid_war_GXC }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_GXC } }
+	ai_strategy = { type = declare_war id = "GXC" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "GXC" value = -2000 }
+}
+
+llmb_avoid_war_GXC_strong = {
+	enable = { has_country_flag = llmb_avoid_war_GXC has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_GXC } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "GXC" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "GXC" value = -10000 }
+}
+
+llmb_avoid_war_HAI = {
+	enable = { has_country_flag = llmb_avoid_war_HAI }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_HAI } }
+	ai_strategy = { type = declare_war id = "HAI" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "HAI" value = -2000 }
+}
+
+llmb_avoid_war_HAI_strong = {
+	enable = { has_country_flag = llmb_avoid_war_HAI has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_HAI } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "HAI" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "HAI" value = -10000 }
+}
+
+llmb_avoid_war_HON = {
+	enable = { has_country_flag = llmb_avoid_war_HON }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_HON } }
+	ai_strategy = { type = declare_war id = "HON" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "HON" value = -2000 }
+}
+
+llmb_avoid_war_HON_strong = {
+	enable = { has_country_flag = llmb_avoid_war_HON has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_HON } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "HON" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "HON" value = -10000 }
+}
+
+llmb_avoid_war_ICE = {
+	enable = { has_country_flag = llmb_avoid_war_ICE }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_ICE } }
+	ai_strategy = { type = declare_war id = "ICE" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "ICE" value = -2000 }
+}
+
+llmb_avoid_war_ICE_strong = {
+	enable = { has_country_flag = llmb_avoid_war_ICE has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_ICE } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "ICE" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "ICE" value = -10000 }
+}
+
+llmb_avoid_war_INS = {
+	enable = { has_country_flag = llmb_avoid_war_INS }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_INS } }
+	ai_strategy = { type = declare_war id = "INS" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "INS" value = -2000 }
+}
+
+llmb_avoid_war_INS_strong = {
+	enable = { has_country_flag = llmb_avoid_war_INS has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_INS } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "INS" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "INS" value = -10000 }
+}
+
+llmb_avoid_war_JOR = {
+	enable = { has_country_flag = llmb_avoid_war_JOR }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_JOR } }
+	ai_strategy = { type = declare_war id = "JOR" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "JOR" value = -2000 }
+}
+
+llmb_avoid_war_JOR_strong = {
+	enable = { has_country_flag = llmb_avoid_war_JOR has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_JOR } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "JOR" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "JOR" value = -10000 }
+}
+
+llmb_avoid_war_KUW = {
+	enable = { has_country_flag = llmb_avoid_war_KUW }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_KUW } }
+	ai_strategy = { type = declare_war id = "KUW" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "KUW" value = -2000 }
+}
+
+llmb_avoid_war_KUW_strong = {
+	enable = { has_country_flag = llmb_avoid_war_KUW has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_KUW } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "KUW" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "KUW" value = -10000 }
+}
+
+llmb_avoid_war_LEB = {
+	enable = { has_country_flag = llmb_avoid_war_LEB }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_LEB } }
+	ai_strategy = { type = declare_war id = "LEB" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "LEB" value = -2000 }
+}
+
+llmb_avoid_war_LEB_strong = {
+	enable = { has_country_flag = llmb_avoid_war_LEB has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_LEB } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "LEB" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "LEB" value = -10000 }
+}
+
+llmb_avoid_war_LIB = {
+	enable = { has_country_flag = llmb_avoid_war_LIB }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_LIB } }
+	ai_strategy = { type = declare_war id = "LIB" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "LIB" value = -2000 }
+}
+
+llmb_avoid_war_LIB_strong = {
+	enable = { has_country_flag = llmb_avoid_war_LIB has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_LIB } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "LIB" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "LIB" value = -10000 }
+}
+
+llmb_avoid_war_MAL = {
+	enable = { has_country_flag = llmb_avoid_war_MAL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_MAL } }
+	ai_strategy = { type = declare_war id = "MAL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "MAL" value = -2000 }
+}
+
+llmb_avoid_war_MAL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_MAL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_MAL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "MAL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "MAL" value = -10000 }
+}
+
+llmb_avoid_war_MEN = {
+	enable = { has_country_flag = llmb_avoid_war_MEN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_MEN } }
+	ai_strategy = { type = declare_war id = "MEN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "MEN" value = -2000 }
+}
+
+llmb_avoid_war_MEN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_MEN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_MEN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "MEN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "MEN" value = -10000 }
+}
+
+llmb_avoid_war_MON = {
+	enable = { has_country_flag = llmb_avoid_war_MON }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_MON } }
+	ai_strategy = { type = declare_war id = "MON" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "MON" value = -2000 }
+}
+
+llmb_avoid_war_MON_strong = {
+	enable = { has_country_flag = llmb_avoid_war_MON has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_MON } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "MON" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "MON" value = -10000 }
+}
+
+llmb_avoid_war_NEP = {
+	enable = { has_country_flag = llmb_avoid_war_NEP }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_NEP } }
+	ai_strategy = { type = declare_war id = "NEP" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "NEP" value = -2000 }
+}
+
+llmb_avoid_war_NEP_strong = {
+	enable = { has_country_flag = llmb_avoid_war_NEP has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_NEP } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "NEP" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "NEP" value = -10000 }
+}
+
+llmb_avoid_war_NIC = {
+	enable = { has_country_flag = llmb_avoid_war_NIC }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_NIC } }
+	ai_strategy = { type = declare_war id = "NIC" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "NIC" value = -2000 }
+}
+
+llmb_avoid_war_NIC_strong = {
+	enable = { has_country_flag = llmb_avoid_war_NIC has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_NIC } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "NIC" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "NIC" value = -10000 }
+}
+
+llmb_avoid_war_OMA = {
+	enable = { has_country_flag = llmb_avoid_war_OMA }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_OMA } }
+	ai_strategy = { type = declare_war id = "OMA" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "OMA" value = -2000 }
+}
+
+llmb_avoid_war_OMA_strong = {
+	enable = { has_country_flag = llmb_avoid_war_OMA has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_OMA } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "OMA" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "OMA" value = -10000 }
+}
+
+llmb_avoid_war_PAL = {
+	enable = { has_country_flag = llmb_avoid_war_PAL }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_PAL } }
+	ai_strategy = { type = declare_war id = "PAL" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "PAL" value = -2000 }
+}
+
+llmb_avoid_war_PAL_strong = {
+	enable = { has_country_flag = llmb_avoid_war_PAL has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_PAL } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "PAL" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "PAL" value = -10000 }
+}
+
+llmb_avoid_war_PAN = {
+	enable = { has_country_flag = llmb_avoid_war_PAN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_PAN } }
+	ai_strategy = { type = declare_war id = "PAN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "PAN" value = -2000 }
+}
+
+llmb_avoid_war_PAN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_PAN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_PAN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "PAN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "PAN" value = -10000 }
+}
+
+llmb_avoid_war_PAR = {
+	enable = { has_country_flag = llmb_avoid_war_PAR }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_PAR } }
+	ai_strategy = { type = declare_war id = "PAR" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "PAR" value = -2000 }
+}
+
+llmb_avoid_war_PAR_strong = {
+	enable = { has_country_flag = llmb_avoid_war_PAR has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_PAR } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "PAR" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "PAR" value = -10000 }
+}
+
+llmb_avoid_war_PRU = {
+	enable = { has_country_flag = llmb_avoid_war_PRU }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_PRU } }
+	ai_strategy = { type = declare_war id = "PRU" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "PRU" value = -2000 }
+}
+
+llmb_avoid_war_PRU_strong = {
+	enable = { has_country_flag = llmb_avoid_war_PRU has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_PRU } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "PRU" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "PRU" value = -10000 }
+}
+
+llmb_avoid_war_SHX = {
+	enable = { has_country_flag = llmb_avoid_war_SHX }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SHX } }
+	ai_strategy = { type = declare_war id = "SHX" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SHX" value = -2000 }
+}
+
+llmb_avoid_war_SHX_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SHX has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SHX } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SHX" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SHX" value = -10000 }
+}
+
+llmb_avoid_war_SIK = {
+	enable = { has_country_flag = llmb_avoid_war_SIK }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SIK } }
+	ai_strategy = { type = declare_war id = "SIK" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SIK" value = -2000 }
+}
+
+llmb_avoid_war_SIK_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SIK has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SIK } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SIK" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SIK" value = -10000 }
+}
+
+llmb_avoid_war_SLO = {
+	enable = { has_country_flag = llmb_avoid_war_SLO }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SLO } }
+	ai_strategy = { type = declare_war id = "SLO" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SLO" value = -2000 }
+}
+
+llmb_avoid_war_SLO_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SLO has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SLO } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SLO" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SLO" value = -10000 }
+}
+
+llmb_avoid_war_SYR = {
+	enable = { has_country_flag = llmb_avoid_war_SYR }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_SYR } }
+	ai_strategy = { type = declare_war id = "SYR" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "SYR" value = -2000 }
+}
+
+llmb_avoid_war_SYR_strong = {
+	enable = { has_country_flag = llmb_avoid_war_SYR has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_SYR } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "SYR" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "SYR" value = -10000 }
+}
+
+llmb_avoid_war_TAN = {
+	enable = { has_country_flag = llmb_avoid_war_TAN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_TAN } }
+	ai_strategy = { type = declare_war id = "TAN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "TAN" value = -2000 }
+}
+
+llmb_avoid_war_TAN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_TAN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_TAN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "TAN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "TAN" value = -10000 }
+}
+
+llmb_avoid_war_TIB = {
+	enable = { has_country_flag = llmb_avoid_war_TIB }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_TIB } }
+	ai_strategy = { type = declare_war id = "TIB" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "TIB" value = -2000 }
+}
+
+llmb_avoid_war_TIB_strong = {
+	enable = { has_country_flag = llmb_avoid_war_TIB has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_TIB } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "TIB" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "TIB" value = -10000 }
+}
+
+llmb_avoid_war_URG = {
+	enable = { has_country_flag = llmb_avoid_war_URG }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_URG } }
+	ai_strategy = { type = declare_war id = "URG" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "URG" value = -2000 }
+}
+
+llmb_avoid_war_URG_strong = {
+	enable = { has_country_flag = llmb_avoid_war_URG has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_URG } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "URG" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "URG" value = -10000 }
+}
+
+llmb_avoid_war_VEN = {
+	enable = { has_country_flag = llmb_avoid_war_VEN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_VEN } }
+	ai_strategy = { type = declare_war id = "VEN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "VEN" value = -2000 }
+}
+
+llmb_avoid_war_VEN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_VEN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_VEN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "VEN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "VEN" value = -10000 }
+}
+
+llmb_avoid_war_XSM = {
+	enable = { has_country_flag = llmb_avoid_war_XSM }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_XSM } }
+	ai_strategy = { type = declare_war id = "XSM" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "XSM" value = -2000 }
+}
+
+llmb_avoid_war_XSM_strong = {
+	enable = { has_country_flag = llmb_avoid_war_XSM has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_XSM } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "XSM" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "XSM" value = -10000 }
+}
+
+llmb_avoid_war_YEM = {
+	enable = { has_country_flag = llmb_avoid_war_YEM }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_YEM } }
+	ai_strategy = { type = declare_war id = "YEM" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "YEM" value = -2000 }
+}
+
+llmb_avoid_war_YEM_strong = {
+	enable = { has_country_flag = llmb_avoid_war_YEM has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_YEM } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "YEM" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "YEM" value = -10000 }
+}
+
+llmb_avoid_war_YUN = {
+	enable = { has_country_flag = llmb_avoid_war_YUN }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_YUN } }
+	ai_strategy = { type = declare_war id = "YUN" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "YUN" value = -2000 }
+}
+
+llmb_avoid_war_YUN_strong = {
+	enable = { has_country_flag = llmb_avoid_war_YUN has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_YUN } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "YUN" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "YUN" value = -10000 }
+}
+
+llmb_avoid_war_D01 = {
+	enable = { has_country_flag = llmb_avoid_war_D01 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D01 } }
+	ai_strategy = { type = declare_war id = "D01" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D01" value = -2000 }
+}
+
+llmb_avoid_war_D01_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D01 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D01 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D01" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D01" value = -10000 }
+}
+
+llmb_avoid_war_D02 = {
+	enable = { has_country_flag = llmb_avoid_war_D02 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D02 } }
+	ai_strategy = { type = declare_war id = "D02" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D02" value = -2000 }
+}
+
+llmb_avoid_war_D02_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D02 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D02 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D02" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D02" value = -10000 }
+}
+
+llmb_avoid_war_D03 = {
+	enable = { has_country_flag = llmb_avoid_war_D03 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D03 } }
+	ai_strategy = { type = declare_war id = "D03" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D03" value = -2000 }
+}
+
+llmb_avoid_war_D03_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D03 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D03 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D03" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D03" value = -10000 }
+}
+
+llmb_avoid_war_D04 = {
+	enable = { has_country_flag = llmb_avoid_war_D04 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D04 } }
+	ai_strategy = { type = declare_war id = "D04" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D04" value = -2000 }
+}
+
+llmb_avoid_war_D04_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D04 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D04 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D04" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D04" value = -10000 }
+}
+
+llmb_avoid_war_D05 = {
+	enable = { has_country_flag = llmb_avoid_war_D05 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D05 } }
+	ai_strategy = { type = declare_war id = "D05" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D05" value = -2000 }
+}
+
+llmb_avoid_war_D05_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D05 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D05 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D05" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D05" value = -10000 }
+}
+
+llmb_avoid_war_D06 = {
+	enable = { has_country_flag = llmb_avoid_war_D06 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D06 } }
+	ai_strategy = { type = declare_war id = "D06" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D06" value = -2000 }
+}
+
+llmb_avoid_war_D06_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D06 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D06 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D06" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D06" value = -10000 }
+}
+
+llmb_avoid_war_D07 = {
+	enable = { has_country_flag = llmb_avoid_war_D07 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D07 } }
+	ai_strategy = { type = declare_war id = "D07" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D07" value = -2000 }
+}
+
+llmb_avoid_war_D07_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D07 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D07 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D07" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D07" value = -10000 }
+}
+
+llmb_avoid_war_D08 = {
+	enable = { has_country_flag = llmb_avoid_war_D08 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D08 } }
+	ai_strategy = { type = declare_war id = "D08" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D08" value = -2000 }
+}
+
+llmb_avoid_war_D08_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D08 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D08 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D08" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D08" value = -10000 }
+}
+
+llmb_avoid_war_D09 = {
+	enable = { has_country_flag = llmb_avoid_war_D09 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D09 } }
+	ai_strategy = { type = declare_war id = "D09" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D09" value = -2000 }
+}
+
+llmb_avoid_war_D09_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D09 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D09 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D09" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D09" value = -10000 }
+}
+
+llmb_avoid_war_D10 = {
+	enable = { has_country_flag = llmb_avoid_war_D10 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D10 } }
+	ai_strategy = { type = declare_war id = "D10" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D10" value = -2000 }
+}
+
+llmb_avoid_war_D10_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D10 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D10 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D10" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D10" value = -10000 }
+}
+
+llmb_avoid_war_D11 = {
+	enable = { has_country_flag = llmb_avoid_war_D11 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D11 } }
+	ai_strategy = { type = declare_war id = "D11" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D11" value = -2000 }
+}
+
+llmb_avoid_war_D11_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D11 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D11 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D11" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D11" value = -10000 }
+}
+
+llmb_avoid_war_D12 = {
+	enable = { has_country_flag = llmb_avoid_war_D12 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D12 } }
+	ai_strategy = { type = declare_war id = "D12" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D12" value = -2000 }
+}
+
+llmb_avoid_war_D12_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D12 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D12 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D12" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D12" value = -10000 }
+}
+
+llmb_avoid_war_D13 = {
+	enable = { has_country_flag = llmb_avoid_war_D13 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D13 } }
+	ai_strategy = { type = declare_war id = "D13" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D13" value = -2000 }
+}
+
+llmb_avoid_war_D13_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D13 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D13 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D13" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D13" value = -10000 }
+}
+
+llmb_avoid_war_D14 = {
+	enable = { has_country_flag = llmb_avoid_war_D14 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D14 } }
+	ai_strategy = { type = declare_war id = "D14" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D14" value = -2000 }
+}
+
+llmb_avoid_war_D14_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D14 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D14 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D14" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D14" value = -10000 }
+}
+
+llmb_avoid_war_D15 = {
+	enable = { has_country_flag = llmb_avoid_war_D15 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D15 } }
+	ai_strategy = { type = declare_war id = "D15" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D15" value = -2000 }
+}
+
+llmb_avoid_war_D15_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D15 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D15 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D15" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D15" value = -10000 }
+}
+
+llmb_avoid_war_D16 = {
+	enable = { has_country_flag = llmb_avoid_war_D16 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D16 } }
+	ai_strategy = { type = declare_war id = "D16" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D16" value = -2000 }
+}
+
+llmb_avoid_war_D16_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D16 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D16 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D16" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D16" value = -10000 }
+}
+
+llmb_avoid_war_D17 = {
+	enable = { has_country_flag = llmb_avoid_war_D17 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D17 } }
+	ai_strategy = { type = declare_war id = "D17" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D17" value = -2000 }
+}
+
+llmb_avoid_war_D17_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D17 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D17 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D17" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D17" value = -10000 }
+}
+
+llmb_avoid_war_D18 = {
+	enable = { has_country_flag = llmb_avoid_war_D18 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D18 } }
+	ai_strategy = { type = declare_war id = "D18" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D18" value = -2000 }
+}
+
+llmb_avoid_war_D18_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D18 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D18 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D18" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D18" value = -10000 }
+}
+
+llmb_avoid_war_D19 = {
+	enable = { has_country_flag = llmb_avoid_war_D19 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D19 } }
+	ai_strategy = { type = declare_war id = "D19" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D19" value = -2000 }
+}
+
+llmb_avoid_war_D19_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D19 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D19 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D19" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D19" value = -10000 }
+}
+
+llmb_avoid_war_D20 = {
+	enable = { has_country_flag = llmb_avoid_war_D20 }
+	abort = { NOT = { has_country_flag = llmb_avoid_war_D20 } }
+	ai_strategy = { type = declare_war id = "D20" value = -2000 }
+	ai_strategy = { type = prepare_for_war id = "D20" value = -2000 }
+}
+
+llmb_avoid_war_D20_strong = {
+	enable = { has_country_flag = llmb_avoid_war_D20 has_global_flag = llmb_strong_directives }
+	abort = { OR = { NOT = { has_country_flag = llmb_avoid_war_D20 } NOT = { has_global_flag = llmb_strong_directives } } }
+	ai_strategy = { type = declare_war id = "D20" value = -10000 }
+	ai_strategy = { type = prepare_for_war id = "D20" value = -10000 }
+}
+
 llmb_volunteers_GER = {
 	enable = { has_country_flag = llmb_volunteers_GER }
 	abort = { NOT = { has_country_flag = llmb_volunteers_GER } }

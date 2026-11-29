@@ -241,6 +241,8 @@
  llmb_directive_prepare_war_desc:0 "Tell the AI to prepare_war the selected target."
  llmb_directive_declare_war:0 "Directive: declare_war"
  llmb_directive_declare_war_desc:0 "Tell the AI to declare_war the selected target."
+ llmb_directive_avoid_war:0 "Directive: avoid_war"
+ llmb_directive_avoid_war_desc:0 "Tell the AI to avoid_war the selected target."
  llmb_directive_volunteers:0 "Directive: volunteers"
  llmb_directive_volunteers_desc:0 "Tell the AI to volunteers the selected target."
  llmb_directive_lend_lease:0 "Directive: lend_lease"
