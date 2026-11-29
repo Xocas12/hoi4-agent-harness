@@ -76,13 +76,24 @@ EVENT_CODES = {
     # A state changing hands, to or from the player; detail is the state's name (#234 item 5).
     "26": ("state_control", "notable"),     # ROOT took control of the state from FROM
     "27": ("core_state_lost", "critical"),  # ROOT took one of FROM's (the player's) cores
+    # Landings, conferences, nukes, operatives, governments (#246 item 19); detail is the state's
+    # name for a landing or a drop.
+    "30": ("enemy_landing", "critical"),     # ROOT landed by sea in the player's state
+    "31": ("own_landing", "notable"),        # the player landed by sea in FROM's state
+    "32": ("enemy_paradrop", "critical"),    # ROOT dropped paratroopers into the player's state
+    "33": ("own_paradrop", "notable"),
+    "34": ("peace_conference_started", "notable"),  # ROOT a winner, FROM a loser
+    "35": ("peace_conference_ended", "notable"),
+    "36": ("nuke_dropped", "critical"),      # ROOT dropped a nuclear bomb, anywhere
+    "37": ("operative_captured", "notable"), # in ROOT's country, working for FROM
+    "38": ("ruling_party_changed", "notable"),  # THIS changed its ruling party, anywhere
 }
 
 #: Event kinds that say the same thing every pulse: reported once per (kind, tag, other).
 ONCE_PER_PAIR = ("justifying",)
 #: Codes the mod emits for wars touching the player or map changes anywhere: never filtered
 #: by tag (the mod did that).
-WORLD_CODES = ("21", "23", "24", "25")
+WORLD_CODES = ("21", "23", "24", "25", "36", "38")
 
 #: Counters on the state line that only ever go up. The game has no on_action
 #: for a finished tech or building (1.19.5.0), so a rise between two state
