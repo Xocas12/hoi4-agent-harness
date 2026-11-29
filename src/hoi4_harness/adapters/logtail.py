@@ -102,6 +102,9 @@ HEAD_BYTES = 256
 # Fields the mod does not emit yet. Reported as unknown rather than defaulted.
 #: The net political power trend spans up to this many days of state lines.
 PP_TREND_DAYS = 30
+#: Days of readings behind the slow trends (manpower, own surrender progress).
+TREND_DAYS = 90
+TREND_FIELDS = ("manpower", "surrender_progress")
 
 NOT_EMITTED = [
     "research", "production", "construction", "fronts", "wars", "national_focus",
@@ -257,6 +260,7 @@ class LogTailAdapter(GameAdapter):
         self._state = GameState(unknown_fields=list(NOT_EMITTED), telemetry_ticks=0)
         #: Political power by date from the state lines, for the net trend (PP_TREND_DAYS).
         self._pp_seen: dict[str, float] = {}
+        self._trend_seen: dict[str, dict[str, float]] = {}
         self._pending: list[GameEvent] = []
         self._seen_any = False
         #: State lines read so far: the campaign start waits for one newer than its request, since
@@ -321,6 +325,7 @@ class LogTailAdapter(GameAdapter):
             self._offset = 0
             self._state = GameState(unknown_fields=list(NOT_EMITTED), telemetry_ticks=0)
             self._pp_seen = {}
+            self._trend_seen = {}
             self._pending = []
             self._counters = {}
             self._ticks, self._closed, self._research_event = {}, {}, {}
@@ -401,6 +406,7 @@ class LogTailAdapter(GameAdapter):
                         state.unknown_fields.remove(attribute)
             if kind == "state":
                 self._pp_trend(state)
+                self._trends(state)
                 if fields.get("ai") in ("0", "1"):
                     state.ai_controlled = fields["ai"] == "1"
                 self._split_trade(fields)
@@ -569,6 +575,28 @@ class LogTailAdapter(GameAdapter):
         if days >= 3:
             state.pp_per_day = (self._pp_seen[dates[-1]] - self._pp_seen[dates[0]]) / days
             state.pp_trend_days = days
+
+    def _trends(self, state: GameState) -> None:
+        """Change a month of manpower and own surrender progress over up to TREND_DAYS."""
+        if not state.date:
+            return
+        for name in TREND_FIELDS:
+            value = getattr(state, name, None)
+            if value is None or name in state.unknown_fields:
+                continue
+            seen = self._trend_seen.setdefault(name, {})
+            seen[state.date] = float(value)
+            dates = sorted(seen)
+            try:
+                newest = date.fromisoformat(dates[-1])
+                kept = [d for d in dates if (newest - date.fromisoformat(d)).days <= TREND_DAYS]
+            except ValueError:
+                continue
+            self._trend_seen[name] = {d: seen[d] for d in kept}
+            days = (newest - date.fromisoformat(kept[0])).days
+            if days >= 14:
+                state.trends[name] = (seen[kept[-1]] - seen[kept[0]]) / days * 30
+                state.trend_days = max(state.trend_days or 0, days)
 
     def _intel(self, fields: dict[str, str]) -> None:
         """``intel|tag|of|civ|army|navy|air``: the country's intel against ``of``, x100. A value
