@@ -626,6 +626,58 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_night(args: argparse.Namespace) -> int:
+    """Step 5 of the plan: keep a campaign going overnight (night.py)."""
+    import os as _os
+    import subprocess as _sp
+
+    from . import night as NT
+    from .adapters.savegame import find_save_dir
+    from .campaign.restart import build_for_run
+    from .campaign.watch import process_pids
+    from .rival.safety import system_input_watch
+
+    config = HarnessConfig.from_file(args.profile)
+    config.dry_run = False
+    if args.game_dir:
+        config.game_dir = Path(args.game_dir)
+    save_dir = Path(config.save_dir) if config.save_dir else find_save_dir()
+    run_dir = Path(args.run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    log_path = run_dir / "night.log"
+
+    def log(text: str) -> None:
+        line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {text}"
+        print(line, flush=True)
+        with open(log_path, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+    state: dict = {}
+    restarter = None
+
+    def relaunch(save: Path):
+        nonlocal restarter
+        if restarter is None:
+            env = _env_from_config(config)
+            restarter = build_for_run(config, env.adapter, log, lambda: state,
+                                      lambda **kw: state.update(kw), save_dir)
+            if restarter is None:
+                raise RuntimeError("no live game driver to relaunch the game with")
+        now = time.time()
+        _os.utime(save, (now, now))            # the newest file: the top of the Load list
+        return restarter.load(save)
+
+    night = NT.Night(Path(args.profile), run_dir, save_dir, config.game_dir,
+                     max_rounds=args.max_rounds, idle_needed=args.idle_minutes * 60)
+    watch = system_input_watch()
+    seams = NT.Seams(run=lambda cmd: _sp.call(cmd), idle_seconds=watch.idle_seconds,
+                     game_running=lambda: bool(process_pids(config.campaign_game_process
+                                                            or "hoi4.exe")),
+                     relaunch=relaunch, log=log)
+    log("night: " + night.go(seams))
+    return 0
+
+
 def cmd_review_run(args: argparse.Namespace) -> int:
     """#219: a model reads a finished run and writes mistakes and fixes (review.md)."""
     from .review import DEFAULT_BUDGET, review_run
@@ -2397,6 +2449,17 @@ def build_parser() -> argparse.ArgumentParser:
     bn.add_argument("--game-dir", dest="game_dir", metavar="PATH")
     bn.add_argument("--report", action="store_true", help="print the table of results and stop")
     bn.set_defaults(func=cmd_bench)
+
+    nt = sub.add_parser(
+        "night", help="keep a campaign going unattended: resume after every recoverable stop, "
+                      "relaunching the game on the run's newest save when needed (night.py)")
+    nt.add_argument("--profile", required=True, metavar="PATH")
+    nt.add_argument("--run-dir", dest="run_dir", required=True, metavar="PATH")
+    nt.add_argument("--max-rounds", dest="max_rounds", type=int, default=8)
+    nt.add_argument("--idle-minutes", dest="idle_minutes", type=float, default=5.0,
+                    help="keyboard and mouse idle this long before a resume")
+    nt.add_argument("--game-dir", dest="game_dir", metavar="PATH")
+    nt.set_defaults(func=cmd_night)
 
     rev = sub.add_parser(
         "review-run", help="after a campaign: a model reads the run and writes review.md "
