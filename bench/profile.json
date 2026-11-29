@@ -28,6 +28,7 @@
   "observe_world": true,
   "campaign_review_min_days": 7,
   "campaign_take_focus": true,
+  "campaign_restart_focus_wait_seconds": 14400,
   "campaign_contested_production": true,
   "campaign_keep_saves": 12,
   "campaign_memory_limit_gb": 40,

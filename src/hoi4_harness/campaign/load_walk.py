@@ -77,6 +77,14 @@ class LoadWalker(NewGameWalker):
             raise NewGameError("the game window is not in front; nothing was clicked")
         waited = 0.0
         while self.clicks <= self.max_steps:
+            # The read captures the window's rectangle of the SCREEN. Live 11-29 a person brought
+            # an editor forward while the save loaded; the walk read the editor for 240 s, called
+            # it an unknown screen and gave up. So: the game in front before every read (the real
+            # clicker waits for the keyboard to go idle and brings it back; that wait is not load
+            # time), and nothing is read while another window is in front.
+            if not self.clicker.in_front():
+                raise NewGameError(f"the game window left the front after {self.clicks} clicks and "
+                                   "could not be brought back; nothing else was read or clicked")
             page = self.read()
             where = self.screen(page)
             if where == "in_game":

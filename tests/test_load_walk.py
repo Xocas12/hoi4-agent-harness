@@ -77,6 +77,30 @@ def test_back_on_the_main_menu_after_start_is_an_error_not_a_loop():
     assert clicker.clicks == ["START"]
 
 
+class _Counting(_Ocr):
+    def __init__(self, pages):
+        super().__init__(pages)
+        self.reads = 0
+
+    def read(self, rect):
+        self.reads += 1
+        return super().read(rect)
+
+
+def test_nothing_is_read_while_another_window_is_in_front():
+    """Live 11-29: an editor came forward during the load; the walk OCR'd the editor."""
+    ocr = _Counting([MAIN, SP, LIST, LIST, LOADING, READY, GAME])
+    clicker = _Clicker()
+    # the editor comes forward once the Load button is clicked, while the save loads
+    clicker.in_front = lambda: len(clicker.clicks) < 4
+    w = LoadWalker(ocr, clicker, lambda: RECT, lambda _t: None,
+                   save="BENCH_spr-1936-civil-war.hoi4", pause=lambda _s: None)
+    with pytest.raises(NewGameError, match="left the front after 4 clicks"):
+        w.run()
+    assert ocr.reads == 4
+    assert "START" not in clicker.clicks
+
+
 def test_a_save_missing_from_the_list_stops_the_walk():
     other = page(("Local", 100, 390), ("SPR_1937_03_22_04", 100, 520), ("Back to Menu", 100, 1020),
                  ("Load", 300, 1020), ("START", 1740, 1020))
