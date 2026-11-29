@@ -143,6 +143,24 @@ on_actions = {
 		}
 	}
 
+	# A state changing hands to or from the player (#234 item 5): the front between saves. From
+	# vanilla's own use on 1.20: ROOT the new controller, FROM the old one, FROM.FROM the state
+	# (12_wuw: Kyiv falling, FROM original_tag SOV, ROOT not). The state's name is printed, not an
+	# id: no id token is documented for a state scope. Kind 27 when the player loses one of its
+	# own cores: that is the line the harness wakes the model for.
+	on_state_control_changed = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } FROM.FROM = { is_core_of = FROM } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=27|detail=[FROM.FROM.GetName]"
+			}
+			else_if = {
+				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=26|detail=[FROM.FROM.GetName]"
+			}
+		}
+	}
+
 	# Focus, research and construction completion have no on_action in 1.19.5
 	# (only the military-industrial-organisation ones do). The harness derives
 	# them from the daily state line and the probe lines instead: see
