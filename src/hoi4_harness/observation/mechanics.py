@@ -63,6 +63,9 @@ def lines(state: GameState) -> list[str]:
     if "need" in garrison:
         bits.append(f"garrison need {_n(garrison['need'])} manpower"
                     + (f" in {_n(garrison['occupied'])} occupied states" if "occupied" in garrison else ""))
+    # The peace, faction, volunteer and collaboration branches below have no emitter since 11-22
+    # (llm_bridge_observe.txt: removed after a crash). They stay for when one comes back; with
+    # no line they print nothing (#246 item 17).
     if observed.peace.get("in"):
         peace = observed.peace
         bits.append("IN A PEACE CONFERENCE" + (f" (score {_n(peace['score'])} of {_n(peace['total'])})"

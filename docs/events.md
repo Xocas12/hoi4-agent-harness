@@ -15,7 +15,7 @@ the test draws itself. No test captures the real screen or clicks the real mouse
 | Question | Answer |
 |---|---|
 | Does any on_action fire when an event reaches the player? | No. `common/on_actions/_documentation.md` (updated 2024-11) and `00_on_actions.txt` list hooks for wars, capitulation, elections, factions, leaders, nukes, `on_startup`, daily/weekly/monthly pulses. There is none for an event firing, and a mod cannot add to a vanilla event's `immediate` block. So the mod cannot log the id. |
-| Does the save list pending events? | No: `adapters/savegame.py` reads none, and the text save has no open-window list. |
+| Does the save list pending events? | Not the open windows. It does list the events queued to fire later (`delayed_event` per country) and the ones fired so far (`fired_event_names`, about 115 ids); `save_events.py` reads both (#242). |
 | Does the log print events? | No. The `evt` lines of the bridge carry only war and capitulation facts. |
 | Can the console or an effect choose an option of an open window? | No. `event <id> <TAG>` and `country_event = { id = ... }` only FIRE an event. |
 | Can the AI-steering layer touch events? | No. `common/ai_strategy/_documentation.md` has no event token. An option's `ai_chance` lives in the event file itself. |
