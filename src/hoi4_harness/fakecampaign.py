@@ -16,7 +16,13 @@ Nothing here is HOI4. It is deliberately small and says what it does:
 * a war's surrender progress grows each day with the player's divisions over the
   enemy's, faster under an offensive posture, slower under a defensive one;
 * at 100% the enemy capitulates: the mod's capitulation event, the war lines stop,
-  its states become the player's and it leaves the world.
+  its states become the player's and it leaves the world;
+* attacking is not free: under an offensive posture at fewer than ``ATTACK_RATIO``
+  player divisions to each enemy one, the player loses divisions every day, more the
+  worse the ratio;
+* conquest is shared: three countries fight beside the player, and once a war has run
+  ``ALLY_FOUGHT_DAYS`` days the player takes only ``PEACE_SHARE`` of the enemy's
+  states at the peace, the rest going to those allies.
 
 What it cannot show is whether the real AI acts on a directive at all
 (docs/campaign.md lists that among the things only the live run can prove).
@@ -44,6 +50,15 @@ RESEARCH_DAYS = 60
 #: Days between two new divisions, and the share of a conquered army that is added.
 DIVISION_EVERY = 10
 CONQUEST_ARMY_SHARE = 0.25
+#: Strength ratio (player divisions over enemy) an offensive needs to be free of losses.
+ATTACK_RATIO = 1.5
+#: Share of the player's divisions lost a day at ratio 0; it falls to nothing at ATTACK_RATIO.
+ATTRITION_PER_DAY = 0.004
+#: Allies, the days a war must run for them to have fought in it, and the player's
+#: share of a conquered country's states when they did.
+ALLY_COUNT = 3
+ALLY_FOUGHT_DAYS = 30
+PEACE_SHARE = 0.7
 
 
 @dataclass
@@ -67,6 +82,14 @@ class FakeAI:
             tag: FakeCountry(tag, states=rng.randint(3, 16), divisions=rng.randint(6, 40))
             for tag in modgen.DEFAULT_TAGS if tag != game.country
         }
+        self.allies: dict[str, int] = {
+            tag: 0 for tag in rng.sample(sorted(self.countries), ALLY_COUNT)}
+        #: Fractional divisions lost to attacking too weak, carried between days.
+        self._attrition = 0.0
+        #: tag -> days the war against it has run.
+        self._war_days: dict[str, int] = {}
+        #: Divisions lost to attrition, for tests.
+        self.divisions_lost = 0
         self.player_states = START_STATES
         #: States the player controls without owning (occupied, not yet annexed).
         self.occupied_states = 0
@@ -142,11 +165,34 @@ class FakeAI:
         factor = {"offensive": 1.5, "defensive": 0.7}.get(posture or "", 1.0)
         return 0.004 * ratio * factor
 
+    def _attrit(self, tag: str) -> None:
+        """Divisions lost to attacking at a ratio under ``ATTACK_RATIO``."""
+        game = self.game
+        posture = game.theater_postures.get(tag) or game.global_posture
+        if posture != "offensive":
+            return
+        ratio = self.player_divisions / max(1, self.countries[tag].divisions)
+        if ratio >= ATTACK_RATIO:
+            return
+        self._attrition += self.player_divisions * ATTRITION_PER_DAY * (1 - ratio / ATTACK_RATIO)
+        lose = min(int(self._attrition), max(0, self.player_divisions - 1))
+        if lose:
+            self._attrition -= lose
+            self.divisions_lost += lose
+            for group in game.world.state.divisions:
+                take = min(group.count, lose)
+                group.count -= take
+                lose -= take
+                if not lose:
+                    break
+
     def _fight(self) -> None:
         for war in list(self.game.world.state.wars):
             country = self.countries.get(war.against)
             if country is None:
                 continue
+            self._war_days[country.tag] = self._war_days.get(country.tag, 0) + 1
+            self._attrit(country.tag)
             war.surrender_progress = min(1.0, (war.surrender_progress or 0.0) + self._rate(war.against))
             if war.surrender_progress >= 1.0:
                 self._capitulate(country)
@@ -155,7 +201,16 @@ class FakeAI:
         game = self.game
         game.capitulation(country.tag)
         self.capitulated.append((game.date, country.tag))
-        self.player_states += country.states
+        taken = country.states
+        if self._war_days.get(country.tag, 0) >= ALLY_FOUGHT_DAYS and len(self.allies) > 0:
+            taken = max(1, round(country.states * PEACE_SHARE))
+            for i, tag in enumerate(sorted(self.allies)):
+                ally = self.countries.get(tag)
+                if ally is not None and tag != country.tag:
+                    ally.states += (country.states - taken) // len(self.allies) + (
+                        1 if i < (country.states - taken) % len(self.allies) else 0)
+        self.player_states += taken
+        self._war_days.pop(country.tag, None)
         self._add_divisions(max(1, round(country.divisions * CONQUEST_ARMY_SHARE)))
         del self.countries[country.tag]
         game.end_war(country.tag)

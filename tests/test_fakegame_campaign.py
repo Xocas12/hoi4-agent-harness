@@ -147,3 +147,39 @@ def test_the_harness_flag_can_be_cleared_again(game, keys):
     assert game.visible
     run_lines(game, keys, "effect GER llm_bridge_unmark_harness")
     assert not game.visible and "llmb_harness" not in game.flags
+
+
+def _war_game(tmp_path, name, posture, player_divisions, enemy_divisions):
+    g = FakeGame(tmp_path / name / "user", country="GER", variance=0)
+    g.human_ai, g.flags = True, {"llmb_harness"}
+    g.directives, g.global_posture = ["invade POL"], posture
+    g.world.state.divisions[0].count = player_divisions
+    g.ai.countries["POL"].divisions = enemy_divisions
+    return g
+
+
+def test_attacking_too_weak_costs_divisions_and_attacking_strong_does_not(tmp_path):
+    weak = _war_game(tmp_path, "weak", "offensive", 20, 30)
+    strong = _war_game(tmp_path, "strong", "offensive", 60, 30)
+    careful = _war_game(tmp_path, "careful", "defensive", 20, 30)
+    for g in (weak, strong, careful):
+        for _ in range(60):
+            g.tick_day()
+    assert weak.ai.divisions_lost > 0
+    assert strong.ai.divisions_lost == 0 and careful.ai.divisions_lost == 0
+    assert weak.ai.player_divisions >= 1
+
+
+def test_allies_who_fought_take_part_of_the_conquest(tmp_path):
+    g = _war_game(tmp_path, "ally", None, 80, 10)
+    g.ai.countries["POL"].states = 10
+    others = [t for t in g.ai.countries if t != "POL"][:3]
+    g.ai.allies = {t: 0 for t in others}
+    before = sum(g.ai.countries[t].states for t in others)
+    for _ in range(2000):
+        g.tick_day()
+        if g.ai.capitulated:
+            break
+    assert g.ai.capitulated
+    assert g.ai.player_states == 30 + 7  # 70% of ten states
+    assert sum(g.ai.countries[t].states for t in others) == before + 3
