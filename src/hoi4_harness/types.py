@@ -313,6 +313,11 @@ class GameState:
     #: model invented a "-13/day bleed from occupation" (overnight campaign, 2026-11-22).
     pp_per_day: float | None = None
     pp_trend_days: int | None = None
+    #: Change a month of a slow-moving number (manpower, surrender_progress) over up to
+    #: TREND_DAYS of readings, and over how many days. Live 11-29 manpower fell from 1.27M to 0 over
+    #: a year while every brief showed only the current number.
+    trends: dict = field(default_factory=dict)
+    trend_days: int | None = None
     stability: float = 0.0
     war_support: float = 0.0
     manpower: int = 0
