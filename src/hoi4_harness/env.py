@@ -552,6 +552,13 @@ class HOI4Env:
 
     def _annotate(self, call: ActionCall, result: ActionResult) -> ActionResult:
         result = targets.annotate(call, result)
+        if result.ok and call.name == "set_front_order" and call.arguments.get("order") == "invade":
+            note = self._invasion_preflight(str(call.arguments.get("state", "")))
+            if note:
+                import dataclasses
+
+                return dataclasses.replace(result, message=f"{result.message} {note}".strip())
+            return result
         if not (result.ok and call.name == "set_ai_directive"
                 and call.arguments.get("directive") in self.WAR_DIRECTIVES):
             return result
@@ -561,6 +568,36 @@ class HOI4Env:
         import dataclasses
 
         return dataclasses.replace(result, message=f"{result.message} {note}".strip())
+
+    def _state_id(self, ident: str) -> int | None:
+        if ident.strip().isdigit():
+            return int(ident.strip())
+        index = getattr(self, "index", None)
+        for sid, info in (getattr(index, "states", None) or {}).items():
+            if info is not None and getattr(info, "name", "") and info.name.lower() == ident.strip().lower():
+                return int(sid)
+        return None
+
+    def _invasion_preflight(self, ident: str) -> str:
+        """#246 item 23: what a naval invasion at a state needs (common/defines: 60 days to plan,
+        4 divisions per invasion, one planned at a time, before techs and doctrines), and whether
+        the state has a coast at all (the map's province table)."""
+        text = ("Naval invasion: about 60 days to prepare, at most 4 divisions and one invasion "
+                "planned at a time (more with transport techs and doctrine), convoys to carry them "
+                "and naval superiority over the crossing, or the landing fails at sea.")
+        state = self.adapter.read_state()
+        if state.known("convoys") and state.convoys is not None:
+            text += f" You have {state.convoys} convoys."
+        layer = getattr(self.world, "layer", None) if self.world is not None else None
+        sid = self._state_id(ident)
+        found = layer.states.get(sid) if layer is not None and sid is not None else None
+        if found is not None:
+            coastal = [p for p in getattr(found, "provinces", []) or []
+                       if getattr(layer.provinces.get(p), "coastal", False)]
+            if not coastal:
+                text = (f"State {ident} has no coastal province: it cannot be invaded from the sea. "
+                        "Pick a coastal state. ") + text
+        return text
 
     def _war_preflight(self, tag: str) -> str:
         """Who a war on ``tag`` brings in, from the newest save, and which standing avoid_war it
