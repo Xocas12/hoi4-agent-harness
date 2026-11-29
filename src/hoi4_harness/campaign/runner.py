@@ -549,13 +549,20 @@ class CampaignSupervisor(Supervisor):
                 self.loop.transcript.write("guidance", date=state.date, id=item.id,
                                            ts=item.ts, text=item.text)
         if self.loop is not None:
-            self.loop.policy.pending_wake = self.guidance.wake_reason()
+            chat = getattr(self.loop.env, "chat", None)
+            said = chat.wake_reason() if chat is not None else None
+            if said:
+                self.log.line(f"chat: {said}")
+            self.loop.policy.pending_wake = self.guidance.wake_reason() or said
 
     def after_turn(self, state: GameState, *, woke: bool, reason: str, actions: list[str],
                    tokens: int) -> None:
         if woke:
             self.guidance.shown()
             self.tracker.reviewed()
+            chat = getattr(self.loop.env, "chat", None) if self.loop is not None else None
+            if chat is not None:
+                chat.mark_seen()
         self.log.line(self.turn_line(state, woke, reason, actions, tokens))
         self._write_state(state)
 
@@ -937,6 +944,15 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
         from ..world import build_observer
 
         env.attach_world(build_observer(config, env.index, getattr(adapter, "fake_game", None)))
+    if config.chat and env.chat is None:
+        # #133: `hoi4-harness chat --to <TAG>` reaches the campaign's country. Live 11-29 a
+        # campaign with chat on never showed the message: only the co-op path attached it.
+        from ..chat import ChatChannel, ChatLog
+
+        tag = (config.country or "LLM").upper()
+        env.attach_chat(ChatChannel(ChatLog(config.chat_path), tag, run_dir / "chat_seen.json"))
+        log.line(f"chat: on for {tag} (hoi4-harness chat --to {tag} \"...\"); a direct "
+                 "message wakes the model")
     watchdog = getattr(adapter, "watchdog", None)
     patient = getattr(adapter, "patient_focus", None)
     if patient is not None:
@@ -985,7 +1001,15 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
         loop.memory.briefing = first[0]
     env.brief_hooks.append(supervisor.guidance.brief_lines)
     if hasattr(adapter, "interrupt"):
-        adapter.interrupt = supervisor.guidance.waiting
+        chat = env.chat
+        if chat is None:
+            adapter.interrupt = supervisor.guidance.waiting
+        else:
+            # A direct chat message ends the wait as guidance does (#133). Both are asked, so
+            # neither hides the other's news.
+            def interrupt(guide=supervisor.guidance.waiting, talk=chat.waiting) -> bool:
+                return bool(guide()) | bool(talk())
+            adapter.interrupt = interrupt
     if resume and loop.report.resumed_from:
         log.line(f"resuming: {loop.report.turns} turns already played, "
                  f"${loop.budget.spend.usd:.2f} already spent")
