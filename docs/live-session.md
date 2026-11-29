@@ -1072,6 +1072,14 @@ paused.
 
 ### 14c. Event and news windows in independent mode (#125)
 
+**Run live 2026-11-29 (1.20, GER 1936): the OCR probe is the simpler route.** With
+`"event_windows": {"ocr": true, "policy": "model"}` no pixel needs measuring: the probe reads the
+game window, takes a "World News" title for a news window and a lone "Ok" (OCR: "0k") for a popup,
+and clicks the Ok where it was read. A pixel probe for country events can be added beside it. In
+that run a news window and a popup behind it were closed before `start_research`, and
+`events.jsonl` recorded both (docs/results/live-2026-11-28.md, "Run A"). The pixel-probe steps
+below remain for a game where OCR is not available.
+
 (Reading the open event and choosing its option, instead of the blind first option, is
 `docs/events.md`, with its own live steps; this section is the blind guard it falls back to.)
 
