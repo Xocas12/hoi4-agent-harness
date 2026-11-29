@@ -54,7 +54,14 @@ def own_surrender_text(state: GameState) -> str:
     value = getattr(state, "surrender_progress", None)
     if value is None or value < 0.005:
         return ""
-    return f"YOUR OWN surrender progress {value * 100:.0f}% (100% = you capitulate)"
+    text = f"YOUR OWN surrender progress {value * 100:.0f}% (100% = you capitulate)"
+    ws = getattr(state, "war_support", None)
+    if ws is not None and ws < 0.5 and state.known("war_support"):
+        # War support under 50% lowers the surrender limit by up to 30%
+        # (common/modifiers/00_static_modifiers.txt; #246 item 6): capitulation comes sooner.
+        text += (f"; war support {ws * 100:.0f}% is under 50%, which lowers your surrender limit "
+                 "(up to -30%): you capitulate earlier than 100% suggests")
+    return text
 
 
 def trend_text(state: GameState) -> str:

@@ -48,3 +48,12 @@ def test_the_highest_mark_passed_is_named_and_unknown_is_not_a_crossing():
     assert surrender_crossed(GameState(), GameState(surrender_progress=0.8)) is None
     assert surrender_crossed(None, GameState(surrender_progress=0.8)) is None
     assert surrender_crossed(GameState(surrender_progress=0.8), GameState(surrender_progress=0.5)) is None
+
+
+def test_246_low_war_support_says_the_surrender_limit_is_lower():
+    from hoi4_harness.observation.delta import own_surrender_text
+
+    low = GameState(surrender_progress=0.4, war_support=0.3)
+    assert "war support 30% is under 50%, which lowers your surrender limit" in own_surrender_text(low)
+    high = GameState(surrender_progress=0.4, war_support=0.7)
+    assert "surrender limit" not in own_surrender_text(high)
