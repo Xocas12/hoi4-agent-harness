@@ -352,6 +352,20 @@ class GameRestarter:
         except RestartFailed as exc:
             raise RestartFailed(self._explain(str(exc))) from exc
 
+    def load(self, save: Path) -> RestartResult:
+        """Load ``save`` from the menus (the benchmark): ``save`` must be the newest file in the
+        save folder, so it is the top of the Load list. Kills the known game first if one runs."""
+        try:
+            self.save_used = save
+            pids = self.s.find_pids(self.process_name)
+            if pids:
+                self._kill(self._known_pid())
+            new_pid = self._launch()
+            self._wait_for_window()
+            return self._walk(save, new_pid)
+        except RestartFailed as exc:
+            raise RestartFailed(self._explain(str(exc))) from exc
+
     def _restart(self, requested_at: float) -> RestartResult:
         save = self.wait_for_save(requested_at)
         self.save_used = save
@@ -359,6 +373,9 @@ class GameRestarter:
         self._kill(pid)
         new_pid = self._launch()
         self._wait_for_window()
+        return self._walk(save, new_pid)
+
+    def _walk(self, save: Path, new_pid: int) -> RestartResult:
         result = RestartResult(save=save, pid=new_pid)
         for key, label, point in MENU_STEPS:
             before = self.s.log_signature() if key in ("load", "load_button") else None

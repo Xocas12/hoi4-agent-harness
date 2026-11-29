@@ -586,6 +586,46 @@ def cmd_sensing_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bench(args: argparse.Namespace) -> int:
+    """Step 1 of the plan: fixed saves, the model against the game's AI alone (bench.py)."""
+    import json as _json
+
+    from . import bench as BN
+
+    runs = Path(args.runs)
+    if args.report:
+        print(BN.report(BN.read_results(runs)))
+        return 0
+    base = _json.loads(Path(args.profile).read_text(encoding="utf-8"))
+    config = HarnessConfig.from_file(args.profile)
+    config.dry_run = False
+    if args.game_dir:
+        config.game_dir = Path(args.game_dir)
+    from .adapters.savegame import find_save_dir
+    from .campaign.restart import build_for_run
+
+    save_dir = Path(config.save_dir) if config.save_dir else find_save_dir()
+    scenarios = BN.load_scenarios(Path(args.scenarios))
+    if args.only:
+        wanted = {k.strip() for k in args.only.split(",")}
+        scenarios = [s for s in scenarios if s.key in wanted]
+    env = _env_from_config(config)
+    state: dict = {}
+    restarter = build_for_run(config, env.adapter, print, lambda: state,
+                              lambda **kw: state.update(kw), save_dir)
+    if restarter is None:
+        print("bench: no live game driver (a fake game or no input driver); nothing run")
+        return 2
+    arms = [a.strip() for a in args.arms.split(",") if a.strip() in BN.ARMS]
+    for scn in scenarios:
+        for rep in range(1, args.repeats + 1):
+            for arm in arms:
+                BN.run_one(scn, arm, rep, base=base, save_dir=save_dir, game_dir=config.game_dir,
+                           runs_root=runs, load_game=restarter.load)
+    print(BN.report(BN.read_results(runs)))
+    return 0
+
+
 def cmd_review_run(args: argparse.Namespace) -> int:
     """#219: a model reads a finished run and writes mistakes and fixes (review.md)."""
     from .review import DEFAULT_BUDGET, review_run
@@ -2343,6 +2383,20 @@ def build_parser() -> argparse.ArgumentParser:
     sens.add_argument("--limit", type=int, default=0)
     sens.add_argument("--print", dest="print_report", action="store_true")
     sens.set_defaults(func=cmd_sensing_audit)
+
+    bn = sub.add_parser(
+        "bench", help="the benchmark: fixed saves played by the model and by the game's AI alone, "
+                      "scored on the outcome (bench.py)")
+    bn.add_argument("--scenarios", default="bench/scenarios.json", metavar="PATH")
+    bn.add_argument("--profile", default="bench/profile.json", metavar="PATH",
+                    help="the base campaign profile (the model arm as it is)")
+    bn.add_argument("--arms", default="ai,model", help="ai, model or both (default both)")
+    bn.add_argument("--repeats", type=int, default=1)
+    bn.add_argument("--only", default="", help="comma-separated scenario keys")
+    bn.add_argument("--runs", default="runs/bench", metavar="PATH")
+    bn.add_argument("--game-dir", dest="game_dir", metavar="PATH")
+    bn.add_argument("--report", action="store_true", help="print the table of results and stop")
+    bn.set_defaults(func=cmd_bench)
 
     rev = sub.add_parser(
         "review-run", help="after a campaign: a model reads the run and writes review.md "

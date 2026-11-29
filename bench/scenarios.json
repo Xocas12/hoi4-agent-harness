@@ -1,0 +1,13 @@
+{
+  "note": "Save names are files in the local HOI4 save folder (1.20.1). Replace them with your own: the scenario is the save, the country and how long to play. Keep months short: a game month takes minutes of wall time and the model arm costs calls.",
+  "scenarios": [
+    {"key": "ger-1936-economy", "save": "GER_1936_01_01_12.hoi4", "country": "GER", "months": 12,
+     "note": "Peace: does the economy and army grow faster than the AI's own plan?"},
+    {"key": "ger-1939-poland", "save": "GER_1939_08_24_04.hoi4", "country": "GER", "months": 6,
+     "note": "The war starts: Poland, then the West stays quiet or not."},
+    {"key": "spr-1936-civil-war", "save": "SPR_1936_09_03_16.hoi4", "country": "SPR", "months": 9,
+     "note": "Republican Spain in the civil war: front management under pressure."},
+    {"key": "chi-1938-survive", "save": "CHI_1938_07_25_14.hoi4", "country": "CHI", "months": 9,
+     "note": "China against Japan: hold, do not lose the core."}
+  ]
+}
