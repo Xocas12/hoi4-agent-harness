@@ -21,6 +21,7 @@ space bar the clock already used; nothing here presses Escape.
 from __future__ import annotations
 
 import json
+import re
 import time
 import traceback
 from collections.abc import Callable
@@ -784,6 +785,35 @@ class CampaignSupervisor(Supervisor):
         for line in path_rule_lines(choice, found):
             self.log.line(line)
 
+    def rules_brief_lines(self, state: GameState) -> list[str]:
+        """#246 item 30: the game's difficulty and rules, from the first recovery save's header
+        (read once, kept in the run state). Said every full brief: they decide what the AI does."""
+        kept = load_state(self.run_dir)
+        if "difficulty" not in kept and self.saves is not None and self.saves.save_dir is not None:
+            saves = self.saves.data.get("saves") or []
+            if saves:
+                found = None
+                try:
+                    with open(self.saves.save_dir / saves[0]["name"], "rb") as handle:
+                        head = handle.read(4096).decode("utf-8", errors="replace")
+                    m = re.search(r'^difficulty="?(\w+)"?', head, re.M)
+                    found = m.group(1) if m else None
+                except OSError:
+                    found = None
+                save_state(self.run_dir, difficulty=found)
+                kept["difficulty"] = found
+        bits = []
+        if kept.get("difficulty"):
+            bits.append(f"difficulty {kept['difficulty']}")
+        if kept.get("historical_ai") is not None:
+            bits.append("historical AI focuses " + ("ON (the other countries follow history)"
+                                                    if kept["historical_ai"] else
+                                                    "OFF (the other countries may go off history)"))
+        rule = kept.get("path_rule_in_save")
+        if rule:
+            bits.append(f"path rule {rule}")
+        return ["Game rules: " + "; ".join(bits)] if bits else []
+
     def _note_historical(self) -> None:
         if self.saves is None or "historical_ai" in load_state(self.run_dir):
             return
@@ -1133,6 +1163,7 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
     save_state(run_dir, save_dir=str(_save_dir(config) or ""))
     supervisor = CampaignSupervisor(config, env, tracker, log, run_dir, watchdog)
     env.brief_hooks.append(supervisor.mission_brief_lines)
+    env.brief_hooks.append(supervisor.rules_brief_lines)
     supervisor.briefing = brief_run
     supervisor.sleep = sleep
     if config.campaign_on_memory == "restart":
