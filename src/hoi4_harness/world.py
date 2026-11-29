@@ -1273,7 +1273,41 @@ class WorldObserver:
         standing = Standing(self.run_dir).line(lambda s: _state_name(self.index, s))
         steers = SteerStanding(self.run_dir).line()
         lines += [line for line in (standing, steers) if line]
+        lines += self.fuel_lines(pic)
         return lines + self.intent_lines(state) + self.event_lines(state)
+
+    def fuel_lines(self, pic) -> list[str]:
+        """Fuel a day between the saves read (#246 item 11). The save's own fuel_gain and fuel_cost
+        read 2 and 0 in every save checked (11-29) while Germany's stock rose 130k in 149 days,
+        so the rate comes from the stock across saves, not from those fields."""
+        world = getattr(pic, "world", None) if pic is not None else None
+        full = getattr(world, "full", None) if world is not None else None
+        own = full.countries.get(self.me) if full is not None else None
+        fuel = ((getattr(own, "economy", None) or {}).get("fuel") or {}) if own is not None else {}
+        if not fuel.get("max") or not pic.date:
+            return []
+        seen = getattr(self, "_fuel_seen", None)
+        if seen is None:
+            seen = self._fuel_seen = {}
+        seen[pic.date] = float(fuel.get("stock", 0))
+        dates = sorted(seen)[-8:]
+        self._fuel_seen = {d: seen[d] for d in dates}
+        try:
+            days = (date.fromisoformat(dates[-1]) - date.fromisoformat(dates[0])).days
+        except ValueError:
+            return []
+        if days < 14:
+            return []
+        rate = (seen[dates[-1]] - seen[dates[0]]) / days
+        if abs(rate) < 1:
+            return []
+        text = f"  Fuel trend (between saves): {rate:+,.0f} a day over {days} days"
+        if rate < 0 and seen[dates[-1]] > 0:
+            text += f", empty in about {seen[dates[-1]] / -rate:.0f} days at this rate"
+        low = fuel["max"] and seen[dates[-1]] / fuel["max"] < 0.25
+        if low:
+            text += "; under 25% of capacity, armies lose performance"
+        return [text]
 
     #: A few words that mark a country's own events beside its tag (germany_mefo_bills.1).
     EVENT_HINTS = {"GER": ("germany", "german"), "SOV": ("soviet", "ussr"), "ENG": ("britain",
