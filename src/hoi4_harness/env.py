@@ -282,9 +282,37 @@ class HOI4Env:
                 if info is not None and info.name:
                     entry.name = f"{info.name} ({entry.state})"
 
+    def _focus_left(self, state: GameState) -> None:
+        """#246 item 25: days left on the running focus, from the newest save and the tree, when
+        the reader does not give it (the log reader sees which focus runs, not how far along)."""
+        mine = getattr(self, "_focus_estimated", False)
+        if getattr(state, "focus_days_remaining", None) is not None and not mine:
+            return                         # the reader's own number (a save reader, the fake game)
+        if mine:
+            state.focus_days_remaining = None  # the reader's state object persists: never stale
+        if not state.national_focus:
+            return
+        index = getattr(self, "index", None)
+        world = getattr(self.world, "world", None) if self.world is not None else None
+        full = getattr(world, "full", None)
+        tag = (state.country or "").upper()
+        country = getattr(full, "countries", {}).get(tag) if full is not None else None
+        if index is None or country is None:
+            return
+        from .pathchoice import focus_days_left
+
+        try:
+            state.focus_days_remaining = focus_days_left(
+                index, tag, getattr(country, "decisions", None), state.national_focus,
+                getattr(world, "date", None), state.date)
+            self._focus_estimated = state.focus_days_remaining is not None
+        except Exception:  # noqa: BLE001 - an estimate that fails leaves the field unknown
+            return
+
     def observe(self, notes: list[str] | None = None, *, remember: bool = True) -> Observation:
         state = self.adapter.read_state()
         self._name_states(state)
+        self._focus_left(state)
         observation = self.builder.build(
             state,
             turn=self.turn,
