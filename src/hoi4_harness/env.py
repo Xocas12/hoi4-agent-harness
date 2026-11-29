@@ -552,6 +552,14 @@ class HOI4Env:
 
     def _annotate(self, call: ActionCall, result: ActionResult) -> ActionResult:
         result = targets.annotate(call, result)
+        if (result.ok and call.name == "set_front_order"
+                and call.arguments.get("order") in ("push", "attack")):
+            note = self._fort_note(str(call.arguments.get("state", "")))
+            if note:
+                import dataclasses
+
+                return dataclasses.replace(result, message=f"{result.message} {note}".strip())
+            return result
         if not (result.ok and call.name == "set_ai_directive"
                 and call.arguments.get("directive") in self.WAR_DIRECTIVES):
             return result
@@ -561,6 +569,23 @@ class HOI4Env:
         import dataclasses
 
         return dataclasses.replace(result, message=f"{result.message} {note}".strip())
+
+    def _fort_note(self, ident: str) -> str:
+        """#246 item 24: a push or attack order on a state with forts at FORT_WARN or more."""
+        from .battles import FORT_WARN
+
+        world = getattr(self.world, "world", None) if self.world is not None else None
+        layer = getattr(self.world, "layer", None) if self.world is not None else None
+        sid = int(ident) if ident.strip().isdigit() else None
+        found = layer.states.get(sid) if layer is not None and sid is not None else None
+        forts = getattr(world, "forts", None) or {}
+        if found is None or not forts:
+            return ""
+        top = max((forts.get(p, 0) for p in getattr(found, "provinces", []) or []), default=0)
+        if top < FORT_WARN:
+            return ""
+        return (f"State {ident} has forts up to level {top}: an attack into them bleeds; bring "
+                "artillery, engineers and air support, or push where the line has no forts.")
 
     def _war_preflight(self, tag: str) -> str:
         """Who a war on ``tag`` brings in, from the newest save, and which standing avoid_war it

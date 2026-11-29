@@ -134,6 +134,8 @@ class World:
     vp: dict[int, int] = field(default_factory=dict)
     #: Supply hub and railway levels by province (the logistics screen): province -> (hub, rail).
     logistics: dict[int, tuple[int, int]] = field(default_factory=dict)
+    #: Land fort level by province (``bunker``), for battles and push orders (#246 item 24).
+    forts: dict[int, int] = field(default_factory=dict)
     full: object | None = None
     full_error: str | None = None
     #: The observed country's own tank, ship and plane designs (designers.Variant).
@@ -215,7 +217,8 @@ def read_states(text: str) -> dict[int, StatePicture]:
     return out
 
 
-def read_provinces(text: str) -> tuple[dict[int, str], dict[int, int], dict[int, tuple[int, int]]]:
+def read_provinces(text: str, forts: dict[int, int] | None = None
+                   ) -> tuple[dict[int, str], dict[int, int], dict[int, tuple[int, int]]]:
     """``provinces={ N={ controller=TAG victory_points=V buildings={ supply_node={ level } } } }``:
     who holds a province that is not its state's owner's, the victory points (the map's numbers),
     and the supply hubs and railways (province buildings, not state ones)."""
@@ -237,6 +240,10 @@ def read_provinces(text: str) -> tuple[dict[int, str], dict[int, int], dict[int,
             hub, rail = _level(buildings.get("supply_node")), _level(buildings.get("rail_way"))
             if hub or rail:
                 logistics[ident] = (hub, rail)
+            fort = _level(buildings.get("bunker"))
+            if fort and forts is not None:
+                # Land forts (#246 item 24), public on the map; coastal_bunker is a separate key.
+                forts[ident] = fort
     return controllers, points, logistics
 
 
@@ -506,7 +513,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                   path=path, player=head.get("player") if isinstance(head.get("player"), str) else None)
     world.date = sg.save_date(world.date) if world.date else None
     world.states = read_states(text)
-    world.controllers, world.vp, world.logistics = read_provinces(text)
+    world.controllers, world.vp, world.logistics = read_provinces(text, world.forts)
     full_templates = _read_templates(text)
     templates = {tag: {k: v[0] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
     groups = {tag: {k: v[1] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
