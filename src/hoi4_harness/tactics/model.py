@@ -126,6 +126,10 @@ class Division:
     encircled: bool = False
     encircled_hours: int = 0
     supply: float = 1.0
+    #: Dug-in levels (0 to dig_in_cap): a division that stays put digs in; moving resets it.
+    dig_in: float = 0.0
+    #: Planning bonus to attack (0 to planning_max) earned by holding an attack order.
+    planning: float = 0.0
 
     @property
     def strength_frac(self) -> float:

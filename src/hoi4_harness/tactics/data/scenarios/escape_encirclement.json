@@ -350,7 +350,8 @@
   {
    "side": "B",
    "template": "inf_9",
-   "province": "c2r0"
+   "province": "c2r0",
+   "count": 2
   },
   {
    "side": "B",
@@ -361,7 +362,8 @@
   {
    "side": "B",
    "template": "inf_9",
-   "province": "c2r2"
+   "province": "c2r2",
+   "count": 2
   },
   {
    "side": "B",
