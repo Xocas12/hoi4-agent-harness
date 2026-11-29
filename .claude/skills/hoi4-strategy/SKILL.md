@@ -81,8 +81,8 @@ The words that recur:
 ## Politics: political power, stability, war support
 
 - **Political power** pays for laws, advisors, decisions and war goals. It is the scarcest currency early, and a decision that compounds (a factory, a construction bonus, a research bonus) is worth more taken now than later.
-- **Stability** keeps factory output and political power up and prevents unrest.
-- **War support** gates mobilisation laws and war declarations, and sets how readily people accept losses.
+- **Stability** above the middle raises factory output, cuts consumer goods and adds political power; below it costs output and political power (numbers in the vanilla part below).
+- **War support** gates mobilisation laws and war declarations. Low war support slows mobilisation, cuts command power and lowers the surrender limit: a low-war-support country capitulates sooner (numbers in the vanilla part below).
 - Both move with focuses, decisions, events, ideology and war. A democracy at peace usually cannot mobilise or declare war freely.
 - **Ideology.** Governments differ in what they can do: justify war goals, join factions, use some laws, puppet and annex. Mods often add their own ideologies and coups. A country's government constrains its plan before anything else does.
 
@@ -109,7 +109,7 @@ The sea decides three things: who can move supply, trade and armies across water
 
 **Naval dominance (supremacy) per region.** Each sea region tracks how much naval power each side has there. Dominance comes from ships on missions in the region (the mission type weights it), and from bases, air bases and radar around it. It is slowly won and lost, and it is judged against intelligence: a side that cannot see the enemy counts for less. A side whose dominance is high enough over its enemies controls the region.
 What control gates:
-- convoys cannot pass through a region the enemy controls, so supply, trade and lend-lease by sea die there;
+- convoys in a region the enemy controls are hunted and sunk, so supply, trade and lend-lease by sea bleed there (whether they are blocked outright is unverified);
 - naval invasions need the sea around the landing, or they are slaughtered on the way;
 - mines, positioning and recovery all improve for the controlling side;
 - the air above the sea and the ships below it feed each other, since bombers punish ships and ships carry or cover aircraft.
@@ -132,7 +132,7 @@ What control gates:
 
 **Air regions, bases and range.** Air power works through air regions. Wings are based at air bases, and each base can operate only so many planes for its level, so too many planes in one base cripple all of them. A wing flies missions only into regions in its range. Move wings forward, as the front moves, or the range runs out.
 
-**Superiority.** Air superiority in a region is the balance of the fighters fighting for it. The side with superiority gives its ground troops an attack and defence bonus, protects its supply and bombers, and brings the enemy's reinforcement and entrenchment down. It is why air multiplies everything below it. Fighters win it, and the others only operate well once it is won.
+**Superiority.** Air superiority in a region is the balance of the fighters fighting for it. The side without it suffers: its troops lose defence, breakthrough and speed (numbers in the vanilla part below). The attack bonus to ground troops comes from close air support. Superiority also protects your supply and bombers. It is why air multiplies everything below it. Fighters win it, and the others only operate well once it is won.
 
 **Missions.**
 - **Air superiority.** Fighters fight for the region.
@@ -214,7 +214,7 @@ What control gates:
 - **Factions (current rules).** The faction leader sets the rules for the faction (who may join, who may declare war, who must be called, how peace is handled, how a leader is replaced) and picks faction goals. Goals reward members when met. Members contribute (manpower, industry, projects) to faction power. Leaders can be replaced by a member with enough influence.
 - **Alliance as a chain.** A faction's wars become members' wars. Check each rule before joining.
 - **Truces.** After a war ends, a truce blocks a new declaration between the same sides for a while. Breaking it by joining a war costs political power.
-- **Peace conferences.** When a side capitulates, the winners meet to share what it held. War score is earned by fighting (ground damage, province capture, strategic bombing, ships and convoys sunk, lend-lease). A participant spends its score on bids for states, ships, puppets, liberation or a change of government. Bids on the same state raise each other's cost, and a state no-one else bids for is cheap, so claim early what you want most. A winner that did the fighting takes most. An ally that did little gets little.
+- **Peace conferences.** When a side capitulates, the winners meet to share what it held. War score is earned by fighting (ground damage, province capture, strategic bombing, ships and convoys sunk, lend-lease). A participant spends its score on bids for states, ships, puppets, liberation or a change of government. Bids on the same state raise each other's cost, and an uncontested bid still grows in cost each turn (see the numbers in the vanilla part below), so claim early what you want most. A winner that did the fighting takes most. An ally that did little gets little.
 
 ## Research and doctrines
 
@@ -296,7 +296,7 @@ Three DLC features let a country design its own equipment instead of taking the 
 
 ## Victory and surrender
 
-- **Surrender progress** is the share of the country's victory points, cores and states that the enemy holds. It is a score for the whole country, not a measure of land. The war ends in capitulation when it reaches the country's limit, and the limit is lower for a country with no cores.
+- **Surrender progress** comes from the victory points the country has lost, measured against its surrender limit. It is a score for the whole country, not a measure of land. The war ends in capitulation when it reaches the country's limit, and the limit is lower for a country with no cores.
 - **Capitulation.** The country stops fighting, its states pass to its occupiers' control, and part of its stockpiles pass to the winners. It may live on as an exile government if allies host it.
 - **Peace.** After capitulation the winners hold a peace conference, and the one who took the capital has a strong claim. A war can also end by white peace if nobody wants more.
 - **Winning the scenario.** A game has an end date and victory conditions. Many mods set their own (hold a number of points, own the world). Check the brief for what the playset calls victory.
@@ -348,16 +348,16 @@ Sources are marked. **[files]**: read from the 1.20 game files, so exact. **[not
 
 ## Numbers
 
-- **Combat width [files].** Plains, hills and desert 70; forest and jungle 60; mountain and marsh 50; urban 80. Each extra attack direction adds half the base again (35 on plains). Width over the limit costs 1% per point, up to -33%. Infantry, tank and motorised battalions are 2 wide, line artillery 3, support companies 0. Divisions of about 20 and 25-30 width fit most terrain well [community].
+- **Combat width [files].** Plains, hills and desert 70; forest and jungle 60; mountain and marsh 50; urban 80. Each extra attack direction adds half the base again (35 on plains). Width over the limit costs 1% per percent over (`COMBAT_OVER_WIDTH_PENALTY`), up to -33%: on a 50-width mountain, 2% for each point over. Infantry, tank and motorised battalions are 2 wide, line artillery 3, support companies 0. Divisions of about 20 and 25-30 width fit most terrain well [community].
 - **Economy laws [files].** Each step frees civilian factories and makes conversion cheaper:
 
   | Law | Consumer goods | Needs war support |
   |---|---|---|
   | Civilian Economy | 35% | |
-  | Low Mobilisation | 30% | |
+  | Low Mobilisation | 30% | over 15% |
   | Partial Mobilisation | 25% | over 25% |
   | War Economy | 20% | over 50%, and fascist or communist, or at war with an enemy that has over 40% of your industry |
-  | Total Mobilisation | 15% | at war and over 80%; costs 3% recruitable population |
+  | Total Mobilisation | 15% | at war, over 80%, and an enemy with over half your industry; costs 3% recruitable population |
 
   Every law change costs 150 political power. Take Partial early, and War Economy as soon as it is available. A democracy at peace cannot take War Economy.
 - **Trade laws [files].**
@@ -379,7 +379,9 @@ Sources are marked. **[files]**: read from the 1.20 game files, so exact. **[not
   | Scraping the Barrel | 25% |
 
   The higher laws cost factory output. Raise the law before manpower runs out, not after.
-- **War goals [files].** A war with a claim or core raises world tension by 10, one without by 14. Annexing states raises it further.
+- **Stability and war support [files].** Stability over 50% gives up to +20% factory output, -20% consumer goods and +10% political power; under 50%, up to -50% output and -20% political power. War support under 50% costs up to -50% mobilisation speed and -95% command power, and lowers the surrender limit by up to 30% (`common/modifiers/00_static_modifiers.txt`).
+- **Air superiority [files].** The side without it loses up to 35% defence and breakthrough and 30% speed; close air support gives the other side up to +25% attack (`defines` air superiority and CAS values).
+- **War goals [files].** Declaring a war with a war goal (a casus belli) raises world tension by 10, without one by 14; claims and cores change the tension of annexing. Annexing states raises it further.
 
 ## More numbers [files]
 
@@ -413,7 +415,7 @@ Each number below was read from the 1.20 install (`common/defines/00_defines.lua
 - **Rail.** Railways go to level 5. Base flow is 10, plus 5 per level (`RAILWAY_BASE_FLOW`, `RAILWAY_FLOW_PER_LEVEL`, `MAX_RAILWAY_LEVEL`). A captured railway cannot be used for 10 days (5 for a core state) (`RAILWAY_CONVERSION_COOLDOWN`).
 - **Hubs.** Fully motorising a hub costs 60 trucks and adds 2.2 to its reach (`SUPPLY_HUB_FULL_MOTORIZATION_TRUCK_COST`, `..._BONUS`).
 - **Fuel.** Countries start with 25% of the maximum, and the base capacity is 50,000 (`STARTING_FUEL_RATIO`, `BASE_FUEL_CAPACITY`). Armies start losing performance below 25% of fuel, then move at 0.4 speed and give 10% of their equipment stats with no fuel (`FUEL_PENALTY_START_RATIO`, `OUT_OF_FUEL_SPEED_MULT`, `OUT_OF_FUEL_EQUIPMENT_MULT`).
-- **Stacking.** A battle with more than 5 divisions on a side takes 2% per extra division (`COMBAT_STACKING_START`, `COMBAT_STACKING_PENALTY`).
+- **Stacking.** A battle with more than 5 divisions on a side, plus 3 for each extra attack direction, takes 2% per extra division (`COMBAT_STACKING_START`, `COMBAT_STACKING_EXTRA`, `COMBAT_STACKING_PENALTY`).
 
 ### Intelligence
 - **Agency.** Creating the agency takes 30 days and 5 factories, and each upgrade takes 30 days (`AGENCY_CREATION_DAYS`, `AGENCY_CREATION_FACTORIES`, `AGENCY_UPGRADE_DAYS`). Every 5 upgrades unlock an operative slot, up to one (`AGENCY_UPGRADE_PER_OPERATIVE_SLOT`, `MAX_OPERATIVE_SLOT_FROM_AGENCY_UPGRADES`). A spymaster needs 3 upgrades (`BECOME_SPYMASTER_MIN_UPGRADES`).
