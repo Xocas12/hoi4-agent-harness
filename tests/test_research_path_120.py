@@ -89,3 +89,17 @@ def research_keys(keylog):
         if keylog[i:i + 2] == ["y", "w"]:
             return keylog[i:]
     return keylog
+
+
+def test_3_a_failed_research_names_what_leads_to_the_technology():
+    """Live 11-29: excavation1 was clicked twice before construction1 was researched; the result
+    said only that it was not in a slot."""
+    from types import SimpleNamespace
+
+    from hoi4_harness.adapters.input_driver import research_hint
+
+    index = SimpleNamespace(tech_leads={"construction1": ["excavation1", "construction2"],
+                                        "basic_x": ["y"]})
+    assert "reached from construction1" in research_hint(index, "excavation1")
+    assert research_hint(index, "construction1") == ""          # a root: nothing to name
+    assert research_hint(None, "excavation1") == ""
