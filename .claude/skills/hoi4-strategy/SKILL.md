@@ -475,7 +475,7 @@ Read from the 1.20 install (`common/defines/00_defines.lua`, `common/units/equip
 
   Keep a reserve for a war goal or an urgent decision.
 - **Templates (after 1.19).**
-  - Holding infantry: about 20 width, with engineers, support artillery and anti-tank or anti-air as the enemy demands, plus heavy weapons in the regimental row.
+  - Holding infantry: about 20 width, with engineers, support artillery and anti-tank or anti-air as the enemy demands, plus a regimental support company in the regimental row (field guns, or an anti-tank or anti-air battery; checked against common/units in 1.20.1).
   - Assault infantry or armour: 25-35 width, with recon, engineers, logistics and a field hospital.
   - Garrison: the cheapest template, with military police.
 
