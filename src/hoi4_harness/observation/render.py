@@ -120,7 +120,11 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> s
             mp=_val(state, "manpower", lambda v: f"{v:,}"),
         )
     )
-    from .delta import own_surrender_text, trend_text
+    from .delta import own_surrender_text, pp_spend_text, trend_text
+
+    spent = pp_spend_text(state)
+    if spent:
+        lines.append(spent)
 
     surrender = own_surrender_text(state)
     if surrender:
