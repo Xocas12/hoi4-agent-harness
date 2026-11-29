@@ -397,12 +397,34 @@ class HOI4Env:
             return self.handover.enqueue(call, state.date, self.turn)
         return self._apply(call)
 
+    def _gone(self, call: ActionCall) -> ActionResult | None:
+        """A directive or posture at a country that owns no state in the newest save. Live 11-29
+        the model raised prepare_war and then declare_war on AUS for 66 days after Anschluss had
+        annexed it; nothing said Austria was gone."""
+        tag = targets.acted_on(call)
+        exists = getattr(self.world, "exists", None)
+        if tag is None or exists is None:
+            return None
+        try:
+            alive = exists(self.adapter.read_state(), tag)
+        except Exception:  # noqa: BLE001 - unknown is not gone
+            return None
+        if alive is not False:
+            return None
+        return ActionResult(
+            ok=False, action=call.name, call_id=call.call_id, error_kind="invalid_args",
+            message=f"{tag} owns no state in the newest save: it no longer exists (annexed, or "
+                    "never there). Nothing was done; aim at a country that exists.")
+
     def _refused(self, call: ActionCall) -> ActionResult | None:
         """The co-op and multiplayer refusals (coop.py): a domain the player holds, a country
         another person plays. Checked at queue time and again when a queued call runs."""
         named = targets.check(call)
         if named is not None:
             return named
+        gone = self._gone(call)
+        if gone is not None:
+            return gone
         why = refusal(self.config, call)
         if why is None:
             return None

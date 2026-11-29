@@ -1154,6 +1154,13 @@ class WorldObserver:
         except Exception as exc:  # noqa: BLE001 - a history that cannot be kept must not cost the brief
             world.full_error = world.full_error or f"fronts: {type(exc).__name__}: {exc}"
 
+    def exists(self, state: GameState, tag: str) -> bool | None:
+        """Whether ``tag`` owns a state in the newest save; None when no save was read."""
+        world = self.refresh(state)
+        if world is None or not world.states:
+            return None
+        return any(s.owner == tag.upper() for s in world.states.values())
+
     def guarantees(self, state: GameState) -> set[str] | None:
         """The countries this one guarantees in the newest save, or None when no save (or no
         full read of it) is there: the directive feedback compares this, so unknown stays
