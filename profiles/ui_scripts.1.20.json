@@ -31,13 +31,13 @@
         "click": "research.tech_point"
       },
       {
-        "wait": 0.8
+        "wait": 2.0
       },
       {
         "click": "research.confirm"
       },
       {
-        "wait": 0.8
+        "wait": 1.5
       },
       {
         "click": "research.mio_choice"

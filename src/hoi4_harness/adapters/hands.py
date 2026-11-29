@@ -56,8 +56,11 @@ RESEARCH_SCRIPT = [
 ]
 #: The 1.20 path (the same steps as profiles/ui_scripts.1.20.json): the technology opens a details
 #: popup whose Research button Return does not press, then the MIO chooser, which ignores Return.
-RESEARCH_SCRIPT_120 = RESEARCH_SCRIPT[:-3] + [
-    {"click": "research.confirm"}, {"wait": 0.8},
+RESEARCH_SCRIPT_120 = RESEARCH_SCRIPT[:-4] + [
+    # Live 11-29 on a loaded PC the details popup came up after 0.8 s and the Research click
+    # landed before it: the tech opened, nothing started. Two seconds, then the button.
+    {"wait": 2.0},
+    {"click": "research.confirm"}, {"wait": 1.5},
     {"click": "research.mio_choice"}, {"wait": 0.5},
 ]
 #: The version the 1.20 path is for.
