@@ -22,6 +22,15 @@ MAX_SAVE_AGE = 31
 class Fact:
     what: str        # "at war with ENG"
     token: str       # what the brief must contain to count as saying it ("ENG")
+    #: Instead of the token: a regex whose first group is a percentage, said when one match is
+    #: under ``under`` (stability shown as 70% does not say "stability is under 50%").
+    pattern: str = ""
+    under: float = 0.0
+
+    def said(self, brief: str) -> bool:
+        if self.pattern:
+            return any(float(m) < self.under for m in re.findall(self.pattern, brief, flags=re.I))
+        return self.token.lower() in brief.lower()
 
 
 def _save_date(path: Path) -> str | None:
@@ -76,9 +85,24 @@ def facts(text: str, me: str) -> list[Fact]:
     for guaranteed in sorted(set(re.findall(
             rf'guarantee=\{{\s*first="{re.escape(me)}"\s*second="(\w+)"', text))):
         out.append(Fact(f"you guarantee {guaranteed}", guaranteed))
+    _low_facts(block, out)
     if re.search(r"\n\t\tcapitulated=yes", block):
         out.append(Fact("you have capitulated", "capitulat"))
     return out
+
+
+def _low_facts(block: str, out: list[Fact]) -> None:
+    """#246 item 28: stability and war support under 50%, fuel under 25% of capacity (the fuel
+    penalty starts there, FUEL_PENALTY_START_RATIO)."""
+    for key, label in (("stability", "stability"), ("war_support", "war support")):
+        found = re.search(rf"\n\t\t{key}=([\d.]+)", block)
+        if found and float(found.group(1)) < 0.5:
+            out.append(Fact(f"{label} {float(found.group(1)) * 100:.0f}% (under 50%)", label,
+                            pattern=rf"{label}\D{{0,3}}(\d+(?:\.\d+)?)%", under=50))
+    fuel = re.search(r"fuel_status=\{\s*fuel=([\d.]+)\s*max_fuel=([\d.]+)", block)
+    if fuel and float(fuel.group(2)) > 0 and float(fuel.group(1)) / float(fuel.group(2)) < 0.25:
+        share = float(fuel.group(1)) / float(fuel.group(2))
+        out.append(Fact(f"fuel at {share * 100:.0f}% of capacity (under 25%)", "fuel"))
 
 
 def audit(run_dir: Path, save_dir: Path, me: str, limit: int = 0) -> list[dict]:
@@ -106,7 +130,7 @@ def audit(run_dir: Path, save_dir: Path, me: str, limit: int = 0) -> list[dict]:
             continue
         if path not in cache:
             cache[path] = facts(path.read_text(encoding="utf-8", errors="replace"), me)
-        missed = [f.what for f in cache[path] if f.token.lower() not in brief.lower()]
+        missed = [f.what for f in cache[path] if not f.said(brief)]
         rows.append({"date": when, "save": path.name, "save_age": age,
                      "facts": len(cache[path]), "missed": missed})
         if limit and len(rows) >= limit:
