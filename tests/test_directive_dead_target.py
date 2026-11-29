@@ -39,3 +39,12 @@ def test_a_directive_at_a_country_that_exists_goes_through():
 def test_without_a_save_nothing_is_refused_for_it():
     env = env_with([])
     assert env.act(ActionCall("set_ai_directive", {"directive": "prepare_war", "target": "AUS"})).ok
+
+
+def test_the_refusal_says_how_to_remove_a_standing_directive_at_the_gone_country():
+    env = env_with(["GER", "POL"])
+    assert env.act(ActionCall("set_ai_directive", {"directive": "invade", "target": "POL"})).ok
+    env.world.refresh = lambda state: SimpleNamespace(states={0: SimpleNamespace(owner="GER")})
+    result = env.act(ActionCall("set_ai_directive", {"directive": "ignore", "target": "POL"}))
+    assert not result.ok
+    assert "Your standing invade POL is moot now; clear_ai_directives removes it" in result.message
