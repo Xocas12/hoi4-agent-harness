@@ -452,7 +452,7 @@ class HOI4Env:
             )
         if result.ok:
             self._track_directive(call)
-        return targets.annotate(call, result)
+        return self._annotate(call, result)
 
     def run_handover(self) -> HandoverReport | None:
         """Run the queued actions if the player has granted a window.
@@ -495,13 +495,58 @@ class HOI4Env:
                 for call, result in zip(valid, results, strict=True):
                     if result.ok:
                         self._track_directive(call)
-                    out[id(call)] = targets.annotate(call, result)
+                    out[id(call)] = self._annotate(call, result)
             return [out[id(call)] for call in calls]
 
         report = self.handover.run(self.adapter.read_state, apply, apply_batch)
         if report is not None:
             self._last_handover = report
         return report
+
+    #: Directives that start or lead to a war: their result says who else the war brings in.
+    WAR_DIRECTIVES = ("declare_war", "prepare_war", "invade")
+
+    def _annotate(self, call: ActionCall, result: ActionResult) -> ActionResult:
+        result = targets.annotate(call, result)
+        if not (result.ok and call.name == "set_ai_directive"
+                and call.arguments.get("directive") in self.WAR_DIRECTIVES):
+            return result
+        note = self._war_preflight(str(call.arguments.get("target", "")).upper())
+        if not note:
+            return result
+        import dataclasses
+
+        return dataclasses.replace(result, message=f"{result.message} {note}".strip())
+
+    def _war_preflight(self, tag: str) -> str:
+        """Who a war on ``tag`` brings in, from the newest save, and which standing avoid_war it
+        breaks. Live 11-29 the model raised declare_war POL while holding avoid_war FRA and
+        avoid_war ENG; Poland's guarantees by both were in the save, shown nowhere, and the war
+        brought in 17 countries within the hour."""
+        defenders = getattr(self.world, "defenders", None)
+        if defenders is None or not tag:
+            return ""
+        try:
+            found = defenders(self.adapter.read_state(), tag)
+        except Exception:  # noqa: BLE001 - a note, never a reason to fail the action
+            return ""
+        if not found:
+            return ""
+        joiners = list(dict.fromkeys(found.get("guarantors", []) + found.get("faction", [])))
+        if not joiners:
+            return f"Before it starts: {tag} has no guarantor and no faction in the newest save."
+        bits = []
+        if found.get("guarantors"):
+            bits.append("guaranteed by " + ", ".join(found["guarantors"]))
+        if found.get("faction"):
+            bits.append(f"in the faction {found.get('faction_name') or '?'} with "
+                        + ", ".join(found["faction"]))
+        text = f"Before it starts: {tag} is " + "; ".join(bits) + ": a war on it brings them in."
+        vetoed = sorted(t for (d, t) in self.directives.standing if d == "avoid_war" and t in joiners)
+        if vetoed:
+            text += (f" You hold avoid_war {', '.join(vetoed)}: that keeps the AI from declaring on "
+                     "them, not them from joining; this war overrides it.")
+        return text
 
     def _track_directive(self, call: ActionCall) -> None:
         if call.name == "set_ai_directive":

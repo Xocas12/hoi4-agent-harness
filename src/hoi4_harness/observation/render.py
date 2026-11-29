@@ -120,11 +120,14 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> s
             mp=_val(state, "manpower", lambda v: f"{v:,}"),
         )
     )
-    from .delta import own_surrender_text
+    from .delta import own_surrender_text, trend_text
 
     surrender = own_surrender_text(state)
     if surrender:
         lines[-1] += " | " + surrender
+    trend = trend_text(state)
+    if trend:
+        lines.append(trend)
     lines.append(
         "Factories: {civ} / {mil} mil / {dock} dockyards | fuel {fuel} | convoys {conv}".format(
             civ=_val(state, "civilian_factories") + " civ" + (

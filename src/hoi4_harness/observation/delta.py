@@ -47,6 +47,27 @@ def own_surrender_text(state: GameState) -> str:
     return f"YOUR OWN surrender progress {value * 100:.0f}% (100% = you capitulate)"
 
 
+def trend_text(state: GameState) -> str:
+    """Where the slow numbers are heading: manpower and own surrender progress a month, with how
+    long until manpower runs out or surrender reaches 100%. Nothing when neither is moving."""
+    trends = getattr(state, "trends", None) or {}
+    days = getattr(state, "trend_days", None)
+    bits = []
+    mp, mp_rate = getattr(state, "manpower", None), trends.get("manpower")
+    if mp_rate is not None and mp is not None and abs(mp_rate) >= max(1000, 0.02 * max(mp, 1)):
+        bit = f"manpower {mp_rate:+,.0f}/month"
+        if mp_rate < 0:
+            bit += (f" (about {mp / -mp_rate:.0f} months to zero)" if mp > 0 else " (already zero)")
+        bits.append(bit)
+    sp, sp_rate = getattr(state, "surrender_progress", None), trends.get("surrender_progress")
+    if sp_rate is not None and sp is not None and sp_rate >= 0.01:
+        bits.append(f"your own surrender progress {sp_rate * 100:+.0f} points/month (about "
+                    f"{(1 - sp) / sp_rate:.0f} months to capitulation at this rate)")
+    if not bits:
+        return ""
+    return f"Trends (last {days} days): " + "; ".join(bits)
+
+
 def _fmt(field: str, value) -> str:
     if field in {"stability", "war_support"}:
         return f"{value * 100:.0f}%"
@@ -75,6 +96,9 @@ def render_delta(previous: GameState, current: GameState) -> str:
         status.append(surrender)
     if status:
         lines.append("Now: " + " | ".join(status))
+    trend = trend_text(current)
+    if trend:
+        lines.append(trend)
 
     for field, label, threshold in SCALARS:
         was_known, is_known = previous.known(field), current.known(field)
