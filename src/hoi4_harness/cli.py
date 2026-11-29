@@ -531,6 +531,41 @@ def cmd_campaign_check(args: argparse.Namespace) -> int:
     return 1 if fails else 0
 
 
+def cmd_ai_intent(args: argparse.Namespace) -> int:
+    """#234: the game's AI's plans in a save, named by the calibrated type table."""
+    from . import ai_intent as AI
+    from .world_full import country_order
+
+    if args.calibration_lines:
+        print("\n".join(AI.calibration_lines()))
+        return 0
+    if not args.save:
+        print("ai-intent: --save PATH is needed", file=sys.stderr)
+        return 1
+    text = Path(args.save).read_text(encoding="utf-8", errors="replace")
+    version = AI.save_version(text) or "unknown"
+    order = country_order(text)
+    if args.calibrate:
+        table = AI.calibrate(text, order=order)
+        if not table:
+            print(f"ai-intent: no planted weights found on {AI.CALIBRATION_HOST}; run the "
+                  "--calibration-lines in the console, save, and pass that save", file=sys.stderr)
+            return 1
+        AI.save_types(version, table)
+        missing = sorted(set(AI.CALIBRATED) - set(table.values()))
+        print(f"calibrated {len(table)} types for {version}: " + ", ".join(
+            f"{k}={v}" for k, v in sorted(table.items()))
+              + (f"; not seen: {', '.join(missing)}" if missing else ""))
+        return 0
+    types = AI.load_types(version)
+    found = AI.plans(text, args.tag, order, types)
+    if not types:
+        print(f"(no type table for {version}: numbers only; run --calibrate first)")
+    for plan in sorted(found, key=lambda p: -p.value)[: args.limit]:
+        print(f"{plan.kind:24} {plan.target} {plan.value}")
+    return 0
+
+
 def cmd_review_run(args: argparse.Namespace) -> int:
     """#219: a model reads a finished run and writes mistakes and fixes (review.md)."""
     from .review import DEFAULT_BUDGET, review_run
@@ -2268,6 +2303,17 @@ def build_parser() -> argparse.ArgumentParser:
     chat.add_argument("--chat", metavar="PATH", help="the chat file (default ~/.hoi4-harness/chat.jsonl "
                                                      "or HOI4_CHAT)")
     chat.set_defaults(func=cmd_chat)
+
+    intent = sub.add_parser(
+        "ai-intent", help="the game's AI's plans toward other countries, from a text save (#234)")
+    intent.add_argument("--save", metavar="PATH")
+    intent.add_argument("--tag", default="GER")
+    intent.add_argument("--limit", type=int, default=30)
+    intent.add_argument("--calibration-lines", dest="calibration_lines", action="store_true",
+                        help="print the console lines that plant one strategy of each kind")
+    intent.add_argument("--calibrate", action="store_true",
+                        help="read a save taken after those lines and store the type table")
+    intent.set_defaults(func=cmd_ai_intent)
 
     rev = sub.add_parser(
         "review-run", help="after a campaign: a model reads the run and writes review.md "

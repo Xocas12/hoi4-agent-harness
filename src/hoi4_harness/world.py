@@ -1192,7 +1192,35 @@ class WorldObserver:
 
         standing = Standing(self.run_dir).line(lambda s: _state_name(self.index, s))
         steers = SteerStanding(self.run_dir).line()
-        return lines + [line for line in (standing, steers) if line]
+        lines += [line for line in (standing, steers) if line]
+        return lines + self.intent_lines(state)
+
+    def intent_lines(self, state: GameState) -> list[str]:
+        """The game's AI's plans toward other countries, from the newest save's ``ai`` block
+        (ai_intent.py). Nothing without a calibrated type table for this game version."""
+        world = self.refresh(state)
+        path = getattr(world, "path", None) if world is not None else None
+        if path is None:
+            return []
+        key = (str(path), getattr(self, "_key", None))
+        if getattr(self, "_intent_key", None) == key:
+            return self._intent_lines
+        from . import ai_intent as AI
+        from .world_full import country_order
+
+        lines: list[str] = []
+        try:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+            version = AI.save_version(text)
+            types = AI.load_types(version) if version else {}
+            if types:
+                found = AI.plans(text, self.me, country_order(text), types)
+                at_war = set(getattr(world, "enemies", set()) or set())
+                lines = ["  " + line for line in AI.brief_lines(found, at_war)]
+        except (OSError, ValueError):
+            lines = []
+        self._intent_key, self._intent_lines = key, lines
+        return lines
 
     def front_readings(self, state: GameState) -> dict[str, str]:
         """``{enemy: "losing" | "stuck"}`` from the front report (frontreport.py), for the wake
