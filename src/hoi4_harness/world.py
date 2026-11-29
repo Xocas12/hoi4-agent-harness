@@ -976,6 +976,24 @@ def _path_lines(pic: Picture, index) -> list[str]:
     return ["  " + line for line in lines]
 
 
+def _economy_lines(pic: Picture, laws: list[str]) -> list[str]:
+    """The economy check (economy_check.py): the five habits measured on the save."""
+    from . import economy_check as EC
+
+    world = pic.world
+    try:
+        in_use = 0
+        if world is not None and world.own_templates:
+            from . import templates as TP
+
+            in_use = sum(1 for t in TP.count_divisions(world.own_templates, pic.own)
+                         if t.divisions and not t.obsolete)
+        at_war = bool(getattr(world, "enemies", None))
+        return EC.brief_lines(EC.checks(pic.production, pic.industry, in_use, laws, at_war, pic.date))
+    except Exception:  # noqa: BLE001 - a check that fails costs only its line
+        return []
+
+
 def _own_laws(pic: Picture) -> list[str]:
     """The country's economy, trade and conscription laws from the save, or [] when unread."""
     full = getattr(getattr(pic, "world", None), "full", None)
@@ -1042,6 +1060,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
                      f"{fac.get('dock', 0)} dock; producing {making}"
                      + (f" (+{len(lines_) - 5} more lines)" if len(lines_) > 5 else ""))
     laws = _own_laws(pic)
+    lines += _economy_lines(pic, laws)
     if laws:
         # Live 11-28: PP fell 188 -> 9 in three weeks and nothing said why; the AI had taken
         # war_economy. The laws are in the save; one line shows them, and a change, every brief.

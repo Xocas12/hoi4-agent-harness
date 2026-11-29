@@ -1,0 +1,50 @@
+"""The economy check: the five habits as numbers from the newest save, for the brief and the
+economy pass (guidance/strategy.md, "Playing to win").
+
+Each check fires only on a clear miss, so the line stays short and is worth reading:
+
+- production spread thin: many military lines, most on one factory (Germany 1940-02 under the
+  AI: 13 of 21 military lines on a single factory);
+- no fighter line while at war (1.20: ``small_plane_airframe`` is the fighter, and
+  ``*_fighter_airframe``);
+- too many templates in use (more than three, non-obsolete, with divisions);
+- the economic plan: a civilian or low-mobilisation economy law at war, or still civilian after
+  mid-1938 (the community opener: civilian factories in 1936-37, military from 1938).
+"""
+
+from __future__ import annotations
+
+import re
+
+NAVAL = re.compile(r"^(ship_hull|convoy)")
+FIGHTER = re.compile(r"^small_plane_airframe|fighter")
+PEACE_LAWS = ("civilian_economy", "low_economic_mobilisation", "partial_economic_mobilisation")
+SPREAD_LINES = 8          # military lines before "spread thin" is considered
+TEMPLATES_MAX = 3
+
+
+def checks(production, industry: dict | None, templates_in_use: int, laws: list[str],
+           at_war: bool, date: str | None) -> list[str]:
+    out = []
+    military = [p for p in production if not NAVAL.match(p.equipment or "")]
+    singles = [p for p in military if (p.factories or 0) <= 1]
+    if len(military) >= SPREAD_LINES and len(singles) * 2 >= len(military):
+        out.append(f"production spread thin: {len(singles)} of {len(military)} military lines run "
+                   "on one factory; put several factories on the few lines your army needs")
+    if at_war and military and not any(FIGHTER.search(p.equipment or "") for p in military):
+        out.append("no fighter line while at war: air superiority comes first")
+    if templates_in_use > TEMPLATES_MAX:
+        out.append(f"{templates_in_use} templates in use: two or three are enough; retire the rest")
+    economy = PEACE_LAWS + ("war_economy", "tot_economic_mobilisation")
+    law = next((x for x in laws if x in economy), None)
+    if law in PEACE_LAWS and at_war:
+        out.append(f"at war on {law}: raise the economy law")
+    elif law == "civilian_economy" and date and date >= "1938-07-01":
+        out.append("still on civilian_economy after mid-1938: the switch to military factories is due")
+    return out
+
+
+def brief_lines(found: list[str]) -> list[str]:
+    if not found:
+        return []
+    return ["  Economy check (the economy pass is where you act on these): " + "; ".join(found)]

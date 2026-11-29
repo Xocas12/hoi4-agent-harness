@@ -373,6 +373,16 @@ def build_system(
     return "\n\n".join(parts)
 
 
+ECONOMY_PASS = (
+    "ECONOMY PASS (required this wake, before any front order). Answer each in one `note` line, "
+    "with the action you take or why you take none: 1. Templates: do they fit the enemy you face "
+    "and use your newest battalions? 2. Production: does it match the equipment gap, on few "
+    "lines with several factories each? 3. Research: aimed at the next two years, no idle slot? "
+    "4. Construction and laws: civilian factories early, military as war nears, the economy law "
+    "right for the date? 5. Air: do you hold the air over your fronts, fighters first? The "
+    "brief's Economy check line names the clear misses.")
+
+
 def turn_prompt(
     brief: str,
     objective: str,
@@ -380,9 +390,12 @@ def turn_prompt(
     wake_reason: str,
     turn: int,
     actions_left: int,
+    economy_pass: bool = False,
 ) -> str:
     """The volatile half: everything that changes turn to turn."""
     parts = [f"Turn {turn}. You were woken because: {wake_reason}."]
+    if economy_pass:
+        parts.append(ECONOMY_PASS)
     if objective:
         parts.append(f"Standing objective: {objective}")
     if memory_block:

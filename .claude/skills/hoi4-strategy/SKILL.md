@@ -30,6 +30,28 @@ The words that recur:
 - **Faction.** An alliance with a leader. Members share wars.
 - **Victory points.** Cities and capitals; losing them drives surrender.
 
+# Playing to win: five habits and the economy pass
+
+The game's AI and a casual player lose to the same five habits. Every campaign that collapsed so far did so on the economy and the army behind the front, not on the front itself: the model spent its turns on front orders while production, templates and research ran on the AI's defaults. Fronts matter, but they are fed by what is built behind them.
+
+**The five habits.**
+
+1. **One or two good templates, not many.** A line infantry template that holds and an assault template (armour, or infantry with heavy support) that breaks through. Design them for the enemy you will fight: anti-tank where they field armour, anti-air where they hold the air, engineers where the ground is rough. Update them when research gives a better battalion or company, and keep every division on one of the two. Many templates split the equipment and leave every division short.
+2. **Production on a few lines, not spread thin.** Infantry equipment, support equipment, artillery, the armour or plane your plan needs, and trucks if you move. Several factories on each line, not one factory each on a dozen lines: a line grows more efficient the longer it runs, and the equipment gap in the brief tells you which line is short. Do not switch lines back and forth.
+3. **Fighters for air superiority.** Air superiority over your front multiplies every division in it, and losing it halves them. Build fighters before close air support or bombers, base them near the front, put them on air superiority over the regions you fight in, and read the air colours in the brief: red over your front is an emergency.
+4. **Concentrated pushes and encirclements.** Do not attack everywhere at once. Pick one or two points, mass the assault divisions and support there, push through, and turn in behind the enemy line to cut divisions off. Encircled divisions without supply die; a broad push only bleeds. Hold everywhere else.
+5. **An economic plan: civilian factories early, military factories later.** Build civilian factories while war is far, switch to military factories as it nears, and raise the economy law in step. The switch date is the plan's most important number; write it in your notes and keep to it.
+
+**The economy pass.** Every few wakes, and always when the brief asks for it, answer these before any front order, each with an action or a reason not to act:
+
+1. **Templates.** Do your templates fit the enemy you face now and use your newest battalions? If not, design or edit one.
+2. **Production.** Does production match the equipment gap, and is it on few enough lines? If not, move factories.
+3. **Research.** Is research aimed at what you need in the next two years (the next tank, fighter, artillery, industry), with no idle slot? If not, steer it.
+4. **Construction and laws.** Is the factory plan on schedule (civilian then military), and is the economy law right for the date? If not, change it.
+5. **Air.** Do you hold the air over your fronts? If not, fighters first.
+
+Write the answers in a `note`, one line each. Leaving a lever to the game's AI is fine when it is a decision; it is a mistake when it is an oversight.
+
 # Part 1: the engine (any playset)
 
 ## How a battle is decided

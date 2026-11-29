@@ -460,6 +460,19 @@ class AgentLoop:
         names = [f"{r.action}{'' if r.ok else ' (rejected)'}" for r in results]
         return names, 0
 
+    def _economy_pass_due(self, state) -> bool:
+        """Every ``economy_pass_every`` planner wakes, and on the first wake at war after peace:
+        the economy pass (guidance/strategy.md). Live 11-29 three runs made 87 front calls to 30
+        production, 12 template and no research calls; a nudge in memory was not enough."""
+        every = int(getattr(self.config, "economy_pass_every", 0) or 0)
+        if every <= 0:
+            return False
+        self._economy_wakes = getattr(self, "_economy_wakes", 0) + 1
+        at_war = bool(getattr(state, "wars", None))
+        new_war = at_war and not getattr(self, "_economy_was_at_war", False)
+        self._economy_was_at_war = at_war
+        return new_war or self._economy_wakes % every == 1 or every == 1
+
     def _planner_turn(self, reason: str) -> tuple[list[str], int]:
         # Not yet the diff baseline: only once the model has replied (below).
         observation = self.env.observe(remember=False)
@@ -486,6 +499,7 @@ class AgentLoop:
             self.advisor.begin(date=turn_date, turn=observation.turn, wake_reason=reason)
         else:
             tools = registry.tool_specs(self.env.allowed_actions)
+        economy_pass = self._economy_pass_due(observation.state)
         messages: list[Msg] = [
             Msg(
                 role="user",
@@ -496,6 +510,7 @@ class AgentLoop:
                     wake_reason=reason,
                     turn=self.env.turn,
                     actions_left=self.config.max_actions_per_turn,
+                    economy_pass=economy_pass,
                 ),
             )
         ]
@@ -516,6 +531,7 @@ class AgentLoop:
             is_delta=observation.is_delta,
             brief=observation.brief,
             wake_reason=reason,
+            economy_pass=economy_pass,
             # Measured, not estimated afterwards (#14); the method travels with
             # the number because chars/4 and a real tokenizer disagree.
             brief_chars=len(observation.brief),

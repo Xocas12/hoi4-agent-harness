@@ -180,6 +180,9 @@ class HarnessConfig:
     # nothing else wakes the planner for is a review.
     days_per_turn: int = 7
     max_actions_per_turn: int = 8
+    #: The economy pass (agent/prompts.ECONOMY_PASS): required every N planner wakes and on the
+    #: first wake of a war; 0 turns it off.
+    economy_pass_every: int = 3
     max_tool_rounds_per_turn: int = 3
     #: Consecutive provider failures tolerated before the run stops. A fatal
     #: error (bad key, rejected schema) stops immediately regardless.
