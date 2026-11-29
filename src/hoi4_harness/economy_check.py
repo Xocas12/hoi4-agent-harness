@@ -24,7 +24,7 @@ TEMPLATES_MAX = 3
 
 
 def checks(production, industry: dict | None, templates_in_use: int, laws: list[str],
-           at_war: bool, date: str | None) -> list[str]:
+           at_war: bool, date: str | None, switch: str | None = None) -> list[str]:
     out = []
     military = [p for p in production if not NAVAL.match(p.equipment or "")]
     singles = [p for p in military if (p.factories or 0) <= 1]
@@ -39,7 +39,10 @@ def checks(production, industry: dict | None, templates_in_use: int, laws: list[
     law = next((x for x in laws if x in economy), None)
     if law in PEACE_LAWS and at_war:
         out.append(f"at war on {law}: raise the economy law")
-    elif law == "civilian_economy" and date and date >= "1938-07-01":
+    elif law == "civilian_economy" and date and switch and date >= switch:
+        out.append(f"still on civilian_economy past the playbook's switch to military factories "
+                   f"({switch})")
+    elif law == "civilian_economy" and date and not switch and date >= "1938-07-01":
         out.append("still on civilian_economy after mid-1938: the switch to military factories is due")
     return out
 
