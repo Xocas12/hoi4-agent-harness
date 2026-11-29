@@ -1270,7 +1270,54 @@ class WorldObserver:
         standing = Standing(self.run_dir).line(lambda s: _state_name(self.index, s))
         steers = SteerStanding(self.run_dir).line()
         lines += [line for line in (standing, steers) if line]
-        return lines + self.intent_lines(state)
+        return lines + self.intent_lines(state) + self.event_lines(state)
+
+    #: A few words that mark a country's own events beside its tag (germany_mefo_bills.1).
+    EVENT_HINTS = {"GER": ("germany", "german"), "SOV": ("soviet", "ussr"), "ENG": ("britain",
+                   "uk", "england"), "FRA": ("france", "french"), "ITA": ("italy", "italian"),
+                   "JAP": ("japan", "japanese"), "USA": ("usa", "america"),
+                   "SWE": ("sweden", "swedish")}
+
+    def event_lines(self, state: GameState) -> list[str]:
+        """Events that fired since the previous save (about this country, or world news) and the
+        ones scheduled for it (save_events.py). Live 11-29 the AI answered every event window
+        and the model learned of none of them (#234 item 6)."""
+        world = self.refresh(state)
+        path = getattr(world, "path", None) if world is not None else None
+        if path is None:
+            return []
+        if getattr(self, "_events_key", None) == self._key:
+            return self._events_lines
+        from . import save_events as SE
+
+        try:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+        now = SE.fired(text)
+        before = getattr(self, "_fired_before", None)
+        new = SE.relevant(now - before, self.me, self.EVENT_HINTS.get(self.me, ())) if before else []
+        scheduled = SE.delayed(text, self.me)
+        lines: list[str] = []
+        if new or scheduled:
+            titles = self._event_titles({f"{i}.t" for i in new} | {f"{e}.t" for e, _ in scheduled})
+            lines = SE.brief_lines(new, scheduled, titles)
+        self._fired_before, self._events_key, self._events_lines = now, self._key, lines
+        return lines
+
+    def _event_titles(self, keys: set[str]) -> dict[str, str]:
+        if self.index is None or not keys:
+            return {}
+        cache = getattr(self, "_titles", None)
+        if cache is None:
+            cache = self._titles = {}
+        missing = keys - set(cache)
+        if missing:
+            from .pathchoice import _localisation
+
+            found = _localisation(self.index, missing)
+            cache.update({k: found.get(k, "") for k in missing})
+        return {k: cache.get(k, "") for k in keys}
 
     def intent_lines(self, state: GameState) -> list[str]:
         """The game's AI's plans toward other countries, from the newest save's ``ai`` block
