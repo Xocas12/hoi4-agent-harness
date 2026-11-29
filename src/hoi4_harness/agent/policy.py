@@ -140,6 +140,10 @@ class Policy:
         self.campaign = campaign
         #: The model's own next review, in days, set from its last advance_time.
         self.review_override: int | None = None
+        #: A critical event that came inside the wake gap: woken for when the gap ends.
+        #: Live 11-29 a war the AI declared one day after a turn reached the model 30 days
+        #: later: the event was seen once, refused as "inside the gap", and then forgotten.
+        self.deferred_critical = None
         self.wake_on_no_focus = wake_on_no_focus
         self.wake_on_free_research_slot = wake_on_free_research_slot
         self.wake_on_encirclement = wake_on_encirclement
@@ -227,9 +231,12 @@ class Policy:
         made one, else the campaign's peace or war interval, else ``days_per_turn``."""
         if self.campaign is None:
             return self.days_per_turn
-        if self.review_override is not None:
-            return self.review_override
-        return self.campaign.war_days if state.wars else self.campaign.peace_days
+        days = (self.review_override if self.review_override is not None
+                else self.campaign.war_days if state.wars else self.campaign.peace_days)
+        if self.deferred_critical is not None:
+            # A critical event is waiting for the gap to end: the clock stops there.
+            days = min(days, self.campaign.wake_gap_days)
+        return days
 
     def _campaign_wake(self, state: GameState, days_since_planner: int,
                        previous: GameState | None = None) -> WakeDecision:
@@ -238,8 +245,21 @@ class Policy:
         money: a scheduled review, and the critical events a war or a surrender is."""
         pacing = self.campaign
         critical = next((e for e in state.events if e.severity == "critical"), None)
+        if critical is None:
+            critical = self.deferred_critical
         if critical is not None and days_since_planner >= pacing.wake_gap_days:
+            self.deferred_critical = None
             return WakeDecision(True, f"critical event: {critical.text}", "critical")
+        decision = self._campaign_rest(state, days_since_planner, previous, critical)
+        if decision.wake:
+            self.deferred_critical = None
+        elif critical is not None:
+            self.deferred_critical = critical
+        return decision
+
+    def _campaign_rest(self, state: GameState, days_since_planner: int,
+                       previous: GameState | None, critical) -> WakeDecision:
+        pacing = self.campaign
         idle = self._idle_wake(state) if days_since_planner >= pacing.wake_gap_days else None
         if idle is not None:
             return WakeDecision(True, idle, "opportunity")
@@ -250,7 +270,8 @@ class Policy:
         if days_since_planner >= self.review_days(state):
             return WakeDecision(True, "scheduled review", "scheduled")
         if critical is not None:
-            return WakeDecision(False, f"critical event inside the {pacing.wake_gap_days}-day gap")
+            return WakeDecision(False, f"critical event inside the {pacing.wake_gap_days}-day "
+                                       "gap: the model is woken for it when the gap ends")
         return WakeDecision(False, "nothing worth a decision")
 
     def _idle_wake(self, state: GameState) -> str | None:

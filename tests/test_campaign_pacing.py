@@ -78,6 +78,29 @@ def test_a_war_or_a_surrender_wakes_it_but_not_twice_inside_the_gap():
     assert decision.wake and decision.urgency == "critical"
 
 
+def test_a_critical_event_inside_the_gap_wakes_the_model_when_the_gap_ends():
+    # Live 11-29: a war the AI declared the day after a turn reached the model 30 days later:
+    # the event was in one poll's events, refused as inside the gap, then forgotten.
+    policy = Policy(campaign=CampaignPacing(peace_days=45, wake_gap_days=14))
+    war = GameEvent("war_declared", "war declared: GER on EST", "critical")
+    early = policy.should_wake(GameState(events=[war]), 1)
+    assert early.wake is False and "when the gap ends" in early.reason
+    assert policy.review_days(GameState()) == 14          # the next wait stops at the gap's end
+    later = policy.should_wake(GameState(), 14)           # the event is no longer in the state
+    assert later.wake and later.urgency == "critical"
+    assert later.reason == "critical event: war declared: GER on EST"
+    assert policy.deferred_critical is None and policy.review_days(GameState()) == 45
+
+
+def test_a_wake_for_another_reason_takes_the_deferred_event_with_it():
+    policy = Policy(campaign=CampaignPacing(peace_days=10, wake_gap_days=14))
+    war = GameEvent("war_declared", "war declared: GER on EST", "critical")
+    policy.should_wake(GameState(events=[war]), 1)
+    assert policy.deferred_critical is not None
+    assert policy.should_wake(GameState(), 10).wake            # the scheduled review comes first
+    assert policy.deferred_critical is None
+
+
 # --- the budget ---------------------------------------------------------------------------
 
 
