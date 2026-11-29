@@ -411,10 +411,16 @@ class HOI4Env:
             return None
         if alive is not False:
             return None
+        # Live 11-29 the model sent "ignore POL" to undo a standing "invade POL" after Poland was
+        # annexed; the refusal left the old directive up. Say how to remove it.
+        standing = sorted(d for d, t in self.directives.standing if t == tag)
+        hint = (f" Your standing {', '.join(standing)} {tag} is moot now; clear_ai_directives "
+                "removes it (it clears all of them: re-raise the ones you keep)."
+                if standing else "")
         return ActionResult(
             ok=False, action=call.name, call_id=call.call_id, error_kind="invalid_args",
             message=f"{tag} owns no state in the newest save: it no longer exists (annexed, or "
-                    "never there). Nothing was done; aim at a country that exists.")
+                    "never there). Nothing was done; aim at a country that exists." + hint)
 
     def _refused(self, call: ActionCall) -> ActionResult | None:
         """The co-op and multiplayer refusals (coop.py): a domain the player holds, a country
