@@ -134,6 +134,8 @@ class World:
     vp: dict[int, int] = field(default_factory=dict)
     #: Supply hub and railway levels by province (the logistics screen): province -> (hub, rail).
     logistics: dict[int, tuple[int, int]] = field(default_factory=dict)
+    #: Land fort level by province (``bunker``), for battles and push orders (#246 item 24).
+    forts: dict[int, int] = field(default_factory=dict)
     full: object | None = None
     full_error: str | None = None
     #: The observed country's own tank, ship and plane designs (designers.Variant).
@@ -142,6 +144,8 @@ class World:
     dynamic: dict[str, str] = field(default_factory=dict)
     #: The observed country's capital state (the country block's ``capital``), for supply paths.
     capital: int | None = None
+    #: Ships and convoys the observed country lost or sank (losses.Losses, #246 item 10).
+    losses: object | None = None
     #: The observed country's own division templates and experience pools (templates.py, #246 12).
     own_templates: list = field(default_factory=list)
     xp: dict = field(default_factory=dict)
@@ -217,7 +221,8 @@ def read_states(text: str) -> dict[int, StatePicture]:
     return out
 
 
-def read_provinces(text: str) -> tuple[dict[int, str], dict[int, int], dict[int, tuple[int, int]]]:
+def read_provinces(text: str, forts: dict[int, int] | None = None
+                   ) -> tuple[dict[int, str], dict[int, int], dict[int, tuple[int, int]]]:
     """``provinces={ N={ controller=TAG victory_points=V buildings={ supply_node={ level } } } }``:
     who holds a province that is not its state's owner's, the victory points (the map's numbers),
     and the supply hubs and railways (province buildings, not state ones)."""
@@ -239,6 +244,10 @@ def read_provinces(text: str) -> tuple[dict[int, str], dict[int, int], dict[int,
             hub, rail = _level(buildings.get("supply_node")), _level(buildings.get("rail_way"))
             if hub or rail:
                 logistics[ident] = (hub, rail)
+            fort = _level(buildings.get("bunker"))
+            if fort and forts is not None:
+                # Land forts (#246 item 24), public on the map; coastal_bunker is a separate key.
+                forts[ident] = fort
     return controllers, points, logistics
 
 
@@ -508,7 +517,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                   path=path, player=head.get("player") if isinstance(head.get("player"), str) else None)
     world.date = sg.save_date(world.date) if world.date else None
     world.states = read_states(text)
-    world.controllers, world.vp, world.logistics = read_provinces(text)
+    world.controllers, world.vp, world.logistics = read_provinces(text, world.forts)
     full_templates = _read_templates(text)
     templates = {tag: {k: v[0] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
     groups = {tag: {k: v[1] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
@@ -537,6 +546,12 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         world.variants = read_variants(text, me)
     except Exception as exc:  # noqa: BLE001 - designs that cannot be read must not cost the army
         world.full_error = world.full_error or f"designs: {type(exc).__name__}: {exc}"
+    try:
+        from . import losses as LS
+
+        world.losses = LS.read(text, me)
+    except Exception as exc:  # noqa: BLE001 - losses that cannot be read must not cost the army
+        world.full_error = world.full_error or f"losses: {type(exc).__name__}: {exc}"
     try:
         from .battles import read_combat
 
@@ -986,6 +1001,10 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
                                                    pic.own), name_of)
         except Exception:  # noqa: BLE001 - a path that cannot be walked costs only its line
             pass
+    if pic.world is not None and pic.world.losses is not None:
+        from . import losses as LS
+
+        lines += LS.brief_lines(pic.world.losses, pic.world.date)
     lines += _abroad_lines(pic, layer, name_of)
     lines += _war_cause_lines(pic)
     lines += _war_vp_lines(pic, layer, index)
