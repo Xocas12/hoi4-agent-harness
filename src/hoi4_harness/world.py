@@ -802,6 +802,67 @@ def _abroad_lines(pic: Picture, layer, name_of) -> list[str]:
             "wars of yours): " + "; ".join(parts)]
 
 
+_VP_NAMES: dict[int, dict[int, str]] = {}
+
+
+def vp_names(index) -> dict[int, str]:
+    """Province -> English victory point name (``VICTORY_POINTS_<province>``), once per index."""
+    if index is None:
+        return {}
+    key = id(index)
+    if key not in _VP_NAMES:
+        found: dict[int, str] = {}
+        try:
+            files = [p for p in index.playset.layered("localisation", "*.yml")
+                     if "english" in p.as_posix().lower()]
+            files.sort(key=lambda p: "replace" in p.parent.parts)
+            for path in files:
+                text = path.read_text(encoding="utf-8-sig", errors="replace")
+                if "VICTORY_POINTS_" not in text:
+                    continue
+                for prov, name in re.findall(r'^\s*VICTORY_POINTS_(\d+):\d*\s*"(.*)"', text, flags=re.M):
+                    found[int(prov)] = name
+        except Exception:  # noqa: BLE001 - no localisation: province numbers instead
+            found = {}
+        _VP_NAMES[key] = found
+    return _VP_NAMES[key]
+
+
+def _war_vp_lines(pic: Picture, layer, index, top: int = 3) -> list[str]:
+    """#246 item 20: per enemy in contact, the victory points that decide its surrender (public on
+    the map), largest first, and who holds them; and the player's own victory points held by others.
+    Surrender progress follows the share of victory points lost (with modifiers), so these are
+    the objectives."""
+    world = pic.world
+    if world is None or layer is None or not world.vp:
+        return []
+    names = vp_names(index)
+    label = lambda p: names.get(p) or f"province {p}"  # noqa: E731
+    enemies = [t for t in sorted(world.enemies) if t in pic.contact]
+    lines = []
+    for tag in enemies[:3]:
+        own = [(p, v, world.controller_of(p, layer)) for p, v in world.vp.items()
+               if world.owner_of(p, layer) == tag]
+        if not own:
+            continue
+        total = sum(v for _, v, _ in own)
+        kept = sum(v for _, v, h in own if h == tag)
+        biggest = sorted(own, key=lambda x: -x[1])[:top]
+        bits = [f"{label(p)} {v}" + ("" if h == tag else f" (held by {h})") for p, v, h in biggest]
+        lines.append(f"  To capitulate {tag}, take its victory points: " + ", ".join(bits)
+                     + f"; it still holds {kept} of its {total}")
+    mine = sorted(((p, v, world.controller_of(p, layer)) for p, v in world.vp.items()
+                   if world.owner_of(p, layer) == pic.me), key=lambda x: -x[1])
+    lost = [(p, v, h) for p, v, h in mine if h and h != pic.me]
+    if lost:
+        total = sum(v for _, v, _ in mine)
+        gone = sum(v for _, v, _ in lost)
+        bits = [f"{label(p)} {v} (held by {h})" for p, v, h in lost[:top]]
+        lines.append(f"  YOUR victory points held by others: {gone} of {total} (" + ", ".join(bits)
+                     + "): each one raises your surrender progress")
+    return lines
+
+
 def _war_cause_lines(pic: Picture, limit: int = 8) -> list[str]:
     """Why each enemy is at war with the country, from the save: a guarantee of a country it
     fights, a faction shared with another enemy, a civil war. Live 11-29 wars arrived as "at
@@ -915,6 +976,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     lines += B.brief_lines(pic.battles, name_of)
     lines += _abroad_lines(pic, layer, name_of)
     lines += _war_cause_lines(pic)
+    lines += _war_vp_lines(pic, layer, index)
     lines += _civil_war_line(pic, "\n".join(lines))
     if pic.industry or pic.production:
         lines_ = sorted(pic.production, key=lambda x: -x.factories)
