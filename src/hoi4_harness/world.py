@@ -140,6 +140,8 @@ class World:
     variants: list = field(default_factory=list)
     #: Civil-war countries (D01, ...) and the country each split from (dynamic_tags).
     dynamic: dict[str, str] = field(default_factory=dict)
+    #: Ships and convoys the observed country lost or sank (losses.Losses, #246 item 10).
+    losses: object | None = None
     #: The observed country's own division templates and experience pools (templates.py, #246 12).
     own_templates: list = field(default_factory=list)
     xp: dict = field(default_factory=dict)
@@ -533,6 +535,12 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         world.variants = read_variants(text, me)
     except Exception as exc:  # noqa: BLE001 - designs that cannot be read must not cost the army
         world.full_error = world.full_error or f"designs: {type(exc).__name__}: {exc}"
+    try:
+        from . import losses as LS
+
+        world.losses = LS.read(text, me)
+    except Exception as exc:  # noqa: BLE001 - losses that cannot be read must not cost the army
+        world.full_error = world.full_error or f"losses: {type(exc).__name__}: {exc}"
     try:
         from .battles import read_combat
 
@@ -974,6 +982,10 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     name_of = lambda state: _state_name(index, state)  # noqa: E731
     lines += C.brief_lines(pic.conditions, name_of)
     lines += B.brief_lines(pic.battles, name_of)
+    if pic.world is not None and pic.world.losses is not None:
+        from . import losses as LS
+
+        lines += LS.brief_lines(pic.world.losses, pic.world.date)
     lines += _abroad_lines(pic, layer, name_of)
     lines += _war_cause_lines(pic)
     lines += _war_vp_lines(pic, layer, index)
