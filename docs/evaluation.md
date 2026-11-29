@@ -21,6 +21,12 @@ printed against the recorded reflex-only baseline (`eval --no-llm
 --write-baseline`): the reflex layer plays for free, so a model is only
 interesting where it beats it.
 
+The mock economy runs on the game's own rates (`adapters/mock.py`): +2 political power a day,
+line efficiency from 10% to a 50% cap (90% kept across a variant change, otherwise it starts again),
+at most 15 civilian factories on a construction project, and manpower refilling toward a conscription
+share of a fixed population. Re-baselining after changing any of these is `eval --no-llm --write-baseline`;
+the 11-29 change left every reflex-only score as it was.
+
 ## Comparing models
 
 `compare` runs the same scenario once per model and prints one table, with the

@@ -299,7 +299,7 @@ def test_the_log_is_what_the_real_reader_reads(game, tmp_path):
     game.run_days(3)
     state = LogTailAdapter(game.log_path, country="SWE").read_state()
     assert state.date == "1936-01-04"
-    assert state.political_power == pytest.approx(123.0)
+    assert state.political_power == pytest.approx(126.0)
     assert state.research and state.research[0].technology == "infantry_weapons2"
     assert state.telemetry_ticks == 3
 

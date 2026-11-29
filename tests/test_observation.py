@@ -79,7 +79,7 @@ def test_deltas_on_later_turns_are_unchanged():
     env.advance()                         # 7 quiet days in early 1936
     observation = env.observe()
     assert observation.is_delta is True
-    assert "PP: now 32 (was 25)" in observation.brief
+    assert "PP: now 39 (was 25)" in observation.brief
 
 
 def test_183_a_change_line_puts_the_current_value_first():
