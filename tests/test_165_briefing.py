@@ -523,3 +523,21 @@ def test_165_the_dossier_lists_the_active_dlcs_or_says_they_are_unknown():
     assert "DLCs active (2): Gotterdammerung, No Step Back" in text
     assert "does not exist in this game" in text
     assert "not known" in B._dlc_text(SimpleNamespace(name="vanilla", mods=[], dlcs=None))
+
+
+def test_165_a_small_far_enemy_joining_a_war_does_not_call_for_a_rebriefing():
+    """Live 11-28: Luxembourg, Latvia, Lithuania and Ireland each triggered a three-minute Sonnet
+    briefing by joining the war."""
+    from types import SimpleNamespace
+
+    from hoi4_harness.campaign import briefer as BR
+    from hoi4_harness.types import War
+
+    state = SimpleNamespace(wars=[
+        War("FRA", enemy_divisions=103, borders=True),
+        War("IRE", enemy_divisions=4, borders=False),
+        War("POL", enemy_divisions=43, borders=False),
+        War("LUX", enemy_divisions=0, borders=True),
+        War("XXX")])                                   # nothing observed: counted, not missed
+    assert BR.major_wars_of(state) == {"FRA", "POL", "LUX", "XXX"}
+    assert BR.wars_of(state) == {"FRA", "IRE", "POL", "LUX", "XXX"}
