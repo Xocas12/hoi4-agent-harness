@@ -1447,6 +1447,18 @@ llm_bridge_target_category = {
 		ai_will_do = { factor = 0 }
 	}
 
+	llmb_directive_avoid_war = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_avoid_war = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
 	llmb_directive_volunteers = {
 		icon = generic_political_actions
 		cost = 0

@@ -613,7 +613,7 @@ def names() -> list[str]:
 # posture to hold -- instead of pretending to be a corps commander.
 
 AI_DIRECTIVES = ["invade", "protect", "contain", "befriend", "antagonize", "ignore",
-                 "prepare_war", "declare_war", "volunteers", "lend_lease", "ally",
+                 "prepare_war", "declare_war", "avoid_war", "volunteers", "lend_lease", "ally",
                  "spy_on", "sabotage", "steal_tech"]
 
 ACTIONS += [
@@ -665,7 +665,9 @@ ACTIONS += [
             "invade, who to protect, who to contain, who to court. Weight is "
             "relative priority, not a promise. Diplomacy is the AI's to carry out, with its "
             "own acceptance and timing: prepare_war (justify and mass troops), declare_war "
-            "(declare when it can), volunteers (send volunteers to them), lend_lease (send "
+            "(declare when it can), avoid_war (the veto: the AI will not justify or declare "
+            "war on them; it cannot end a war already running), volunteers (send volunteers "
+            "to them), lend_lease (send "
             "them lend-lease), ally (seek an alliance). Intelligence: spy_on (build an "
             "intel network there), sabotage (sabotage its industry), steal_tech."
         ),
