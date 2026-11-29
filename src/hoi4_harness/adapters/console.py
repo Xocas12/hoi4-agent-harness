@@ -113,6 +113,8 @@ BUILDING_IDS = {
     "anti_air": "anti_air_building",
     "radar": "radar_station",
     "synthetic_refinery": "synthetic_refinery",
+    "energy_infrastructure": "energy_infrastructure",
+    "industrial_infrastructure": "industrial_infrastructure",
 }
 
 #: The province buildings ``queue_province_building`` queues, by the game's building id

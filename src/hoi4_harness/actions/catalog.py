@@ -51,6 +51,9 @@ BUILDINGS = [
     "radar",
     "fortification",
     "synthetic_refinery",
+    # Energy (1.17+, #246 item 1): state buildings, one per state, 12,000 each.
+    "energy_infrastructure",
+    "industrial_infrastructure",
 ]
 
 PROVINCE_BUILDINGS = ["fortification", "coastal_fortification", "naval_base", "supply_hub"]

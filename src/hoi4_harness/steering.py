@@ -79,7 +79,8 @@ UNITS = ("screen_ship", "capital_ship", "submarine", "convoy", "carrier", "fight
 #: ``build_building`` ids: the buildings the AI can be told to prefer (``common/buildings``).
 BUILDINGS = ("industrial_complex", "arms_factory", "dockyard", "infrastructure", "air_base",
              "radar_station", "anti_air_building", "synthetic_refinery", "fuel_silo", "naval_base",
-             "supply_node", "air_facility", "land_facility", "naval_facility")
+             "supply_node", "air_facility", "land_facility", "naval_facility",
+             "energy_infrastructure", "industrial_infrastructure")
 #: Roles ``role_ratio`` weighs (``role =`` in ``common/ai_templates``) and the template types
 #: ``template_prio`` ranks, as the game's own ``common/ai_strategy`` files use them.
 ROLES = ("infantry", "armor", "garrison", "mountaineers", "paratroopers", "marines", "motorized",
@@ -289,7 +290,7 @@ def spec_for(area: str, kind: str) -> Spec | None:
 #: Names a model uses for a steer id the game spells otherwise (live 2026-11-22: Haiku sent
 #: "oil_refinery" and "motorized_equipment").
 #: The game's resources (common/resources): bought by trade, never on the equipment market.
-RESOURCES = frozenset({"oil", "aluminium", "rubber", "tungsten", "steel", "chromium",
+RESOURCES = frozenset({"oil", "aluminium", "rubber", "tungsten", "steel", "chromium", "coal",
                        "aluminum"})
 
 ALIASES = {"oil_refinery": "synthetic_refinery", "refinery": "synthetic_refinery",
