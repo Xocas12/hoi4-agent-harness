@@ -91,6 +91,9 @@ class Seams:
     log_signature: Callable[[], object]
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
+    #: The screen-reading walk (load_walk.LoadWalker): ``walker(save, clicker, log)`` loads and
+    #: starts ``save``. None: the fixed-point walk judged by game.log.
+    walker: Callable[[Path, object, Callable[[str], None]], object] | None = None
 
 
 @dataclass
@@ -376,6 +379,43 @@ class GameRestarter:
         return self._walk(save, new_pid)
 
     def _walk(self, save: Path, new_pid: int) -> RestartResult:
+        if self.s.walker is not None:
+            return self._read_walk(save, new_pid)
+        return self._fixed_walk(save, new_pid)
+
+    def _read_walk(self, save: Path, new_pid: int) -> RestartResult:
+        """The walk that reads the window (load_walk.py). Live 11-29 the fixed walk clicked
+        START while the save was still loading, twice, and the game ended on the main menu."""
+        from .new_game import NewGameError
+
+        restarter = self
+
+        class _Clicker:
+            def in_front(self) -> bool:
+                try:
+                    restarter._ensure_front("a click of the load walk")
+                    return True
+                except RestartFailed:
+                    return False
+
+            def click(self, point, what) -> None:
+                restarter.s.click(point, what)
+
+        self.stage = "walking the menus to the save"
+        self.s.sleep(self.t.menu_settle)
+        try:
+            self.s.walker(save, _Clicker(), self.log)
+        except NewGameError as exc:
+            raise RestartFailed(f"the load walk stopped: {exc}") from exc
+        pids = self.s.find_pids(self.process_name)
+        if pids is not None and new_pid not in pids:
+            raise RestartFailed("the game process is gone after START (it crashed while loading)")
+        self.restarts += 1
+        self.stage = "game started"
+        self.log(f"restart: {save.name} is loaded and running as pid {new_pid}")
+        return RestartResult(save=save, pid=new_pid, steps=["read_walk"])
+
+    def _fixed_walk(self, save: Path, new_pid: int) -> RestartResult:
         result = RestartResult(save=save, pid=new_pid)
         for key, label, point in MENU_STEPS:
             before = self.s.log_signature() if key in ("load", "load_button") else None
@@ -484,6 +524,12 @@ def live_seams(config, adapter, log_path: Path | None) -> Seams:  # pragma: no c
             gui.click()
             guard.sent()
 
+    def walker(save, clicker, log):
+        from ..adapters.ocr import WindowsOcr
+        from .load_walk import LoadWalker
+
+        return LoadWalker(WindowsOcr(), clicker, client_rect, log, save=save.name).run()
+
     def signature():
         try:
             stat = Path(log_path).stat() if log_path else None
@@ -496,7 +542,7 @@ def live_seams(config, adapter, log_path: Path | None) -> Seams:  # pragma: no c
         window_exists=lambda: window_visible(title),
         in_front=lambda: check_focus(title).focused,
         take_focus=lambda: take(title),
-        click=click, client_rect=client_rect, log_signature=signature)
+        click=click, client_rect=client_rect, log_signature=signature, walker=walker)
 
 
 def build_for_run(config, adapter, log, load_state, save_state, save_dir) -> GameRestarter | None:

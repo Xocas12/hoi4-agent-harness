@@ -1,0 +1,85 @@
+"""The load walk reads the window: Single Player, Load, the save by name, the Load button, then
+START only once the lobby header names the save and a country is selected; done when the game
+runs. Live 11-29 the fixed walk clicked START while the save was still loading."""
+
+from __future__ import annotations
+
+import pytest
+
+from hoi4_harness.adapters.ocr import OcrLine, OcrPage
+from hoi4_harness.campaign.load_walk import LoadWalker
+from hoi4_harness.campaign.new_game import NewGameError
+
+RECT = (0, 0, 1920, 1080)
+
+
+def page(*rows):
+    return OcrPage(tuple(OcrLine(t, x, y, 100, 20) for t, x, y in rows), RECT)
+
+
+MAIN = page(("Single Player", 900, 220), ("Multiplayer", 900, 270))
+SP = page(("Continue", 900, 330), ("New Game", 900, 380), ("Load", 900, 430), ("Back", 900, 580))
+LIST = page(("Gathering Storm", 900, 50), ("No Country Selected", 1600, 40), ("Local", 100, 390),
+            ("BENCH_spr-1936-civil-war", 100, 450), ("SPR_1937_03_22_04", 100, 520),
+            ("Back to Menu", 100, 1020), ("Load", 300, 1020), ("START", 1740, 1020))
+LOADING = LIST
+READY = page(("BENCH_SPR-1936-CIVIL-WAR.HOI4", 900, 50), ("Spain", 1650, 40),
+             ("Back to Menu", 100, 1020), ("Load", 300, 1020), ("START", 1740, 1020))
+GAME = page(("1936", 900, 20), ("Spain", 50, 20))
+
+
+class _Ocr:
+    def __init__(self, pages):
+        self.pages = list(pages)
+
+    def available(self):
+        return ""
+
+    def read(self, rect):
+        return self.pages.pop(0) if len(self.pages) > 1 else self.pages[0]
+
+
+class _Clicker:
+    def __init__(self):
+        self.clicks = []
+
+    def in_front(self):
+        return True
+
+    def click(self, point, what):
+        self.clicks.append(what)
+
+
+def walk(pages, **kw):
+    clicker = _Clicker()
+    w = LoadWalker(_Ocr(pages), clicker, lambda: RECT, lambda _t: None,
+                   save="BENCH_spr-1936-civil-war.hoi4", pause=lambda _s: None, **kw)
+    return w, clicker
+
+
+def test_the_whole_walk_waits_for_the_named_header_before_start():
+    w, clicker = walk([MAIN, SP, LIST, LIST, LOADING, LOADING, READY, READY, GAME])
+    assert w.run() == 5
+    assert clicker.clicks == ["Single Player", "Load", "the save", "the Load button", "START"]
+
+
+def test_start_is_never_clicked_before_the_header_names_the_save():
+    w, clicker = walk([MAIN, SP, LIST, LIST] + [LOADING] * 3, load_wait=10)
+    with pytest.raises(NewGameError, match="waited 10s on the 'lobby' screen"):
+        w.run()
+    assert "START" not in clicker.clicks
+
+
+def test_back_on_the_main_menu_after_start_is_an_error_not_a_loop():
+    w, clicker = walk([READY, MAIN], load_wait=10)
+    with pytest.raises(NewGameError, match="'main' screen"):
+        w.run()
+    assert clicker.clicks == ["START"]
+
+
+def test_a_save_missing_from_the_list_stops_the_walk():
+    other = page(("Local", 100, 390), ("SPR_1937_03_22_04", 100, 520), ("Back to Menu", 100, 1020),
+                 ("Load", 300, 1020), ("START", 1740, 1020))
+    w, _ = walk([other])
+    with pytest.raises(NewGameError, match="not in the load list"):
+        w.run()
