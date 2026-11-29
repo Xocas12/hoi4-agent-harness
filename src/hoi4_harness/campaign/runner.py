@@ -764,11 +764,22 @@ class CampaignSupervisor(Supervisor):
         """At the end date, one more save, claimed before the run ends. The benchmark scores the
         newest save; live 11-29 the AI arm ended on 1937-06-04 and was scored on its 1937-05-10
         monthly save, three and a half weeks short of where the run stopped."""
-        if self.saves is None or self.config.dry_run or not date or self.last_save == date:
-            return False
+        if (self.saves is None or self.config.dry_run or not self.config.campaign_save_months
+                or not date or self.last_save == date):
+            return False          # campaign_save_months = 0: the run takes no saves at all
         console = getattr(getattr(self.env.adapter, "writer", None), "router", None)
         console = getattr(console, "console", None)
         if console is None:
+            return False
+        # A monthly save still being written is claimed first: asking for another would replace
+        # its pending record and leave that file on disk, untracked and never pruned.
+        waited = 0.0
+        self.saves.collect()
+        while self.saves.data.get("pending") and waited < wait:
+            self.sleep(2.0)
+            waited += 2.0
+            self.saves.collect()
+        if self.last_save == date:
             return False
         before = len(self.saves.data["saves"])
         try:
