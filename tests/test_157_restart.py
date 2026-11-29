@@ -501,3 +501,41 @@ def test_157_preflight_fails_on_the_opengl_renderer(tmp_path):
     (tmp_path / "pdx_settings.txt").write_text('"Graphics"={\n\t"renderer"={\n\t\tvalue="dx11"\n'
                                                '\t}\n}\n', encoding="utf-8")
     assert renderer_check(tmp_path).status == "PASS"
+
+
+class LiveLoad(FakeMachine):
+    """What 1.20 did live on 11-29: Load on the main menu builds a lobby for 18 s (game.log runs
+    the 1936 history) and clicks made meanwhile are lost; loading the save writes nothing."""
+
+    def __init__(self, tmp_path):
+        super().__init__(tmp_path)
+        self.lobby_at: float | None = None
+        self.lost: list[str] = []
+
+    def click(self, point, label):
+        if self.lobby_at is not None and self.t < self.lobby_at + 18 and label != "Load":
+            self.lost.append(label)
+            return
+        super().click(point, label)
+        if label == "Load":
+            self.lobby_at = self.t
+        if label == "the Load button":
+            self.load_at = None            # the save load is silent
+
+    def log_signature(self):
+        if self.lobby_at is None:
+            return (1, 1)
+        return (2 + int(min(self.t, self.lobby_at + 18)), 2)
+
+
+def test_157_the_save_is_clicked_only_once_the_load_screen_is_built(tmp_path):
+    m = LiveLoad(tmp_path)
+    m.state["game_pid"] = 4242
+    m.write_save()
+    m.restarter(timings=Timings(load_quiet=6.0, load_fallback=20.0)).restart(NOW)
+    assert m.lost == []                                        # no click landed mid-build
+    assert _plain(m.events)[-3:] == ["click the newest save in the list",
+                                     "click the Load button", "click START"]
+    logs = [e for e in m.events if e.startswith("log ")]
+    assert any("the load screen is built" in e for e in logs)
+    assert any("stayed quiet for 20 s after the Load button" in e for e in logs)

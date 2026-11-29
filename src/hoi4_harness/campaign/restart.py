@@ -63,6 +63,9 @@ class Timings:
     window_wait: float = 300.0      # for the relaunched game's window to exist
     menu_settle: float = 20.0       # the main menu needs a moment after its window appears
     click_pause: float = 2.5        # after a click, for the next screen to draw
+    lobby_wait: float = 120.0       # for the load screen to build after Load (~18 s live)
+    lobby_quiet: float = 4.0
+    lobby_fallback: float = 30.0    # no game.log to watch
     load_wait: float = 900.0        # for the save to finish loading (the game.log goes quiet)
     load_quiet: float = 10.0
     load_fallback: float = 90.0     # no game.log to watch: a fixed wait
@@ -291,6 +294,26 @@ class GameRestarter:
             raise RestartFailed(f"{what} was not made: {type(exc).__name__}: {exc}") from exc
         self.s.sleep(self.t.click_pause)
 
+    def _wait_for_lobby(self, before: object) -> None:
+        """After Load on the main menu: the lobby builds (game.log runs the start's history).
+        Wait for the log to change and go quiet; with no log, a fixed wait."""
+        self.stage = "waiting for the load screen"
+        if before is None:
+            self.s.sleep(self.t.lobby_fallback)
+            return
+        deadline = self.s.clock() + self.t.lobby_wait
+        changed_at: float | None = None
+        last = before
+        while self.s.clock() < deadline:
+            now = self.s.log_signature()
+            if now != last:
+                last, changed_at = now, self.s.clock()
+            if changed_at is not None and self.s.clock() - changed_at >= self.t.lobby_quiet:
+                self.log("restart: the load screen is built (game.log quiet)")
+                return
+            self.s.sleep(1.0)
+        self.log(f"restart: the load screen gave no sign in {self.t.lobby_wait:g} s; going on")
+
     def _wait_for_load(self, before: object) -> None:
         self.stage = "waiting for the save to load"
         if before is None:
@@ -298,6 +321,7 @@ class GameRestarter:
             self.s.sleep(self.t.load_fallback)
             return
         deadline = self.s.clock() + self.t.load_wait
+        start = self.s.clock()
         changed_at: float | None = None
         last = before
         while True:
@@ -307,9 +331,15 @@ class GameRestarter:
             if changed_at is not None and now != before and self.s.clock() - changed_at >= self.t.load_quiet:
                 self.log("restart: game.log has gone quiet after the load")
                 return
+            if changed_at is None and self.s.clock() - start >= self.t.load_fallback:
+                # Live 11-29 (1.20) loading a save wrote nothing to game.log: the lobby showed
+                # the save's date ~8 s after the Load button. Quiet all along is a load too.
+                self.log(f"restart: game.log stayed quiet for {self.t.load_fallback:g} s after "
+                         "the Load button; taking the save as loaded")
+                return
             if self.s.clock() >= deadline:
                 raise RestartFailed(f"the save did not finish loading in {self.t.load_wait / 60:.0f} "
-                                    "minutes (game.log never changed, or kept changing)")
+                                    "minutes (game.log kept changing)")
             self.s.sleep(2.0)
 
     # --- the whole sequence -------------------------------------------------------------
@@ -331,9 +361,14 @@ class GameRestarter:
         self._wait_for_window()
         result = RestartResult(save=save, pid=new_pid)
         for key, label, point in MENU_STEPS:
-            before = self.s.log_signature() if key == "load_button" else None
+            before = self.s.log_signature() if key in ("load", "load_button") else None
             self._click(key, label, point)
             result.steps.append(key)
+            if key == "load":
+                # Live 11-29: Load opens a lobby that builds for ~18 s (game.log runs the 1936
+                # history); the save and Load-button clicks made 2.5 s later did nothing, and the
+                # wait below then took the end of that history for the end of the save's load.
+                self._wait_for_lobby(before)
             if key == "load_button":
                 self._wait_for_load(before)
         pids = self.s.find_pids(self.process_name)
