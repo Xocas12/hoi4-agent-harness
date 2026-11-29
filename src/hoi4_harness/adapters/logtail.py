@@ -102,6 +102,9 @@ HEAD_BYTES = 256
 # Fields the mod does not emit yet. Reported as unknown rather than defaulted.
 #: The net political power trend spans up to this many days of state lines.
 PP_TREND_DAYS = 30
+#: A one-day drop in political power at least this large is a purchase; the last few are kept.
+PP_SPEND_MIN = 10
+PP_SPENDS_KEPT = 6
 #: Days of readings behind the slow trends (manpower, own surrender progress).
 TREND_DAYS = 90
 TREND_FIELDS = ("manpower", "surrender_progress")
@@ -260,6 +263,7 @@ class LogTailAdapter(GameAdapter):
         self._state = GameState(unknown_fields=list(NOT_EMITTED), telemetry_ticks=0)
         #: Political power by date from the state lines, for the net trend (PP_TREND_DAYS).
         self._pp_seen: dict[str, float] = {}
+        self._pp_spends: list[tuple[str, int]] = []
         self._trend_seen: dict[str, dict[str, float]] = {}
         self._pending: list[GameEvent] = []
         self._seen_any = False
@@ -325,6 +329,7 @@ class LogTailAdapter(GameAdapter):
             self._offset = 0
             self._state = GameState(unknown_fields=list(NOT_EMITTED), telemetry_ticks=0)
             self._pp_seen = {}
+            self._pp_spends = []
             self._trend_seen = {}
             self._pending = []
             self._counters = {}
@@ -564,7 +569,16 @@ class LogTailAdapter(GameAdapter):
         """Net political power a day over up to PP_TREND_DAYS of state lines."""
         if not state.date or state.political_power is None or "political_power" in state.unknown_fields:
             return
-        self._pp_seen[state.date] = float(state.political_power)
+        pp = float(state.political_power)
+        last = max(self._pp_seen) if self._pp_seen else None
+        if last is not None and last < state.date and self._pp_seen[last] - pp >= PP_SPEND_MIN:
+            # A day's drop this large is a purchase (a law, an advisor, a decision), not upkeep.
+            # Live 11-29 run c had 28 of them (180 -> 33 on 1937-05-05) and the brief folded them
+            # into "net +1.0/day"; the model guessed at "decisions we can't see" (#234 item 2).
+            self._pp_spends.append((state.date, round(self._pp_seen[last] - pp)))
+        self._pp_seen[state.date] = pp
+        self._pp_spends = self._pp_spends[-PP_SPENDS_KEPT:]
+        state.pp_spends = list(self._pp_spends)
         dates = sorted(self._pp_seen)[-(PP_TREND_DAYS + 1):]
         self._pp_seen = {d: self._pp_seen[d] for d in dates}
         try:
