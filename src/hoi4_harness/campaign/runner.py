@@ -178,7 +178,7 @@ def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, lo
                     _scan_lobby(config, menu_rule, choice, clicker, log, pause)
                 else:
                     steps = lobby.steps_for(choice.rule, choice.option, config.campaign_lobby_points)
-                    lobby.run_steps(steps, clicker or lobby.LiveClicker(config.window_title),
+                    lobby.run_steps(steps, clicker or _lobby_clicker(config),
                                     log.line, pause=pause)
             except lobby.LobbyError as exc:
                 log.line(f"cannot start: the lobby step failed: {exc}")
@@ -193,6 +193,23 @@ def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, lo
     config.objective = config.objective.rstrip() + _PARA + pathchoice.guidance_text(choice)
 
 
+def _lobby_clicker(config):  # pragma: no cover - live only
+    """The real lobby clicker, which brings the game to the front itself once the person has been
+    idle for ``campaign_take_focus_idle_seconds`` (a fresh process asks; a person keeps their
+    window), waiting up to ``campaign_focus_wait_minutes``."""
+    from ..adapters.headless import idle_gated
+    from ..adapters.window import take_focus_fresh
+    from ..rival.safety import system_input_watch
+    from . import lobby
+
+    take = None
+    if config.campaign_take_focus:
+        take = idle_gated(take_focus_fresh, system_input_watch().idle_seconds,
+                          config.campaign_take_focus_idle_seconds)
+    return lobby.LiveClicker(config.window_title, take=take,
+                             wait_seconds=60.0 * float(config.campaign_focus_wait_minutes or 0))
+
+
 def _scan_lobby(config, rule, choice, clicker, log: CampaignLog, pause) -> None:
     """The lobby by reading the window (campaign/lobby_scan.py): Custom Game Rules, the scan,
     the Historical box, START. In calibration only the read-only report runs, then the start
@@ -201,7 +218,7 @@ def _scan_lobby(config, rule, choice, clicker, log: CampaignLog, pause) -> None:
     from ..adapters.window import client_rect
     from . import lobby, lobby_scan
 
-    clicker = clicker or lobby.LiveClicker(config.window_title)
+    clicker = clicker or _lobby_clicker(config)
     scanner = lobby_scan.RuleScanner(
         WindowsOcr(), clicker, client_rect, log.line,
         layout=lobby_scan.layout_from(config.campaign_lobby_points), pause=pause,

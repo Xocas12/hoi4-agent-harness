@@ -378,3 +378,39 @@ def test_160_the_lobbys_custom_game_rules_button_is_not_taken_for_the_title():
     sc.run(["Germany"], ["Fascist"])
     assert fake.values["Germany"] == "Fascist" and fake.applied
     assert any("now shows 'Fascist'" in line for line in lines)
+
+
+def test_160_the_live_clicker_asks_for_the_focus_and_waits_instead_of_stopping(monkeypatch):
+    """Live 11-29: an unattended start stopped at its first lobby click because another program's
+    window was in front. With a take function the clicker asks (idle-gated) and waits."""
+    from types import SimpleNamespace
+
+    from hoi4_harness.adapters import window
+
+    front = {"now": False}
+    monkeypatch.setattr(window, "check_focus", lambda title: SimpleNamespace(focused=front["now"]))
+    clock = [0.0]
+    asked = []
+
+    def take(title):
+        asked.append(title)
+        if len(asked) == 3:
+            front["now"] = True
+        return True
+
+    def sleep(s):
+        clock[0] += s
+
+    clicker = lobby.LiveClicker.__new__(lobby.LiveClicker)
+    clicker.window_title, clicker.take, clicker.wait_seconds = "Hearts of Iron IV", take, 600.0
+    clicker._sleep, clicker._clock = sleep, lambda: clock[0]
+    assert clicker.in_front() and len(asked) == 3
+
+    front["now"] = False
+    asked.clear()
+    clicker.take = lambda title: asked.append(title)               # never gets it
+    clicker.wait_seconds = 60.0
+    assert clicker.in_front() is False and 1 < len(asked) < 5      # gives up after the wait
+
+    clicker.take = None                                              # no take: the old behaviour
+    assert clicker.in_front() is False
