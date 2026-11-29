@@ -363,6 +363,10 @@ class CampaignSupervisor(Supervisor):
         turn = self.loop.report.turns if self.loop else 0
         self.tracker.events(state.events, state.date)
         self._read_guidance(state)
+        stop = self._country_switch(state)
+        if stop:
+            return stop
+        self._mission_alerts(state)
         self.tracker.record(state, spend, turn)
         if (self.config.campaign_verify_ai and self.config.campaign_human_ai
                 and state.ai_controlled is False):
@@ -382,6 +386,124 @@ class CampaignSupervisor(Supervisor):
         self._rebrief(state)
         self._micro(state)
         return self._memory_check(state)
+
+    def _own_missions(self, state: GameState) -> list[tuple[str, int]]:
+        from .. import missions as MI
+
+        world = getattr(getattr(self.env, "world", None), "world", None)
+        full = getattr(world, "full", None)
+        tag = (player_tag(state, self.config.country) or "").upper()
+        country = getattr(full, "countries", {}).get(tag) if full is not None else None
+        return MI.running(getattr(country, "decisions", None), getattr(world, "date", None),
+                          state.date)
+
+    def _mission_alerts(self, state: GameState) -> None:
+        """#246 item 27: a mission about to time out is a critical event, once per mission."""
+        from .. import missions as MI
+
+        try:
+            running = self._own_missions(state)
+        except Exception:  # noqa: BLE001 - a save that cannot be read costs the warning only
+            return
+        if not hasattr(self, "_missions_warned"):
+            self._missions_warned: set[str] = set()
+        self._missions_warned &= {name for name, _ in running}
+        for event in MI.alerts(running, state.date, self._missions_warned):
+            self._queue_event(state, event)
+
+    def _queue_event(self, state: GameState, event) -> None:
+        """An event of the harness's own: into this turn's state, for the wake rule, and into the
+        log reader's queue, so the brief (which reads the state again) shows it until the loop
+        acknowledges it like any event of the game's."""
+        from . import switch as SW
+
+        state.events = [event, *list(state.events or [])]
+        for obj in SW.readers(self.env.adapter):
+            pending = getattr(obj, "_pending", None)
+            if isinstance(pending, list):
+                pending.insert(0, event)
+                break
+
+    def mission_brief_lines(self, state: GameState) -> list[str]:
+        from .. import missions as MI
+
+        try:
+            return MI.brief_lines(self._own_missions(state))
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _country_switch(self, state: GameState) -> str | None:
+        """Follow the player to a new country (campaign/switch.py). A state line under another
+        tag reading ai=0 asks for a save now; the newest save's ``player=`` decides. On a switch
+        the run marks the new tag, starts it as a campaign start would, and replaces ``state``
+        with the new country's so this very turn is played as it. None, or a stop reason."""
+        from . import switch as SW
+
+        if self.config.dry_run or getattr(self.config, "rival", None):
+            return None
+        old = (player_tag(state, self.config.country) or "").upper()
+        if not old:
+            return None
+        if not hasattr(self, "_switch_asked"):
+            self._switch_asked: set[str] = set()
+            self._switch_save: str | None = None
+        human = {}
+        for obj in SW.readers(self.env.adapter):
+            human.update(getattr(obj, "human_tags", None) or {})
+        for tag in SW.hints(human, old, state.date, self._switch_asked):
+            self._switch_asked.add(tag)
+            self.log.line(f"{tag} reads ai=0 (a human country): asking for a save to see whether "
+                          "the player switched to it")
+            self.last_save = None
+            self._recovery_save(state)
+        new = None
+        if self.saves is not None and self.saves.save_dir is not None:
+            self.saves.collect()
+            latest = self.saves.latest()
+            name = latest.get("name") if latest else None
+            if name and name != self._switch_save:
+                self._switch_save = name
+                who = SW.save_player(self.saves.save_dir / name)
+                if who and who != old:
+                    new = who
+        if not new:
+            return None
+        why = f"the save {self._switch_save} names {new} as the player"
+        self.log.line(f"COUNTRY SWITCH at {state.date}: {old} -> {new} ({why})")
+        console = _console(self.env.adapter)
+        if console is not None:
+            console.send_lines(SW.mark_lines(old, new))
+        self.config.country = new
+        SW.retarget(self.env.adapter, new)
+        if self.env.chat is not None and hasattr(self.env.chat, "tag"):
+            self.env.chat.tag = new
+        self.tracker.capitulation = None
+        self._empty_reads = []
+        switches = list(load_state(self.run_dir).get("country_switches") or [])
+        switches.append({"date": state.date, "from": old, "to": new})
+        save_state(self.run_dir, country=new, country_switches=switches,
+                   player_capitulation=None, human_ai_sent=False, rebrief=None)
+        try:
+            self.resume_game()
+        except (CampaignStartError, RuntimeError) as exc:
+            self.log.line(f"after the switch to {new} the run could not continue: {exc}")
+            return (f"the player switched from {old} to {new} and the run could not take {new} "
+                    f"over: {exc}. Run the same command with --resume")
+        fresh = self.env.read_state()
+        vars(state).update(vars(fresh))
+        from ..types import GameEvent
+
+        self._queue_event(state, GameEvent("country_switch",
+                                           SW.brief_text(old, new, state.date, why),
+                                           "critical", state.date))
+        if self.briefing is not None:
+            try:
+                made = self.briefing.run(f"the player now plays {new}", new, state.date)
+                if made and self.loop is not None:
+                    self.loop.memory.briefing = made[0]
+            except Exception as exc:  # noqa: BLE001 - a failed briefing keeps the old one
+                self.log.line(f"briefing for {new} failed: {type(exc).__name__}: {exc}")
+        return None
 
     def _micro(self, state: GameState) -> None:
         """#85: the micro controller under the LLM, when the profile asks for one (off by default).
@@ -954,8 +1076,18 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
     from ..agent.llm import build_llm
     from ..cli import _env_from_config
 
+    if resume:
+        switched = load_state(run_dir).get("country")
+        if switched and switched != (config.country or "").upper():
+            # The player switched country in an earlier stretch of this run (campaign/switch.py).
+            log.line(f"resuming as {switched}: the run switched to it from {config.country}")
+            config.country = switched
     env = env or _env_from_config(config)
     adapter = env.adapter
+    if resume and config.country:
+        from .switch import retarget
+
+        retarget(adapter, config.country)
     end = until or config.campaign_until
     tracker = ProgressTracker(run_dir=run_dir, until=end, max_usd=config.budget.max_usd,
                               objective=_objective_label(config))
@@ -1000,6 +1132,7 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
         watchdog.reset()
     save_state(run_dir, save_dir=str(_save_dir(config) or ""))
     supervisor = CampaignSupervisor(config, env, tracker, log, run_dir, watchdog)
+    env.brief_hooks.append(supervisor.mission_brief_lines)
     supervisor.briefing = brief_run
     supervisor.sleep = sleep
     if config.campaign_on_memory == "restart":

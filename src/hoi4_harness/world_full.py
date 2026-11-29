@@ -474,7 +474,8 @@ def read_doctrines(doctrine_top: dict | None, index: int | None) -> list[dict]:
 
 def read_decisions(block: dict) -> dict:
     status = block.get("decision_status") if isinstance(block.get("decision_status"), dict) else {}
-    timed = [{"decision": e.get("decision"), "days_left": _int(e.get("days"))}
+    timed = [{"decision": e.get("decision"), "days_left": _int(e.get("days")),
+              "state": e.get("state") or "active"}
              for e in sg._as_list(status.get("active_timed_decision")) if isinstance(e, dict)]
     targeted = [e for e in sg._as_list(status.get("active_targeted_decision")) if isinstance(e, dict)]
     focus = block.get("focus") if isinstance(block.get("focus"), dict) else {}
