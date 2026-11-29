@@ -39,6 +39,23 @@ FAILED_KINDS = frozenset({"rejected", "unverified", "not_executed", "invalid_arg
 FAILURE_EXPIRY_DAYS = 180
 
 
+#: The economy and army levers a front-heavy model forgets (11-29 meta review of three runs: 87
+#: front calls against 30 production, 12 template and 0 research or design calls). A lever not
+#: pulled for LEVER_IDLE_DAYS is named in the memory block, so leaving it to the game's AI is a
+#: choice rather than an oversight.
+LEVERS: dict[str, tuple[str, ...]] = {
+    "production": ("set_production", "add_production_line", "change_production_equipment",
+                   "steer_production"),
+    "construction": ("queue_construction", "queue_province_building"),
+    "division templates": ("design_division_template",),
+    "equipment designs": ("design_equipment",),
+    "research": ("start_research", "steer_research"),
+    "laws and advisors": ("change_law", "hire_advisor", "fire_advisor", "set_occupation_law",
+                          "steer_spending"),
+}
+LEVER_IDLE_DAYS = 90
+
+
 def _day_number(date: str) -> int | None:
     try:
         y, m, d = (int(x) for x in str(date)[:10].split("-"))
@@ -77,6 +94,10 @@ class Memory:
     #: re-sent the same refused declaration four times and an unverified steer thirteen.
     failures: dict = field(default_factory=dict)
     max_failures: int = 8
+    #: Lever -> the last date an action of it worked; and the first and latest turn dates.
+    lever_last: dict = field(default_factory=dict)
+    first_date: str = ""
+    last_date: str = ""
 
     def note(self, date: str, turn: int, text: str) -> None:
         text = text.strip()
@@ -96,6 +117,9 @@ class Memory:
 
     def record_turn(self, date: str, actions: list[str]) -> None:
         self.expire_failures(date)
+        if not self.first_date:
+            self.first_date = date
+        self.last_date = date
         summary = ", ".join(actions) if actions else "no action"
         self.digest.append(f"{date}: {summary}")
         del self.digest[: max(0, len(self.digest) - self.max_digest)]
@@ -106,6 +130,9 @@ class Memory:
         key = (name, attempt_key(name, arguments or {}))
         if ok:
             self.failures.pop(key, None)
+            for lever, names in LEVERS.items():
+                if name in names:
+                    self.lever_last[lever] = date
             return
         if (kind or "rejected") not in FAILED_KINDS:
             return
@@ -131,7 +158,28 @@ class Memory:
         return ("Tried and did not work (do not send these again unless something has changed; "
                 "the reason says what):\n" + "\n".join(lines))
 
-    def context_block(self) -> str:
+    def levers_block(self, offered=None) -> str:
+        """The levers not pulled for LEVER_IDLE_DAYS (or never), among those offered this run."""
+        start, now = _day_number(self.first_date), _day_number(self.last_date)
+        if start is None or now is None or now - start < LEVER_IDLE_DAYS:
+            return ""
+        idle = []
+        for lever, names in LEVERS.items():
+            if offered is not None and not any(n in offered for n in names):
+                continue
+            last = _day_number(self.lever_last.get(lever, ""))
+            if last is None:
+                idle.append(f"{lever} never")
+            elif now - last >= LEVER_IDLE_DAYS:
+                idle.append(f"{lever} not for {now - last} days")
+        if not idle:
+            return ""
+        return ("Levers you have not pulled: " + "; ".join(idle) + ". The game's AI runs them "
+                "meanwhile. If that is your choice, fine; if not, check them against the war you "
+                "are in (templates and designs for the enemy you face, production for the "
+                "equipment gap, research for the next two years).")
+
+    def context_block(self, offered=None) -> str:
         """Compact memory text for the prompt. Empty string when there is nothing."""
         parts: list[str] = []
         if self.briefing:
@@ -146,6 +194,9 @@ class Memory:
         repeats = self.repeats_block()
         if repeats:
             parts.append(repeats)
+        levers = self.levers_block(offered)
+        if levers:
+            parts.append(levers)
         return "\n\n".join(parts)
 
     def save(self, path: Path) -> None:
@@ -156,6 +207,9 @@ class Memory:
                     "digest": self.digest,
                     "briefing": self.briefing,
                     "failures": [f.__dict__ for f in self.failures.values()],
+                    "lever_last": self.lever_last,
+                    "first_date": self.first_date,
+                    "last_date": self.last_date,
                 },
                 indent=2,
             ),
@@ -171,6 +225,9 @@ class Memory:
         memory.journal = [JournalEntry(**e) for e in data.get("journal", [])]
         memory.digest = list(data.get("digest", []))
         memory.briefing = str(data.get("briefing", "") or "")
+        memory.lever_last = dict(data.get("lever_last") or {})
+        memory.first_date = str(data.get("first_date", "") or "")
+        memory.last_date = str(data.get("last_date", "") or "")
         for raw in data.get("failures", []) or []:
             try:
                 f = Failure(**raw)
