@@ -372,7 +372,7 @@ class CampaignSupervisor(Supervisor):
         if gap is not None and gap < BR.MIN_GAP_DAYS:
             return
         reason = B.due(schedule, date=state.date, last=last, seen_wars=set(kept.get("wars", [])),
-                       wars=BR.wars_of(state), faction_before=kept.get("faction"),
+                       wars=BR.major_wars_of(state), faction_before=kept.get("faction"),
                        faction_now=state.faction, capitulated=fell and not kept.get("cap"),
                        done_dates=set(kept.get("done", [])))
         if not reason:
