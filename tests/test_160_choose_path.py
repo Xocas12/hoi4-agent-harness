@@ -359,3 +359,45 @@ def test_160_the_cli_keeps_a_non_envelope_object_as_text(tmp_path):
     from hoi4_harness.agent.llm.base import Msg
 
     assert "choice" in client.complete("s", [Msg(role="user", text="q")]).text
+
+
+# --- a lobby that failed is run again by the next start (live 11-29) ---------------
+
+
+def test_160_a_start_after_a_failed_lobby_runs_the_lobby_again_with_the_kept_choice(tmp_path):
+    with pytest.raises(CampaignStartError):
+        play(tmp_path, LazyClient(script=[reply("FASCIST")], nap=20),
+             clicker=Recorder(front=lambda n: False), campaign_lobby_rule=True,
+             campaign_lobby_points=POINTS)
+    rec = Recorder()
+    client = LazyClient(script=[], nap=20)
+    _, log, _ = play(tmp_path, client, clicker=rec, campaign_lobby_rule=True,
+                     campaign_lobby_points=POINTS)
+    assert "path already chosen by an earlier run, kept: FASCIST" in log
+    assert "the lobby step of the earlier start did not complete: running it again" in log
+    assert len(rec.clicks) == 6
+    assert load_state(tmp_path / "run").get("lobby_set") is True
+
+
+def test_160_a_lobby_that_completed_is_not_run_again(tmp_path):
+    play(tmp_path, LazyClient(script=[reply("FASCIST")], nap=20), clicker=Recorder(),
+         campaign_lobby_rule=True, campaign_lobby_points=POINTS)
+    rec = Recorder()
+    _, log, _ = play(tmp_path, LazyClient(script=[], nap=20), clicker=rec,
+                     campaign_lobby_rule=True, campaign_lobby_points=POINTS)
+    assert rec.clicks == []
+    assert "running it again" not in log.split("path already chosen")[-1]
+
+
+def test_160_a_resumed_run_never_runs_the_lobby(tmp_path):
+    with pytest.raises(CampaignStartError):
+        play(tmp_path, LazyClient(script=[reply("FASCIST")], nap=20),
+             clicker=Recorder(front=lambda n: False), campaign_lobby_rule=True,
+             campaign_lobby_points=POINTS)
+    rec = Recorder()
+    config = campaign_config(tmp_path, country="SWE", game_dir=GAME, campaign_until="1936-05-01",
+                             campaign_choose_path=True, campaign_lobby_rule=True,
+                             campaign_lobby_points=POINTS)
+    run_campaign(config, planner=LazyClient(script=[], nap=20), env=build_env(config),
+                 lobby_clicker=rec, resume=True)
+    assert rec.clicks == []

@@ -136,21 +136,32 @@ def path_rule_lines(choice: dict, found: str | None) -> list[str]:
 
 def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, log: CampaignLog,
                  clicker=None, pause: Callable[[float], None] = time.sleep,
-                 briefing: str | None = None) -> None:
+                 briefing: str | None = None, resume: bool = False) -> None:
     """#160: before the start, show the model its country's paths, record its choice, set the
     rule in the lobby (when asked) and add the choice to the guidance. Asked once per run:
     a resumed run keeps the recorded choice."""
     from .. import pathchoice
     from ..agent.llm import build_llm
-    from . import lobby
 
     if not config.campaign_choose_path:
         return
-    recorded = load_state(run_dir).get("path_choice")
+    state = load_state(run_dir)
+    recorded = state.get("path_choice")
     menu_rule = None
     if recorded:
         choice = pathchoice.PathChoice(**recorded)
         log.line(f"path already chosen by an earlier run, kept: {choice.option} ({choice.reason})")
+        # Live 11-29: the first start chose the path, then its lobby step failed (the game was
+        # not at the lobby yet). The second start kept the choice and skipped the lobby, so
+        # nothing would have set the rule or pressed START. A fresh start (not --resume) whose
+        # lobby never completed runs it again.
+        if (not resume and choice.rule is not None and config.campaign_lobby_rule
+                and not state.get("lobby_set")):
+            tag = (config.country or "").upper()
+            if config.campaign_lobby_scan and env.index is not None and tag:
+                menu_rule = pathchoice.build_menu(env.index, tag).rule
+            log.line("the lobby step of the earlier start did not complete: running it again")
+            _run_lobby(config, menu_rule, choice, clicker, log, pause, run_dir)
     else:
         tag = (config.country or "").upper()
         if env.index is None or not tag:
@@ -173,24 +184,32 @@ def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, lo
             log.line(f"no AI behaviour rule for {tag} in this playset: the choice steers the "
                      "guidance only; no lobby step")
         elif config.campaign_lobby_rule:
-            try:
-                if config.campaign_lobby_scan:
-                    _scan_lobby(config, menu_rule, choice, clicker, log, pause)
-                else:
-                    steps = lobby.steps_for(choice.rule, choice.option, config.campaign_lobby_points)
-                    lobby.run_steps(steps, clicker or _lobby_clicker(config),
-                                    log.line, pause=pause)
-            except lobby.LobbyError as exc:
-                log.line(f"cannot start: the lobby step failed: {exc}")
-                raise CampaignStartError(f"the lobby step failed: {exc}") from exc
-            log.line(f"lobby: {choice.rule}={choice.option} and Historical AI Focuses off set "
-                     "(see the lines above for what was clicked); the first save is read back "
-                     "to confirm")
+            _run_lobby(config, menu_rule, choice, clicker, log, pause, run_dir)
         else:
             log.line(f"the rule is NOT set in the lobby (campaign_lobby_rule is off): set "
                      f"{choice.rule}={choice.option} and Historical AI Focuses off by hand "
                      "before the game starts")
     config.objective = config.objective.rstrip() + _PARA + pathchoice.guidance_text(choice)
+
+
+def _run_lobby(config, menu_rule, choice, clicker, log: CampaignLog, pause, run_dir: Path) -> None:
+    """Set the chosen rule in the lobby and press START; record it so a later start does not
+    run it twice."""
+    from . import lobby
+
+    try:
+        if config.campaign_lobby_scan:
+            _scan_lobby(config, menu_rule, choice, clicker, log, pause)
+        else:
+            steps = lobby.steps_for(choice.rule, choice.option, config.campaign_lobby_points)
+            lobby.run_steps(steps, clicker or _lobby_clicker(config), log.line, pause=pause)
+    except lobby.LobbyError as exc:
+        log.line(f"cannot start: the lobby step failed: {exc}")
+        raise CampaignStartError(f"the lobby step failed: {exc}") from exc
+    save_state(run_dir, lobby_set=True)
+    log.line(f"lobby: {choice.rule}={choice.option} and Historical AI Focuses off set "
+             "(see the lines above for what was clicked); the first save is read back "
+             "to confirm")
 
 
 def _lobby_clicker(config):  # pragma: no cover - live only
@@ -929,7 +948,7 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
     brief_run, first = _start_briefing(config, planner, briefer, env, run_dir, log, resume,
                                        briefing_opener)
     _choose_path(config, planner, env, run_dir, log, clicker=lobby_clicker, pause=sleep,
-                 briefing=first[0] if first else None)
+                 briefing=first[0] if first else None, resume=resume)
     try:
         begin(env, config, log, sleep=sleep, run_dir=run_dir)
     except (CampaignStartError, GameLost) as exc:
