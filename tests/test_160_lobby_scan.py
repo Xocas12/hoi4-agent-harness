@@ -414,3 +414,41 @@ def test_160_the_live_clicker_asks_for_the_focus_and_waits_instead_of_stopping(m
 
     clicker.take = None                                              # no take: the old behaviour
     assert clicker.in_front() is False
+
+
+class ClosingList(FakeLobby):
+    """After an option is chosen, the row's value is missing from the next ``blank`` reads:
+    the list still closing over it (live 11-29: 'the row shows None' while it showed Fascist)."""
+
+    def __init__(self, blank, **kwargs):
+        super().__init__(**kwargs)
+        self.blank, self.hidden = blank, 0
+
+    def click(self, point, label):
+        was_open = self.dropdown is not None
+        super().click(point, label)
+        if was_open:
+            self.hidden = self.blank
+
+    def lines(self, rect=None):
+        out = super().lines(rect)
+        if self.hidden:
+            self.hidden -= 1
+            out = [ln for ln in out if not (ln.text == self.values["Germany"] and ln.x == 1650)]
+        return out
+
+
+def test_160_a_value_missing_from_the_first_read_after_the_choice_is_read_again():
+    fake = ClosingList(blank=1)
+    sc, lines = scanner(fake)
+    sc.run(["Germany"], ["Fascist"])
+    assert fake.values["Germany"] == "Fascist" and fake.applied
+    assert any("now shows 'Fascist'" in line for line in lines)
+
+
+def test_160_a_value_that_never_shows_is_still_an_error_saying_what_was_read():
+    fake = ClosingList(blank=99)
+    sc, _ = scanner(fake)
+    with pytest.raises(ScanError, match=r"in 4 reads.*row found: 'Germany'"):
+        sc.run(["Germany"], ["Fascist"])
+    assert not fake.applied
