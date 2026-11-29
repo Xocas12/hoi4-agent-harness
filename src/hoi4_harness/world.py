@@ -1161,6 +1161,33 @@ class WorldObserver:
             return None
         return any(s.owner == tag.upper() for s in world.states.values())
 
+    def defenders(self, state: GameState, tag: str) -> dict | None:
+        """Who would come to ``tag``'s side in a war, from the newest save: the countries that
+        guarantee it and its faction's other members. None without a save."""
+        world = self.refresh(state)
+        path = getattr(world, "path", None) if world is not None else None
+        if path is None:
+            return None
+        tag = tag.upper()
+        cache = getattr(self, "_defenders", None)
+        if cache is None or cache[0] != self._key:
+            cache = (self._key, {})
+            self._defenders = cache
+        if tag in cache[1]:
+            return cache[1][tag]
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        # The save keeps a guarantee only in the guarantor's block (FRA={ ... ROM={ guarantee={
+        # first="FRA" second="ROM" } } }), never in the guaranteed country's.
+        guarantors = sorted(set(re.findall(
+            rf'guarantee=\{{\s*first="(\w+)"\s*second="{re.escape(tag)}"', text)) - {self.me})
+        full = getattr(world, "full", None)
+        faction = full.faction_of(tag) if full is not None and hasattr(full, "faction_of") else None
+        members = sorted(m for m in (faction or {}).get("members", []) if m not in (tag, self.me))
+        found = {"guarantors": guarantors, "faction": members,
+                 "faction_name": (faction or {}).get("template")}
+        cache[1][tag] = found
+        return found
+
     def guarantees(self, state: GameState) -> set[str] | None:
         """The countries this one guarantees in the newest save, or None when no save (or no
         full read of it) is there: the directive feedback compares this, so unknown stays
