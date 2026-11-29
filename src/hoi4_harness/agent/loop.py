@@ -499,6 +499,7 @@ class AgentLoop:
             self.advisor.begin(date=turn_date, turn=observation.turn, wake_reason=reason)
         else:
             tools = registry.tool_specs(self.env.allowed_actions)
+        economy_pass = self._economy_pass_due(observation.state)
         messages: list[Msg] = [
             Msg(
                 role="user",
@@ -509,7 +510,7 @@ class AgentLoop:
                     wake_reason=reason,
                     turn=self.env.turn,
                     actions_left=self.config.max_actions_per_turn,
-                    economy_pass=self._economy_pass_due(observation.state),
+                    economy_pass=economy_pass,
                 ),
             )
         ]
@@ -530,6 +531,7 @@ class AgentLoop:
             is_delta=observation.is_delta,
             brief=observation.brief,
             wake_reason=reason,
+            economy_pass=economy_pass,
             # Measured, not estimated afterwards (#14); the method travels with
             # the number because chars/4 and a real tokenizer disagree.
             brief_chars=len(observation.brief),

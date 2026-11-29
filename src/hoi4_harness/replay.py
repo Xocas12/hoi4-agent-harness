@@ -196,6 +196,7 @@ def rebuild_prompt(
         wake_reason=str(record.get("wake_reason", "")),
         turn=turn,
         actions_left=config.max_actions_per_turn,
+        economy_pass=bool(record.get("economy_pass", False)),
     )
     return RebuiltPrompt(system=system, user=user, tools=registry.tool_specs(_allowed_actions(config)))
 
