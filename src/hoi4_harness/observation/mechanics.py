@@ -71,6 +71,9 @@ def lines(state: GameState) -> list[str]:
                 text += (f" (SHORT {_n(garrison['need'] - free)}: garrisons go unfilled, resistance "
                          "rises; a lighter occupation law or fewer new divisions frees manpower)")
         bits.append(text)
+    # The peace, faction, volunteer and collaboration branches below have no emitter since 11-22
+    # (llm_bridge_observe.txt: removed after a crash). They stay for when one comes back; with
+    # no line they print nothing (#246 item 17).
     if observed.peace.get("in"):
         peace = observed.peace
         bits.append("IN A PEACE CONFERENCE" + (f" (score {_n(peace['score'])} of {_n(peace['total'])})"
