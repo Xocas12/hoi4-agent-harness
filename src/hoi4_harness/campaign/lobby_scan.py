@@ -90,6 +90,8 @@ class ScanLayout:
     max_passes: int = 60
     max_scrolls: int = 40
     settle: float = 0.6
+    #: Reads of the row after choosing the option before it counts as not set.
+    confirm_reads: int = 4
     #: Fuzzy match threshold for OCR text against a wanted label.
     match: float = 0.82
 
@@ -358,12 +360,26 @@ class RuleScanner:
         # The nearest below the row; the list opens downward unless it is at the bottom.
         pick = min(options, key=lambda ln: abs(ln.centre[1] - row_y))
         self.click(pick.centre, f"option '{pick.text}'")
-        page = self.read()
-        _, row_now = self._find_again(page, row_labels)
-        shown = self._row_value(page, row_now, self.geometry(page)[0]) if row_now else None
-        if not (shown and any(_same(shown, o, self.layout.match) for o in wanted_opts)):
+        # Live 11-29 the first read after the click found the row empty while the screen showed
+        # 'Germany  Fascist' (the list was still closing); a read a moment later had both. So
+        # the check reads again before it calls the rule unset.
+        shown, row_now = None, None
+        for attempt in range(self.layout.confirm_reads):
+            if attempt:
+                self.pause(self.layout.settle)
+            page = self.read()
+            _, row_now = self._find_again(page, row_labels)
+            shown = self._row_value(page, row_now, self.geometry(page)[0]) if row_now else None
+            if shown and any(_same(shown, o, self.layout.match) for o in wanted_opts):
+                break
+        else:
+            near = ([ln.text for ln in page.lines
+                     if abs(ln.centre[1] - row_now.centre[1]) <= 2 * row_now.h]
+                    if row_now else None)
             raise ScanError(f"after choosing {wanted_opts[0]!r} the row shows {shown!r}, not the "
-                            "option; the rule was not confirmed set")
+                            f"option, in {self.layout.confirm_reads} reads; the rule was not "
+                            f"confirmed set (row found: {row_now.text if row_now else None!r}, "
+                            f"text on its line: {near})")
         self.log(f"lobby scan: {row.text} now shows {shown!r}")
 
     def _find_again(self, page: OcrPage, row_labels: list[str]):
