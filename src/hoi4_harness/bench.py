@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -109,6 +110,27 @@ def profile_for(base: dict, scn: Scenario, arm: str, start_date: str) -> dict:
     return out
 
 
+NAME_DATE = re.compile(r"_(\d{4})_(\d{2})_(\d{2})_\d{2}\.hoi4$")
+
+
+def name_date(path: Path) -> str | None:
+    """The in-game date a save's own name carries (``CHI_1938_07_25_14.hoi4`` -> 1938-07-25)."""
+    m = NAME_DATE.search(Path(path).name)
+    return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else None
+
+
+def first_run_save(run_dir: Path, save_dir: Path) -> Path | None:
+    try:
+        saves = json.loads((Path(run_dir) / "harness_saves.json").read_text(encoding="utf-8"))["saves"]
+    except (OSError, ValueError, KeyError):
+        return None
+    for row in saves:
+        p = Path(save_dir) / row["name"]
+        if p.exists():
+            return p
+    return None
+
+
 def newest_run_save(run_dir: Path, save_dir: Path) -> Path | None:
     try:
         saves = json.loads((Path(run_dir) / "harness_saves.json").read_text(encoding="utf-8"))["saves"]
@@ -136,7 +158,15 @@ def run_one(scn: Scenario, arm: str, rep: int, *, base: dict, save_dir: Path, ga
     """One scenario, one arm, one repeat. Returns the result row (also appended to results)."""
     run = run or (lambda cmd: subprocess.call(cmd))
     source = save_path(scn, save_dir)
-    start = scorer(source, scn.country)
+    try:
+        start = scorer(source, scn.country)
+    except ValueError as exc:
+        # A binary start save (live 11-30: CHI_1938_07_25_14.hoi4) cannot be read. The run's
+        # first recovery save, taken on its opening day in text, is scored as the start instead.
+        if name_date(source) is None:
+            raise
+        log(f"bench {scn.key}: {exc}; the start is scored from the run's first save")
+        start = {"date": name_date(source), "from_first_save": True}
     run_dir = Path(runs_root) / f"{scn.key}-{arm}-{rep}"
     run_dir.mkdir(parents=True, exist_ok=True)
     profile = run_dir / "profile.json"
@@ -148,6 +178,9 @@ def run_one(scn: Scenario, arm: str, rep: int, *, base: dict, save_dir: Path, ga
     code = run(play_command(profile, run_dir, game_dir))
     end_save = newest_run_save(run_dir, save_dir)
     end = scorer(end_save, scn.country) if end_save is not None else None
+    if start.get("from_first_save"):
+        first = first_run_save(run_dir, save_dir)
+        start = scorer(first, scn.country) if first is not None else None
     row = {"key": scn.key, "arm": arm, "rep": rep, "country": scn.country, "returncode": code,
            "start": start, "end": end, "end_save": end_save.name if end_save else None,
            "at": time.strftime("%Y-%m-%d %H:%M")}
@@ -168,7 +201,7 @@ def report(rows: list[dict]) -> str:
     out = []
     by: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
-        if r.get("end"):
+        if r.get("end") and r.get("start"):
             by.setdefault((r["key"], r["arm"]), []).append(r)
     for key in sorted({k for k, _ in by}):
         out.append(f"## {key}")

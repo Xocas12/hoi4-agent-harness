@@ -60,3 +60,36 @@ def test_run_one_loads_plays_and_scores(tmp_path):
     assert row["end"]["controlled_states"] == 55
     table = BN.report(BN.read_results(runs))
     assert "| ai | 1 | +15.0 | +7.0 | +20.0 | +0.0 | +0.0 | 0/1 |" in table
+
+
+def test_a_binary_start_save_is_scored_from_the_runs_first_save(tmp_path):
+    """Live 11-30: CHI_1938_07_25_14.hoi4 is binary and the bench died scoring it."""
+    saves = tmp_path / "saves"
+    saves.mkdir()
+    (saves / "CHI_1938_07_25_14.hoi4").write_text("binary", encoding="utf-8")
+    runs = tmp_path / "runs"
+
+    def fake_run(cmd):
+        run_dir = BN.Path(cmd[cmd.index("--run-dir") + 1])
+        for name, text in (("CHI_1938_07_25_02.hoi4", "first"), ("CHI_1939_04_20_02.hoi4", "end")):
+            (saves / name).write_text(text, encoding="utf-8")
+        (run_dir / "harness_saves.json").write_text(json.dumps({"saves": [
+            {"name": "CHI_1938_07_25_02.hoi4"}, {"name": "CHI_1939_04_20_02.hoi4"}]}), encoding="utf-8")
+        return 0
+
+    def fake_score(path, tag):
+        text = path.read_text(encoding="utf-8")
+        if text == "binary":
+            raise ValueError(f"{path.name} is a binary save: set save_as_binary=no in settings.txt")
+        first = text == "first"
+        return {"date": "1938-07-25" if first else "1939-04-20", "controlled_states": 30 if first else 26,
+                "owned_states": 33, "divisions": 90 if first else 80, "mil": 10, "civ": 40,
+                "capitulated": False}
+
+    scn = BN.Scenario("chi", "CHI_1938_07_25_14.hoi4", "CHI", 9)
+    row = BN.run_one(scn, "ai", 1, base={}, save_dir=saves, game_dir=None, runs_root=runs,
+                     load_game=lambda _p: None, run=fake_run, scorer=fake_score, log=lambda _t: None)
+    profile = json.loads((runs / "chi-ai-1" / "profile.json").read_text(encoding="utf-8"))
+    assert profile["start_date"] == "1938-07-25" and profile["campaign_until"] == "1939-04-25"
+    assert row["start"]["controlled_states"] == 30 and row["end"]["controlled_states"] == 26
+    assert "| ai | 1 | -4.0 |" in BN.report(BN.read_results(runs))
