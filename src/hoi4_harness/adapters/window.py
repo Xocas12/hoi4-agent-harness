@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 
@@ -140,22 +141,38 @@ def window_visible(title: str) -> bool:
     return _find_window(title) is not None
 
 
-def take_focus(title: str) -> bool:
+def take_focus(title: str, *, user32=None, find=None, pause=None, thread_id=None) -> bool:
     """Ask Windows to bring the visible top-level window whose title contains ``title`` to
-    the front. Used only when ``campaign_take_focus`` is on; True if one was found and the
-    request was made. Sends no key. Windows only: False elsewhere."""
-    hwnd = _find_window(title)
+    the front. Used only when ``campaign_take_focus`` is on. True only when that window IS in
+    front afterwards. Sends no key. Windows only: False elsewhere.
+
+    Live 11-30 (overnight bench, nobody at the PC for 30 min) SetForegroundWindow was refused
+    for half an hour while this returned True after every request, so the load walk waited on
+    a request that could not work. Now the result is checked, and a refused request is retried
+    once with SwitchToThisWindow, which Windows handles as a task switch."""
+    hwnd = (find or _find_window)(title)
     if hwnd is None:
         return False
     import ctypes
 
-    user32 = ctypes.windll.user32
+    user32 = user32 or ctypes.windll.user32
+    pause = pause or time.sleep
+    this_thread = thread_id() if thread_id else ctypes.windll.kernel32.GetCurrentThreadId()
+    _ask_front(user32, hwnd, this_thread)
+    pause(0.3)
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+    user32.SwitchToThisWindow(hwnd, True)
+    pause(0.5)
+    return user32.GetForegroundWindow() == hwnd
+
+
+def _ask_front(user32, hwnd, this_thread: int) -> None:
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, 9)           # SW_RESTORE
     # Windows only lets the foreground thread hand the focus over; attaching to its input
     # queue for the call is the sanctioned way, and sends no key.
     foreground = user32.GetForegroundWindow()
-    this_thread = ctypes.windll.kernel32.GetCurrentThreadId()
     fg_thread = user32.GetWindowThreadProcessId(foreground, None) if foreground else 0
     attached = bool(fg_thread and fg_thread != this_thread
                     and user32.AttachThreadInput(this_thread, fg_thread, True))
@@ -164,7 +181,6 @@ def take_focus(title: str) -> bool:
     finally:
         if attached:
             user32.AttachThreadInput(this_thread, fg_thread, False)
-    return True
 
 
 _FRESH_TAKE = ("import sys; from hoi4_harness.adapters.window import take_focus; "
