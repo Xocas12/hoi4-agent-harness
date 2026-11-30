@@ -1014,7 +1014,10 @@ ACTIONS += [
         ),
         parameters=_schema(
             {"kind": {"type": "string", "enum": STEER_PRODUCTION_KINDS},
-             "id": {"type": "string", "description": "The category, type or building; omit for garrison."},
+             "id": {"type": "string", "description": (
+                 "REQUIRED for equipment, units, building, min_factories and variant (e.g. "
+                 "kind=equipment id=fighter); omit only for garrison, military_share, "
+                 "dockyard_share, air_balance and surplus.")},
              "level": {"type": "string", "enum": STEER_LEVELS}},
             ["kind", "level"],
         ),
@@ -1134,7 +1137,9 @@ ACTIONS += [
         ),
         parameters=_schema(
             {"kind": {"type": "string", "enum": STEER_ARMY_KINDS},
-             "id": {"type": "string", "description": "The template type or role; omit for the rest."},
+             "id": {"type": "string", "description": (
+                 "REQUIRED for template and roles (e.g. kind=template id=infantry); omit only for "
+                 "divisions, build, fuel, trucks and trains.")},
              "level": {"type": "string", "enum": STEER_LEVELS}},
             ["kind", "level"],
         ),

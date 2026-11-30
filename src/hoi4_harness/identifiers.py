@@ -87,6 +87,25 @@ class Mod:
                    replace_paths=[p.replace("\\", "/").strip("/") for p in replace])
 
 
+def _stems(name: str) -> set[str]:
+    return {w[:5] for w in name.lower().split("_") if len(w) >= 3}
+
+
+def _nearest(given: str, choices: Iterable[str], n: int = 5) -> list[str]:
+    """The real ids nearest a wrong one: those sharing the most words first (by their first five
+    letters, so mobilization and mobilisation agree), then plain spelling. Live 11-29 the model
+    asked for partial_mobilization_economy and spelling alone offered civilian_economy,
+    totaler_krieg_economy, war_economy, autarkic_economy: not partial_economic_mobilisation."""
+    pool = sorted(set(choices))
+    want = _stems(given)
+    shared = sorted(((len(want & _stems(c)), c) for c in pool), key=lambda x: (-x[0], x[1]))
+    out = [c for k, c in shared if k >= 2][:n]
+    for c in difflib.get_close_matches(given, pool, n=n, cutoff=0.5):
+        if c not in out and len(out) < n:
+            out.append(c)
+    return out
+
+
 def _resolve_descriptor(path: Path) -> Path:
     """A launcher ``.mod`` file (``Documents/.../mod/ugc_123.mod``) stands for
     the folder its ``path=`` names, so an installed mod can be named the way the
@@ -863,7 +882,7 @@ class IdentifierIndex:
         return None
 
     def _reject(self, call: ActionCall, why: str, given: str, choices: Iterable[str]) -> ActionResult:
-        near = difflib.get_close_matches(given, sorted(set(choices)), n=5, cutoff=0.5)
+        near = _nearest(given, choices)
         hint = f" Nearest real ones: {', '.join(near)}." if near else ""
         return ActionResult(
             ok=False, action=call.name, call_id=call.call_id,
