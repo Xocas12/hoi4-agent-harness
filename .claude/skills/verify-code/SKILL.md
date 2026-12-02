@@ -41,8 +41,16 @@ git diff --name-only origin/main...HEAD -- \
   src/hoi4_harness/agent/resume.py src/hoi4_harness/observation
 ```
 
-For a quick inner-loop check on a leaf, run only the touched tests first
-(`pytest -q tests/test_<area>*.py`), but the full suite is required for PASS.
+Locally, run only the touched tests (`pytest -q tests/test_<area>*.py`): the full suite takes
+~20 min on this PC but ~2 min in CI. The full-suite result comes from CI on the pushed branch
+(user decision 2026-12-02; the repo is public, so Actions minutes are free):
+
+```bash
+gh pr checks <PR> --watch --fail-fast   # the "tests (py3.10)" and "tests (py3.12)" jobs must pass
+```
+
+If the change is not pushed yet, PASS is provisional: say "local touched tests green, CI pending".
+Run the full suite locally only when CI is unavailable, and say so in the report.
 
 ## Rubric
 
