@@ -86,6 +86,18 @@ def read_own(text: str, tag: str) -> list[Template]:
     return out
 
 
+def read_battalions(text: str) -> dict[tuple[str, str], dict[str, int]]:
+    """``(country, template name) -> {battalion kind: count}`` for every country's templates: the
+    size of a division (frontodds.py), which a player reads off the unit counter and the battle
+    window. A name a country uses twice keeps its last template."""
+    out: dict[tuple[str, str], dict[str, int]] = {}
+    templates = sg.top_block(text, "division_templates") or {}
+    for t in sg._as_list(templates.get("division_template")):
+        if isinstance(t, dict) and isinstance(t.get("country"), str):
+            out[(t["country"], str(t.get("name", "")))] = _kinds(t.get("regiments"))
+    return out
+
+
 def count_divisions(templates: list[Template], divisions) -> list[Template]:
     """Fill ``divisions`` from the country's division list (world.Division.template names)."""
     by_name: dict[str, int] = {}

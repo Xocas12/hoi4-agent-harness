@@ -9,12 +9,12 @@ from types import SimpleNamespace
 import pytest
 
 from hoi4_harness.combat_rules import CombatRules, TerrainRule, read_defines, read_terrain
-from hoi4_harness.frontodds import approaches, brief_lines, by_sector, verdict, view
+from hoi4_harness.frontodds import Power, approaches, brief_lines, by_sector, fit, verdict, view
 from hoi4_harness.identifiers import Playset
 from hoi4_harness.mapdata import Bmp24, Province
 from hoi4_harness.micro import Observation, RuleController, SectorState, build_observation
 from hoi4_harness.rivers import LARGE, NONE, SMALL, Crossings, RiverPicture, classify, count_contacts
-from hoi4_harness.world import Division, query
+from hoi4_harness.world import Division, Intel, query
 
 BASE_DEFINES = """NDefines = {
 NGame = {
@@ -191,9 +191,9 @@ def test_crossings_are_cached(tmp_path, monkeypatch):
 # --- odds -----------------------------------------------------------------------------------------
 
 
-def front(crossings=None, forts=None):
+def front(crossings=None, forts=None, intel=0.8):
     """Own provinces 10 and 11 face enemy provinces 20 (state 2, forest) and 30 (state 3, plains).
-    10 touches 20 and 30; 11 touches 30 only."""
+    10 touches 20 and 30; 11 touches 30 only. FRA is known exactly by default (army intel 80%)."""
     provinces = {p: SimpleNamespace(kind="land", terrain=t) for p, t in
                  ((10, "plains"), (11, "plains"), (20, "forest"), (30, "plains"))}
     adjacent = {10: {20, 30, 11}, 11: {10, 30}, 20: {10}, 30: {10, 11}}
@@ -204,26 +204,86 @@ def front(crossings=None, forts=None):
                             controller_of=lambda p, _l: holder.get(p))
     own = [Division(f"g{i}", "GER", "inf", 10, state=1, manpower=1.0) for i in range(4)]
     own += [Division(f"h{i}", "GER", "inf", 11, state=1, manpower=0.5) for i in range(2)]
-    foe = [Division("f1", "FRA", "inf", 20, state=2), Division("f2", "FRA", "inf", 30, state=3),
-           Division("f3", "FRA", "inf", 30, state=3)]
+    foe = [Division("f1", "FRA", "inf", 20, state=2, key="f1"),
+           Division("f2", "FRA", "inf", 30, state=3, key="f2"),
+           Division("f3", "FRA", "inf", 30, state=3, key="f3")]
     pic = SimpleNamespace(world=world, own=own, contact={"FRA": foe}, borders={2: ("FRA", "forest"),
-                          3: ("FRA", "plains")}, conditions=[], date="1940-05-10")
+                          3: ("FRA", "plains")}, conditions=[], date="1940-05-10",
+                          intel={"FRA": Intel(army=intel)} if intel is not None else {}, engaged=set())
     return pic, layer, Crossings(crossings or {})
 
 
-def test_odds_per_province_count_the_ground_and_the_divisions_that_can_reach_it():
+def test_odds_per_province_count_the_ground_and_what_fits_the_width():
     pic, layer, cr = front({(10, 30): LARGE})
     found = {a.target: a for a in approaches(pic, layer, rules(), cr)}
     assert set(found) == {20, 30}
     a20 = found[20]
     assert a20.directions == {10: (4, NONE)} and a20.own == 4 and a20.foe == 1
-    assert a20.multiplier == pytest.approx(0.85) and a20.ratio == pytest.approx(3.4)
+    # a forest battle from one side is 60 wide: three standard divisions fight, the fourth waits
+    assert a20.own_fit == 3 and a20.own_power == 3.0 and a20.multiplier == pytest.approx(0.85)
+    assert a20.seen == "exact" and a20.foe_power == 1.0
+    assert a20.ratio == pytest.approx(3 * 0.85)
     a30 = found[30]
-    # 4 from 10 cross the large river, 2 (half strength) from 11 do not: -60% x 4/6
-    assert a30.directions == {10: (4, LARGE), 11: (2, NONE)} and a30.own_power == 5.0
-    assert a30.multiplier == pytest.approx(0.6)
-    assert a30.ratio == pytest.approx(5.0 * 0.6 / 2)
+    # 4 from 10 cross the large river, 2 at half strength from 11 do not: -60% x 4/6; plains from
+    # two sides is 70 + 35 = 105 wide, so five of the six fight: the four full ones and one half
+    assert a30.directions == {10: (4, LARGE), 11: (2, NONE)} and a30.own_power == 4.5
+    assert a30.own_fit == 5 and a30.multiplier == pytest.approx(0.6)
+    assert a30.ratio == pytest.approx(4.5 * 0.6 / 2)
     assert verdict(a20.ratio) == "strong" and verdict(a30.ratio) == "worth attacking"
+
+
+def test_power_counts_size_organisation_strength_and_entrenchment():
+    pic, layer, cr = front()
+    w = pic.world
+    w.template_battalions = {("GER", "inf"): {"infantry": 9}, ("FRA", "inf"): {"infantry": 9},
+                             ("FRA", "big"): {"infantry": 14}}
+    # the best copy of each template sets the 100%: a GER copy at org 60 / strength 100
+    best = Division("best", "GER", "inf", 99, organisation=60.0, strength=100.0)
+    tired = Division("t", "GER", "inf", 10, organisation=30.0, strength=50.0)
+    w.countries = {"GER": SimpleNamespace(divisions=[best, tired]), "FRA": SimpleNamespace(divisions=[])}
+    power = Power(w, rules())
+    assert power.width(tired) == 18.0                      # 9 infantry x 2
+    assert power.of(tired) == pytest.approx(18 / 20 * 0.5 * 0.5)
+    dug = Division("d", "FRA", "big", 20, dig_in=10.0)
+    assert power.width(dug) == 28.0
+    assert power.of(dug, defending=True) == pytest.approx(28 / 20 * 1.2)   # +2% a level
+    assert power.of(dug) == pytest.approx(28 / 20)          # entrenchment helps the defender only
+    unknown = Division("u", "ITA", "x", 20)
+    assert power.width(unknown) == 20.0                     # a template not read counts as standard
+
+
+def test_fit_keeps_the_strongest_that_fit_and_always_one():
+    assert fit([(1.0, 20), (2.0, 20), (0.5, 20)], 40) == (3.0, 2)
+    assert fit([(1.0, 60)], 40) == (1.0, 1)
+    assert fit([(1.0, 30), (0.9, 30), (0.2, 10)], 40) == (1.2, 2)   # the small one still fits
+
+
+def test_the_defender_is_known_by_battle_exact_intel_estimate_or_count():
+    pic, layer, cr = front(intel=0.8)
+    a = next(a for a in approaches(pic, layer, rules(), cr) if a.target == 30)
+    assert a.seen == "exact" and a.foe_low == a.foe_high == 2.0
+    pic, layer, cr = front(intel=0.3)
+    a = next(a for a in approaches(pic, layer, rules(), cr) if a.target == 30)
+    assert a.seen == "estimate" and a.foe_low <= 2.0 <= a.foe_high and a.foe_high > a.foe_low
+    lo, hi = a.ratio_range
+    assert lo < a.ratio < hi
+    pic, layer, cr = front(intel=None)
+    pic.world.template_battalions = {("FRA", "inf"): {"infantry": 4}}   # small, but unseen
+    a = next(a for a in approaches(pic, layer, rules(), cr) if a.target == 30)
+    assert a.seen == "count only" and a.foe_power == 2.0      # two fresh standard divisions assumed
+    pic.engaged = {"f2", "f3"}                                  # both are fighting own divisions
+    a = next(a for a in approaches(pic, layer, rules(), cr) if a.target == 30)
+    assert a.seen == "battle" and a.foe_power == pytest.approx(2 * 8 / 20)
+
+
+def test_an_estimate_does_not_sit_centred_on_the_truth():
+    pic, layer, cr = front(intel=0.3)
+    mids = []
+    for day in range(1, 8):
+        pic.date = f"1940-05-0{day}"
+        a = next(a for a in approaches(pic, layer, rules(), cr) if a.target == 30)
+        mids.append(round(a.foe_power, 3))
+    assert len(set(mids)) > 1 and any(m != 2.0 for m in mids)
 
 
 def test_a_fort_and_an_empty_province():
@@ -240,8 +300,9 @@ def test_brief_and_view_name_the_best_approach_per_state():
     assert set(sectors) == {2, 3} and sectors[3].all_rivers and not sectors[2].all_rivers
     lines = brief_lines(sectors, lambda s: f"S{s}")
     assert lines[0].startswith("  Attack odds")
-    assert lines[1].startswith("    S2 (FRA): best at province 20 (forest) from 1 direction: "
-                               "4 against 1, 3.40:1 effective (x0.85: forest -15%) -> strong")
+    assert lines[1] == ("    S2 (FRA): best at province 20 (forest) from 1 direction: 4 divisions "
+                        "(power 3.0, 3 fit the width) against 1 (power 1.0, exact): 2.55:1 effective, "
+                        "ground x0.85 (forest -15%) -> strong")
     assert "every approach crosses a river" in lines[2]
     data = view(sectors, lambda s: f"S{s}")
     row = next(s for s in data["sectors"] if s["state"] == 3)
@@ -249,6 +310,7 @@ def test_brief_and_view_name_the_best_approach_per_state():
     assert row["approaches"][0]["directions"] == [
         {"from_province": 10, "divisions": 4, "river": "large"},
         {"from_province": 11, "divisions": 2, "river": "small"}]
+    assert row["approaches"][0]["enemy_known_by"] == "exact"
 
 
 def test_inspect_world_view_odds_without_rules_says_so():
@@ -286,3 +348,13 @@ def test_the_observation_carries_the_best_approach_of_each_state():
     assert by_state[2].attack_mult == pytest.approx(0.85)
     assert by_state[3].attack_mult == pytest.approx(0.4)
     assert "large river" in by_state[3].odds_reason
+    assert by_state[2].power_ratio == pytest.approx(2.55)
+
+
+def test_the_baseline_reads_the_power_ratio_over_the_count():
+    # 8 against 3 by count, but the defenders are fresh and dug in and ours are worn: 0.9 by power
+    worn = SectorState(3, "FRA", own=8, foe=3, power_ratio=0.9)
+    fresh = SectorState(2, "FRA", own=6, foe=4, power_ratio=1.6)
+    orders = {o.state: o for o in RuleController().decide([], Observation(None, [worn, fresh]))}
+    assert orders[2].order == "attack" and "1.60:1 by power" in orders[2].reason
+    assert orders[3].order == "hold"

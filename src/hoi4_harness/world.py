@@ -140,6 +140,8 @@ class World:
     forts: dict[int, int] = field(default_factory=dict)
     #: Naval base level by province: supply comes in by sea there (pockets.py).
     ports: dict[int, int] = field(default_factory=dict)
+    #: Battalions of every country's templates, by (country, template name), for division size.
+    template_battalions: dict[tuple[str, str], dict[str, int]] = field(default_factory=dict)
     full: object | None = None
     full_error: str | None = None
     #: The observed country's own tank, ship and plane designs (designers.Variant).
@@ -570,6 +572,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
 
         world.own_templates = TP.read_own(text, me)
         world.xp = TP.read_xp(mine)
+        world.template_battalions = TP.read_battalions(text)
     except Exception as exc:  # noqa: BLE001 - templates that cannot be read must not cost the army
         world.full_error = world.full_error or f"templates: {type(exc).__name__}: {exc}"
     wanted = [me] + [t for t in (*also, world.player, *enemies) if t and t != me]

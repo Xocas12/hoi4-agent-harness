@@ -18,15 +18,17 @@ _RANK = {"push": 0, "attack": 1, "probe": 2, "reserve": 3, "hold": 4}
 
 
 def baseline_action(own: int, foe: int, low_org_share: float = 0.0, mult: float = 1.0,
-                    cut_gain: int = 0) -> str:
+                    cut_gain: int = 0, ratio: float | None = None) -> str:
     """The order for a sector chosen as the main effort, from the forces and the ground: ``mult``
     is the attack multiplier of the best approach (frontodds.py), 1.0 when unknown; ``cut_gain``
-    the enemy divisions taking the sector would cut off (pockets.py)."""
+    the enemy divisions taking the sector would cut off (pockets.py); ``ratio`` the effective ratio
+    with each side's power counted (frontodds.py), which replaces the count ratio when given."""
     if own == 0:
         return "hold"
     if low_org_share >= ROTATE_SHARE:
         return "reserve"
-    ratio = own * mult / max(foe, 1)
+    if ratio is None:
+        ratio = own * mult / max(foe, 1)
     if ratio >= 2 or (cut_gain and ratio >= CUT_RATIO):
         return "push"
     if ratio >= 1:
@@ -58,7 +60,8 @@ class RuleController:
     def main_effort(self, sec: SectorState) -> str:
         """The order for the sector the controller picked on its own; a learned one overrides this."""
         return baseline_action(sec.own, sec.foe, sector_features(sec)["low_org_share"],
-                               getattr(sec, "attack_mult", 1.0), getattr(sec, "cut_gain", 0))
+                               getattr(sec, "attack_mult", 1.0), getattr(sec, "cut_gain", 0),
+                               getattr(sec, "power_ratio", None))
 
     def decide(self, intents: list[Intent], obs: Observation) -> list[MicroOrder]:
         wanted = self.plan(intents, obs)
@@ -91,6 +94,8 @@ class RuleController:
                     # the weakest sector once the ground is counted: a river or a fort makes a
                     # sector with fewer defenders the harder one (frontodds.py)
                     def effective(s):
+                        if getattr(s, "power_ratio", None) is not None:
+                            return s.power_ratio
                         return (s.own * getattr(s, "attack_mult", 1.0) + 1) / (s.foe + 1)
 
                     # a sector whose capture closes a pocket comes first when the odds allow it
@@ -98,6 +103,8 @@ class RuleController:
                         getattr(s, "cut_gain", 0) if effective(s) >= CUT_RATIO else 0,
                         effective(s), -s.foe, -s.state))
                     why = f"weakest sector: {target.own} against {target.foe}"
+                    if getattr(target, "power_ratio", None) is not None:
+                        why += f", {target.power_ratio:.2f}:1 by power"
                     if getattr(target, "cut_gain", 0) and effective(target) >= CUT_RATIO:
                         why = (f"closes a pocket of {target.cut_gain}: {target.own} against "
                                f"{target.foe}")

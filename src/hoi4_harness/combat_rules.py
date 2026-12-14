@@ -43,6 +43,9 @@ DEFAULTS = {
     "DIG_IN_FACTOR": 0.02,
 }
 
+#: The width of the standard division the power estimate is scaled to (frontodds.py).
+STANDARD_WIDTH = 20.0
+
 #: The lowest the multiplier goes: the game never takes an attack below nothing.
 FLOOR = 0.05
 
@@ -63,6 +66,9 @@ class TerrainRule:
 class CombatRules:
     terrain: dict[str, TerrainRule] = field(default_factory=dict)
     values: dict[str, float] = field(default_factory=lambda: dict(DEFAULTS))
+    #: Combat width per sub-unit (``common/units`` ``sub_units``); templates.sub_unit_width covers
+    #: anything not listed.
+    unit_width: dict[str, float] = field(default_factory=dict)
     #: The files the numbers came from, for the record.
     sources: list[str] = field(default_factory=list)
 
@@ -82,6 +88,12 @@ class CombatRules:
     def width_limit(self, terrain: str, directions: int) -> int:
         t = self.terrain_rule(terrain)
         return t.width + t.support_width * max(0, directions - 1)
+
+    def template_width(self, battalions: dict[str, int]) -> float:
+        """A template's combat width from its battalions (support companies take none)."""
+        from .templates import sub_unit_width
+
+        return float(sum(self.unit_width.get(k, sub_unit_width(k)) * n for k, n in battalions.items()))
 
     def river_penalty(self, river: int) -> float:
         """0 none, 1 small, 2 large (rivers.py)."""
@@ -133,6 +145,8 @@ class CombatRules:
             if found:
                 rules.terrain.update(found)
                 rules.sources.append(str(path))
+        for path in playset.layered("common/units", "*.txt"):
+            rules.unit_width.update(read_unit_widths(_read(path)))
         return rules
 
 
@@ -188,6 +202,27 @@ def read_terrain(text: str) -> dict[str, TerrainRule]:
         attack = _num(units.get("attack")) if isinstance(units, dict) else None
         support = _num(block.get("combat_support_width"))
         out[name] = TerrainRule(attack or 0.0, int(width), int(support if support is not None else width / 2))
+    return out
+
+
+_SUB_UNIT = re.compile(r"^\t(\w+)\s*=\s*\{", re.M)
+_WIDTH = re.compile(r"^\t\tcombat_width\s*=\s*" + _NUMBER, re.M)
+
+
+def read_unit_widths(text: str) -> dict[str, float]:
+    """``sub_units = { infantry = { combat_width = 2 ... } }``: width per sub-unit. Read by layout
+    (one tab for a sub-unit, two for its keys, as every units file is written): the files are
+    large and only this one key is wanted."""
+    if "sub_units" not in text:
+        return {}
+    text = re.sub(r"#[^\n]*", "", text)
+    out: dict[str, float] = {}
+    heads = list(_SUB_UNIT.finditer(text))
+    for i, m in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        w = _WIDTH.search(text, m.end(), end)
+        if w is not None:
+            out[m.group(1)] = float(w.group(1))
     return out
 
 

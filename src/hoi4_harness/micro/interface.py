@@ -63,6 +63,9 @@ class SectorState:
     odds_reason: str = ""
     #: Enemy divisions a cut through this state would trap (pockets.py), 0 when none.
     cut_gain: int = 0
+    #: The best approach's effective ratio with power counted (frontodds.py: size, organisation,
+    #: strength, entrenchment, width, the ground and what intel shows); None when not read.
+    power_ratio: float | None = None
 
 
 @dataclass
@@ -159,6 +162,7 @@ def build_observation(pic, layer=None, history=None, current: dict[int, str] | N
         if so is not None and so.best is not None:
             sec.attack_mult = so.multiplier
             sec.odds_reason = ", ".join(so.best.reasons)
+            sec.power_ratio = so.ratio
         if encirclement is not None:
             sec.cut_gain = encirclement.cut_gain(sid)
     return Observation(pic.date, [found[k] for k in sorted(found)], dict(current or {}))

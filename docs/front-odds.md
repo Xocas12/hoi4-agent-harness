@@ -33,18 +33,39 @@ the picture, not the game's own crossing table.
 
 ## Attack odds (`frontodds.py`)
 
-For every enemy-held land province next to one where own divisions stand: the directions it can be
-attacked from, the divisions in each and whether that border crosses a river; the attack multiplier
-(terrain, river weighted by the divisions that cross, land fort, stacking past the limit); and the
-effective ratio, own divisions weighted by how full they are times the multiplier, over the enemy
-divisions seen there. 1.15 or better is "worth attacking", 2 "strong", under 0.8 "do not attack".
+For every enemy-held land province next to one where own divisions stand:
+
+* **the ground**: the directions it can be attacked from, the divisions in each and whether that
+  border crosses a river; the attack multiplier from terrain, river (weighted by the divisions that
+  cross), land fort and stacking past the limit.
+* **power per division**: its template's combat width over a standard 20 (size; sub-unit widths are
+  read from the playset's `common/units`, so Red Dusk's 1-wide militia and 3-wide tanks count right),
+  times its organisation and its strength as shares of the best copy of its template (the save writes
+  no maximum). The defender's is also times `1 + DIG_IN_FACTOR x entrenchment`.
+* **combat width**: only the strongest divisions that fit the battle's width (terrain width plus the
+  support width per extra direction) count, on both sides; the rest wait.
+* **what the player can see of the defender**:
+  * fighting own divisions: exact, as the battle window shows its bars;
+  * army intel 70% or more on its country: exact;
+  * 5-70%: an estimate range, like the strength estimate the game shows by spotting level
+    (`INTEL_LEVEL_*_STRENGTH_ESTIMATE_HALF_RANGE_PERCENTAGE`), on intel.py's scale (about +-80% at 5%,
+    narrowing to exact at 70%) and placed by a stable hash so its middle does not give the truth away;
+  * under 5%: only the count, each taken as a fresh standard division that is not dug in, with the
+    widest range.
+* **the effective ratio**: own power x the ground multiplier over the defender's power, with the range
+  the estimate allows. 1.15 or better is "worth attacking", 2 "strong", under 0.8 "do not attack".
 
 The brief prints the best approach to each enemy state on the line (six of them); `inspect_world
-view=odds` lists every approach. Not included, and said so: the defender's entrenchment, its
-organisation and strength outside a battle (the fog rule in `world._foreign_division`), air support,
-and template quality. Divisions count alike, so on a front where one side's divisions are much
-stronger (CHI against JAP) the ratio flatters the weaker side; the front report's win rates are the
-check.
+view=odds` lists every approach with both sides' power and the range.
+
+On the 1939 CHI save the power reading changed the picture: the Japanese divisions in contact were at
+organisation 6-22 out of 43-62, so two of them in Henan were worth 0.5 standard divisions, not 2. The
+count ratio had hidden that they were worn out.
+
+Still not counted: equipment and technology (attack and defence per battalion come from the equipment
+in use, which needs every country's equipment stats), experience (the save holds raw points, and how
+they map to the game's experience levels is not verified), generals, air support and the defender's
+supply. The front report's win rates remain the check on a ratio.
 
 ## Pockets and cuts (`pockets.py`)
 
@@ -64,8 +85,10 @@ pockets; `inspect_world view=pockets` lists them in full.
 
 ## The micro controller
 
-`SectorState` carries `attack_mult` (the best approach's multiplier) and `cut_gain` (divisions a cut
-through the state would trap). The rule baseline picks its main effort by effective ratio, and pushes
+`SectorState` carries `attack_mult` (the best approach's multiplier), `power_ratio` (its effective
+ratio with power counted) and `cut_gain` (divisions a cut through the state would trap). The rule
+baseline picks its main effort by the power ratio when there is one (the count ratio times the
+multiplier otherwise), and pushes
 a sector that closes a pocket ahead of easier ground when the effective ratio is 0.9 or better. Neither
 is a learned feature yet: adding them to `features.FEATURES` would change the vector shape saved models
 are checked against.
