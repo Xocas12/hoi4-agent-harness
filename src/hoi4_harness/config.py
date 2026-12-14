@@ -492,6 +492,10 @@ class HarnessConfig:
     #: logged in micro_decisions.jsonl with the propensity of the order chosen. 0: off.
     micro_explore: float = 0.0
     micro_explore_seed: int = 0
+    #: Air and navy support for the front (micro/support.py): air_superiority over the land regions
+    #: where the front fights hardest, dominate on the seas between own ports and enemy coast, and
+    #: submarines on the biggest enemy's convoys. Runs each turn after the micro controller (or alone).
+    micro_support: bool = False
     #: Let the briefing model search the web for mods it cannot judge from files (opt-in;
     #: the Workshop brief is read first; only providers that have a search tool).
     briefing_web_search: bool = False

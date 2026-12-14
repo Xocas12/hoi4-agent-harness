@@ -1537,9 +1537,26 @@ class WorldObserver:
                 pic.world.full_error = pic.world.full_error or f"odds: {type(exc).__name__}: {exc}"
             return None
 
-    def air_by_province(self, pic) -> dict[int, float | None]:
-        """Province -> the player's share of the fighters over its strategic region, for the regions
-        its own wings fly in (airsup.py: the air map's colour, an estimate); {} when unknown."""
+    def strategic_regions(self):
+        """The playset's strategic regions (regions.py), named, read once; {} without an index."""
+        if getattr(self, "_regions", None) is None:
+            if self.index is None:
+                return {}
+            try:
+                from .airsup import region_names
+                from .regions import read_regions
+
+                self._regions = read_regions(self.index.playset)
+                for rid, name in region_names(self.index).items():
+                    if rid in self._regions:
+                        self._regions[rid].name = name
+            except Exception:  # noqa: BLE001 - no map files
+                self._regions = {}
+        return self._regions
+
+    def air_shares(self, pic) -> dict[int, float | None]:
+        """Strategic region -> the player's share of the fighters there, for the regions its own wings
+        fly in (airsup.py: the air map's colour, an estimate); {} when unknown."""
         world = pic.world if pic is not None else None
         full = getattr(world, "full", None) if world is not None else None
         if full is None or getattr(full, "air_top", None) is None or self.index is None:
@@ -1548,20 +1565,21 @@ class WorldObserver:
         from . import world_full as F
 
         try:
-            if getattr(self, "_regions", None) is None:
-                from .regions import read_regions
-
-                self._regions = read_regions(self.index.playset)
             faction = full.faction_of(pic.me) if hasattr(full, "faction_of") else None
             friends = {m for m in (faction or {}).get("members", []) if m != pic.me}
             foes = set(world.enemies)
             air = {tag: F.read_air(full.air_top, tag, {}, full.base_state)
                    for tag in {pic.me, *friends, *foes}}
-            shares = dict(AS.estimate(air, pic.me, friends, foes))
-        except Exception:  # noqa: BLE001 - no air reading: the odds go without it
+            return dict(AS.estimate(air, pic.me, friends, foes))
+        except Exception:  # noqa: BLE001 - no air reading
             return {}
+
+    def air_by_province(self, pic) -> dict[int, float | None]:
+        """Province -> the player's share of the fighters over its strategic region (air_shares)."""
+        shares = self.air_shares(pic)
+        regions = self.strategic_regions() if shares else {}
         return {p: share for rid, share in shares.items()
-                for p in getattr(self._regions.get(rid), "provinces", ())}
+                for p in getattr(regions.get(rid), "provinces", ())}
 
     def encirclement(self, pic):
         """Pockets on both sides and the cuts that would make more (pockets.py); None without a map.

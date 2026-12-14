@@ -289,3 +289,22 @@ Not run. On a campaign profile with `observe_world: true`, `micro_controller: "r
 record per sector per turn with `propensity` 0.9 or 0.025, that `front_history.json` snapshots carry
 `gained_by_state`, and that `python -m hoi4_harness.micro extract <run> --horizon 30` gives rows with
 `reward_kind: sector` for decisions at least a month old.
+
+## Air and navy support (`micro_support`)
+
+`"micro_support": true` in the profile runs `micro/support.py` each turn after the ground controller
+(or on its own). It gives the orders the LLM could give itself, and clears only its own
+(`support_orders.json` in the run folder):
+
+| What | Rule | Order |
+|---|---|---|
+| Air | Each land strategic region on the front scores its divisions in contact (both sides), doubled where the sector's order attacks; x1.5 where the air is the enemy's or nobody's, x0.5 where it is already ours (airsup.py's estimate). Best 2 regions, only with own fighters. | `set_region_order air_superiority` |
+| Sea | A sea region with own or faction ports and enemy coast on its shores: ports (to 6) plus half the enemy coast provinces (to 12). Best 2, only with ships. | `set_region_order dominate` |
+| Convoys | With submarines and a war: the enemy holding most states. | `steer_navy raiding <tag> more` |
+
+A region keeps its order while it ranks within one place of the cut, so orders do not flap. On the
+April 1939 CHI save it sends the fighters to the Yangtze River Region (Japanese air superiority, the
+heaviest front) and Northern China; China has no ships, so no sea order.
+
+Not done: naval invasions, carrier strike and close air support are left to the game's AI; the
+planner weighs a region, it does not size a wing or a task force to it.

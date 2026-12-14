@@ -72,6 +72,7 @@ class MicroRuntime:
         self.run_dir = Path(run_dir)
         self.log = log or (lambda text: None)
         self.standing = Standing(run_dir)
+        self.last_obs = None
         path = self.run_dir / OWN_FILE
         try:
             self.ours: dict[str, str] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -91,6 +92,7 @@ class MicroRuntime:
         odds = world.front_odds(pic) if hasattr(world, "front_odds") else None
         enc = world.encirclement(pic) if hasattr(world, "encirclement") else None
         obs = build_observation(pic, world.layer, world.history, current, odds, enc)
+        self.last_obs = obs
         intents = intents_from_standing(self.standing.orders, self.ours, obs)
         orders = self.controller.decide(intents, obs)
         decisions = getattr(self.controller, "decisions", None)
