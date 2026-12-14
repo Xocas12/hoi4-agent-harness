@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from hoi4_harness.combat_rules import CombatRules, TerrainRule, read_defines, read_terrain
-from hoi4_harness.frontodds import Power, approaches, brief_lines, by_sector, fit, verdict, view
+from hoi4_harness.frontodds import Power, air_factor, approaches, brief_lines, by_sector, fit, verdict, view
 from hoi4_harness.identifiers import Playset
 from hoi4_harness.mapdata import Bmp24, Province
 from hoi4_harness.micro import Observation, RuleController, SectorState, build_observation
@@ -302,7 +302,7 @@ def test_brief_and_view_name_the_best_approach_per_state():
     assert lines[0].startswith("  Attack odds")
     assert lines[1] == ("    S2 (FRA): best at province 20 (forest) from 1 direction: 4 divisions "
                         "(power 3.0, 3 fit the width) against 1 (power 1.0, exact): 2.55:1 effective, "
-                        "ground x0.85 (forest -15%) -> strong")
+                        "ground x0.85; forest -15% -> strong")
     assert "every approach crosses a river" in lines[2]
     data = view(sectors, lambda s: f"S{s}")
     row = next(s for s in data["sectors"] if s["state"] == 3)
@@ -311,6 +311,39 @@ def test_brief_and_view_name_the_best_approach_per_state():
         {"from_province": 10, "divisions": 4, "river": "large"},
         {"from_province": 11, "divisions": 2, "river": "small"}]
     assert row["approaches"][0]["enemy_known_by"] == "exact"
+
+
+def test_generals_add_their_skill_to_attack_and_defence():
+    r = CombatRules(terrain={"plains": TerrainRule(0.0, 70, 35)}, leader_offence={3: 0.075},
+                    leader_defence={2: 0.05})
+    w = SimpleNamespace(countries={}, template_battalions={})
+    power = Power(w, r)
+    d = Division("a", "GER", "inf", 1, leader_attack=3, leader_defense=2)
+    assert power.of(d) == pytest.approx(1.075)                 # attacking: attack skill
+    assert power.of(d, defending=True) == pytest.approx(1.05)  # defending: defence skill
+    assert r.offence(4) == pytest.approx(0.1)                  # a level the table lacks: 2.5% a level
+
+
+def test_air_superiority_cuts_the_side_under_it():
+    own, foe, words = air_factor(0.9, -0.35)
+    assert own == 1.0 and foe == pytest.approx(1 - 0.35 * 0.8) and "your air 90%" in words
+    own, foe, words = air_factor(0.1, -0.35)
+    assert own == pytest.approx(1 - 0.35 * 0.8) and foe == 1.0 and "enemy air 90%" in words
+    assert air_factor(None, -0.35) == (1.0, 1.0, "") == air_factor(0.5, -0.35)
+    pic, layer, cr = front()
+    a = next(a for a in approaches(pic, layer, rules(), cr, air={30: 0.1}) if a.target == 30)
+    assert a.own_power == pytest.approx(4.5 * 0.72) and "enemy air 90%" in ", ".join(a.reasons)
+
+
+def test_an_encircled_defender_and_an_encircled_attacker_out_of_supply():
+    pic, layer, cr = front()
+    a = next(a for a in approaches(pic, layer, rules(), cr, encircled={30}) if a.target == 30)
+    assert a.foe_power == pytest.approx(2 * 0.7) and "defender encircled -30%" in a.reasons
+    for d in pic.own:
+        if d.province == 11:
+            d.out_of_supply_days = 3
+    a = next(a for a in approaches(pic, layer, rules(), cr, own_encircled={11}) if a.target == 30)
+    assert a.own_power == pytest.approx(4.0 + 0.5 * 0.7)      # the half-strength one from 11
 
 
 def test_inspect_world_view_odds_without_rules_says_so():
@@ -358,3 +391,45 @@ def test_the_baseline_reads_the_power_ratio_over_the_count():
     orders = {o.state: o for o in RuleController().decide([], Observation(None, [worn, fresh]))}
     assert orders[2].order == "attack" and "1.60:1 by power" in orders[2].reason
     assert orders[3].order == "hold"
+
+
+# --- generals in the save --------------------------------------------------------------------------
+
+
+def test_an_army_names_its_general_by_the_rank_block_id_not_the_character():
+    from hoi4_harness.world import _assign_generals, army_leaders, leader_skills
+
+    save = """character_manager={
+	character={
+		id={ id=878 type=73 }
+		name="CHI_falkenhausen"
+		corps_commander={
+			id={ id=163 type=4713 }
+			skill=4
+			traits={ organizer }
+			attack_skill=3
+			defense_skill=2
+		}
+	}
+	character={
+		id={ id=163 type=73 }
+		name="SPR_someone_else"
+		corps_commander={
+			id={ id=9 type=4713 }
+			attack_skill=1
+			defense_skill=1
+		}
+	}
+}
+"""
+    skills = leader_skills(save)
+    assert skills == {"163": (3, 2), "9": (1, 1)}
+    block = {"theatres": {"theatre": {"orders_group": [
+        {"leader": {"id": "163", "type": "4713"},
+         "member": [{"unit": {"id": "29", "type": "51"}}, {"unit": {"id": "5", "type": "4713"}}]}]}}}
+    assert army_leaders(block) == {"29:51": "163", "5:4713": "163"}
+    d = Division("29", "CHI", "inf", 1, key="29:51")
+    lone = Division("30", "CHI", "inf", 1, key="30:51")
+    _assign_generals(block, [d, lone], skills)
+    assert (d.leader_attack, d.leader_defense) == (3, 2)
+    assert (lone.leader_attack, lone.leader_defense) == (0, 0)

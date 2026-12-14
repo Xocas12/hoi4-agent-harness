@@ -41,7 +41,11 @@ DEFAULTS = {
     "COMBAT_STACKING_PENALTY": -0.02,
     "ENCIRCLED_PENALTY": -0.3,
     "DIG_IN_FACTOR": 0.02,
+    "ENEMY_AIR_SUPERIORITY_IMPACT": -0.35,
 }
+
+#: Vanilla 1.20 corps commander skills (``common/unit_leader``): offence / defence per level.
+DEFAULT_SKILL_STEP = 0.025
 
 #: The width of the standard division the power estimate is scaled to (frontodds.py).
 STANDARD_WIDTH = 20.0
@@ -69,6 +73,9 @@ class CombatRules:
     #: Combat width per sub-unit (``common/units`` ``sub_units``); templates.sub_unit_width covers
     #: anything not listed.
     unit_width: dict[str, float] = field(default_factory=dict)
+    #: A corps commander's attack skill level -> offence bonus, defence skill -> defence bonus.
+    leader_offence: dict[int, float] = field(default_factory=dict)
+    leader_defence: dict[int, float] = field(default_factory=dict)
     #: The files the numbers came from, for the record.
     sources: list[str] = field(default_factory=list)
 
@@ -94,6 +101,17 @@ class CombatRules:
         from .templates import sub_unit_width
 
         return float(sum(self.unit_width.get(k, sub_unit_width(k)) * n for k, n in battalions.items()))
+
+    def offence(self, level: int | None) -> float:
+        """The offence bonus of a general's attack skill (0 without a general)."""
+        if not level:
+            return 0.0
+        return self.leader_offence.get(int(level), DEFAULT_SKILL_STEP * int(level))
+
+    def defence(self, level: int | None) -> float:
+        if not level:
+            return 0.0
+        return self.leader_defence.get(int(level), DEFAULT_SKILL_STEP * int(level))
 
     def river_penalty(self, river: int) -> float:
         """0 none, 1 small, 2 large (rivers.py)."""
@@ -147,6 +165,12 @@ class CombatRules:
                 rules.sources.append(str(path))
         for path in playset.layered("common/units", "*.txt"):
             rules.unit_width.update(read_unit_widths(_read(path)))
+        for path in playset.layered("common/unit_leader", "*.txt"):
+            text = _read(path)
+            if "leader_attack_skills" in text:
+                rules.leader_offence.update(read_skills(text, "leader_attack_skills", "offence"))
+            if "leader_defense_skills" in text:
+                rules.leader_defence.update(read_skills(text, "leader_defense_skills", "defence"))
         return rules
 
 
@@ -202,6 +226,29 @@ def read_terrain(text: str) -> dict[str, TerrainRule]:
         attack = _num(units.get("attack")) if isinstance(units, dict) else None
         support = _num(block.get("combat_support_width"))
         out[name] = TerrainRule(attack or 0.0, int(width), int(support if support is not None else width / 2))
+    return out
+
+
+def read_skills(text: str, table: str, key: str, kind: str = "corps_commander") -> dict[int, float]:
+    """``leader_attack_skills = { 1 = { type = corps_commander modifier = { offence = 0.025 } } }``:
+    the bonus per level for one leader type (the table repeats each level for navy, corps
+    commander and field marshal)."""
+    from .adapters.savegame import parse_clausewitz
+
+    block = parse_clausewitz(text).get(table)
+    if isinstance(block, list):
+        block = block[-1]
+    out: dict[int, float] = {}
+    if not isinstance(block, dict):
+        return out
+    for level, entries in block.items():
+        if not str(level).isdigit():
+            continue
+        for e in entries if isinstance(entries, list) else [entries]:
+            if isinstance(e, dict) and e.get("type") == kind and isinstance(e.get("modifier"), dict):
+                value = _num(e["modifier"].get(key))
+                if value is not None:
+                    out[int(level)] = value
     return out
 
 

@@ -62,6 +62,10 @@ class Division:
     #: ``"<id>:<type>"``, how a combat block names a division (``unit={ id=1 type=51 }``): the id
     #: alone is not unique, the type is part of the key.
     key: str = ""
+    #: The attack and defence skill of the general commanding its army (0 when none), from the
+    #: army's ``leader`` and the character's ``corps_commander`` block.
+    leader_attack: int = 0
+    leader_defense: int = 0
     #: Absolute strength, the supply ceiling (``max_supply``) and the cap on entrenchment: the
     #: save writes no maximum organisation or strength for a division.
     strength: float | None = None
@@ -435,6 +439,67 @@ def read_divisions(country: dict, tag: str, templates: dict[str, str], layer,
     return out
 
 
+def army_leaders(block) -> dict[str, str]:
+    """``unit key -> leader character id`` from every group in a country block that lists its
+    units as ``member={ unit={ id type } }`` next to a ``leader`` (the armies)."""
+    out: dict[str, str] = {}
+
+    def walk(node, depth: int = 0) -> None:
+        if depth > 6:
+            return
+        if isinstance(node, list):
+            for item in node:
+                walk(item, depth + 1)
+            return
+        if not isinstance(node, dict):
+            return
+        if "member" in node and isinstance(node.get("leader"), dict):
+            leader = sg._ident(node["leader"])
+            for m in sg._as_list(node["member"]):
+                key = _unit_key(m.get("unit")) if isinstance(m, dict) else ""
+                if key and leader:
+                    out.setdefault(key, leader)
+        for k, v in node.items():
+            if isinstance(v, (dict, list)) and k not in ("units", "equipment", "production"):
+                walk(v, depth + 1)
+
+    walk(block)
+    return out
+
+
+_RANK_BLOCK = re.compile(r"(?:corps_commander|field_marshal)=\{\s*id=\{ id=(\d+) type=\d+ \}")
+_ATTACK = re.compile(r"\battack_skill=(\d+)")
+_DEFENSE = re.compile(r"\bdefense_skill=(\d+)")
+
+
+def leader_skills(text: str) -> dict[str, tuple[int, int]]:
+    """``leader id -> (attack skill, defence skill)`` for every general and field marshal. An army's
+    ``leader={ id=163 type=4713 }`` names the character's rank block (``corps_commander={ id={ id=163
+    type=4713 } ... attack_skill=3 defense_skill=2 }``), not the character, so the rank blocks are
+    indexed by their own id (checked on the 1939 CHI save: leader 163 is Falkenhausen's)."""
+    out: dict[str, tuple[int, int]] = {}
+    found = list(_RANK_BLOCK.finditer(text))
+    for i, m in enumerate(found):
+        end = min(m.end() + 3000, found[i + 1].start() if i + 1 < len(found) else len(text))
+        chunk = text[m.end():end]
+        cut = chunk.find("character={")
+        if cut >= 0:
+            chunk = chunk[:cut]
+        a, d = _ATTACK.search(chunk), _DEFENSE.search(chunk)
+        out[m.group(1)] = (int(a.group(1)) if a else 0, int(d.group(1)) if d else 0)
+    return out
+
+
+def _assign_generals(block, divisions, skills: dict[str, tuple[int, int]]) -> None:
+    if not skills or not divisions:
+        return
+    leaders = army_leaders(block)
+    for d in divisions:
+        lid = leaders.get(d.key)
+        if lid in skills:
+            d.leader_attack, d.leader_defense = skills[lid]
+
+
 def read_production(country: dict, names: dict[str, str]) -> list[ProductionLine]:
     holder = GameState()
     sg._read_production(holder, country.get("production") if isinstance(country, dict) else None,
@@ -578,6 +643,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
     wanted = [me] + [t for t in (*also, world.player, *enemies) if t and t != me]
     wanted += [t for t in neighbours_of(me, world.states, world.controllers, layer) if t not in wanted]
     wanted += [t for t in members if t not in wanted]
+    skills_by_leader = None
     for tag in wanted[:MAX_COUNTRIES + 1]:
         block = mine if tag == me else sg.country_block(text, tag)
         if block is None:
@@ -588,6 +654,12 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                                  read_production(block, names),
                                  capitulated=_capitulated(block), capital=_int(block.get("capital")))
         world.countries[tag] = country
+        try:
+            if skills_by_leader is None:
+                skills_by_leader = leader_skills(text)
+            _assign_generals(block, country.divisions, skills_by_leader)
+        except Exception as exc:  # noqa: BLE001 - generals are an extra; the army reads without them
+            world.full_error = world.full_error or f"generals: {type(exc).__name__}: {exc}"
         if shared is not None:
             try:
                 owned = [st for st in world.states.values() if st.owner == tag]
@@ -1454,11 +1526,42 @@ class WorldObserver:
         from . import frontodds as FO
 
         try:
-            return FO.by_sector(FO.approaches(pic, self.layer, rules, self.crossings))
+            enc = self.encirclement(pic)
+            encircled = set().union(*(pk.provinces for pk in enc.enemy_pockets)) if enc else set()
+            own_encircled = set().union(*(pk.provinces for pk in enc.own_pockets)) if enc else set()
+            return FO.by_sector(FO.approaches(pic, self.layer, rules, self.crossings,
+                                              air=self.air_by_province(pic), encircled=encircled,
+                                              own_encircled=own_encircled))
         except Exception as exc:  # noqa: BLE001 - odds that cannot be computed cost only their line
             if pic.world is not None:
                 pic.world.full_error = pic.world.full_error or f"odds: {type(exc).__name__}: {exc}"
             return None
+
+    def air_by_province(self, pic) -> dict[int, float | None]:
+        """Province -> the player's share of the fighters over its strategic region, for the regions
+        its own wings fly in (airsup.py: the air map's colour, an estimate); {} when unknown."""
+        world = pic.world if pic is not None else None
+        full = getattr(world, "full", None) if world is not None else None
+        if full is None or getattr(full, "air_top", None) is None or self.index is None:
+            return {}
+        from . import airsup as AS
+        from . import world_full as F
+
+        try:
+            if getattr(self, "_regions", None) is None:
+                from .regions import read_regions
+
+                self._regions = read_regions(self.index.playset)
+            faction = full.faction_of(pic.me) if hasattr(full, "faction_of") else None
+            friends = {m for m in (faction or {}).get("members", []) if m != pic.me}
+            foes = set(world.enemies)
+            air = {tag: F.read_air(full.air_top, tag, {}, full.base_state)
+                   for tag in {pic.me, *friends, *foes}}
+            shares = dict(AS.estimate(air, pic.me, friends, foes))
+        except Exception:  # noqa: BLE001 - no air reading: the odds go without it
+            return {}
+        return {p: share for rid, share in shares.items()
+                for p in getattr(self._regions.get(rid), "provinces", ())}
 
     def encirclement(self, pic):
         """Pockets on both sides and the cuts that would make more (pockets.py); None without a map.

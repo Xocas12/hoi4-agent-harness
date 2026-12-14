@@ -62,10 +62,24 @@ On the 1939 CHI save the power reading changed the picture: the Japanese divisio
 organisation 6-22 out of 43-62, so two of them in Henan were worth 0.5 standard divisions, not 2. The
 count ratio had hidden that they were worn out.
 
+Also counted:
+
+* **generals**: the general of each division's army adds his attack skill to its attack and his
+  defence skill to its defence, at the playset's rate (`common/unit_leader`: 2.5% a level in vanilla
+  and Red Dusk). An army's `leader={ id }` names the character's `corps_commander` block, not the
+  character, so the rank blocks are indexed by their own id. The defender's general is in the exact
+  and estimated power, not in a count-only guess.
+* **air superiority**: over the strategic regions the player's own wings fly in (the air map's colour,
+  airsup.py), the side under the other's superiority loses up to `ENEMY_AIR_SUPERIORITY_IMPACT` (-35%),
+  scaled by how far the fighter share is from even. An approximation: the game weighs superiority and
+  AA more finely, and close air support is not counted.
+* **encirclement**: a defender in an enemy pocket (pockets.py) fights at `ENCIRCLED_PENALTY` (-30%),
+  as the map shows it cut off; an own division in a pocket and out of supply attacks at the same.
+
 Still not counted: equipment and technology (attack and defence per battalion come from the equipment
 in use, which needs every country's equipment stats), experience (the save holds raw points, and how
-they map to the game's experience levels is not verified), generals, air support and the defender's
-supply. The front report's win rates remain the check on a ratio.
+they map to the game's experience levels is not verified), close air support and the defender's supply
+outside a pocket. The front report's win rates remain the check on a ratio.
 
 ## Pockets and cuts (`pockets.py`)
 

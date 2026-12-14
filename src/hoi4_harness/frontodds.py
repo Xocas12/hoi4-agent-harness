@@ -162,6 +162,9 @@ class Power:
         p = self.width(d) / STANDARD_WIDTH * org * strength
         if defending:
             p *= 1.0 + self.rules["DIG_IN_FACTOR"] * max(0.0, float(getattr(d, "dig_in", 0) or 0))
+            p *= 1.0 + self.rules.defence(getattr(d, "leader_defense", 0))
+        else:
+            p *= 1.0 + self.rules.offence(getattr(d, "leader_attack", 0))
         return p
 
 
@@ -219,8 +222,31 @@ def defender(pic, power: Power, divs: list, limit: float, seed: str) -> tuple[fl
     return low, (low + high) / 2, high, "estimate"
 
 
-def approaches(pic, layer, rules, crossings, enemies: set[str] | None = None) -> list[Approach]:
-    """Every enemy-held land province next to a province with own divisions, best first."""
+def air_factor(share: float | None, impact: float) -> tuple[float, float, str]:
+    """``(own factor, defender factor, words)`` from the attacker's share of the fighters over the
+    region (airsup.py). The side under the other's air superiority loses up to
+    ``ENEMY_AIR_SUPERIORITY_IMPACT`` (-35% in vanilla), scaled here by how far the share is from
+    even, an approximation: the game weighs the superiority percentage, and AA, more finely."""
+    if share is None:
+        return 1.0, 1.0, ""
+    if share > 0.5:
+        cut = impact * (2 * share - 1)
+        return 1.0, 1.0 + cut, f"your air {share:.0%}, defender {cut:+.0%}"
+    if share < 0.5:
+        cut = impact * (1 - 2 * share)
+        return 1.0 + cut, 1.0, f"enemy air {1 - share:.0%}, you {cut:+.0%}"
+    return 1.0, 1.0, ""
+
+
+def approaches(pic, layer, rules, crossings, enemies: set[str] | None = None, *,
+               air: dict[int, float | None] | None = None, encircled: set[int] = frozenset(),
+               own_encircled: set[int] = frozenset()) -> list[Approach]:
+    """Every enemy-held land province next to a province with own divisions, best first.
+
+    ``air``: province -> the attacker's share of fighters over its strategic region (None or
+    absent when unknown). ``encircled``: enemy provinces cut off from every capital and port
+    (pockets.py), whose defenders fight at ``ENCIRCLED_PENALTY``. ``own_encircled``: own
+    provinces cut off: divisions there out of supply attack at the same penalty."""
     world = pic.world
     if world is None or layer is None:
         return []
@@ -253,13 +279,31 @@ def approaches(pic, layer, rules, crossings, enemies: set[str] | None = None) ->
         mult, reasons = rules.attack_multiplier(prov.terrain, dirs, fort)
         limit = rules.width_limit(prov.terrain, len(dirs))
         mine = [d for src in dirs for d in own_at[src]]
-        own_power, own_fit = fit([(power.of(d), power.width(d)) for d in mine], limit)
+        cut = 1.0 + rules["ENCIRCLED_PENALTY"]
+
+        def mine_power(d, cut=cut):
+            p = power.of(d)
+            if d.province in own_encircled and (getattr(d, "out_of_supply_days", 0) or 0) > 0:
+                p *= cut
+            return p
+
+        own_power, own_fit = fit([(mine_power(d), power.width(d)) for d in mine], limit)
+        own_air, foe_air, air_words = air_factor((air or {}).get(t), rules["ENEMY_AIR_SUPERIORITY_IMPACT"])
+        own_power *= own_air
+        reasons = list(reasons)
+        if air_words:
+            reasons.append(air_words)
         foes = foe_at.get(t, [])
         a = Approach(t, layer.state_of(t), world.controller_of(t, layer), prov.terrain, fort, dirs,
                      len(mine), own_power, len(foes), mult, reasons, own_fit)
         if foes:
             a.foe_low, a.foe_power, a.foe_high, a.seen = defender(
                 pic, power, foes, limit, f"{a.holder}:{t}:{getattr(pic, 'date', '')}")
+            factor = foe_air * (cut if t in encircled else 1.0)
+            if t in encircled:
+                a.reasons.append(f"defender encircled {rules['ENCIRCLED_PENALTY']:+.0%}")
+            a.foe_low, a.foe_power, a.foe_high = (a.foe_low * factor, a.foe_power * factor,
+                                                  a.foe_high * factor)
         out.append(a)
     out.sort(key=_key)
     return out
@@ -304,7 +348,7 @@ def _approach_words(a: Approach) -> str:
     dirs = len(a.directions)
     mods = ", ".join(a.reasons) if a.reasons else "no penalty"
     return (f"province {a.target} ({a.terrain or 'plains'}) from {dirs} direction{'s' * (dirs != 1)}: "
-            f"{_ratio_words(a)}, ground x{a.multiplier:.2f} ({mods}) -> {verdict(a.ratio)}")
+            f"{_ratio_words(a)}, ground x{a.multiplier:.2f}; {mods} -> {verdict(a.ratio)}")
 
 
 def brief_lines(sectors: dict[int, SectorOdds], name_of, limit: int = BRIEF_SECTORS) -> list[str]:
