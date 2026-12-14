@@ -88,7 +88,9 @@ class MicroRuntime:
             return []
         self.standing = Standing(self.run_dir)       # the file is the record the adapter keeps
         current = {int(k): v for k, v in self.standing.orders.items() if k.isdigit()}
-        obs = build_observation(pic, world.layer, world.history, current)
+        odds = world.front_odds(pic) if hasattr(world, "front_odds") else None
+        enc = world.encirclement(pic) if hasattr(world, "encirclement") else None
+        obs = build_observation(pic, world.layer, world.history, current, odds, enc)
         intents = intents_from_standing(self.standing.orders, self.ours, obs)
         orders = self.controller.decide(intents, obs)
         decisions = getattr(self.controller, "decisions", None)

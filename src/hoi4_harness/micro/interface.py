@@ -56,6 +56,13 @@ class SectorState:
     unchanged_days: int | None = None
     #: The own state where most of the sector's divisions stand: where a reserve order goes.
     rear_state: int | None = None
+    #: The best approach's attack multiplier (frontodds.py: terrain, river crossings, forts,
+    #: stacking); 1.0 when no odds were read. Not a learned feature yet: saved models keep their shape.
+    attack_mult: float = 1.0
+    #: That approach in words, for the order's reason.
+    odds_reason: str = ""
+    #: Enemy divisions a cut through this state would trap (pockets.py), 0 when none.
+    cut_gain: int = 0
 
 
 @dataclass
@@ -93,9 +100,11 @@ def orders_to_calls(orders: list[MicroOrder]) -> list[ActionCall]:
             for o in orders]
 
 
-def build_observation(pic, layer=None, history=None, current: dict[int, str] | None = None) -> Observation:
+def build_observation(pic, layer=None, history=None, current: dict[int, str] | None = None,
+                      odds: dict | None = None, encirclement=None) -> Observation:
     """The sectors of the line from a world picture (world.Picture) and, when there is one, the
-    front history (frontreport.FrontHistory). Duck-typed so tests can pass plain objects."""
+    front history (frontreport.FrontHistory) and the attack odds by state (frontodds.by_sector).
+    Duck-typed so tests can pass plain objects."""
     from .. import frontreport as FR
 
     world = pic.world
@@ -146,4 +155,10 @@ def build_observation(pic, layer=None, history=None, current: dict[int, str] | N
                 sec.gained = move["window"]["gained"]
                 sec.lost = move["window"]["lost"]
                 sec.unchanged_days = move.get("unchanged_days")
+        so = (odds or {}).get(sid)
+        if so is not None and so.best is not None:
+            sec.attack_mult = so.multiplier
+            sec.odds_reason = ", ".join(so.best.reasons)
+        if encirclement is not None:
+            sec.cut_gain = encirclement.cut_gain(sid)
     return Observation(pic.date, [found[k] for k in sorted(found)], dict(current or {}))

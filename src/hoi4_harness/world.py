@@ -113,6 +113,8 @@ class CountryPicture:
     #: The country has surrendered (its ``diplomacy`` block says ``capitulated=yes``; an exile
     #: keeps a few divisions and is still "at war").
     capitulated: bool = False
+    #: Its capital state (the country block's ``capital``), a supply anchor for pockets.py.
+    capital: int | None = None
 
 
 @dataclass
@@ -136,6 +138,8 @@ class World:
     logistics: dict[int, tuple[int, int]] = field(default_factory=dict)
     #: Land fort level by province (``bunker``), for battles and push orders (#246 item 24).
     forts: dict[int, int] = field(default_factory=dict)
+    #: Naval base level by province: supply comes in by sea there (pockets.py).
+    ports: dict[int, int] = field(default_factory=dict)
     full: object | None = None
     full_error: str | None = None
     #: The observed country's own tank, ship and plane designs (designers.Variant).
@@ -221,7 +225,7 @@ def read_states(text: str) -> dict[int, StatePicture]:
     return out
 
 
-def read_provinces(text: str, forts: dict[int, int] | None = None
+def read_provinces(text: str, forts: dict[int, int] | None = None, ports: dict[int, int] | None = None
                    ) -> tuple[dict[int, str], dict[int, int], dict[int, tuple[int, int]]]:
     """``provinces={ N={ controller=TAG victory_points=V buildings={ supply_node={ level } } } }``:
     who holds a province that is not its state's owner's, the victory points (the map's numbers),
@@ -248,6 +252,9 @@ def read_provinces(text: str, forts: dict[int, int] | None = None
             if fort and forts is not None:
                 # Land forts (#246 item 24), public on the map; coastal_bunker is a separate key.
                 forts[ident] = fort
+            port = _level(buildings.get("naval_base"))
+            if port and ports is not None:
+                ports[ident] = port
     return controllers, points, logistics
 
 
@@ -517,7 +524,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                   path=path, player=head.get("player") if isinstance(head.get("player"), str) else None)
     world.date = sg.save_date(world.date) if world.date else None
     world.states = read_states(text)
-    world.controllers, world.vp, world.logistics = read_provinces(text, world.forts)
+    world.controllers, world.vp, world.logistics = read_provinces(text, world.forts, world.ports)
     full_templates = _read_templates(text)
     templates = {tag: {k: v[0] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
     groups = {tag: {k: v[1] for k, v in by_id.items()} for tag, by_id in full_templates.items()}
@@ -576,7 +583,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                                                    armour.get(tag), groups.get(tag, {}),
                                                    division_names),
                                  read_production(block, names),
-                                 capitulated=_capitulated(block))
+                                 capitulated=_capitulated(block), capital=_int(block.get("capital")))
         world.countries[tag] = country
         if shared is not None:
             try:
@@ -1118,8 +1125,20 @@ def _feature_gap(index, view: str, me: str) -> str:
 
 
 def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, limit: int = 60,
-          history=None) -> dict:
+          history=None, odds=None, encirclement=None) -> dict:
     view = (view or "divisions").lower()
+    if view == "pockets":
+        from . import pockets as PK
+
+        if encirclement is None:
+            return {"view": "pockets", "note": "no pocket search: no map was read"}
+        return PK.view(encirclement, lambda state: _state_name(index, state))
+    if view == "odds":
+        from . import frontodds as FO
+
+        if odds is None:
+            return {"view": "odds", "note": "no attack odds: no map or playset rules were read"}
+        return FO.view(odds, lambda state: _state_name(index, state), limit)
     from . import world_full
 
     if view in world_full.NEW_VIEWS:
@@ -1355,6 +1374,8 @@ class WorldObserver:
         self.error: str | None = None
         self._names = None
         self._history = None
+        self._rules = None
+        self._crossings = None
 
     def _me(self, state: GameState) -> str:
         tag = (state.country or "").upper()
@@ -1397,6 +1418,65 @@ class WorldObserver:
             except Exception:  # noqa: BLE001 - names are an extra; the army reads without them
                 self._names = False
         return self._names or None
+
+    @property
+    def rules(self):
+        """The playset's land-combat numbers (combat_rules.py), read once; None without a playset."""
+        if self._rules is None and self.index is not None:
+            from .combat_rules import CombatRules
+
+            try:
+                self._rules = CombatRules.from_playset(self.index.playset)
+            except Exception:  # noqa: BLE001 - rules are an extra; the brief reads without them
+                self._rules = False
+        return self._rules or None
+
+    @property
+    def crossings(self):
+        """River crossings by province pair (rivers.py), read once and cached on disk."""
+        if self._crossings is None and self.index is not None and self.layer is not None:
+            from .rivers import Crossings
+
+            try:
+                self._crossings = Crossings.load(self.layer, self.index.playset, self.rules)
+            except Exception:  # noqa: BLE001 - no river picture: attacks read as river-free
+                self._crossings = False
+        return self._crossings or None
+
+    def front_odds(self, pic) -> dict | None:
+        """Attack odds by enemy state on the line (frontodds.py); None without map or rules."""
+        rules = self.rules
+        if pic is None or rules is None or self.layer is None:
+            return None
+        from . import frontodds as FO
+
+        try:
+            return FO.by_sector(FO.approaches(pic, self.layer, rules, self.crossings))
+        except Exception as exc:  # noqa: BLE001 - odds that cannot be computed cost only their line
+            if pic.world is not None:
+                pic.world.full_error = pic.world.full_error or f"odds: {type(exc).__name__}: {exc}"
+            return None
+
+    def encirclement(self, pic):
+        """Pockets on both sides and the cuts that would make more (pockets.py); None without a map.
+        The player's faction counts as its side: its land carries supply too."""
+        if pic is None or pic.world is None or self.layer is None:
+            return None
+        from . import pockets as PK
+
+        key = (id(pic.world), pic.date)
+        if getattr(self, "_enc_key", None) == key:
+            return self._enc
+        full = getattr(pic.world, "full", None)
+        try:
+            faction = full.faction_of(pic.me) if full is not None and hasattr(full, "faction_of") else None
+            friends = {m for m in (faction or {}).get("members", []) if m != pic.me}
+            enc = PK.read(pic, self.layer, friends)
+        except Exception as exc:  # noqa: BLE001 - a search that fails costs only its lines
+            pic.world.full_error = pic.world.full_error or f"pockets: {type(exc).__name__}: {exc}"
+            enc = None
+        self._enc_key, self._enc = key, enc
+        return enc
 
     @property
     def history(self):
@@ -1486,6 +1566,15 @@ class WorldObserver:
             from . import frontreport as FR
 
             lines += FR.brief_lines(FR.report(self.history, pic, self.layer))
+            from . import frontodds as FO
+
+            lines += FO.brief_lines(self.front_odds(pic) or {},
+                                    lambda sid: _state_name(self.index, sid))
+            from . import pockets as PK
+
+            enc = self.encirclement(pic)
+            if enc is not None:
+                lines += PK.brief_lines(enc, lambda sid: _state_name(self.index, sid))
         from .steering import Standing as SteerStanding
 
         standing = Standing(self.run_dir).line(lambda s: _state_name(self.index, s))
@@ -1626,7 +1715,10 @@ class WorldObserver:
             return {"error": "no text save of this campaign yet: the game autosaves monthly "
                              "(save_as_binary=no); until then only the brief's own numbers exist"
                              + (f" ({self.error})" if self.error else "")}
-        data = query(pic, view, ident, self.index, self.layer, limit, history=self.history)
+        wanted = (view or "").lower()
+        data = query(pic, view, ident, self.index, self.layer, limit, history=self.history,
+                     odds=self.front_odds(pic) if wanted == "odds" else None,
+                     encirclement=self.encirclement(pic) if wanted == "pockets" else None)
         if "error" not in data and (not ident or ident.upper() == self.me):
             from .observation.mechanics import view_extras
 

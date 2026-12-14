@@ -1,0 +1,288 @@
+"""Attack odds on the line: the playset's combat rules, river crossings from rivers.bmp, the odds
+per enemy province and state, and the micro controller choosing its sector by them."""
+
+from __future__ import annotations
+
+import struct
+from types import SimpleNamespace
+
+import pytest
+
+from hoi4_harness.combat_rules import CombatRules, TerrainRule, read_defines, read_terrain
+from hoi4_harness.frontodds import approaches, brief_lines, by_sector, verdict, view
+from hoi4_harness.identifiers import Playset
+from hoi4_harness.mapdata import Bmp24, Province
+from hoi4_harness.micro import Observation, RuleController, SectorState, build_observation
+from hoi4_harness.rivers import LARGE, NONE, SMALL, Crossings, RiverPicture, classify, count_contacts
+from hoi4_harness.world import Division, query
+
+BASE_DEFINES = """NDefines = {
+NGame = {
+	COMBAT_STACKING_START = 99, -- not NMilitary: ignored
+},
+NMilitary = {
+	RIVER_CROSSING_PENALTY = -0.3,                 -- small river crossing
+	RIVER_CROSSING_PENALTY_LARGE = -0.6,
+	BASE_FORT_PENALTY = -0.15,
+	COMBAT_STACKING_START = 5,
+	COMBAT_STACKING_EXTRA = 3,
+	COMBAT_STACKING_PENALTY = -0.02,
+	SOMETHING_ELSE = 4,
+},
+NAir = {
+	RIVER_CROSSING_PENALTY = -0.9,
+},
+}
+"""
+
+TERRAIN = """categories = {
+	ocean = { naval_terrain = yes combat_width = 1 }
+	plains = { combat_width = 70 combat_support_width = 35 }
+	forest = {
+		movement_cost = 1.5
+		combat_width = 60
+		combat_support_width = 30
+		units = { attack = -0.15 }   # a comment { with braces }
+	}
+	forest_hills = { combat_width = 82 combat_support_width = 42 units = { attack = -0.25 } }
+	major_river = { color = { 50 80 255 } }
+}
+"""
+
+
+def test_defines_read_the_military_table_and_overrides_win():
+    found = read_defines(BASE_DEFINES)
+    assert found["COMBAT_STACKING_START"] == 5 and found["RIVER_CROSSING_PENALTY"] == -0.3
+    assert "SOMETHING_ELSE" not in found
+    mod = ("NDefines.NMilitary.COMBAT_STACKING_START = 8 -- red dusk\n"
+           "NDefines.NMilitary.COMBAT_STACKING_EXTRA = 4\n")
+    assert read_defines(mod) == {"COMBAT_STACKING_START": 8, "COMBAT_STACKING_EXTRA": 4}
+
+
+def test_terrain_keeps_land_terrains_with_a_width():
+    found = read_terrain(TERRAIN)
+    assert found == {"plains": TerrainRule(0.0, 70, 35), "forest": TerrainRule(-0.15, 60, 30),
+                     "forest_hills": TerrainRule(-0.25, 82, 42)}
+
+
+def test_rules_come_from_the_playset_with_the_mod_layered_on_top(tmp_path):
+    game, mod = tmp_path / "game", tmp_path / "mod"
+    (game / "common" / "defines").mkdir(parents=True)
+    (game / "common" / "terrain").mkdir(parents=True)
+    (game / "common" / "defines" / "00_defines.lua").write_text(BASE_DEFINES, encoding="utf-8")
+    (game / "common" / "terrain" / "00_terrain.txt").write_text(TERRAIN, encoding="utf-8")
+    (mod / "common" / "defines").mkdir(parents=True)
+    (mod / "common" / "terrain").mkdir(parents=True)
+    (mod / "common" / "defines" / "rd_defines.lua").write_text(
+        "NDefines.NMilitary.COMBAT_STACKING_START = 8\n", encoding="utf-8")
+    (mod / "common" / "terrain" / "00_terrain.txt").write_text(
+        "categories = { plains = { combat_width = 90 combat_support_width = 45 } }", encoding="utf-8")
+    vanilla = CombatRules.from_playset(Playset.from_paths(game))
+    modded = CombatRules.from_playset(Playset.from_paths(game, [mod]))
+    assert vanilla.stack_limit(1) == 5 and modded.stack_limit(1) == 8
+    assert vanilla.stack_limit(3) == 11 and modded.stack_limit(3) == 14
+    assert vanilla.width_limit("plains", 2) == 105 and modded.width_limit("plains", 2) == 135
+    assert "forest" not in modded.terrain           # the mod's file of the same name replaced it
+
+
+def rules():
+    return CombatRules(terrain={"plains": TerrainRule(0.0, 70, 35), "forest": TerrainRule(-0.15, 60, 30)})
+
+
+def test_the_multiplier_adds_terrain_river_by_divisions_crossing_fort_and_stacking():
+    r = rules()
+    mult, why = r.attack_multiplier("plains", {1: (4, NONE)})
+    assert mult == 1.0 and why == []
+    # 4 of 6 divisions cross a small river: 4/6 of -30% = -20%
+    mult, why = r.attack_multiplier("forest", {1: (4, SMALL), 2: (2, NONE)})
+    assert mult == pytest.approx(1 - 0.15 - 0.20)
+    assert why == ["forest -15%", "small river for 4 of 6 -20%"]
+    mult, why = r.attack_multiplier("plains", {1: (3, LARGE)}, fort=2)
+    assert mult == pytest.approx(1 - 0.6 - 0.3)
+    # 9 divisions from one side: 4 past the limit of 5, -2% each
+    mult, why = r.attack_multiplier("plains", {1: (9, NONE)})
+    assert mult == pytest.approx(0.92) and why == ["stacking 9 > 5 -8%"]
+    # a second direction raises the limit to 5 + 3: 8 fit, the same 9 lose 2% instead of 8%
+    assert r.attack_multiplier("plains", {1: (5, NONE), 2: (3, NONE)})[0] == 1.0
+    assert r.attack_multiplier("plains", {1: (5, NONE), 2: (4, NONE)})[0] == pytest.approx(0.98)
+    assert r.attack_multiplier("forest", {1: (20, LARGE)}, fort=5)[0] == 0.05   # floor
+
+
+# --- rivers ---------------------------------------------------------------------------------------
+
+
+def bmp24(rows: list[list[int]]) -> bytes:
+    h, w = len(rows), len(rows[0])
+    stride = (w * 3 + 3) & ~3
+    body = b""
+    for row in reversed(rows):                      # bottom-up, as BMPs normally are
+        line = b"".join(struct.pack("<BBB", c & 255, (c >> 8) & 255, c >> 16) for c in row)
+        body += line + b"\0" * (stride - len(line))
+    head = struct.pack("<2sIHHI", b"BM", 54 + len(body), 0, 0, 54)
+    info = struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0, len(body), 0, 0, 0, 0)
+    return head + info + body
+
+
+def bmp8(rows: list[list[int]]) -> bytes:
+    h, w = len(rows), len(rows[0])
+    stride = (w + 3) & ~3
+    body = b"".join(bytes(row) + b"\0" * (stride - w) for row in reversed(rows))
+    offset = 54 + 256 * 4
+    head = struct.pack("<2sIHHI", b"BM", offset + len(body), 0, 0, offset)
+    info = struct.pack("<IiiHHIIiiII", 40, w, h, 1, 8, 0, len(body), 0, 0, 256, 0)
+    return head + info + b"\0" * 1024 + body
+
+
+A, B, C, S = 0x010000, 0x020000, 0x030000, 0x0000FF   # three land provinces and a sea
+
+
+def layer_of(rows):
+    pic = Bmp24(bmp24(rows))
+    provinces = {1: Province(1, "land", "plains", False, A), 2: Province(2, "land", "forest", False, B),
+                 3: Province(3, "land", "plains", False, C), 9: Province(9, "sea", "ocean", True, S)}
+    return SimpleNamespace(picture=lambda: pic, provinces=provinces)
+
+
+def test_a_border_with_enough_river_on_it_is_a_crossing():
+    # 1 | 2 down the middle; 2 over 3 along the bottom; the sea at the right edge.
+    rows = [[A, A, B, B, S]] * 4 + [[C, C, C, C, S]] * 2
+    river = [[255] * 5 for _ in rows]
+    for y in range(4):
+        river[y][1] = 4          # a small river along the whole 1|2 border, on 1's side
+    river[4][2] = 9              # one large-river pixel on 2|3: too little of a long border
+    counts = count_contacts(layer_of(rows), RiverPicture(bmp8(river)))
+    assert counts[(1, 2)] == [4, 4, 0]
+    assert counts[(2, 3)][1] == 1
+    assert all(9 not in key for key in counts)       # sea borders are not crossings
+    found = classify(counts)
+    assert found == {(1, 2): SMALL}
+    cr = Crossings(found)
+    assert cr.between(2, 1) == SMALL and cr.between(2, 3) == NONE
+
+
+def test_a_border_mostly_large_river_is_a_large_crossing():
+    assert classify({(1, 2): [10, 6, 3], (3, 4): [10, 6, 2], (5, 6): [10, 2, 2]}) == {
+        (1, 2): LARGE, (3, 4): SMALL}
+
+
+def test_a_river_picture_of_another_size_is_refused():
+    rows = [[A, B]] * 2
+    with pytest.raises(ValueError, match="rivers picture is 3x2"):
+        count_contacts(layer_of(rows), RiverPicture(bmp8([[255] * 3] * 2)))
+
+
+def test_crossings_are_cached(tmp_path, monkeypatch):
+    from hoi4_harness import rivers as RV
+
+    game = tmp_path / "game"
+    (game / "common").mkdir(parents=True)
+    (game / "map").mkdir()
+    rows = [[A, B]] * 4
+    (game / "map" / "rivers.bmp").write_bytes(bmp8([[4, 255]] * 4))
+    layer = layer_of(rows)
+    layer.cache_key = "k"
+    ps = Playset.from_paths(game)
+    first = Crossings.load(layer, ps, cache_dir=tmp_path / "cache")
+    assert first.between(1, 2) == SMALL
+    monkeypatch.setattr(RV, "count_contacts", lambda *a, **k: pytest.fail("rescanned"))
+    assert Crossings.load(layer, ps, cache_dir=tmp_path / "cache").pairs == first.pairs
+
+
+# --- odds -----------------------------------------------------------------------------------------
+
+
+def front(crossings=None, forts=None):
+    """Own provinces 10 and 11 face enemy provinces 20 (state 2, forest) and 30 (state 3, plains).
+    10 touches 20 and 30; 11 touches 30 only."""
+    provinces = {p: SimpleNamespace(kind="land", terrain=t) for p, t in
+                 ((10, "plains"), (11, "plains"), (20, "forest"), (30, "plains"))}
+    adjacent = {10: {20, 30, 11}, 11: {10, 30}, 20: {10}, 30: {10, 11}}
+    state = {10: 1, 11: 1, 20: 2, 30: 3}
+    layer = SimpleNamespace(provinces=provinces, adjacent=adjacent, state_of=state.get)
+    holder = {10: "GER", 11: "GER", 20: "FRA", 30: "FRA"}
+    world = SimpleNamespace(enemies={"FRA"}, countries={}, forts=forts or {},
+                            controller_of=lambda p, _l: holder.get(p))
+    own = [Division(f"g{i}", "GER", "inf", 10, state=1, manpower=1.0) for i in range(4)]
+    own += [Division(f"h{i}", "GER", "inf", 11, state=1, manpower=0.5) for i in range(2)]
+    foe = [Division("f1", "FRA", "inf", 20, state=2), Division("f2", "FRA", "inf", 30, state=3),
+           Division("f3", "FRA", "inf", 30, state=3)]
+    pic = SimpleNamespace(world=world, own=own, contact={"FRA": foe}, borders={2: ("FRA", "forest"),
+                          3: ("FRA", "plains")}, conditions=[], date="1940-05-10")
+    return pic, layer, Crossings(crossings or {})
+
+
+def test_odds_per_province_count_the_ground_and_the_divisions_that_can_reach_it():
+    pic, layer, cr = front({(10, 30): LARGE})
+    found = {a.target: a for a in approaches(pic, layer, rules(), cr)}
+    assert set(found) == {20, 30}
+    a20 = found[20]
+    assert a20.directions == {10: (4, NONE)} and a20.own == 4 and a20.foe == 1
+    assert a20.multiplier == pytest.approx(0.85) and a20.ratio == pytest.approx(3.4)
+    a30 = found[30]
+    # 4 from 10 cross the large river, 2 (half strength) from 11 do not: -60% x 4/6
+    assert a30.directions == {10: (4, LARGE), 11: (2, NONE)} and a30.own_power == 5.0
+    assert a30.multiplier == pytest.approx(0.6)
+    assert a30.ratio == pytest.approx(5.0 * 0.6 / 2)
+    assert verdict(a20.ratio) == "strong" and verdict(a30.ratio) == "worth attacking"
+
+
+def test_a_fort_and_an_empty_province():
+    pic, layer, cr = front(forts={20: 2})
+    pic.contact["FRA"] = [d for d in pic.contact["FRA"] if d.province != 20]
+    a20 = next(a for a in approaches(pic, layer, rules(), cr) if a.target == 20)
+    assert a20.multiplier == pytest.approx(1 - 0.15 - 0.30) and a20.foe == 0
+    assert verdict(a20.ratio) == "undefended"
+
+
+def test_brief_and_view_name_the_best_approach_per_state():
+    pic, layer, cr = front({(10, 30): LARGE, (11, 30): SMALL})
+    sectors = by_sector(approaches(pic, layer, rules(), cr))
+    assert set(sectors) == {2, 3} and sectors[3].all_rivers and not sectors[2].all_rivers
+    lines = brief_lines(sectors, lambda s: f"S{s}")
+    assert lines[0].startswith("  Attack odds")
+    assert lines[1].startswith("    S2 (FRA): best at province 20 (forest) from 1 direction: "
+                               "4 against 1, 3.40:1 effective (x0.85: forest -15%) -> strong")
+    assert "every approach crosses a river" in lines[2]
+    data = view(sectors, lambda s: f"S{s}")
+    row = next(s for s in data["sectors"] if s["state"] == 3)
+    assert row["every_approach_crosses_a_river"] is True
+    assert row["approaches"][0]["directions"] == [
+        {"from_province": 10, "divisions": 4, "river": "large"},
+        {"from_province": 11, "divisions": 2, "river": "small"}]
+
+
+def test_inspect_world_view_odds_without_rules_says_so():
+    pic, _layer, _cr = front()
+    assert "no attack odds" in query(pic, "odds", None)["note"]
+
+
+# --- the micro controller -------------------------------------------------------------------------
+
+
+def test_the_baseline_picks_the_sector_the_ground_favours_not_the_one_with_fewer_defenders():
+    dry = SectorState(2, "FRA", own=8, foe=4)
+    river = SectorState(3, "FRA", own=8, foe=3, attack_mult=0.4, odds_reason="large river for 8 of 8 -60%")
+    orders = {o.state: o for o in RuleController().decide([], Observation(None, [dry, river]))}
+    assert orders[2].order == "push" and orders[3].order == "hold"
+    # without the ground the river sector (8 against 3) would have been the main effort
+    plain = SectorState(3, "FRA", own=8, foe=3)
+    orders = {o.state: o for o in RuleController().decide([], Observation(None, [dry, plain]))}
+    assert orders[3].order == "push"
+
+
+def test_a_main_effort_across_a_river_is_scaled_down_and_says_why():
+    only = SectorState(3, "FRA", own=8, foe=4, attack_mult=0.4, odds_reason="large river for 8 of 8 -60%")
+    (order,) = RuleController().decide([], Observation(None, [only]))
+    assert order.order == "probe"                        # 8 x 0.4 / 4 = 0.8, not push at 2:1
+    assert "attack x0.40 (large river for 8 of 8 -60%)" in order.reason
+
+
+def test_the_observation_carries_the_best_approach_of_each_state():
+    pic, layer, cr = front({(10, 30): LARGE, (11, 30): LARGE})
+    odds = by_sector(approaches(pic, layer, rules(), cr))
+    pic.world.capitulated = False
+    obs = build_observation(pic, None, None, {}, odds)
+    by_state = {s.state: s for s in obs.sectors}
+    assert by_state[2].attack_mult == pytest.approx(0.85)
+    assert by_state[3].attack_mult == pytest.approx(0.4)
+    assert "large river" in by_state[3].odds_reason

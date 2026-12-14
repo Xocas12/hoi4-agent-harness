@@ -1,0 +1,204 @@
+"""The land-combat numbers an attack is judged by, read from the playset rather than remembered.
+
+Where an attack goes matters as much as how many divisions go in. Attacking into a forest, across
+a river, against a fort or with too many divisions from one side each cut the attacker's strength,
+and the cuts add up. The game keeps every one of those numbers in plain files:
+
+* ``common/defines/*.lua``, section ``NMilitary``: ``RIVER_CROSSING_PENALTY`` (small river),
+  ``RIVER_CROSSING_PENALTY_LARGE``, ``RIVER_SMALL_STOP_INDEX`` / ``RIVER_LARGE_STOP_INDEX`` (which
+  ``rivers.bmp`` palette indices are small and large rivers), ``BASE_FORT_PENALTY`` (per fort
+  level), ``COMBAT_STACKING_START`` / ``_EXTRA`` / ``_PENALTY`` and ``ENCIRCLED_PENALTY``;
+* ``common/terrain/*.txt``, ``categories``: per terrain the attacker's ``units = { attack }``,
+  the base ``combat_width`` and the ``combat_support_width`` each extra direction adds.
+
+A mod changes them: Red Dusk sets the stacking start to 8 and the per-direction extra to 4
+(vanilla 5 and 3), widens most terrains and adds new ones (``forest_hills``). So they are read
+from the playset with the game's own layering: a mod's ``00_defines.lua`` replaces the game's,
+``NDefines.NMilitary.X = v`` lines in any defines file override the table, and a mod's terrain
+file replaces the game's one of the same name.
+
+The arithmetic (``attack_multiplier``) follows the game's: the penalties are added together and
+applied to the attacker's attack. The idea, and the stacking rule's shape, come from
+Clausewitz-MCP (github.com/smerss/Clausewitz-MCP, MIT, ``calling/doctrine.py``), which reads the
+same constants for the Linux 1.19.2 build.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+#: Vanilla 1.20 values, used for anything the playset's files do not set.
+DEFAULTS = {
+    "RIVER_CROSSING_PENALTY": -0.3,
+    "RIVER_CROSSING_PENALTY_LARGE": -0.6,
+    "RIVER_SMALL_STOP_INDEX": 6,
+    "RIVER_LARGE_STOP_INDEX": 11,
+    "BASE_FORT_PENALTY": -0.15,
+    "COMBAT_STACKING_START": 5,
+    "COMBAT_STACKING_EXTRA": 3,
+    "COMBAT_STACKING_PENALTY": -0.02,
+    "ENCIRCLED_PENALTY": -0.3,
+    "DIG_IN_FACTOR": 0.02,
+}
+
+#: The lowest the multiplier goes: the game never takes an attack below nothing.
+FLOOR = 0.05
+
+_NUMBER = r"(-?\d+(?:\.\d+)?)"
+_OVERRIDE = re.compile(r"NDefines\.NMilitary\.(\w+)\s*=\s*" + _NUMBER)
+_ASSIGN = re.compile(r"^\s*(\w+)\s*=\s*" + _NUMBER, re.M)
+_SECTION = re.compile(r"^(N\w+)\s*=\s*\{", re.M)
+
+
+@dataclass(frozen=True)
+class TerrainRule:
+    attack: float = 0.0          # the attacker's attack modifier on this terrain
+    width: int = 70              # base combat width
+    support_width: int = 35      # width each extra attack direction adds
+
+
+@dataclass
+class CombatRules:
+    terrain: dict[str, TerrainRule] = field(default_factory=dict)
+    values: dict[str, float] = field(default_factory=lambda: dict(DEFAULTS))
+    #: The files the numbers came from, for the record.
+    sources: list[str] = field(default_factory=list)
+
+    def __getitem__(self, name: str) -> float:
+        return self.values.get(name, DEFAULTS[name])
+
+    # --- the rules ------------------------------------------------------------------------------
+
+    def terrain_rule(self, name: str) -> TerrainRule:
+        return self.terrain.get(name) or self.terrain.get("plains") or TerrainRule()
+
+    def stack_limit(self, directions: int) -> int:
+        """How many divisions can attack one province before every one past it costs the whole
+        attack ``COMBAT_STACKING_PENALTY``. Each extra direction raises the limit."""
+        return int(self["COMBAT_STACKING_START"] + self["COMBAT_STACKING_EXTRA"] * max(0, directions - 1))
+
+    def width_limit(self, terrain: str, directions: int) -> int:
+        t = self.terrain_rule(terrain)
+        return t.width + t.support_width * max(0, directions - 1)
+
+    def river_penalty(self, river: int) -> float:
+        """0 none, 1 small, 2 large (rivers.py)."""
+        return {1: self["RIVER_CROSSING_PENALTY"], 2: self["RIVER_CROSSING_PENALTY_LARGE"]}.get(river, 0.0)
+
+    def attack_multiplier(self, terrain: str, by_direction: dict[int, tuple[int, int]],
+                          fort: int = 0) -> tuple[float, list[str]]:
+        """The attacker's strength multiplier against one province, and the reasons.
+
+        ``by_direction`` is ``{source province: (divisions, river 0/1/2)}``: the river penalty
+        falls on the divisions that cross it, so it is weighted by the divisions on each side.
+        Terrain, fort and stacking apply to the whole attack."""
+        reasons: list[str] = []
+        t = self.terrain_rule(terrain)
+        mult = 1.0 + t.attack
+        if t.attack:
+            reasons.append(f"{terrain or 'plains'} {t.attack:+.0%}")
+        total = sum(n for n, _ in by_direction.values())
+        if total:
+            river = sum(n * self.river_penalty(r) for n, r in by_direction.values()) / total
+            if river:
+                crossing = sum(n for n, r in by_direction.values() if r)
+                kinds = sorted({("small", "large")[r - 1] for _, r in by_direction.values() if r})
+                mult += river
+                reasons.append(f"{'/'.join(kinds)} river for {crossing} of {total} {river:+.0%}")
+        if fort:
+            mult += self["BASE_FORT_PENALTY"] * fort
+            reasons.append(f"fort {fort} {self['BASE_FORT_PENALTY'] * fort:+.0%}")
+        limit = self.stack_limit(len(by_direction))
+        if total > limit:
+            cut = self["COMBAT_STACKING_PENALTY"] * (total - limit)
+            mult += cut
+            reasons.append(f"stacking {total} > {limit} {cut:+.0%}")
+        return max(mult, FLOOR), reasons
+
+    # --- reading --------------------------------------------------------------------------------
+
+    @classmethod
+    def from_playset(cls, playset) -> CombatRules:
+        rules = cls()
+        for path in playset.layered("common/defines", "*.lua"):
+            text = _read(path)
+            found = read_defines(text)
+            if found:
+                rules.values.update(found)
+                rules.sources.append(str(path))
+        for path in playset.layered("common/terrain", "*.txt"):
+            found = read_terrain(_read(path))
+            if found:
+                rules.terrain.update(found)
+                rules.sources.append(str(path))
+        return rules
+
+
+def _read(path: Path) -> str:
+    return Path(path).read_text(encoding="utf-8-sig", errors="replace")
+
+
+def _strip_lua_comments(text: str) -> str:
+    return re.sub(r"--[^\n]*", "", text)
+
+
+def read_defines(text: str) -> dict[str, float]:
+    """The ``NMilitary`` values a defines file sets: from the table (``NMilitary = { X = v, }``) and
+    from override lines (``NDefines.NMilitary.X = v``), the latter winning. Only the names in
+    DEFAULTS are kept."""
+    text = _strip_lua_comments(text)
+    out: dict[str, float] = {}
+    sections = list(_SECTION.finditer(text))
+    for i, m in enumerate(sections):
+        if m.group(1) != "NMilitary":
+            continue
+        end = sections[i + 1].start() if i + 1 < len(sections) else len(text)
+        for name, value in _ASSIGN.findall(text[m.end():end]):
+            if name in DEFAULTS:
+                out[name] = float(value)
+    for name, value in _OVERRIDE.findall(text):
+        if name in DEFAULTS:
+            out[name] = float(value)
+    return out
+
+
+def read_terrain(text: str) -> dict[str, TerrainRule]:
+    """Land terrains of a terrain file's ``categories`` block: the ones with a combat width."""
+    from .adapters.savegame import parse_clausewitz
+
+    cats = parse_clausewitz(text).get("categories")
+    if isinstance(cats, list):
+        cats = cats[-1]
+    if not isinstance(cats, dict):
+        return {}
+    out: dict[str, TerrainRule] = {}
+    for name, block in cats.items():
+        if isinstance(block, list):
+            block = block[-1]
+        if not isinstance(block, dict) or _yes(block.get("is_water")) or _yes(block.get("naval_terrain")):
+            continue
+        width = _num(block.get("combat_width"))
+        if width is None:
+            continue
+        units = block.get("units")
+        if isinstance(units, list):
+            units = units[-1]
+        attack = _num(units.get("attack")) if isinstance(units, dict) else None
+        support = _num(block.get("combat_support_width"))
+        out[name] = TerrainRule(attack or 0.0, int(width), int(support if support is not None else width / 2))
+    return out
+
+
+def _yes(value) -> bool:
+    return value == "yes" or value is True
+
+
+def _num(value) -> float | None:
+    if isinstance(value, list):
+        value = value[-1]
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None

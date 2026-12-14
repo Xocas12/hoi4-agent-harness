@@ -423,7 +423,11 @@ ACTIONS += [
             "view=fronts is the report per enemy front: how the line moved since the last save and "
             "over about 90 days, the battles over the period (won and lost by side, piecemeal "
             "attacks), the force in contact, and why a front is stuck and what addresses it; "
-            "view=state id=<state id> shows one "
+            "view=odds shows, for every enemy state on the line, each province you can attack from "
+            "where your divisions stand: terrain, river crossings, forts, stacking and the effective "
+            "ratio after them (the brief lists the best few); view=pockets shows divisions cut off "
+            "from every capital and port on both sides and the provinces that, taken, would cut "
+            "off more enemy divisions; view=state id=<state id> shows one "
             "state, both sides; view=country id=<TAG> shows what your intelligence knows of a country "
             "(army, factories, production: exact, estimated or unknown by your intel); view=borders "
             "lists the states across your borders. The other panels: view=faction (members, leader, "
@@ -443,7 +447,8 @@ ACTIONS += [
         ),
         parameters=_schema(
             {"view": {"type": "string", "enum": [
-                "divisions", "battles", "fronts", "state", "country", "borders", "faction", "intel",
+                "divisions", "battles", "fronts", "odds", "pockets", "state", "country", "borders",
+                "faction", "intel",
                 "projects",
                 "navy",
                 "air", "politics", "economy", "diplomacy", "research", "occupation", "supply",
