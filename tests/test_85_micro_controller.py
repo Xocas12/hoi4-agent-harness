@@ -61,11 +61,25 @@ def test_baseline_leaves_orders_that_already_stand_alone():
 
 
 def test_the_llm_intent_picks_the_sector_and_the_others_on_that_front_hold():
-    obs = Observation(None, [sec(1, own=10, foe=2), sec(2, own=5, foe=5), sec(3, "ENG", own=6, foe=3)])
+    obs = Observation(None, [sec(1, own=4, foe=3), sec(2, own=5, foe=5), sec(3, "ENG", own=6, foe=3)])
     intent = Intent("FRA", sector=2, posture="offensive", concentration=0.4)
     orders = {o.state: o.order for o in RuleController().decide([intent], obs)}
     assert orders[2] == "attack" and orders[1] == "hold"
     assert orders[3] == "push"                       # a front with no intent still gets the baseline
+
+
+def test_lopsided_sectors_attack_beside_the_main_effort_two_per_front():
+    # live 12-15: 7-against-1 and 5-against-1 sectors held while the LLM's one sector attacked
+    obs = Observation(None, [sec(1, own=10, foe=2), sec(2, own=5, foe=5), sec(4, own=7, foe=1),
+                             sec(6, own=8, foe=2), sec(7, own=3, foe=2)])
+    intent = Intent("FRA", sector=2, posture="offensive", concentration=0.4)
+    plan = RuleController().plan([intent], obs)
+    assert plan[2].order == "attack"
+    assert {s for s, o in plan.items() if o.reason.startswith("secondary")} == {4, 1}   # best two
+    assert plan[6].order == "hold" and plan[7].order == "hold"
+    # a front the LLM stood down gets none
+    down = RuleController().plan([Intent("FRA", None, "defensive", 0.0)], obs)
+    assert all(o.order == "hold" for o in down.values())
 
 
 def test_a_defensive_intent_without_a_sector_stands_the_front_down():

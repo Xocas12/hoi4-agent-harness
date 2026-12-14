@@ -14,6 +14,11 @@ ROTATE_SHARE = 0.25
 #: ``cut_ratio``): trapping divisions is worth a harder fight than taking ground.
 CUT_RATIO = 0.9
 MAX_ORDERS = 6
+#: Besides the main effort, up to this many sectors per front attack where the odds are already
+#: lopsided (effective ratio >= SECONDARY_RATIO): holding a 7-against-1 sector wastes it (live 12-15,
+#: Republican Spain: every sector but the LLM's held while the Nationalists took Asturias).
+SECONDARY = 2
+SECONDARY_RATIO = 2.0
 _RANK = {"push": 0, "attack": 1, "probe": 2, "reserve": 3, "hold": 4}
 
 
@@ -43,6 +48,14 @@ def baseline_from_features(f: dict[str, float]) -> str:
     own = round(max(0.0, math.expm1(f.get("log_own", 0.0))))
     foe = round(max(0.0, math.expm1(f.get("log_foe", 0.0))))
     return baseline_action(own, foe, f.get("low_org_share", 0.0))
+
+
+def _effective(s) -> float:
+    """The sector's odds: the power ratio when read (frontodds.py), else the count ratio with the
+    ground; a sector nobody defends counts as the attacker's own strength."""
+    if getattr(s, "power_ratio", None) is not None:
+        return s.power_ratio
+    return (s.own * getattr(s, "attack_mult", 1.0) + 1) / (s.foe + 1)
 
 
 def intent_order(intent: Intent) -> str:
@@ -114,6 +127,15 @@ class RuleController:
                         if getattr(target, "odds_reason", ""):
                             why += f" ({target.odds_reason})"
                     wanted[target.state] = MicroOrder(target.state, self.main_effort(target), why)
+            if not standing_down:
+                spare = sorted((s for s in sectors if s.state not in wanted and s.own and s.foe
+                                and _effective(s) >= SECONDARY_RATIO
+                                and sector_features(s)["low_org_share"] < ROTATE_SHARE),
+                               key=lambda s: (-_effective(s), s.state))
+                for sec in spare[:SECONDARY]:
+                    wanted[sec.state] = MicroOrder(
+                        sec.state, "attack",
+                        f"secondary: {sec.own} against {sec.foe}, {_effective(sec):.2f}:1")
             for sec in sectors:
                 if sec.state not in wanted:
                     wanted[sec.state] = MicroOrder(sec.state, "hold", "hold elsewhere")

@@ -97,7 +97,7 @@ def test_85_a_rotation_order_on_a_rear_state_is_not_a_sector_choice():
 
 
 def test_85_a_decision_the_cap_or_the_standing_order_decides_is_marked_applied_or_not():
-    obs = Observation("1940-01-01", [sec(1, 9, 3), sec(2, 9, 3), sec(3, 9, 3)], current={3: "hold"})
+    obs = Observation("1940-01-01", [sec(1, 9, 3), sec(2, 3, 3), sec(3, 3, 3)], current={3: "hold"})
     ctl = ExploringController(RuleController(max_orders=1), 0.0)
     sent = ctl.decide([], obs)
     applied = {d["state"]: d["applied"] for d in ctl.decisions}
