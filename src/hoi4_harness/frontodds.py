@@ -357,8 +357,9 @@ def brief_lines(sectors: dict[int, SectorOdds], name_of, limit: int = BRIEF_SECT
     rows = sorted(sectors.values(), key=lambda s: _key(s.best))
     lines = ["  Attack odds (from where your divisions stand. Power = width/20 x organisation x "
              "strength, defender x entrenchment, only what fits the battle's width; the defender as "
-             "the battle window or your army intel shows it; the ground by this playset's rules. "
-             "Equipment, experience and air are not counted):"]
+             "the battle window or your army intel shows it; the ground by this playset's rules; "
+             "generals, air superiority and encirclement counted. Equipment and experience are "
+             "not):"]
     for s in rows[:limit]:
         b = s.best
         tail = ""
