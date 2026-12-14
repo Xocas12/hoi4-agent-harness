@@ -82,6 +82,9 @@ def score(path: Path, tag: str) -> dict:
         "civ": factories.get("civ", 0), "mil": factories.get("mil", 0),
         "capitulated": bool(getattr(own, "capitulated", False)),
         "enemies": len(world.enemies),
+        # states the enemies at war hold: 0 with enemies before means every war was won
+        "enemy_states": sum(1 for st in world.states.values()
+                            if (st.controller or st.owner) in set(world.enemies)),
         "manpower": ((getattr(full, "economy", None) or {}).get("manpower") or {}).get("available")
         if full is not None else None,
     }
@@ -104,7 +107,10 @@ def profile_for(base: dict, scn: Scenario, arm: str, start_date: str) -> dict:
                 "campaign_until": add_months(start_date, scn.months),
                 "campaign_save_months": 1})
     if arm == "ai":
+        # the game's AI alone: no model, and no controller or support orders under it either
         out["planner_enabled"] = False
+        out["micro_controller"] = "off"
+        out["micro_support"] = False
         out["campaign_briefing"] = False
         out["campaign_rebrief"] = []
     return out
@@ -205,8 +211,8 @@ def report(rows: list[dict]) -> str:
             by.setdefault((r["key"], r["arm"]), []).append(r)
     for key in sorted({k for k, _ in by}):
         out.append(f"## {key}")
-        out.append("| arm | runs | " + " | ".join(f"d {m}" for m in METRICS) + " | capitulated |")
-        out.append("|---|---|" + "---|" * len(METRICS) + "---|")
+        out.append("| arm | runs | " + " | ".join(f"d {m}" for m in METRICS) + " | capitulated | wars won |")
+        out.append("|---|---|" + "---|" * len(METRICS) + "---|---|")
         for arm in ARMS:
             got = by.get((key, arm), [])
             if not got:
@@ -218,9 +224,18 @@ def report(rows: list[dict]) -> str:
                 spread = f" [{min(deltas):+d}..{max(deltas):+d}]" if len(deltas) > 1 else ""
                 cells.append(f"{mean:+.1f}{spread}")
             cap = sum(1 for r in got if r["end"]["capitulated"])
-            out.append(f"| {arm} | {len(got)} | " + " | ".join(cells) + f" | {cap}/{len(got)} |")
+            won = sum(1 for r in got if won_wars(r))
+            out.append(f"| {arm} | {len(got)} | " + " | ".join(cells)
+                       + f" | {cap}/{len(got)} | {won}/{len(got)} |")
         out.append("")
     return "\n".join(out) if out else "No scored runs yet."
+
+
+def won_wars(row: dict) -> bool:
+    """At war at the start, at peace and standing at the end: every enemy beaten (or a white peace,
+    which a civil war or a capitulation-only war does not have)."""
+    start, end = row.get("start") or {}, row.get("end") or {}
+    return bool(start.get("enemies")) and not end.get("enemies") and not end.get("capitulated")
 
 
 def read_results(runs_root: Path) -> list[dict]:

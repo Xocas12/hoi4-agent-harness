@@ -17,6 +17,17 @@ def test_add_months_and_profiles():
     assert model["country"] == "GER" and model["campaign_until"] == "1940-02-24"
     assert "planner_enabled" not in model and ai["planner_enabled"] is False
     assert ai["campaign_rebrief"] == [] and model["campaign_save_months"] == 1
+    base = {"micro_controller": "rule", "micro_support": True}
+    assert BN.profile_for(base, scn, "ai", "1939-08-24")["micro_controller"] == "off"
+    assert BN.profile_for(base, scn, "ai", "1939-08-24")["micro_support"] is False
+    assert BN.profile_for(base, scn, "model", "1939-08-24")["micro_controller"] == "rule"
+
+
+def test_a_war_is_won_when_every_enemy_is_gone_and_we_stand():
+    assert BN.won_wars({"start": {"enemies": 1}, "end": {"enemies": 0, "capitulated": False}})
+    assert not BN.won_wars({"start": {"enemies": 1}, "end": {"enemies": 1, "capitulated": False}})
+    assert not BN.won_wars({"start": {"enemies": 1}, "end": {"enemies": 0, "capitulated": True}})
+    assert not BN.won_wars({"start": {"enemies": 0}, "end": {"enemies": 0, "capitulated": False}})
 
 
 def test_prepare_makes_the_save_the_newest(tmp_path):
