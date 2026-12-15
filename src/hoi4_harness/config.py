@@ -371,6 +371,9 @@ class HarnessConfig:
     #: ``SetForegroundWindow``). Off by default: the harness waits and never takes the
     #: keyboard from whatever the person is doing.
     campaign_take_focus: bool = False
+    #: Sovereign mode (#307, auto_fronts.py): each turn at war the harness gives every army with
+    #: divisions and no front a front against a bordering enemy, before the model is asked.
+    sovereign_auto_fronts: bool = False
     #: ...and only once the keyboard and mouse have been idle this long, so it never pulls
     #: the game over a window someone is using (a relaunch left VS Code in front, 2026-11-22).
     campaign_take_focus_idle_seconds: float = 120.0

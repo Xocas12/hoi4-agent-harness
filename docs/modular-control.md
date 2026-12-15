@@ -190,6 +190,16 @@ The model has `assign_army_front`, `set_army_execution`, `release_army`, `create
 tools are not offered, and the script that would delegate every army by the toggle is not built
 for this mode. `resolve("sovereign,production=game")` is refused as contested, like any map.
 
+**Auto fronts (#307).** With `sovereign_auto_fronts: true` the harness, not the model, hands each
+army with divisions and no front a balanced front each turn at war (`auto_fronts.py`): armies
+largest first, paired in turn with the bordering enemies heaviest first (the save gives an army no
+location, so the pairing is by size). A front the model gave is never touched, an army still idle
+after a try is tried again after 14 days (`auto_fronts.json`), and an idle army no longer wakes the
+model. The bench has it as a built-in arm: `hoi4-harness bench --arms ai,model,sovereign` plays
+this mode with contested production and the micro controller off. Before its first live run it
+needs a calibration of the scenario's own army cards (`army.<name>` per army) and production rows;
+the start check names each missing point.
+
 **Starting.** The campaign setup (`campaign/setup.py`) turns `army_ui` and the mouse on, sends no
 `human_ai`, and takes a text save at least every 7 game days, since a front is confirmed only by a
 save that shows its plan. `begin()` then refuses to start (`CampaignStartError`, in the log as

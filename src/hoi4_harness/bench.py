@@ -45,6 +45,25 @@ ARMS = ("ai", "model")
 #: false}}}`` plays an arm named ``model-nosupport`` as the model arm with those keys changed, so one
 #: layer at a time can be measured against the same base (#304).
 ARMS_KEY = "bench_arms"
+#: Arms the bench knows without a profile entry (a profile's ``bench_arms`` of the same name wins).
+#: ``sovereign`` is #307: human_ai off, the model runs the country by hand (focus and research by
+#: click, production, construction and laws by console), the game's AI runs only the armies, each
+#: handed a front by the harness itself (auto_fronts.py). The contested-production and micro
+#: layers are for a country the game's AI runs, so they are off here.
+BUILTIN_ARMS: dict[str, dict] = {
+    "sovereign": {
+        "control": "sovereign",
+        "guidance": "sovereign+strategy",
+        "headless_reader": "log+save",
+        "army_ui": True,
+        "campaign_input": "mouse",
+        "unit_orders": True,
+        "sovereign_auto_fronts": True,
+        "campaign_contested_production": False,
+        "micro_controller": "off",
+        "micro_support": False,
+    },
+}
 #: The protected copies of the scenarios' start saves, under the runs folder. Live 12-15 each run's
 #: opening recovery save had the same date-stamped name as the scenario's save and wrote over it,
 #: so the second run on did not start where the first did.
@@ -155,7 +174,7 @@ def config_keys(base: dict) -> dict:
 
 
 def arm_names(base: dict) -> tuple[str, ...]:
-    return ARMS + tuple(sorted((base.get(ARMS_KEY) or {}).keys()))
+    return ARMS + tuple(sorted({*BUILTIN_ARMS, *(base.get(ARMS_KEY) or {})}))
 
 
 def profile_for(base: dict, scn: Scenario, arm: str, start_date: str) -> dict:
@@ -166,11 +185,12 @@ def profile_for(base: dict, scn: Scenario, arm: str, start_date: str) -> dict:
     if scn.goal:
         out["objective"] = scn.goal
     out.update(scn.profile or {})
-    extra = (base.get(ARMS_KEY) or {}).get(arm)
+    extra = (base.get(ARMS_KEY) or {}).get(arm) or BUILTIN_ARMS.get(arm)
     if extra:
         out.update(extra)
     elif arm not in ARMS:
-        raise ValueError(f"arm {arm!r} is neither ai, model nor in the profile's {ARMS_KEY}")
+        raise ValueError(f"arm {arm!r} is neither ai, model, a built-in arm "
+                         f"({', '.join(BUILTIN_ARMS)}) nor in the profile's {ARMS_KEY}")
     if arm == "ai":
         # the game's AI alone: no model, and no controller or support orders under it either
         out["planner_enabled"] = False

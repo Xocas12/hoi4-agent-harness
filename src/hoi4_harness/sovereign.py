@@ -187,12 +187,17 @@ def describe(cmap: ControlMap, offered) -> str:
     return text
 
 
-def brief_lines(state) -> list[str]:
+def brief_lines(state, auto_fronts: bool = False) -> list[str]:
     """Who runs what, and where the armies stand, in every brief."""
     groups = getattr(state, "army_groups", None)
     out = ["  Sovereign mode: you run the country (focus, politics, diplomacy, research, production, "
            "construction); the game's AI runs only the armies that hold a front; nobody runs "
            "navy and air."]
+    if auto_fronts:
+        out.append("  Auto fronts: at war the harness gives every army without a front a balanced "
+                   "front against a bordering enemy (biggest army to the strongest enemy). Fronts "
+                   "you gave are left alone: give an offensive line or a different enemy only "
+                   "where the odds say it pays.")
     if groups is None:
         out.append("  Armies: not read yet (no text save): assign fronts once the save shows them.")
         return out
