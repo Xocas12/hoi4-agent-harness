@@ -77,6 +77,10 @@ def test_lopsided_sectors_attack_beside_the_main_effort_two_per_front():
     assert plan[2].order == "attack"
     assert {s for s, o in plan.items() if o.reason.startswith("secondary")} == {4, 1}   # best two
     assert plan[6].order == "hold" and plan[7].order == "hold"
+    # an undefended sector is walked into, outside the two
+    obs.sectors.append(sec(9, own=2, foe=0))
+    plan = RuleController().plan([intent], obs)
+    assert plan[9].order == "attack" and plan[9].reason.startswith("undefended")
     # a front the LLM stood down gets none
     down = RuleController().plan([Intent("FRA", None, "defensive", 0.0)], obs)
     assert all(o.order == "hold" for o in down.values())

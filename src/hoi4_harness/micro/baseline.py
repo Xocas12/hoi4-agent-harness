@@ -128,6 +128,11 @@ class RuleController:
                             why += f" ({target.odds_reason})"
                     wanted[target.state] = MicroOrder(target.state, self.main_effort(target), why)
             if not standing_down:
+                # an enemy state nobody is seen defending is taken by walking in: it costs nothing
+                for sec in sectors:
+                    if sec.state not in wanted and sec.own and not sec.foe:
+                        wanted[sec.state] = MicroOrder(sec.state, "attack",
+                                                       f"undefended: {sec.own} against none seen")
                 spare = sorted((s for s in sectors if s.state not in wanted and s.own and s.foe
                                 and _effective(s) >= SECONDARY_RATIO
                                 and sector_features(s)["low_org_share"] < ROTATE_SHARE),
