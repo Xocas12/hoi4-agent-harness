@@ -107,3 +107,16 @@ def test_a_save_missing_from_the_list_stops_the_walk():
     w, _ = walk([other])
     with pytest.raises(NewGameError, match="not in the load list"):
         w.run()
+
+
+def test_a_header_with_a_misread_letter_still_names_the_save():
+    # live 12-15: 'BENCH SPR-' / '1936-WIN-HISSIONS' for BENCH_spr-1936-win-missions: START was never
+    # clicked and the walk timed out on the lobby
+    w = LoadWalker(_Ocr([MAIN]), _Clicker(), lambda: RECT, lambda _t: None,
+                   save="BENCH_spr-1936-win-missions.hoi4", pause=lambda _s: None)
+    header = page(("BENCH SPR-", 820, 50), ("1936-WIN-HISSIONS", 900, 50), ("Spain", 1650, 40),
+                  ("Back to Menu", 100, 1020), ("Load", 300, 1020), ("START", 1740, 1020))
+    assert w.screen(header) == "ready"
+    other = page(("BENCH SPR-", 820, 50), ("1939-GER-POLAND", 900, 50), ("Spain", 1650, 40),
+                 ("Back to Menu", 100, 1020), ("Load", 300, 1020), ("START", 1740, 1020))
+    assert w.screen(other) == "lobby"
