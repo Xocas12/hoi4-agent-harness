@@ -938,7 +938,14 @@ def _war_vp_lines(pic: Picture, layer, index, top: int = 3) -> list[str]:
     if world is None or layer is None or not world.vp:
         return []
     names = vp_names(index)
-    label = lambda p: names.get(p) or f"province {p}"  # noqa: E731
+
+    def label(p: int, v: int) -> str:
+        # the state too: live 12-15 round 1 the model ordered "Cuenca", a victory point, as a state
+        # and was refused twice; front orders take the state
+        state = layer.state_of(p) if layer is not None else None
+        where = f" in {_state_name(index, state)}" if state is not None else ""
+        return f"{names.get(p) or f'province {p}'} {v}{where}"
+
     enemies = [t for t in sorted(world.enemies) if t in pic.contact]
     lines = []
     for tag in enemies[:3]:
@@ -949,7 +956,7 @@ def _war_vp_lines(pic: Picture, layer, index, top: int = 3) -> list[str]:
         total = sum(v for _, v, _ in own)
         kept = sum(v for _, v, h in own if h == tag)
         biggest = sorted(own, key=lambda x: -x[1])[:top]
-        bits = [f"{label(p)} {v}" + ("" if h == tag else f" (held by {h})") for p, v, h in biggest]
+        bits = [label(p, v) + ("" if h == tag else f" (held by {h})") for p, v, h in biggest]
         lines.append(f"  To capitulate {tag}, take its victory points: " + ", ".join(bits)
                      + f"; it still holds {kept} of its {total}")
     mine = sorted(((p, v, world.controller_of(p, layer)) for p, v in world.vp.items()
@@ -958,7 +965,7 @@ def _war_vp_lines(pic: Picture, layer, index, top: int = 3) -> list[str]:
     if lost:
         total = sum(v for _, v, _ in mine)
         gone = sum(v for _, v, _ in lost)
-        bits = [f"{label(p)} {v} (held by {h})" for p, v, h in lost[:top]]
+        bits = [f"{label(p, v)} (held by {h})" for p, v, h in lost[:top]]
         lines.append(f"  YOUR victory points held by others: {gone} of {total} (" + ", ".join(bits)
                      + "): each one raises your surrender progress")
     return lines

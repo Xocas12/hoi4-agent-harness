@@ -9,7 +9,9 @@ pulled divisions out of it. This controller sends neither of its own accord:
 
 * the main effort of a front only when the odds are worth an attack (``frontodds.ATTACK``), pushed
   when they are strong or the cut closes a pocket;
-* secondary attacks at 2:1 or better, as the rule controller does;
+* no secondary attacks: live 12-15 round 1 its 2:1 attacks beside the main effort left 9 sectors
+  worse and 1 better of 16 scored over 30 days (``ASSIST_SECONDARY`` = 0; the rule controller
+  keeps its two);
 * an enemy state with nobody seen in it only when the picture is fresh (``FRESH_DAYS``): on a
   month-old save "nobody there" is a guess;
 * ``clear`` on a sector it ordered before and no longer has a reason for, so the AI's own plan
@@ -24,12 +26,14 @@ The model's own front orders are its intent and are never cleared.
 from __future__ import annotations
 
 from ..frontodds import ATTACK, PROBE
-from .baseline import CUT_RATIO, SECONDARY, SECONDARY_RATIO, RuleController, _effective, intent_order
+from .baseline import CUT_RATIO, SECONDARY_RATIO, RuleController, _effective, intent_order
 from .features import sector_features
 from .interface import Intent, MicroOrder, Observation, SectorState
 
 #: A picture older than this many days does not justify walking into a state nobody was seen in.
 FRESH_DAYS = 10
+#: Secondary attacks beside the main effort per front (see the module docstring).
+ASSIST_SECONDARY = 0
 #: An order the controller gave stands at least this many days while its sector does not turn.
 MIN_HOLD_DAYS = 21
 _RANK = {"push": 0, "attack": 1, "probe": 2, "reserve": 3, "hold": 4, "clear": 5}
@@ -98,7 +102,7 @@ class AssistController(RuleController):
                             f"nobody seen: {sec.own} against none, picture {obs.age_days} days old")
             spare = sorted((s for s in fit if s.state not in wanted and _effective(s) >= SECONDARY_RATIO),
                            key=lambda s: (-_effective(s), s.state))
-            room = SECONDARY - max(0, len(mine) - 1)
+            room = ASSIST_SECONDARY - max(0, len(mine) - 1)
             for sec in spare[:max(0, room)]:
                 wanted[sec.state] = MicroOrder(
                     sec.state, "attack", f"secondary: {sec.own} against {sec.foe}, {_effective(sec):.2f}:1")
