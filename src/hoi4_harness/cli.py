@@ -624,8 +624,9 @@ def cmd_bench(args: argparse.Namespace) -> int:
         print(f"bench: unknown arm(s) {', '.join(unknown)}; known: {', '.join(known)}")
         return 2
     for scn in scenarios:
-        for rep in range(1, args.repeats + 1):
+        for _ in range(args.repeats):
             for arm in arms:
+                rep = BN.next_rep(runs, scn.key, arm)
                 BN.run_one(scn, arm, rep, base=base, save_dir=save_dir, game_dir=config.game_dir,
                            runs_root=runs, load_game=restarter.load)
     print(BN.report(BN.read_results(runs)))
@@ -681,6 +682,20 @@ def cmd_night(args: argparse.Namespace) -> int:
                                                             or "hoi4.exe")),
                      relaunch=relaunch, log=log)
     log("night: " + night.go(seams))
+    return 0
+
+
+def cmd_run_check(args: argparse.Namespace) -> int:
+    """The patterns that lost the 12-15 runs, found by script in a run folder (runcheck.py)."""
+    from . import bench as BN
+    from . import runcheck as RC
+
+    run_dir = Path(args.run_dir)
+    results = BN.read_results(Path(args.runs) if args.runs else run_dir.parent)
+    found = RC.check_run(run_dir, results)
+    text = RC.render(run_dir, found)
+    (run_dir / "review-checks.md").write_text(text, encoding="utf-8")
+    print(text)
     return 0
 
 
@@ -2480,6 +2495,13 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("--budget", type=int, default=0,
                      help="digest size in characters (default 60000, about 15k tokens)")
     rev.set_defaults(func=cmd_review_run)
+    rc = sub.add_parser(
+        "run-check", help="after a run: find by script the patterns that lost earlier runs "
+                          "(refusals, order flips, standing checks, unspent manpower) -> review-checks.md")
+    rc.add_argument("run_dir")
+    rc.add_argument("--runs", default="", metavar="PATH",
+                    help="the bench folder with results.jsonl (default: the run folder's parent)")
+    rc.set_defaults(func=cmd_run_check)
 
     report = sub.add_parser(
         "campaign-report", help="write the markdown report of a campaign run directory")

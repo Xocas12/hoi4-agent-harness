@@ -17,6 +17,13 @@ better or worse than the game's AI left alone. This answers that, one scenario a
 Results go to ``<runs>/results.jsonl``; :func:`report` puts the arms side by side per scenario.
 One run per arm is an anecdote: the game varies between runs, so ``--repeats`` exists, and the
 report shows the spread.
+
+Rounds (improving from each run): a round is one ``bench`` call, usually one model run (and an AI
+run until the AI arm has three). After each model run the bench writes ``review-checks.md``
+(runcheck.py: refusals, order flips, standing economy checks, unspent manpower, micro rules that
+hurt, the run against the AI's mean). Its findings are fixed in the harness before the next round;
+a new round's runs take the next free repeat numbers, and each result row records the commit it
+ran on, so the report never mixes code without saying so.
 """
 
 from __future__ import annotations
@@ -247,9 +254,11 @@ def run_one(scn: Scenario, arm: str, rep: int, *, base: dict, save_dir: Path, ga
         start = scorer(first, scn.country) if first is not None else None
     row = {"key": scn.key, "arm": arm, "rep": rep, "country": scn.country, "returncode": code,
            "start": start, "end": end, "end_save": end_save.name if end_save else None,
-           "at": time.strftime("%Y-%m-%d %H:%M")}
+           "at": time.strftime("%Y-%m-%d %H:%M"), "commit": commit()}
     with open(Path(runs_root) / "results.jsonl", "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
+    if arm != "ai":
+        write_checks(run_dir, runs_root, log)
     log(f"bench {scn.key} {arm} #{rep}: done (exit {code}); end "
         + (json.dumps({k: end[k] for k in ('date', 'controlled_states', 'divisions', 'capitulated')})
            if end else "UNSCORED: no save from the run"))
@@ -306,3 +315,39 @@ def read_results(runs_root: Path) -> list[dict]:
 
 def as_dict(scn: Scenario) -> dict:
     return asdict(scn)
+
+
+def commit() -> str | None:
+    """The harness's git commit: rounds of the bench run on different code, and a result is
+    compared only with the code it ran on."""
+    try:
+        out = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--short",
+                              "HEAD"], capture_output=True, text=True, timeout=10)
+        return out.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def next_rep(runs_root: Path, key: str, arm: str) -> int:
+    """The first repeat number with no run folder: a later round of the bench adds runs instead of
+    writing into the first round's folders."""
+    n = 1
+    while (Path(runs_root) / f"{key}-{arm}-{n}").exists():
+        n += 1
+    return n
+
+
+def write_checks(run_dir: Path, runs_root: Path, log: Callable[[str], None] = print) -> Path | None:
+    """runcheck.py on a finished run, against the bench's results so far: ``review-checks.md``."""
+    from . import runcheck as RC
+
+    try:
+        found = RC.check_run(run_dir, read_results(runs_root))
+        path = Path(run_dir) / "review-checks.md"
+        path.write_text(RC.render(run_dir, found), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - the checks are a report; a failure costs only it
+        log(f"bench: checks of {Path(run_dir).name} failed: {type(exc).__name__}: {exc}")
+        return None
+    log(f"bench: {len(found)} finding(s) in {path}")
+    return path
+

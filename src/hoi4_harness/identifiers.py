@@ -801,6 +801,13 @@ class IdentifierIndex:
             law = str(args.get("law", ""))
             laws = [o["id"] for options in ctx.ideas()["laws"].values() for o in options]
             if laws and ctx.find_law(law) is None:
+                # The one law holding every word the model gave ("partial_mobilisation" for
+                # "partial_economic_mobilisation"): live 12-15 all five change_law calls of two runs
+                # were refused for the id, and the model wrote that political power blocked it.
+                guess = law_guess(law, laws)
+                if guess is not None:
+                    args["law"] = law = guess
+            if laws and ctx.find_law(law) is None:
                 return self._reject(call, f"There is no law '{law}' in this playset", law, laws)
         if call.name == "set_occupation_law":
             law = str(args.get("law", ""))
@@ -1067,4 +1074,19 @@ def _focus(block) -> Focus | None:
             if members:
                 groups.append(members)
     return Focus(id=str(block["id"]), prerequisites=groups)
+
+
+def _law_words(text: str) -> set[str]:
+    words = text.lower().replace("mobilization", "mobilisation").replace("-", "_").split("_")
+    return {w for w in words if w and w != "law"}
+
+
+def law_guess(law: str, laws: Iterable[str]) -> str | None:
+    """The one real law whose id holds every word of ``law`` (spelling and a ``_law`` suffix
+    forgiven), or None when there is none or more than one."""
+    want = _law_words(law)
+    if not want:
+        return None
+    hits = [real for real in laws if want <= _law_words(real)]
+    return hits[0] if len(hits) == 1 else None
 
