@@ -392,28 +392,86 @@ class CampaignSupervisor(Supervisor):
 
     def _queued_law(self, state: GameState) -> None:
         """law_queue.py: a law refused only for political power goes out the first turn there is
-        enough. Any other refusal drops it, with the reason in the log."""
+        enough. While it waits the AI is steered off its own political-power spends and the clock
+        stops the day the cost is projected to be in hand. Any other refusal drops it, with the
+        reason in the log."""
         from .. import law_queue
         from ..types import ActionCall
 
+        policy = getattr(getattr(self, "loop", None), "policy", None)
+        if policy is not None:
+            policy.clock_cap_days = None
         if self.config.dry_run:
             return
         queued = law_queue.load(self.run_dir)
-        if not law_queue.due(queued, getattr(state, "political_power", None)):
+        if not queued:
+            return
+        power = getattr(state, "political_power", None)
+        if law_queue.due(queued, power):
+            try:
+                (result,) = self.env.act_many(
+                    [ActionCall("change_law", {"law": queued["law"]},
+                                rationale="queued law: political power reached")],
+                    state.date or "", auto=True)[:1]
+            except Exception as exc:  # noqa: BLE001 - a queued law must not end the run
+                self.log.line(f"queued law {queued['law']}: {type(exc).__name__}: {exc}")
+                return
+            if result.ok:
+                law_queue.drop(self.run_dir)
+                self._release_pp(queued, state)
+                self.log.line(f"queued law {queued['law']} sent at {power:g} political power")
+                return
+            if "political power" not in (result.message or ""):
+                law_queue.drop(self.run_dir)
+                self._release_pp(queued, state)
+                self.log.line(f"queued law {queued['law']} dropped: {result.message}")
+                return
+        queued = law_queue.observe(self.run_dir, queued, power, state.date)
+        if queued.get("held") is None:
+            queued["held"] = self._hold_pp(state)
+            law_queue.save(self.run_dir, queued)
+        days = law_queue.days_until(queued, power)
+        if policy is not None and days is not None:
+            policy.clock_cap_days = max(1, days)
+
+    def _hold_pp(self, state: GameState) -> list[str]:
+        """Steer the AI off its political-power spends; returns the steers this set (a steer the
+        model already gave at ``less`` is its own and is left alone)."""
+        from .. import law_queue
+        from .. import steering as ST
+        from ..types import ActionCall
+
+        standing = ST.Standing(self.run_dir).orders
+        pairs = [(k, i) for k, i in law_queue.HOLD if standing.get(f"{k} {i}") != "less"]
+        if not pairs:
+            return []
+        try:
+            results = self.env.act_many(
+                [ActionCall("steer_spending", {"kind": k, "id": i, "level": "less"},
+                            rationale="queued law: keep political power in hand") for k, i in pairs],
+                state.date or "", auto=True)
+        except Exception as exc:  # noqa: BLE001 - holding power is a help, not a must
+            self.log.line(f"queued law: holding political power failed: {type(exc).__name__}: {exc}")
+            return []
+        held = [f"{k} {i}" for (k, i), r in zip(pairs, results, strict=False) if r.ok]
+        if held:
+            self.log.line(f"queued law: AI steered off political-power spends ({', '.join(held)})")
+        return held
+
+    def _release_pp(self, queued: dict, state: GameState) -> None:
+        from .. import steering as ST
+        from ..types import ActionCall
+
+        held = [key.split(" ", 1) for key in queued.get("held") or [] if " " in key]
+        if not held:
             return
         try:
-            (result,) = self.env.act_many([ActionCall("change_law", {"law": queued["law"]},
-                                                      rationale="queued law: political power reached")],
-                                          state.date or "", auto=True)[:1]
-        except Exception as exc:  # noqa: BLE001 - a queued law must not end the run
-            self.log.line(f"queued law {queued['law']}: {type(exc).__name__}: {exc}")
-            return
-        if result.ok:
-            law_queue.drop(self.run_dir)
-            self.log.line(f"queued law {queued['law']} sent at {state.political_power:g} political power")
-        elif "political power" not in (result.message or ""):
-            law_queue.drop(self.run_dir)
-            self.log.line(f"queued law {queued['law']} dropped: {result.message}")
+            self.env.act_many(
+                [ActionCall("steer_spending", {"kind": k, "id": i, "level": ST.CLEAR},
+                            rationale="queued law gone: the AI spends political power again")
+                 for k, i in held], state.date or "", auto=True)
+        except Exception as exc:  # noqa: BLE001
+            self.log.line(f"queued law: releasing political power failed: {type(exc).__name__}: {exc}")
 
     def _own_missions(self, state: GameState) -> list[tuple[str, int]]:
         from .. import missions as MI
