@@ -17,6 +17,9 @@ from ..types import ActionCall
 
 #: The orders a controller may emit (the subset of set_front_order that steers a sector).
 ORDERS = ("push", "attack", "probe", "hold", "reserve")
+#: Takes a controller's own order off a state, leaving it to the game's AI (assist.py). Not a
+#: learned class: datasets and models keep ORDERS.
+CLEAR = "clear"
 POSTURES = ("offensive", "defensive", "hold")
 #: condition.py's problem text for a division low on organisation.
 LOW_ORG = "low organisation"
@@ -74,6 +77,8 @@ class Observation:
     sectors: list[SectorState] = field(default_factory=list)
     #: The orders standing now: state id -> order.
     current: dict[int, str] = field(default_factory=dict)
+    #: Days between the save the picture comes from and the game's date now, when known.
+    age_days: int | None = None
 
     def sector(self, state: int) -> SectorState | None:
         return next((s for s in self.sectors if s.state == state), None)
@@ -86,7 +91,7 @@ class MicroOrder:
     reason: str = ""
 
     def __post_init__(self) -> None:
-        if self.order not in ORDERS:
+        if self.order not in ORDERS and self.order != CLEAR:
             raise ValueError(f"order must be one of {ORDERS}, not {self.order!r}")
 
 

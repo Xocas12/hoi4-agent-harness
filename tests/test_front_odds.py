@@ -291,7 +291,7 @@ def test_a_fort_and_an_empty_province():
     pic.contact["FRA"] = [d for d in pic.contact["FRA"] if d.province != 20]
     a20 = next(a for a in approaches(pic, layer, rules(), cr) if a.target == 20)
     assert a20.multiplier == pytest.approx(1 - 0.15 - 0.30) and a20.foe == 0
-    assert verdict(a20.ratio) == "undefended"
+    assert verdict(a20.ratio) == "empty province: walk in"
 
 
 def test_brief_and_view_name_the_best_approach_per_state():

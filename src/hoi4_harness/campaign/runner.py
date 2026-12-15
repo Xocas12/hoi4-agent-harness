@@ -769,8 +769,15 @@ class CampaignSupervisor(Supervisor):
         months = self.config.campaign_save_months
         if not months or self.config.dry_run:
             return
-        if self.last_save is not None and _months_between(self.last_save, state.date) < months:
-            return
+        days = int(getattr(self.config, "campaign_save_days", 0) or 0)
+        if self.last_save is not None and state.date:
+            if days > 0:
+                from ..adapters.clock import days_between
+
+                if days_between(self.last_save, state.date) < days:
+                    return
+            elif _months_between(self.last_save, state.date) < months:
+                return
         console = getattr(getattr(self.env.adapter, "writer", None), "router", None)
         console = getattr(console, "console", None)
         if console is None:

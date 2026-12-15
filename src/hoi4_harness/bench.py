@@ -21,6 +21,7 @@ report shows the spread.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -33,6 +34,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 ARMS = ("ai", "model")
+#: The base profile's key for extra arms: ``{"bench_arms": {"model-nosupport": {"micro_support":
+#: false}}}`` plays an arm named ``model-nosupport`` as the model arm with those keys changed, so one
+#: layer at a time can be measured against the same base (#304).
+ARMS_KEY = "bench_arms"
+#: The protected copies of the scenarios' start saves, under the runs folder. Live 12-15 each run's
+#: opening recovery save had the same date-stamped name as the scenario's save and wrote over it,
+#: so the second run on did not start where the first did.
+STARTS = "bench_starts"
 
 
 @dataclass
@@ -42,6 +51,12 @@ class Scenario:
     country: str
     months: int
     note: str = ""
+    #: The campaign's objective for this scenario, in the model's brief. Empty: the profile's
+    #: (live 12-15 a civil-war scenario ran under "Conquer the world", and the model spread its
+    #: attacks over five sectors).
+    goal: str = ""
+    #: Profile keys this scenario changes for every arm (``guidance`` that fits the goal, say).
+    profile: dict | None = None
 
 
 def load_scenarios(path: Path) -> list[Scenario]:
@@ -90,10 +105,36 @@ def score(path: Path, tag: str) -> dict:
     }
 
 
-def prepare(scn: Scenario, save_dir: Path, clock: Callable[[], float] = time.time) -> Path:
+def _digest(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def pristine(scn: Scenario, save_dir: Path, runs_root: Path, log: Callable[[str], None] = print) -> Path:
+    """The scenario's start save as it was on the bench's first use: copied once under
+    ``<runs>/bench_starts/<key>/``, and every run starts from that copy. A save in the save folder that
+    no longer matches it (written over by a run) is reported, not used."""
+    source = save_path(scn, save_dir)
+    # the save's own name is kept: its date is what a binary start save is dated by
+    keep = Path(runs_root) / STARTS / scn.key / source.name
+    if not keep.exists():
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, keep)
+        log(f"bench {scn.key}: start save kept as {keep}")
+    elif source.exists() and _digest(source) != _digest(keep):
+        log(f"bench {scn.key}: {source.name} in the save folder has changed since the bench kept "
+            f"it (a run's save of the same date wrote over it); every run starts from {keep}")
+    return keep
+
+
+def prepare(scn: Scenario, save_dir: Path, clock: Callable[[], float] = time.time,
+            source: Path | None = None) -> Path:
     """Copy the scenario's save to ``BENCH_<key>.hoi4`` with a fresh mtime: the newest file, so
     the top of the Load list."""
-    source = save_path(scn, save_dir)
+    source = source or save_path(scn, save_dir)
     target = Path(save_dir) / f"BENCH_{scn.key}.hoi4"
     shutil.copyfile(source, target)
     now = clock()
@@ -101,11 +142,23 @@ def prepare(scn: Scenario, save_dir: Path, clock: Callable[[], float] = time.tim
     return target
 
 
+def arm_names(base: dict) -> tuple[str, ...]:
+    return ARMS + tuple(sorted((base.get(ARMS_KEY) or {}).keys()))
+
+
 def profile_for(base: dict, scn: Scenario, arm: str, start_date: str) -> dict:
-    out = dict(base)
+    out = {k: v for k, v in base.items() if k != ARMS_KEY}
     out.update({"campaign": True, "country": scn.country.upper(), "start_date": start_date,
                 "campaign_until": add_months(start_date, scn.months),
                 "campaign_save_months": 1})
+    if scn.goal:
+        out["objective"] = scn.goal
+    out.update(scn.profile or {})
+    extra = (base.get(ARMS_KEY) or {}).get(arm)
+    if extra:
+        out.update(extra)
+    elif arm not in ARMS:
+        raise ValueError(f"arm {arm!r} is neither ai, model nor in the profile's {ARMS_KEY}")
     if arm == "ai":
         # the game's AI alone: no model, and no controller or support orders under it either
         out["planner_enabled"] = False
@@ -163,7 +216,7 @@ def run_one(scn: Scenario, arm: str, rep: int, *, base: dict, save_dir: Path, ga
             scorer: Callable[[Path, str], dict] = score, log: Callable[[str], None] = print) -> dict:
     """One scenario, one arm, one repeat. Returns the result row (also appended to results)."""
     run = run or (lambda cmd: subprocess.call(cmd))
-    source = save_path(scn, save_dir)
+    source = pristine(scn, save_dir, runs_root, log)
     try:
         start = scorer(source, scn.country)
     except ValueError as exc:
@@ -177,7 +230,7 @@ def run_one(scn: Scenario, arm: str, rep: int, *, base: dict, save_dir: Path, ga
     run_dir.mkdir(parents=True, exist_ok=True)
     profile = run_dir / "profile.json"
     profile.write_text(json.dumps(profile_for(base, scn, arm, start["date"]), indent=2), encoding="utf-8")
-    prepared = prepare(scn, save_dir)
+    prepared = prepare(scn, save_dir, source=source)
     log(f"bench {scn.key} {arm} #{rep}: loading {prepared.name} ({start['date']}, "
         f"{scn.months} months)")
     load_game(prepared)
@@ -213,7 +266,8 @@ def report(rows: list[dict]) -> str:
         out.append(f"## {key}")
         out.append("| arm | runs | " + " | ".join(f"d {m}" for m in METRICS) + " | capitulated | wars won |")
         out.append("|---|---|" + "---|" * len(METRICS) + "---|---|")
-        for arm in ARMS:
+        present = sorted({a for k, a in by if k == key}, key=lambda a: (a not in ARMS, a))
+        for arm in present:
             got = by.get((key, arm), [])
             if not got:
                 continue

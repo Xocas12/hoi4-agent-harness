@@ -616,7 +616,12 @@ def cmd_bench(args: argparse.Namespace) -> int:
     if restarter is None:
         print("bench: no live game driver (a fake game or no input driver); nothing run")
         return 2
-    arms = [a.strip() for a in args.arms.split(",") if a.strip() in BN.ARMS]
+    known = BN.arm_names(base)
+    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    unknown = [a for a in arms if a not in known]
+    if unknown:
+        print(f"bench: unknown arm(s) {', '.join(unknown)}; known: {', '.join(known)}")
+        return 2
     for scn in scenarios:
         for rep in range(1, args.repeats + 1):
             for arm in arms:
@@ -2442,7 +2447,8 @@ def build_parser() -> argparse.ArgumentParser:
     bn.add_argument("--scenarios", default="bench/scenarios.json", metavar="PATH")
     bn.add_argument("--profile", default="bench/profile.json", metavar="PATH",
                     help="the base campaign profile (the model arm as it is)")
-    bn.add_argument("--arms", default="ai,model", help="ai, model or both (default both)")
+    bn.add_argument("--arms", default="ai,model",
+                    help="ai, model, and any arm the profile's bench_arms names (default ai,model)")
     bn.add_argument("--repeats", type=int, default=1)
     bn.add_argument("--only", default="", help="comma-separated scenario keys")
     bn.add_argument("--runs", default="runs/bench", metavar="PATH")

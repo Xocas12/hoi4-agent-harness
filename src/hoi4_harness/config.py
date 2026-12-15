@@ -350,6 +350,10 @@ class HarnessConfig:
     campaign_wake_gap_days: int = 7
     #: A recovery ``savegame`` every this many in-game months (0: none). 66 MB each.
     campaign_save_months: int = 6
+    #: When set, a recovery save every this many in-game days instead (with
+    #: ``campaign_save_months`` still above 0). The micro controller and the support orders read
+    #: the newest save: on monthly saves they ordered on a picture up to a month old (#304).
+    campaign_save_days: int = 0
     #: Keep the newest this-many saves the harness took, plus the first of the run, and
     #: delete the older ones it made (never one it did not make; campaign/saves.py).
     campaign_keep_saves: int = 6
@@ -414,6 +418,12 @@ class HarnessConfig:
     #: the adapter has it): the AI may undo, switch or double them, which is what the run measures
     #: (``scripts/contested_report.py``). Off: the AI owns them, as before.
     campaign_contested_production: bool = False
+    #: Issue #302, an experiment like the one above: with the game's AI running the country, also
+    #: offer ``set_national_focus``, so the model can put a focus that matters (one that ends a
+    #: mission, say) first in line. The AI picks a focus only when none runs, so one the model
+    #: starts or queues should stand; the brief's Focus line on the next save says whether it did.
+    #: Off: the AI owns the focus, as before.
+    campaign_contested_focus: bool = False
     #: In an independent campaign (``campaign_control = "llm"``): ``mouse`` (the default) adds
     #: the input driver's mouse to the headless adapter, for the actions the console cannot do
     #: (research, division orders, handing an army to the game's AI); ``none`` keeps the
@@ -482,9 +492,11 @@ class HarnessConfig:
     #: ``YYYY-MM-DD`` and the events ``war``, ``capitulation``, ``faction``. Empty: never.
     campaign_rebrief: list = field(default_factory=list)
     #: A micro controller under the LLM (docs/micro-controller.md, #85): "off" (default), "rule"
-    #: (the rule-based baseline) or "learned" (a model from `python -m hoi4_harness.micro train`,
-    #: named by ``micro_model``). It reads the newest save's picture each turn and sets front orders
-    #: on the sectors the LLM has not ordered itself. Needs ``observe_world``.
+    #: (the rule-based baseline), "assist" (orders a sector only with a reason and leaves the rest
+    #: to the game's AI, #304: the one to use under game_ai) or "learned" (a model from
+    #: `python -m hoi4_harness.micro train`, named by ``micro_model``). It reads the newest
+    #: save's picture each turn and sets front orders on the sectors the LLM has not ordered
+    #: itself. Needs ``observe_world``.
     micro_controller: str = "off"
     micro_model: Path | None = None
     #: Exploration for the micro controller (#85): per sector, with this probability (0 to 1) a
@@ -829,6 +841,8 @@ class HarnessConfig:
             allowed.add("delegate_army_to_ai")
         from .control import CONTESTED_PRODUCTION, PRODUCTION_LINE_ACTION
 
+        if self.campaign_contested_focus and self.campaign and cmap.human_ai:
+            allowed |= {"set_national_focus"} & set(adapter_supports)
         if self.campaign_contested_production and self.campaign and cmap.human_ai:
             allowed |= CONTESTED_PRODUCTION & set(adapter_supports)
         elif not self.campaign_contested_production:

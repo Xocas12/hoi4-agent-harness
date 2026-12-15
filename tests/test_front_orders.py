@@ -94,7 +94,8 @@ def test_on_the_fake_game_an_order_lands_through_the_inbox_and_stands(tmp_path):
     assert game.state_flags["11"] == {"llmb_front_hold"}
     observer = WorldObserver("SWE", None, index=index, run_dir=tmp_path / "run")
     assert observer.brief_lines(GameState(country="SWE")) == [
-        "  Front and region orders standing: hold Norrland"]
+        "  Front and region orders standing (days each has stood; an order takes weeks to show, "
+        "so let it): hold Norrland (0 days)"]
     assert _order(channel, "11", "clear").ok
     assert game.state_flags["11"] == set()
     assert observer.brief_lines(GameState(country="SWE")) == []
@@ -105,3 +106,17 @@ def test_an_unknown_state_or_order_sends_nothing(tmp_path):
     assert "no state" in _order(channel, "Atlantis", "push").message
     assert "not a front order" in _order(channel, "11", "blitz").message
     assert channel.inbox.pending == []
+
+
+def test_the_brief_says_how_long_each_order_has_stood(tmp_path):
+    from hoi4_harness.front_orders import Standing
+
+    st = Standing(tmp_path)
+    st.record(169, "push")
+    since = st.stamp("1937-01-01")
+    assert since == {"169": ["push", "1937-01-01"]}
+    assert st.line(None, st.stamp("1937-01-22"), "1937-01-22").endswith("push state 169 (21 days)")
+    st.record(169, "hold")                                   # a flip restarts the count
+    assert st.line(None, st.stamp("1937-02-05"), "1937-02-05").endswith("hold state 169 (0 days)")
+    st.record(169, "clear")
+    assert st.stamp("1937-02-06") == {}

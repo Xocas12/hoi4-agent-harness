@@ -44,6 +44,10 @@ PRIORITY = 300
 FILE = "common/ai_strategy/llm_bridge_front_orders.txt"
 RESERVES_FILE = "common/ai_strategy/llm_bridge_reserves.txt"
 STANDING = "front_orders.json"
+#: When each standing order was first seen in a brief (state -> [order, date]): live 12-15 the
+#: model set Sevilla to push, hold, push, hold, push two weeks apart, each undoing the last before
+#: it could land. The brief says how long each order has stood.
+SINCE = "front_orders_since.json"
 
 
 def strategies() -> str:
@@ -152,14 +156,44 @@ class Standing:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self.orders, sort_keys=True), encoding="utf-8")
 
-    def line(self, names=None) -> str | None:
+    def stamp(self, today: str | None) -> dict[str, list]:
+        """The date each standing order was first seen, updated for ``today``: a new or changed
+        order is stamped today, a dropped one forgotten."""
+        path = self.path.with_name(SINCE) if self.path else None
+        since: dict[str, list] = {}
+        if path is not None and path.exists():
+            try:
+                since = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                since = {}
+        out = {k: v for k, v in since.items() if k in self.orders and v and v[0] == self.orders[k]}
+        for key, order in self.orders.items():
+            if key not in out and today:
+                out[key] = [order, today]
+        if path is not None and out != since:
+            try:
+                path.write_text(json.dumps(out, sort_keys=True), encoding="utf-8")
+            except OSError:
+                pass
+        return out
+
+    def line(self, names=None, since: dict | None = None, today: str | None = None) -> str | None:
         if not self.orders:
             return None
+        from .adapters.clock import days_between
+
         parts = []
         for key, order in sorted(self.orders.items(), key=lambda kv: (kv[1], kv[0])):
+            age = ""
+            got = (since or {}).get(key)
+            if got and today:
+                age = f" ({days_between(got[1], today)} days)"
             if key.startswith("region:"):
-                parts.append(f"{order} in region {key.split(':', 1)[1]}")
+                parts.append(f"{order} in region {key.split(':', 1)[1]}{age}")
                 continue
             name = names(int(key)) if names else f"state {key}"
-            parts.append(f"{order} {name}")
-        return "  Front and region orders standing: " + "; ".join(parts)
+            parts.append(f"{order} {name}{age}")
+        head = "  Front and region orders standing"
+        if since and today:
+            head += " (days each has stood; an order takes weeks to show, so let it)"
+        return head + ": " + "; ".join(parts)

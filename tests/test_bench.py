@@ -104,3 +104,38 @@ def test_a_binary_start_save_is_scored_from_the_runs_first_save(tmp_path):
     assert profile["start_date"] == "1938-07-25" and profile["campaign_until"] == "1939-04-25"
     assert row["start"]["controlled_states"] == 30 and row["end"]["controlled_states"] == 26
     assert "| ai | 1 | -4.0 |" in BN.report(BN.read_results(runs))
+
+
+def test_named_arms_goal_and_scenario_profile():
+    base = {"micro_controller": "assist", "micro_support": True,
+            "bench_arms": {"model-nosupport": {"micro_support": False},
+                           "model-opus": {"planner": {"provider": "claude-cli", "model": "opus"}}}}
+    scn = BN.Scenario("spr", "S.hoi4", "spr", 15, goal="Win the civil war",
+                      profile={"guidance": "strategy"})
+    assert BN.arm_names(base) == ("ai", "model", "model-nosupport", "model-opus")
+    nos = BN.profile_for(base, scn, "model-nosupport", "1936-09-03")
+    assert nos["micro_support"] is False and nos["micro_controller"] == "assist"
+    assert "bench_arms" not in nos and nos["objective"] == "Win the civil war"
+    assert nos["guidance"] == "strategy"
+    assert BN.profile_for(base, scn, "model-opus", "1936-09-03")["planner"]["model"] == "opus"
+    assert BN.profile_for(base, scn, "model", "1936-09-03")["micro_support"] is True
+    import pytest
+
+    with pytest.raises(ValueError):
+        BN.profile_for(base, scn, "model-haiku", "1936-09-03")
+
+
+def test_every_run_starts_from_the_kept_copy_of_the_start_save(tmp_path):
+    # live 12-15: each run's opening save had the scenario save's name and wrote over it
+    saves, runs = tmp_path / "saves", tmp_path / "runs"
+    saves.mkdir()
+    (saves / "SPR_1936_09_03_16.hoi4").write_text("start", encoding="utf-8")
+    scn = BN.Scenario("spr", "SPR_1936_09_03_16.hoi4", "SPR", 15)
+    said = []
+    kept = BN.pristine(scn, saves, runs, said.append)
+    (saves / "SPR_1936_09_03_16.hoi4").write_text("a run's save", encoding="utf-8")
+    again = BN.pristine(scn, saves, runs, said.append)
+    assert kept == again and again.read_text(encoding="utf-8") == "start"
+    assert "has changed since the bench kept it" in said[-1]
+    out = BN.prepare(scn, saves, source=again)
+    assert out.read_text(encoding="utf-8") == "start"

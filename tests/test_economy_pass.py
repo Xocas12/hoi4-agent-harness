@@ -56,3 +56,26 @@ def test_the_sheet_and_skill_teach_the_habits_and_the_pass():
                   "civilian factories early, military factories later",
                   "**The economy pass.**"):
         assert words in text, words
+
+
+def test_fighters_wait_for_the_factories_and_rifles_come_first():
+    # live 12-15: Republican Spain, 5 military factories, the rifle stockpile at 0
+    war = lines(("infantry_equipment_1", 3), ("artillery_equipment_1", 1))
+    small = EC.checks(war, {"mil": 5, "civ": 9}, 2, ["war_economy"], True, "1937-01-01",
+                      stockpile={"infantry_equipment_1": 0, "support_equipment_1": 120})
+    assert not any("fighter" in f for f in small)
+    assert small[0].startswith("rifle stockpile nearly empty at war (0 infantry equipment)")
+    big = EC.checks(war, {"mil": 30}, 2, ["war_economy"], True, "1940-01-01",
+                    stockpile={"infantry_equipment_1": 9000})
+    assert big == ["no fighter line while at war: air superiority comes first"]
+    # an unread stockpile says nothing either way
+    assert EC.checks(war, {"mil": 30}, 2, ["war_economy"], True, "1940-01-01") == big
+
+
+def test_volunteer_only_at_war_says_manpower_is_used_not_lost():
+    found = EC.checks(lines(("infantry_equipment_1", 3)), {"mil": 5}, 2,
+                      ["war_economy", "volunteer_only"], True, "1937-01-01")
+    assert found and found[-1].startswith("at war on volunteer_only: raise the conscription law")
+    assert "used, not lost" in found[-1]
+    assert EC.checks(lines(("infantry_equipment_1", 3)), {"mil": 5}, 2,
+                     ["civilian_economy", "volunteer_only"], False, "1937-01-01") == []

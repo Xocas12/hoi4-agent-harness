@@ -25,7 +25,8 @@ divisions stand:
   the estimate allows.
 
 Still not counted, and said so: equipment and technology (attack and defence values per
-battalion), experience, generals, air support, and the defender's supply. The ratio is a reading
+battalion), experience, and the defender's supply (generals, air superiority and encirclement
+are counted since #294). The ratio is a reading
 a player makes from the map, the battle windows and the intel ledger, not a battle prediction.
 
 Thresholds follow Clausewitz-MCP's micro engine (github.com/smerss/Clausewitz-MCP, MIT,
@@ -322,7 +323,9 @@ def by_sector(found: list[Approach]) -> dict[int, SectorOdds]:
 
 def verdict(ratio: float) -> str:
     if ratio == float("inf"):
-        return "undefended"
+        # one empty province, not an empty state: live 12-15 "Valladolid ... -> undefended" read as
+        # the whole state free while 8 Nationalist divisions stood one province back
+        return "empty province: walk in"
     if ratio >= STRONG:
         return "strong"
     if ratio >= ATTACK:
@@ -335,7 +338,8 @@ def verdict(ratio: float) -> str:
 def _ratio_words(a: Approach) -> str:
     fit_words = f", {a.own_fit} fit the width" if a.own_fit < a.own else ""
     if a.foe == 0:
-        return f"{a.own} divisions (power {a.own_power:.1f}{fit_words}) against none seen"
+        return (f"{a.own} divisions (power {a.own_power:.1f}{fit_words}) against nobody in that "
+                "province as the save shows it")
     lo, hi = a.ratio_range
     foe = (f"{a.foe_power:.1f}" if a.foe_low == a.foe_high
            else f"{a.foe_low:.1f}-{a.foe_high:.1f}")
@@ -388,7 +392,8 @@ def view(sectors: dict[int, SectorOdds], name_of, limit: int = 60) -> dict:
                  "army intel on its country is 70%+, an estimate range below that, and only its count "
                  "(fresh standard divisions assumed) under 5%. effective ratio = own power x the "
                  f"ground multiplier / defender power; {ATTACK} or better is worth attacking. Not "
-                 "counted: equipment, technology, experience, generals, air support."),
+                 "counted: equipment, technology, experience. An approach with no defender is one "
+                 "empty province as of the save, not an empty state."),
         "sectors": [{
             "state": s.state, "name": name_of(s.state), "held_by": s.holder,
             "every_approach_crosses_a_river": s.all_rivers,

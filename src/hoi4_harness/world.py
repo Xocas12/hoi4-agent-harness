@@ -1073,8 +1073,12 @@ def _economy_lines(pic: Picture, laws: list[str]) -> list[str]:
         at_war = bool(getattr(world, "enemies", None))
         from .playbook import switch_date
 
+        full = getattr(world, "full", None)
+        country = getattr(full, "countries", {}).get(pic.me) if full is not None else None
+        # an empty stockpile is the case to report, so only an unread country gives None
+        stock = getattr(country, "stockpile", None) if country is not None else None
         return EC.brief_lines(EC.checks(pic.production, pic.industry, in_use, laws, at_war, pic.date,
-                                        switch_date(pic.me)))
+                                        switch_date(pic.me), stockpile=stock))
     except Exception:  # noqa: BLE001 - a check that fails costs only its line
         return []
 
@@ -1701,7 +1705,9 @@ class WorldObserver:
                 lines += PK.brief_lines(enc, lambda sid: _state_name(self.index, sid))
         from .steering import Standing as SteerStanding
 
-        standing = Standing(self.run_dir).line(lambda s: _state_name(self.index, s))
+        orders = Standing(self.run_dir)
+        today = getattr(state, "date", None)
+        standing = orders.line(lambda s: _state_name(self.index, s), orders.stamp(today), today)
         steers = SteerStanding(self.run_dir).line()
         lines += [line for line in (standing, steers) if line]
         lines += self.fuel_lines(pic)

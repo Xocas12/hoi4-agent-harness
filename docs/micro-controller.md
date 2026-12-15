@@ -43,11 +43,35 @@ is woken, the supervisor reads the newest save's picture, takes the front orders
 controller order the rest through the same `set_front_order` the LLM uses (so it ends up as the same
 state flags in the mod, see `docs/front-control.md`). The LLM's own orders are never overwritten, and a
 controller that raises costs only its own turn's orders. It needs `observe_world` and a text save
-(the observation comes from saves, which the game writes monthly), so it cannot react inside a month.
+(the observation comes from saves: monthly unless `campaign_save_days` asks for more), so it cannot react
+inside the save interval.
 It has not been run against the real game; see "Live check" in the PR.
 
 Every order it gives is appended to `micro_decisions.jsonl` in the run directory with the sector's
 features. That file is the data the learner wants.
+
+### Under game_ai: `"assist"`, not `"rule"` (#304)
+
+Live 12-15 (Republican Spain, vanilla, normal difficulty) the rule controller ended below the game's
+AI alone in every run it was on, and worst with no model above it. A `hold` front order is
+`execute_order = no manual_attack = no` at priority 300 (`front_orders.py`), above the AI's own front
+plans: the rule's "hold elsewhere" switched the attack off along most of the line, and its `reserve`
+rotations pulled divisions out of it. `python -m hoi4_harness.micro outcomes <run dirs>` groups the
+orders by the rule behind them and scores each on its sector over the next 30 days; on those runs:
+
+| rule | orders | mean sector reward | better | worse |
+|---|---|---|---|---|
+| hold elsewhere | 96 | +0.27 | 18 | 24 |
+| rotate (reserve) | 8 | -0.09 | 0 | 3 |
+| secondary attack (2:1+) | 58 | +0.50 | 13 | 12 |
+| push, weakest sector | 24 | +0.53 | 5 | 3 |
+
+`"micro_controller": "assist"` (`micro/assist.py`) keeps the attacks and drops the rest: the main
+effort only at odds worth attacking (`frontodds.ATTACK`), secondary attacks at 2:1, a state with
+nobody seen in it only on a picture at most `FRESH_DAYS` old, never `hold` or `reserve` of its own,
+and `clear` on a sector it ordered before and no longer has a reason for, so the AI's plan takes the
+stretch back. The model's own orders are its intent and are never cleared. A fresh picture needs
+saves more often than monthly: `campaign_save_days` (the bench profile sets 7).
 
 ## Exploration: data a different policy can be scored on
 
