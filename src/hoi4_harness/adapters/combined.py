@@ -38,7 +38,8 @@ from pathlib import Path
 from ..identifiers import IdentifierIndex
 from ..types import GameState
 from .base import AdapterInfo, GameAdapter
-from .savegame import save_files
+from .logtail import LogTailAdapter
+from .savegame import SaveGameAdapter, find_save_dir, read_save, save_date, save_files
 
 
 def _mtime_ns(path: Path) -> int:
@@ -46,8 +47,7 @@ def _mtime_ns(path: Path) -> int:
         return path.stat().st_mtime_ns
     except OSError:
         return 0
-from .logtail import LogTailAdapter
-from .savegame import SaveGameAdapter, find_save_dir, read_save, save_date
+
 
 #: What a save contributes that the log cannot: always taken from the save.
 SAVE_ONLY = ("production", "construction", "divisions", "completed_focuses", "fuel")
