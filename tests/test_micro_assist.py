@@ -44,13 +44,13 @@ def test_its_stale_orders_are_cleared_but_the_models_are_not():
     MicroOrder(1, "clear")      # a valid order
 
 
-def test_lopsided_sectors_attack_beside_the_main_effort():
+def test_no_secondary_attacks_beside_the_main_effort():
+    # live 12-15 round 1: 2:1 secondaries left 9 sectors worse, 1 better of 16 over 30 days
     obs = Observation(None, [sec(1, own=10, foe=2), sec(2, own=8, foe=2), sec(3, own=9, foe=2),
                              sec(4, own=3, foe=2)])
     plan = AssistController().plan([], obs)
     assert plan[1].order == "push"
-    assert {s for s, o in plan.items() if o.reason.startswith("secondary")} == {2, 3}
-    assert 4 not in plan
+    assert set(plan) == {1}
 
 
 def test_built_by_name():
@@ -81,8 +81,8 @@ def test_its_own_recent_orders_stand_while_the_sector_holds():
                       current={1: "push"}, ours_age={1: 7})
     plan = AssistController().plan([], obs)
     assert plan[1].order == "push" and plan[1].reason.startswith("stands")
-    assert plan[2].order == "attack" and plan[2].reason.startswith("secondary")   # no new main effort
-    assert AssistController().decide([], obs) == [MicroOrder(2, "attack", plan[2].reason)]
+    assert 2 not in plan                                  # no new main effort beside its own
+    assert AssistController().decide([], obs) == []
     # once it is old enough, or the sector turns, it is judged afresh
     old = Observation(None, list(obs.sectors), current={1: "push"}, ours_age={1: 30})
     assert AssistController().plan([], old)[1].order == "clear"
