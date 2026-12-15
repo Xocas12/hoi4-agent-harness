@@ -95,3 +95,34 @@ def test_a_mission_a_focus_ends_names_the_focus_and_warns_early():
     assert MI.alerts([("PLAIN_mission", 3)], "1937-01-01", set(), ends) == []
     assert len(MI.alerts([("UNKNOWN_mission", 3)], "1937-01-01", set(), ends)) == 1
     assert "put it first in the focus tree" in got[0].text
+
+
+def test_the_brief_says_what_the_ending_focus_does():
+    # live 12-15 round 1: the brief said SPR_crush_the_revolution "ends" the anarchist mission; the
+    # focus's own tooltip says it starts the civil war the mission's failure would start
+    from hoi4_harness import missions as MI
+
+    focus_file = """
+    focus_tree = { id = spain
+        focus = {
+            id = SPR_crush_the_revolution
+            prerequisite = { focus = SPR_reaffirm_the_popular_front_strategy }
+            completion_reward = {
+                custom_effect_tooltip = remove_political_advisor
+                add_timed_idea = { idea = SPR_crush_the_revolution days = 60 }
+                custom_effect_tooltip = SPR_crush_the_revolution_tt
+            }
+        }
+        focus = { id = SPR_other completion_reward = { custom_effect_tooltip = other_tt } }
+    }"""
+    loc = {"SPR_crush_the_revolution_tt": "§RThe Non-Aligned supporters will start a civil war!§!\\n",
+           "remove_political_advisor": "Remove as Political Advisor:", "other_tt": "Other."}
+    says = MI.focus_says_from_text(focus_file, loc, {"SPR_crush_the_revolution"})
+    assert says == {"SPR_crush_the_revolution": "The Non-Aligned supporters will start a civil war!"}
+    ends = {"SPR_anarchist_uprising_mission": ["SPR_crush_the_revolution"]}
+    line = MI.brief_lines([("SPR_anarchist_uprising_mission", 95)], ends, says)[0]
+    assert 'SPR_crush_the_revolution says: "The Non-Aligned supporters will start a civil war!"' in line
+    alert = MI.alerts([("SPR_anarchist_uprising_mission", 95)], "1937-01-31", set(), ends, says)[0]
+    assert "Decide when to take it" in alert.text and "put it first" not in alert.text
+    plain = MI.alerts([("SPR_anarchist_uprising_mission", 95)], "1937-01-31", set(), ends)[0]
+    assert "put it first in the focus tree now" in plain.text
