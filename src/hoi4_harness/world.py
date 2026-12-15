@@ -1711,7 +1711,10 @@ class WorldObserver:
         today = getattr(state, "date", None)
         standing = orders.line(lambda s: _state_name(self.index, s), orders.stamp(today), today)
         steers = SteerStanding(self.run_dir).line()
-        lines += [line for line in (standing, steers) if line]
+        from . import law_queue
+
+        queued = law_queue.brief_line(law_queue.load(self.run_dir), getattr(state, "political_power", None))
+        lines += [line for line in (standing, steers, queued) if line]
         lines += self.fuel_lines(pic)
         changes = getattr(self, "faction_changes", None)
         if changes:

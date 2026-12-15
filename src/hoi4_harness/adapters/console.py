@@ -923,8 +923,16 @@ class ConsoleChannel:
                     raise Refused("the reader cannot see political power, so affordability is "
                                   "unknown")
                 if state.political_power < plan.cost:
+                    from .. import law_queue
+
+                    run_dir = getattr(self.config, "archive_dir", None)
+                    if run_dir:
+                        law_queue.queue(run_dir, law, plan.cost, getattr(state, "date", None))
                     raise Refused(f"{law} costs {plan.cost:g} political power, "
-                                  f"{state.political_power:g} held")
+                                  f"{state.political_power:g} held"
+                                  + ("; queued: the harness sends it the first turn political power "
+                                     f"reaches {plan.cost:g} (see Queued law in the brief)"
+                                     if run_dir else ""))
             # Live 11-28: war_economy at 49% war support went out and came back "unverified";
             # the game's own condition (has_war_support > 0.5) was unmet and the state line said so.
             from ..policy_effects import threshold_failure
