@@ -106,8 +106,73 @@ def escapes(playset, names) -> dict[str, list[str]]:
     return _CACHE[key]
 
 
-def _escape_words(focuses: list[str]) -> str:
-    return "completing focus " + " or ".join(focuses) + " ends it"
+_TOOLTIP = re.compile(r"custom_effect_tooltip\s*=\s*([\w.]+)")
+
+
+def focus_says_from_text(focus_text: str, loc: dict[str, str], focuses) -> dict[str, str]:
+    """What each focus's completion reward says in its own tooltips (``custom_effect_tooltip``),
+    from a national-focus file's text and the localisation."""
+    from .pathchoice import _clean
+
+    text = re.sub(r"#[^\n]*", "", focus_text)
+    out: dict[str, str] = {}
+    for focus in focuses:
+        m = re.search(rf"\bid\s*=\s*{re.escape(focus)}\b", text)
+        if not m:
+            continue
+        start = text.rfind("focus", 0, m.start())
+        brace = text.find("{", start)
+        body = _block(text, brace) if start >= 0 and brace >= 0 else ""
+        said = [_clean(loc[k]) for k in _TOOLTIP.findall(_sub(body, "completion_reward")) if loc.get(k)]
+        said = [x for x in said if x and not x.endswith(":")]     # a heading for a list, not news
+        if said:
+            out[focus] = " ".join(said)
+    return out
+
+
+_SAYS: dict[tuple[int, frozenset], dict[str, str]] = {}
+
+
+def focus_says(playset, focuses) -> dict[str, str]:
+    """``focus_says_from_text`` over the playset's focus files and English localisation. Live 12-15:
+    the brief said SPR_crush_the_revolution "ends" the anarchist uprising mission, and its tooltip
+    says "The Non-Aligned supporters will start a civil war!": it ends the mission by starting
+    the war the mission's failure would start."""
+    focuses = frozenset(f for f in focuses if f)
+    if playset is None or not focuses:
+        return {}
+    key = (id(playset), focuses)
+    if key not in _SAYS:
+        out: dict[str, str] = {}
+        try:
+            files = [p for p in playset.layered("common/national_focus", "*.txt")]
+            keys: set[str] = set()
+            texts = []
+            for path in files:
+                text = path.read_text(encoding="utf-8-sig", errors="replace")
+                if any(f in text for f in focuses):
+                    texts.append(text)
+                    keys |= set(_TOOLTIP.findall(text))
+            loc: dict[str, str] = {}
+            for path in playset.layered("localisation", "*.yml"):
+                if "english" not in path.as_posix().lower():
+                    continue
+                body = path.read_text(encoding="utf-8-sig", errors="replace")
+                for k, v in re.findall(r'^\s*([\w.]+):\d*\s*"(.*)"', body, flags=re.M):
+                    if k in keys:
+                        loc[k] = v
+            for text in texts:
+                out.update(focus_says_from_text(text, loc, focuses))
+        except Exception:  # noqa: BLE001 - without the files the line just does not say it
+            out = {}
+        _SAYS[key] = out
+    return _SAYS[key]
+
+
+def _escape_words(focuses: list[str], says: dict[str, str] | None = None) -> str:
+    words = "completing focus " + " or ".join(focuses) + " ends it"
+    said = [f"{f} says: \"{says[f]}\"" for f in focuses if (says or {}).get(f)]
+    return words + ("; " + "; ".join(said) if said else "")
 
 
 def running(decisions: dict | None, save_date: str | None, today: str | None) -> list[tuple[str, int]]:
@@ -130,12 +195,13 @@ def running(decisions: dict | None, save_date: str | None, today: str | None) ->
     return sorted(out, key=lambda kv: kv[1])
 
 
-def brief_lines(missions: list[tuple[str, int]], ends: dict[str, list[str]] | None = None) -> list[str]:
+def brief_lines(missions: list[tuple[str, int]], ends: dict[str, list[str]] | None = None,
+                says: dict[str, str] | None = None) -> list[str]:
     if not missions:
         return []
     ends = ends or {}
     bits = [f"{name} {'EXPIRED' if days <= 0 else f'{days} days left'}"
-            + (f" ({_escape_words(ends[name])})" if ends.get(name)
+            + (f" ({_escape_words(ends[name], says)})" if ends.get(name)
                else " (nothing you do ends it)" if name in ends else "")
             for name, days in missions[:4]]
     return ["  Missions running (a mission that times out fires its failure effect): "
@@ -143,7 +209,8 @@ def brief_lines(missions: list[tuple[str, int]], ends: dict[str, list[str]] | No
 
 
 def alerts(missions: list[tuple[str, int]], today: str, seen: set[str],
-           ends: dict[str, list[str]] | None = None) -> list[GameEvent]:
+           ends: dict[str, list[str]] | None = None,
+           says: dict[str, str] | None = None) -> list[GameEvent]:
     """A critical event per mission at or under ``WARN_DAYS`` (``FOCUS_WARN_DAYS`` when a focus
     ends it), once per mission run."""
     ends = ends or {}
@@ -155,8 +222,15 @@ def alerts(missions: list[tuple[str, int]], today: str, seen: set[str],
         if days > (FOCUS_WARN_DAYS if focus else WARN_DAYS) or name in seen:
             continue
         seen.add(name)
-        how = (f"{_escape_words(focus)}: put it first in the focus tree now (a focus takes weeks)"
-               if focus else "meet its condition")
+        warned = [f for f in focus or [] if (says or {}).get(f)]
+        if warned:
+            # the focus has its own consequence: the model times it, it is not told to rush it
+            how = (f"{_escape_words(focus, says)}. Decide when to take it: the focus takes weeks, "
+                   "and what it starts is better met with the divisions in place")
+        elif focus:
+            how = f"{_escape_words(focus)}: put it first in the focus tree now (a focus takes weeks)"
+        else:
+            how = "meet its condition"
         out.append(GameEvent("mission_expiring",
                              f"Mission {name} times out in {max(days, 0)} days: {how}, or take its "
                              "failure effect (inspect_world view=research)",
