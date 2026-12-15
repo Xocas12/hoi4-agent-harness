@@ -58,3 +58,32 @@ def test_the_runner_queues_one_critical_event_and_the_brief_line(tmp_path):
     sup._mission_alerts(again)
     assert again.events == []
     assert "10 days left" in sup.mission_brief_lines(again)[0]
+
+
+def test_a_mission_a_focus_ends_names_the_focus_and_warns_early():
+    from hoi4_harness import missions as MI
+
+    text = """
+    SPR_anarchist_uprising_mission = {
+        available = { hidden_trigger = { always = no } }
+        days_mission_timeout = 246
+        cancel_if_not_visible = yes
+        visible = { tag = SPD NOT = { has_completed_focus = SPR_crush_the_revolution } }
+    }
+    OTHER_mission = {
+        available = { has_completed_focus = OTHER_reform }
+        cancel_trigger = { has_completed_focus = OTHER_give_up }
+    }
+    PLAIN_mission = { available = { always = no } visible = { NOT = { has_completed_focus = X } } }
+    """
+    ends = MI.escapes_from_text(text, {"SPR_anarchist_uprising_mission", "OTHER_mission", "PLAIN_mission"})
+    # PLAIN is not cancelled when hidden, so its visible block ends nothing
+    assert ends == {"SPR_anarchist_uprising_mission": ["SPR_crush_the_revolution"],
+                    "OTHER_mission": ["OTHER_reform", "OTHER_give_up"]}
+    running = [("SPR_anarchist_uprising_mission", 90), ("PLAIN_mission", 90)]
+    line = MI.brief_lines(running, ends)[0]
+    assert "completing focus SPR_crush_the_revolution ends it" in line
+    seen: set[str] = set()
+    got = MI.alerts(running, "1937-01-01", seen, ends)
+    assert [e.text.split()[1] for e in got] == ["SPR_anarchist_uprising_mission"]   # plain waits to 14
+    assert "put it first in the focus tree" in got[0].text

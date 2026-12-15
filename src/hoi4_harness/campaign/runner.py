@@ -410,7 +410,7 @@ class CampaignSupervisor(Supervisor):
         if not hasattr(self, "_missions_warned"):
             self._missions_warned: set[str] = set()
         self._missions_warned &= {name for name, _ in running}
-        for event in MI.alerts(running, state.date, self._missions_warned):
+        for event in MI.alerts(running, state.date, self._missions_warned, self._mission_ends(running)):
             self._queue_event(state, event)
 
     def _queue_event(self, state: GameState, event) -> None:
@@ -426,11 +426,18 @@ class CampaignSupervisor(Supervisor):
                 pending.insert(0, event)
                 break
 
+    def _mission_ends(self, running) -> dict[str, list[str]]:
+        from .. import missions as MI
+
+        index = getattr(self.env, "index", None)
+        return MI.escapes(getattr(index, "playset", None), [name for name, _ in running])
+
     def mission_brief_lines(self, state: GameState) -> list[str]:
         from .. import missions as MI
 
         try:
-            return MI.brief_lines(self._own_missions(state))
+            running = self._own_missions(state)
+            return MI.brief_lines(running, self._mission_ends(running))
         except Exception:  # noqa: BLE001
             return []
 
