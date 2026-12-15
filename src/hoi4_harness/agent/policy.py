@@ -150,6 +150,8 @@ class Policy:
         #: The player's tag from the config, for when the state does not carry it.
         self.country = country
         self.days_per_turn = days_per_turn
+        #: Set by the campaign supervisor each turn: stop the clock within this many days.
+        self.clock_cap_days: int | None = None
         #: Campaign pacing (docs/campaign.md); None is the normal fixed-interval policy.
         self.campaign = campaign
         #: The model's own next review, in days, set from its last advance_time.
