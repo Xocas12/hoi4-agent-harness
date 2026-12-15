@@ -597,7 +597,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
         print(BN.report(BN.read_results(runs)))
         return 0
     base = _json.loads(Path(args.profile).read_text(encoding="utf-8"))
-    config = HarnessConfig.from_file(args.profile)
+    # the bench's own keys are not campaign settings: the arms are read from ``base``
+    config = HarnessConfig.from_env().merge(BN.config_keys(base))
     config.dry_run = False
     if args.game_dir:
         config.game_dir = Path(args.game_dir)

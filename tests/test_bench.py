@@ -139,3 +139,12 @@ def test_every_run_starts_from_the_kept_copy_of_the_start_save(tmp_path):
     assert "has changed since the bench kept it" in said[-1]
     out = BN.prepare(scn, saves, source=again)
     assert out.read_text(encoding="utf-8") == "start"
+
+
+def test_a_profile_with_bench_arms_builds_a_config():
+    # live 12-15: `hoi4-harness bench` died on "Unknown configuration key 'bench_arms'"
+    from hoi4_harness.config import HarnessConfig
+
+    base = {"micro_controller": "assist", "bench_arms": {"model-nosupport": {"micro_support": False}}}
+    config = HarnessConfig.from_env().merge(BN.config_keys(base))
+    assert config.micro_controller == "assist"

@@ -142,12 +142,17 @@ def prepare(scn: Scenario, save_dir: Path, clock: Callable[[], float] = time.tim
     return target
 
 
+def config_keys(base: dict) -> dict:
+    """The base profile without the bench's own keys, for a ``HarnessConfig``."""
+    return {k: v for k, v in base.items() if k != ARMS_KEY}
+
+
 def arm_names(base: dict) -> tuple[str, ...]:
     return ARMS + tuple(sorted((base.get(ARMS_KEY) or {}).keys()))
 
 
 def profile_for(base: dict, scn: Scenario, arm: str, start_date: str) -> dict:
-    out = {k: v for k, v in base.items() if k != ARMS_KEY}
+    out = config_keys(base)
     out.update({"campaign": True, "country": scn.country.upper(), "start_date": start_date,
                 "campaign_until": add_months(start_date, scn.months),
                 "campaign_save_months": 1})
