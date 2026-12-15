@@ -388,7 +388,37 @@ class CampaignSupervisor(Supervisor):
         self._rebrief(state)
         self._micro(state)
         self._queued_law(state)
+        self._auto_fronts(state)
         return self._memory_check(state)
+
+    def _auto_fronts(self, state: GameState) -> None:
+        """auto_fronts.py (#307): in sovereign mode, every idle army is handed a front."""
+        from .. import auto_fronts as AF
+        from .. import sovereign
+        from ..types import ActionCall
+
+        if (self.config.dry_run or not self.config.sovereign_auto_fronts
+                or not state.wars or not sovereign.is_sovereign(self.config.control_map())):
+            return
+        tried = AF.load(self.run_dir)
+        pairs = AF.plan(state, tried, state.date)
+        if not pairs:
+            return
+        try:
+            results = self.env.act_many(
+                [ActionCall("assign_army_front", {"army": army, "enemy": enemy, "mode": AF.MODE},
+                            rationale="auto front: an army with divisions and no front")
+                 for army, enemy in pairs], state.date or "", auto=True)
+        except Exception as exc:  # noqa: BLE001 - a click path failing must not end the run
+            self.log.line(f"auto fronts: {type(exc).__name__}: {exc}")
+            return
+        AF.save(self.run_dir, AF.note(tried, pairs, state.date))
+        for (army, enemy), result in zip(pairs, results, strict=False):
+            # a click is unverified until a save shows the plan: sent, not refused
+            how = ("sent" if result.ok else "sent, unverified" if (result.error_kind == "unverified"
+                                                       or "UNVERIFIED" in (result.message or ""))
+                   else "refused")
+            self.log.line(f"auto front: {army} vs {enemy}: {how} ({result.message or ''})"[:300])
 
     def _queued_law(self, state: GameState) -> None:
         """law_queue.py: a law refused only for political power goes out the first turn there is
@@ -1092,7 +1122,12 @@ def begin(env: HOI4Env, config: HarnessConfig, log: CampaignLog,
                     "sovereign mode cannot start (the model owns the country and the game's AI "
                     "runs only the armies, which are handed over by clicks): "
                     + " | ".join(problems))
-            env.brief_hooks.append(sovereign.brief_lines)
+            if config.sovereign_auto_fronts:
+                import functools
+
+                env.brief_hooks.append(functools.partial(sovereign.brief_lines, auto_fronts=True))
+            else:
+                env.brief_hooks.append(sovereign.brief_lines)
         if state.ai_controlled is True:
             raise CampaignStartError(
                 f"independent mode (campaign_control=llm) needs {tag} to be a human country, but "

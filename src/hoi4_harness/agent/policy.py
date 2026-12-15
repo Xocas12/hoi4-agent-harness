@@ -138,6 +138,9 @@ class Policy:
         self.front_readings = front_readings
         self._gaps_seen: tuple | None = None
         self._losing_seen: set[str] = set()
+        #: Sovereign mode with ``sovereign_auto_fronts`` (#307): the harness hands idle armies a
+        #: front itself, so an army without one is not a reason to wake the model.
+        self.auto_fronts = False
         if sovereign and hands_on is not None and hands_on & SOVEREIGN_ARMY_ACTIONS:
             pass        # the front tools are there: the wartime rules stay as the config has them
         elif hands_on is not None and not hands_on & ARMY_ACTIONS:
@@ -356,6 +359,8 @@ class Policy:
             self._gaps_seen, self._losing_seen = None, set()
             return None
         found = gaps(state) if "assign_army_front" in can else None
+        if found and self.auto_fronts:
+            found = type(found)(no_front=[], unassigned=found.unassigned)
         if not found:
             self._gaps_seen = None
         elif found.signature() != self._gaps_seen:

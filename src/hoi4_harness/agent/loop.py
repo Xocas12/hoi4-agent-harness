@@ -163,6 +163,8 @@ class AgentLoop:
                 wake_gap_days=self.config.campaign_wake_gap_days)
                 if self.config.paced else None),
         )
+        self.policy.auto_fronts = (self.control.alias == "sovereign"
+                                   and bool(getattr(self.config, "sovereign_auto_fronts", False)))
         self.supervisor = supervisor
         #: The script controllers of a control map, run every turn (None: there are none).
         self.auto = build_layer(self.control, self.config, env) if self.control.explicit else None
