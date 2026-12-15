@@ -27,6 +27,15 @@ _FOCUS = re.compile(r"has_completed_focus\s*=\s*([A-Za-z0-9_.\-]+)")
 _NOT_FOCUS = re.compile(r"NOT\s*=\s*\{\s*has_completed_focus\s*=\s*([A-Za-z0-9_.\-]+)\s*\}")
 
 
+#: A mission this short whose condition is ``always = no`` is a scripted countdown, not a task.
+SHORT_DAYS = 30
+
+
+def _timeout(body: str) -> int:
+    m = re.search(r"days_mission_timeout\s*=\s*(\d+)", body)
+    return int(m.group(1)) if m else 10**6
+
+
 def _block(text: str, start: int) -> str:
     """The text of the ``{ ... }`` block whose opening brace is at or after ``start``."""
     i = text.find("{", start)
@@ -67,6 +76,10 @@ def escapes_from_text(text: str, names: set[str]) -> dict[str, list[str]]:
             found += _NOT_FOCUS.findall(_sub(body, "visible"))
         if found:
             out[name] = list(dict.fromkeys(found))
+        elif "always = no" in re.sub(r"\s+", " ", available) and _timeout(body) <= SHORT_DAYS:
+            # a short scripted mission nothing ends (the civil war's 14-day offensives): no lever.
+            # A long one (MEFO bills) keeps its warning: decisions elsewhere may bear on it.
+            out[name] = []
     return out
 
 
@@ -122,7 +135,9 @@ def brief_lines(missions: list[tuple[str, int]], ends: dict[str, list[str]] | No
         return []
     ends = ends or {}
     bits = [f"{name} {'EXPIRED' if days <= 0 else f'{days} days left'}"
-            + (f" ({_escape_words(ends[name])})" if ends.get(name) else "") for name, days in missions[:4]]
+            + (f" ({_escape_words(ends[name])})" if ends.get(name)
+               else " (nothing you do ends it)" if name in ends else "")
+            for name, days in missions[:4]]
     return ["  Missions running (a mission that times out fires its failure effect): "
             + "; ".join(bits)]
 
@@ -135,6 +150,8 @@ def alerts(missions: list[tuple[str, int]], today: str, seen: set[str],
     out = []
     for name, days in missions:
         focus = ends.get(name)
+        if name in ends and not focus:
+            continue            # no lever: a wake for it is spent on nothing (live 12-15, SPA_*_offensive)
         if days > (FOCUS_WARN_DAYS if focus else WARN_DAYS) or name in seen:
             continue
         seen.add(name)
