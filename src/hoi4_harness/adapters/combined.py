@@ -38,6 +38,14 @@ from pathlib import Path
 from ..identifiers import IdentifierIndex
 from ..types import GameState
 from .base import AdapterInfo, GameAdapter
+from .savegame import save_files
+
+
+def _mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
 from .logtail import LogTailAdapter
 from .savegame import SaveGameAdapter, find_save_dir, read_save, save_date
 
@@ -178,7 +186,7 @@ class CombinedReader(GameAdapter):
                 "no save folder found: set HOI4_SAVE_DIR (or save_dir) to the folder holding *.hoi4")
         waited, last = 0.0, None
         while True:
-            newer = [p for p in self.save_dir.glob("*.hoi4") if p.stat().st_mtime_ns > self._mark_ns]
+            newer = [p for p, _ in save_files(self.save_dir) if _mtime_ns(p) > self._mark_ns]
             if newer:
                 path = max(newer, key=lambda p: (p.stat().st_mtime_ns, p.name))
                 stat = path.stat()

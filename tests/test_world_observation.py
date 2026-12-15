@@ -268,3 +268,19 @@ countries={
 }"""
     assert W.war_opponents(text, "GER") == {"CZE", "FRA", "POL"}
     assert W.war_opponents(text, "ITA") == {"ETH"}
+
+
+def test_a_save_still_being_written_is_never_the_newest(tmp_path):
+    # live 12-15: the micro controller picked SPR_1937_05_05_03_temp.hoi4 and it was gone by the read
+    import os
+
+    from hoi4_harness.adapters.savegame import latest_save, save_files
+
+    done = tmp_path / "SPR_1937_04_28_03.hoi4"
+    done.write_text("HOI4txt", encoding="utf-8")
+    temp = tmp_path / "SPR_1937_05_05_03_temp.hoi4"
+    temp.write_text("HOI4txt", encoding="utf-8")
+    os.utime(done, (1_000, 1_000))
+    os.utime(temp, (2_000, 2_000))
+    assert latest_save(tmp_path) == done
+    assert [p for p, _ in save_files(tmp_path)] == [done]
