@@ -48,7 +48,8 @@ def test_the_runner_sends_it_when_political_power_is_there(tmp_path):
 def test_another_refusal_drops_it_and_a_power_refusal_keeps_it(tmp_path):
     LQ.queue(tmp_path, "war_economy", 150, None)
     sup, _, lines = _sup(tmp_path, [
-        ActionResult(ok=False, action="change_law", message="war_economy costs 150 political power, 149 held"),
+        ActionResult(ok=False, action="change_law",
+                     message="war_economy costs 150 political power, 149 held"),
         ActionResult(ok=False, action="change_law", message="war_economy needs war support above 50%")])
     state = SimpleNamespace(political_power=150, date="1937-02-01")
     CampaignSupervisor._queued_law(sup, state)
