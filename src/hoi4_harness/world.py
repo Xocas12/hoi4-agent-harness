@@ -1329,7 +1329,9 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
     the game's date, not more than STALE_DAYS before it, and (when known) the same player."""
     if save_dir is None or not Path(save_dir).is_dir():
         return None
-    candidates = sorted(Path(save_dir).glob("*.hoi4"), key=lambda p: p.stat().st_mtime, reverse=True)
+    from .adapters.savegame import save_files
+
+    candidates = [p for p, _ in save_files(Path(save_dir))]
     for path in candidates[:6]:
         try:
             with path.open("rb") as handle:

@@ -64,9 +64,25 @@ def find_save_dir(explicit: Path | None = None) -> Path | None:
     return find_in_game_dir("save games", explicit=explicit)
 
 
+def save_files(save_dir: Path) -> list[tuple[Path, float]]:
+    """The finished saves in a folder with their mtimes, newest first. A save the game is still
+    writing is ``<name>_temp.hoi4`` until it is renamed: live 12-15 the micro controller picked
+    one up and it was gone before it could be read. A file that vanishes while listed is left out."""
+    out = []
+    for path in Path(save_dir).glob("*.hoi4"):
+        if path.stem.endswith("_temp"):
+            continue
+        try:
+            out.append((path, path.stat().st_mtime))
+        except OSError:
+            continue
+    out.sort(key=lambda pm: pm[1], reverse=True)
+    return out
+
+
 def latest_save(save_dir: Path) -> Path | None:
-    saves = sorted(save_dir.glob("*.hoi4"), key=lambda p: p.stat().st_mtime, reverse=True)
-    return saves[0] if saves else None
+    saves = save_files(save_dir)
+    return saves[0][0] if saves else None
 
 
 def _entry_spans(text: str, start: int = 0, end: int | None = None, *,
