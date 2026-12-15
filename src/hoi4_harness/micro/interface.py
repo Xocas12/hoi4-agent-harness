@@ -79,6 +79,8 @@ class Observation:
     current: dict[int, str] = field(default_factory=dict)
     #: Days between the save the picture comes from and the game's date now, when known.
     age_days: int | None = None
+    #: For the controller's own standing orders: days since it gave each (state -> days).
+    ours_age: dict[int, int] = field(default_factory=dict)
 
     def sector(self, state: int) -> SectorState | None:
         return next((s for s in self.sectors if s.state == state), None)

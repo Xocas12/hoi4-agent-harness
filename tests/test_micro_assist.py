@@ -73,3 +73,19 @@ def test_outcomes_group_orders_by_the_rule_behind_them():
     assert found[("push", "closes a pocket")]["scored"] == 0
     assert len(found) == 2
     assert "| rule | hold | hold elsewhere | 2 | 2 | -0.25 | 1 | 1 |" in D.render_outcomes(D.outcomes(rows))
+
+
+def test_its_own_recent_orders_stand_while_the_sector_holds():
+    # live 12-15 round 1: push 791 one week, clear 791 the next, on weekly pictures
+    obs = Observation(None, [sec(1, own=3, foe=3), sec(2, own=6, foe=2)],
+                      current={1: "push"}, ours_age={1: 7})
+    plan = AssistController().plan([], obs)
+    assert plan[1].order == "push" and plan[1].reason.startswith("stands")
+    assert plan[2].order == "attack" and plan[2].reason.startswith("secondary")   # no new main effort
+    assert AssistController().decide([], obs) == [MicroOrder(2, "attack", plan[2].reason)]
+    # once it is old enough, or the sector turns, it is judged afresh
+    old = Observation(None, list(obs.sectors), current={1: "push"}, ours_age={1: 30})
+    assert AssistController().plan([], old)[1].order == "clear"
+    turned = Observation(None, [sec(1, own=1, foe=5), sec(2, own=6, foe=2)],
+                         current={1: "push"}, ours_age={1: 7})
+    assert AssistController().plan([], turned)[1].order == "clear"
