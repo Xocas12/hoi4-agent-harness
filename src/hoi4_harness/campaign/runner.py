@@ -387,7 +387,33 @@ class CampaignSupervisor(Supervisor):
             self.note_rule()
         self._rebrief(state)
         self._micro(state)
+        self._queued_law(state)
         return self._memory_check(state)
+
+    def _queued_law(self, state: GameState) -> None:
+        """law_queue.py: a law refused only for political power goes out the first turn there is
+        enough. Any other refusal drops it, with the reason in the log."""
+        from .. import law_queue
+        from ..types import ActionCall
+
+        if self.config.dry_run:
+            return
+        queued = law_queue.load(self.run_dir)
+        if not law_queue.due(queued, getattr(state, "political_power", None)):
+            return
+        try:
+            (result,) = self.env.act_many([ActionCall("change_law", {"law": queued["law"]},
+                                                      rationale="queued law: political power reached")],
+                                          state.date or "", auto=True)[:1]
+        except Exception as exc:  # noqa: BLE001 - a queued law must not end the run
+            self.log.line(f"queued law {queued['law']}: {type(exc).__name__}: {exc}")
+            return
+        if result.ok:
+            law_queue.drop(self.run_dir)
+            self.log.line(f"queued law {queued['law']} sent at {state.political_power:g} political power")
+        elif "political power" not in (result.message or ""):
+            law_queue.drop(self.run_dir)
+            self.log.line(f"queued law {queued['law']} dropped: {result.message}")
 
     def _own_missions(self, state: GameState) -> list[tuple[str, int]]:
         from .. import missions as MI
