@@ -13,20 +13,25 @@ pulled divisions out of it. This controller sends neither of its own accord:
 * an enemy state with nobody seen in it only when the picture is fresh (``FRESH_DAYS``): on a
   month-old save "nobody there" is a guess;
 * ``clear`` on a sector it ordered before and no longer has a reason for, so the AI's own plan
-  takes the stretch back.
+  takes the stretch back;
+* hysteresis: an order it gave stands ``MIN_HOLD_DAYS`` unless the sector turns against it (odds
+  under ``frontodds.PROBE``). Live 12-15 round 1, on weekly pictures, it pushed a state and cleared
+  it a week later, again and again: the churn the model was told to stop.
 
 The model's own front orders are its intent and are never cleared.
 """
 
 from __future__ import annotations
 
-from ..frontodds import ATTACK
+from ..frontodds import ATTACK, PROBE
 from .baseline import CUT_RATIO, SECONDARY, SECONDARY_RATIO, RuleController, _effective, intent_order
 from .features import sector_features
 from .interface import Intent, MicroOrder, Observation, SectorState
 
 #: A picture older than this many days does not justify walking into a state nobody was seen in.
 FRESH_DAYS = 10
+#: An order the controller gave stands at least this many days while its sector does not turn.
+MIN_HOLD_DAYS = 21
 _RANK = {"push": 0, "attack": 1, "probe": 2, "reserve": 3, "hold": 4, "clear": 5}
 
 
@@ -47,9 +52,20 @@ class AssistController(RuleController):
         by_front: dict[str, list[SectorState]] = {}
         for sec in obs.sectors:
             by_front.setdefault(sec.enemy, []).append(sec)
+        # its own recent orders stand while their sector holds up
+        locked: dict[int, MicroOrder] = {}
+        for sec in obs.sectors:
+            age = obs.ours_age.get(sec.state)
+            order = obs.current.get(sec.state)
+            if (age is not None and age < MIN_HOLD_DAYS and order in ("push", "attack")
+                    and sec.state not in said_states and (not sec.foe or _effective(sec) >= PROBE)):
+                locked[sec.state] = MicroOrder(sec.state, order, f"stands: given {age} days ago")
+        wanted.update(locked)
         for enemy, sectors in sorted(by_front.items()):
             said = [i for i in intents if i.front == enemy]
-            target = None
+            mine = sorted((s for s in sectors if s.state in locked),
+                          key=lambda s: (locked[s.state].order != "push", s.state))
+            target = mine[0] if mine else None       # a standing order of its own is the main effort
             for intent in said:
                 sec = obs.sector(intent.sector) if intent.sector is not None else None
                 if sec is not None and sec.enemy == enemy:
@@ -82,7 +98,8 @@ class AssistController(RuleController):
                             f"nobody seen: {sec.own} against none, picture {obs.age_days} days old")
             spare = sorted((s for s in fit if s.state not in wanted and _effective(s) >= SECONDARY_RATIO),
                            key=lambda s: (-_effective(s), s.state))
-            for sec in spare[:SECONDARY]:
+            room = SECONDARY - max(0, len(mine) - 1)
+            for sec in spare[:max(0, room)]:
                 wanted[sec.state] = MicroOrder(
                     sec.state, "attack", f"secondary: {sec.own} against {sec.foe}, {_effective(sec):.2f}:1")
         for sec in obs.sectors:
