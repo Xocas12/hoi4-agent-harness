@@ -65,6 +65,8 @@ class Reply:
     structured: dict | None = None
     text: str = ""
     turns: int = 0
+    #: Paths the model Read successfully (a denied Read is left out). The system prompt must tell
+    #: the model to use paths relative to the tree: a leading-slash path is denied (live probe).
     files_read: list[str] = field(default_factory=list)
     elapsed_s: float = 0.0
     timed_out: bool = False
@@ -83,6 +85,14 @@ class Reply:
     context_tokens: int = 0
     #: Wall time from the message written to the first event of the answer.
     first_event_s: float | None = None
+
+
+def _usage_tokens(usage) -> int:
+    """One usage block's input tokens: uncached + cache read + cache written."""
+    if not isinstance(usage, dict):
+        return 0
+    return (int(usage.get("input_tokens") or 0) + int(usage.get("cache_read_input_tokens") or 0)
+            + int(usage.get("cache_creation_input_tokens") or 0))
 
 
 def scoped_rules(tools: Sequence[str], mcp: bool = False) -> list[str]:
@@ -137,6 +147,8 @@ class ClaudeSession:
         #: The CLI's ``system``/``init`` event of the current process: its tools and MCP servers.
         self.init: dict = {}
         self.context_tokens = 0
+        self._pending_reads: dict[str, str] = {}
+        self._last_call_tokens: int | None = None
         self.starts = 0
         self.total_cost_usd = 0.0
         self.images_inline = True
@@ -343,6 +355,8 @@ class ClaudeSession:
             self.start()
         start = time.monotonic()
         reply = Reply()
+        self._pending_reads = {}
+        self._last_call_tokens = None
         self._send(self._content(text, images))
         deadline = start + deadline_s
         hold_at = start + hold_s if hold_s is not None and on_hold is not None else None
@@ -407,9 +421,14 @@ class ClaudeSession:
                 args = block.get("input") if isinstance(block.get("input"), dict) else {}
                 reply.tool_calls.append((name, args))
                 if name == "Read" and args.get("file_path"):
-                    reply.files_read.append(str(args["file_path"]))
+                    # counted as read only once its tool_result comes back without an error
+                    self._pending_reads[str(block.get("id") or "")] = str(args["file_path"])
             elif block.get("type") == "text" and block.get("text"):
                 reply.text = str(block["text"])
+        # Each model call's own input is the context size; the result's usage sums every call.
+        tokens = _usage_tokens(message.get("usage"))
+        if tokens:
+            self._last_call_tokens = tokens
 
     def _take_tool_results(self, event: dict, reply: Reply) -> None:
         content = (event.get("message") or {}).get("content")
@@ -418,7 +437,11 @@ class ClaudeSession:
                 body = block.get("content")
                 if isinstance(body, list):
                     body = " ".join(str(b.get("text") or "") for b in body if isinstance(b, dict))
-                reply.tool_results.append((bool(block.get("is_error")), str(body or "")[:300]))
+                failed = bool(block.get("is_error"))
+                reply.tool_results.append((failed, str(body or "")[:300]))
+                path = self._pending_reads.pop(str(block.get("tool_use_id") or ""), None)
+                if path is not None and not failed:
+                    reply.files_read.append(path)
 
     def _take_result(self, event: dict, reply: Reply) -> None:
         reply.turns = int(event.get("num_turns") or 0)
@@ -427,10 +450,12 @@ class ClaudeSession:
         reply.cost_usd = max(0.0, total - self._cost_seen)
         self._cost_seen = max(self._cost_seen, total)
         reply.denials = list(event.get("permission_denials") or [])
+        # ``usage`` sums every model call of the turn; the context is the LAST call's input.
         usage = event.get("usage") or {}
-        self.context_tokens = (int(usage.get("input_tokens") or 0)
-                               + int(usage.get("cache_read_input_tokens") or 0)
-                               + int(usage.get("cache_creation_input_tokens") or 0))
+        iterations = usage.get("iterations") if isinstance(usage, dict) else None
+        last = _usage_tokens(iterations[-1]) if isinstance(iterations, list) and iterations else 0
+        self.context_tokens = (last or self._last_call_tokens
+                               or _usage_tokens(usage))
         reply.context_tokens = self.context_tokens
         result = event.get("result")
         if isinstance(result, str) and result:

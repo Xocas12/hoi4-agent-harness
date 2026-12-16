@@ -37,10 +37,33 @@ FAKE = textwrap.dedent(r'''
             return
         turns = 1
         if text.startswith("READ "):
-            for path in text.split()[1:]:
+            for i, path in enumerate(text.split()[1:]):
                 emit({"type": "assistant", "message": {"content": [
-                    {"type": "tool_use", "name": "Read", "input": {"file_path": path}}]}})
+                    {"type": "tool_use", "id": f"r{i}", "name": "Read", "input": {"file_path": path}}]}})
+                # a leading-slash path is denied, as the CLI denies it outside ./**
+                denied = path.startswith("/")
+                emit({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": f"r{i}", "is_error": denied,
+                     "content": "Permission to use Read has been denied" if denied else "# file"}]}})
                 turns += 1
+        if text.startswith("CALLS"):
+            # several model calls in one turn; the result's usage sums them, as the CLI does
+            calls = [int(n) for n in text.split()[1:] if n.isdigit()]
+            for n in calls:
+                emit({"type": "assistant", "message": {"usage": {
+                    "input_tokens": 2, "cache_read_input_tokens": n - 2,
+                    "cache_creation_input_tokens": 0}, "content": [
+                    {"type": "tool_use", "id": f"c{n}", "name": "Grep", "input": {"pattern": "x"}}]}})
+            usage = {"input_tokens": sum(calls), "cache_read_input_tokens": 0,
+                     "cache_creation_input_tokens": 0}
+            if "ITER" in text:
+                usage["iterations"] = [{"input_tokens": n, "cache_read_input_tokens": 0,
+                                        "cache_creation_input_tokens": 0} for n in calls]
+            total += 0.01
+            emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": len(calls),
+                  "result": "{}", "structured_output": {"reply": "calls"}, "total_cost_usd": total,
+                  "usage": usage, "permission_denials": []})
+            return
         if text.startswith("SLOW"):
             end = time.time() + float(text.split()[1])
             while time.time() < end:
@@ -189,6 +212,28 @@ def test_hold_is_called_once_and_the_reply_still_arrives(fake, tree):
         reply = s.ask("SLOW 1", deadline_s=20, hold_s=0.2, on_hold=lambda: held.append(1))
         assert held == [1] and reply.held and not reply.timed_out
         assert reply.structured["reply"] == "echo:SLOW 1"
+    finally:
+        s.close()
+
+
+def test_files_read_lists_only_reads_that_succeeded(fake, tree):
+    s = session(fake, tree)
+    try:
+        reply = s.ask("READ /INDEX.md you/now.md /changes.md", deadline_s=20)
+        assert [ok for ok, _ in reply.tool_results] == [True, False, True]
+        assert reply.files_read == ["you/now.md"]
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("text", ["CALLS 3232 3988 4310 9900", "CALLS 3232 3988 4310 9900 ITER"])
+def test_context_tokens_is_the_last_call_not_the_turn_sum(fake, tree, text):
+    # live turn 1: four calls summing to 21430 while the context was ~9.9k
+    s = session(fake, tree, max_context_tokens=20000)
+    try:
+        reply = s.ask(text, deadline_s=20)
+        assert reply.context_tokens == 9900 and s.context_tokens == 9900
+        assert not s.needs_rebuild()
     finally:
         s.close()
 
