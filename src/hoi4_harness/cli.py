@@ -855,6 +855,13 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return run()
 
 
+def cmd_chat_overlay(args: argparse.Namespace) -> int:
+    """``chat-overlay``: the chat drawn on the game window (hoi4_harness/chat_overlay.py)."""
+    from .chat_overlay import run
+
+    return run(args.to, Path(args.chat) if args.chat else None)
+
+
 def cmd_chat_gui(args: argparse.Namespace) -> int:
     """``chat-gui``: the chat window (docs/chat.md)."""
     from .chat_gui import run
@@ -2673,6 +2680,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("setup", help="open the setup window: who plays which country, with which "
                                  "model (docs/setup.md)").set_defaults(func=cmd_setup)
+    overlay = sub.add_parser("chat-overlay", help="the chat drawn on the game window: HOI4-styled, "
+                             "shown only while the game is in front, Ctrl+Enter to write")
+    overlay.add_argument("--to", default="SOV", metavar="TAG", help="the country to talk to (SOV)")
+    overlay.add_argument("--chat", metavar="PATH", help="the chat file (default ~/.hoi4-harness/chat.jsonl)")
+    overlay.set_defaults(func=cmd_chat_overlay)
+
     cgui = sub.add_parser("chat-gui", help="open the chat window: talk to the LLM countries "
                                            "(docs/chat.md)")
     cgui.add_argument("--chat", metavar="PATH", help="the chat file (default ~/.hoi4-harness/chat.jsonl)")

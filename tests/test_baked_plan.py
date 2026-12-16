@@ -27,7 +27,9 @@ class FakeChannel:
             if state.political_power < 150:
                 raise Refused(f"{call.arguments['law']} costs 150 political power, 0 held")
             law = call.arguments["law"]
-            return SimpleNamespace(lines=[f"eval_effect {state.country} = {{ add_ideas = {law} }}"])
+            body = (f"if = {{ limit = {{ has_war_support > 0.5 }} add_ideas = {law} "
+                    'log = "LLMB|v5|click|pabc123" }')
+            return SimpleNamespace(lines=[f"eval_effect {state.country} = {{ {body} }}"])
         if call.name == "take_decision":
             raise Refused(f"there is no decision '{call.arguments['decision_id']}' in this playset")
         raise KeyError("level")
@@ -65,11 +67,18 @@ def test_compile_rules_cost_and_refusals():
     assert compiled.rules == ["open", "mob"]
     text = compiled.files[baked.EFFECTS_FILE]
     assert "limit = { NOT = { has_country_flag = llmb_plan_open } always = yes }" in text
-    assert "llm_bridge_select_FIN = yes" in text and "llm_bridge_raise_protect = yes" in text
-    # The law waits for its price, in the game.
-    assert "date > 1937.1.1 has_political_power > 149.99 }" in text
-    assert "add_ideas = partial_economic_mobilisation" in text
-    assert 'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule=mob"' in text
+    # An order with no guard is done once run.
+    assert ("if = { limit = { NOT = { has_country_flag = llmb_plan_open_1 } } llm_bridge_select_FIN = yes "
+            "llm_bridge_raise_protect = yes set_country_flag = llmb_plan_open_1 }") in text
+    # The law waits for its price, and its done-flag is set inside the game's own guard, so a
+    # week the guard fails it is tried again.
+    assert ("if = { limit = { NOT = { has_country_flag = llmb_done_pabc123 } has_political_power > 149.99 } "
+            "if = { limit = { has_war_support > 0.5 } add_ideas = partial_economic_mobilisation "
+            'set_country_flag = llmb_done_pabc123 log = "LLMB|v5|click|pabc123" } }') in text
+    assert ('if = { limit = { has_country_flag = llmb_done_pabc123 } set_country_flag = llmb_plan_mob '
+            'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule=mob|done" }') in text
+    assert ('if = { limit = { NOT = { has_country_flag = llmb_plan_mob_on } } set_country_flag = '
+            'llmb_plan_mob_on log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule=mob" }') in text
     refused = "\n".join(compiled.refused)
     for rid in ("bad", "nodec", "live"):
         assert f"rule {rid}:" in refused

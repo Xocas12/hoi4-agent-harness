@@ -6,8 +6,11 @@ wants to see nothing gets this instead: before the game starts, the model writes
 its country, and the harness compiles it into the installed mod, which the game loads at launch:
 
 * ``common/scripted_effects/llm_bridge_plan.txt``: ``llm_bridge_plan_rules``, one guarded block
-  per rule. A rule fires once (a country flag named after it), the first week its condition
-  holds, and logs ``LLMB|v5|plan|tag=..|rule=<id>``.
+  per rule. The first week its condition holds a rule logs ``LLMB|v5|plan|tag=..|rule=<id>`` and
+  runs its orders. Each order has its own done-flag, set where the order is known to have run
+  (inside the game's guard for a law, a decision, an advisor), so an order the game refused that
+  week is tried again the next week while the condition holds. When every order is done the rule
+  is done (``rule=<id>|done``) and never runs again.
 * ``common/on_actions/llm_bridge_plan.txt``: at startup the country is marked (it reports to
   game.log, so the chat can see how its game goes); every week, in its own scope, the rules
   are checked.
@@ -200,6 +203,23 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
 # --- the plan --------------------------------------------------------------------------
 
 
+_MARKER = re.compile(r'log = "LLMB\|v5\|click\|(?P<nonce>[A-Za-z0-9]+)"')
+
+
+def _done_flag(body: str, fallback: str) -> tuple[str, str]:
+    """``body`` with a done-flag set where the order is known to have run, and that flag.
+
+    An order the console channel guards (a law's conditions, a decision's, an advisor's) logs
+    its marker inside the guard: the flag is set right there, so a week the guard fails leaves
+    it unset and the rule tries again the next week. An order with no marker is done once run.
+    """
+    match = _MARKER.search(body)
+    if match is None:
+        return f"{body} set_country_flag = {fallback}", fallback
+    done = f"llmb_done_{match.group('nonce')}"
+    return body[:match.start()] + f"set_country_flag = {done} " + body[match.start():], done
+
+
 @dataclass
 class Compiled:
     files: dict[str, str]
@@ -223,27 +243,34 @@ def compile_plan(plan: dict, tag: str, channel) -> Compiled:
         except PlanError as exc:
             refused.append(f"{where}: {exc}")
             continue
-        script, cost = [], 0.0
-        for action in rule.get("do") or []:
+        flag = FLAG_PREFIX + rid
+        orders, done_flags = [], []
+        for index, action in enumerate(rule.get("do") or [], 1):
             try:
                 lines, need = _order(channel, tag, action)
             except PlanError as exc:
                 refused.append(f"{where}: {exc}")
                 continue
-            script += lines
-            cost += need
-        if not script:
+            body, done = _done_flag(" ".join(lines), f"{flag}_{index}")
+            limit_order = f"NOT = {{ has_country_flag = {done} }}"
+            if need:
+                limit_order += f" has_political_power > {need - 0.01:g}"
+            orders.append(f"if = {{ limit = {{ {limit_order} }} {body} }}")
+            done_flags.append(done)
+        if not orders:
             refused.append(f"{where}: no order in it could be compiled, so it was left out")
             continue
-        flag = FLAG_PREFIX + rid
-        guard = f" has_political_power > {cost - 0.01:g}" if cost else ""
         note = " ".join(str(rule.get("why") or "").split())[:200]
+        all_done = " ".join(f"has_country_flag = {d}" for d in done_flags)
         block = ([f"\t# {rid}: {note}"] if note else [f"\t# {rid}"]) + [
             "\tif = {",
-            f"\t\tlimit = {{ NOT = {{ has_country_flag = {flag} }} {limit}{guard} }}",
-            f"\t\tset_country_flag = {flag}",
-            *[f"\t\t{line}" for line in script],
-            f'\t\tlog = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}"',
+            f"\t\tlimit = {{ NOT = {{ has_country_flag = {flag} }} {limit} }}",
+            f"\t\tif = {{ limit = {{ NOT = {{ has_country_flag = {flag}_on }} }} "
+            f"set_country_flag = {flag}_on "
+            f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}" }}',
+            *[f"\t\t{order}" for order in orders],
+            f"\t\tif = {{ limit = {{ {all_done} }} set_country_flag = {flag} "
+            f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}|done" }}',
             "\t}",
         ]
         blocks += block
@@ -299,8 +326,10 @@ in the same single-player game, starting 1936. You want {tag} to do as well as i
 it comes to war.
 
 You cannot act while the game runs. Instead you write a plan before it starts, and the harness compiles
-it into the game: a list of rules, each checked once a week in {tag}'s scope. A rule fires ONCE, the first
-week its condition holds, and runs its orders. The game's own AI plays everything else (production,
+it into the game: a list of rules, each checked once a week in {tag}'s scope. A rule runs its orders the first
+week its condition holds; an order the game refuses that week (its conditions unmet) is retried weekly
+while the condition holds, and once every order has run the rule is done for good. The game's own AI
+plays everything else (production,
 research, divisions, battle plans) and your orders steer it. Orders that cost political power wait
 until {tag} can pay for them. A law or decision whose own conditions (war support, stability, a
 focus) are not met the week its rule fires is skipped for good, so put those conditions in the rule
