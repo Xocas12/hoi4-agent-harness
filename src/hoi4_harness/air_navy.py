@@ -481,16 +481,23 @@ def read_naval_combats(text: str) -> list[dict]:
 
 
 _PICTURE: dict[tuple, dict] = {}
+#: Save texts kept read: two, because the alert detectors compare the previous save with the
+#: newest one, and with one entry each detector re-read both (four 88 MB parses per autosave).
+PICTURES_KEPT = 2
 
 
 def picture(text: str) -> dict:
-    """Everything this module reads from one save text, read once (kept for the newest text):
-    ``air``, ``bases`` (base id -> state), ``base_info``, ``fleets``, ``admirals``, ``dominance``,
-    ``sunk_convoys``, ``combats``, ``date``; ``contacts(tag)`` reads one country's air record."""
-    key = (id(text), len(text), text[-64:])
-    if key not in _PICTURE:
+    """Everything this module reads from one save text, read once (kept for the newest
+    PICTURES_KEPT texts): ``air``, ``bases`` (base id -> state), ``base_info``, ``fleets``,
+    ``admirals``, ``dominance``, ``sunk_convoys``, ``combats``, ``date``; ``contacts(tag)`` reads
+    one country's air record."""
+    key = (id(text), len(text), text[:256], text[-64:])
+    if key in _PICTURE:
+        _PICTURE[key] = _PICTURE.pop(key)       # most recently used last
+    else:
         air, bases = read_air(text)
-        _PICTURE.clear()
+        while len(_PICTURE) >= PICTURES_KEPT:
+            _PICTURE.pop(next(iter(_PICTURE)))
         contacts: dict[str, dict] = {}
 
         def contacts_of(tag: str, _text=text, _cache=contacts) -> dict[int, list[dict]]:

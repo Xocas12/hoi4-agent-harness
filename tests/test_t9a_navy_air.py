@@ -422,6 +422,19 @@ def test_navy_alerts_between_two_saves():
     assert navy_page.detect(None, after) == [] and navy_page.detect(after, after) == []
 
 
+def test_alerts_read_each_save_once(monkeypatch):
+    """Review of Track 9a: the picture cache kept one text, so navy and air detect each re-read
+    both saves (four full parses per autosave, ~5.7 s on the real 88 MB save)."""
+    reads = []
+    real = AN.read_air
+    monkeypatch.setattr(AN, "read_air", lambda text: reads.append(len(text)) or real(text))
+    before = ctx(make_save(spot="", ger_cruiser_loc=950))
+    after = ctx(make_save(sov_ships=("battleship", "destroyer"), convoys_lost=30))
+    navy_page.detect(before, after)
+    air_page.detect(before, after)
+    assert len(reads) == 2
+
+
 def test_air_alerts_between_two_saves():
     before = ctx(make_save(ger_fighters=50, contact_hours=60700001, base_cap=400))
     after = ctx(make_save(sov_planes=10, base_cap=100))
