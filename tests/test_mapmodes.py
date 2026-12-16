@@ -304,3 +304,25 @@ def test_raster_is_cached_decimated(game, tmp_path):
     assert len(cached) == 1
     assert st.raster.pid.shape == (ROWS * CELL // 2, COLS * CELL // 2)
     assert int(st.raster.pid[0, 0]) == pid(0, 0)
+
+
+def test_live_ctl_from_log_lines_takes_state_control_only():
+    lines = [
+        "[17:17:52][1941.06.01.01]: LLMB|v5|div|tag=AAA|state=2|ctl=AAA|own=3|own_weak=0|foe=9|foe_weak=0",
+        "[17:18:00][1941.06.02.05]: LLMB|v5|div|tag=AAA|state=2|ctl=BBB|own=0|own_weak=0|foe=12|foe_weak=0",
+        "[17:18:01][1941.06.02.06]: LLMB|v5|ctl|state=9|to=CCC|from=BBB|owner=BBB",
+        "[17:18:02][1941.06.02.07]: LLMB|v5|div|tag=AAA|state=4|ctl=[?ROOT.GetTag]|own=1",
+        "[17:18:02][1941.06.02.07]: LLMB|v5|state|tag=AAA|pp=12",
+    ]
+    ctl, newest = mapmodes.live_ctl_from_lines(lines)
+    assert ctl == {2: "BBB", 9: "CCC"}
+    assert newest == "1941.06.02.06"
+    ctl, _ = mapmodes.live_ctl_from_lines(lines, since="1941.6.2.5")   # the save already has 06.02.05
+    assert ctl == {9: "CCC"}
+
+
+def test_live_lines_older_than_the_save_are_ignored(game, tmp_path):
+    img = mapmodes.render(save_text(date="1941.6.5.1"), "AAA", "control", tmp_path / "c.png",
+                          playset=game, live_ctl={2: "BBB"}, live_date="1941.6.3.12")
+    assert BBB not in colours_in(img.path, img, states()[2][0])
+    assert "live control" not in img.sidecar_path.read_text(encoding="utf-8")

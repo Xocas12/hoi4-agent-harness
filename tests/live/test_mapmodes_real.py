@@ -153,3 +153,33 @@ def test_warm_render_speed_and_no_player_field(static, tmp_path):
         assert b"player=" not in data and b"user=" not in data
         leaked = any(person in data for person in people)
         assert not leaked, f"{f.name} carries the save header's user field"
+
+
+def test_live_overlay_from_the_real_game_log(static, tmp_path):
+    src = DOCS / "logs" / "game.log"
+    if not src.is_file():
+        pytest.skip("no game.log")
+    log = tmp_path / "in" / "game.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, log)
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    # the 1941 autosave (05-01) and the log that runs on to 05-14: the real between-saves case
+    save = _copy(tmp_path, "autosave.hoi4")
+    sv = mapmodes.read_save(save)
+    ctl, newest = mapmodes.live_ctl_from_lines(lines, since=sv.date)
+    if not ctl:
+        pytest.skip("no div/ctl lines newer than the save in this game.log")
+    assert newest and all(re.fullmatch(r"[A-Z][A-Z0-9]{2}", t) for t in ctl.values())
+    assert set(ctl) <= set(static.layer.states)
+    img = mapmodes.render(sv, "SOV", "control", tmp_path / "maps" / "control.png", live_ctl=ctl,
+                          live_date=newest, layer=static.layer, playset=static.playset)
+    text = img.sidecar_path.read_text(encoding="utf-8")
+    assert f"live control for {len(ctl)} states" in text and newest in text
+    assert "foe" not in text
+    # every state the log moved shows the log's controller in the sidecar
+    scene = mapmodes._Scene(sv, "SOV", static, ctl, None, newest)
+    for sid, tag in ctl.items():
+        provs = [p for p in static.layer.states[sid].provinces if p in scene.ctl_map]
+        save_ctl = sv.state_ctl.get(sid, sv.state_owner.get(sid))
+        if provs and tag != save_ctl:
+            assert {scene.ctl_map[p] for p in provs} == {tag}

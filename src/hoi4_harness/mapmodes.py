@@ -67,6 +67,8 @@ UPSCALE_CAP = 1.5
 MAX_TOKENS = 1600
 DECIMATE = 2
 MANIFEST = ".mapmodes.json"
+#: States named per grid cell in a sidecar (split and changed states are always named).
+CELL_STATES = 12
 
 SEA = (38, 58, 88)
 LAKE = (60, 90, 130)
@@ -79,6 +81,7 @@ NO_FACTION = (170, 170, 170)
 __all__ = [
     "MODES", "MapImage", "MapUnavailable", "DifferentGame", "NoMomentum", "SaveMap",
     "read_save", "render", "render_set", "parse_pc_line", "parse_pc_lines", "controller_array",
+    "live_ctl_from_lines",
     "tokens_for", "output_size",
 ]
 
@@ -307,6 +310,64 @@ def parse_pc_lines(lines: Iterable[str]) -> dict[int, tuple[str, list[bool]]]:
         if got:
             out[got[0]] = (got[1], got[2])
     return out
+
+
+_LIVE = re.compile(r"(?:\[(?P<date>\d+\.\d+\.\d+(?:\.\d+)?)\][^\n]*?)?"
+                   r"LLMB\|v\d+\|(?P<kind>div|ctl)\|(?P<fields>[^\r\n]*)")
+
+
+def live_ctl_from_lines(lines: Iterable[str], since: str | None = None) -> tuple[dict[int, str], str | None]:
+    """State -> controller from the mod's log lines, newest wins, and the newest line date.
+
+    Reads ``div`` lines (``state=``, ``ctl=``) and ``ctl`` lines (``state=``, ``to=``). Only the
+    state and its controller are taken: control is public, but ``div``'s ``foe=`` counts every
+    enemy division in the state, which a person does not see, so it never reaches a map. Lines
+    dated on or before ``since`` (the save's date) are skipped: the save already has them.
+    For Track 3 when live_front's reader is not wired; its StateControl values work too."""
+    floor = map_snapshots.day_number(since) * 24 + _hour(since) if since else None
+    out: dict[int, str] = {}
+    newest: str | None = None
+    newest_n = -1
+    for line in lines:
+        m = _LIVE.search(line)
+        if not m:
+            continue
+        date = m.group("date")
+        if date and floor is not None:
+            try:
+                if map_snapshots.day_number(date) * 24 + _hour(date) <= floor:
+                    continue
+            except ValueError:
+                continue
+        fields = dict(part.split("=", 1) for part in m.group("fields").split("|") if "=" in part)
+        tag = (fields.get("ctl") if m.group("kind") == "div" else fields.get("to")) or ""
+        try:
+            state = int(fields.get("state", ""))
+        except ValueError:
+            continue
+        if not re.fullmatch(r"[A-Z][A-Z0-9]{2}", tag.strip().upper()):
+            continue
+        out[state] = tag.strip().upper()
+        if date:
+            try:
+                n = map_snapshots.day_number(date) * 24 + _hour(date)
+            except ValueError:
+                continue
+            if n > newest_n:
+                newest, newest_n = date, n
+    return out, newest
+
+
+def _hour_number(date: str | None) -> int | None:
+    try:
+        return map_snapshots.day_number(str(date)) * 24 + _hour(str(date))
+    except ValueError:
+        return None
+
+
+def _hour(date: str) -> int:
+    parts = str(date).split(".")
+    return int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
 
 
 def _ctl_tag(value: Any) -> str | None:
@@ -567,6 +628,11 @@ class _Scene:
         np = _need_libs()[0]
         self.np = np
         self.save, self.tag, self.st = save, tag.upper(), static
+        self.stale_live = False
+        if live_date and _hour_number(live_date) is not None and _hour_number(save.date) is not None \
+                and _hour_number(live_date) <= _hour_number(save.date):
+            # log lines older than the save describe a map the save has already replaced
+            live_ctl, live_pc, live_date, self.stale_live = None, None, None, True
         self.live_date = live_date
         self.live_states = sorted(int(s) for s in (live_ctl or {}))
         self.ctl_map, self.own_map = controller_array(save, static.layer, live_ctl, live_pc)
@@ -741,6 +807,27 @@ def _dim(np, rgb, mask, keep: float = 0.35, toward: float = 150):
     rgb[mask] = (rgb[mask] * keep + toward * (1 - keep)).astype(np.uint8)
 
 
+_ANCHORS: dict[str, dict[int, tuple[float, float]]] = {}
+_VP_ROW = re.compile(r"^(\d+);38;(-?[\d.]+);-?[\d.]+;(-?[\d.]+);", re.M)
+
+
+def _vp_anchors(layer) -> dict[int, tuple[float, float]]:
+    """Province -> where the game draws its victory point (unitstacks type 38), in map pixels.
+    A regex over just those rows: MapLayer's full unitstacks parse takes ~4 s, this ~0.1 s."""
+    key = layer.cache_key or str(id(layer))
+    if key not in _ANCHORS:
+        out: dict[int, tuple[float, float]] = {}
+        path = getattr(layer, "_stacks_path", None)
+        try:
+            text = Path(path).read_text(encoding="utf-8-sig", errors="replace") if path else ""
+        except OSError:
+            text = ""
+        for m in _VP_ROW.finditer(text):
+            out[int(m.group(1))] = (float(m.group(2)), layer.height - float(m.group(3)))
+        _ANCHORS[key] = out
+    return _ANCHORS[key]
+
+
 class _Labels:
     """Text placement with collision avoidance."""
 
@@ -780,6 +867,7 @@ class _Drawn:
     legend: str
     title: str
     stats: list[str]
+    extra_lines: list[str] = field(default_factory=list)
 
 
 def _legend_lines(draw, text: str, font, width: int) -> list[str]:
@@ -912,15 +1000,13 @@ def _paint(scene: _Scene, mode: str, window: Window | None = None,
     labels = _Labels(d, W, H + header_h, header_h)
     # victory points: the biggest first
     vps = sorted(((v, p) for p, v in save.vp.items() if v >= 1), reverse=True)
+    anchors = _vp_anchors(st.layer)
     shown = 0
     for v, p in vps:
         prov = st.layer.provinces.get(p)
         if prov is None or not prov.pixels:
             continue
-        try:
-            x, y = st.layer.anchor(p)
-        except Exception:  # noqa: BLE001 - no unitstacks: the centroid
-            x, y = prov.centroid
+        x, y = anchors.get(p) or prov.centroid
         if not (crop[0] <= x < crop[2] and crop[1] <= y < crop[3]):
             continue
         if shown >= 24 or (v < 5 and shown >= 10):
@@ -980,7 +1066,14 @@ def _paint(scene: _Scene, mode: str, window: Window | None = None,
             d.text((i * W // gx + 3, header_h + j * H // gy + 2), f"{chr(65 + i)}{j + 1}",
                    fill=(255, 255, 255), font=small, stroke_width=1, stroke_fill=(0, 0, 0))
     rows = _state_cells(scene, mode, sub, lsub, gx, gy, W, H, window)
-    return _Drawn(canvas, W, H + header_h, header_h, (gx, gy), crop, sub, rows, legend, title, stats)
+    extra = []
+    if mode == "factions":
+        shown = {scene.tags[k] for k in np.unique(osub[lsub]).tolist() if k}
+        for f in save.factions:
+            members = [t for t in f.members if t in shown]
+            if members:
+                extra.append(f"Faction {f.name} (leader {f.leader}): {', '.join(members)}.")
+    return _Drawn(canvas, W, H + header_h, header_h, (gx, gy), crop, sub, rows, legend, title, stats, extra)
 
 
 def _title_legend(scene: _Scene, mode: str, window: Window | None):
@@ -1098,7 +1191,8 @@ def _state_cells(scene: _Scene, mode, sub, lsub, gx, gy, W, H, window) -> dict[i
     states = scene.st.layer.states
     for c in sorted(by_cell):
         items = []
-        for _, s in sorted(by_cell[c], reverse=True):
+        hidden = 0
+        for rank, (_, s) in enumerate(sorted(by_cell[c], reverse=True)):
             st = states.get(s)
             name = scene.st.names.get(st.name_key if st else "", "") or (st.name_key if st else f"STATE_{s}")
             owner = scene.save.state_owner.get(s, "")
@@ -1111,8 +1205,7 @@ def _state_cells(scene: _Scene, mode, sub, lsub, gx, gy, W, H, window) -> dict[i
             if mode == "political":
                 extra = owner
             elif mode == "factions":
-                f = scene.save.faction_of(owner)
-                extra = f"{owner} ({f.name})" if f else f"{owner} (no faction)"
+                extra = owner          # the faction of each owner is listed once, above the grid
             elif mode == "infrastructure":
                 extra = f"{owner} infra {scene.save.infra.get(s, 0)}"
             else:
@@ -1124,8 +1217,14 @@ def _state_cells(scene: _Scene, mode, sub, lsub, gx, gy, W, H, window) -> dict[i
                     extra += " split " + "/".join(f"{t}:{n}" for t, n in parts)
                 if gained is not None and (gained.get(s) or lost.get(s)):
                     extra += f" [+{gained.get(s, 0)} -{lost.get(s, 0)} provinces]"
+            # the biggest states of each cell, plus every split or changed one: those are the
+            # ones an order is likely to name
+            if rank >= CELL_STATES and len(held) < 2 and not (
+                    gained is not None and (gained.get(s) or lost.get(s))):
+                hidden += 1
+                continue
             items.append(f"{s} {name} {extra}".rstrip())
-        out[c] = "; ".join(items)
+        out[c] = "; ".join(items) + (f"; +{hidden} smaller" if hidden else "")
     return out
 
 
@@ -1137,6 +1236,7 @@ def _sidecar_text(drawn: _Drawn, png: Path, mode: str) -> str:
              f"y {drawn.crop[1]}-{drawn.crop[3]} (map pixels).",
              f"Legend: {drawn.legend}"]
     lines += [f"{s}." for s in drawn.stats]
+    lines += drawn.extra_lines
     lines += ["", f"## Grid: columns A-{chr(64 + gx)} left to right, rows 1-{gy} top to bottom",
               "Each state is listed once, in the cell holding most of it: id, name, controller"
               + (" (owner if different), split = provinces per controller" if mode in ("control", "momentum")
@@ -1157,6 +1257,7 @@ def _static(layer=None, playset=None) -> _Static:
     layer = _layer_for(playset, layer) if playset is not None else layer
     colours = country_colours(playset) if playset is not None else {}
     names = place_names(playset) if playset is not None else {}
+    _vp_anchors(layer)
     return _Static(layer, load_raster(layer), colours, names, playset)
 
 
