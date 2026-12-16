@@ -34,6 +34,10 @@ from pathlib import Path
 
 #: Feature modules under hoi4_harness, imported by load(). One line per feature.
 PLUGINS: tuple[str, ...] = (
+    "faction_detail",
+    "game_rules_info",
+    "leader_info",
+    "projects_raids",
 )
 
 
