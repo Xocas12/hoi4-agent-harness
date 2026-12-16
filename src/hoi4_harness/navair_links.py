@@ -28,10 +28,10 @@ FOG_ITEMS: dict[str, tuple[str, str]] = {
     "NAVY_FLEET_COUNT": ("navy", "00_defines.lua:4108-4110"),
     "NAVY_TASKFORCE_COUNT": ("navy", "00_defines.lua:4112-4114"),
     "NAVY_SHIP_COUNT": ("navy", "00_defines.lua:4116-4118"),
-    "NAVY_SHIP_TYPE_COUNT": ("navy", "00_defines.lua:4120-4123 (category types shown from 0.1)"),
+    "NAVY_SHIP_TYPE_COUNT": ("navy", "00_defines.lua:4121-4123 (category types shown from 0.1, :4120)"),
     "NAVY_DEPLOYED_MANPOWER_COUNT": ("navy", "00_defines.lua:4126-4128"),
     "AIR_AIRWING_COUNT": ("air", "00_defines.lua:4132-4134"),
-    "AIR_WING_TYPE_COUNT": ("air", "00_defines.lua:4136-4139 (classes shown from 0.3)"),
+    "AIR_WING_TYPE_COUNT": ("air", "00_defines.lua:4137-4139 (classes shown from 0.3, :4136)"),
     "AIR_DEPLOYED_MANPOWER_COUNT": ("air", "00_defines.lua:4141-4143"),
 }
 

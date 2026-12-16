@@ -542,7 +542,7 @@ def spotted(data: dict, me: str, friends: set[str], foes: set[str], provinces: d
     or a partner's on it past the defines' thresholds; or a surface force in a sea region where our
     or a partner's ships are or our search planes fly, which counts as ``low``). Faction partners
     share what they see. Submarine-only forces only by a spotting process or in combat."""
-    ours = [tf for tf in data["fleets"] if tf["tag"] == me or tf["tag"] in friends]
+    ours = [tf for tf in data["fleets"] if (tf["tag"] == me or tf["tag"] in friends) and tf["count"]]
     watched = {provinces.get(tf["location"]) for tf in ours} - {None}
     for tag, rows in data["air"].items():
         if tag == me or tag in friends:

@@ -36,8 +36,9 @@ WRONG = [
 ]
 
 
-def test_there_are_53_kinds_and_4_are_not_tools():
-    assert len(tools.kinds(include_refused=True)) == 53
+def test_there_are_56_kinds_and_4_are_not_tools():
+    # 53 + Track 9a's coast_defense, naval_blockade, navy_reflex
+    assert len(tools.kinds(include_refused=True)) == 56
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:
         assert kind not in offered
