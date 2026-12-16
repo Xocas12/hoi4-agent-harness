@@ -1,0 +1,532 @@
+# The world file: everything a player can see, as files an LLM reads in parts
+
+Status: design plus a working prototype (`src/hoi4_harness/world_file.py`, `tests/test_world_file.py`).
+Nothing existing was changed. The sample in `docs/world-file-sample/` was built from a real
+single-player game (person on GER, LLM on SOV, HOI4 1.20.2) on 2026-12-16.
+
+The requirement list is the SEE items of [player-surface-checklist.md](player-surface-checklist.md)
+(147 of them). Section 6 maps every one.
+
+## 1. What the model gets today, and what is wrong with it
+
+`baked.chat_once`, `speak_up` and `make_plan` (through `ask_looking`) give the model:
+
+1. The plan and the live state (`LiveView.text`, the log reader's `render_full`).
+2. `WorldWatch.text`: `world_public.government` + `OwnView.brief` + `world_public.brief`, one block
+   of prose. Measured on the sample game: 15,847 characters, about 4,000 tokens, sent whole on
+   every call.
+3. Up to 4 rounds of 6 `look` views, answered as JSON from the newest save. Everything looked at is
+   cut to 40,000 characters. Measured view sizes: `economy` 44,287 characters (438 trade routes),
+   `odds` 39,580, `divisions` 28,750, `occupation` 11,706. One look at `economy` already
+   overflows the cut.
+
+Four things are missing:
+
+- **No table of contents.** The model has a list of view names, not what is in each, how big it
+  is, how old it is, or whether it changed.
+- **No "what changed".** `WorldWatch.news` diffs the public facts of two saves, and `GameNews`
+  reports wars, focus changes and volunteers. Nothing says "the save still shows a civil war that
+  the log says ended yesterday".
+- **No search.** A model that wants to know who holds Sudetenland has no view to ask.
+- **Most of the world is one list.** `world_public.brief` prints at most 120 facts as sentences.
+  There is no line per country, and no page for a country outside the 16 the save reader parses.
+
+## 2. Layout
+
+One folder per LLM country, by default `<run_dir>/world/`. Markdown, UTF-8, LF. Many small files
+and one index, not one large file. A single file was rejected for three reasons: the model
+would have to be sent all of it (53,000 tokens on the sample) or the harness would have to cut it
+anyway; one atomic rewrite per week would touch 200 KB to change four lines; and "what changed
+since you looked" is naturally a per-file mark.
+
+```
+INDEX.md                 read first; always in the prompt (budget 9,000 characters)
+you/now.md               top bar, focus, research, resources, equipment gap, wars      LOG
+you/brief.md             the existing one-page brief (WorldObserver.brief_lines)       SAVE
+you/politics.md          parties, leaders, elections, laws, advisors, spirits          SAVE
+you/research.md          focus, research slots, doctrines, decisions                   SAVE
+you/economy.md           factories, lines, stockpile, need, resources, fuel, designs   SAVE+LOG
+you/army.md              templates, divisions by state, worst-off divisions, generals  SAVE
+you/fronts.md            fronts, battles, odds, pockets, borders, supply               SAVE
+you/navy-air.md          task forces and wings                                         SAVE
+you/intel.md             agency, networks, the intel ledger for every country          SAVE+LOG
+you/projects.md          special projects, facilities, scientists                      SAVE
+you/occupation.md        resistance, compliance, land lost, victory points             SAVE+LOG
+you/diplomacy.md         own wars, treaties, opinions, war goals, own faction          SAVE
+world/wars.md            every war as two sides, civil wars, war news since the save   SAVE+LOG
+world/treaties.md        guarantees, pacts, subjects, access, embargoes, volunteers    SAVE
+world/factions.md        every faction; goals and rules of yours and the person's      SAVE
+world/tension.md         tension percent (log) and who raised it (save)                SAVE+LOG
+world/countries.md       one line per country on the map                               SAVE
+world/map.md             states held by someone other than their owner                 SAVE
+countries/<TAG>.md       one page per country on the map (98 in the sample)            SAVE+LOG
+events.md                the message feed from the log; event windows from the save    LOG+SAVE
+changes.md               every fact that changed between two builds, newest first      BUILD
+.state.json              the builder's memory (facts, change log, read marks)
+```
+
+### The index
+
+`INDEX.md` is the only file the model always receives. In order:
+
+1. **Who and when.** "you play Russia (SOV); a person plays Germany (GER)", the build number, the
+   game date.
+2. **Freshness**, in one sentence: how far the log reaches, which save the save sections are and
+   how many days old it is, that the log wins where they disagree, and that foreign numbers are
+   intel-banded.
+3. **Now**: the first lines of `you/now.md` (the top bar).
+4. **Alerts**: what the game's alert strip would show, as far as the readers know it (section 6,
+   area 1), plus anything the log knows that the save contradicts (a war that ended, a country
+   annexed, a new war).
+5. **Changed since you last looked**: up to 24 entries of the change log since the read mark,
+   wars and governments first, at most 4 per file (12 for the event feed), with the count of the
+   rest.
+6. **Files**: one line per file: path, what is in it, source and date, size in tokens, and `*`
+   when its content changed since the read mark.
+7. **Countries**: one line for each country that matters to the reader (the person, enemies,
+   neighbours, faction partners, the seven majors): ideology, faction, "AT WAR WITH YOU", army
+   as intel shows it. Every other tag is listed by tag only.
+8. **How to look**: the three new views (section 5).
+
+### Each file
+
+The first two lines are the same everywhere:
+
+```
+# Economy and production
+source: save+log | as of 1938-06-01 (resources and equipment need: log 1938-06-19) | file: you/economy.md
+```
+
+Then compact lines. A view's answer is rendered by one generic function (`render`): `key: value`
+for a scalar, one line per list entry, two spaces of nesting, lists cut at a cap with the count of
+the rest, state ids turned into names. Dense lists use tags (`- FRA: BEL, CZE, ROM, YUG`), with
+the names in `world/countries.md`; a civil-war side is always written with its origin
+(`D07(SOV rebels)`). Wars are grouped into two sides per connected group of war relations
+(`CHI, GDC, GXC, NXM, SHX, SIC, XIC vs JAP, MAN (since 1937-07-04)`), which is 7 lines where
+`world_public.facts` needs 17 sentences.
+
+### Country pages and the one-table view
+
+`world/countries.md` answers "every country's industry and army" in one read: one line per
+country with ideology, faction, overlord, wars, divisions, factories civ/mil/dock, states owned
+and controlled, and current focus. 98 lines, 2,400 tokens.
+
+`countries/<TAG>.md` has public facts first (ideology, faction, wars, focus tree progress, every
+public fact that names it, the states it owns, what of its land others hold), then what the
+reader's intel shows. For the 16 countries `world.read_world` parses (the reader, the person,
+enemies, neighbours, faction partners) the page adds politics, stockpile, navy, air and treaties
+from the existing views. For the rest it says in one line that they were not read in detail.
+Median page 1,090 characters; a detailed page up to 3,800.
+
+### Size, measured on the sample (4 characters per token)
+
+| part | files | characters | ~tokens |
+|---|---|---|---|
+| `INDEX.md` | 1 | 8,624 | 2,160 |
+| `you/` | 12 | 45,784 | 11,450 |
+| `world/` | 6 | 14,324 | 3,580 |
+| `events.md`, `changes.md` | 2 | 18,841 | 4,710 |
+| `countries/` | 98 | 125,059 | 31,270 |
+| **all** | **119** | **212,632** | **53,160** |
+
+213 KB on disk. The largest file is `you/army.md` (13,202 characters, two pages). The estimate of
+4 characters per token is rough: tag-and-number lines run nearer 3, prose nearer 4.5. Nothing in
+the design depends on it.
+
+Budgets the code enforces: the index is cut at 9,000 characters; a file is served in pages of
+12,000 characters so three fit under `ask_looking`'s 40,000-character cut; lists inside a file are
+capped (25 to 60 entries) and say how many were left out.
+
+## 3. Freshness
+
+Two sources, two clocks. Every file names both.
+
+| source | written by the game | reaches the file | sections |
+|---|---|---|---|
+| game.log, LLM Bridge lines | daily or weekly (`cadence.py`) | within one poll (20 s) | `you/now.md`, `events.md`, tension percent, resource and equipment-need lines, the intel ledger's `(log)` lines, "since the save" in `world/wars.md` |
+| the text autosave | on the 1st of each month | 40 to 80 s after the game finishes writing it | everything else |
+| the game's files | never change in a session | read once | names of countries, states, events |
+
+Rules the builder follows:
+
+- A file's `as of` is the game date of its data, not the time it was written. A mixed file gives
+  both.
+- The index says how many days old the save is. In the sample's first build the log was at
+  1938-01-27 and the save at 1938-01-01: the save sections showed a civil war with 12 enemy
+  divisions in contact, and the log had "SOV annexed D07" on 01-26. The index's Alerts carried
+  that line and `world/wars.md` listed it under "Since the save: the lists above do not have
+  these yet".
+- The save is only read in the version `WorldObserver` accepted. The game overwrites
+  `autosave.hoi4` in place, and `world.newest_save` refuses a save dated after the last log
+  line, so for up to one telemetry interval the file on disk is newer than the picture. The
+  public half waits for the same version, so one build never mixes two saves.
+- A file whose text did not change is not rewritten, so its modification time is the last time
+  its content changed.
+
+## 4. Changes since the last look
+
+Each section declares **facts**: a label that exists (`law civilian_economy`, `war between Japan
+(JAP) and China (CHI)`, `Slovakia (SLO) exists`) or a label with a reading (`national focus`,
+`states owned by Poland (POL)`, `fuel stock`). On each build the facts of each file are compared
+with the last build's:
+
+- a label that appeared: `new: ...`; one that disappeared: `ended: ...`;
+- a reading that moved: `label: old -> new`. A number has a tolerance (stability 3 points, manpower
+  15%, divisions 5%). Inside it nothing is reported and the old value is kept, so a slow drift
+  is reported once it adds up.
+
+Log events are added as they arrive, de-duplicated by date, kind and text, and a run of the same
+thing on one day is folded: the peace that ended the sample's civil war is one line, "SOV took
+control from D07 (90 states: Altai Krai, Leningrad, Murmansk, Arkhangelsk, +86 more)", not 90.
+
+Every entry has the game date of its source (the log's day, or the save's date for a save fact),
+its source, and its file. `changes.md` is the whole log, newest first, 1,500 entries kept.
+
+The first build is the baseline and reports nothing. A section whose source is missing (no save
+yet) keeps its old facts instead of reporting everything as ended.
+
+**The read mark.** `WorldFile.mark_read()` records the last change the model was shown and the
+content hash of every file. The index's "Changed since you last looked" and the `*` marks are
+relative to it. The consumer calls it after a model call that carried the index. In the sample
+the model "looked" at 1938-01-27 and next at 1938-06-23: 152 entries, of which the index shows
+24 (the civil war ending, four annexations, ruling parties changing, ships 43 -> 59, planes
+379 -> 1154) and names `changes.md` for the other 128.
+
+## 5. How the model reads it
+
+Index always, files on demand. The whole tree is never sent.
+
+`WorldFile.text()` returns the index: it goes where `WorldWatch.text` goes today (the `world`
+argument of `chat_once`, `speak_up`, `make_plan`). `WorldFile.lookup(view, id)` has the signature
+`ask_looking` already calls, and adds:
+
+| look | answer |
+|---|---|
+| `{"view": "file", "id": "you/economy.md"}` | that file; a long one in pages (`"id": "you/army.md#2"`) |
+| `{"view": "file", "id": "GER"}` (or `"germany"`, or `"economy"`) | the country page, or the file with that name |
+| `{"view": "find", "id": "Sudetenland"}` | up to 40 `path:line: text` hits across every file |
+| `{"view": "changes"}` | the change log |
+| any other view | passed to the existing lookup (`WorldWatch.query`), so `divisions`, `odds`, `state id=...`, `public id=TAG` still work |
+
+Cost per call on the sample: the index is about 2,160 tokens against 3,960 for today's context,
+and it also lists the changes and every file. A look at the economy is 2,400 tokens of text
+against 44,000 characters of JSON that is cut before the model reads the end of it.
+
+### Wiring (not done here: it touches `baked.py` and `cli.py`)
+
+In `cmd_baked` and `game_context`, after the `WorldWatch` is built:
+
+```python
+from .world_file import WorldFile
+files = WorldFile(run_dir / "world", tag, player, save_dir=user / "save games",
+                  log_path=game_log, game_dir=Path(args.game_dir), index=channel.index,
+                  run_dir=run_dir, fallback=watch.query).start()
+# then: world=files.text() or watch.text, lookup=files.lookup; files.mark_read() after each reply
+```
+
+and one sentence in `baked.LOOK_VIEWS` naming `file`, `find` and `changes` (until then the
+index's last section teaches them, which is why it is in the index). `WorldWatch` stays as the
+fallback for the old views. `WorldFile` builds its own `WorldObserver`; sharing `OwnView`'s
+would save the second parse of the save and is the first thing to do when wiring it.
+
+What it replaces: `WorldWatch.text` as the context. What it adds: the index, per-country pages,
+search, the change log, the read mark. What it leaves alone: the plan, the chat, `GameNews`
+(whose notes become redundant with the index's change list, but they also decide when to speak).
+
+It can also run by itself, which is how the sample was made:
+
+```
+python -m hoi4_harness.world_file --tag SOV --player GER --out runs/baked-sov/world \
+    --game-dir "C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV" --watch 20
+```
+
+## 6. The checklist's SEE items
+
+F = in the file. P = partly; the note says what is missing. R = a definition, not world state:
+it stays in `baked.reference` (the sheet in the system prompt). N = not in the file; the note says
+why. "new reader" means the save has it and nothing parses it; "not saved" means only a new mod
+log line can supply it.
+
+| # | SEE item | | where, or why not |
+|---|---|---|---|
+| 1.1 | Political power stock | F | `you/now.md` (log), `you/economy.md` (save) |
+| 1.2 | PP daily gain and breakdown | P | `now`: net per day over 30 days from the log. The breakdown is not saved |
+| 1.3 | Stability and war support | F | `now` |
+| 1.4 | Stability and war support breakdown | N | new reader (`being_bombed_support_penalty` and the like) |
+| 1.5 | Manpower available | F | `now` |
+| 1.6 | Manpower breakdown | P | `economy`: available and not yet recruitable. In training and deployed: new reader |
+| 1.7 | Factory counts | F | `now` |
+| 1.8 | Civilian factories free vs committed | P | `now`: the trade share. Consumer goods and construction split: not saved |
+| 1.9 | Fuel stock and capacity | F | `economy` |
+| 1.10 | Logistics fulfilment | P | `fronts`, Supply: trucks held and wanted. Trains and the ratio: new reader |
+| 1.11 | Convoys | F | `economy` |
+| 1.12 | Command power | F | `economy` |
+| 1.13 | Army, navy, air experience | F | `army`, Templates |
+| 1.14 | Nuclear bombs | F | `economy` |
+| 1.15 | World tension percent | F | `now`, `world/tension.md` (log) |
+| 1.16 | World tension contributors | F | `world/tension.md` |
+| 1.17 | Alerts strip | P | index Alerts: no focus, idle research slot, equipment short, low supply, cut-off divisions, surrender progress, the save contradicted by the log. Idle factories, unused XP, decision available, army without commander: not derived |
+| 1.18 | Message log | P | `events.md`: states changing hands, wars, capitulations, annexations, landings, nukes, captured operatives, party changes, focus, research and construction done. Unit arrivals and battle results are not logged |
+| 1.19 | Date | F | index |
+| 2.1 | Owner and controller of any state | F | country pages (states owned, held by others), `world/map.md`, `find` by state name |
+| 2.2 | Border states: holder and terrain | F | `fronts` |
+| 2.3 | Terrain of any province | N | the map layer has it; only border states and battle provinces print it |
+| 2.4 | Rivers, straits, crossings | P | `fronts`, odds: "every approach crosses a river". No river map |
+| 2.5 | Ideology of every country | F | `world/countries.md` |
+| 2.6 | Diplomacy map mode | F | country page (public facts), `world/treaties.md` |
+| 2.7 | Factions map mode | F | `world/factions.md` |
+| 2.8 | Resistance and compliance | F | `you/occupation.md` |
+| 2.9 | Resources of each state | N | new reader (`states.<id>.resources`) |
+| 2.10 | Population per state | N | `StatePicture.manpower` is read; no view prints it |
+| 2.11 | Infrastructure and railways (own) | F | `fronts`, Supply |
+| 2.12 | Supply per province | N | not saved |
+| 2.13 | Strategic navy map mode | N | new reader (`strategic_navy`) |
+| 2.14 | Air superiority per region | F | `you/brief.md` (an estimate, as in the reader) |
+| 2.15 | Operatives map mode | F | `you/intel.md`, networks |
+| 2.16 | Weather | N | new reader for temperature; weather events not saved |
+| 2.17 | State details | N | new reader (category, slots, cores, DMZ) |
+| 2.18 | Victory points | F | `occupation`, `brief` |
+| 3.1 | Own divisions | F | `army`: by state, and the 25 worst; the rest through `view=divisions` |
+| 3.2 | Own battles | F | `fronts`, Battles |
+| 3.3 | Battle odds and combat detail | F | `fronts`: best approach per sector, tactics and damage per battle |
+| 3.4 | Enemy divisions in contact | F | `army` ("facing"), the enemy's page |
+| 3.5 | Foreign army size and templates at intel | F | `world/countries.md` and every page: a range or unknown from the ledger; templates when the intel is exact |
+| 3.6 | Encirclements and pockets | F | `fronts`, Pockets |
+| 3.7 | How the front moved | F | `fronts` (front report across saves), `changes.md` (states changing hands, from the log) |
+| 3.8 | Naval and air losses | F | `brief` (printed when there are any) |
+| 3.9 | Land combat history | N | new reader (`combat_data_entry`) |
+| 4.1 | Ruling party, popularities, leaders | F | `politics` |
+| 4.2 | Elections | F | `politics` |
+| 4.3 | Laws in force | F | `politics` |
+| 4.4 | Law ids that can be taken | R | |
+| 4.5 | Hired advisors | F | `politics` |
+| 4.6 | Advisors that can be hired | R | |
+| 4.7 | National spirits: effects and days left | P | ids only |
+| 4.8 | Country leader and traits | P | party leaders by name; traits: new reader |
+| 4.9 | Balance of power | N | new reader (`power_balance`) |
+| 4.10 | Foreign ruling party | F | `world/countries.md` |
+| 4.11 | Foreign popularities, laws, advisors at intel | P | the 16 detailed pages; other countries are not parsed |
+| 5.1 | Focus tree | R | |
+| 5.2 | Current focus, progress, completed | F | `research`, `now` |
+| 5.3 | Exclusive branches, conditions, bypasses | N | definitions the sheet does not carry yet |
+| 5.4 | What each focus gives | N | same |
+| 5.5 | The other player's focus | F | every country's page and its line in `world/countries.md` |
+| 5.6 | Continuous focuses | N | new reader |
+| 6.1 | Decision ids | R | |
+| 6.2 | Active timed and available targeted decisions | F | `research` |
+| 6.3 | Decisions available now, cost, cooldown | N | needs a script probe |
+| 6.4 | Active missions and deadlines | P | `research`: timed entries with days left; not told apart from decisions |
+| 7.1 | Events the country receives | P | `events.md`: fire-once events since the previous save and those scheduled, with titles. Not the option taken, and repeatable events are not in `fired_event_names` |
+| 7.2 | News events | P | same source and limit |
+| 8.1 | Research slots | F | `research`, `now` |
+| 8.2 | Technology ids | R | |
+| 8.3 | Tech tree shape, days left | N | definitions; days left not saved |
+| 8.4 | Research bonuses held | N | new reader |
+| 8.5 | Doctrines | F | `research` |
+| 8.6 | Generals and admirals | F | `army`, Commanders |
+| 8.7 | Army, navy, air spirits | N | new reader |
+| 8.8 | Preferred tactic | N | new reader |
+| 9.1 | Production lines | F | `economy` |
+| 9.2 | Efficiency, output, shortfall, priority, MIO per line | N | new reader (`military_lines[]`) |
+| 9.3 | Stockpile and equipment in service | F | `economy` |
+| 9.4 | Equipment need against stock | F | `economy`, `now` (log) |
+| 9.5 | Production licences | N | new reader |
+| 10.1 | Construction queue | N | new reader. `events.md` has completions only |
+| 10.2 | Buildings and free slots per state | N | new reader |
+| 10.3 | States owned at the start | R | the page of the reader's country lists the states it owns now |
+| 11.1 | Own trade routes | F | `economy`, counted by partner and direction |
+| 11.2 | Resource balance per resource | F | `economy`, `now` (log) |
+| 11.3 | Possible trade partners | N | needs 2.9 |
+| 12.1 | Market offers and contracts | N | new reader (`equipment_market`) |
+| 13.1 | Hubs, railways, trucks, low supply | F | `fronts`, Supply |
+| 13.2 | Fuel | F | `economy`, and the trend in `brief` |
+| 13.3 | Trains | P | trains lost; count and wanted: new reader |
+| 13.4 | Stockpile history graphs | N | undecoded in the save. `changes.md` is the file's own history |
+| 14.1 | Training queue | N | new reader (`deployment`) |
+| 15.1 | Own templates | F | `army` |
+| 15.2 | Template stats | P | combat width only |
+| 15.3 | Battalion and equipment ids | R | |
+| 15.4 | Own equipment variants | P | `economy`, designs: modules and upgrades; no stats |
+| 15.5 | MIOs | P | names only |
+| 16.1 | Own armies, fronts, battle plans | N | new reader (`theatres`) |
+| 16.2 | Planning bonus per army | N | not saved |
+| 17.1 | Own fleets | F | `navy-air` |
+| 17.2 | Foreign fleets at intel | P | the 16 detailed pages |
+| 17.3 | Naval superiority, invasion capacity | N | new reader |
+| 18.1 | Own air wings | F | `navy-air` |
+| 18.2 | Air base overload | F | `brief` |
+| 18.3 | Air superiority per region | F | `brief` (estimate) |
+| 18.4 | Foreign air forces at intel | P | the 16 detailed pages |
+| 18.5 | Aces | N | new reader |
+| 19.1 | Own agency | F | `you/intel.md` |
+| 19.2 | Own networks | F | `you/intel.md` |
+| 19.3 | Intel ledger | F | `you/intel.md`: every country, from the save's ledger, overridden by the log's lines |
+| 19.4 | Foreign operatives against the country | P | the "operative captured" event; no reader for the rest |
+| 20.1 | Raids | N | new reader |
+| 20.2 | Railway guns | N | new reader |
+| 20.3 | Nuclear bombs held | F | `economy` |
+| 21.1 | Projects, facilities, scientists | F | `projects` |
+| 21.2 | Projects that can start, prototype choices | P | the count not started |
+| 22.1 | Treaties of countries read in full | F | `you/diplomacy.md`, detailed pages |
+| 22.2 | Public relations of every country | F | `world/wars.md`, `world/treaties.md`, pages |
+| 22.3 | Opinion of every country and why | P | `diplomacy`: opinions of 50 or more either way; no modifiers |
+| 22.4 | Pending proposals | N | new reader (`incoming_diplomatic_action`) |
+| 23.1 | Faction: members, goals, rules | F | `world/factions.md` |
+| 23.2 | Influence, initiative, contribution | N | new reader (`faction_system`) |
+| 23.3 | Power projection and ranking | N | not saved |
+| 23.4 | Faction theatres, joint research | N | new reader |
+| 24.1 | Own war goals | F | `diplomacy` |
+| 24.2 | Justification in progress | P | the log's justification pulse in `events.md`; no days left |
+| 24.3 | Others justifying against the country | P | same pulse when the target is the reader; not from the save |
+| 24.4 | Tension thresholds | P | the percent. What each ideology may do at it is a rule, not state |
+| 25.1 | The peace conference | P | "started" and "ended" in `events.md`, and the result as states changing hands. Scores and demands: the mod line was removed |
+| 26.1 | Resistance, compliance, land lost, occupation law | F | `occupation` |
+| 26.2 | Garrison need, resistance attacks | P | need from the log (`now`, `occupation`); attacks: new reader |
+| 26.3 | Collaboration | N | new reader |
+| 27.1 | Own subjects and autonomy level | F | `diplomacy`, `world/treaties.md` |
+| 27.2 | Autonomy progress | N | not saved |
+| 27.3 | Governments in exile | N | new reader |
+| 28.1 | Volunteers worldwide | F | `world/treaties.md` |
+| 28.2 | Own divisions abroad | F | `brief` |
+| 28.3 | Lend-lease flows | P | own relations and the detailed pages |
+| 28.4 | Expeditionary forces | N | new reader |
+| 29.1 | Civil wars and their sides | F | `world/wars.md`, index Alerts when it is yours |
+| 29.2 | A country's slide towards civil war | P | party support on the 16 detailed pages, at civilian intel |
+| 30.1 | Commanders | F | `army` |
+| 30.2 | Advisors hired | F | `politics` |
+| 30.3 | Commanders available to hire | N | definitions |
+| 30.4 | Trait progress of commanders | P | traits; no progress |
+
+Counts: F 69, P 30, R 7, N 41 (147 items). So 99 of 147 are in the file in full or in part,
+7 are definitions that stay in the reference sheet, and 41 are not covered.
+
+The 41 N items fall in three groups:
+
+- **Not in the save, no log line (5):** supply per province (2.12), decisions available now (6.3),
+  planning bonus (16.2), power projection (23.3), autonomy progress (27.2). The same holds for the
+  missing halves of several P items (the PP and consumer-goods breakdowns, days left on research
+  and justification, peace conference scores). Each needs a flat, cheap mod line and a relaunch.
+  The file gets them for free once `logtail` parses them into `GameState`, because `you/now.md`
+  is `render_full`.
+- **In the save or the map layer, no reader or no view prints it (32):** the largest in value are
+  the construction queue and per-state buildings (10.1, 10.2), production-line efficiency (9.2),
+  the training queue (14.1), armies and battle plans (16.1), balance of power (4.9), pending
+  proposals (22.4), faction influence (23.2), state resources (2.9, which also gives 11.3). A
+  new reader that returns a dict slots in as one more section builder.
+- **Definitions the reference sheet does not carry yet (4):** focus exclusions and rewards (5.3,
+  5.4), tech tree shape (8.3), the commander pool (30.3).
+
+## 7. Intel
+
+The file never computes a foreign number of its own:
+
+- Division totals, factories, production and the stockpile, navy, air and politics of the 16
+  parsed countries come out of `world.picture` and the `world_full` views, already filtered.
+- For every other country, `world/countries.md` and the page show the division count
+  (`world_public.Country.divisions`) and the factory counts (`World.factories`) through
+  `intel.shown`, with the same seed strings `world._foreign` uses, so the page and
+  `view=country` print the same range.
+- The intel value is the log's line when the mod wrote one for that country (23 countries in the
+  sample), else the save's ledger (`countries.<me>.intel.intel`, read by `read_ledger`, the one
+  piece of save parsing in the module). With neither, the number is "unknown".
+- Public facts are printed in full: wars, treaties, factions, ideology, focus trees, who owns
+  and controls each state, volunteers.
+
+Tests hold this: at 2% army intel the page says "at least 2 seen" (the two divisions on the
+border), at 50% a range that is not the bare true number, at 90% the number.
+
+One judgement call to confirm: factory counts per country follow civilian intel, as in
+`world._foreign`. In the game a player can also click a foreign state and read its buildings, so
+this is stricter than the game for countries the reader borders.
+
+## 8. The update loop
+
+`WorldFile.refresh()` does one pass; `start(poll_seconds=20)` runs it in a daemon thread, the way
+`WorldWatch` runs today.
+
+1. **Log.** `LogTailAdapter.read_state()` reads from where it stopped. 0.0 to 0.4 s.
+2. **Save.** `WorldObserver.picture()` rereads only when the newest save changed. Then
+   `world_public.read` and the ledger, only for that version.
+3. **Render** every section from what is in memory: 0.4 to 1.0 s.
+4. **Diff** the facts, append to the change log.
+5. **Write** the files whose content hash changed, each through a temporary file in the same
+   folder and `os.replace` (retried on Windows when a reader holds the old file open). The index
+   is written last, so it never names a file that is not complete on disk. The state file last
+   of all. A build that changes nothing writes nothing and keeps its build number.
+
+Measured on this PC with the game running (65 MB saves, 2.2 to 2.6 MB log):
+
+| pass | wall time | files rewritten |
+|---|---|---|
+| playset index, once per process | 1.7 to 3.6 s | |
+| first build, or a new save | 38 to 78 s over eight runs (own picture 22 to 51 s, public pass 13 to 28 s) | all 119 |
+| new log lines only (two weeks of them) | 1.6 s | 10 |
+| nothing new | 0.5 to 1.1 s | 0 |
+
+The spread on a new save is load from the game. It is two full passes over the save where one
+would do, plus two more reads of the text inside `brief_lines` (events, AI intentions). At speed
+5 a game month can pass in under a minute, so at full speed the save sections can lag one save
+behind; the index says how old they are either way. `lookup` and `text` are answered from memory
+and never wait for a build.
+
+Failure handling: a section that raises becomes `errors/<name>.md` with the error and costs no
+other file; a reader problem (binary save, unreadable ledger) is a line under Alerts; a missing
+source leaves its files saying why ("No text save of this campaign has been read yet...").
+
+## 9. The sample
+
+`docs/world-file-sample/` is the tree after three builds on real data, cut to 28 files: the
+index, every `you/` and `world/` file, `events.md`, `changes.md`, and 6 of the 98 country pages
+(GER, POL, JAP, FRA, D05 as detailed pages; BRA as one that is not). The full tree is 119 files,
+212,632 characters. `INDEX-first-build.md` is the index of the first build.
+
+1. Save of 1938-01-01, log to 1938-01-27. First build; then the read mark was set.
+2. Save of 1938-06-01, log to 1938-06-09 (the autosaves in between were overwritten): 150
+   changes.
+3. Same save, log to 1938-06-23: 2 more.
+
+Things the sample shows that are the readers', not the file's:
+
+- `world_public.country_names` takes the first localisation line for a tag, so Manchukuo prints
+  as "China (MAN)" and the USSR as "Russia".
+- The "ruling party changed" event has lost its country by the time `logtail` has turned it into
+  text ("ruling_party"). `world/countries.md` reports the change itself one save later.
+- The save's factory count for the reader is by owned states (3 civ in January, when SOV owned 11
+  states and controlled 55); the log's is what the country can use (51).
+- The brief's wording belongs to the rival harness ("inspect_world view=divisions",
+  "queue_province_building"): tools a baked-plan model does not have.
+
+## 10. Open questions
+
+1. **One observer or two.** Wired as in section 5, `OwnView` and `WorldFile` each parse the save.
+   Passing one `WorldObserver` to both halves the save cost. Should `WorldFile` take over
+   `WorldWatch`'s job entirely (it already has the public world), leaving `WorldWatch` only as the
+   `public` view?
+2. **One pass over the save.** `read_world`, `world_public.read`, `save_events` and `ai_intent`
+   each read the 65 MB text. A shared text and one tokenising pass would bring a new save to
+   perhaps 25 s. Worth it only if the lag at speed 5 matters in play.
+3. **The 16-country cap.** `world.MAX_COUNTRIES` decides which pages are detailed. A Soviet
+   reader has more than 16 neighbours and enemies, so a major like Japan can fall outside it (in
+   the sample it did not). Should the majors always be parsed, and the cap raised at 0.25 s each?
+4. **Whose read mark.** One mark per `WorldFile` (`reader="llm"`). `chat_once` and `speak_up`
+   are the same model, so one mark is right for them; a plan rewrite (`make_plan`) probably wants
+   its own, since it should see everything since the last plan, not since the last chat line.
+5. **The save refused for up to a week.** `world.newest_save` drops a save dated after the last
+   log line. With weekly telemetry the new month's save is ignored until the next log tick. The
+   fix belongs in `world.py` (allow one telemetry interval), not here.
+6. **How much of the change log is noise.** Focus changes of every watched country arrive once a
+   month (about 20 lines). They are ranked last in the index and capped per file, but a model
+   reading `changes.md` whole gets them. Drop them, or keep them only for the person's country?
+7. **Factories of far countries**: civilian intel (as now) or always visible, as on the map?
+   Section 7.
+8. **Events.** Only fire-once events are in `fired_event_names`, and the reader keeps those about
+   the country or world news. Between the two sample saves 12 fired and none passed the filter.
+   Whether to list all of them, and how to see repeatable events, is open (a mod line on
+   `on_event` is not available; an `evt` line per event id would be one line each in the event
+   files).
+9. **Next readers.** In order of value for play: construction queue and buildings per state,
+   production-line efficiency, training queue, armies and battle plans, balance of power, pending
+   proposals, state resources. All are single country-block reads.
+10. **Where the tree lives.** `<run_dir>/world/` keeps it with the plan and the chat. It is also
+    the natural thing to show the person after a game ("what did the AI know on this date"), which
+    would mean keeping one copy per save instead of overwriting. Not built.
