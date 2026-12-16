@@ -386,7 +386,8 @@ class FakeGame:
             b0 = modgen.BEACON_BASE + modgen.BEACON_SLOT * slot
             for region in (1, 2, 3):
                 for _ in range(40):          # static values in every register's range
-                    value = d0 + rng.randrange(modgen.DISC_STRIDE, modgen.DISC_STRIDE * len(modgen.MB_REGISTERS))
+                    value = d0 + rng.randrange(modgen.DISC_STRIDE,
+                                               modgen.DISC_STRIDE * len(modgen.MB_REGISTERS))
                     self.mem.plant(region, rng.randrange(0, (1 << 20) // width - 1) * width, value, encoding)
                 for _ in range(10):
                     self.mem.plant(region, rng.randrange(0, (1 << 20) // width - 1) * width,

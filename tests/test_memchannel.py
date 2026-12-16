@@ -186,7 +186,8 @@ def test_generated_ops_run_through_the_dispatch(tmp_path):
                            laws=("law_x", "law_y"))
     ops = [
         mb_ops.LiveOp("research", (mb_ops.Arg("technology", "technologies"),), op=10,
-                      effect_body=lambda tag, a: f"llmb_test_op = {10 + tables.technologies.index(a['technology'])}"),
+                      effect_body=lambda tag, a: "llmb_test_op = "
+                      f"{10 + tables.technologies.index(a['technology'])}"),
         mb_ops.LiveOp("law", (mb_ops.Arg("law", "laws"),), op=11,
                       effect_body=lambda tag, a: "llmb_test_op = 99",
                       cost=lambda tag, a: 9999.0),

@@ -31,6 +31,9 @@ STRUCTURAL = {
     "else_if": "if's alternative; used across vanilla",
     "AND": "trigger combinator (triggers_documentation.md has `and` only in lowercase form)",
     "tooltip": "display-only parameter of iterators and triggers",
+    "ELSE": "the uppercase form vanilla writes inside triggers (128 files under common/; law guards "
+            "the baked compiler copies from common/ideas carry it)",
+    "ELSE_IF": "the uppercase else_if vanilla writes next to ELSE",
 }
 #: Scope keywords (script_concept_documentation.md, "Supported Targets" lines of every entry).
 SCOPES = {"ROOT", "THIS", "PREV", "FROM", "OWNER", "CONTROLLER", "CAPITAL", "OCCUPIED"}
@@ -40,7 +43,8 @@ LOOP_PARAMS = {"start", "end", "compare", "add", "value", "break", "limit"}
 ITERATOR_PARAMS = {"tooltip", "random_select", "display_individual_scopes", "include_invisible"}
 LOOPS = {"for_loop_effect", "while_loop_effect"}
 #: Effects whose body holds more effects or triggers.
-CONTAINERS = {"if", "else_if", "else", "limit", "AND", "OR", "NOT", "hidden_effect", "hidden_trigger",
+CONTAINERS = {"if", "else_if", "else", "ELSE", "ELSE_IF", "limit", "AND", "OR", "NOT", "hidden_effect",
+              "hidden_trigger",
               "custom_trigger_tooltip", "custom_effect_tooltip", "count_triggers"}
 #: Event and decision keys that hold effects or triggers, and those that hold neither.
 EVENT_BODIES = {"immediate", "trigger", "option", "mean_time_to_happen"}
@@ -192,11 +196,24 @@ class Checker:
                             self.statements(rel, inner, f"{name}/{part}")
 
 
+def playset_defined(game_dir: Path) -> set[str]:
+    """Scripted effects and triggers the game itself defines (common/scripted_*): the law and
+    decision guards the baked compiler copies from vanilla call them."""
+    names: set[str] = set()
+    for folder in ("common/scripted_effects", "common/scripted_triggers"):
+        for path in sorted((Path(game_dir) / folder).glob("*.txt")):
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            names.update(m.group(1) for m in re.finditer(r"(?m)^([A-Za-z_][\w.]*)\s*=\s*\{", text))
+    return names
+
+
 def check(mod_dir: Path, documented: dict[str, str] | None = None,
-          extra: Iterable[tuple[str, str]] = ()) -> Checker:
-    """Walk the mod (plus ``extra`` (path, text) files, e.g. generated at install)."""
+          extra: Iterable[tuple[str, str]] = (), also_defined: Iterable[str] = ()) -> Checker:
+    """Walk the mod (plus ``extra`` (path, text) files, e.g. generated at install).
+    ``also_defined``: scripted effects/triggers the playset defines (``playset_defined``)."""
     files = _files(mod_dir, extra)
-    checker = Checker(documented if documented is not None else load_snapshot(), defined_names(files))
+    checker = Checker(documented if documented is not None else load_snapshot(),
+                      defined_names(files) | set(also_defined))
     for rel, text in files:
         checker.file(rel, text)
     return checker
