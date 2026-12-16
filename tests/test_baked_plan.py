@@ -72,10 +72,10 @@ def test_compile_rules_cost_and_refusals():
             "llm_bridge_raise_protect = yes set_country_flag = llmb_plan_open_1 }") in text
     # The law waits for its price, and its done-flag is set inside the game's own guard, so a
     # week the guard fails it is tried again.
-    assert ("if = { limit = { NOT = { has_country_flag = llmb_done_pabc123 } has_political_power > 149.99 } "
+    assert ("if = { limit = { NOT = { has_country_flag = llmb_plan_mob_1 } has_political_power > 149.99 } "
             "if = { limit = { has_war_support > 0.5 } add_ideas = partial_economic_mobilisation "
-            'set_country_flag = llmb_done_pabc123 log = "LLMB|v5|click|pabc123" } }') in text
-    assert ('if = { limit = { has_country_flag = llmb_done_pabc123 } set_country_flag = llmb_plan_mob '
+            'set_country_flag = llmb_plan_mob_1 log = "LLMB|v5|click|pabc123" } }') in text
+    assert ('if = { limit = { has_country_flag = llmb_plan_mob_1 } set_country_flag = llmb_plan_mob '
             'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule=mob|done" }') in text
     assert ('if = { limit = { NOT = { has_country_flag = llmb_plan_mob_on } } set_country_flag = '
             'llmb_plan_mob_on log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule=mob" }') in text

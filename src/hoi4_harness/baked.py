@@ -206,17 +206,17 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
 _MARKER = re.compile(r'log = "LLMB\|v5\|click\|(?P<nonce>[A-Za-z0-9]+)"')
 
 
-def _done_flag(body: str, fallback: str) -> tuple[str, str]:
-    """``body`` with a done-flag set where the order is known to have run, and that flag.
+def _done_flag(body: str, done: str) -> tuple[str, str]:
+    """``body`` with the done-flag ``done`` set where the order is known to have run.
 
     An order the console channel guards (a law's conditions, a decision's, an advisor's) logs
     its marker inside the guard: the flag is set right there, so a week the guard fails leaves
     it unset and the rule tries again the next week. An order with no marker is done once run.
-    """
+    The flag is named after the rule and the order's place in it, not the marker (a new nonce
+    each compile), so a plan compiled again keeps a saved game's progress."""
     match = _MARKER.search(body)
     if match is None:
-        return f"{body} set_country_flag = {fallback}", fallback
-    done = f"llmb_done_{match.group('nonce')}"
+        return f"{body} set_country_flag = {done}", done
     return body[:match.start()] + f"set_country_flag = {done} " + body[match.start():], done
 
 
@@ -321,9 +321,9 @@ def system_prompt(tag: str, player: str) -> str:
         if spec is not None:
             specs.append(f"- {name}: {spec.description}\n  arguments: {json.dumps(spec.parameters)}")
     conditions = "\n".join(f"- {k}: {v}" for k, v in CONDITIONS.items())
-    return f"""You are the strategist of {tag} in Hearts of Iron IV 1.20 (vanilla). A person plays {player}
-in the same single-player game, starting 1936. You want {tag} to do as well as it can, and to beat {player} if
-it comes to war.
+    return f"""You are a player in a game of Hearts of Iron IV 1.20 (vanilla), starting 1936.
+You play {tag}; another player, a person, plays {player}. Play {tag} the way a good human
+player would: to win, by your own judgement.
 
 You cannot act while the game runs. Instead you write a plan before it starts, and the harness compiles
 it into the game: a list of rules, each checked once a week in {tag}'s scope. A rule runs its orders the first
@@ -425,14 +425,14 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
     history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-20:]
     state = latest_state(log_path, tag)
     request = (
-        f"The person playing {player} is talking to you ({tag}) in a chat beside the game. Your plan "
-        f"in force:\n{json.dumps(plan)}\n\n"
+        f"The other player ({player}) wrote to you in the game's chat. You play {tag}. Your plan in "
+        f"force:\n{json.dumps(plan)}\n\n"
         + (f"{tag}'s latest state line from the game: {state}\n\n" if state else "")
-        + "The conversation (newest last):\n" + "\n".join(history)
-        + "\n\nAnswer in character as the leadership of " + tag + ". Talk is free and binds nobody; "
-        "you may bluff. If what you learned should change your plan, include the whole revised plan; "
-        "it takes effect the next time the game is launched, not now. Reply with one JSON object: "
-        '{"reply": "your message to the person", "rules": [...] (only if you revise the plan), '
+        + "The chat (newest last):\n" + "\n".join(history)
+        + "\n\nReply as yourself, a player in this game talking to another player. What you say, "
+        "what you promise, whether you keep it, and whether you change your plan is your call. "
+        "A revised plan takes effect the next time the game is launched, not now. Reply with one "
+        'JSON object: {"reply": "your message", "rules": [...] (only if you revise your plan), '
         '"summary": "..." (only with rules)}')
     data = ask(client, tag, player, request)
     chat.mark_seen()
