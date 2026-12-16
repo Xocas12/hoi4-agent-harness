@@ -44,7 +44,7 @@ from .actions.registry import ToolSpec
 
 __all__ = [
     "CANNOT_DO", "CHAT_SCHEMA", "PLAN_SCHEMA", "RULE_SCHEMA", "Outcome", "ToolHost", "ToolServer",
-    "ToolSpec", "cannot_do_text", "chat_specs", "check", "compile_with_channel", "kinds",
+    "ToolSpec", "cannot_do_text", "chat_specs", "check", "coerce", "compile_with_channel", "kinds",
     "make_mcp_config", "order_schema", "order_specs", "shape", "to_mcp", "to_sdk", "validate",
     "write_reference", "write_views",
 ]
@@ -329,6 +329,41 @@ def check(value, schema: dict, path: str = "") -> list[str]:
     return errors
 
 
+def coerce(value, schema: dict):
+    """``value`` with the harmless mismatches a model makes put right: a number where the schema
+    wants a string id (``state: 219``), a whole-number string or float where it wants an integer,
+    ``"true"``/``"false"`` for a boolean. Anything else is left for ``check`` to refuse."""
+    if not isinstance(schema, dict):
+        return value
+    kind = schema.get("type")
+    kinds_ = kind if isinstance(kind, list) else [kind] if kind else []
+    if isinstance(value, dict):
+        props = schema.get("properties") or {}
+        extra = schema.get("additionalProperties")
+        return {k: coerce(v, props.get(k) or (extra if isinstance(extra, dict) else {}))
+                for k, v in value.items()}
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        return [coerce(v, schema["items"]) for v in value]
+    if any(_is(value, k) for k in kinds_) and not (
+            "integer" in kinds_ and isinstance(value, float)):
+        return value
+    if "string" in kinds_ and isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if "integer" in kinds_:
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        if isinstance(value, str) and re.fullmatch(r"-?\d+", value.strip()):
+            return int(value.strip())
+    if "number" in kinds_ and isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return value
+    if "boolean" in kinds_ and isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    return value
+
+
 def _cannot_do_reason(kind: str) -> str:
     from . import hooks
 
@@ -547,6 +582,8 @@ class ToolHost:
         kind, args = order["name"], order.get("arguments")
         if args is None:
             args = {}
+        if kind in _sources() and kind not in CANNOT_DO and isinstance(args, dict):
+            args = coerce(args, order_schema(kind))
         errors = validate(kind, args)
         if errors:
             return False, f"{kind} refused: " + "; ".join(errors), {"refused": True}

@@ -1,0 +1,260 @@
+"""ClaudeSession against a fake stream-json child: flags, turns, deadline, kill, hold, rebuilds."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+from hoi4_harness.agent.llm.claude_session import ClaudeSession
+
+FAKE = textwrap.dedent(r'''
+    import json, os, sys, time, threading
+    out_lock = threading.Lock()
+    def emit(obj):
+        with out_lock:
+            sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
+    emit({"type": "system", "subtype": "init", "argv": sys.argv[1:],
+          "api_key": "ANTHROPIC_API_KEY" in os.environ, "cwd": os.getcwd()})
+    total = 0.0
+    interrupted = threading.Event()
+    pending = []
+    def answer(content):
+        global total
+        if isinstance(content, list):
+            text = " ".join(b.get("text", "") for b in content if b.get("type") == "text")
+            images = [b for b in content if b.get("type") == "image"]
+        else:
+            text, images = content, []
+        if images and os.environ.get("FAKE_REJECT_IMAGES"):
+            emit({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                  "errors": ["image content is not supported"], "num_turns": 0})
+            return
+        turns = 1
+        if text.startswith("READ "):
+            for path in text.split()[1:]:
+                emit({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "name": "Read", "input": {"file_path": path}}]}})
+                turns += 1
+        if text.startswith("SLOW"):
+            end = time.time() + float(text.split()[1])
+            while time.time() < end:
+                if interrupted.is_set() and "IGNORE" not in text:
+                    interrupted.clear()
+                    emit({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                          "num_turns": 1})
+                    return
+                time.sleep(0.02)
+        if text == "DIE":
+            sys.exit(3)
+        total += 0.01
+        tokens = int(text.split()[1]) if text.startswith("BIG") else 1000
+        reply = {"reply": f"echo:{text}", "images": len(images)}
+        emit({"type": "assistant", "message": {"content": [{"type": "text", "text": json.dumps(reply)}]}})
+        emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": turns,
+              "result": json.dumps(reply), "structured_output": reply, "total_cost_usd": total,
+              "usage": {"input_tokens": 10, "cache_read_input_tokens": tokens,
+                        "cache_creation_input_tokens": 0}, "permission_denials": []})
+    def reader():
+        for line in sys.stdin:
+            msg = json.loads(line)
+            if msg.get("type") == "control_request":
+                interrupted.set()
+                emit({"type": "control_response", "response": {"subtype": "success"}})
+                continue
+            pending.append(msg)
+        pending.append(None)
+    threading.Thread(target=reader, daemon=True).start()
+    while True:
+        if not pending:
+            time.sleep(0.01); continue
+        msg = pending.pop(0)
+        if msg is None:
+            break
+        answer(msg["message"]["content"])
+''')
+
+SCHEMA = {"type": "object", "properties": {"reply": {"type": "string"}}, "required": ["reply"]}
+
+
+@pytest.fixture
+def fake(tmp_path):
+    script = tmp_path / "fake_claude.py"
+    script.write_text(FAKE, encoding="utf-8")
+    return [sys.executable, str(script)]
+
+
+@pytest.fixture
+def tree(tmp_path):
+    root = tmp_path / "world" / "SOV-vs-GER"
+    (root / "you").mkdir(parents=True)
+    (root / "you" / "now.md").write_text("# Now\n", encoding="utf-8")
+    (root / "maps").mkdir()
+    (root / "maps" / "front.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    return root
+
+
+def session(fake, tree, **kw):
+    kw.setdefault("json_schema", SCHEMA)
+    return ClaudeSession("haiku", None, tree, cli=fake, **kw)
+
+
+def test_command_flags(fake, tree, tmp_path):
+    mcp = tmp_path / "mcp.json"
+    s = session(fake, tree, mcp_config=mcp, max_turns=4)
+    cmd = s.command()
+    joined = " ".join(cmd)
+    assert "--input-format stream-json" in joined and "--output-format stream-json" in joined
+    assert "--permission-mode dontAsk" in joined and "--strict-mcp-config" in joined
+    assert cmd[cmd.index("--setting-sources") + 1] == ""
+    assert cmd[cmd.index("--tools") + 1] == "Read,Grep,Glob"
+    assert cmd[cmd.index("--max-turns") + 1] == "4"
+    assert json.loads(cmd[cmd.index("--json-schema") + 1]) == SCHEMA
+    assert cmd[cmd.index("--mcp-config") + 1] == str(mcp)
+    assert "--bare" not in cmd and "--add-dir" not in cmd
+
+
+def test_ask_answers_from_structured_output_in_one_process(fake, tree, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-used")
+    s = session(fake, tree)
+    try:
+        first = s.ask("READ you/now.md you/army.md", deadline_s=20)
+        assert first.structured == {"reply": "echo:READ you/now.md you/army.md", "images": 0}
+        assert first.files_read == ["you/now.md", "you/army.md"] and first.turns == 3
+        assert not first.timed_out and not first.is_error
+        second = s.ask("hello", deadline_s=20)
+        assert second.structured["reply"] == "echo:hello"
+        assert s.starts == 1
+        assert abs(second.cost_usd - 0.01) < 1e-9 and abs(s.total_cost_usd - 0.02) < 1e-9
+    finally:
+        s.close()
+
+
+def test_child_has_no_api_key_and_runs_in_the_tree(fake, tree, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-used")
+    s = session(fake, tree)
+    seen = []
+    original = s._read
+
+    def spy(proc, events):
+        line = proc.stdout.readline()
+        seen.append(json.loads(line))
+        original(proc, events)
+
+    s._read = spy
+    try:
+        s.ask("hi", deadline_s=20)
+        assert seen[0]["api_key"] is False
+        assert Path(seen[0]["cwd"]).resolve() == tree.resolve()
+    finally:
+        s.close()
+
+
+def test_deadline_interrupts_the_turn_and_keeps_the_process(fake, tree):
+    s = session(fake, tree, interrupt_grace_s=3.0)
+    try:
+        start = time.monotonic()
+        reply = s.ask("SLOW 20", deadline_s=0.5)
+        assert reply.timed_out and reply.structured is None
+        assert time.monotonic() - start < 3.0
+        after = s.ask("again", deadline_s=20)
+        assert after.structured["reply"] == "echo:again" and s.starts == 1
+    finally:
+        s.close()
+
+
+def test_an_unanswered_interrupt_kills_and_the_next_ask_restarts(fake, tree):
+    s = session(fake, tree, interrupt_grace_s=0.5)
+    try:
+        reply = s.ask("SLOW 20 IGNORE", deadline_s=0.5)
+        assert reply.timed_out and reply.elapsed_s < 3.0
+        assert not s.alive
+        after = s.ask("back", deadline_s=20)
+        assert after.structured["reply"] == "echo:back" and s.starts == 2
+    finally:
+        s.close()
+
+
+def test_hold_is_called_once_and_the_reply_still_arrives(fake, tree):
+    held = []
+    s = session(fake, tree)
+    try:
+        reply = s.ask("SLOW 1", deadline_s=20, hold_s=0.2, on_hold=lambda: held.append(1))
+        assert held == [1] and reply.held and not reply.timed_out
+        assert reply.structured["reply"] == "echo:SLOW 1"
+    finally:
+        s.close()
+
+
+def test_rebuild_past_the_context_limit_and_on_a_new_month(fake, tree):
+    s = session(fake, tree, max_context_tokens=5000)
+    try:
+        s.ask("BIG 9000", deadline_s=20)
+        assert s.needs_rebuild()
+        s.ask("small", deadline_s=20)
+        assert s.starts == 2
+        assert s.new_month("1941-05") is False
+        assert s.new_month("1941-05") is False
+        assert s.new_month("1941-06") is True
+        s.ask("next", deadline_s=20)
+        assert s.starts == 3
+    finally:
+        s.close()
+
+
+def test_images_go_inline(fake, tree):
+    s = session(fake, tree)
+    try:
+        reply = s.ask("look", images=[tree / "maps" / "front.png"], deadline_s=20)
+        assert reply.structured["images"] == 1
+    finally:
+        s.close()
+
+
+def test_rejected_images_fall_back_to_read_inside_the_tree(fake, tree, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_REJECT_IMAGES", "1")
+    outside = tmp_path / "save.png"
+    outside.write_bytes(b"\x89PNG")
+    s = session(fake, tree)
+    try:
+        reply = s.ask("look", images=[tree / "maps" / "front.png", outside], deadline_s=20)
+        assert not s.images_inline
+        assert "maps/front.png" in reply.structured["reply"]
+        assert "save.png" not in reply.structured["reply"]
+    finally:
+        s.close()
+
+
+def test_a_dead_process_is_an_error_reply_then_a_restart(fake, tree):
+    s = session(fake, tree)
+    try:
+        dead = s.ask("DIE", deadline_s=20)
+        assert dead.is_error and not dead.timed_out
+        assert s.ask("alive", deadline_s=20).structured["reply"] == "echo:alive"
+        assert s.starts == 2
+    finally:
+        s.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="CREATE_NO_WINDOW is Windows only")
+def test_started_without_a_window(fake, tree):
+    flags = {}
+
+    def popen(cmd, **kwargs):
+        import subprocess
+
+        flags.update(kwargs)
+        return subprocess.Popen(cmd, **kwargs)
+
+    s = session(fake, tree, popen=popen)
+    try:
+        s.ask("hi", deadline_s=20)
+        assert flags["creationflags"] & 0x08000000
+        assert "ANTHROPIC_API_KEY" not in flags["env"]
+    finally:
+        s.close()
