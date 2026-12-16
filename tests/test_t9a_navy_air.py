@@ -565,3 +565,36 @@ def test_fog_items_cite_real_define_lines():
     for item, (_kind, where) in navair_links.FOG_ITEMS.items():
         first = int(re.search(r":(\d+)", where).group(1))
         assert item in lines[first - 1], f"{item}: 00_defines.lua:{first} is {lines[first - 1]!r}"
+
+
+@pytest.mark.parametrize("name,args", [
+    ("an_naval_mission_priority", {"mission": "convoy_escort", "level": "more"}),
+    ("an_naval_invasion_priority", {"level": "more", "region": "16"}),
+    ("an_invasion_sea_control", {"level": "more"}),
+    ("an_coast_defense", {"region": "16", "level": "more"}),
+    ("an_air_mission", {"mission": "air_superiority", "region": "16", "level": "much_more"}),
+    ("an_air_mission", {"mission": "cas", "region": "2", "level": "avoid"}),
+    ("an_navy_reflex", {"kind": "contest", "region": "16", "on": True}),
+])
+def test_a_live_op_body_parses_and_switches_only_blocks_the_mod_has(monkeypatch, name, args):
+    """What Track 5's dispatch runs for one mailbox op: valid script whose flags all exist."""
+    monkeypatch.setattr(AN, "region_map", lambda index: ({}, {}, set()))   # the live path has no index
+    op = next(o for o in AN.LIVE_OPS if o.name == name)
+    body = op.effect_body("SOV", args)
+    assert script.parse(body) and body.count("{") == body.count("}")
+    shipped = (_committed(AN.NAVY_STATIC) + _committed(AN.AIR_STATIC)
+               + _committed("common/ai_strategy/llm_bridge_steer_regions.txt")
+               + _committed(AN.NAVY_HOURLY))
+    for flag in re.findall(r"set_country_flag = (\w+)", body):
+        assert re.search(rf"\b{flag}\b", shipped), f"{name}: {flag} switches nothing in the mod"
+    assert '|an|order|tag=[THIS.GetTag]|name=' in body
+
+
+def test_bound_index_makes_live_ops_check_the_region_kind(monkeypatch):
+    op = next(o for o in AN.LIVE_OPS if o.name == "an_air_mission")
+    try:
+        AN.bind_index(object())
+        with pytest.raises(hooks.OrderError, match="is a sea region"):
+            op.effect_body("SOV", {"mission": "cas", "region": "9"})
+    finally:
+        AN.bind_index(None)

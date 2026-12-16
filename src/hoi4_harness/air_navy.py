@@ -1142,9 +1142,18 @@ def hourly_news(line: str, tag: str) -> str | None:
 # --- live ops (Track 5's mailbox: mb_ops collects LIVE_OPS by import) ---------------------------
 
 
+_LIVE_INDEX: list = [None]
+
+
+def bind_index(index) -> None:
+    """Give the live ops the playset index, so they check sea against land regions as the plan
+    path does (without it a live op only checks that a region is a number)."""
+    _LIVE_INDEX[0] = index
+
+
 def _live_body(name: str):
     def body(tag: str, args: dict) -> str:
-        return " ".join(compile_order(name, args, tag, None))
+        return " ".join(compile_order(name, args, tag, _LIVE_INDEX[0]))
     return body
 
 
