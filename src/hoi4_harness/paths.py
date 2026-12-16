@@ -9,6 +9,12 @@ it. Native Linux builds use neither: they keep it under
 ``$XDG_DATA_HOME`` (``~/.local/share``).
 
 Hence one place that knows where to look, rather than two lists that drift.
+
+``HOI4_USER_DIR`` names the folder outright and switches discovery off: the overnight rig
+starts the game with ``-userdir=<rig>/hoi4user`` so the person's own folder is never written,
+and every harness process it starts must read that folder, not the real one. Like an
+explicit path, a named folder that does not exist is a miss, never a fall-back to the
+person's folder.
 """
 
 from __future__ import annotations
@@ -18,6 +24,13 @@ from collections.abc import Iterator
 from pathlib import Path
 
 GAME_DIR = Path("Paradox Interactive") / "Hearts of Iron IV"
+USER_DIR_ENV = "HOI4_USER_DIR"
+
+
+def user_dir_override() -> Path | None:
+    """The folder ``HOI4_USER_DIR`` names, or None when it is unset or blank."""
+    value = os.environ.get(USER_DIR_ENV, "").strip()
+    return Path(value) if value else None
 
 
 def documents_roots() -> Iterator[Path]:
@@ -45,10 +58,21 @@ def documents_roots() -> Iterator[Path]:
         yield xdg
 
 
-def game_dirs() -> Iterator[Path]:
-    """Candidate ``Hearts of Iron IV`` user directories, existing or not."""
+def default_game_dirs() -> Iterator[Path]:
+    """The person's own candidate folders, whatever ``HOI4_USER_DIR`` says. The rig uses this
+    to refuse an isolated folder that is really one of them."""
     for root in documents_roots():
         yield root / GAME_DIR
+
+
+def game_dirs() -> Iterator[Path]:
+    """Candidate ``Hearts of Iron IV`` user directories, existing or not. With
+    ``HOI4_USER_DIR`` set, only that one."""
+    override = user_dir_override()
+    if override is not None:
+        yield override
+        return
+    yield from default_game_dirs()
 
 
 def find_game_dir(explicit: Path | None = None) -> Path | None:
@@ -59,6 +83,9 @@ def find_game_dir(explicit: Path | None = None) -> Path | None:
     """
     if explicit is not None:
         return explicit if explicit.is_dir() else None
+    override = user_dir_override()
+    if override is not None:
+        return override if override.is_dir() else None
     for candidate in game_dirs():
         if candidate.is_dir():
             return candidate

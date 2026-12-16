@@ -19,10 +19,11 @@ Windows tells it; a warning, not a refusal, when it cannot be read).
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -111,6 +112,65 @@ def launch_game(game_dir: Path) -> subprocess.Popen:
         flags = 0x00000008 | 0x00000200      # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     return subprocess.Popen([str(exe), "-gdpr-compliant", DEBUG_FLAG], cwd=str(game_dir),
                             creationflags=flags, close_fds=True)
+
+
+class IsolationError(ValueError):
+    """A launch that would not be isolated from the person's own user folder."""
+
+
+def _norm(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(str(path))).rstrip("\\/")
+
+
+def isolated_args(user_dir: Path, extra: Sequence[str] = (), *, debug: bool = True,
+                  real_user_dirs: Iterable[Path] | None = None) -> list[str]:
+    """The hoi4.exe arguments for a run in its own user folder, or IsolationError.
+
+    Refused: a folder that is (or is inside, or contains) one of the person's own user folders;
+    a path with whitespace or quotes (the game's command-line parser is unverified for quoting,
+    and a half-parsed ``-userdir`` would fall back to the real folder); and a second
+    ``-userdir`` among ``extra``.
+    """
+    from . import paths
+
+    user_dir = Path(user_dir)
+    text = str(user_dir)
+    if not user_dir.is_absolute():
+        raise IsolationError(f"-userdir must be an absolute path, not {text!r}")
+    mine = _norm(user_dir)
+    for real in (paths.default_game_dirs() if real_user_dirs is None else real_user_dirs):
+        theirs = _norm(Path(real))
+        if mine == theirs or mine.startswith(theirs + os.sep) or theirs.startswith(mine + os.sep):
+            raise IsolationError(f"-userdir {text!r} overlaps the person's own user folder {real}")
+    if any(ch.isspace() or ch in "\"'" for ch in text):
+        raise IsolationError(f"-userdir {text!r} has whitespace or quotes; use a plain path "
+                             "such as C:/dev/hoi4-overnight/<date>/hoi4user")
+    for arg in extra:
+        if arg.lower().startswith("-userdir"):
+            raise IsolationError("a second -userdir among the extra arguments")
+    args = ["-gdpr-compliant"]
+    if debug:
+        args.append(DEBUG_FLAG)
+    args.append(f"-userdir={user_dir.as_posix()}")
+    args.extend(extra)
+    return args
+
+
+def launch_isolated(game_dir: Path, user_dir: Path, extra: Sequence[str] = (), *,
+                    debug: bool = True, launch: Callable[[Path, list[str]], int | None] | None = None,
+                    real_user_dirs: Iterable[Path] | None = None) -> int | None:
+    """Start hoi4.exe with ``-userdir=<user_dir>`` (plus ``extra``) outside this process tree.
+
+    Returns the new process id (record it: it is the only thing the rig may kill), or None
+    when Windows did not start it. ``launch`` defaults to ``campaign.restart.wmi_launch``;
+    tests pass a fake. Nothing is sent to the game: no keys, no clicks, no focus change.
+    """
+    args = isolated_args(user_dir, extra, debug=debug, real_user_dirs=real_user_dirs)
+    if not (Path(user_dir) / "dlc_load.json").is_file():
+        raise IsolationError(f"{user_dir} has no dlc_load.json: build the rig folder first")
+    if launch is None:
+        from .campaign.restart import wmi_launch as launch
+    return launch(Path(game_dir), args)
 
 
 def wait_for_game(running: Callable[[], bool | None], sleep: Callable[[float], None],
