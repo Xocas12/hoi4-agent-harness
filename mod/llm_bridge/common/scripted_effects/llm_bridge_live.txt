@@ -1,0 +1,68 @@
+# LLM Bridge -- the live map: every state's owner and controller (live front tier)
+#
+# The harness's world picture came from the newest save, often weeks old. The ctl line in
+# on_state_control_changed (llm_bridge_on_actions.txt) keeps it up to date flip by flip; this
+# sweep gives the whole map at once after anything that redraws ownership without a flip
+# (a load, a peace conference, an annexation, a civil war's end, a release). The reader is
+# src/hoi4_harness/live_front.py. Owner and controller are what the political and control
+# map shows every player: public, no fog.
+#
+#   LLMB|v5|ownbegin|n=0
+#   LLMB|v5|own|state=64|owner=GER|ctl=GER
+#   ...
+#   LLMB|v5|ownend|n=1081
+#
+# ownbegin carries its date in the engine's line prefix. own lines carry no tag: the map is
+# world-wide, the same for every harness country. The reader replaces its map only when the
+# number of own lines since ownbegin equals n, as it keeps a div run only when divend matches.
+#
+# Tokens, all checked against the 1.20 install's documentation/:
+#   has_global_flag       documentation/triggers_documentation.md:4027 (scope any)
+#   if / limit            documentation/effects_documentation.md:4678 (scope any)
+#   clr_global_flag       documentation/effects_documentation.md:2802 (scope any)
+#   set_global_flag       documentation/effects_documentation.md:7087 (scope any; set in on_actions)
+#   every_state           documentation/effects_documentation.md:4156 (scope any; children in STATE)
+#   set_temp_variable     documentation/effects_documentation.md:7822 (scope any)
+#   add_to_temp_variable  documentation/effects_documentation.md:2328 (scope any)
+#   set_variable          documentation/effects_documentation.md:7890 (scope any)
+#   log                   documentation/effects_documentation.md:4803 (scope any)
+#   [THIS.GetID], [THIS.Owner.GetTag], [THIS.Controller.GetTag] in a state scope:
+#     GetID       documentation/loc_objects_documentation.md:645 (State property)
+#     Owner       documentation/loc_objects_documentation.md:640 (State promotion)
+#     Controller  documentation/loc_objects_documentation.md:632 (State promotion)
+#     GetTag      documentation/loc_objects_documentation.md:253 (Country property)
+# The count goes through a temp variable the state loop adds to and is copied into a country
+# variable before the log, as llm_bridge_emit_front does for divend (log reads variables of the
+# scope it runs in).
+#
+# Called at the end of llm_bridge_emit_state (llm_bridge_telemetry.txt), so the first harness
+# country to tick after the flag is set prints the sweep and clears the flag: one sweep per
+# trigger, about 1,081 own lines on vanilla 1.20, however many harness countries there are.
+#
+# llm_bridge_emit_owner_sweep runs only while the flag is set; llm_bridge_emit_owner_sweep_now
+# prints unconditionally, for the check below and for a harness that wants a fresh map.
+#
+# VERIFY LIVE (before relying on it; HOI4 crashed on new script before, scout item 9): run
+# `effect GER llm_bridge_emit_owner_sweep_now` (`effect GER llm_bridge_emit_owner_sweep` prints
+# nothing unless llmb_owner_sweep is set, as it is after a load), then let one daily and one
+# weekly tick pass. Expect one ownbegin, n own lines with numeric state= and tag owner=/ctl=,
+# and one ownend with the same n; no "[?" left in any of them; no second sweep the same day.
+
+llm_bridge_emit_owner_sweep = {
+	if = {
+		limit = { has_global_flag = llmb_owner_sweep }
+		clr_global_flag = llmb_owner_sweep
+		llm_bridge_emit_owner_sweep_now = yes
+	}
+}
+
+llm_bridge_emit_owner_sweep_now = {
+	set_temp_variable = { llmb_sweep_n = 0 }
+	log = "LLMB|v5|ownbegin|n=0"
+	every_state = {
+		log = "LLMB|v5|own|state=[THIS.GetID]|owner=[THIS.Owner.GetTag]|ctl=[THIS.Controller.GetTag]"
+		add_to_temp_variable = { llmb_sweep_n = 1 }
+	}
+	set_variable = { llmb_sweep_states = llmb_sweep_n }
+	log = "LLMB|v5|ownend|n=[?llmb_sweep_states]"
+}
