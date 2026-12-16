@@ -18,6 +18,7 @@ reader's intel bands). It adds nothing of its own to what a player could see.
 
 from __future__ import annotations
 
+import copy
 import os
 import threading
 import time
@@ -44,10 +45,22 @@ def default_out_dir(tag: str, player: str) -> Path:
 
 
 class Builder:
-    """One world file and the thread that keeps it current."""
+    """One world file and the thread that keeps it current.
 
-    def __init__(self, world, save_dir: Path, log_path: Path | None, poll_seconds: float = POLL_SECONDS):
+    ``shared`` (how ``builder`` makes it in a game): a build takes the save as the chat already
+    read it, the public world from the WorldWatch (``ctx.world``) and the own country from the
+    OwnView's observer (``ctx.observer``), and never parses the save itself. While either is
+    missing it waits for the next save. Without ``shared`` (a world file on its own) it reads
+    through WorldFile.refresh as before."""
+
+    def __init__(self, world, save_dir: Path, log_path: Path | None, poll_seconds: float = POLL_SECONDS,
+                 shared: bool = False):
         self.world = world                      # world_file.WorldFile
+        self.shared = shared
+        #: The newest hooks.ViewContext the watch gave (shared builds read from it).
+        self.ctx: hooks.ViewContext | None = None
+        self._held = None
+        self._ledger: tuple | None = None
         self.save_dir = Path(save_dir)
         self.log_path = Path(log_path) if log_path else None
         self.poll = poll_seconds
@@ -61,14 +74,19 @@ class Builder:
 
     def key(self) -> tuple:
         """What a rebuild depends on: the newest save's name, time and size, and game.log's size.
-        A save the game is still writing (``*_temp.hoi4``) is not one yet."""
+        A save the game is still writing (``*_temp.hoi4``) is not one yet. A shared build depends
+        on the save the watch read, not on whatever is newest on disk."""
         from .adapters.savegame import save_files
 
-        try:
-            listed = save_files(self.save_dir)
-        except OSError:
-            listed = []
-        save = listed[0][0] if listed else None
+        if self.shared:
+            ctx = self.ctx
+            save = Path(ctx.save_path) if ctx is not None and ctx.save_path is not None else None
+        else:
+            try:
+                listed = save_files(self.save_dir)
+            except OSError:
+                listed = []
+            save = listed[0][0] if listed else None
         parts: list = []
         for path in (save, self.log_path):
             try:
@@ -80,17 +98,102 @@ class Builder:
 
     def step(self) -> bool:
         """One pass: rebuild when the save or the log changed. True when it rebuilt."""
+        if self.shared and not self._has_shared():
+            return False                      # waits for the watch's next save; never parses
         key = self.key()
         if key == self._seen or key[0] is None:
             return False
         try:
-            self.world.refresh()
+            if self.shared:
+                self.world.build(self._sources(self.ctx))
+            else:
+                self.world.refresh()
             self.error = self.world.error
         except Exception as exc:  # noqa: BLE001 - the builder must never take the chat down
             self.error = f"{type(exc).__name__}: {exc}"
         self._seen = key
         self.built_at = time.time()
         return True
+
+    def _has_shared(self) -> bool:
+        ctx = self.ctx
+        observer = getattr(ctx, "observer", None) if ctx is not None else None
+        return (ctx is not None and ctx.world is not None
+                and getattr(observer, "world", None) is not None)
+
+    def _observer(self, observer):
+        """The OwnView's observer as it is now, unable to read a save: a look made through it
+        (the world file's views) uses the picture already read. One copy per builder, so what it
+        remembers between builds (events seen before) carries over."""
+        held = self._held
+        if held is None or held.__dict__.get("_source") is not observer:
+            held = copy.copy(observer)
+            held.__dict__["_source"] = observer
+            held.refresh = lambda state, held=held: held.world
+            self._held = held
+        for name in ("world", "_key", "error", "me", "layer", "faction_changes"):
+            if name in observer.__dict__:
+                held.__dict__[name] = observer.__dict__[name]
+        return held
+
+    def _ledger_for(self, ctx, order: list[str]) -> dict:
+        """The intel ledger of the save (world_file.read_ledger), from the text the watch read."""
+        from . import world as W
+        from . import world_full as F
+        from .adapters import savegame as sg
+
+        key = (getattr(ctx, "save_key", None) or str(ctx.save_path), tuple(order))
+        if self._ledger is not None and self._ledger[0] == key:
+            return self._ledger[1]
+        block = sg.country_block(ctx.text().replace("\r\n", "\n"), self.world.me)
+        items = F._items(F._dig(block, "intel", "intel")) if isinstance(block, dict) else []
+        out: dict[str, object] = {}
+        for number, entry in enumerate(items):
+            if not isinstance(entry, dict) or not entry or not 1 <= number <= len(order):
+                continue
+
+            def share(k: str, entry=entry) -> float | None:
+                try:
+                    return float(entry[k]) / 100.0
+                except (KeyError, TypeError, ValueError):
+                    return None
+
+            out[order[number - 1]] = W.Intel(civilian=share("civilian"), army=share("army"),
+                                             navy=share("navy"), air=share("airforce"))
+        self._ledger = (key, out)
+        return out
+
+    def _sources(self, ctx):
+        """What WorldFile.read loads, from what the chat already read (no save parse)."""
+        from . import world_file as WF
+        from . import world_public as WP
+
+        wf = self.world
+        if wf._names is None:
+            wf._names = WP.country_names(wf.game_dir)
+        src = WF.Sources(wf.me, wf.player, names=wf._names, index=wf.index)
+        src.state = wf._live()
+        src.layer = wf.layer
+        observer = self._observer(ctx.observer)
+        blank = src.blank_state()
+        try:
+            src.pic = observer.picture(blank)
+            if src.pic is not None:
+                src.observer = observer
+                src.brief = observer.brief_lines(blank)
+                src.save_events = observer.event_lines(blank)
+        except Exception as exc:  # noqa: BLE001 - the public half and the log stand on their own
+            src.notes.append(f"own picture: {type(exc).__name__}: {exc}")
+        if observer.error:
+            src.notes.append(f"save: {observer.error}")
+        src.public = ctx.world
+        order = list(getattr(getattr(observer.world, "full", None), "order", []) or [])
+        try:
+            src.ledger = self._ledger_for(ctx, order) if order else {}
+        except Exception as exc:  # noqa: BLE001 - without a ledger others read unknown
+            src.ledger = {}
+            src.notes.append(f"intel ledger: {type(exc).__name__}: {exc}")
+        return src
 
     def start(self) -> Builder:
         with self._lock:
@@ -144,7 +247,10 @@ def builder(ctx: hooks.ViewContext) -> Builder | None:
             world = WorldFile(default_out_dir(ctx.tag, ctx.player), ctx.tag, ctx.player or "",
                               save_dir=save_dir, log_path=log if log.exists() else None,
                               game_dir=game_dir, index=ctx.index)
-            found = _BUILDERS[key] = Builder(world, save_dir, log if log.exists() else None)
+            found = _BUILDERS[key] = Builder(world, save_dir, log if log.exists() else None,
+                                             shared=True)
+    if ctx.world is not None or getattr(ctx, "observer", None) is not None:
+        found.ctx = ctx                       # the newest save the watch read, for the next build
     if BACKGROUND:
         found.start()
     return found
