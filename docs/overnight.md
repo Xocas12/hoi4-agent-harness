@@ -68,14 +68,22 @@ Phase 0 hashes these files and copies them to `<rig>/phase0/real-copies`:
 - `dlc_load.json`
 - `settings.txt`
 - `pdx_settings.txt`
-- `launcher-v2.sqlite`
+- `launcher-v2.sqlite`, with its `-journal` and `-wal` files (put back together, so a restored
+  database never sits beside a journal from another moment)
 
 They are compared again after every probe and at teardown. A change is a FAIL, and the file is
 copied back. A file that did not exist before is renamed `*.created-by-rig`, not deleted.
 
-A later `preflight` keeps the existing snapshot unless the last teardown verified the files clean.
-The reason: after an unclean night the files on disk may still be the changed ones, and they must
-not be taken as the originals.
+Every `preflight` takes a fresh snapshot, so a snapshot never outlives the session it was taken
+for: the launcher rewrites its database whenever the person opens it, and an old copy would be
+"restored" over their newer state. The exceptions:
+- if the rig launched the game since the snapshot and no teardown has verified the files since,
+  `preflight` FAILs `real_files_snapshot` and keeps the old snapshot: run `teardown`, read
+  `report.md`, then preflight again;
+- a probe refuses (ERROR, nothing launched, nothing restored) when the real files already differ
+  from the snapshot before it starts: those are the person's changes;
+- `teardown` restores only when a rig launch happened since the snapshot. With none, it reports
+  any change as the person's and leaves it.
 
 ### Fallback when P1 fails
 

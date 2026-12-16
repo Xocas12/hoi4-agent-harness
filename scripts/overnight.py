@@ -56,7 +56,10 @@ from hoi4_harness import native, paths  # noqa: E402
 
 GAME_IMAGE = "hoi4.exe"
 LAUNCHER_IMAGES = ("Paradox Launcher.exe", "dowser.exe")
-REAL_TRACKED = ("dlc_load.json", "settings.txt", "pdx_settings.txt", "launcher-v2.sqlite")
+#: The launcher's database with its rollback journal and write-ahead log: hashed, copied and put
+#: back together, so a restored database never sits beside a journal from another moment.
+LAUNCHER_DB = ("launcher-v2.sqlite", "launcher-v2.sqlite-journal", "launcher-v2.sqlite-wal")
+REAL_TRACKED = ("dlc_load.json", "settings.txt", "pdx_settings.txt", *LAUNCHER_DB)
 #: In the live_setup fallback the game runs in the real folder and rewrites these too.
 FALLBACK_TRACKED = ("continue_game.json", "save games/autosave.hoi4")
 DEFAULT_GAME_DIR = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
@@ -808,6 +811,13 @@ class Check:
     detail: str = ""
 
 
+def _snapshot_taken(guard: RealFilesGuard) -> str:
+    try:
+        return json.loads(guard.record.read_text(encoding="utf-8")).get("taken", "?")
+    except (OSError, ValueError):
+        return "?"
+
+
 def wait_for_idle(ops, need_s: float, until: dt.datetime | None, poll_s: float = 60.0,
                   log: Callable[[str], None] = print) -> tuple[bool, float | None]:
     """Block until the person has been idle ``need_s``; False if ``until`` passes first. An idle
@@ -847,13 +857,25 @@ def preflight(rig: Rig, ops, *, real_user: Path, need_idle_s: float = IDLE_NEEDE
     checks.append(Check("spend_cap_set", bool(spend_cap_usd and spend_cap_usd > 0),
                         f"cap {spend_cap_usd} USD" if spend_cap_usd else "no --spend-cap-usd given"))
     guard = RealFilesGuard(real_user, rig)
-    try:
-        hashes = guard.snapshot(replace=bool(rig.read_state().get("clean_teardown")))
-        rig.write_state(clean_teardown=False)
-        checks.append(Check("real_files_snapshot", True,
-                            ", ".join(f"{k}={(v or 'absent')[:12]}" for k, v in hashes.items())))
-    except (OSError, RuntimeError) as exc:
-        checks.append(Check("real_files_snapshot", False, f"{type(exc).__name__}: {exc}"))
+    state = rig.read_state()
+    if guard.record.is_file() and state.get("launched_since_snapshot") and not state.get("clean_teardown"):
+        # The rig launched the game since this snapshot and no teardown has verified the files
+        # since: the files on disk may be the rig's changes, so neither keep a stale snapshot
+        # silently nor take a new one. The operator runs teardown and reads its report first.
+        checks.append(Check("real_files_snapshot", False,
+                            f"the rig launched the game after the snapshot of {_snapshot_taken(guard)} and "
+                            "no teardown has verified the real files since: run `overnight.py teardown`, "
+                            "read report.md, then preflight again"))
+    else:
+        try:
+            # A fresh snapshot for every run: an old one would 'restore' files the person changed
+            # since (the launcher rewrites its database whenever it opens).
+            hashes = guard.snapshot(replace=True)
+            rig.write_state(clean_teardown=False, launched_since_snapshot=False)
+            checks.append(Check("real_files_snapshot", True,
+                                ", ".join(f"{k}={(v or 'absent')[:12]}" for k, v in hashes.items())))
+        except (OSError, RuntimeError) as exc:
+            checks.append(Check("real_files_snapshot", False, f"{type(exc).__name__}: {exc}"))
     real_dlc = Path(real_user) / "dlc_load.json"
     with contextlib.suppress(OSError, ValueError):
         mods = json.loads(real_dlc.read_text(encoding="utf-8-sig")).get("enabled_mods", [])
@@ -959,7 +981,7 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
     if variant:
         args = _variant_args(name, variant, args)
     result = ProbeResult(name.upper(), "ERROR", "not run", args, {}, started)
-    guard = RealFilesGuard(real_user, rig, ("launcher-v2.sqlite",) if rig.fallback else REAL_TRACKED)
+    guard = RealFilesGuard(real_user, rig, LAUNCHER_DB if rig.fallback else REAL_TRACKED)
     if not guard.record.is_file():
         result.reason = "no Phase 0 snapshot of the real files: run `overnight.py preflight` first"
         return result
@@ -983,6 +1005,12 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
     if idle is None or idle < need_idle_s:
         result.reason = f"the person is not idle ({idle} s < {need_idle_s:.0f} s): not launching"
         return result
+    outside = guard.changed()
+    if outside:
+        result.reason = (f"the real files changed since the Phase 0 snapshot of {_snapshot_taken(guard)}, "
+                         f"before this probe launched anything ({outside}): those are the person's changes, "
+                         "left alone; run `overnight.py preflight` again for a fresh snapshot")
+        return result
     real_log = Path(real_user) / "logs" / "game.log"
     real_log_mtime = _mtime(real_log)
     if name == "p6" and not rig.fallback:
@@ -991,6 +1019,7 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
         args = [a for a in args if a != "-nosound"] + ["-nosound"]      # never edit the real settings
     book = PidBook(rig.pids)
     game = _GameRun(rig, ops, book, args, real=rig.fallback)
+    rig.write_state(launched_since_snapshot=True)
     try:
         if not game.start():
             result.reason = "Windows did not start hoi4.exe"
@@ -1460,6 +1489,7 @@ class Night:
 
         self.crash_watch = CrashWatch(self.rig.user)
         self.game = _GameRun(self.rig, self.ops, self.book, self.launch_args, real=self.real)
+        self.rig.write_state(launched_since_snapshot=True)
         if not self.game.start():
             raise RuntimeError("Windows did not start hoi4.exe")
         self.log_grew_at = self.ops.clock()
@@ -1709,7 +1739,14 @@ def teardown(rig: Rig, ops, *, real_user: Path, tags: Sequence[str] = (), log: C
         out["fallback_restore"] = {"backup": fallback, "exit": code}
         log(f"rig: live_setup restore --backup {fallback} exited {code}")
     guard = RealFilesGuard(real_user, rig)
-    if guard.record.is_file():
+    if guard.record.is_file() and not state.get("launched_since_snapshot") and not fallback:
+        # Nothing of the rig's has run since the snapshot: any change is the person's own.
+        changed = guard.changed()
+        out["real_files"] = {"unchanged": not changed, "changed": changed, "restored": [], "failed": [],
+                             "hashes": {k: (v or "absent")[:12] for k, v in guard.hashes().items()},
+                             "note": "no rig launch since the snapshot: changes are the person's, left alone"
+                             if changed else ""}
+    elif guard.record.is_file():
         out["real_files"] = guard.verify_and_restore()
     else:
         out["real_files"] = {"unchanged": None, "note": "no Phase 0 snapshot"}
@@ -1731,7 +1768,8 @@ def teardown(rig: Rig, ops, *, real_user: Path, tags: Sequence[str] = (), log: C
     real = out["real_files"]
     clean = (real.get("unchanged") is not None and not real.get("failed")
              and not out["kill"]["still_running"] and out["hoi4_closed"])
-    rig.write_state(teardown=dt.datetime.now().isoformat(timespec="seconds"), clean_teardown=clean)
+    rig.write_state(teardown=dt.datetime.now().isoformat(timespec="seconds"), clean_teardown=clean,
+                    **({"launched_since_snapshot": False} if clean else {}))
     return out
 
 

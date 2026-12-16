@@ -553,21 +553,22 @@ def test_teardown_restores_the_fallback_with_the_recorded_backup_only(tmp_path, 
     assert calls == ["20261217-010203"] and down["fallback_restore"]["exit"] == 0
 
 
-def test_a_new_snapshot_is_taken_only_after_a_clean_teardown(tmp_path, real_user):
+def test_each_preflight_takes_a_fresh_snapshot_unless_a_launch_was_never_verified(tmp_path, real_user):
     rig = ov.Rig(tmp_path / "rig")
     quiet = dict(real_user=real_user, check_claude=False, spend_cap_usd=1.0, log=lambda _: None)
     ov.preflight(rig, FakeOps(real_user), **quiet)
-    first = ov.RealFilesGuard(real_user, rig).hashes()
     (real_user / "settings.txt").write_bytes(b"the person changed it between nights\n")
-    ov.preflight(rig, FakeOps(real_user), **quiet)
-    assert ov.RealFilesGuard(real_user, rig).hashes() == first        # no clean teardown yet: kept
-    (real_user / "settings.txt").write_bytes(b"the person changed it between nights\n")
-    ov.teardown(rig, FakeOps(real_user), real_user=real_user, log=lambda _: None)
-    assert (real_user / "settings.txt").read_bytes() != b"the person changed it between nights\n"
-    assert rig.read_state()["clean_teardown"] is True                  # restored and verified
-    (real_user / "settings.txt").write_bytes(b"a later, deliberate change\n")
-    ov.preflight(rig, FakeOps(real_user), **quiet)
+    checks = ov.preflight(rig, FakeOps(real_user), **quiet)            # nothing launched: retaken
+    assert all(c.ok for c in checks)
     assert ov.RealFilesGuard(real_user, rig).hashes()["settings.txt"] == ov.sha256(real_user / "settings.txt")
+    rig.write_state(launched_since_snapshot=True)                        # a launch, then no teardown
+    (real_user / "settings.txt").write_bytes(b"changed by an unclean night\n")
+    bad = {c.name: c for c in ov.preflight(rig, FakeOps(real_user), **quiet)}["real_files_snapshot"]
+    assert not bad.ok and "teardown" in bad.detail                       # refused, old snapshot kept
+    ov.teardown(rig, FakeOps(real_user), real_user=real_user, log=lambda _: None)
+    assert (real_user / "settings.txt").read_bytes() == b"the person changed it between nights\n"
+    assert rig.read_state()["clean_teardown"] is True and not rig.read_state()["launched_since_snapshot"]
+    assert all(c.ok for c in ov.preflight(rig, FakeOps(real_user), **quiet))
 
 
 # --- review fixes: the main menu's 1936 lines are not progress ----------------------------------------
@@ -681,3 +682,47 @@ def test_a_failed_screenshot_is_recorded_and_reported_not_dropped(tmp_path, real
     assert len(night.shot_failures) == 1 and "AssertionError" in night.shot_failures[0]
     report = ov.write_report(rig, night=night).read_text(encoding="utf-8")
     assert "Screenshots failed: 1" in report
+
+
+
+# --- review fixes: a snapshot is never restored over the person's later changes --------------------------
+
+def test_a_probe_refuses_when_the_files_changed_outside_the_rig_and_leaves_them(tmp_path, real_user):
+    rig = ov.Rig(tmp_path / "rig")
+    quiet = dict(real_user=real_user, check_claude=False, spend_cap_usd=1.0, log=lambda _: None)
+    ov.preflight(rig, FakeOps(real_user), **quiet)                       # standalone preflight
+    ov.build_rig(rig, real_user=real_user, repo_mod=REPO_MOD,
+                 saves=[real_user / "save games" / "autosave.hoi4"])
+    newer = b"SQLite format 3\x00 the person's newer launcher state"
+    (real_user / "launcher-v2.sqlite").write_bytes(newer)                # the person opens the launcher
+    ops = FakeOps(real_user, FakeGame())
+    result = run(rig, ops, "p1", real_user)
+    assert result.result == "ERROR" and "person's changes" in result.reason and not ops.launches
+    assert (real_user / "launcher-v2.sqlite").read_bytes() == newer
+    down = ov.teardown(rig, FakeOps(real_user), real_user=real_user, log=lambda _: None)
+    assert (real_user / "launcher-v2.sqlite").read_bytes() == newer      # teardown leaves it too
+    assert down["real_files"]["changed"] == ["launcher-v2.sqlite"] and not down["real_files"]["restored"]
+    assert all(c.ok for c in ov.preflight(rig, FakeOps(real_user), **quiet))   # a fresh snapshot
+    assert run(rig, FakeOps(real_user, FakeGame()), "p1", real_user).result == "PASS"
+    assert (real_user / "launcher-v2.sqlite").read_bytes() == newer
+
+
+def test_the_launcher_journal_is_guarded_with_its_database(tmp_path, real_user):
+    (real_user / "launcher-v2.sqlite-journal").write_bytes(b"journal at snapshot time")
+    rig = ready_rig(tmp_path, real_user)
+    game = FakeGame()
+    ops = FakeOps(real_user, game)
+    original = ops.sleep
+
+    def launcher_writes(seconds):
+        original(seconds)
+        (real_user / "launcher-v2.sqlite").write_bytes(b"rewritten")
+        (real_user / "launcher-v2.sqlite-journal").write_bytes(b"a newer journal")
+        (real_user / "launcher-v2.sqlite-wal").write_bytes(b"a wal")
+
+    ops.sleep = launcher_writes
+    result = run(rig, ops, "p1", real_user)
+    assert result.result == "FAIL"
+    assert set(result.evidence["real_files"]["restored"]) == set(ov.LAUNCHER_DB)
+    assert (real_user / "launcher-v2.sqlite-journal").read_bytes() == b"journal at snapshot time"
+    assert not (real_user / "launcher-v2.sqlite-wal").exists()
