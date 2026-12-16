@@ -847,6 +847,14 @@ def cmd_baked(args: argparse.Namespace) -> int:
           flush=True)
     news = baked.GameNews(game_log, tag, player)
     news.read()                                   # start from now: old lines are not news
+    watch = None
+    if user:
+        from .world_public import WorldWatch
+
+        # The world as a person playing sees it, from the game's newest save (read in a thread).
+        own = baked.OwnView(channel.index, tag, player)
+        watch = WorldWatch(user / "save games", Path(args.game_dir), player, own=own.brief,
+                           own_query=own.query).start()
     notes: list[str] = []
     asked_at, asked_month = time.time(), news.month
     with RunMark([tag], lambda t: ("claude-cli", args.model), str(run_dir), status="planned"):
@@ -854,7 +862,9 @@ def cmd_baked(args: argparse.Namespace) -> int:
             while True:
                 try:
                     plan, reply = baked.chat_once(client, channel, chat, tag, player, plan, mod_dir,
-                                                  game_log, run_dir, instructions, sheet)
+                                                  game_log, run_dir, instructions, sheet,
+                                                  watch.text if watch else None,
+                                                  watch.query if watch else None)
                 except Exception as exc:          # a failed call must not end the chat
                     print(f"chat: {type(exc).__name__}: {exc}", flush=True)
                     reply = None
@@ -862,13 +872,14 @@ def cmd_baked(args: argparse.Namespace) -> int:
                 if reply:
                     print(f"{tag}: {reply}", flush=True)
                     asked_at, asked_month = time.time(), news.month
-                notes += news.read()
+                notes += news.read() + (watch.news() if watch else [])
                 if news.month and baked.time_to_speak(notes, news.month, asked_month,
                                                       time.time() - asked_at):
                     try:
                         said = baked.speak_up(client, chat, tag, player, plan, notes,
                                               baked.latest_state(game_log, tag), news.date,
-                                              instructions, sheet)
+                                              instructions, sheet, watch.text if watch else None,
+                                              watch.query if watch else None)
                     except Exception as exc:      # a failed call must not end the chat
                         print(f"chat: {type(exc).__name__}: {exc}", flush=True)
                         said = None

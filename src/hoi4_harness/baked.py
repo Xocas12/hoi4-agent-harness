@@ -662,7 +662,8 @@ def latest_state(log_path: Path | None, tag: str) -> str | None:
 
 def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir: Path | None,
               log_path: Path | None = None, run_dir: Path | None = None,
-              instructions: str | None = None, sheet: str = "") -> tuple[dict, str | None]:
+              instructions: str | None = None, sheet: str = "",
+              world: str | None = None, lookup=None) -> tuple[dict, str | None]:
     """Answer the person's new messages; rewrite the plan if the model chose to.
 
     Returns the plan in force and the reply sent (None when there was nothing new)."""
@@ -675,13 +676,14 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
         f"The other player ({player}) wrote to you in the game's chat. You play {tag}. Your plan in "
         f"force:\n{json.dumps(plan)}\n\n"
         + (f"{tag}'s latest state line from the game: {state}\n\n" if state else "")
+        + (f"{world}\n\n" if world else "")
         + "The chat (newest last):\n" + "\n".join(history)
         + "\n\nReply as yourself, a player in this game talking to another player. What you say, "
         "what you promise, whether you keep it, and whether you change your plan is your call. "
         "A revised plan takes effect the next time the game is launched, not now. Reply with one "
         'JSON object: {"reply": "your message", "rules": [...] (only if you revise your plan), '
         '"summary": "..." (only with rules)}')
-    data = ask(client, tag, player, request, instructions, sheet)
+    data = ask_looking(client, tag, player, request, instructions, sheet, lookup)
     chat.mark_seen()
     reply = " ".join(str(data.get("reply") or "").split()) or "..."
     if data.get("rules"):
@@ -770,26 +772,116 @@ def time_to_speak(notes: list[str], month: tuple[int, int], last_month: tuple[in
 
 
 def speak_up(client, chat, tag: str, player: str, plan: dict, notes: list[str], state: str | None,
-             date: str | None, instructions: str | None = None, sheet: str = "") -> str | None:
+             date: str | None, instructions: str | None = None, sheet: str = "",
+             world: str | None = None, lookup=None) -> str | None:
     """Offer the player the chance to write first. Returns what it sent, or None (it chose not)."""
     history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-12:]
     request = (
         f"You play {tag}; the other player plays {player}. The game is at {date or 'an unknown date'}. "
-        + ("Since you last looked: " + "; ".join(notes[:12]) + ".\n\n" if notes
+        + ("Since you last looked: " + "; ".join(notes[:30]) + ".\n\n" if notes
            else "Nothing in particular happened for a while.\n\n")
         + (f"{tag}'s latest state line: {state}\n\n" if state else "")
+        + (f"{world}\n\n" if world else "")
         + f"Your plan's summary: {plan.get('summary', '')}\n\n"
         + ("The chat so far (newest last):\n" + "\n".join(history) + "\n\n" if history
            else "Nobody has written in the chat yet.\n\n")
         + "Do you want to write to the other player now? Only if you have a reason; most of the time "
         "a player stays quiet. Reply with one JSON object: {\"message\": \"...\"} to write, or "
         "{\"message\": \"\"} to stay quiet.")
-    data = ask(client, tag, player, request, instructions, sheet)
+    data = ask_looking(client, tag, player, request, instructions, sheet, lookup)
     text = " ".join(str(data.get("message") or "").split())
     if not text:
         return None
     chat.send("person", text, date=date)
     return text
+
+
+class OwnView:
+    """The country's own picture from a save (world.py: its army, fronts, economy, what its intel
+    shows of others), and the drill-down views a player opens on screen, from the same save."""
+
+    def __init__(self, index, tag: str, other: str):
+        self.index, self.tag, self.other = index, tag.upper(), other.upper()
+        self.pic = None
+        self._layer: object = False
+
+    @property
+    def layer(self):
+        if self._layer is False:
+            from .mapdata import MapLayer
+
+            try:
+                self._layer = MapLayer.load(self.index.playset)
+            except Exception:  # noqa: BLE001 - without map files the picture has no states
+                self._layer = None
+        return self._layer
+
+    def brief(self, path: Path) -> str:
+        from . import world as W
+
+        found = W.read_world(path, self.tag, layer=self.layer, also=(self.other,))
+        self.pic = W.picture(found, self.tag, {}, self.layer)
+        return "Your own country:\n" + "\n".join(W.brief_lines(self.pic, self.index, self.layer))
+
+    def query(self, view: str, ident: str | None) -> dict:
+        from . import world as W
+
+        if self.pic is None:
+            return {"error": "no save of this campaign has been read yet (the game autosaves "
+                             "monthly)"}
+        return W.query(self.pic, view, ident, self.index, self.layer, 60)
+
+
+#: The screens the model can open before it answers, and how many rounds of looking it gets.
+LOOK_VIEWS = (
+    "public (id=TAG: every war, pact, guarantee, subject, embargo, volunteer force and faction of "
+    "that country; no id: the whole world), divisions, battles, fronts, odds, pockets, borders, "
+    "templates, state (id=state id), country (id=TAG: what your intel knows of its army, "
+    "factories and production), faction, diplomacy, politics, economy, research, intel, navy, "
+    "air, projects, occupation, supply, commanders (id=TAG where it applies)")
+LOOK_ROUNDS = 4
+LOOKS_PER_ROUND = 6
+LOOK_CHARS = 40000
+
+
+def _look_offer() -> str:
+    return ("\n\nBefore you answer you may look at anything in the game, as you would open a "
+            'screen: answer {"look": [{"view": "...", "id": "..."}]} instead (up to '
+            f"{LOOKS_PER_ROUND} at a time), and you will get what you asked for and be asked "
+            f"again. Views: {LOOK_VIEWS}.")
+
+
+def ask_looking(client, tag: str, player: str, request: str, instructions: str | None,
+                sheet: str, lookup) -> dict:
+    """``ask``, letting the model open views first (``lookup(view, id) -> dict``) for up to
+    LOOK_ROUNDS rounds. Without ``lookup`` it is a plain ``ask``."""
+    if lookup is None:
+        return ask(client, tag, player, request, instructions, sheet)
+    seen: list[dict] = []
+    data: dict = {}
+    for round_number in range(LOOK_ROUNDS + 1):
+        text = request + _look_offer()
+        if seen:
+            shown = json.dumps(seen, default=str)
+            if len(shown) > LOOK_CHARS:
+                shown = shown[:LOOK_CHARS] + " ...(cut)"
+            text += "\n\nWhat you have looked at so far:\n" + shown
+        if round_number == LOOK_ROUNDS:
+            text += "\n\nYou have looked enough: answer now, without \"look\"."
+        data = ask(client, tag, player, text, instructions, sheet)
+        looks = data.get("look") if isinstance(data, dict) else None
+        if not looks or round_number == LOOK_ROUNDS:
+            return data
+        for item in (looks if isinstance(looks, list) else [looks])[:LOOKS_PER_ROUND]:
+            if not isinstance(item, dict):
+                continue
+            view, ident = str(item.get("view") or ""), item.get("id")
+            try:
+                result = lookup(view, str(ident) if ident else None)
+            except Exception as exc:  # noqa: BLE001 - a view that fails is an answer, not a crash
+                result = {"error": f"{type(exc).__name__}: {exc}"}
+            seen.append({"view": view, "id": ident, "result": result})
+    return data
 
 
 def save(run_dir: Path, plan: dict, compiled: Compiled) -> Path:
