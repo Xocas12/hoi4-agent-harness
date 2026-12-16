@@ -8,8 +8,10 @@ hoi4-harness chat "Anyone who attacks Romania answers to me"      # global: ever
 hoi4-harness chat --follow                                        # watch replies as they come
 ```
 
-- **The file:** `~/.hoi4-harness/chat.jsonl` (or `HOI4_CHAT`, or `--chat PATH`), one JSON line per message: `id`, `ts`, `date` (game date when a country wrote it), `from` (`person` or a tag), `to` (`global`, `person` or a tag), `text`.
-- **A country reads** the global channel and its own direct lines, never another pair's. New lines show in its brief under "Messages", marked NEW, with a few earlier lines for context.
+- **The file:** `~/.hoi4-harness/chat.jsonl` (or `HOI4_CHAT`, or `--chat PATH`), one JSON line per message: `id`, `ts`, `date` (game date when a country wrote it), `from` (`person` or a tag), `to` (`global`, `person`, a tag, or `faction:<id>`), `text`; plus `members` on a faction line and `cut: true` on a message cut to the limit.
+- **Ids are unique across processes.** Every post reads the last id and appends under a lock file (`chat.jsonl.lock`, `os.open(O_EXCL)`); a lock older than 10 s is a crashed writer's and is broken. Two processes posting 200 lines each get ids 1-400 with no gap or clash.
+- **Length.** A message holds up to 2,000 characters. A longer one is cut, ends with "…", carries `cut: true`, and the cut is logged (live 12-16: 47 of 80 LLM lines were cut at 800 mid-word, unmarked).
+- **A country reads** the global channel, its own direct lines and its factions' lines, never another pair's. New lines show in its brief under "Messages", marked NEW, with a few earlier lines for context.
 - **A message addressed to a country wakes it** at the harness's next poll. Global messages wait for its next turn.
 - **A country writes** with `send_message(to, text)`: to `person`, `global`, or another country's tag. Two LLM countries in one game (multi rival) can talk the same way.
 - **Talk binds nobody.** The strategist is told to judge others, and expect to be judged, by what is done. A promise in chat is not an action; the game's state is what counts.
@@ -22,4 +24,68 @@ Which countries are AIs comes from `~/.hoi4-harness/players.json`, which every `
 
 Multiplayer is different: see [multiplayer.md](multiplayer.md) (talking to the other player).
 
-Not yet: an in-game popup for messages to you (it would go through the inbox as a hidden news event).
+## Channels and fog (multi-LLM)
+
+| `to` | Meaning | LLMs that read it | The person reads it |
+|---|---|---|---|
+| `global` | all-chat | all | yes |
+| `person` | to the human | the sender | yes |
+| `<TAG>` | a private line between two countries | the two | no; yes in spectate mode ("Overheard") |
+| `faction:<id>` | faction chat | the members **when it was sent** | if the person's country was a member |
+
+Faction membership comes from `~/.hoi4-harness/factions.json` (`chat.Factions`), written by the responders from the latest world picture; a faction line stores its members, so a country that leaves does not read later lines and one that joins does not read earlier ones. `ChatLog.visible_to(party, spectate=False, person_tags=())` applies the table.
+
+Spectate mode is a debug view (`HOI4_CHAT_SPECTATE=1`, or `run(spectate=True)`): the overlay gains an "Overheard" channel, italic and dimmed, read-only. It breaks the fake human's fog, so it is off by default and on only in the unattended test game.
+
+## Keeping LLMs from looping (`chat_policy.py`)
+
+`Policy(run_dir).check(sender, to, text, game_date) -> (ok, reason)`, shared by baked, rival and the windows. Every count is derived from the chat file and `chat_acts.jsonl` beside it, so it survives restarts and two responders agree without talking.
+
+- **Pair cap:** at most 3 LLM-to-LLM lines between two countries (either direction) since the game day began or either of them last acted (`Policy.record_act(tag, what, date)`: an order delivered, a plan revised).
+- **Daily credits:** at most 2 lines per country per game day; lines to the person are exempt. A line sent without a game date counts by the UTC wall-clock day.
+- **Repeats:** a line with a normalised similarity above 0.9 to the sender's previous line to the same recipient is refused.
+- **Wakes:** global lines wake nobody; direct and faction lines do, except an LLM's bare acknowledgement under 40 characters ("Agreed.", "Noted, thanks"). The person's lines always wake. `ChatChannel.wakes()` applies it.
+- **Refusals** go to `<run_dir>/chat_refused.jsonl` (`ts`, `date`, `from`, `to`, `text`, `reason`). `ChatChannel.send_many(sender, messages, policy, date)` returns a `Refused` in place of each refused message, so the responder can tell the model in the same loop.
+
+A headless three-party test (`tests/test_chat_session.py`) runs two fake responders that always answer: with the policy the pair stops at 3 lines; without it they talk until the round limit.
+
+## The overlay (`hoi4-harness chat-overlay`)
+
+A HOI4-styled panel (olive, brass, parchment, Georgia) owned by the game window, placed at its lower left, hidden whenever the game is not in front, and never typing into the game. It reads `chat_gui.ChatModel`, the same model as the chat window:
+
+- **Channel column:** Everyone; each country with its map colour (`common/countries/colors.txt`), its game name (`setup_model.load_countries`), an `AI · <model>` badge and status from players.json, and an unread count; the person's faction; Overheard (spectate only). Click to read; what you type goes to the selected channel. Overheard is read-only, the person's own country is not messageable.
+- **Unread** counts persist in `~/.hoi4-harness/overlay_seen.json`.
+- **Typing:** "Soviet Union is typing..." comes from `~/.hoi4-harness/typing.json`, which each responder writes while its call runs (`chat.Typing.set(tag, to)` / `.clear(tag)`, atomic). A row older than 10 minutes is a crashed responder's and is ignored. The gap between `since` and the reply's `ts` is the latency the person feels.
+- **Long messages** fold after 6 wrapped lines under a "more" link.
+- **Alerts strip:** the newest alert, coloured by severity, with an unread count; a click opens the list.
+- It opens on Everyone (`--to global`), not on the first AI country.
+
+## The alerts feed (`chat.AlertFeed`)
+
+`~/.hoi4-harness/alerts.jsonl`, one JSON line per alert: `id`, `ts`, `date`, `tag` (the country it is about), `kind`, `severity` (`info`, `warn`, `urgent`), `text` (at most 300 characters), `audience`, `key`, `extra`. The responders feed it (Track 3); the overlay shows it.
+
+| kind | example | audience |
+|---|---|---|
+| `war` | "Germany declared war on you" | person |
+| `front` | "Minsk fell to Germany" (a `ctl` line touching the person's or a neighbour's state) | person |
+| `say` | "SOV's note was shown in the game" (a say rule fired) | person |
+| `stale` | "The world tree is 3 days behind the game" | person |
+| `order` | "SOV: build_factory accepted, takes effect within 1 game hour" / refused | spectate |
+| `plan` | "SOV revised its plan: 3 rules" | spectate |
+| `channel` | "live channel disabled after a failed ack" | spectate |
+
+`audience: person` is for what the person's own game would show them anyway; `spectate` is for another country's plans, orders and channel state, and is hidden unless spectating, so the feed never breaks the fog. `key` deduplicates: an alert with the key of one pushed in the last 10 minutes is dropped (`push` returns None).
+
+## Messages inside the game: say rules (`say_rules.py`)
+
+HOI4 1.20 loads no new text while it runs, so the only in-game text an LLM can show is text written before launch. A plan rule may carry `say: {to, title, text}`; `say_rules.compile_say(tag, rule_id, to, title, text, when)` returns `SayFiles(event_txt, loc_yml, on_action_snippet, log_line)`:
+
+- a country event `llmb_say_<tag>.<n>` (`is_triggered_only`, the `GFX_report_event_generic_read_write` picture, one "Noted." option), whose number is stable per rule id;
+- its title and text in `localisation/english/llm_bridge_say_<TAG>_l_english.yml`, UTF-8 with a BOM and `l_english:`, one file per country;
+- an effect snippet for the plan's check: fires once per game (a global done-flag), only if the recipient exists, and logs `LLMB|v5|say|tag=<TAG>|id=<rule>|to=<TO>` (`say_rules.fired(line)` parses it).
+
+The model's text is cleaned for the loc format (no `"`, `$`, `[`, `]`, `§`, `£`, backslash; line breaks become the game's `\n`; at most 1,200 characters). `to` must be a tag: the caller resolves `person` to the person's country. `say_rules.install(mod_dir, tag, says)` / `uninstall(mod_dir, tag=None)` write and remove the files. Every keyword is checked against the 1.20 documentation in `tests/test_say_rule.py`.
+
+## Probe P7: interface and loc hot reload
+
+`scripts/probe_gui_reload.py` tests whether `-debug_mode` reloads an interface file (route B: a scripted GUI with a literal text box) or a loc file (route C) while the game runs. It writes the files (`prepare`), rewrites them N times while tailing game.log and error.log (`poke`, with window-handle screenshots if the build has a capture function), and removes them (`clean`). It never launches the game or types, and refuses a mod folder inside the real user folder. It runs only in the overnight Phase P, against the rig's `-userdir`. If neither route reloads, the overlay stays the in-game chat surface and say rules the only in-game text.
