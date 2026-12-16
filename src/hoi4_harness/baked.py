@@ -924,7 +924,8 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
 _STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{2})\.(?P<d>\d{2})")
 _FOCUS = re.compile(r"LLMB\|v\d+\|focus\|tag=(?P<tag>[A-Z0-9]{3})\|id=(?P<id>\S+)")
 _RULE = re.compile(r"LLMB\|v\d+\|plan\|tag=(?P<tag>[A-Z0-9]{3})\|rule=(?P<rule>[A-Za-z0-9_]+)$")
-_WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|")
+#: Not kinds 34/35, the peace conference lines (the peace plugin reports them).
+_WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|(?!kind=3[45]\|)")
 _VOL_BEGIN = re.compile(r"LLMB\|v\d+\|volbegin\|")
 _EVENT = re.compile(r"LLMB\|v\d+\|event\|id=(?P<id>[^|]+)\|opt=(?P<n>\d+)\|tag=(?P<tag>[A-Z0-9]{3})")
 _VOL = re.compile(r"LLMB\|v\d+\|vol\|from=(?P<a>[A-Z0-9]{3})\|to=(?P<b>[A-Z0-9]{3})\|n=(?P<n>\S+)")
