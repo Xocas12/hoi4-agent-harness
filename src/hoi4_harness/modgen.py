@@ -91,6 +91,21 @@ STRATEGIES: dict[str, tuple[tuple[str, int], ...]] = {
     "spy_on": (("operative_mission:build_intel_network", 800),),
     "sabotage": (("operative_operation:operation_targeted_sabotage_industry", 800),),
     "steal_tech": (("operative_operation:operation_steal_tech_civilian", 800),),
+    # diplo_action_desire / diplo_action_acceptance targets as vanilla common/ai_strategy uses
+    # them (GER.txt, ENG.txt...): id = the other country, target = the diplomatic action. No
+    # non-aggression-pact id exists in the game's files, so there is no directive for one.
+    "ask_military_access": (("diplo_action_desire:military_access", 300),),
+    "ask_docking_rights": (("diplo_action_desire:docking_rights", 300),),
+    "ask_air_base_access": (("diplo_action_desire:air_base_access", 300),),
+    "offer_docking_rights": (("diplo_action_desire:offer_docking_rights", 300),),
+    "offer_air_base_access": (("diplo_action_desire:offer_air_base_access", 300),),
+    "ask_market_access": (("diplo_action_desire:market_access_rights", 300),),
+    "call_to_arms": (("diplo_action_desire:call_allies", 300),),
+    "join_their_war": (("diplo_action_desire:join_allies", 300),),
+    "accept_requests": tuple((f"diplo_action_acceptance:{a}", 300) for a in (
+        "military_access", "docking_rights", "air_base_access", "call_allies")),
+    "refuse_requests": tuple((f"diplo_action_acceptance:{a}", -1000) for a in (
+        "military_access", "docking_rights", "air_base_access", "call_allies")),
 }
 
 #: The extra weight each directive gets while the global flag ``llmb_strong_directives`` is
@@ -233,6 +248,9 @@ def _strategy_body(kind: str, tag: str, value: int) -> str:
     if kind.startswith("operative_operation:"):
         return (f"type = operative_operation operation = {kind.split(':', 1)[1]} value = {value} "
                 f"operation_target = {tag}")
+    if kind.startswith(("diplo_action_desire:", "diplo_action_acceptance:")):
+        kind, action = kind.split(":", 1)
+        return f'type = {kind} id = "{tag}" target = {action} value = {value}'
     return f'type = {kind} id = "{tag}" value = {value}'
 
 

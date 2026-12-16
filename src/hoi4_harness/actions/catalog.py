@@ -630,7 +630,13 @@ def names() -> list[str]:
 
 AI_DIRECTIVES = ["invade", "protect", "contain", "befriend", "antagonize", "ignore",
                  "prepare_war", "declare_war", "avoid_war", "volunteers", "lend_lease", "ally",
-                 "spy_on", "sabotage", "steal_tech"]
+                 "spy_on", "sabotage", "steal_tech",
+                 # Diplomacy that needs the other side's answer: the AI asks or offers, with its
+                 # own timing, and the other side decides (diplo_action_desire); and how this
+                 # country answers the target's own requests (diplo_action_acceptance).
+                 "ask_military_access", "ask_docking_rights", "ask_air_base_access",
+                 "offer_docking_rights", "offer_air_base_access", "ask_market_access",
+                 "call_to_arms", "join_their_war", "accept_requests", "refuse_requests"]
 
 ACTIONS += [
     ActionSpec(

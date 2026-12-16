@@ -348,3 +348,12 @@ def test_a_plan_for_a_game_in_progress_can_look_first():
                                      world="THE WORLD", lookup=lambda v, i: {"facts": ["GER fact"]})
     assert plan == good and compiled.rules == ["a"]
     assert "THE WORLD" in client.asked[0] and "GER fact" in client.asked[1]
+
+
+def test_diplomacy_directives_use_the_vanilla_ai_strategy_shape():
+    from hoi4_harness import modgen
+
+    text = {f.path: f.text for f in modgen.generate(("GER",))}["common/ai_strategy/llm_bridge_targets.txt"]
+    assert ('type = diplo_action_desire id = "GER" target = military_access value = 300' in text)
+    assert ('type = diplo_action_acceptance id = "GER" target = call_allies value = -1000' in text)
+    assert "llmb_accept_requests_GER = {" in text and "non_aggression" not in text
