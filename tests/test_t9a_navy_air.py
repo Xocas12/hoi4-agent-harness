@@ -99,7 +99,8 @@ strategic_air={{
 \t\t\tair_wings={{
 \t\t\t\tcount={sov_planes}
 \t\t\t\tallow_mission_type=2053
-\t\t\t\tmission={{ type=1 active=yes executing_mission=air_superiority effectiveness=0.8 strategic_region=33 }}
+\t\t\t\tmission={{ type=1 active=yes executing_mission=air_superiority effectiveness=0.8
+\t\t\t\t\tstrategic_region=33 }}
 \t\t\t\tname="1st Fighter Regiment"
 \t\t\t}}
 \t\t\tair_wings={{
