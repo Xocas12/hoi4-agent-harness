@@ -42,6 +42,7 @@ from .rival.safety import (
     LogClock,
     PausedPolicy,
     WindowPolicy,
+    hook_keys,
     system_input_watch,
 )
 from .types import ActionCall
@@ -235,7 +236,7 @@ def wire_handover(env, config, **seams) -> WindowPolicy | None:
             watch = KeyWatch(window, config.console_key)
             driver.key_watch = watch
             keys = driver._keys()
-            keys.on_send, keys.before_send = watch.own_input, watch.check
+            hook_keys(driver, keys, watch)
     queue.use_window(window, watch, mode=config.handover_mode)
     if config.handover_mode == "approve":
         # No hook installed means nobody to ask: that is a no, as in confirm.py.
