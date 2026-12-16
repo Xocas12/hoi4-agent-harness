@@ -41,6 +41,7 @@ PLUGINS: tuple[str, ...] = (
     "designs",
     "template_designer",
     "air_navy",
+    "espionage",
 )
 
 

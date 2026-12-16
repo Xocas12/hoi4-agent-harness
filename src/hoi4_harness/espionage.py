@@ -1,0 +1,804 @@
+"""Espionage (#14): the intelligence agency screen, and orders for operatives, operations,
+agency upgrades and decryption.
+
+**What the model sees** (view ``intelligence_agency``), read from the newest save:
+
+* its own agency in full, as the agency screen shows it: name, founded or not, upgrades and their
+  levels, the upgrade in progress, operative slots, counter-intelligence, every operative (skill,
+  traits, status, mission or operation, target and state), the recruitment pool, captured
+  operatives, cipher targets and how far each is decrypted, operations in progress and the ones
+  finished, and its intel networks (``strategic_operatives``);
+* the intel ledger: its own civilian/army/navy/air intel on every other country, with what the game
+  shows at that level (intel.py's bands). Another country's agency, operatives and operations are
+  never shown: no screen of the game shows them.
+
+Save paths (1.20 autosave, 1939, read 12-16): ``countries/<TAG>/intelligence_agency``,
+``countries/<TAG>/operations/{running,finished}``, ``countries/<TAG>/intel/intel`` (a list in the
+order of ``countries``, entry 0 unused, so entry i is ``country_order[i - 1]``, as the networks'
+``strategic_operatives/strategic_operative/<i>``).
+
+**What the model can order.** Script has no faithful effect for any of it: ``upgrade_intelligence_agency``
+and ``create_intelligence_agency`` skip the 30 days and the factories a player spends
+(``AGENCY_UPGRADE_DAYS``/``AGENCY_CREATION_DAYS``, ``modifiers_during_progress``),
+``create_operative_leader`` adds an operative no slot paid for, ``add_decryption`` gives cipher
+progress for nothing. So every order steers the game's own AI through ``ai_strategy`` blocks
+(``common/ai_strategy/_documentation.md``) gated on a country flag the plan sets; the AI then runs
+the mission, the operation or the upgrade through the game's mechanics and pays what a player pays
+(operatives, network strength, equipment, civilian factories, days):
+
+* ``spy_mission``: ``operative_mission`` with ``mission_target`` and ``state``;
+* ``spy_operation``: ``operative_operation`` with ``operation_target``, ``state``/``region``, plus
+  ``operation_equipment_priority`` and a ``build_intel_network`` mission on the target, the set the
+  game's own ``generic_operation_strats.txt`` and ``GER_operation_strats.txt`` use;
+* ``agency_upgrade``: ``intelligence_agency_branch_desire_factor`` for the upgrade's branch and the
+  pace (``agency_ai_base_num_factories_factor``/``agency_ai_per_upgrade_factories_factor``, as
+  ``default.txt``'s ``more_upgrades_as_spymaster``), until ``has_done_agency_upgrade``;
+* ``decrypt_cipher``: ``decrypt_target`` (id = the country), whose value the game's
+  ``ai_decryption_target_scorer`` adds to that country's score (``FROM.ai_strategy_decrypt_target@THIS``),
+  until ``is_fully_decrypted``;
+* ``recruit_operative``: always refused, with the reason.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import hooks
+from .event_steer import _Doc, _flat
+from .spirits import _children
+
+PLUGIN = "espionage"
+FLAG_PREFIX = "llmb_esp_"
+LEVELS = ("more", "much_more")
+STOP = "stop"
+#: Values per level. The game's own files: operative_mission 100 (operatives_default.txt) and 800
+#: (generic_operation_strats.txt), 1000 (GER_operation_strats.txt); operative_operation 900
+#: (generic) and 1200 (GER); pace -50/-25 (default.txt). Branch desire is a percent on the AI's
+#: weight, and default.txt's add_intelligence_agency_normal_upgrade_prio already gives every country
+#: +100 (operative) to +2000 (crypto), so a named upgrade needs 1000/2500 to be felt at all.
+#: decrypt_target adds to a score of base 100 (ai_decryption_scorer.txt). A starting point, not
+#: measured.
+VALUES = {
+    "mission": {"more": 500, "much_more": 1000},
+    "operation": {"more": 900, "much_more": 1200},
+    "network": {"more": 800, "much_more": 1000},
+    "branch": {"more": 1000, "much_more": 2500},
+    "decrypt": {"more": 200, "much_more": 1000},
+}
+PACE = {"more": (-25, -10), "much_more": (-50, -25)}
+_TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
+_ID = re.compile(r"^[A-Za-z0-9_]{1,80}$")
+VIEW_CHARS = 14000
+
+
+def file_for(tag: str) -> str:
+    return f"common/ai_strategy/llmb_{tag.upper()}_espionage.txt"
+
+
+# --- the game's files ----------------------------------------------------------------------------
+
+
+@dataclass
+class Operation:
+    id: str
+    days: int | None
+    network_strength: int | None
+    operatives: int | None
+    equipment: str
+    visible: str
+    available: str
+    requirements: str
+    risk: str | None
+
+
+@dataclass
+class Upgrade:
+    id: str
+    branch: str
+    levels: int
+    factories: str | None
+    available: str
+    visible: str
+    effects: str
+
+
+@dataclass
+class Catalog:
+    operations: dict[str, Operation] = field(default_factory=dict)
+    upgrades: dict[str, Upgrade] = field(default_factory=dict)
+    #: mission -> the target kinds its AI scorer names (empty: the AI ignores the mission).
+    missions: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _int(value: str | None) -> int | None:
+    try:
+        return round(float(value)) if value is not None else None
+    except ValueError:
+        return None
+
+
+def _inner(doc: _Doc, a: int, b: int, key: str, limit: int = 600) -> str:
+    return " ".join(_flat(doc.text[x + 1:y], limit) for x, y in doc.blocks(a + 1, b, key))
+
+
+def _docs(index, folder: str):
+    if index is None or not hasattr(index, "playset"):
+        return
+    for path in index.playset.layered(folder):
+        if Path(path).name.startswith("_"):
+            continue
+        try:
+            text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
+            if text.startswith(hooks.PATCHED):
+                continue
+            yield text, _Doc(text, strict=False)
+        except (OSError, ValueError):
+            continue
+
+
+def catalog(index) -> Catalog:
+    """Operations, agency upgrades and the AI's mission scorers of the playset (cached on the index)."""
+    cached = getattr(index, "_espionage_catalog", None)
+    if cached is not None:
+        return cached
+    out = Catalog()
+    for text, doc in _docs(index, "common/operations"):
+        for ident, a, b in _children(doc, -1, len(text)):
+            out.operations[ident] = Operation(
+                ident, _int(doc.value(a + 1, b, "days")), _int(doc.value(a + 1, b, "network_strength")),
+                _int(doc.value(a + 1, b, "operatives")), _inner(doc, a, b, "equipment", 200),
+                _inner(doc, a, b, "visible"), _inner(doc, a, b, "available"),
+                _inner(doc, a, b, "requirements"), doc.value(a + 1, b, "risk_chance"))
+    for text, doc in _docs(index, "common/intelligence_agency_upgrades"):
+        for branch, a, b in _children(doc, -1, len(text)):
+            for ident, ua, ub in _children(doc, a, b):
+                levels = doc.blocks(ua + 1, ub, "level")
+                factories = None
+                for x, y in doc.blocks(ua + 1, ub, "modifiers_during_progress"):
+                    factories = doc.value(x + 1, y, "civilian_factory_use")
+                effects = " | ".join(_inner(doc, x, y, "modifier", 200) for x, y in levels)
+                out.upgrades[ident] = Upgrade(ident, branch, len(levels), factories,
+                                              _inner(doc, ua, ub, "available", 300),
+                                              _inner(doc, ua, ub, "visible", 300), effects)
+    for text, doc in _docs(index, "common/scorers/country"):
+        for ident, a, b in _children(doc, -1, len(text)):
+            m = re.fullmatch(r"operative_mission_(\w+)_scorer", ident)
+            if not m or m.group(1) == "no_mission":
+                continue
+            kinds = []
+            for x, y in doc.blocks(a + 1, b, "targets"):
+                body = doc.text[x + 1:y]
+                kinds += re.findall(r"target_array\s*=\s*([\w.]+)", re.sub(r"#[^\n]*", "", body))
+                for z, w in doc.blocks(x + 1, y, "targets"):
+                    kinds += re.findall(r"[\w.]+", _flat(doc.text[z + 1:w]))
+            out.missions[m.group(1)] = kinds
+    try:
+        index._espionage_catalog = out
+    except AttributeError:
+        pass
+    return out
+
+
+# --- orders --------------------------------------------------------------------------------------
+
+
+@dataclass
+class Steer:
+    kind: str
+    key: str
+    level: str
+    strategies: list[str]
+    #: Extra conditions of the block's ``enable`` (the steer ends when the goal is reached).
+    until: str = ""
+
+    def flag(self, level: str | None = None) -> str:
+        return f"{FLAG_PREFIX}{self.key}_{level or self.level}"
+
+
+def _key(kind: str, args: dict, tag: str) -> str:
+    """The steer's name: the tag is in it, since every AI country's file is loaded together and two
+    countries giving the same order must not define the same ai_strategy block."""
+    keep = {k: v for k, v in sorted(args.items()) if k != "level"}
+    text = json.dumps([kind, keep], sort_keys=True, separators=(",", ":"), default=str)
+    return f"{tag.upper()}_{kind[:4]}{hashlib.sha1(text.encode('utf-8')).hexdigest()[:8]}"
+
+
+def _level(args: dict) -> str:
+    level = str(args.get("level") or "more")
+    if level not in (*LEVELS, STOP):
+        raise hooks.OrderError(f"level is one of {', '.join((*LEVELS, STOP))}, not {level!r}")
+    return level
+
+
+def _target(args: dict, tag: str, index, own_ok: bool = False) -> str:
+    target = str(args.get("target") or "").upper()
+    if not _TAG.match(target):
+        raise hooks.OrderError(f"target {args.get('target')!r} is not a country tag")
+    if target == tag and not own_ok:
+        raise hooks.OrderError("the target is your own country")
+    tags = getattr(index, "tags", None)
+    if tags and target not in tags and not re.match(r"^D\d{2}$", target):
+        raise hooks.OrderError(f"there is no country {target} in this game")
+    return target
+
+
+def _numbers(args: dict, key: str) -> list[int]:
+    value = args.get(key) or []
+    if not isinstance(value, list) or not all(
+            not isinstance(v, bool) and (isinstance(v, int) or re.fullmatch(r"[0-9]{1,6}", str(v)))
+            for v in value):
+        raise hooks.OrderError(f"{key} is a list of ids (numbers)")
+    return [int(v) for v in value][:10]
+
+
+def _places(field_: str, ids: list[int]) -> str:
+    return "".join(f" {field_} = {i}" for i in ids) + (" priority = 100" if ids else "")
+
+
+def _mission(args: dict, tag: str, index) -> Steer:
+    mission = str(args.get("mission") or "")
+    if not _ID.match(mission):
+        raise hooks.OrderError(f"{mission!r} is not a mission id")
+    known = catalog(index).missions
+    if known and mission not in known:
+        raise hooks.OrderError(f"{mission!r} is not an operative mission of this playset; one of "
+                               + ", ".join(sorted(known)))
+    if known and not known[mission]:
+        raise hooks.OrderError(
+            f"the game's AI never runs {mission}: its scorer (common/scorers/country/"
+            f"operative_mission_{mission}_scorer) names no target, and 'a scorer has to yield a target "
+            "or the mission will be ignored'. Operatives you have may still run it if the game's AI "
+            "picks it; no order can make it")
+    self_only = bool(known.get(mission)) and set(known[mission]) <= {"this"}
+    if self_only:
+        if str(args.get("target") or tag).upper() != tag:
+            raise hooks.OrderError(f"{mission} works only in your own country")
+        target = tag
+    elif mission == "counter_intelligence" and not args.get("target"):
+        target = tag
+    else:
+        target = _target(args, tag, index, own_ok=mission == "counter_intelligence")
+    level = _level(args)
+    states = _numbers(args, "states")
+    value = VALUES["mission"].get(level, 0)
+    strategy = (f"type = operative_mission mission = {mission} value = {value} "
+                f"mission_target = {target}{_places('state', states)}")
+    return Steer("mission", _key("mission", {**args, "target": target}, tag), level, [strategy])
+
+
+def _operation(args: dict, tag: str, index) -> Steer:
+    operation = str(args.get("operation") or "")
+    if not _ID.match(operation):
+        raise hooks.OrderError(f"{operation!r} is not an operation id")
+    known = catalog(index).operations
+    if known and operation not in known:
+        raise hooks.OrderError(f"there is no operation {operation!r} in this playset (the "
+                               "intelligence_agency view, id=operations, lists them)")
+    if index is not None and hasattr(index, "playset") and not known:
+        raise hooks.OrderError("this playset has no operations (common/operations): they come "
+                               "with La Resistance")
+    target = _target(args, tag, index)
+    level = _level(args)
+    states, regions = _numbers(args, "states"), _numbers(args, "regions")
+    times = args.get("times")
+    if times is not None and (isinstance(times, bool) or not isinstance(times, int)
+                              or not 1 <= times <= 50):
+        raise hooks.OrderError("times is how many to finish against the target, 1 to 50")
+    strategies = [
+        f"type = operative_operation operation = {operation} value = "
+        f"{VALUES['operation'].get(level, 0)} operation_target = {target}"
+        + _places("state", states) + "".join(f" region = {r}" for r in regions),
+        "type = operation_equipment_priority value = 100",
+        f"type = operative_mission mission = build_intel_network value = "
+        f"{VALUES['network'].get(level, 0)} mission_target = {target}",
+    ]
+    until = ""
+    if times:
+        until = (f"num_finished_operations = {{ target = {target} operation = {operation} "
+                 f"value < {times} }}")
+    return Steer("operation", _key("operation", {**args, "target": target}, tag), level, strategies,
+                 until)
+
+
+def _upgrade(args: dict, tag: str, index) -> Steer:
+    upgrade = str(args.get("upgrade") or "")
+    if not _ID.match(upgrade):
+        raise hooks.OrderError(f"{upgrade!r} is not an agency upgrade id")
+    known = catalog(index).upgrades
+    if not known:
+        raise hooks.OrderError("the agency upgrades (common/intelligence_agency_upgrades) could not "
+                               "be read")
+    if upgrade not in known:
+        raise hooks.OrderError(f"there is no agency upgrade {upgrade!r}; one of "
+                               + ", ".join(sorted(known)))
+    level = _level(args)
+    branch = known[upgrade].branch
+    base, per = PACE.get(level, (0, 0))
+    strategies = [
+        f"type = intelligence_agency_branch_desire_factor id = {branch} "
+        f"value = {VALUES['branch'].get(level, 0)}",
+        f"type = agency_ai_base_num_factories_factor value = {base}",
+        f"type = agency_ai_per_upgrade_factories_factor value = {per}",
+    ]
+    return Steer("upgrade", _key("upgrade", args, tag), level, strategies,
+                 f"NOT = {{ has_done_agency_upgrade = {upgrade} }}")
+
+
+def _decrypt(args: dict, tag: str, index) -> Steer:
+    if args.get("activate"):
+        raise hooks.OrderError(
+            "activating a decrypted cipher cannot be ordered: activate_crypto is named in "
+            "ai_strategy/_documentation.md and nowhere else (no syntax, no value scale, no use in "
+            "the game's files), so a block would be a guess the game may ignore. The game's AI "
+            "activates by its own crypto rules (NAI CRYPTO_ACTIVATION_*)")
+    target = _target(args, tag, index)
+    level = _level(args)
+    return Steer("decrypt", _key("decrypt", {**args, "target": target}, tag), level,
+                 [f"type = decrypt_target id = {target} value = {VALUES['decrypt'].get(level, 0)}"],
+                 f"NOT = {{ is_fully_decrypted = {target} }}")
+
+
+def _effect(steer: Steer) -> list[str]:
+    """Clear the steer's other levels and set this one; ``stop`` clears them all."""
+    if steer.level == STOP:
+        return [f"clr_country_flag = {steer.flag(lv)}" for lv in LEVELS]
+    return ([f"clr_country_flag = {steer.flag(lv)}" for lv in LEVELS if lv != steer.level]
+            + [f"set_country_flag = {steer.flag()}"])
+
+
+BUILDERS = {"spy_mission": _mission, "spy_operation": _operation, "agency_upgrade": _upgrade,
+            "decrypt_cipher": _decrypt}
+_LEVEL = {"type": "string", "enum": [*LEVELS, STOP],
+          "description": "more (default), much_more, or stop to end this steer"}
+_TARGET = {"type": "string", "description": "A country tag, e.g. GER"}
+_STATES = {"type": "array", "items": {"type": "integer"},
+           "description": "Optional: state ids the operatives should prefer"}
+
+
+def _register(name: str, description: str, parameters: dict) -> None:
+    def fn(args: dict, tag: str, index) -> list[str]:
+        return _effect(BUILDERS[name](args, tag.upper(), index))
+    hooks.order(name, description, parameters)(fn)
+
+
+_register("spy_mission",
+          "Send operatives on a mission (build_intel_network, counter_intelligence, propaganda, "
+          "root_out_resistance...) against a country, optionally in given states. Your agency's AI "
+          "assigns its free operatives by the game's rules; the mission costs what it costs a player "
+          "(an operative's time, and the risk). Missions the game's AI never runs are refused. The AI "
+          "only weighs the targets the mission's scorer names (intelligence_agency id=missions), "
+          "so a target outside them is ignored.",
+          {"type": "object", "properties": {"mission": {"type": "string"}, "target": _TARGET,
+                                            "states": _STATES, "level": _LEVEL},
+           "required": ["mission"]})
+_register("spy_operation",
+          "Run an operation (ids in the intelligence_agency view, id=operations) against a country: "
+          "the agency's AI builds the intel network it needs, keeps the equipment for it and "
+          "starts it when the game's conditions hold, paying the operatives, equipment, civilian "
+          "factories and days the game charges. times: stop after that many finished against the "
+          "target.",
+          {"type": "object", "properties": {"operation": {"type": "string"}, "target": _TARGET,
+                                            "states": _STATES,
+                                            "regions": {"type": "array", "items": {"type": "integer"}},
+                                            "times": {"type": "integer"}, "level": _LEVEL},
+           "required": ["operation", "target"]})
+_register("agency_upgrade",
+          "Push the agency towards an upgrade (ids in the intelligence_agency view, id=upgrades): "
+          "its branch is weighed up and the AI upgrades sooner, paying the civilian factories and "
+          "30 days per upgrade as a player does, until that upgrade is done. The AI picks within "
+          "the branch by the game's weights, so a sibling may come first.",
+          {"type": "object", "properties": {"upgrade": {"type": "string"}, "level": _LEVEL},
+           "required": ["upgrade"]})
+_register("decrypt_cipher",
+          "Make a country's cipher the cryptology department's target, until it is fully "
+          "decrypted. Needs the agency's cryptology upgrades; takes the time the game takes. The "
+          "game's scorer only weighs enemies, enemies of allies, neighbours and majors "
+          "(ai_decryption_scorer.txt), so another target is ignored.",
+          {"type": "object", "properties": {"target": _TARGET, "level": _LEVEL},
+           "required": ["target"]})
+
+
+@hooks.order("recruit_operative",
+             "Not an order: explains why recruiting an operative or founding the agency cannot be "
+             "ordered (always refused).",
+             {"type": "object", "properties": {}, "required": []})
+def recruit_operative(args: dict, tag: str, index) -> list[str]:
+    raise hooks.OrderError(
+        "the game's AI founds the agency and recruits into every free operative slot by itself "
+        "(slots open with agency upgrades, NOperatives AGENCY_OPERATIVE_RECRUITMENT_TIME); the "
+        "effects that would do it at once (create_intelligence_agency, create_operative_leader) "
+        "skip the 30 days and 5 factories of founding, and the slot an operative needs. Upgrades "
+        "open at most one more slot (AGENCY_UPGRADE_PER_OPERATIVE_SLOT 5, "
+        "MAX_OPERATIVE_SLOT_FROM_AGENCY_UPGRADES 1); the rest come from the game's own sources")
+
+
+# --- the mod file --------------------------------------------------------------------------------
+
+
+def steers(plan: dict, tag: str, index) -> list[Steer]:
+    """Every espionage steer the plan sets (stop orders and refused ones left out)."""
+    out, seen = [], set()
+    for rule in (plan or {}).get("rules") or []:
+        for action in (rule or {}).get("do") or []:
+            if not isinstance(action, dict) or action.get("name") not in BUILDERS:
+                continue
+            try:
+                steer = BUILDERS[action["name"]](dict(action.get("arguments") or {}), tag, index)
+            except ValueError:
+                continue
+            if steer.level != STOP and steer.flag() not in seen:
+                seen.add(steer.flag())
+                out.append(steer)
+    return out
+
+
+def strategy_file(tag: str, found: list[Steer]) -> str:
+    tag = tag.upper()
+    lines = ["# GENERATED by src/hoi4_harness/espionage.py for the baked plan. Do not edit by hand.",
+             f"# {tag}'s espionage steers: one block per order and level, on while {tag} has its flag.",
+             ""]
+    for steer in found:
+        lines += [f"{steer.flag()} = {{",
+                  f"\tallowed = {{ tag = {tag} }}",
+                  f"\tenable = {{ has_country_flag = {steer.flag()}"
+                  + (f" {steer.until}" if steer.until else "") + " }",
+                  "\tabort_when_not_enabled = yes",
+                  *(f"\tai_strategy = {{ {s} }}" for s in steer.strategies),
+                  "}", ""]
+    return "\n".join(lines)
+
+
+@hooks.mod_files
+def mod_files(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
+    found = steers(plan, tag, index)
+    return {file_for(tag): strategy_file(tag, found)} if found else {}
+
+
+# --- the save ------------------------------------------------------------------------------------
+
+
+def _items(value) -> list:
+    if isinstance(value, dict):
+        return list(value["_items"]) if "_items" in value else [value]
+    if isinstance(value, list):
+        return value
+    return [] if value is None else [value]
+
+
+def _f(value, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _name(token) -> str:
+    text = re.sub(r"^[A-Z][A-Z0-9]{2}_", "", str(token or "?")).replace("_", " ").strip()
+    return text[:1].upper() + text[1:]
+
+
+def _ref(value) -> str | None:
+    if isinstance(value, dict):
+        return str(value.get("id")) if value.get("id") is not None else None
+    return None if value is None else str(value)
+
+
+def read_operatives(agency: dict) -> list[dict]:
+    out = []
+    for op in _items(agency.get("operative")):
+        if not isinstance(op, dict):
+            continue
+        one = {"name": _name(op.get("name")), "skill": int(_f(op.get("skill"))),
+               "traits": [str(t).replace("operative_", "") for t in _items(op.get("traits"))],
+               "status": str(op.get("state") or "?").replace("_", " ")}
+        mission = op.get("mission")
+        if isinstance(mission, dict):
+            for kind, detail in mission.items():
+                detail = detail if isinstance(detail, dict) else {}
+                one["mission"] = kind
+                for key in ("target", "state", "ideology"):
+                    if detail.get(key):
+                        one[key] = detail[key]
+        if op.get("operation") is not None:
+            one["operation"] = _ref(op.get("operation"))
+        nations = [str(n) for n in _items(op.get("nationalities"))]
+        if nations:
+            one["nationalities"] = nations
+        out.append(one)
+    return out
+
+
+def read_operations(block: dict) -> tuple[list[dict], dict[str, dict[str, int]]]:
+    """Operations under way (``running`` entries not yet ``completed``) and the finished counts
+    (``finished``: per operation a ``{ TAG n TAG n }`` list)."""
+    ops = block.get("operations") if isinstance(block.get("operations"), dict) else {}
+    running = []
+    for kind, entries in (ops.get("running") or {}).items():
+        for entry in _items(entries):
+            if not isinstance(entry, dict) or entry.get("completed") == "yes":
+                continue
+            resources = entry.get("resources") if isinstance(entry.get("resources"), dict) else {}
+            cost = {k: v for k, v in resources.items() if not isinstance(v, dict)}
+            factories = resources.get("civilian_factories")
+            if isinstance(factories, dict):
+                cost["civilian_factories"] = f"{factories.get('amount')} for {factories.get('days')} days"
+            one = {"operation": kind, "id": _ref(entry.get("id")), "target": entry.get("target"),
+                   "phases": [str(p) for p in _items(entry.get("phases"))], "cost": cost,
+                   "operatives": len(_items(entry.get("operative_slots")))}
+            if entry.get("date"):
+                one["started"] = ".".join(str(entry["date"]).split(".")[:3])
+                one["days"] = int(_f(entry.get("duration")))
+            else:       # no start date yet: its equipment and factories are still being gathered
+                one["status"] = "preparing"
+            running.append({k: v for k, v in one.items() if v not in (None, [], {})})
+    finished: dict[str, dict[str, int]] = {}
+    for kind, pairs in (ops.get("finished") or {}).items():
+        flat = [str(x) for x in _items(pairs)]
+        finished[kind] = {flat[i]: int(_f(flat[i + 1])) for i in range(0, len(flat) - 1, 2)}
+    return running, finished
+
+
+def read_ledger(block: dict, order: list[str], me: str) -> dict[str, dict[str, float]]:
+    """Own intel on each country in percent (``countries/<me>/intel/intel``, entry i is
+    ``order[i - 1]``). The ledger caps what it shows at 100%."""
+    intel = block.get("intel") if isinstance(block.get("intel"), dict) else {}
+    out = {}
+    for i, entry in enumerate(_items(intel.get("intel"))):
+        if i == 0 or i > len(order) or not isinstance(entry, dict) or not entry:
+            continue
+        tag = order[i - 1]
+        if tag == me:
+            continue
+        out[tag] = {k: min(100.0, round(_f(entry.get(k)), 1))
+                    for k in ("civilian", "army", "navy", "airforce") if entry.get(k) is not None}
+    return out
+
+
+def read_agency(block: dict) -> dict:
+    agency = block.get("intelligence_agency")
+    if not isinstance(agency, dict):
+        return {"founded": False}
+    upgrades = {k: int(_f(v)) for k, v in (agency.get("upgrades") or {}).items() if _f(v)}
+    crypto = agency.get("cryptology") if isinstance(agency.get("cryptology"), dict) else {}
+    # A target gets a ``date`` when its cipher is fully decrypted; ``decryption=yes`` marks the one
+    # the department works on (one per country in the 1.20 save, plus a decrypted one in use).
+    ciphers = []
+    for t in _items(crypto.get("targets")):
+        if not isinstance(t, dict):
+            continue
+        one = {"target": t.get("target"), "progress": int(_f(t.get("amount"))),
+               "decrypted": bool(t.get("date"))}
+        if t.get("date"):
+            one["decrypted_on"] = ".".join(str(t["date"]).split(".")[:3])
+        if t.get("decryption") == "yes":
+            one["selected"] = True
+        ciphers.append(one)
+    pool = [{"name": _name(op.get("name")), "skill": int(_f(op.get("skill"))),
+             "traits": [str(t).replace("operative_", "") for t in _items(op.get("traits"))]}
+            for op in _items((agency.get("recruitment") or {}).get("recruitable_operatives"))
+            if isinstance(op, dict)]
+    captured = [{"country": c.get("country"), "intel": {k: round(_f(v), 1) for k, v in
+                                                         (c.get("intel") or {}).items()}}
+                for c in _items(agency.get("captured")) if isinstance(c, dict)]
+    operatives = read_operatives(agency)
+    # usable_operative_slots is the number of slots the agency has (it equals the operatives held,
+    # captured ones included, in every agency of the 1.20 save), not the free ones.
+    slots = int(_f(agency.get("usable_operative_slots", agency.get("max_operative_count"))))
+    out = {"name": agency.get("name"), "founded": agency.get("is_created") == "yes",
+           "upgrades": upgrades, "upgrades_done": sum(upgrades.values()),
+           "operative_slots": slots, "free_slots": max(0, slots - len(operatives)),
+           "days_toward_next_slot": int(_f(agency.get("elapsed_days_for_next_slot"))) or None,
+           "counter_intelligence": round(_f(agency.get("defense")), 2),
+           "operatives": operatives, "recruitable": pool,
+           "captured": captured, "ciphers": ciphers}
+    if isinstance(agency.get("upgrade"), str):
+        out["upgrading"] = agency["upgrade"]
+        out["upgrade_progress_days"] = int(_f(agency.get("upgrade_progress")))
+    return {k: v for k, v in out.items() if v not in (None, [], {})}
+
+
+@dataclass
+class Picture:
+    agency: dict
+    running: list[dict]
+    finished: dict[str, dict[str, int]]
+    networks: list[dict]
+    ledger: dict[str, dict[str, float]]
+    date: str = ""
+
+
+#: (save path, mtime, size) -> {tag: Picture}: one save's pictures, for every country asked.
+_CACHE: dict[tuple, dict[str, Picture]] = {}
+
+
+def picture(ctx) -> Picture | None:
+    """The country's espionage from the save (None without a save), cached per save file."""
+    if ctx.save_path is None:
+        return None
+    try:
+        stat = Path(ctx.save_path).stat()
+        key = (str(ctx.save_path), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        key = (str(ctx.save_path),)
+    if ctx.tag in _CACHE.get(key, {}):
+        return _CACHE[key][ctx.tag]
+    from . import world_full as F
+    from .adapters import savegame as sg
+
+    text = ctx.text()
+    if not text:
+        return None
+    block = sg.country_block(text, ctx.tag) or {}
+    order = F.country_order(text)
+    networks = []
+    if ctx.tag in order:
+        networks = F.read_networks(sg.top_block(text, "strategic_operatives"),
+                                   order.index(ctx.tag) + 1)
+    running, finished = read_operations(block)
+    found = re.search(r'(?m)^date\s*=\s*"?([0-9.]+)', text[:4096])
+    date = ".".join(found.group(1).split(".")[:3]) if found else ""
+    pic = Picture(read_agency(block), running, finished, networks,
+                  read_ledger(block, order, ctx.tag), date)
+    if key not in _CACHE:
+        _CACHE.clear()
+    _CACHE.setdefault(key, {})[ctx.tag] = pic
+    return pic
+
+
+# --- the view ------------------------------------------------------------------------------------
+
+
+def _band(percent: float | None, kind: str) -> str:
+    from . import intel as I
+
+    return I.band(None if percent is None else percent / 100.0,
+                  {"airforce": "air", "civilian": "civilian"}.get(kind, kind))
+
+
+def _ledger_line(tag: str, row: dict[str, float]) -> str:
+    short = {"civilian": "civ", "army": "army", "navy": "navy", "airforce": "air"}
+    return f"{tag} " + " ".join(f"{short[k]} {v:g}%" for k, v in row.items())
+
+
+def _fit(out: dict) -> dict:
+    text = json.dumps(out, default=str)
+    if len(text) > VIEW_CHARS:
+        for key in ("intel_ledger", "recruitable", "finished_operations", "networks"):
+            if isinstance(out.get(key), list) and len(out[key]) > 10:
+                out[key] = out[key][: max(10, len(out[key]) // 2)] + ["... (cut to fit)"]
+                if len(json.dumps(out, default=str)) <= VIEW_CHARS:
+                    break
+    return out
+
+
+def _overview(ctx, pic: Picture) -> dict:
+    spied = {n.get("target") for n in pic.networks}
+    ledger = sorted(pic.ledger.items(), key=lambda tr: (tr[0] != (ctx.player or "").upper(),
+                                                         tr[0] not in spied,
+                                                         -max(tr[1].values(), default=0)))
+    finished = [f"{_name(k)} vs {t} x{n}" for k, by in pic.finished.items() for t, n in by.items()]
+    out = {"view": "intelligence_agency", "country": ctx.tag, "date": pic.date,
+           **pic.agency, "operations_in_progress": pic.running, "finished_operations": finished,
+           "networks": [{k: n[k] for k in ("target", "strength", "nodes_active", "nodes")}
+                        for n in pic.networks],
+           "intel_ledger": [_ledger_line(t, r) for t, r in ledger[:80]],
+           "intel_bands": "the game shows a country's numbers exactly from 70% intel (navy 80%), "
+                          "as a range from 5%, and nothing below 5%",
+           "drill_down": "id=TAG: your intel, network, operatives and operations on that country; "
+                         "id=operations / id=upgrades / id=missions: what the playset offers; "
+                         "id=<operation or upgrade id>: one in full",
+           "orders": "spy_mission, spy_operation, agency_upgrade, decrypt_cipher steer your agency's "
+                     "AI (the game charges the cost); recruiting and founding cannot be ordered"}
+    if not pic.agency.get("founded"):
+        out["note"] = ("no agency yet: the game's AI founds it (30 days, 5 civilian factories) once "
+                       "it has the factories to spare")
+    return _fit({k: v for k, v in out.items() if v not in (None, [], {})})
+
+
+def _country(ctx, pic: Picture, target: str) -> dict:
+    row = pic.ledger.get(target)
+    out: dict = {"view": "intelligence_agency", "country": target}
+    if row:
+        out["intel_percent"] = row
+        out["what_you_see"] = {k: _band(v, k) for k, v in row.items()}
+    else:
+        out["intel_percent"] = "none: the game shows you nothing of its forces beyond the map"
+    out["network"] = next((n for n in pic.networks if n.get("target") == target), None)
+    out["operatives_there"] = [o for o in pic.agency.get("operatives", []) if o.get("target") == target]
+    out["operations_in_progress"] = [r for r in pic.running if r.get("target") == target]
+    out["finished_operations"] = {_name(k): by[target] for k, by in pic.finished.items() if target in by}
+    out["cipher"] = next((c for c in pic.agency.get("ciphers", []) if c.get("target") == target), None)
+    return {k: v for k, v in out.items() if v not in (None, [], {})}
+
+
+def _operations(index) -> dict:
+    cat = catalog(index)
+    if not cat.operations:
+        return {"error": "no operations in this playset (common/operations; La Resistance)"}
+    rows = [f"{o.id}: {o.operatives} operative(s), network {o.network_strength}%, {o.days} days"
+            + (f", equipment {o.equipment}" if o.equipment else "")
+            for o in sorted(cat.operations.values(), key=lambda o: o.id)]
+    return {"view": "intelligence_agency", "operations": rows,
+            "note": "id=<operation id> for its conditions; the civilian factories an operation "
+                    "takes are set by the game when it starts"}
+
+
+def _upgrades(index, pic: Picture | None) -> dict:
+    cat = catalog(index)
+    done = (pic.agency.get("upgrades", {}) if pic else {})
+    rows = []
+    for u in sorted(cat.upgrades.values(), key=lambda u: (u.branch, u.id)):
+        have = done.get(u.id, 0)
+        rows.append(f"{u.branch.replace('branch_', '')}: {u.id} {have}/{u.levels}"
+                    + (f", {u.factories} civ factories x30 days" if u.factories else "")
+                    + (" (needs a condition)" if u.available else ""))
+    return {"view": "intelligence_agency", "upgrades": rows,
+            "note": "id=<upgrade id> for its effects and condition; agency_upgrade steers the AI"}
+
+
+def _missions(index) -> dict:
+    cat = catalog(index)
+    return {"view": "intelligence_agency",
+            "missions": {m: ("the AI considers: " + ", ".join(k) if k else
+                             "the game's AI never runs it (its scorer names no target)")
+                         for m, k in sorted(cat.missions.items())}}
+
+
+@hooks.view("intelligence_agency",
+            "your agency: upgrades, operatives and their missions, operations, ciphers, intel "
+            "networks and your intel ledger on every country; id=TAG for one country, "
+            "id=operations|upgrades|missions for what the playset offers, id=<operation or "
+            "upgrade id> for one in full")
+def view(ctx, ident: str | None) -> dict:
+    ident = (ident or "").strip()
+    if ident.lower() == "operations":
+        return _operations(ctx.index)
+    if ident.lower() == "missions":
+        return _missions(ctx.index)
+    cat = catalog(ctx.index) if ctx.index is not None else Catalog()
+    if ident in cat.operations:
+        o = cat.operations[ident]
+        return {"view": "intelligence_agency", "operation": o.id, "operatives": o.operatives,
+                "network_strength": o.network_strength, "days": o.days, "equipment": o.equipment,
+                "risk_chance": o.risk, "visible_when": o.visible, "available_when": o.available,
+                "requirements": o.requirements}
+    if ident in cat.upgrades:
+        u = cat.upgrades[ident]
+        return {"view": "intelligence_agency", "upgrade": u.id, "branch": u.branch,
+                "levels": u.levels, "civilian_factories_while_upgrading": u.factories,
+                "effects_per_level": u.effects, "available_when": u.available or "always",
+                "visible_when": u.visible or "always"}
+    pic = picture(ctx)
+    if ident.lower() == "upgrades":
+        return _upgrades(ctx.index, pic)
+    if pic is None:
+        return {"error": "no save has been read yet (the game autosaves monthly)"}
+    if ident:
+        target = ident.upper()
+        if not _TAG.match(target):
+            return {"error": f"{ident!r} is not a country tag, an operation or an upgrade id"}
+        return _country(ctx, pic, target)
+    return _overview(ctx, pic)
+
+
+@hooks.government
+def government(ctx) -> list[str]:
+    """One line: the agency at a glance."""
+    try:
+        pic = picture(ctx)
+    except Exception:  # noqa: BLE001 - the header stands without it
+        return []
+    if pic is None:
+        return []
+    agency = pic.agency
+    if not agency.get("founded"):
+        return ["- intelligence agency: not founded yet (view intelligence_agency)"]
+    ops = agency.get("operatives", [])
+    busy = sum(1 for o in ops if o.get("mission") or o.get("operation"))
+    return [f"- intelligence agency {agency.get('name') or ''}: {agency.get('upgrades_done', 0)} "
+            f"upgrades, {len(ops)} operatives ({busy} busy), {len(pic.running)} operation(s) under "
+            "way (view intelligence_agency)"]
