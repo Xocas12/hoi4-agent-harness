@@ -260,3 +260,28 @@ def test_started_without_a_window(fake, tree):
         assert "ANTHROPIC_API_KEY" not in flags["env"]
     finally:
         s.close()
+
+
+def test_mcp_tools_are_not_deferred_and_init_is_kept(fake, tree, tmp_path):
+    """Live 12-16: with tool search on, mcp__hoi4__* were deferred behind ToolSearch (not among
+    the session's tools) and the model claimed calls it never made."""
+    envs = []
+
+    def popen(cmd, **kwargs):
+        import subprocess
+
+        envs.append(kwargs["env"])
+        return subprocess.Popen(cmd, **kwargs)
+
+    s = session(fake, tree, popen=popen, mcp_config=tmp_path / "mcp.json")
+    plain = session(fake, tree, popen=popen)
+    try:
+        s.ask("hi", deadline_s=20)
+        plain.ask("hi", deadline_s=20)
+        assert envs[0]["ENABLE_TOOL_SEARCH"] == "false"
+        assert "ENABLE_TOOL_SEARCH" not in envs[1] or envs[1]["ENABLE_TOOL_SEARCH"] != "false" \
+            or os.environ.get("ENABLE_TOOL_SEARCH") == "false"
+        assert s.init.get("subtype") == "init"
+    finally:
+        s.close()
+        plain.close()

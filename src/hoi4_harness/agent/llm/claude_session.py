@@ -134,6 +134,8 @@ class ClaudeSession:
         self._reader: threading.Thread | None = None
         self._stderr: list[str] = []
         self.month: str | None = None
+        #: The CLI's ``system``/``init`` event of the current process: its tools and MCP servers.
+        self.init: dict = {}
         self.context_tokens = 0
         self.starts = 0
         self.total_cost_usd = 0.0
@@ -174,8 +176,12 @@ class ClaudeSession:
     def start(self) -> None:
         if self.alive:
             return
+        # MCP tools are deferred behind ToolSearch by default, and ToolSearch is not among the
+        # session's tools: live 12-16 the model never saw mcp__hoi4__* and claimed it had called
+        # them. With tool search off they are in the tool list from the first turn.
+        extra = {"ENABLE_TOOL_SEARCH": "false"} if self.mcp_config is not None else None
         kwargs = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                      cwd=str(self.cwd) if self.cwd else None, env=clean_env(), bufsize=0)
+                      cwd=str(self.cwd) if self.cwd else None, env=clean_env(extra), bufsize=0)
         if sys.platform == "win32":
             kwargs["creationflags"] = CREATE_NO_WINDOW
         try:
@@ -250,6 +256,11 @@ class ClaudeSession:
             self.close()
             return True
         return False
+
+    def mcp_status(self) -> dict[str, str]:
+        """``{server: status}`` from the init event (``connected``, ``failed``, ...)."""
+        return {str(s.get("name")): str(s.get("status")) for s in self.init.get("mcp_servers") or []
+                if isinstance(s, dict)}
 
     def needs_rebuild(self) -> bool:
         return self.context_tokens >= self.max_context_tokens
@@ -362,6 +373,9 @@ class ClaudeSession:
             if reply.first_event_s is None and event.get("type") not in ("system", "_text"):
                 reply.first_event_s = time.monotonic() - start
             kind = event.get("type")
+            if kind == "system" and event.get("subtype") == "init":
+                self.init = event
+                continue
             if kind == "_eof":
                 reply.is_error = True
                 tail = "".join(self._stderr)[-400:].strip()
