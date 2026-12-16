@@ -364,7 +364,8 @@ def test_news_of_a_conference_and_not_as_a_war():
     assert peace.peace_news(start, "GER") == "peace conference began: GER (a winner) and POL (a loser)"
     assert peace.peace_news(end, "GER") == "peace conference ended: SOV (a winner) and GER (a loser)"
     assert peace.peace_news(start, "ITA") is None
-    assert baked._WAR.search(start) is None and baked._WAR.search(end) is None
+    # Not read as a war: kinds 34/35 are not war kinds, so the line reaches the plugins.
+    assert all(baked._WAR.search(x)["k"] not in baked._WAR_KINDS for x in (start, end))
     assert baked._WAR.search("LLMB|v5|evt|tag=GER|other=POL|kind=13|detail=x")
 
 
