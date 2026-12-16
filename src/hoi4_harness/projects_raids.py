@@ -493,3 +493,22 @@ def raid_priority(args: dict, tag: str, index) -> list[str]:
     mark = _marker("raid_priority", {"target": target, "value": value})
     return [f"if = {{ limit = {{ country_exists = {target} }} add_ai_strategy = {{ type = "
             f"raid_target_country id = {target} value = {value} }} {mark} }}"]
+
+
+# --- the live channel (Track 5's mb_ops collects LIVE_OPS) ----------------------------------------
+
+
+def _live_raid(tag: str, args: dict) -> str:
+    return " ".join(raid_priority(args, tag, None))
+
+
+def _live_ops():
+    from .domain_glue import LiveOp
+
+    return [LiveOp("raid_priority", {"target": {"type": "string"},
+                                     "value": {"type": "number", "minimum": -100, "maximum": 500}},
+                   _live_raid, "weight the AI's raids against a country (add_ai_strategy, "
+                               "raid_target_country): no file needed, it takes effect at once")]
+
+
+LIVE_OPS = _live_ops()

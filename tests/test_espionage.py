@@ -368,8 +368,6 @@ def test_stop_clears_every_level_and_writes_no_block(index):
 
 
 def test_instant_and_free_outcomes_are_refused(index):
-    with pytest.raises(baked.PlanError, match="create_operative_leader"):
-        _order(index, "recruit_operative", {})
     with pytest.raises(baked.PlanError, match="activate_crypto"):
         _order(index, "decrypt_cipher", {"target": "GER", "activate": True})
     # No order of this module emits an effect: every line is a flag.
@@ -422,9 +420,23 @@ def test_an_operation_still_preparing_has_no_start(tmp_path, index):
     assert running["status"] == "preparing" and "started" not in running and "days" not in running
 
 
-def test_the_upgrade_refusal_does_not_promise_a_slot_per_five_upgrades(index):
-    with pytest.raises(baked.PlanError, match="at most one more slot"):
-        _order(index, "recruit_operative", {})
+def test_recruit_operative_queues_and_recruits_only_into_a_free_slot(index):
+    lines, _ = _order(index, "recruit_operative", {"count": 2})
+    assert lines == ["add_to_variable = { llmb_spy_recruit = 2 }",
+                     "clamp_variable = { var = llmb_spy_recruit min = 0 max = 10 }",
+                     "llm_bridge_spy_recruit_tick = yes"]
+    # The tick it calls recruits one at a time, and only while the game has a free slot.
+    from hoi4_harness import spy_page
+
+    tick = spy_page.mod_texts()["common/scripted_effects/llm_bridge_spy.txt"]
+    body = tick[tick.index("llm_bridge_spy_recruit_tick = {"):tick.index("llm_bridge_spy_hourly")]
+    assert "num_free_operative_slots > 0" in body and "has_intelligence_agency = yes" in body
+    assert "create_operative_leader = { bypass_recruitment = yes }" in body
+    assert "subtract_from_variable = { llmb_spy_recruit = 1 }" in body
+    assert _order(index, "recruit_operative", {"count": 0})[0] == ["set_variable = { llmb_spy_recruit = 0 }"]
+    for bad in ({"count": 11}, {"count": -1}, {"count": "2"}, {"count": True}):
+        with pytest.raises(baked.PlanError, match="count"):
+            _order(index, "recruit_operative", bad)
 
 
 def test_a_view_without_another_player_still_opens(ctx):

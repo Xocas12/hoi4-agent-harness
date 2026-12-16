@@ -17,13 +17,24 @@ trait is not completed (nor one of its exclusive traits); on the way, ``factor =
 sets the flag (``mio:<token> = { set_mio_flag = ... }``, the ``mio:`` scope as in the game's own
 events/AAT_Generic_Events.txt). The MIO still needs the points: nothing is given.
 
-Refused, with the reason (no faithful effect):
+Order ``unlock_mio_trait``: the trait a player would click next. ``complete_mio_trait`` cannot
+do it (it adds the trait AND one size, so the point a player spends stays unspent: a free trait;
+effects_documentation.md:2852-2866), so the order sets the same flag as ``prefer_mio_trait`` and is
+refused unless the trait can be reached at all; the MIO's AI spends its next unspent point on it
+(or on the parent it still needs) as soon as it has one. Nothing is given: the point still comes
+from the MIO's own size-up.
 
-* ``unlock_mio_trait``: ``complete_mio_trait`` adds the trait AND one size (effects
-  documentation), so the point a player would spend stays unspent: a free trait. No effect takes a
-  point away (``add_mio_size`` cannot be negative).
-* ``attach_mio_policy``: no effect attaches a policy; a player pays political power for it
-  (``policies``: ``cost``, 25 by default) and waits a cooldown. The AI attaches policies itself.
+Order ``attach_mio_policy``: no effect attaches a policy, but a policy may carry an ``ai_will_do``
+("this affects how likely AI is to spend PP on this policy",
+common/military_industrial_organization/policies/_documentation.md), and the AI running the
+country attaches policies itself. The order sets the MIO flags ``llmb_pol_any`` and
+``llmb_pol_<policy>``; the mod overrides the four policy files with copies in which every policy
+has ``ai_will_do = { base = 1 modifier = { factor = 0 has_mio_flag = llmb_pol_any NOT = {
+has_mio_flag = llmb_pol_<it> } } modifier = { add = 100 has_mio_flag = llmb_pol_<it> } }``: the
+flagged MIO's AI picks that policy (paying its political power and waiting its cooldown, as a
+player does) and no other while the flag is set. ``clear: true`` drops it. The flags are per MIO,
+so no other country's MIOs change. The patch is the same whatever the plan says, so the live
+channel can set the flags with no new file (``LIVE_OPS``).
 
 Assigning a MIO to an existing production line has no effect either (mouse only); the AI assigns
 manufacturers itself.
@@ -332,8 +343,9 @@ def mio_view(ctx, ident):
                              "cooldown_days": costs.get(p, {}).get("cooldown")}
                             for p in have["policies"]],
                "notes": ["a trait's own visible/available conditions are not checked here",
-                         "to steer which trait is taken next: prefer_mio_trait (the MIO still "
-                         "spends its own points); a trait cannot be unlocked by order"]}
+                         "unlock_mio_trait / prefer_mio_trait: the MIO's next points go to that "
+                         "trait (it still spends its own points); attach_mio_policy: the AI "
+                         "attaches that policy, paying its political power"]}
         if prefs:
             out["preferred"] = prefs
         if have["other"]:
@@ -406,25 +418,141 @@ def prefer_mio_trait(args, tag, index):
 
 
 @hooks.order("unlock_mio_trait",
-             "Refused: unlocking a trait outright has no faithful effect (use prefer_mio_trait).",
-             {"type": "object", "properties": {"mio": {"type": "string"}, "trait": {"type": "string"}},
+             "Take this trait with the MIO's next trait point, as you would click it on the MIO "
+             "screen: the MIO spends its next unspent point(s) on it (and on a parent it still "
+             "needs) as soon as it has one. Points come only from its size-ups; nothing is given. "
+             "clear: true drops it. Tokens are in the mio view.",
+             {"type": "object", "properties": {
+                 "mio": {"type": "string"}, "trait": {"type": "string"},
+                 "clear": {"type": "boolean"}},
               "required": ["mio", "trait"]})
 def unlock_mio_trait(args, tag, index):
-    raise hooks.OrderError(
-        "no effect unlocks a trait at a player's price: complete_mio_trait adds the trait and one "
-        "size, so the point a player spends stays unspent (a free trait), and no effect takes a "
-        "point away. Use prefer_mio_trait: the MIO then spends its own points on that trait")
+    return prefer_mio_trait(args, tag, index)
+
+
+POLICY_FOLDER = "common/military_industrial_organization/policies"
+POLICY_FLAG = "llmb_pol_"
+POLICY_ANY = "llmb_pol_any"
+
+
+def policies(index) -> dict[str, str]:
+    """Policy token -> the relative path of the file defining it (the playset's own files)."""
+    if index is None or not hasattr(index, "playset"):
+        return {}
+    hit = getattr(index, "_llmb_mio_policies", None)
+    if hit is not None:
+        return hit
+    out: dict[str, str] = {}
+    for rel, path in files.source_files(index, POLICY_FOLDER).items():
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            doc = _Doc(text, strict=False)
+        except (OSError, ValueError):
+            continue
+        for token, _a, _b in _children(doc, -1, len(text)):
+            if _ID.match(token):
+                out[token] = rel
+    try:
+        index._llmb_mio_policies = out
+    except AttributeError:
+        pass
+    return out
+
+
+def policy_lines(token: str, policy: str, known, clear: bool = False) -> list[str]:
+    """Effect lines: flag ``policy`` on the MIO (and clear the other policies' flags)."""
+    if clear:
+        return [f"mio:{token} = {{ clr_mio_flag = {POLICY_FLAG}{policy} clr_mio_flag = {POLICY_ANY} }}"]
+    others = " ".join(f"clr_mio_flag = {POLICY_FLAG}{p}" for p in sorted(known) if p != policy)
+    return [f"mio:{token} = {{ {others + ' ' if others else ''}set_mio_flag = {POLICY_ANY} "
+            f"set_mio_flag = {POLICY_FLAG}{policy} }}"]
 
 
 @hooks.order("attach_mio_policy",
-             "Refused: no effect attaches a MIO policy (the AI attaches policies itself).",
-             {"type": "object", "properties": {"mio": {"type": "string"}, "policy": {"type": "string"}},
+             "Attach a policy to one of your MIOs, as on its policy screen: the AI running your "
+             "country attaches it as soon as the game allows (its political power price is paid "
+             "and its cooldown waited, as a player does) and attaches no other to that MIO while "
+             "this stands. clear: true drops it. Policy ids are in the mio view (id=<MIO>).",
+             {"type": "object", "properties": {
+                 "mio": {"type": "string"}, "policy": {"type": "string"},
+                 "clear": {"type": "boolean"}},
               "required": ["mio", "policy"]})
 def attach_mio_policy(args, tag, index):
-    raise hooks.OrderError(
-        "no effect attaches a policy: a player pays its political power (25 by default) and waits "
-        "its cooldown, and the game offers no script to do that; the AI running your country "
-        "attaches policies itself")
+    token, policy = str(args.get("mio") or ""), str(args.get("policy") or "")
+    if not _ID.match(token):
+        raise hooks.OrderError(f"mio {token!r} is not a MIO token (tokens are in the mio view)")
+    if not _ID.match(policy):
+        raise hooks.OrderError(f"policy {policy!r} is not a policy id (mio view, id=<MIO>)")
+    known = policies(index)
+    if index is not None and hasattr(index, "playset"):
+        if token not in library(index).mios:
+            raise hooks.OrderError(f"there is no MIO {token} in this playset's organisation files")
+        if known and policy not in known:
+            raise hooks.OrderError(f"there is no MIO policy {policy}; the ids are in the mio view "
+                                   f"(id={token})")
+    return policy_lines(token, policy, known, bool(args.get("clear")))
+
+
+def policy_patch(text: str) -> str:
+    """One policy file with an ai_will_do keyed on the MIO flags added to every policy."""
+    doc = _Doc(text, strict=False)
+    edits: list[tuple[int, str]] = []
+    for token, a, b in _children(doc, -1, len(text)):
+        if not _ID.match(token):
+            continue
+        mods = (f"modifier = {{ factor = 0 has_mio_flag = {POLICY_ANY} NOT = {{ has_mio_flag = "
+                f"{POLICY_FLAG}{token} }} }} modifier = {{ add = 100 has_mio_flag = {POLICY_FLAG}{token} }}")
+        ai = doc.blocks(a + 1, b, "ai_will_do")
+        if ai:
+            edits.append((ai[0][1], f" {mods} "))
+        else:
+            edits.append((b, f"\tai_will_do = {{ base = 1 {mods} }}\n"))
+    for pos, insert in sorted(edits, key=lambda e: -e[0]):
+        text = text[:pos] + insert + text[pos:]
+    return text
+
+
+def policy_files(index, tag: str) -> dict[str, str]:
+    """Every policy file of the playset, patched (the same for any plan: live-channel ready)."""
+    out = {}
+    if index is None or not hasattr(index, "playset"):
+        return out
+    for rel, path in files.source_files(index, POLICY_FOLDER).items():
+        if rel.endswith(".md"):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        out[rel] = hooks.patched_header("mio", tag) + policy_patch(text)
+    return out
+
+
+def _wants_policies(plan: dict) -> bool:
+    return any(isinstance(a, dict) and a.get("name") == "attach_mio_policy"
+               for rule in (plan or {}).get("rules") or [] for a in (rule or {}).get("do") or [])
+
+
+def _live_trait(tag: str, args: dict) -> str:
+    return " ".join(prefer_mio_trait(args, tag, None))
+
+
+def _live_policy(tag: str, args: dict) -> str:
+    return " ".join(attach_mio_policy(args, tag, None))
+
+
+def _live_ops():
+    from .domain_glue import LiveOp
+
+    return [LiveOp("unlock_mio_trait", {"mio": {"type": "string"}, "trait": {"type": "string"},
+                                        "clear": {"type": "boolean"}}, _live_trait,
+                   "the MIO's next trait point goes to this trait (needs live_mod_files installed)"),
+            LiveOp("attach_mio_policy", {"mio": {"type": "string"}, "policy": {"type": "string"},
+                                         "clear": {"type": "boolean"}}, _live_policy,
+                   "the AI attaches this policy to the MIO (needs live_mod_files installed)")]
+
+
+LIVE_OPS = _live_ops()
 
 
 # --- the patched organisation files ------------------------------------------------------------
@@ -434,7 +562,8 @@ def preferences(plan: dict) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for rule in (plan or {}).get("rules") or []:
         for action in (rule or {}).get("do") or []:
-            if not isinstance(action, dict) or action.get("name") != "prefer_mio_trait":
+            if not isinstance(action, dict) or action.get("name") not in ("prefer_mio_trait",
+                                                                          "unlock_mio_trait"):
                 continue
             args = action.get("arguments") or {}
             token, trait = str(args.get("mio") or ""), str(args.get("trait") or "")
@@ -505,14 +634,28 @@ def patch(lib: Library, rel: str, prefs: dict[str, list[str]]) -> str:
 
 @hooks.mod_files
 def organisation_files(index, tag, plan, refused):
+    out = policy_files(index, tag) if _wants_policies(plan) else {}
     prefs = preferences(plan)
     if not prefs or index is None or not hasattr(index, "playset"):
-        return {}
+        return out
     lib = library(index)
-    out = {}
     for rel in sorted({lib.mios[t].rel for t in prefs if t in lib.mios}):
         out[rel] = hooks.patched_header("mio", tag) + patch(lib, rel, prefs)
     for token in prefs:
         if token not in lib.mios:
             refused.append(f"prefer_mio_trait: there is no MIO {token} in the organisation files")
+    return out
+
+
+def live_mod_files(index, tag: str) -> dict[str, str]:
+    """The files the live channel's MIO ops need in place before launch: every policy file and
+    every organisation file of the playset with every trait weighted on its own flag (a flag per
+    trait on the way, set by the live op as by the plan order)."""
+    out = policy_files(index, tag)
+    if index is None or not hasattr(index, "playset"):
+        return out
+    lib = library(index)
+    every = {token: [t.token for t in lib.tree(token).values()] for token in lib.mios}
+    for rel in sorted({m.rel for m in lib.mios.values()}):
+        out[rel] = hooks.patched_header("mio", tag) + patch(lib, rel, every)
     return out

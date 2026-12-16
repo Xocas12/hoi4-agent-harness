@@ -36,7 +36,19 @@ the mission, the operation or the upgrade through the game's mechanics and pays 
 * ``decrypt_cipher``: ``decrypt_target`` (id = the country), whose value the game's
   ``ai_decryption_target_scorer`` adds to that country's score (``FROM.ai_strategy_decrypt_target@THIS``),
   until ``is_fully_decrypted``;
-* ``recruit_operative``: always refused, with the reason.
+* ``recruit_operative``: a script order, faithful because it recruits only into a slot the game
+  has opened. The order adds to the country variable ``llmb_spy_recruit`` (how many to recruit);
+  ``llm_bridge_spy_recruit_tick`` (mod/llm_bridge/common/scripted_effects/llm_bridge_spy.txt),
+  run by the order itself, by the hourly chain (``llm_bridge_spy_hourly``) and daily, recruits one
+  while ``num_free_operative_slots > 0`` (triggers_documentation.md, "the number of operative a
+  country can recruit right now") with ``create_operative_leader = { bypass_recruitment = yes }``
+  (effects_documentation.md), exactly as the game's own recruit_in_<region> decisions do
+  (common/decisions/lar_agent_recruitment_decisions.txt:105-121). Recruiting costs a player
+  nothing but the slot, so nothing else is charged.
+
+``LIVE_OPS`` (Track 5's live channel): ``recruit_operative`` (the same body) and
+``agency_branch`` (a branch weight that needs no plan-time block: ``llm_bridge_spy.txt`` has one
+ai_strategy block per branch keyed on a flag).
 """
 
 from __future__ import annotations
@@ -402,18 +414,81 @@ _register("decrypt_cipher",
            "required": ["target"]})
 
 
+RECRUIT_VAR = "llmb_spy_recruit"
+#: NOperatives MAX_RECRUITED_OPERATIVES (00_defines.lua) is 10: more cannot be held anyway.
+RECRUIT_MAX = 10
+
+
+def recruit_lines(count: int) -> list[str]:
+    """The effect lines of a recruit order: queue ``count`` and try at once."""
+    return [f"add_to_variable = {{ {RECRUIT_VAR} = {count} }}",
+            f"clamp_variable = {{ var = {RECRUIT_VAR} min = 0 max = {RECRUIT_MAX} }}",
+            "llm_bridge_spy_recruit_tick = yes"]
+
+
+def _recruit_count(args: dict) -> int:
+    count = args.get("count", 1)
+    if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= RECRUIT_MAX:
+        raise hooks.OrderError(f"count is how many operatives to recruit, 0 to {RECRUIT_MAX} "
+                               "(0 cancels the ones still waiting)")
+    return count
+
+
 @hooks.order("recruit_operative",
-             "Not an order: explains why recruiting an operative or founding the agency cannot be "
-             "ordered (always refused).",
-             {"type": "object", "properties": {}, "required": []})
+             "Recruit operatives as soon as the game opens a slot for them, as a player clicks "
+             "'recruit' on a free slot: checked at once and every game hour while it waits. "
+             "count: how many (default 1; 0 cancels the waiting ones). Nothing is recruited "
+             "into a slot the game has not opened (num_free_operative_slots), and without an "
+             "agency nothing happens until it is founded.",
+             {"type": "object", "properties": {
+                 "count": {"type": "integer", "minimum": 0, "maximum": RECRUIT_MAX,
+                           "description": "how many operatives (default 1, 0 cancels)"}},
+              "required": []})
 def recruit_operative(args: dict, tag: str, index) -> list[str]:
-    raise hooks.OrderError(
-        "the game's AI founds the agency and recruits into every free operative slot by itself "
-        "(slots open with agency upgrades, NOperatives AGENCY_OPERATIVE_RECRUITMENT_TIME); the "
-        "effects that would do it at once (create_intelligence_agency, create_operative_leader) "
-        "skip the 30 days and 5 factories of founding, and the slot an operative needs. Upgrades "
-        "open at most one more slot (AGENCY_UPGRADE_PER_OPERATIVE_SLOT 5, "
-        "MAX_OPERATIVE_SLOT_FROM_AGENCY_UPGRADES 1); the rest come from the game's own sources")
+    count = _recruit_count(args)
+    if count == 0:
+        return [f"set_variable = {{ {RECRUIT_VAR} = 0 }}"]
+    return recruit_lines(count)
+
+
+#: The agency branches of 1.20 (common/intelligence_agency_upgrades/intelligence_agency_upgrades.txt
+#: lines 4, 94, 164, 280, 398); llm_bridge_spy_strategy.txt has one ai_strategy block per branch and
+#: level keyed on the flag ``llmb_esp_live_<branch>_<level>``.
+BRANCHES = ("branch_intelligence", "branch_defense", "branch_operation", "branch_operative",
+            "branch_crypto")
+
+
+def _live_recruit(tag: str, args: dict) -> str:
+    return " ".join(recruit_operative(args, tag, None))
+
+
+def _live_branch(tag: str, args: dict) -> str:
+    branch, level = str(args.get("branch") or ""), str(args.get("level") or "more")
+    if branch not in BRANCHES:
+        raise hooks.OrderError(f"branch is one of {', '.join(BRANCHES)}")
+    if level not in (*LEVELS, STOP):
+        raise hooks.OrderError(f"level is one of {', '.join((*LEVELS, STOP))}")
+    flags = [f"llmb_esp_live_{branch}_{lv}" for lv in LEVELS]
+    out = [f"clr_country_flag = {f}" for f in flags]
+    if level != STOP:
+        out.append(f"set_country_flag = llmb_esp_live_{branch}_{level}")
+    return " ".join(out)
+
+
+def _live_ops():
+    from .domain_glue import LiveOp
+
+    return [
+        LiveOp("recruit_operative", {"count": {"type": "integer", "minimum": 0,
+                                               "maximum": RECRUIT_MAX}}, _live_recruit,
+               "recruit into the next free operative slots"),
+        LiveOp("agency_branch", {"branch": {"type": "string", "enum": list(BRANCHES)},
+                                 "level": {"type": "string", "enum": [*LEVELS, STOP]}},
+               _live_branch, "weigh an agency branch up for the AI's next upgrades"),
+    ]
+
+
+LIVE_OPS = _live_ops()
 
 
 # --- the mod file --------------------------------------------------------------------------------
