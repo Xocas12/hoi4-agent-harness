@@ -379,8 +379,12 @@ class WorldWatch:
 
     def __init__(self, save_dir: Path, game_dir: Path | None, other: str, own=None,
                  poll_seconds: float = 20.0, own_query=None, me: str | None = None,
-                 focus_view=None, spirits=None):
+                 focus_view=None, spirits=None, index=None):
         self.save_dir, self.other, self.own = Path(save_dir), other.upper(), own
+        #: the playset index, for the plugin views (hooks.VIEWS).
+        self.index = index
+        self._path: Path | None = None
+        self._world = None
         self.me = me.upper() if me else None
         self.own_query = own_query
         #: ``(ident, completed focuses, current focus) -> dict``, the focus screen (focus_info.view).
@@ -428,9 +432,23 @@ class WorldWatch:
             with self._lock:
                 completed, current = list(self._completed), self._current
             return self.focus_view(ident, completed, current)
+        from . import hooks
+        hooks.load()
+        plugin = hooks.VIEWS.get((view or "").lower())
+        if plugin is not None:
+            try:
+                return plugin.fn(self._context(), ident)
+            except Exception as exc:  # noqa: BLE001 - a broken screen is an error, not a crash
+                return {"error": f"view {view} failed: {type(exc).__name__}: {exc}"}
         if self.own_query is None:
             return {"error": f"view {view} is not available here"}
         return self.own_query(view, ident)
+
+    def _context(self):
+        from . import hooks
+        with self._lock:
+            path, world = self._path, self._world
+        return hooks.ViewContext(self.index, self.me or "", self.other, path, world)
 
     def news(self) -> list[str]:
         with self._lock:
@@ -475,11 +493,20 @@ class WorldWatch:
                 head = government(world, self.names, self.me, politics, self.spirits)
             except Exception:  # noqa: BLE001 - the spirits' names are a help, not the header
                 head = government(world, self.names, self.me, politics)
+            from . import hooks
+            hooks.load()
+            ctx = hooks.ViewContext(self.index, self.me, self.other, path, world)
+            for fn in hooks.GOVERNMENT:
+                try:
+                    head += "".join(f"\n{line}" for line in fn(ctx))
+                except Exception:  # noqa: BLE001 - one plugin must not cost the header
+                    continue
             text = head + "\n\n" + text
         with self._lock:
             if self._facts is not None:
                 self._news += changes(self._facts, now)
             self._facts, self.text, self.error = now, text, None
+            self._path, self._world = path, world
             if self.me and self.me in world.countries:
                 self._completed = list(world.countries[self.me].completed)
                 self._current = world.countries[self.me].focus or None

@@ -863,7 +863,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
         watch = WorldWatch(user / "save games", Path(args.game_dir), player, own=own.brief,
                            own_query=own.query, me=tag,
                            focus_view=baked.focus_view(channel.index, tag),
-                           spirits=Spirits(channel.index)).start()
+                           spirits=Spirits(channel.index), index=channel.index).start()
     notes: list[str] = []
     asked_at, asked_month = time.time(), news.month
     with RunMark([tag], lambda t: ("claude-cli", args.model), str(run_dir), status="planned"):

@@ -36,6 +36,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import hooks
 from .actions import catalog
 from .inbox import InboxError, to_script
 from .types import ActionCall, GameState
@@ -187,7 +188,15 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
     if not isinstance(action, dict) or "name" not in action:
         raise PlanError(f"an order is {{\"name\": ..., \"arguments\": {{...}}}}, got {action!r}")
     name, args = action["name"], action.get("arguments") or {}
-    from . import baked_effects
+    from . import baked_effects, hooks
+
+    hooks.load()
+    if name in hooks.ORDERS:
+        try:
+            lines = hooks.ORDERS[name].fn(dict(args), tag, getattr(channel, "index", None))
+        except ValueError as exc:      # hooks.OrderError, or a plugin's own check
+            raise PlanError(f"{name} {json.dumps(args)}: {exc}") from None
+        return list(lines), 0.0
 
     if name in baked_effects.ORDERS:
         try:
@@ -405,6 +414,15 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
     files = {effects_file(tag): effects, on_actions_file(tag): on_actions}
     if every_focus and index is not None and hasattr(index, "playset"):
         files.update(_focus_files(index, tag, every_focus, refused))
+    from . import hooks
+
+    hooks.load()
+    for extra in hooks.MOD_FILES:
+        try:
+            files.update(extra(index, tag, plan, refused))
+        except Exception as exc:  # noqa: BLE001 - one feature's files must never lose the plan
+            refused.append(f"{getattr(extra, '__module__', 'a feature')}: its files could not be "
+                           f"written ({type(exc).__name__}: {exc})")
     # The event files are shared by every AI country, so install() writes them (event_steer).
     return Compiled(files, names, refused, answers=answers,
                     index=index if hasattr(index, "playset") else None)
@@ -524,6 +542,11 @@ def _install(compiled: Compiled, mod_dir: Path, tag: str | None) -> list[Path]:
     for old in sorted(focus_dir.glob("*.txt")) if focus_dir.exists() else []:
         if _focus_owner(old) == tag and f"common/national_focus/{old.name}" not in compiled.files:
             old.unlink()
+    from . import hooks
+
+    for old in hooks.owned_files(Path(mod_dir), tag):      # a feature's files this plan dropped
+        if old.relative_to(Path(mod_dir)).as_posix() not in compiled.files:
+            old.unlink(missing_ok=True)
     for rel in LEGACY_FILES:                  # one shared plan file from before: never two plans
         legacy = Path(mod_dir) / rel
         if legacy.exists():
@@ -578,6 +601,9 @@ def uninstall(mod_dir: Path, tag: str | None = None) -> list[Path]:
         owner = _focus_owner(path)
         if owner is not None and (not tag or owner in (tag.upper(), "")):
             paths.append(path)
+    from . import hooks
+
+    paths += hooks.owned_files(mod_dir, tag)
     for path in paths:
         if path.exists():
             path.unlink()
@@ -659,6 +685,11 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
     from . import baked_effects
 
     for name, order in baked_effects.ORDERS.items():
+        specs.append(f"- {name}: {order.description}\n  arguments: {json.dumps(order.parameters)}")
+    from . import hooks
+
+    hooks.load()
+    for name, order in hooks.ORDERS.items():
         specs.append(f"- {name}: {order.description}\n  arguments: {json.dumps(order.parameters)}")
     specs.append(f"- {FOCUS_ORDER}: the national focuses you want, in the order you want them; the game's "
                  "AI then takes these over any other it could take (a later set_focus_path replaces "
@@ -785,7 +816,7 @@ def game_context(user_dir: Path | None, game_dir: Path, index, tag: str, player:
     own = OwnView(index, tag, player, live)
     watch = WorldWatch(Path(user_dir) / "save games", Path(game_dir), player, own=own.brief,
                        own_query=own.query, me=tag, focus_view=focus_view(index, tag),
-                       spirits=Spirits(index))
+                       spirits=Spirits(index), index=index)
     if not watch.check(settle_seconds=0):
         return None, None
     live_text = live.text() if live is not None else None
@@ -978,6 +1009,8 @@ class GameNews:
                 pair = {m["a"], m["b"]}
                 if pair & {self.tag, self.player}:
                     notes.append(f"war: {m['a']} and {m['b']}")
+            else:
+                notes += hooks.notes(line, self.tag)
             if self._week_date is not None and stamp and self.date != self._week_date:
                 self._close_week(notes)
         return notes
@@ -1143,7 +1176,14 @@ def _look_offer() -> str:
     return ("\n\nBefore you answer you may look at anything in the game, as you would open a "
             'screen: answer {"look": [{"view": "...", "id": "..."}]} instead (up to '
             f"{LOOKS_PER_ROUND} at a time), and you will get what you asked for and be asked "
-            f"again. Views: {LOOK_VIEWS}.")
+            f"again. Views: {LOOK_VIEWS}" + _more_views() + ".")
+
+
+def _more_views() -> str:
+    from . import hooks
+
+    more = hooks.view_descriptions()
+    return f", {more}" if more else ""
 
 
 def ask_looking(client, tag: str, player: str, request: str, instructions: str | None,

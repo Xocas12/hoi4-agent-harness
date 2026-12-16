@@ -1,0 +1,175 @@
+"""Extension points of the baked AI player: what it can see and do, added from separate modules.
+
+A feature module (listed in ``PLUGINS``) registers, at import:
+
+* a **view** (``@view(name, description)``): a screen the model opens before it answers,
+  ``fn(ctx, ident) -> dict``. ``ctx`` (``ViewContext``) holds the playset index, the country, the
+  other player, the newest save's path, its public picture (world_public.PublicWorld) and, on
+  demand, the save's text (``ctx.text()``).
+* a **plan order** (``@order(name, description, parameters)``): ``fn(args, tag, index) -> list of
+  effect lines`` in the country's scope; raise ``OrderError`` to refuse. The baked compiler puts
+  the lines behind the rule's done-flag like any order. An order must be faithful
+  (policy_effects.DIPLOMACY_REFUSALS): no effect that skips the other side's consent, or time or
+  cost a player pays; charge in the effect what the game charges, behind the game's own condition.
+* a **news parser** (``@news``): ``fn(line, tag) -> str | None`` for each new game.log line; a
+  string is a note the chat hears (as GameNews does for wars and volunteers).
+* **mod files** (``@mod_files``): ``fn(index, tag, plan, refused) -> {relative path: text}``,
+  written with the plan at install. A file that overrides a game file of the same name must start
+  with ``patched_header(plugin, tag)`` so uninstall can find it; a file of its own must be named
+  ``llmb_<TAG>_*.txt``.
+* **government lines** (``@government``): ``fn(ctx) -> list[str]``, short lines added to the header
+  the model always reads first. Keep them few: everything else belongs in a view.
+
+Nothing here runs until ``load()`` imports the plugins.
+"""
+
+from __future__ import annotations
+
+import importlib
+import io
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+#: Feature modules under hoi4_harness, imported by load(). One line per feature.
+PLUGINS: tuple[str, ...] = (
+)
+
+
+class OrderError(ValueError):
+    """A plan order that cannot compile: the message says why, for the model to fix."""
+
+
+@dataclass
+class ViewContext:
+    index: object = None
+    tag: str = ""
+    player: str = ""
+    save_path: Path | None = None
+    #: world_public.PublicWorld of the newest save, or None before one was read.
+    world: object = None
+    _text: str | None = field(default=None, repr=False)
+
+    def text(self) -> str:
+        """The newest save as text ('' without one); a zipped save is opened."""
+        if self._text is None:
+            self._text = save_text(self.save_path) if self.save_path else ""
+        return self._text
+
+
+def save_text(path: Path) -> str:
+    data = Path(path).read_bytes()
+    if data[:2] == b"PK":
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = [n for n in archive.namelist() if not n.endswith("meta")] or archive.namelist()
+            data = archive.read(names[0])
+    return data.decode("utf-8", errors="replace")
+
+
+@dataclass
+class View:
+    name: str
+    description: str
+    fn: Callable[[ViewContext, str | None], dict]
+
+
+@dataclass
+class PlanOrder:
+    name: str
+    description: str
+    parameters: dict
+    fn: Callable[[dict, str, object], list[str]]
+
+
+VIEWS: dict[str, View] = {}
+ORDERS: dict[str, PlanOrder] = {}
+NEWS: list[Callable[[str, str], str | None]] = []
+MOD_FILES: list[Callable[[object, str, dict, list], dict[str, str]]] = []
+GOVERNMENT: list[Callable[[ViewContext], list[str]]] = []
+
+PATCHED = "# PATCHED by hoi4-harness (hooks:"
+
+
+def patched_header(plugin: str, tag: str) -> str:
+    return f"{PATCHED}{plugin}) tag={tag.upper()}\n"
+
+
+def view(name: str, description: str):
+    def register(fn):
+        VIEWS[name] = View(name, description, fn)
+        return fn
+    return register
+
+
+def order(name: str, description: str, parameters: dict):
+    def register(fn):
+        ORDERS[name] = PlanOrder(name, description, parameters, fn)
+        return fn
+    return register
+
+
+def news(fn):
+    NEWS.append(fn)
+    return fn
+
+
+def mod_files(fn):
+    MOD_FILES.append(fn)
+    return fn
+
+
+def government(fn):
+    GOVERNMENT.append(fn)
+    return fn
+
+
+_loaded = False
+
+
+def load() -> None:
+    """Import every plugin once (their decorators fill the registries)."""
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    for name in PLUGINS:
+        importlib.import_module(f"{__package__}.{name}")
+
+
+def view_descriptions() -> str:
+    load()
+    return ", ".join(f"{v.name} ({v.description})" for v in VIEWS.values())
+
+
+def notes(line: str, tag: str) -> list[str]:
+    """The notes the news parsers make of one game.log line (a failing parser is skipped)."""
+    load()
+    out = []
+    for fn in NEWS:
+        try:
+            note = fn(line, tag)
+        except Exception:  # noqa: BLE001 - one parser must never stop the chat's news
+            continue
+        if note:
+            out.append(note)
+    return out
+
+
+def owned_files(mod_dir: Path, tag: str | None) -> list[Path]:
+    """Files the plugins wrote for ``tag`` (every country's without a tag)."""
+    out = []
+    mod_dir = Path(mod_dir)
+    if not mod_dir.exists():
+        return out
+    pattern = f"llmb_{tag.upper()}_*.txt" if tag else "llmb_*_*.txt"
+    out += [p for p in mod_dir.rglob(pattern) if p.is_file()]
+    for path in mod_dir.rglob("*.txt"):
+        try:
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                first = handle.readline()
+        except OSError:
+            continue
+        if first.startswith(PATCHED) and (not tag or first.rstrip().endswith(f"tag={tag.upper()}")):
+            out.append(path)
+    return sorted(set(out))
