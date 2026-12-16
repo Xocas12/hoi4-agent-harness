@@ -36,8 +36,21 @@ PAGE = "air.md"
 MAX_CHARS = 12000
 #: How far back the combat record counts as "now" (game hours).
 CONTACT_HOURS = 7 * 24
-#: Plane types the hourly sensor watches (num_deployed_planes_with_type@<type>).
-SENSOR_TYPES = ("fighter", "cas", "naval_bomber", "tactical_bomber", "strategic_bomber")
+#: Plane groups the hourly sensor watches: label -> the airframe archetype passed to
+#: ``num_deployed_planes_with_type@<archetype>``. The variable takes an equipment (archetype) name:
+#: every vanilla use passes one (common/decisions/ITA.txt:964-991, events/BBA_Italy.txt:1894-1901:
+#: small_plane_airframe, small_plane_cas_airframe, small_plane_naval_bomber_airframe,
+#: medium_plane_airframe, cv_small_plane_airframe, cv_small_plane_cas_airframe,
+#: cv_small_plane_naval_bomber_airframe), and no equipment is named after a type token such as
+#: ``fighter``, so ``@fighter`` (the documentation's example, dynamic_variables_documentation.md:
+#: 557-558) would read 0. Archetypes: common/units/equipment/plane_airframes.txt:4 (small), :804
+#: (cv_small), :1434 (medium), :2307 (large); x_plane_airframes.txt:8, :21, :35, :48 (the CAS and
+#: naval bomber duplicates). large_plane_airframe has no vanilla use with this variable.
+SENSOR_TYPES = {"fighter": "small_plane_airframe", "cas": "small_plane_cas_airframe",
+                "naval_bomber": "small_plane_naval_bomber_airframe",
+                "medium_plane": "medium_plane_airframe", "heavy_plane": "large_plane_airframe",
+                "carrier_fighter": "cv_small_plane_airframe", "carrier_cas": "cv_small_plane_cas_airframe",
+                "carrier_naval_bomber": "cv_small_plane_naval_bomber_airframe"}
 
 
 def _world(ctx):
@@ -302,14 +315,15 @@ def hourly_effect() -> str:
         "#   subtract_from_temp_variable :8199, multiply_temp_variable :5013;",
         "#   check_variable triggers_documentation.md:2136, has_variable :5042, or :7043, not :6648;",
         "#   num_deployed_planes dynamic_variables_documentation.md:554,",
-        "#   num_deployed_planes_with_type@<type> :557.",
+        "#   num_deployed_planes_with_type@<archetype> :557 (an airframe archetype, as every vanilla use",
+        "#   passes: common/decisions/ITA.txt:964-991; air_page.SENSOR_TYPES).",
         "# No reflex rule: no trigger reads a region's air superiority, and the AI re-plans wings",
         "# every 4 days (NAI DAYS_BETWEEN_AIR_PRIORITIES_UPDATE); air_mission steers its region weights.",
         "",
         "llm_bridge_air_hourly = {",
     ]
     out += _sensor("llmb_air", "num_deployed_planes", "planes")
-    for kind in SENSOR_TYPES:
-        out += _sensor(f"llmb_air_{kind}", f"num_deployed_planes_with_type@{kind}", kind)
+    for label, archetype in SENSOR_TYPES.items():
+        out += _sensor(f"llmb_air_{label}", f"num_deployed_planes_with_type@{archetype}", label)
     out += ["}", ""]
     return "\n".join(out)

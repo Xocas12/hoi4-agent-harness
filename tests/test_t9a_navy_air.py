@@ -565,6 +565,23 @@ def test_the_hourly_effects_define_the_names_track_5_calls():
     assert _committed(AN.AIR_HOURLY) == air_page.hourly_effect()
 
 
+def test_air_sensors_read_airframe_archetypes():
+    """Review of Track 9a: num_deployed_planes_with_type@fighter/cas/... named type tokens, but the
+    variable takes an equipment name (every vanilla use passes an airframe archetype), so the
+    per-type sensors would read 0 and never fire."""
+    hourly = _committed(AN.AIR_HOURLY)
+    used = set(re.findall(r"num_deployed_planes_with_type@(\w+)", hourly))
+    assert used == set(air_page.SENSOR_TYPES.values())
+    assert not used & {"fighter", "cas", "naval_bomber", "tactical_bomber", "strategic_bomber"}
+    equipment = GAME / "common" / "units" / "equipment"
+    if not equipment.is_dir():
+        pytest.skip("game not installed")
+    defined = set()
+    for path in equipment.glob("*.txt"):
+        defined |= set(re.findall(r"(?m)^\t(\w+) = \{", path.read_text(encoding="utf-8", errors="replace")))
+    assert used <= defined, used - defined
+
+
 def _keys(nodes, out):
     for key, _op, value in nodes:
         if key:
