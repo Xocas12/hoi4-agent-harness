@@ -830,3 +830,93 @@ def _hour_number(line: MbLine) -> int | None:
         return None
     days = y * 365 + sum((31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[:m - 1]) + d
     return days * 24 + (line.hour or 0)
+
+
+# --- a session: every harness country of one running game ------------------------------------------
+
+
+class _Fanout:
+    """One game.log follower shared by several channels: each gets every new line once."""
+
+    def __init__(self, source: Callable[[], list[str]], tags: Iterable[str]):
+        self.source = source
+        self.queues: dict[str, list[str]] = {t.upper(): [] for t in tags}
+
+    def pump(self) -> None:
+        lines = self.source()
+        if lines:
+            for queue in self.queues.values():
+                queue.extend(lines)
+
+    def reader(self, tag: str) -> Callable[[], list[str]]:
+        def read() -> list[str]:
+            self.pump()
+            queue = self.queues[tag.upper()]
+            out, queue[:] = list(queue), []
+            return out
+        return read
+
+
+class Session:
+    """The live channel for a running game: one MemChannel per harness country, one log.
+
+    Track 3: ``Session.start(...)`` once the game is up and ``--live-channel`` is set; keep
+    calling ``poll()`` (a background thread, every ~50 ms) until ``ready(tag)``; then
+    ``deliver_order(tag, order)`` for each order. Anything but an Ack means: compile the order
+    into the plan instead (the fallback), and log why."""
+
+    def __init__(self, mem: ProcessMemory, tags: Sequence[str], log: Callable[[], list[str]],
+                 mod_dir: Path | None, run_dir: Path | None, **kw):
+        self.mem = mem
+        self.fanout = _Fanout(log, tags)
+        self.channels = {t.upper(): MemChannel(mem, t, self.fanout.reader(t), run_dir, **kw) for t in tags}
+        self.tables = self.op_table = None
+        if mod_dir is not None and (Path(mod_dir) / "llmb_mb_tables.json").exists():
+            from .mb_ops import load_installed
+
+            self.tables, self.op_table = load_installed(Path(mod_dir))
+
+    @classmethod
+    def start(cls, *, pid: int, pid_files: Iterable[Path], save: Path, game_log: Path,
+              tags: Sequence[str], mod_dir: Path, run_dir: Path,
+              opener: Callable[[int], ProcessMemory] | None = None, **kw) -> Session:
+        mem = open_game(pid, pid_files=pid_files, save=save, opener=opener)
+        return cls(mem, tags, LogFollower(game_log), mod_dir, run_dir, **kw)
+
+    def poll(self) -> dict[str, str]:
+        return {tag: ch.poll() for tag, ch in self.channels.items()}
+
+    def ready(self, tag: str | None = None) -> bool:
+        if tag is None:
+            return all(ch.ready() for ch in self.channels.values())
+        ch = self.channels.get(tag.upper())
+        return bool(ch and ch.ready())
+
+    def post(self, tag: str, op_name: str, args: dict, timeout_s: float = 30.0):
+        from .mb_ops import OpError, encode_installed
+
+        ch = self.channels.get(tag.upper())
+        if ch is None:
+            return NotReady(f"no channel for {tag}")
+        if self.tables is None:
+            return NotReady("no installed op tables (mb_ops.install_live was not run)")
+        try:
+            op, numbers = encode_installed(op_name, args, self.tables, self.op_table)
+        except OpError as exc:
+            return NotReady(str(exc))
+        return ch.post(op, numbers, timeout_s=timeout_s)
+
+    def deliver_order(self, tag: str, order: dict, timeout_s: float = 30.0):
+        """A baked order through the mailbox: Ack (ok=1 ran, 2 guard said no, 0 unknown), or
+        Timeout / NotReady, after which the caller compiles it into the plan."""
+        from .mb_ops import OpError, order_to_op
+
+        try:
+            op_name, args = order_to_op(order)
+        except OpError as exc:
+            return NotReady(str(exc))
+        return self.post(tag, op_name, args, timeout_s=timeout_s)
+
+    def stats(self) -> dict[str, dict]:
+        return {tag: dict(vars(ch.stats), state=ch.state, reason=ch.reason, encoding=ch.encoding)
+                for tag, ch in self.channels.items()}

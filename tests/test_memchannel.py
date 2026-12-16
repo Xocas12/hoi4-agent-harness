@@ -332,3 +332,41 @@ def test_beacon_and_disc_values_fit_a_32_bit_fixed_point_variable():
     # slot ranges never overlap: one country's values are never another's
     assert modgen.DISC_STRIDE * len(REGISTERS) < modgen.DISC_SLOT
     assert BEACON == REGISTERS[0]
+
+
+def test_session_serves_two_countries_from_one_log_and_delivers_baked_orders(tmp_path):
+    t = mb_ops.Tables(tags=("GER", "SOV"), technologies=("t0", "t1", "t2", "t3", "t4", "t5"),
+                      laws=("war_economy",), equipment=("infantry_equipment",),
+                      buildings=("civilian_factory",), diplomacy=("guarantee",), states=(64, 219))
+    numbers = {"steer_research": 1, "change_law": 2, "steer_production": 3, "set_front_order": 4,
+               "queue_construction": 5, "diplomacy_act": 6}
+
+    def body(tag, order):
+        return f"llmb_test_op = {numbers[order['name']]}", 0.0
+
+    mod = tmp_path / "mod"
+    mb_ops.install(mod, ["SOV", "GER"], t, mb_ops.core_ops(body))
+    extra = [(mod / mb_ops.ops_file(tag)).read_text(encoding="utf-8") for tag in ("SOV", "GER")]
+    extra.append((mod / mb_ops.DISPATCH_TAGS_FILE).read_text(encoding="utf-8"))
+    game = FakeGame(("SOV", "GER"), seed=47, extra_texts=extra)
+    game.advance(2)
+    session = memchannel.Session(game.mem, ["SOV", "GER"], game.new_lines, mod, tmp_path / "run",
+                                 clock=game.clock(), sleep=game.sleeper(1))
+    for _ in range(60):
+        session.poll()
+        if session.ready():
+            break
+        game.advance(1)
+    assert session.ready("SOV") and session.ready("GER")
+    ack = session.deliver_order("SOV", {"name": "steer_research",
+                                        "arguments": {"technology": "t5", "level": "first"}})
+    assert isinstance(ack, memchannel.Ack) and ack.ok == mb_ops.OK_RAN
+    ack = session.deliver_order("GER", {"name": "queue_construction",
+                                        "arguments": {"state": "219", "building": "civilian_factory",
+                                                      "count": 3}})
+    assert ack.ok == mb_ops.OK_RAN
+    assert game.vm.ops_run == [("SOV", 1), ("GER", 5), ("GER", 5), ("GER", 5)]   # count 3 loops
+    refused = session.deliver_order("SOV", {"name": "hire_advisor", "arguments": {}})
+    assert isinstance(refused, NotReady) and "no live op" in refused.reason
+    stats = session.stats()
+    assert stats["SOV"]["acks"] == 1 and stats["GER"]["acks"] == 1

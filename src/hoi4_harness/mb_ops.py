@@ -360,14 +360,15 @@ def tree(var: str, leaves: Sequence[tuple[int, str]], indent: str = "\t") -> lis
             f"{indent}}}"]
 
 
-def _leaf(op: LiveOp, tag: str, args: dict) -> str:
-    """One leaf: the body, guarded by its political power, setting llmb_mb_ok."""
+def _leaf(op: LiveOp, tag: str, args: dict) -> str | None:
+    """One leaf: the body, guarded by its political power, setting llmb_mb_ok. None when the
+    compiler refuses that combination: no branch is written, so the post logs ok=0 (the
+    dispatch sets it before branching) and the file stays small."""
     try:
         body = op.effect_body(tag, args) if op.effect_body else ""
         cost = float(op.cost(tag, args)) if op.cost else 0.0
-    except ValueError as exc:
-        text = str(exc).replace('"', "'").replace("\n", " ")[:120]
-        return f"# refused: {text}\nset_variable = {{ llmb_mb_ok = {OK_UNKNOWN} }}"
+    except ValueError:
+        return None
     if op.repeat:
         body = (f"for_loop_effect = {{ end = llmb_mb_a{_arg_slot(op, op.repeat)} "
                 f"value = llmb_mb_i\n{body}\n}}")
@@ -404,7 +405,7 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
     if size > max_leaves:
         raise OpError(f"{op.name}: {size} leaves is more than {max_leaves}")
 
-    def build(level: int, chosen: dict) -> str:
+    def build(level: int, chosen: dict) -> str | None:
         if level == len(branch):
             args = dict(chosen)
             if op.repeat:
@@ -414,11 +415,13 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
         leaves = []
         for number in domains[level]:
             chosen[arg.name] = tables.value(arg.table, number)
-            leaves.append((number, build(level + 1, chosen)))
+            got = build(level + 1, chosen)
+            if got:
+                leaves.append((number, got))
         chosen.pop(arg.name, None)
-        return "\n".join(tree(f"llmb_mb_a{i}", leaves, ""))
+        return "\n".join(tree(f"llmb_mb_a{i}", leaves, "")) if leaves else None
 
-    return build(0, {}).splitlines()
+    return (build(0, {}) or "").splitlines()
 
 
 def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
@@ -433,7 +436,11 @@ def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
         if op.op < 10:
             continue
         try:
-            leaves.append((op.op, "\n".join(op_tree(op, tag, tables, states=states))))
+            lines = op_tree(op, tag, tables, states=states)
+            if lines:
+                leaves.append((op.op, "\n".join(lines)))
+            else:
+                refused.append(f"# op {op.op} {op.name}: the compiler refused every combination")
         except OpError as exc:
             refused.append(f"# op {op.op} {op.name} not generated: {exc}")
     head = [
@@ -503,3 +510,80 @@ def uninstall(mod_dir: Path) -> list[Path]:
     stub.write_text(mailbox_dispatch_stub(), encoding="utf-8", newline="\n")
     (Path(mod_dir) / TABLES_FILE).unlink(missing_ok=True)
     return removed
+
+
+# --- what Track 3 calls ---------------------------------------------------------------------------
+
+#: Baked order name -> the live op that carries it, and how its arguments map.
+ORDER_OPS = {
+    "steer_research": "research",
+    "change_law": "change_law",
+    "steer_production": "steer_production",
+    "set_front_order": "front_order",
+    "queue_construction": "construction",
+    "diplomacy_act": "diplomacy",
+}
+
+
+def order_to_op(order: dict) -> tuple[str, dict]:
+    """A baked order (``{"name", "arguments"}``) as ``(op name, op args)``, or OpError when no
+    live op carries it (deliver() then compiles it into the plan for the next launch)."""
+    name = order.get("name")
+    args = dict(order.get("arguments") or {})
+    op = ORDER_OPS.get(name)
+    if op is None:
+        raise OpError(f"{name!r} has no live op (live ops: {', '.join(sorted(ORDER_OPS))})")
+    if name == "steer_research":
+        return op, {"technology": args.get("technology"), "level": args.get("level", "first")}
+    if name == "steer_production":
+        if args.get("kind") != "equipment":
+            raise OpError("steer_production goes live only for kind=equipment")
+        return op, {"id": args.get("id"), "level": args.get("level")}
+    if name == "queue_construction":
+        return op, {"state": args.get("state"), "building": args.get("building"),
+                    "count": int(args.get("count", 1))}
+    if name == "set_front_order":
+        return op, {"state": args.get("state"), "order": args.get("order")}
+    if name == "diplomacy_act":
+        return op, {"action": args.get("action"), "target": args.get("target")}
+    return op, args
+
+
+def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
+                 modules: Sequence[str] = DOMAIN_MODULES) -> list[Path]:
+    """Everything ``--live-channel`` needs in the installed mod: the switch on, the per-country
+    op tables compiled through the baked compiler (``channel``: baked.offline_channel or the
+    session's console channel), and the number tables. Call under baked._INSTALL_LOCK."""
+    from .modgen import write_live_config
+
+    tables = Tables.from_index(channel.index)
+    ops = all_ops(baked_body_fn(channel), modules=modules)
+    written = install(mod_dir, tags, tables, ops, states=states)
+    written.append(write_live_config(mod_dir, True))
+    return written
+
+
+def uninstall_live(mod_dir: Path) -> list[Path]:
+    from .modgen import write_live_config
+
+    removed = uninstall(mod_dir)
+    write_live_config(mod_dir, False)
+    return removed
+
+
+def load_installed(mod_dir: Path) -> tuple[Tables, dict[str, dict]]:
+    """The tables and op table an install wrote (llmb_mb_tables.json)."""
+    raw = json.loads((Path(mod_dir) / TABLES_FILE).read_text(encoding="utf-8"))
+    ops = raw.pop("ops", {})
+    return Tables.from_json(json.dumps(raw)), ops
+
+
+def encode_installed(op_name: str, args: dict, tables: Tables,
+                     op_table_: dict[str, dict]) -> tuple[int, list[int]]:
+    """``encode`` from the installed tables alone (no compiler needed at post time)."""
+    spec = op_table_.get(op_name)
+    if spec is None:
+        raise OpError(f"no live op {op_name!r} in this install")
+    stub = LiveOp(op_name, tuple(Arg(n, t, 20 if t == "count" else 0) for n, t in spec["args"]),
+                  op=spec["op"], repeat=spec.get("repeat"))
+    return encode(op_name, args, [stub], tables)
