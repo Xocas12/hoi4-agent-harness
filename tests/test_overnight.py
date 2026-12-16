@@ -568,3 +568,49 @@ def test_a_new_snapshot_is_taken_only_after_a_clean_teardown(tmp_path, real_user
     (real_user / "settings.txt").write_bytes(b"a later, deliberate change\n")
     ov.preflight(rig, FakeOps(real_user), **quiet)
     assert ov.RealFilesGuard(real_user, rig).hashes()["settings.txt"] == ov.sha256(real_user / "settings.txt")
+
+
+# --- review fixes: the main menu's 1936 lines are not progress ----------------------------------------
+
+class MenuThenGame(FakeGame):
+    """Real HOI4: the main menu writes history lines stamped 1936.01.01.12, then the save loads at
+    its own date. ``hours_per_tick`` 0 is a paused game."""
+
+    def tick(self, log: Path, wall: int) -> None:
+        if self.ticks == 0:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            clock = time.strftime("%H:%M:%S", time.gmtime(wall))
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(f"[{clock}][no_game_date]: 4497 defines loaded\n"
+                             f"[{clock}][1936.01.01.12]: Executing History from 2.1.1.1 to 1936.1.1.12\n")
+            self.ticks = -1                       # the next tick is the boot, as FakeGame writes it
+            return
+        if self.ticks == -1:
+            self.ticks = 0
+        super().tick(log, wall)
+
+
+def test_p4_fails_a_paused_game_whose_log_starts_with_the_main_menus_1936_lines(tmp_path, real_user):
+    rig = ready_rig(tmp_path, real_user)
+    result = run(rig, FakeOps(real_user, MenuThenGame()), "p4", real_user, cap_s=60)
+    assert result.result == "FAIL", result.reason
+    assert result.evidence["lines_before_load"] == 1
+
+
+def test_p4_measures_from_the_boot_line_not_the_menu(tmp_path, real_user):
+    rig = ready_rig(tmp_path, real_user)
+    result = run(rig, FakeOps(real_user, MenuThenGame(hours_per_tick=10)), "p4", real_user, cap_s=600)
+    assert result.result == "PASS"
+    assert result.evidence["from"] == "1941.5.1.12"
+    assert result.evidence["game_hours_per_second"] == pytest.approx(2.0)
+
+
+def test_baseline_speed_ignores_the_main_menus_1936_lines():
+    h = ov.game_hours(1941, 5, 1, 12)
+    rows = ["[01:00:00][1936.01.01.12]: Executing History from 2.1.1.1 to 1936.1.1.12",
+            f"[01:00:05][{stamp(h)}]: LLMB|v5|boot|tag=GER|start=x"]
+    rows += [f"[{1 + (5 + 180 * i) // 3600:02d}:{(5 + 180 * i) // 60 % 60:02d}:{(5 + 180 * i) % 60:02d}]"
+             f"[{stamp(h + 24 * i)}]: LLMB|v5|state|tag=GER" for i in range(10)]
+    metrics = ov.baseline_metrics(lines_of(*rows))
+    assert metrics["seconds_per_game_day"] == 180.0
+    assert metrics["boot_tags"] == ["GER"]

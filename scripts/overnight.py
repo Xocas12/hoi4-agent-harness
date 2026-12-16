@@ -1138,31 +1138,48 @@ def _p3(rig, ops, game, cap_s, poll_s, *_a, **_k):
     return "FAIL", "the save's player country still reads ai=0", evidence
 
 
+def after_load(lines: Sequence[LogLine], save_hours: int | None = None) -> list[LogLine]:
+    """The lines from the loaded game on: from the first LLMB boot line, else from the first line
+    at or after the save's date. The main menu writes history lines stamped 1936.01.01.12 before
+    any save loads; measured from those, a paused 1941 game looks like five years of progress."""
+    for i, line in enumerate(lines):
+        if line.body.startswith("LLMB|v5|boot|"):
+            return list(lines[i:])
+    if save_hours is not None:
+        for i, line in enumerate(lines):
+            if line.game_hours >= save_hours:
+                return list(lines[i:])
+    return []
+
+
 def _p4(rig, ops, game, cap_s, poll_s, *_a, **_k):
     seen: list[LogLine] = []
     tail = LogTail(rig.game_log)
+    save = _start_save(rig)
+    date = save_header(save).get("date") if save else None
+    save_hours = game_hours(*date) if date else None
 
     def advanced():
         game.adopt()
         if _rig_log_ready(rig, game):
             seen.extend(tail.read())
-        if len(seen) < 2:
-            return False
-        return seen[-1].game_hours - seen[0].game_hours >= 24 * 7
+        run = after_load(seen, save_hours)
+        return len(run) >= 2 and run[-1].game_hours - run[0].game_hours >= 24 * 7
 
     _wait(ops, cap_s, poll_s, advanced)
-    if len(seen) < 2:
-        return "FAIL", "no stamped log lines: the game did not run", {"lines": len(seen)}
-    first_h = seen[0].game_hours
-    loaded = next((line for line in seen if line.game_hours > first_h), None)
-    hours = seen[-1].game_hours - first_h
-    wall = (seen[-1].wall - (loaded or seen[0]).wall) % 86400
-    rate = round((seen[-1].game_hours - (loaded or seen[0]).game_hours) / wall, 3) if wall else None
+    run = after_load(seen, save_hours)
+    if len(run) < 2:
+        return ("FAIL", "no stamped log lines after the save loaded: the clock was not seen to run",
+                {"lines": len(seen), "lines_after_load": len(run)})
+    hours = run[-1].game_hours - run[0].game_hours
+    wall = (run[-1].wall - run[0].wall) % 86400
+    rate = round(hours / wall, 3) if wall else None
     evidence = {"game_hours_advanced": hours, "wall_seconds": wall, "game_hours_per_second": rate,
-                "from": ".".join(map(str, seen[0].game)), "to": ".".join(map(str, seen[-1].game))}
-    if hours >= 24:
-        return "PASS", f"the date advanced {hours} game hours with no input", evidence
-    return "FAIL", "the in-game date did not advance a day", evidence
+                "from": ".".join(map(str, run[0].game)), "to": ".".join(map(str, run[-1].game)),
+                "lines_before_load": len(seen) - len(run)}
+    if hours >= 24 and wall > 0:
+        return "PASS", f"the date advanced {hours} game hours in {wall} s after the load, no input", evidence
+    return "FAIL", "the in-game date did not advance a day after the save loaded", evidence
 
 
 def _p5(rig, ops, game, cap_s, poll_s, *_a, **_k):
@@ -1242,7 +1259,8 @@ def best_launch_args(options: dict) -> tuple[list[str] | None, str]:
 
 def baseline_metrics(lines: Sequence[LogLine], error_new: str = "") -> dict:
     """Phase 1: boot tags, the worst gap between daily state lines per tag, wall seconds per game
-    day, and new llmb errors."""
+    day (measured from the boot line on, never from the main menu's 1936 lines), and new llmb
+    errors."""
     boots = sorted({line.field("tag") for line in lines if line.body.startswith("LLMB|v5|boot|")})
     by_tag: dict[str, list[int]] = {}
     for line in lines:
@@ -1254,9 +1272,10 @@ def baseline_metrics(lines: Sequence[LogLine], error_new: str = "") -> dict:
         steps = [(b - a) / 24 for a, b in zip(hours, hours[1:], strict=False)]
         gaps[tag] = max(steps) if steps else None
     seconds_per_day = None
-    if len(lines) > 1:
-        game = lines[-1].game_hours - lines[0].game_hours
-        wall = (lines[-1].wall - lines[0].wall) % 86400
+    span = after_load(lines) or [line for line in lines if line.body.startswith("LLMB|v5|state|")]
+    if len(span) > 1:
+        game = span[-1].game_hours - span[0].game_hours
+        wall = (span[-1].wall - span[0].wall) % 86400
         seconds_per_day = round(wall / (game / 24), 3) if game > 0 else None
     errors = sum(1 for row in error_new.splitlines() if re.search(r"llm_bridge|llmb", row, re.I))
     return {"boot_tags": boots, "state_gap_days": gaps, "seconds_per_game_day": seconds_per_day,
