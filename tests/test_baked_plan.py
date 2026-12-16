@@ -90,7 +90,8 @@ def test_compile_rules_cost_and_refusals():
     assert "each used once" in refused
     hooks = compiled.files[baked.on_actions_file('SOV')]
     assert "SOV = { llm_bridge_mark_harness = yes }" in hooks
-    assert "if = { limit = { tag = SOV } llm_bridge_plan_rules_SOV = yes }" in hooks
+    assert ("if = { limit = { tag = SOV } llm_bridge_plan_rules_SOV = yes "
+            "llm_bridge_plan_watch_SOV = yes }") in hooks
     assert text.count("{") == text.count("}") and hooks.count("{") == hooks.count("}")
 
 
@@ -327,3 +328,14 @@ def test_a_chat_revision_gets_one_go_at_what_was_refused(tmp_path):
                                   tmp_path / "mod", run_dir=tmp_path / "run")
     assert reply == "Sure." and plan["rules"] == good["rules"]
     assert "could not be compiled" in client.asked[1] and "nope" in client.asked[1]
+
+
+def test_compiled_plan_runs_the_volunteer_watch_weekly_and_prompts_as_a_player():
+    compiled = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "SOV", FakeChannel(),
+                                  ("GER",))
+    on_actions = compiled.files[baked.on_actions_file("SOV")]
+    assert "llm_bridge_plan_rules_SOV = yes llm_bridge_plan_watch_SOV = yes" in on_actions
+    effects = compiled.files[baked.effects_file("SOV")]
+    assert "llm_bridge_plan_watch_SOV = {" in effects and "tag = GER count > 0" in effects
+    prompt = baked.system_prompt("SOV", "GER")
+    assert "not the country's" in prompt and "not the historical one" in prompt

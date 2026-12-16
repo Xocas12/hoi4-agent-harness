@@ -65,6 +65,8 @@ ACTIONS = (
 #: Orders the plan adds itself (no console form): the national focus path (focus_steer.py).
 FOCUS_ORDER = "set_focus_path"
 MAX_EVERY_WEEKS = 52
+#: Senders whose volunteers the AI country sees every week, besides the person and itself.
+VOLUNTEER_SENDERS = ("GER", "SOV", "ENG", "FRA", "ITA", "JAP", "USA")
 
 CONDITIONS = {
     "always": "true: fires the first week of the game",
@@ -289,7 +291,7 @@ def _focus_order(action: dict, known: dict | None, every: list[str]) -> list[str
     return script
 
 
-def compile_plan(plan: dict, tag: str, channel) -> Compiled:
+def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> Compiled:
     """The mod files for ``plan``; a rule or order that cannot compile is left out and named."""
     tag = tag.upper()
     index = getattr(channel, "index", None)
@@ -366,19 +368,52 @@ def compile_plan(plan: dict, tag: str, channel) -> Compiled:
         names.append(rid)
     header = ("# WRITTEN by hoi4-harness (src/hoi4_harness/baked.py): the baked plan for "
               f"{tag}.\n# The game reads it at launch. Do not edit by hand. See docs/baked-plan.md.\n")
-    effects = header + f"\nllm_bridge_plan_rules_{tag} = {{\n" + "\n".join(blocks) + "\n}\n"
+    effects = (header + f"\nllm_bridge_plan_rules_{tag} = {{\n" + "\n".join(blocks) + "\n}\n"
+               + volunteer_watch(tag, watch))
     on_actions = header + (
         "\non_actions = {\n"
         "\ton_startup = {\n\t\teffect = {\n"
         f"\t\t\tif = {{ limit = {{ country_exists = {tag} }} {tag} = {{ llm_bridge_mark_harness = yes }} }}\n"
         "\t\t}\n\t}\n"
         "\ton_weekly = {\n\t\teffect = {\n"
-        f"\t\t\tif = {{ limit = {{ tag = {tag} }} llm_bridge_plan_rules_{tag} = yes }}\n"
+        f"\t\t\tif = {{ limit = {{ tag = {tag} }} llm_bridge_plan_rules_{tag} = yes "
+        f"llm_bridge_plan_watch_{tag} = yes }}\n"
         "\t\t}\n\t}\n}\n")
     files = {effects_file(tag): effects, on_actions_file(tag): on_actions}
     if every_focus and index is not None and hasattr(index, "playset"):
         files.update(_focus_files(index, tag, every_focus, refused))
     return Compiled(files, names, refused)
+
+
+def volunteer_watch(tag: str, watch: tuple[str, ...] = ()) -> str:
+    """``llm_bridge_plan_watch_<TAG>``: a weekly line per country holding volunteers from a
+    watched sender, so the AI player learns of volunteers within the week, not at the monthly save.
+
+    The mod's first volunteer lines (removed 11-22) compared every pair of countries through
+    nested ROOT/PREV scopes and the game crashed (deep recursion) right after them. This one has no
+    scope changes but the one every_country, a constant sender tag, and a guard that the sender
+    exists. Bands, not counts: the trigger only compares."""
+    senders = [t.upper() for t in dict.fromkeys([*watch, tag, *VOLUNTEER_SENDERS]) if _TAG.match(t.upper())]
+    lines = [f"llm_bridge_plan_watch_{tag.upper()} = {{",
+             '\tlog = "LLMB|v5|volbegin|tag=[THIS.GetTag]"']
+    for sender in senders:
+        line = f'log = "LLMB|v5|vol|from={sender}|to=[THIS.GetTag]|n='
+        lines += [
+            f"\tif = {{ limit = {{ country_exists = {sender} }}",
+            "\t\tevery_country = {",
+            f"\t\t\tlimit = {{ has_volunteers_amount_from = {{ tag = {sender} count > 0 }} }}",
+            f"\t\t\tif = {{ limit = {{ has_volunteers_amount_from = {{ tag = {sender} count > 9 }} }} "
+            f'{line}10+" }}',
+            f"\t\t\telse_if = {{ limit = {{ has_volunteers_amount_from = {{ tag = {sender} count > 4 }} }} "
+            f'{line}5+" }}',
+            f'\t\t\telse = {{ {line}1+" }}',
+            "\t\t}",
+            "\t}",
+        ]
+    return "\n".join(lines) + "\n}\n"
+
+
+_TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 
 
 FOCUS_HEADER = "# PATCHED by hoi4-harness (focus_steer.py): the AI takes the plan's focus path."
@@ -548,7 +583,10 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
     ref = f"\n\nReference (ids from this game's files):\n{sheet}" if sheet else ""
     return f"""You are a player in a game of Hearts of Iron IV 1.20 (vanilla), starting 1936.
 You play {tag}; another player, a person, plays {player}. Play {tag} the way a good human
-player would: to win, by your own judgement.{told}
+player would: to win, by your own judgement. You are the person at the keyboard, not the country's
+leader: talk as a player talks about their game, never as a historical figure. The game as it stands
+decides who leads {tag} and which way it went (a coup, a civil war or another focus path changes
+history): play the country the game shows you, not the historical one, and look before you assume.{told}
 
 You cannot touch the game while it runs. You write a plan before it starts, and the harness compiles
 it into the game: rules checked once a week in {tag}'s scope. A rule runs its orders the first week its
@@ -601,7 +639,7 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
     sheet = reference(getattr(channel, "index", None), tag)
     plan = ask(client, tag, player, ask_text, instructions, sheet)
     last_answer["plan"] = plan
-    compiled = compile_plan(plan, tag, channel)
+    compiled = compile_plan(plan, tag, channel, (player,))
     for _ in range(retries):
         if not compiled.refused:
             break
@@ -610,7 +648,7 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
                + "\n\nReply with the whole plan again, fixed.")
         plan = ask(client, tag, player, fix, instructions, sheet)
         last_answer["plan"] = plan
-        compiled = compile_plan(plan, tag, channel)
+        compiled = compile_plan(plan, tag, channel, (player,))
     return plan, compiled
 
 
@@ -687,7 +725,7 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
     chat.mark_seen()
     reply = " ".join(str(data.get("reply") or "").split()) or "..."
     if data.get("rules"):
-        compiled = compile_plan(data, tag, channel)
+        compiled = compile_plan(data, tag, channel, (player,))
         if compiled.refused:
             # Live 12-16 a revision lost an order ("'sell' is not a market steer") and the model
             # was never told. One go at the refused parts, as make_plan gives the first plan.
@@ -697,7 +735,7 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
                    '"summary": "..."}')
             again = ask(client, tag, player, fix, instructions, sheet)
             if isinstance(again, dict) and again.get("rules"):
-                retried = compile_plan(again, tag, channel)
+                retried = compile_plan(again, tag, channel, (player,))
                 if len(retried.refused) < len(compiled.refused) and retried.rules:
                     data, compiled = {**data, **again}, retried
         if compiled.rules:
@@ -714,6 +752,8 @@ _STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{2})\.(?P<d>\d{2})")
 _FOCUS = re.compile(r"LLMB\|v\d+\|focus\|tag=(?P<tag>[A-Z0-9]{3})\|id=(?P<id>\S+)")
 _RULE = re.compile(r"LLMB\|v\d+\|plan\|tag=(?P<tag>[A-Z0-9]{3})\|rule=(?P<rule>[A-Za-z0-9_]+)$")
 _WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|")
+_VOL_BEGIN = re.compile(r"LLMB\|v\d+\|volbegin\|")
+_VOL = re.compile(r"LLMB\|v\d+\|vol\|from=(?P<a>[A-Z0-9]{3})\|to=(?P<b>[A-Z0-9]{3})\|n=(?P<n>\S+)")
 
 
 class GameNews:
@@ -729,6 +769,25 @@ class GameNews:
         self.focus: str | None = None
         self.month: tuple[int, int] | None = None
         self.date: str | None = None
+        #: (sender, receiver) -> band, from the weekly volunteer lines; None until the first week.
+        self.volunteers: dict[tuple[str, str], str] | None = None
+        self._week: dict[tuple[str, str], str] = {}
+        self._week_date: str | None = None
+
+    def _close_week(self, notes: list[str]) -> None:
+        """A week's volunteer lines are complete: report what changed against the week before."""
+        if self._week_date is None:
+            return
+        week, self._week, self._week_date = self._week, {}, None
+        if self.volunteers is not None:
+            for (a, b), band in week.items():
+                was = self.volunteers.get((a, b))
+                if was != band:
+                    notes.append(f"volunteers: {a} has {band} volunteer division(s) with {b}"
+                                 + (f" (was {was})" if was else " (new)"))
+            for (a, b) in sorted(self.volunteers.keys() - week.keys()):
+                notes.append(f"volunteers: {a} no longer has volunteers with {b}")
+        self.volunteers = week
 
     def read(self) -> list[str]:
         if self.path is None:
@@ -757,10 +816,18 @@ class GameNews:
                     if self.focus is not None:
                         notes.append(f"your country moved on to the focus {m['id']}")
                     self.focus = m["id"]
+            elif _VOL_BEGIN.search(line):
+                self._close_week(notes)
+                self._week_date, self._week = self.date or "?", {}
+            elif m := _VOL.search(line):
+                if self._week_date is not None:
+                    self._week[(m["a"], m["b"])] = m["n"]
             elif m := _WAR.search(line):
                 pair = {m["a"], m["b"]}
                 if pair & {self.tag, self.player}:
                     notes.append(f"war: {m['a']} and {m['b']}")
+            if self._week_date is not None and stamp and self.date != self._week_date:
+                self._close_week(notes)
         return notes
 
 

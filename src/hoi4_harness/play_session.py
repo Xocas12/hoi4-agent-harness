@@ -156,7 +156,7 @@ class Session:
                                                  instructions=told)
                 verb = "wrote its plan"
             else:
-                compiled = baked.compile_plan(plan, tag, channel)
+                compiled = baked.compile_plan(plan, tag, channel, (self.me,))
                 verb = "kept its plan from last time"
             baked.install(compiled, self.mod_dir, tag)
             baked.save(run_dir, plan, compiled)

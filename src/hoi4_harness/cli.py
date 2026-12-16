@@ -828,7 +828,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
         plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
                                          instructions=instructions)
     else:
-        compiled = baked.compile_plan(plan, tag, channel)
+        compiled = baked.compile_plan(plan, tag, channel, (player,))
     for path in baked.install(compiled, mod_dir, tag):
         print(f"wrote {path}")
     print(f"saved {baked.save(run_dir, plan, compiled)}")
@@ -854,7 +854,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
         # The world as a person playing sees it, from the game's newest save (read in a thread).
         own = baked.OwnView(channel.index, tag, player)
         watch = WorldWatch(user / "save games", Path(args.game_dir), player, own=own.brief,
-                           own_query=own.query).start()
+                           own_query=own.query, me=tag).start()
     notes: list[str] = []
     asked_at, asked_month = time.time(), news.month
     with RunMark([tag], lambda t: ("claude-cli", args.model), str(run_dir), status="planned"):

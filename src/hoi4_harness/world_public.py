@@ -53,6 +53,7 @@ class Country:
     volunteers_sent: int = 0
     volunteer_theatres: set[str] = field(default_factory=set)
     focus: str = ""
+    completed: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -138,6 +139,8 @@ class _Reader:
             self.country(tag).ruling_party = _text(value)
         elif depth == 3 and path[2] == "focus" and key == "current":
             self.country(tag).focus = _text(value)
+        elif depth == 3 and path[2] == "focus" and key == "completed":
+            self.country(tag).completed.append(_text(value))
         elif depth == 4 and path[2] == "theatres" and key == "volunteers_theatre":
             self.country(tag).volunteer_theatres.add(_text(value))
 
@@ -266,14 +269,56 @@ def brief(world: PublicWorld, names: dict[str, str], other: str) -> str:
     if theirs:
         lines.append(f"About {other_name}, the other player:")
         lines += [f"- {f}" for f in theirs]
-        focus = world.countries.get(other.upper(), Country(other)).focus
-        if focus:
-            lines.append(f"- {other_name} is working on the national focus {focus}")
+        lines += _focus_lines(world.countries.get(other.upper(), Country(other)), other_name)
     lines.append("Elsewhere:")
     lines += [f"- {f}" for f in rest[:MAX_FACTS]]
     if world.tension:
         lines.append("World tension, newest last: " + "; ".join(
             f"{name(world, names, t)}: {label} (+{v:.1f})" for t, label, v in world.tension[-15:]))
+    return "\n".join(lines)
+
+
+def _focus_lines(country: Country, who: str, recent: int = 12, you: bool = False) -> list[str]:
+    is_, has = ("are", "have") if you else ("is", "has")
+    lines = []
+    if country.focus:
+        lines.append(f"- {who} {is_} working on the national focus {country.focus}")
+    if country.completed:
+        lines.append(f"- {who} {has} completed {len(country.completed)} focuses; the latest, oldest "
+                     "first: " + ", ".join(country.completed[-recent:]))
+    return lines
+
+
+def government(world: PublicWorld, names: dict[str, str], me: str, politics: dict | None) -> str:
+    """The AI country's own government, first in what it reads: live 12-16 the model went on
+    calling itself Stalin's USSR after a Trotskyist coup and a civil war it had not looked at."""
+    me = me.upper()
+    country = world.countries.get(me, Country(me))
+    who = name(world, names, me)
+    lines = [f"Your country, {who}, as the game shows it on {'.'.join(world.date.split('.')[:3])} "
+             "(this, not history, is what you play):"]
+    politics = politics if isinstance(politics, dict) and "error" not in politics else {}
+    party = politics.get("ruling_party") or country.ruling_party
+    if party:
+        leader = (politics.get("leaders") or {}).get(party)
+        share = (politics.get("parties") or {}).get(party)
+        lines.append(f"- ruling party {party}" + (f" ({share:g}% support)" if share is not None else "")
+                     + (f", led by {leader}" if leader else ""))
+    if politics.get("spirits"):
+        lines.append("- national spirits: " + ", ".join(politics["spirits"]))
+    lines += _focus_lines(country, "you", you=True)
+    for tag, other in sorted(world.countries.items()):
+        if other.original_tag == me and tag != me and world.alive(tag):
+            lines.append(f"- CIVIL WAR: {name(world, names, tag)} broke away from you "
+                         f"({other.divisions} divisions); the two of you are at war")
+        elif (tag == me and other.original_tag and other.original_tag != me
+              and world.alive(other.civil_war_target)):
+            lines.append(f"- CIVIL WAR: you are the side that broke away from "
+                         f"{name(world, names, other.civil_war_target)}")
+    wars = sorted({b if a == me else a for (kind, a, b) in world.relations
+                   if kind == "war_relation" and me in (a, b)})
+    if wars:
+        lines.append("- at war with: " + ", ".join(name(world, names, t) for t in wars))
     return "\n".join(lines)
 
 
@@ -299,8 +344,9 @@ class WorldWatch:
     from ``world.py`` for a save path, to put in front of the public part."""
 
     def __init__(self, save_dir: Path, game_dir: Path | None, other: str, own=None,
-                 poll_seconds: float = 20.0, own_query=None):
+                 poll_seconds: float = 20.0, own_query=None, me: str | None = None):
         self.save_dir, self.other, self.own = Path(save_dir), other.upper(), own
+        self.me = me.upper() if me else None
         self.own_query = own_query
         self.names = country_names(game_dir)
         self.poll = poll_seconds
@@ -366,6 +412,14 @@ class WorldWatch:
                 own = f"(your own country's picture could not be read: {type(exc).__name__})"
             if own:
                 text = own + "\n\n" + text
+        if self.me:
+            politics = None
+            if self.own_query is not None:
+                try:
+                    politics = self.own_query("politics", None)
+                except Exception:  # noqa: BLE001 - the header stands without the politics screen
+                    politics = None
+            text = government(world, self.names, self.me, politics) + "\n\n" + text
         with self._lock:
             if self._facts is not None:
                 self._news += changes(self._facts, now)

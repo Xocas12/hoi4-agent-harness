@@ -123,3 +123,48 @@ def test_the_model_can_look_before_it_answers():
     baked.ask_looking(client, "SOV", "GER", "x", None, "", lambda v, i: {})
     assert len(client.asked) == baked.LOOK_ROUNDS + 1 and "answer now" in client.asked[-1]
 
+
+
+def test_government_comes_first_and_says_what_the_game_shows():
+    save = SAVE.replace(b'\tSOV={\n', b'\tSOV={\n\t\tfocus={ completed="SOV_left_opposition_coup" '
+                                         b'current="SOV_vanguard" }\n', 1)
+    save = save.replace(b'\tPOL={', b'\tD07={ original_tag="SOV" civil_war_target="SOV" '
+                                     b'politics={ ruling_party=communism } units={ division={ } } }\n\tPOL={')
+    world = P.parse(save)
+    politics = {"ruling_party": "communism", "parties": {"communism": 88.0},
+                "leaders": {"communism": "Ivan Smirnov (marxism)"}, "spirits": ["SOV_x"]}
+    text = P.government(world, NAMES, "SOV", politics)
+    assert "led by Ivan Smirnov" in text and "you are working on the national focus SOV_vanguard" in text
+    assert "you have completed 1 focuses" in text and "SOV_left_opposition_coup" in text
+    assert "CIVIL WAR: Russia rebels (D07, communism) broke away from you" in text
+    assert "you are the side that broke away" not in text
+
+
+def test_weekly_volunteer_watch_compiles_and_reads_as_news(tmp_path):
+    text = baked.volunteer_watch("SOV", ("GER",))
+    assert text.count("{") == text.count("}")
+    assert "PREV" not in text and "ROOT" not in text      # the 11-22 crash came with nested scopes
+    assert "if = { limit = { country_exists = GER }" in text
+    assert "has_volunteers_amount_from = { tag = GER count > 0 }" in text
+    assert text.index("tag = GER") < text.index("tag = SOV")     # the person first
+    log = tmp_path / "game.log"
+
+    def week(date, *lines):
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write(f"[17:00:00][{date}.01]: LLMB|v5|volbegin|tag=SOV\n")
+            for line in lines:
+                handle.write(f"[17:00:00][{date}.01]: LLMB|v5|vol|{line}\n")
+            handle.write(f"[17:00:01][{date[:-2]}{int(date[-2:]) + 1:02d}.01]: LLMB|v5|other\n")
+
+    log.write_text("", encoding="utf-8")
+    news = baked.GameNews(log, "SOV", "GER")
+    news.read()
+    week("1937.10.04", "from=GER|to=D04|n=5+")
+    assert news.read() == []                               # the first week is the baseline
+    week("1937.10.11", "from=GER|to=D04|n=10+", "from=GER|to=D05|n=1+")
+    assert news.read() == ["volunteers: GER has 10+ volunteer division(s) with D04 (was 5+)",
+                           "volunteers: GER has 1+ volunteer division(s) with D05 (new)"]
+    week("1937.10.18")                                     # all recalled: an empty week counts
+    assert news.read() == ["volunteers: GER no longer has volunteers with D04",
+                           "volunteers: GER no longer has volunteers with D05"]
+

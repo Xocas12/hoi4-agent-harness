@@ -71,3 +71,21 @@ next time the game is launched** (the game reads mod files only at launch).
 - `scripts/live_setup.py prepare --apply` reinstalls the mod: run `baked` after it.
 - The game's AI still plays everything the plan does not steer (production, research order,
   divisions, battle plans).
+
+## What the AI player sees
+
+- **The world, from the newest save** (`world_public.py`, `WorldWatch`). Each time the game writes
+  a save (monthly autosave by default), a thread reads it: first the AI country's government
+  (ruling party, leader, national spirits, focus, completed focuses, civil war), then its own
+  picture (`world.py`: army, fronts, economy, what its intel shows of others), then every public
+  fact about the whole world (wars, civil wars, guarantees, pacts, subjects, embargoes, access,
+  volunteer forces, factions, the tension log), with the person's country first. What changed
+  between two saves is news, which can prompt the model to write first.
+- **Views it opens before answering** (`ask_looking`): the `inspect_world` screens plus
+  `public id=TAG`, up to 4 rounds of 6.
+- **Volunteers within the week** (`volunteer_watch`): the plan file runs
+  `llm_bridge_plan_watch_<TAG>` weekly, one `every_country` per watched sender (the person, the AI
+  country, the majors) with a constant tag and a `country_exists` guard, and logs
+  `LLMB|v5|vol|from=|to=|n=1+/5+/10+`. The mod's first volunteer lines (removed 11-22) compared
+  every pair of countries through nested ROOT/PREV scopes and the game crashed right after them;
+  this one has none. If a launch crashes at the first weekly tick, suspect it first.
