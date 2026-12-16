@@ -258,3 +258,15 @@ def test_each_new_save_seeds_the_live_reader_once(tmp_path):
 @pytest.mark.parametrize("value, shown", [(0.64, "64%"), (64, "64%")])
 def test_stability_reads_as_a_share_or_a_percent(value, shown):
     assert tiers._pct(value) == shown
+
+
+def test_without_the_live_reader_the_live_brief_gives_the_date_and_the_wars():
+    live = ("## Germany (GER) -- 1941-05-13\nPP 960 | stability 100%\n"
+            "AT WAR with SOV since 1941-06-22 (enemy divisions 150-260 (by your intel), borders us)\n"
+            "Research: aa_cannon_2")
+    text, cursor = tiers.build_tier_a(None, live, Watch(public_world()), 0, [], {},
+                                      live_date="1941-05-13")
+    assert text.startswith("NOW, live from the game (1941-05-13). The save is from 1941-05-01 (12 days")
+    assert "Wars:\nAT WAR with SOV since 1941-06-22 (enemy divisions 150-260" in text
+    assert "Your country (live):\nPP 960 | stability 100%\nResearch: aa_cannon_2" in text
+    assert cursor == 0

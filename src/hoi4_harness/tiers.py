@@ -278,7 +278,7 @@ def _with_live_control(world, front):
 
 def build_tier_a(front, live_text: str | None, watch, cursor: int, notes: list[str] | None,
                  names: Mapping[str, str] | None, *, intel: Mapping | None = None,
-                 other: str | None = None) -> tuple[str, int]:
+                 other: str | None = None, live_date: str | None = None) -> tuple[str, int]:
     """Tier A and the new cursor (the newest control change's seq). ``front`` is a
     live_front.LiveFront (or None: no reader, the live lines only); ``live_text`` the live brief
     rendered with ``front=False``; ``watch`` the WorldWatch (its save date, map and labels);
@@ -287,7 +287,7 @@ def build_tier_a(front, live_text: str | None, watch, cursor: int, notes: list[s
     labels = getattr(watch, "labels", None) or {}
     other = other or getattr(watch, "other", None)
     saved = watch.save_date() if watch is not None and hasattr(watch, "save_date") else None
-    live_date = getattr(front, "date", None) if front is not None else None
+    live_date = (getattr(front, "date", None) if front is not None else None) or live_date
     head = f"NOW, live from the game ({live_date or 'date unknown'})."
     if saved:
         gap = _days(saved, live_date)
@@ -304,11 +304,17 @@ def build_tier_a(front, live_text: str | None, watch, cursor: int, notes: list[s
         bar = top_bar(front.numbers)
         if bar:
             parts += _section("Top bar:", [bar], BUDGET["top"], "economy")
-    parts += _section("Your country (live):",
-                      live_lines(live_text, drop_wars=bool(front is not None and front.enemies)),
+    has_wars = bool(front is not None and front.enemies)
+    parts += _section("Your country (live):", live_lines(live_text, drop_wars=True),
                       BUDGET["live"], "everything own")
+    if not has_wars:
+        # No live war lines from the reader: the live brief's own (render.war_lines, banded).
+        parts += _section("Wars:", [line for line in live_lines(live_text, drop_wars=False)
+                                    if _is_war_line(line)], BUDGET["wars"], "public")
     if front is not None:
-        parts += _section("Wars:", war_lines(front.enemies, intel, live_date), BUDGET["wars"], "public")
+        if has_wars:
+            parts += _section("Wars:", war_lines(front.enemies, intel, live_date), BUDGET["wars"],
+                              "public")
         parts += _section("Front:", front_lines(front, labels), BUDGET["front"], "fronts")
         changes = front.changes_since(cursor)
         if not cursor and front.seed_date:

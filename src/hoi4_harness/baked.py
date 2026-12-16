@@ -1599,7 +1599,8 @@ class GameSight:
         intel = self.live.intel if self.live is not None else None
         text, cursor = build_tier_a(front, live_text, self.watch, self.cursors.get(consumer, 0),
                                     notes, getattr(self.watch, "names", {}), intel=intel,
-                                    other=getattr(self.watch, "other", None))
+                                    other=getattr(self.watch, "other", None),
+                                    live_date=self.live.date if self.live is not None else None)
         self.cursors[consumer] = cursor
         return text
 
