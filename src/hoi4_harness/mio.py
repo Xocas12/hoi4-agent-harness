@@ -534,7 +534,7 @@ def _wants_policies(plan: dict) -> bool:
 
 
 def _live_trait(tag: str, args: dict) -> str:
-    return " ".join(prefer_mio_trait(args, tag, None))
+    return " ".join(live_trait_lines(args))
 
 
 def _live_policy(tag: str, args: dict) -> str:
@@ -647,15 +647,63 @@ def organisation_files(index, tag, plan, refused):
     return out
 
 
+LIVE_FLAG = "llmb_live_"
+
+
+def live_modifiers(token: str, tree: dict[str, Trait]) -> str:
+    """For one trait: a boost while the MIO holds the live flag of any trait it leads to (and that
+    trait is not done). Linear in the tree's paths, unlike the plan's per-preference patch."""
+    parts = []
+    for target in sorted(tree):
+        if token in path_to(target, tree):
+            parts.append(f"modifier = {{ factor = 1000 has_mio_flag = {LIVE_FLAG}{target} NOT = {{ "
+                         f"is_mio_trait_completed = {target} }} }}")
+    return " ".join(parts)
+
+
+def live_patch(lib: Library, rel: str) -> str:
+    """One organisation file with every MIO's traits weighted on the live flags."""
+    text, doc = lib.texts[rel], lib.docs[rel]
+    edits: list[tuple[int, str]] = []
+    for mio in lib.mios.values():
+        if mio.rel != rel:
+            continue
+        tree = lib.tree(mio.token)
+        for trait in tree.values():
+            mods = live_modifiers(trait.token, tree)
+            if not mods:
+                continue
+            spans = mio.own.get(trait.token) or mio.overrides.get(trait.token)
+            if not spans:
+                edits.append((mio.span[1], f"\toverride_trait = {{ token = {trait.token} "
+                                           f"ai_will_do = {{ {trait.ai or 'base = 1'} {mods} }} }}\n"))
+                continue
+            for x, y in spans:
+                ai = doc.blocks(x + 1, y, "ai_will_do")
+                if ai:
+                    edits.append((ai[0][1], f" {mods} "))
+                else:
+                    edits.append((y, f"\tai_will_do = {{ {trait.ai or 'base = 1'} {mods} }}\n\t"))
+    for pos, insert in sorted(edits, key=lambda e: -e[0]):
+        text = text[:pos] + insert + text[pos:]
+    return text
+
+
+def live_trait_lines(args: dict, index=None) -> list[str]:
+    token, trait = _check(args, index)
+    if args.get("clear"):
+        return [f"mio:{token} = {{ clr_mio_flag = {LIVE_FLAG}{trait} }}"]
+    return [f"mio:{token} = {{ set_mio_flag = {LIVE_FLAG}{trait} }}"]
+
+
 def live_mod_files(index, tag: str) -> dict[str, str]:
-    """The files the live channel's MIO ops need in place before launch: every policy file and
-    every organisation file of the playset with every trait weighted on its own flag (a flag per
-    trait on the way, set by the live op as by the plan order)."""
+    """The files the live channel's MIO ops need in place before launch: every policy file, and
+    every organisation file with each trait boosted while the MIO holds the live flag
+    (``llmb_live_<trait>``) of a trait it leads to. Plan orders keep their own flags and patch."""
     out = policy_files(index, tag)
     if index is None or not hasattr(index, "playset"):
         return out
     lib = library(index)
-    every = {token: [t.token for t in lib.tree(token).values()] for token in lib.mios}
     for rel in sorted({m.rel for m in lib.mios.values()}):
-        out[rel] = hooks.patched_header("mio", tag) + patch(lib, rel, every)
+        out[rel] = hooks.patched_header("mio", tag) + live_patch(lib, rel)
     return out

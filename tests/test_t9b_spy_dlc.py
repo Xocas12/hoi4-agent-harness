@@ -163,8 +163,13 @@ def test_live_mod_files_weight_every_trait_and_policy(tmp_path):
     index = _mio_index(tmp_path)
     files = mio.live_mod_files(index, "SOV")
     org = files["common/military_industrial_organization/organizations/SOV_organization.txt"]
-    for trait in ("t_root", "t_left", "t_right", "t_deep"):
-        assert f"has_mio_flag = llmb_pref_{trait}" in org
+    # t_root and t_left lead to t_deep: boosted on its live flag; t_right does not.
+    deep = ("modifier = { factor = 1000 has_mio_flag = llmb_live_t_deep NOT = { "
+            "is_mio_trait_completed = t_deep } }")
+    assert org.count(deep) == 3
+    assert "has_mio_flag = llmb_live_t_right" in org
+    assert mio.LIVE_OPS[0].effect_body("SOV", {"mio": "SOV_tank_org", "trait": "t_deep"}) == \
+        "mio:SOV_tank_org = { set_mio_flag = llmb_live_t_deep }"
     assert "common/military_industrial_organization/policies/_general_policies.txt" in files
 
 
