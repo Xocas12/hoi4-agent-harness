@@ -215,8 +215,9 @@ on_actions = {
 	}
 	on_operative_captured = {
 		effect = {
+			# Scope is the operative (a character); ROOT and FROM are the countries.
 			if = {
-				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				limit = { OR = { ROOT = { llm_bridge_is_harness = yes } FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=37|detail=operative"
 			}
 		}
