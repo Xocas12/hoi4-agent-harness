@@ -200,7 +200,7 @@ def test_the_overview_shows_wars_holdings_goals_and_rules(game):
     assert out["your_states_held_by_others"] == ["Brandenburg (64) held by POL"]
     assert out["wargoals"] == ["GER -> POL: take_state_focus (states 10)"]
     assert out["rules_naming_you"][0].startswith("desire GER_wants_danzig [take_states] ai_desire 200")
-    assert out["generic_desires"] == ["take_our_cores [take_states] 100"]
+    assert out["generic_desires"].startswith("1 desires that name no country")
     assert out["defines"]["PEACE_SCORE_SCALE_FACTOR"].startswith("1.35 (Losers'")
     assert out["defines"]["PEACE_SCORE_DISTRIBUTION"].startswith("{ 0.2, 0.2, 0.2, 0.2, 0.2 }")
     assert "PEACE_PLAY_SOUND_ON_NEW_TURN" not in out["defines"]
@@ -222,6 +222,31 @@ def test_drill_downs(game):
     assert state["owner"] == "POL" and state["held_by"] == "GER"
     assert state["core_of"] == ["POL"] and state["claimed_by"] == ["GER"]
     assert state["rules_naming_it"] == ["desire GER_wants_danzig [take_states] 200"]
+
+
+def test_an_unknown_id_is_an_error_not_your_own_overview(game):
+    index, save = game
+    for ident in ("Danzig", "ZZZ", "not_a_rule"):
+        out = peace.peace_view(ctx(index, save), ident)
+        assert "error" in out and "country" not in out, ident
+    assert peace.peace_view(ctx(index, save), "GER")["country"] == "GER"
+
+
+def test_the_overview_stays_compact_in_a_big_war(game):
+    import json
+
+    index, save = game
+    facts = peace.read_save(SAVE)
+    for i in range(1000, 1400):
+        facts.states[str(i)] = ("POL", "GER") if i % 2 else ("GER", "POL")
+        index.states[str(i)] = StateInfo(str(i), f"STATE_{i}", f"Some long state name {i}", None)
+    facts.wars += [peace.War("GER", t, "1941.6.22.1", (1, 2), {"GER": {"a": 1.0, "b": 2.0}, t: {"a": 2.0}},
+                             {"GER": 3, t: 4}) for t in ("ENG", "FRA", "USA", "CAN", "AST", "NZL", "SAF")]
+    facts.conference = "x " * 5000
+    out = peace.overview(index, facts, "GER", True, "GER")
+    assert len(json.dumps(out)) < 15000
+    assert out["states_your_side_holds"][-1].startswith("... 142 more")
+    assert out["your_states_held_by_others"][-1].startswith("... 141 more")
 
 
 def test_no_save_is_an_error(game):
@@ -275,8 +300,11 @@ def test_the_desires_are_gated_on_the_country_and_the_aims(game):
             in text)
     assert "FROM = { tag = LIT } FROM.FROM.FROM = { state = 11 }" in text
     assert "peace_action_type = puppet\n\t\tenable = { " + gate + " FROM = { tag = POL } }" in text
-    assert "FROM.FROM = { tag = SOV }" in text
-    assert "peace_action_type = { take_states puppet liberate }" in text
+    # force_government: FROM is the country forced (vanilla's democracy_force_government_on_austria)
+    assert "peace_action_type = force_government\n\t\tenable = { " + gate + " FROM = { tag = SOV } }" in text
+    assert "FROM.FROM = { tag = SOV }" not in text
+    assert "NOT = { FROM = { tag = SOV } }" in text
+    assert "peace_action_type = { take_states puppet liberate force_government }" in text
     assert f"FROM.FROM.FROM = {{ state = 12 }} }}\n\t\tai_desire = {peace.AVOID}" in text
     assert ("NOT = { OR = { AND = { FROM = { tag = GER } FROM.FROM.FROM = { state = 10 } } "
             "AND = { FROM = { tag = LIT } FROM.FROM.FROM = { state = 11 } } } }") in text
@@ -315,6 +343,15 @@ def test_a_plan_compiles_installs_and_drops_its_peace_file(plugged, tmp_path):
     assert "tag = POL" in (mod / rel).read_text(encoding="utf-8")
     baked.install(baked.compile_plan({"rules": []}, "GER", channel), mod)
     assert not (mod / rel).exists()
+
+
+def test_a_malformed_order_does_not_cost_the_other_aims(plugged):
+    index = SimpleNamespace(tags={"GER", "POL"}, states={})
+    plan = {"rules": [{"id": "bad", "do": [{"name": "peace_aims", "arguments": ["POL"]}]},
+                      {"id": "ok", "do": [{"name": "peace_aims", "arguments": {"puppet": ["POL"]}}]}]}
+    refused: list = []
+    files = peace.peace_files(index, "GER", plan, refused)
+    assert "tag = POL" in files["common/peace_conference/ai_peace/llmb_GER_peace.txt"]
 
 
 def test_a_plan_without_aims_writes_no_peace_file():

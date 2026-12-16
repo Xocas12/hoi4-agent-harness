@@ -22,8 +22,8 @@ rules.
   - States its side holds that belong to someone else, marked when the state is its core or claim.
     Also its own states that others hold.
   - War goals in which it is the actor or the recipient.
-  - The ai_peace desires and cost modifiers whose triggers name its tag, every generic desire as
-    name, types and value, how the AI adds desires up, and the peace defines that decide the split
+  - The ai_peace desires and cost modifiers whose triggers name its tag (the first 20), a count of
+    the generic desires (listed by `id=rules`), how the AI adds desires up, and the peace defines that decide the split
     (`PEACE_SCORE_SCALE_FACTOR`, `PEACE_SCORE_DISTRIBUTION`, `PEACE_CONTEST_REFUND_FACTOR`,
     `PEACE_BID_FOLD_AGAINST_PLAYER_CHANCE`, `PEACE_AI_EVALUATE_FOR_NON_ALLIES`, ...).
 - **`id=TAG`.** The same view for another country, without its rules. It shows only the war goals
@@ -65,11 +65,15 @@ and B (a loser)" when the model's country is one of the two.
   `peace_ai_desires` entry per aim. Each one is gated with `tag = <TAG>` and `has_country_flag = {
   flag = llmb_peace_aims value = N }`.
   - Wanted actions get `ai_desire = 5000`.
-  - `leave_states` gets `-10000`.
+  - `leave_states` gets `-10000` for every action type (take, puppet, liberate, force government).
   - `only` adds a `-10000` entry for each action type that matches nothing listed.
   - Scopes follow the documentation. `FROM` is the taker, so `take_states` and `give_states` use
     `FROM = { tag = X } FROM.FROM.FROM = { state = N }`, and `puppet` and `liberate` use `FROM = {
-    tag = X }`. For `force_government` the target is the giver: `FROM.FROM = { tag = X }`.
+    tag = X }`. `force_government` also uses `FROM = { tag = X }`: FROM is the country the
+    government is forced on, as vanilla reads it (`democracy_force_government_on_austria` checks
+    `ROOT.FROM = { tag = AUS }`; the cost modifiers `democracy_force_government_on_evil_*` read
+    the ideology of `ROOT.FROM`). `FROM.FROM` is the state's owner before the conference, which is
+    some other country when the target had been annexed.
 - **Install and uninstall.** The file is a new file of our own, so no vanilla file is overridden and
   no `patched_header` is needed. `hooks.owned_files` finds it by name. A plan with no `peace_aims`
   drops the file at the next install.
@@ -106,7 +110,7 @@ countries' bids are untouched: every entry needs the country's own tag.
 | `peace_ai_desires`, `peace_action_type`, `enable`, `ai_desire`; the types `take_states puppet force_government liberate`; ROOT = negotiator, FROM = taker, FROM.FROM = giver, FROM.FROM.FROM = state | `common/peace_conference/ai_peace/_documentation.md` |
 | Every file of the folder is loaded | 16 vanilla files (`00_misc.txt`, `SOV.txt`, `GER.txt`, ...), each its own `peace_ai_desires` block |
 | `tag = SOV` at the top of `enable` (ROOT scope), `FROM = { tag = ROOT }`, `FROM.FROM.FROM = { OR = { state = 73 ... } }` | `ai_peace/SOV.txt` (`SOV_wants_konigsberg`, `SOV_claims_histo`) |
-| `FROM.FROM` is the target of `force_government` | `ai_peace/00_misc.txt:420-424` (`FROM.FROM = { pc_is_puppeted_by = ROOT }`) |
+| `FROM` is the target of `force_government` | `ai_peace/00_misc.txt` `democracy_force_government_on_austria` (`ROOT.FROM = { tag = AUS }`), `cost_modifiers/00_generic_peace.txt` `democracy_force_government_on_evil_fascism` (`ROOT.FROM = { has_government = fascism }`) |
 | `FROM` is the released tag for `puppet` / `liberate` | `ai_peace/00_misc.txt` comment on `generic_influence_cutoff_force_government_fascism_unaligned`, `:1122-1125` |
 | `has_country_flag = { flag = x value = n }` | `documentation/triggers_documentation.md:3660`; `common/ai_strategy/BUL.txt:616` |
 | `has_country_flag` inside an ai_peace `enable` | `ai_peace/00_misc.txt:240` |
@@ -131,6 +135,10 @@ countries' bids are untouched: every entry needs the country's own tag.
 - **The war score is a tally, not a forecast.** The view shows the save's tallies and the
   country's share of its side's total. It does not compute conference points: state values are
   not in the save.
+- **Going back to earlier aims in the same rule does nothing.** Each order's done-flag is named by
+  the rule id and a digest of the order (baked.py). Aims A, then B, then A again under one rule id
+  leave A's done-flag set from the first time, so the flag keeps B's value while the mod file holds
+  only A's desires: no aims are in force. Use a new rule id when returning to earlier aims.
 - **Live conferences are not shown live.** AI-only conferences resolve at once, and `on_weekly` does
   not run during one. The bridge's old weekly `peace` line was removed because `pc_current_score`
   errors outside a conference.

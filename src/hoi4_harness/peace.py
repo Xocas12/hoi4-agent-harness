@@ -459,20 +459,23 @@ def desires(tag: str, aim: dict) -> list[str]:
     for key in ("puppet", "liberate"):
         if aim[key]:
             out.append((key, key, "FROM = { " + _or([f"tag = {t}" for t in aim[key]]) + " }", WANT))
+    # force_government: FROM is the country the government is forced on, as vanilla reads it
+    # (ai_peace/00_misc.txt democracy_force_government_on_austria `ROOT.FROM = { tag = AUS }`,
+    # cost_modifiers/00_generic_peace.txt democracy_force_government_on_evil_* `ROOT.FROM`); FROM.FROM
+    # is the state's owner before, which is another country when the target was annexed.
     if aim["force_government"]:
         out.append(("force_government", "force_government",
-                    "FROM.FROM = { " + _or([f"tag = {t}" for t in aim["force_government"]]) + " }",
-                    WANT))
+                    "FROM = { " + _or([f"tag = {t}" for t in aim["force_government"]]) + " }", WANT))
     if aim["leave_states"]:
-        out.append(("leave", "{ take_states puppet liberate }", _state_set(aim["leave_states"]),
-                    AVOID))
+        out.append(("leave", "{ take_states puppet liberate force_government }",
+                    _state_set(aim["leave_states"]), AVOID))
     if aim["only"]:
         wanted = [f"AND = {{ FROM = {{ tag = {who} }} {_state_set(states)} }}"
                   for who, states in takes if states]
         out.append(("only_take", "take_states",
                     f"NOT = {{ {_or(wanted)} }}" if wanted else "always = yes", AVOID))
-        for key, scope in (("puppet", "FROM"), ("liberate", "FROM"), ("force_government", "FROM.FROM")):
-            cond = (f"NOT = {{ {scope} = {{ " + _or([f"tag = {t}" for t in aim[key]]) + " } }"
+        for key in ("puppet", "liberate", "force_government"):
+            cond = ("NOT = { FROM = { " + _or([f"tag = {t}" for t in aim[key]]) + " } }"
                     if aim[key] else "always = yes")
             out.append((f"only_{key}", key, cond, AVOID))
     lines = []
@@ -504,8 +507,11 @@ def plan_aims(plan: dict, tag: str, index) -> list[dict]:
     for rule in (plan or {}).get("rules") or []:
         for action in (rule or {}).get("do") or []:
             if isinstance(action, dict) and action.get("name") == ORDER:
+                args = action.get("arguments") or {}
+                if not isinstance(args, dict):
+                    continue      # refused by the compiler; must not cost the other rules' aims
                 try:
-                    out.append(aims(dict(action.get("arguments") or {}), tag, index))
+                    out.append(aims(dict(args), tag, index))
                 except hooks.OrderError:
                     continue      # the compiler already refused it and said why
     return out
@@ -578,19 +584,23 @@ def overview(index, facts: SaveFacts, me: str, own: bool, viewer: str = "") -> d
                 held_by_side.append(f"{_name(index, state)} of {owner} held by {controller}"
                                     + (f" ({mark})" if mark else ""))
     out["states_your_side_holds"] = held_by_side[:MAX_ITEMS] + (
-        [f"... {len(held_by_side) - MAX_ITEMS} more"] if len(held_by_side) > MAX_ITEMS else [])
-    out["your_states_held_by_others"] = lost[:MAX_ITEMS]
+        [f"... {len(held_by_side) - MAX_ITEMS} more (id=<state id>)"]
+        if len(held_by_side) > MAX_ITEMS else [])
+    out["your_states_held_by_others"] = lost[:MAX_ITEMS] + (
+        [f"... {len(lost) - MAX_ITEMS} more"] if len(lost) > MAX_ITEMS else [])
     out["wargoals"] = [f"{g.actor} -> {g.recipient}: {g.kind}"
                        + (f" (states {' '.join(g.states)})" if g.states else "")
                        for g in facts.wargoals
                        if me in (g.actor, g.recipient) and viewer in (g.actor, g.recipient)][:MAX_ITEMS]
     if own:
         out.update(rules_summary(index, me))
-    out["how"] = ("id=TAG: another country's wars and holdings; id=rules: every AI desire; id=costs: "
-                  "every cost modifier; "
-                  "id=<rule name>: one rule in full; id=<state id>: one state. Set your aims with "
-                  "the peace_aims order (the AI bids for you at the conference)")
+    out["how"] = _HOW
     return out
+
+
+_HOW = ("id=TAG: another country's wars and holdings; id=rules: every AI desire; id=costs: every "
+        "cost modifier; id=<rule name>: one rule in full; id=<state id>: one state. Set your aims "
+        "with the peace_aims order (the AI bids for you at the conference)")
 
 
 def rules_summary(index, me: str) -> dict:
@@ -601,8 +611,10 @@ def rules_summary(index, me: str) -> dict:
     return {
         "rules_naming_you": [f"{r.kind} {r.name} [{' '.join(r.types)}] "
                              f"{'ai_desire' if r.kind == 'desire' else 'cost x'} {r.value}: "
-                             f"{_flat(r.enable, 240)}" for r in named][:25],
-        "generic_desires": [f"{r.name} [{' '.join(r.types)}] {r.value}" for r in generic][:100],
+                             f"{_flat(r.enable, 160)}" for r in named][:20]
+        + ([f"... {len(named) - 20} more (id=rules, id=costs)"] if len(named) > 20 else []),
+        "generic_desires": (f"{len(generic)} desires that name no country (e.g. take_our_cores); "
+                            "id=rules lists them, id=<rule name> shows one"),
         "how_the_ai_bids": ("each active desire's ai_desire is summed per peace action; 0 or less "
                             "and the AI does not take it. Cost modifiers multiply the price. Your "
                             f"peace_aims add {WANT} to what you want and {AVOID} to what you leave"),
@@ -650,6 +662,10 @@ def peace_view(ctx, ident: str | None) -> dict:
     tag = ident.upper() if _TAG.match(ident.upper() or "-") else me
     if not tag:
         return {"error": "no country"}
+    known = set(getattr(index, "tags", None) or ()) | {o for o, _c in facts.states.values()} \
+        | set(facts.cores)
+    if ident and (not _TAG.match(ident.upper()) or tag not in known):
+        return {"error": f"no country, rule or state {ident!r}", "how": _HOW}
     return overview(index, facts, tag, own=tag == me, viewer=me)
 
 
