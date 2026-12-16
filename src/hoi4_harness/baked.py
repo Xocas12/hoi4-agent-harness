@@ -185,6 +185,14 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
     if not isinstance(action, dict) or "name" not in action:
         raise PlanError(f"an order is {{\"name\": ..., \"arguments\": {{...}}}}, got {action!r}")
     name, args = action["name"], action.get("arguments") or {}
+    from . import baked_effects
+
+    if name in baked_effects.ORDERS:
+        try:
+            return baked_effects.compile_order(name, dict(args), tag,
+                                               getattr(channel, "index", None)), 0.0
+        except baked_effects.OrderError as exc:
+            raise PlanError(f"{name} {json.dumps(args)}: {exc}") from None
     if name not in ACTIONS:
         raise PlanError(f"{name!r} is not an order a plan can hold")
     from .adapters.console import Refused
@@ -566,6 +574,12 @@ def reference(index, tag: str, limit: int = 400) -> str:
         parts.append("Technologies:\n" + ", ".join(sorted(index.technologies)))
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import baked_effects
+
+        parts += baked_effects.reference_lines(index)
+    except Exception:  # noqa: BLE001 - the sheet is a help; a part that fails is left out
+        pass
     return "\n\n".join(parts)
 
 
@@ -575,6 +589,10 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
         spec = catalog.get(name)
         if spec is not None:
             specs.append(f"- {name}: {spec.description}\n  arguments: {json.dumps(spec.parameters)}")
+    from . import baked_effects
+
+    for name, order in baked_effects.ORDERS.items():
+        specs.append(f"- {name}: {order.description}\n  arguments: {json.dumps(order.parameters)}")
     specs.append(f"- {FOCUS_ORDER}: the national focuses you want, in the order you want them; the game's "
                  "AI then takes these over any other it could take (a later set_focus_path replaces "
                  'the path).\n  arguments: {"focuses": ["focus ids, in order"]}')

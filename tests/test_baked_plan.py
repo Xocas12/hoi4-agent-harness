@@ -357,3 +357,53 @@ def test_diplomacy_directives_use_the_vanilla_ai_strategy_shape():
     assert ('type = diplo_action_desire id = "GER" target = military_access value = 300' in text)
     assert ('type = diplo_action_acceptance id = "GER" target = call_allies value = -1000' in text)
     assert "llmb_accept_requests_GER = {" in text and "non_aggression" not in text
+
+
+def test_effect_orders_compile_behind_the_games_own_conditions():
+    from hoi4_harness import baked_effects as E
+
+    plan = {"rules": [{"id": "e", "do": [
+        {"name": "trade_embargo", "arguments": {"target": "GER"}},
+        {"name": "recall_volunteers", "arguments": {"target": "D04"}},
+        {"name": "release_subject", "arguments": {"target": "FIN"}},
+        {"name": "trade_embargo", "arguments": {"target": "SOV"}}]}]}
+    compiled = baked.compile_plan(plan, "SOV", FakeChannel())
+    text = compiled.files[baked.effects_file("SOV")]
+    assert "NOT = { is_embargoing = GER } } send_embargo = GER" in text
+    assert ("D04 = { has_volunteers_amount_from = { tag = SOV count > 0 } } } "
+            "recall_volunteers_from = D04") in text
+    assert "FIN = { is_subject_of = SOV } } end_puppet = FIN" in text
+    # The done-flag is set inside the condition, before the marker: a refused week is retried.
+    assert re.search(r"end_puppet = FIN set_country_flag = llmb_plan_e_o\w+ log = \"LLMB\|v5\|click\|e", text)
+    assert any("your own country" in r for r in compiled.refused)
+    assert "trade_embargo" in baked.system_prompt("SOV", "GER")
+    with pytest.raises(E.OrderError):
+        E.compile_order("set_doctrine", {"doctrine": "nope"}, "SOV", None)
+
+
+def test_doctrines_are_charged_what_the_game_files_say(tmp_path):
+    from hoi4_harness import baked_effects as E
+
+    root = tmp_path / "common" / "doctrines"
+    (root / "grand_doctrines").mkdir(parents=True)
+    (root / "subdoctrines" / "land").mkdir(parents=True)
+    (root / "grand_doctrines" / "land.txt").write_text(
+        "mobile_warfare = {\n folder = land\n available = { always = yes }\n"
+        " xp_cost = 100\n xp_type = army\n}\n")
+    (root / "subdoctrines" / "land" / "armor.txt").write_text(
+        "armored_spearhead = {\n track = armor\n xp_cost = 75\n xp_type = army\n"
+        " available = { has_tech = gwtank }\n}\n")
+
+    class Playset:
+        game_dir = tmp_path
+
+        def layered(self, folder):
+            return sorted((tmp_path / folder).glob("*.txt"))
+
+    index = SimpleNamespace(playset=Playset(), tags=None)
+    grand = E.compile_order("set_doctrine", {"doctrine": "mobile_warfare"}, "SOV", index)[0]
+    assert ("NOT = { has_doctrine = mobile_warfare } has_army_experience > 99.99 } "
+            "set_grand_doctrine = mobile_warfare army_experience = -100") in grand
+    sub = E.compile_order("set_doctrine", {"doctrine": "armored_spearhead"}, "SOV", index)[0]
+    assert "has_tech = gwtank" in sub and "set_sub_doctrine = armored_spearhead army_experience = -75" in sub
+    assert any("mobile_warfare (100 army xp)" in line for line in E.reference_lines(index))
