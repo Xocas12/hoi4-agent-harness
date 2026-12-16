@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -701,7 +702,7 @@ def latest_state(log_path: Path | None, tag: str) -> str | None:
 def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir: Path | None,
               log_path: Path | None = None, run_dir: Path | None = None,
               instructions: str | None = None, sheet: str = "",
-              world: str | None = None, lookup=None) -> tuple[dict, str | None]:
+              world: str | None = None, lookup=None, live=None) -> tuple[dict, str | None]:
     """Answer the person's new messages; rewrite the plan if the model chose to.
 
     Returns the plan in force and the reply sent (None when there was nothing new)."""
@@ -709,11 +710,11 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
     if not new:
         return plan, None
     history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-20:]
-    state = latest_state(log_path, tag)
+    state = (live() if live else None) or latest_state(log_path, tag)
     request = (
         f"The other player ({player}) wrote to you in the game's chat. You play {tag}. Your plan in "
         f"force:\n{json.dumps(plan)}\n\n"
-        + (f"{tag}'s latest state line from the game: {state}\n\n" if state else "")
+        + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
         + (f"{world}\n\n" if world else "")
         + "The chat (newest last):\n" + "\n".join(history)
         + "\n\nReply as yourself, a player in this game talking to another player. What you say, "
@@ -859,7 +860,7 @@ def speak_up(client, chat, tag: str, player: str, plan: dict, notes: list[str], 
         f"You play {tag}; the other player plays {player}. The game is at {date or 'an unknown date'}. "
         + ("Since you last looked: " + "; ".join(notes[:30]) + ".\n\n" if notes
            else "Nothing in particular happened for a while.\n\n")
-        + (f"{tag}'s latest state line: {state}\n\n" if state else "")
+        + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
         + (f"{world}\n\n" if world else "")
         + f"Your plan's summary: {plan.get('summary', '')}\n\n"
         + ("The chat so far (newest last):\n" + "\n".join(history) + "\n\n" if history
@@ -875,12 +876,41 @@ def speak_up(client, chat, tag: str, player: str, plan: dict, notes: list[str], 
     return text
 
 
+class LiveView:
+    """The country's live state from the mod's lines in game.log (adapters/logtail.py: the same
+    reader the rival harness plays from), rendered as the rival model's brief: top bar, wars with
+    intel, equipment gaps, resources, fronts, and what changed. About a second to read."""
+
+    def __init__(self, log_path: Path, tag: str):
+        from .adapters.logtail import LogTailAdapter
+
+        self.adapter = LogTailAdapter(Path(log_path), country=tag.upper())
+        self._lock = threading.Lock()
+
+    def state(self):
+        with self._lock:
+            try:
+                self.adapter.poll()
+            except (OSError, FileNotFoundError):
+                pass
+            return self.adapter.read_state()
+
+    def text(self) -> str | None:
+        from .observation.render import render_full
+
+        try:
+            return render_full(self.state())
+        except Exception:  # noqa: BLE001 - the chat must answer without the live picture
+            return None
+
+
 class OwnView:
     """The country's own picture from a save (world.py: its army, fronts, economy, what its intel
     shows of others), and the drill-down views a player opens on screen, from the same save."""
 
-    def __init__(self, index, tag: str, other: str):
+    def __init__(self, index, tag: str, other: str, live: LiveView | None = None):
         self.index, self.tag, self.other = index, tag.upper(), other.upper()
+        self.live = live
         self.pic = None
         self._layer: object = False
 
@@ -899,7 +929,10 @@ class OwnView:
         from . import world as W
 
         found = W.read_world(path, self.tag, layer=self.layer, also=(self.other,))
-        self.pic = W.picture(found, self.tag, {}, self.layer)
+        # The intel table from the mod's weekly lines: without it every foreign army, economy
+        # and navy read "unknown" (the 12-16 wiki checklist's first gap).
+        intel = W.intel_from(self.live.state()) if self.live is not None else {}
+        self.pic = W.picture(found, self.tag, intel, self.layer)
         return "Your own country:\n" + "\n".join(W.brief_lines(self.pic, self.index, self.layer))
 
     def query(self, view: str, ident: str | None) -> dict:

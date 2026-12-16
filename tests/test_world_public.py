@@ -168,3 +168,19 @@ def test_weekly_volunteer_watch_compiles_and_reads_as_news(tmp_path):
     assert news.read() == ["volunteers: GER no longer has volunteers with D04",
                            "volunteers: GER no longer has volunteers with D05"]
 
+
+
+def test_live_view_renders_the_game_log_and_gives_intel(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text(
+        "[10:00:00][1937.10.01.01][m.cpp:1]: LLMB|v5|state|date=1937.10.1|tag=SOV|pp=112|stab=17|ws=58\n"
+        "[10:00:00][1937.10.01.01][m.cpp:1]: LLMB|v5|intel|tag=SOV|of=GER|civ=40|army=55|navy=10|air=20\n"
+        "[10:00:01][1937.10.02.01][m.cpp:1]: LLMB|v5|state|date=1937.10.2|tag=SOV|pp=113|stab=17|ws=58\n",
+        encoding="utf-8")
+    live = baked.LiveView(log, "SOV")
+    text = live.text()
+    assert text and "SOV" in text and "PP 11" in text
+    from hoi4_harness import world as W
+
+    intel = W.intel_from(live.state())
+    assert "GER" in intel and intel["GER"].army == 0.55      # the mod logs 0..100
