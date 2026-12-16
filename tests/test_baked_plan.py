@@ -65,7 +65,7 @@ def test_compile_rules_cost_and_refusals():
     ]}
     compiled = baked.compile_plan(plan, "SOV", FakeChannel())
     assert compiled.rules == ["open", "mob"]
-    text = compiled.files[baked.EFFECTS_FILE]
+    text = compiled.files[baked.effects_file('SOV')]
     assert "limit = { NOT = { has_country_flag = llmb_plan_open } always = yes }" in text
     # An order with no guard is done once run.
     assert ("if = { limit = { NOT = { has_country_flag = llmb_plan_open_1 } } llm_bridge_select_FIN = yes "
@@ -83,18 +83,18 @@ def test_compile_rules_cost_and_refusals():
     for rid in ("bad", "nodec", "live"):
         assert f"rule {rid}:" in refused
     assert "each used once" in refused
-    hooks = compiled.files[baked.ON_ACTIONS_FILE]
+    hooks = compiled.files[baked.on_actions_file('SOV')]
     assert "SOV = { llm_bridge_mark_harness = yes }" in hooks
-    assert "if = { limit = { tag = SOV } llm_bridge_plan_rules = yes }" in hooks
+    assert "if = { limit = { tag = SOV } llm_bridge_plan_rules_SOV = yes }" in hooks
     assert text.count("{") == text.count("}") and hooks.count("{") == hooks.count("}")
 
 
 def test_install_and_uninstall(tmp_path):
     compiled = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "SOV", FakeChannel())
     written = baked.install(compiled, tmp_path)
-    assert {p.relative_to(tmp_path).as_posix() for p in written} == {baked.EFFECTS_FILE,
-                                                                    baked.ON_ACTIONS_FILE}
-    assert len(baked.uninstall(tmp_path)) == 2 and not (tmp_path / baked.EFFECTS_FILE).exists()
+    assert {p.relative_to(tmp_path).as_posix() for p in written} == {baked.effects_file('SOV'),
+                                                                    baked.on_actions_file('SOV')}
+    assert len(baked.uninstall(tmp_path)) == 2 and not (tmp_path / baked.effects_file('SOV')).exists()
 
 
 ALLY_FIN = {"name": "set_ai_directive", "arguments": {"directive": "ally", "target": "FIN"}}
@@ -137,7 +137,7 @@ def test_chat_replies_and_rewrites_the_plan(tmp_path):
     assert reply == "We have no quarrel with Germany."
     assert [m.text for m in log.visible_to("person") if m.frm == "SOV"] == [reply]
     assert plan["rules"][0]["id"] == "watch"
-    assert "llmb_plan_watch" in (mod / baked.EFFECTS_FILE).read_text(encoding="utf-8")
+    assert "llmb_plan_watch" in (mod / baked.effects_file('SOV')).read_text(encoding="utf-8")
     assert baked.load(tmp_path / "run")["rules"][0]["id"] == "watch"
     assert "Stay out of Poland" in client.asked[0]
     assert baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, mod)[1] is None
@@ -195,7 +195,7 @@ def test_focus_order_and_repeating_rules():
     ]}
     compiled = baked.compile_plan(plan, "SOV", channel)
     assert compiled.rules == ["path", "late", "again"]
-    text = compiled.files[baked.EFFECTS_FILE]
+    text = compiled.files[baked.effects_file('SOV')]
     assert ("set_country_flag = llmb_focus_SOV_a set_country_flag = llmb_focus_SOV_b "
             "set_country_flag = llmb_focus_plan") in text
     # A later path clears the focuses it drops.
@@ -210,7 +210,7 @@ def test_uninstall_keeps_focus_files_that_are_not_ours(tmp_path):
     ours = tmp_path / "common" / "national_focus" / "soviet.txt"
     theirs = tmp_path / "common" / "national_focus" / "other_mod.txt"
     ours.parent.mkdir(parents=True)
-    ours.write_text(baked.FOCUS_HEADER + "focus_tree = {}", encoding="utf-8")
+    ours.write_text(baked.focus_header("SOV") + "focus_tree = {}", encoding="utf-8")
     theirs.write_text("focus_tree = {}", encoding="utf-8")
     assert ours in baked.uninstall(tmp_path) and theirs.exists() and not ours.exists()
 
@@ -255,3 +255,28 @@ def test_game_news_and_speaking_first(tmp_path):
     sent = [m for m in chat.log.visible_to("person") if m.frm == "SOV"]
     assert sent[-1].text == "Poland? Interesting move." and sent[-1].date == "1936-03-01"
     assert "war: GER and POL" in talk.asked[0]
+
+
+def test_two_ai_countries_have_their_own_files(tmp_path):
+    (tmp_path / "common" / "scripted_effects").mkdir(parents=True)
+    legacy = tmp_path / baked.LEGACY_FILES[0]
+    legacy.write_text("llm_bridge_plan_rules = { }", encoding="utf-8")
+    sov = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "SOV", FakeChannel())
+    pol = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "POL", FakeChannel())
+    baked.install(sov, tmp_path)
+    baked.install(pol, tmp_path)
+    assert not legacy.exists()
+    for tag in ("SOV", "POL"):
+        assert f"llm_bridge_plan_rules_{tag} = {{" in (tmp_path / baked.effects_file(tag)).read_text()
+        assert f"tag = {tag} }} llm_bridge_plan_rules_{tag} = yes" in \
+            (tmp_path / baked.on_actions_file(tag)).read_text()
+    # A focus tree one AI steers is not taken over by another.
+    tree = tmp_path / "common" / "national_focus" / "generic.txt"
+    tree.parent.mkdir(parents=True)
+    tree.write_text(baked.focus_header("SOV") + "x", encoding="utf-8")
+    other = baked.Compiled({"common/national_focus/generic.txt": baked.focus_header("POL") + "y",
+                            baked.effects_file("POL"): "", baked.on_actions_file("POL"): ""})
+    baked.install(other, tmp_path, "POL")
+    assert tree.read_text(encoding="utf-8").endswith("x") and "steered by SOV" in other.refused[0]
+    assert {p.name for p in baked.uninstall(tmp_path, "POL")} == {"llm_bridge_plan_POL.txt"}
+    assert {p.name for p in baked.uninstall(tmp_path)} == {"llm_bridge_plan_SOV.txt", "generic.txt"}

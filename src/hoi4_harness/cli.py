@@ -824,19 +824,12 @@ def cmd_baked(args: argparse.Namespace) -> int:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
         print(f"asking {args.model} for {tag}'s plan (the person plays {player})...", flush=True)
-        request = ""
-        current = baked.latest_state((user / "logs" / "game.log") if user else None, tag)
-        if current:
-            done = baked.load(run_dir) or {}
-            request = (f"Write {tag}'s plan. The game is already in progress: {tag}'s latest state "
-                       f"line is {current}. Rule ids of the plan in force before (their flags stay "
-                       f"set in the save, so reusing an id keeps it done): "
-                       f"{', '.join(r.get('id', '') for r in done.get('rules', []))}.")
+        request = baked.plan_request((user / "logs" / "game.log") if user else None, tag, run_dir)
         plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
                                          instructions=instructions)
     else:
         compiled = baked.compile_plan(plan, tag, channel)
-    for path in baked.install(compiled, mod_dir):
+    for path in baked.install(compiled, mod_dir, tag):
         print(f"wrote {path}")
     print(f"saved {baked.save(run_dir, plan, compiled)}")
     print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
@@ -885,6 +878,35 @@ def cmd_baked(args: argparse.Namespace) -> int:
                 time.sleep(2.0)
         except KeyboardInterrupt:
             return 0
+
+
+def cmd_play_ai(args: argparse.Namespace) -> int:
+    """``play-ai``: play single player against LLM countries, set up in one go."""
+    from . import paths, play_session
+    from .setup_model import find_install, load_countries
+
+    if args.shortcut:
+        print(f"created {play_session.make_shortcut()}")
+        return 0
+    game_dir = Path(args.game_dir) if args.game_dir else find_install()
+    user_dir = paths.find_game_dir()
+    if game_dir is None or user_dir is None:
+        print("Cannot start: Hearts of Iron IV was not found (pass --game-dir)", file=sys.stderr)
+        return 1
+    me, ais = (args.me or "").upper(), [t.strip().upper() for t in (args.ai or "").split(",") if t.strip()]
+    if not me or not ais:
+        me, ais = play_session.ask_countries(load_countries(game_dir))
+    told = {}
+    for item in args.tell or []:
+        tag, _, text = item.partition(":")
+        told[tag.strip().upper()] = text.strip()
+    session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
+                                   run_root=Path(args.runs), model=args.model, instructions=told,
+                                   new=args.new)
+    code = session.run()
+    if args.pause_at_end:
+        input("Press Enter to close this window.")
+    return code
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
@@ -2534,6 +2556,23 @@ def build_parser() -> argparse.ArgumentParser:
     domains.add_argument("--give", action="append", default=[], metavar="DOMAIN",
                          help="the model holds DOMAIN from now on (or all)")
     domains.set_defaults(func=cmd_domains)
+
+    play_ai = sub.add_parser(
+        "play-ai", help="play single player against LLM countries: backs up your settings, sets the "
+                        "game up, lets the AIs plan, opens the chat, launches HOI4, tidies up after")
+    play_ai.add_argument("--me", help="your country, e.g. GER (asked if missing)")
+    play_ai.add_argument("--ai", help="the AI countries, e.g. SOV,ENG (asked if missing)")
+    play_ai.add_argument("--model", default="sonnet", help="haiku, sonnet or opus (sonnet)")
+    play_ai.add_argument("--tell", action="append", metavar="TAG:TEXT",
+                         help="instructions for one AI before the game, e.g. 'SOV:be cautious'")
+    play_ai.add_argument("--new", action="store_true", help="fresh plans instead of last time's")
+    play_ai.add_argument("--game-dir", dest="game_dir")
+    play_ai.add_argument("--runs", default="runs", help="where sessions are kept (runs)")
+    play_ai.add_argument("--shortcut", action="store_true",
+                         help="put a 'Play HOI4 vs AI' shortcut on the desktop and stop")
+    play_ai.add_argument("--pause-at-end", dest="pause_at_end", action="store_true",
+                         help=argparse.SUPPRESS)
+    play_ai.set_defaults(func=cmd_play_ai)
 
     baked = sub.add_parser(
         "baked", help="an LLM country with no console: its plan is compiled into the mod before the "

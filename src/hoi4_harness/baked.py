@@ -5,13 +5,13 @@ HOI4 1.20 runs no new orders while a game is running except through the console
 wants to see nothing gets this instead: before the game starts, the model writes a plan for
 its country, and the harness compiles it into the installed mod, which the game loads at launch:
 
-* ``common/scripted_effects/llm_bridge_plan.txt``: ``llm_bridge_plan_rules``, one guarded block
+* ``common/scripted_effects/llm_bridge_plan_<TAG>.txt``: ``llm_bridge_plan_rules_<TAG>``, one guarded block
   per rule. The first week its condition holds a rule logs ``LLMB|v5|plan|tag=..|rule=<id>`` and
   runs its orders. Each order has its own done-flag, set where the order is known to have run
   (inside the game's guard for a law, a decision, an advisor), so an order the game refused that
   week is tried again the next week while the condition holds. When every order is done the rule
   is done (``rule=<id>|done``) and never runs again.
-* ``common/on_actions/llm_bridge_plan.txt``: at startup the country is marked (it reports to
+* ``common/on_actions/llm_bridge_plan_<TAG>.txt``: at startup the country is marked (it reports to
   game.log, so the chat can see how its game goes); every week, in its own scope, the rules
   are checked.
 
@@ -38,9 +38,18 @@ from .actions import catalog
 from .inbox import InboxError, to_script
 from .types import ActionCall, GameState
 
-EFFECTS_FILE = "common/scripted_effects/llm_bridge_plan.txt"
-ON_ACTIONS_FILE = "common/on_actions/llm_bridge_plan.txt"
 PLAN_FILE = "baked_plan.json"
+#: Plan files from before one country had one each (removed by uninstall).
+LEGACY_FILES = ("common/scripted_effects/llm_bridge_plan.txt", "common/on_actions/llm_bridge_plan.txt")
+
+
+def effects_file(tag: str) -> str:
+    """Each AI country has its own plan files, so several can play in one game."""
+    return f"common/scripted_effects/llm_bridge_plan_{tag.upper()}.txt"
+
+
+def on_actions_file(tag: str) -> str:
+    return f"common/on_actions/llm_bridge_plan_{tag.upper()}.txt"
 FLAG_PREFIX = "llmb_plan_"
 
 #: The orders a plan may hold: the console channel's, minus those that need a live game.
@@ -339,22 +348,39 @@ def compile_plan(plan: dict, tag: str, channel) -> Compiled:
         names.append(rid)
     header = ("# WRITTEN by hoi4-harness (src/hoi4_harness/baked.py): the baked plan for "
               f"{tag}.\n# The game reads it at launch. Do not edit by hand. See docs/baked-plan.md.\n")
-    effects = header + "\nllm_bridge_plan_rules = {\n" + "\n".join(blocks) + "\n}\n"
+    effects = header + f"\nllm_bridge_plan_rules_{tag} = {{\n" + "\n".join(blocks) + "\n}\n"
     on_actions = header + (
         "\non_actions = {\n"
         "\ton_startup = {\n\t\teffect = {\n"
         f"\t\t\tif = {{ limit = {{ country_exists = {tag} }} {tag} = {{ llm_bridge_mark_harness = yes }} }}\n"
         "\t\t}\n\t}\n"
         "\ton_weekly = {\n\t\teffect = {\n"
-        f"\t\t\tif = {{ limit = {{ tag = {tag} }} llm_bridge_plan_rules = yes }}\n"
+        f"\t\t\tif = {{ limit = {{ tag = {tag} }} llm_bridge_plan_rules_{tag} = yes }}\n"
         "\t\t}\n\t}\n}\n")
-    files = {EFFECTS_FILE: effects, ON_ACTIONS_FILE: on_actions}
+    files = {effects_file(tag): effects, on_actions_file(tag): on_actions}
     if every_focus and index is not None and hasattr(index, "playset"):
         files.update(_focus_files(index, tag, every_focus, refused))
     return Compiled(files, names, refused)
 
 
-FOCUS_HEADER = "# PATCHED by hoi4-harness (focus_steer.py): the AI takes the plan's focus path.\n"
+FOCUS_HEADER = "# PATCHED by hoi4-harness (focus_steer.py): the AI takes the plan's focus path."
+
+
+def focus_header(tag: str) -> str:
+    return f"{FOCUS_HEADER} tag={tag.upper()}\n"
+
+
+def _focus_owner(path: Path) -> str | None:
+    """The AI country a patched focus file belongs to, or None when it is not ours."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            first = handle.readline()
+    except OSError:
+        return None
+    if not first.startswith(FOCUS_HEADER):
+        return None
+    match = re.search(r"tag=([A-Z0-9]{3})", first)
+    return match.group(1) if match else ""
 
 
 def _focus_files(index, tag: str, focuses: list[str], refused: list[str]) -> dict[str, str]:
@@ -370,49 +396,68 @@ def _focus_files(index, tag: str, focuses: list[str], refused: list[str]) -> dic
             refused.append(f"focus path: {path.name} could not be patched ({exc})")
             continue
         if count:
-            out[f"common/national_focus/{path.name}"] = FOCUS_HEADER + patched
+            out[f"common/national_focus/{path.name}"] = focus_header(tag) + patched
     if not out:
         refused.append(f"focus path: no focus tree file for {tag} was found, so the AI picks focuses")
     return out
 
 
-def install(compiled: Compiled, mod_dir: Path) -> list[Path]:
-    """Write the compiled files into the installed mod folder."""
-    # A focus path dropped from the plan must not leave its patched tree behind.
+def install(compiled: Compiled, mod_dir: Path, tag: str | None = None) -> list[Path]:
+    """Write the compiled files into the installed mod folder.
+
+    A focus tree another AI country's plan already patched is left alone (two AIs on one tree
+    cannot both steer it), and this country's patched trees that its new plan no longer needs
+    are removed."""
+    tag = (tag or _tag_of(compiled)).upper()
     focus_dir = Path(mod_dir) / "common" / "national_focus"
     for old in sorted(focus_dir.glob("*.txt")) if focus_dir.exists() else []:
-        rel = f"common/national_focus/{old.name}"
-        if rel not in compiled.files:
-            try:
-                if old.read_text(encoding="utf-8", errors="replace").startswith(FOCUS_HEADER):
-                    old.unlink()
-            except OSError:
-                pass
+        if _focus_owner(old) == tag and f"common/national_focus/{old.name}" not in compiled.files:
+            old.unlink()
+    for rel in LEGACY_FILES:                  # one shared plan file from before: never two plans
+        legacy = Path(mod_dir) / rel
+        if legacy.exists():
+            legacy.unlink()
     out = []
     for rel, text in compiled.files.items():
         path = Path(mod_dir) / rel
+        if rel.startswith("common/national_focus/") and path.exists():
+            owner = _focus_owner(path)
+            if owner not in (tag, ""):
+                compiled.refused.append(f"focus path: {path.name} is steered by {owner or 'another mod'}'s "
+                                        "plan already, so the AI picks this country's focuses")
+                continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         out.append(path)
     return out
 
 
-def uninstall(mod_dir: Path) -> list[Path]:
-    """Remove the plan files (the mod then plays no plan)."""
+def _tag_of(compiled: Compiled) -> str:
+    for rel in compiled.files:
+        match = re.search(r"llm_bridge_plan_([A-Z0-9]{3})\.txt$", rel)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def uninstall(mod_dir: Path, tag: str | None = None) -> list[Path]:
+    """Remove plan files: one country's, or every AI country's (the mod then plays no plan)."""
+    mod_dir = Path(mod_dir)
     gone = []
-    paths = [Path(mod_dir) / rel for rel in (EFFECTS_FILE, ON_ACTIONS_FILE)]
-    paths += sorted((Path(mod_dir) / "common" / "national_focus").glob("*.txt"))
+    if tag:
+        paths = [mod_dir / effects_file(tag), mod_dir / on_actions_file(tag)]
+    else:
+        paths = [mod_dir / rel for rel in LEGACY_FILES]
+        paths += sorted((mod_dir / "common" / "scripted_effects").glob("llm_bridge_plan_*.txt"))
+        paths += sorted((mod_dir / "common" / "on_actions").glob("llm_bridge_plan_*.txt"))
+    for path in sorted((mod_dir / "common" / "national_focus").glob("*.txt")):
+        owner = _focus_owner(path)
+        if owner is not None and (not tag or owner in (tag.upper(), "")):
+            paths.append(path)
     for path in paths:
-        if not path.exists():
-            continue
-        if path.parent.name == "national_focus":
-            try:
-                if not path.read_text(encoding="utf-8", errors="replace").startswith(FOCUS_HEADER):
-                    continue          # not ours
-            except OSError:
-                continue
-        path.unlink()
-        gone.append(path)
+        if path.exists():
+            path.unlink()
+            gone.append(path)
     return gone
 
 
@@ -549,6 +594,18 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
         last_answer["plan"] = plan
         compiled = compile_plan(plan, tag, channel)
     return plan, compiled
+
+
+def plan_request(game_log: Path | None, tag: str, run_dir: Path) -> str:
+    """What to ask for: a fresh game's plan, or, when this matchup has been played before (a plan
+    is saved), a plan for the game as it stands, keeping the earlier rule ids' meaning."""
+    before = load(run_dir)
+    current = latest_state(game_log, tag) if before else None
+    if not current:
+        return ""
+    return (f"Write {tag}'s plan. The game is already in progress: {tag}'s latest state line is "
+            f"{current}. Rule ids of the plan in force before (their flags stay set in the save, so "
+            f"reusing an id keeps it done): {', '.join(r.get('id', '') for r in before.get('rules', []))}.")
 
 
 def offline_channel(game_dir: Path, tag: str):
