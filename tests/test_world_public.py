@@ -184,3 +184,64 @@ def test_live_view_renders_the_game_log_and_gives_intel(tmp_path):
 
     intel = W.intel_from(live.state())
     assert "GER" in intel and intel["GER"].army == 0.55      # the mod logs 0..100
+
+
+MAP_SAVE = b'''HOI4txt
+date="1940.1.1.1"
+countries={
+\tSOV={ units={ division={ id=1 } } }
+\tGER={ units={ division={ id=2 } } }
+\tEST={ }
+\tD05={ original_tag="EST" politics={ ruling_party="fascism" } }
+\tPOL={ }
+\tGEN={ }
+\tFIN={ }
+}
+states={
+\t13={ owner="D05" }
+\t11={ owner="GER" }
+\t10={ owner="GEN" }
+\t85={ owner="GER" controller="SOV" }
+\t146={ owner="FIN" }
+}
+'''
+
+
+def test_the_map_says_which_countries_are_gone_and_who_holds_their_land():
+    world = P.parse(MAP_SAVE)
+    start = {13: "EST", 11: "LIT", 10: "POL", 85: "POL", 146: "FIN"}
+    labels = {13: "Parnu", 11: "Kaunas", 10: "Warszawa", 85: "Danzig"}
+    names = {"EST": "Estonia", "LIT": "Lithuania", "POL": "Poland", "GER": "Germany",
+             "GEN": "Generalgouvernement", "SOV": "Russia", "FIN": "Finland"}
+    # A country without divisions that owns land exists; one without land does not.
+    assert world.alive("GEN") and world.alive("FIN") and not world.alive("EST")
+    # The side that won a civil war is named as the country's government, not as rebels.
+    assert "won Estonia's civil war" in P.name(world, names, "D05")
+    land = P.territory(world, names, start, labels)
+    assert any(line.startswith("Estonia (EST) no longer exists") and "Parnu (13)" in line
+               for line in land)
+    assert any(line.startswith("Lithuania (LIT) no longer exists") and "Germany (GER)" in line
+               for line in land)
+    assert any("Poland (POL) no longer exists" in line and "Generalgouvernement (GEN): 1" in line
+               and "Germany (GER): 1" in line for line in land)
+    assert any(line.startswith("Russia (SOV) occupies 1 state(s) owned by Germany (GER)")
+               for line in land)
+    facts = P.facts(world, names, start)
+    assert "Estonia (EST) no longer exists" in facts
+    assert "Germany (GER) holds land that was Lithuania (LIT)'s in 1936" in facts
+    text = P.brief(world, names, "GER", start, labels)
+    assert "The map (who holds what" in text and "Kaunas (11)" in text
+
+
+def test_start_map_reads_history_owners_not_dated_blocks(tmp_path):
+    states = tmp_path / "history" / "states"
+    states.mkdir(parents=True)
+    (states / "13-Estonia.txt").write_text(
+        'state={\n\tid=13\n\thistory={\n\t\t1939.1.1 = { owner = SOV }\n\t\towner = EST # here\n'
+        '\t\tbuildings = { infrastructure = 3 }\n\t}\n}\n')
+    loc = tmp_path / "localisation" / "english"
+    loc.mkdir(parents=True)
+    (loc / "state_names_l_english.yml").write_text('l_english:\n STATE_13:0 "Parnu"\n',
+                                                     encoding="utf-8-sig")
+    P._MAP_CACHE.clear()
+    assert P.start_map(tmp_path) == ({13: "EST"}, {13: "Parnu"})

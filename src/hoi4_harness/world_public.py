@@ -37,6 +37,7 @@ RELATIONS = {
     "embargo": "embargoes",
 }
 MAX_FACTS = 120
+MAX_MAP = 150
 
 
 class SaveUnreadable(Exception):
@@ -69,8 +70,14 @@ class PublicWorld:
     factions: list[tuple[str, str, list[str]]] = field(default_factory=list)
     transfers: set[tuple[str, str]] = field(default_factory=set)
     tension: list[tuple[str, str, float]] = field(default_factory=list)
+    #: state id -> owner tag, and controller tag where the save gives one (occupied states).
+    owners: dict[int, str] = field(default_factory=dict)
+    controllers: dict[int, str] = field(default_factory=dict)
 
     def alive(self, tag: str) -> bool:
+        """A country exists while it owns land; a save without states falls back on divisions."""
+        if self.owners:
+            return tag in self.owners.values()
         country = self.countries.get(tag)
         return bool(country and country.divisions)
 
@@ -128,6 +135,13 @@ class _Reader:
         if depth == 0:
             if key == "date":
                 self.world.date = _text(value)
+            return
+        if depth == 2 and path[0] == "states" and key in ("owner", "controller"):
+            try:
+                state = int(path[1])
+            except ValueError:
+                return
+            (self.world.owners if key == "owner" else self.world.controllers)[state] = _text(value)
             return
         if _collects(path):
             if key is not None:
@@ -243,18 +257,147 @@ def country_names(game_dir: Path | None) -> dict[str, str]:
 
 
 def name(world: PublicWorld, names: dict[str, str], tag: str) -> str:
-    """``Germany (GER)``; a civil-war side reads ``Estonia rebels (D05, fascism)``."""
+    """``Germany (GER)``; a civil-war side reads ``Estonia rebels (D05, fascism)`` while the old
+    government stands, and ``Estonia (D05, fascism; ...)`` once it won and the old tag is gone:
+    live 12-16 the model read "Estonia rebels" in the Axis as a faction inside a war, while those
+    rebels had won and held all of Estonia."""
     country = world.countries.get(tag)
     if country and country.original_tag and country.original_tag != tag:
         base = names.get(country.original_tag, country.original_tag)
         side = f", {country.ruling_party}" if country.ruling_party else ""
+        if world.owners and not world.alive(country.original_tag) and world.alive(tag):
+            return (f"{base} ({tag}{side}; the side that won {base}'s civil war, now its "
+                    f"government; the old {country.original_tag} is gone)")
         return f"{base} rebels ({tag}{side})"
     return f"{names.get(tag, tag)} ({tag})"
 
 
+# --- the map ------------------------------------------------------------------------------
+
+_STATE_ID = re.compile(r"\bid\s*=\s*(\d+)")
+_STATE_LOC = re.compile(r'^\s*STATE_(\d+):\d*\s*"([^"]*)"')
+_MAP_CACHE: dict[str, tuple[dict[int, str], dict[int, str]]] = {}
+
+
+def _owner_in_history(text: str) -> str | None:
+    """The ``owner =`` directly inside a state file's ``history`` block (not in a dated block)."""
+    start = re.search(r"\bhistory\s*=\s*\{", text)
+    if not start:
+        return None
+    depth, i = 1, start.end()
+    for m in re.compile(r"#[^\n]*|[{}]|\bowner\s*=\s*([A-Z][A-Z0-9]{2})\b").finditer(text, i):
+        token = m.group()
+        if token.startswith("#"):
+            continue
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth -= 1
+            if depth == 0:
+                return None
+        elif depth == 1:
+            return m.group(1)
+    return None
+
+
+def start_map(game_dir: Path | None) -> tuple[dict[int, str], dict[int, str]]:
+    """``(state id -> owner in the game's 1936 history, state id -> English name)`` from the
+    game files ({} each when they cannot be read)."""
+    if game_dir is None:
+        return {}, {}
+    key = str(game_dir)
+    if key in _MAP_CACHE:
+        return _MAP_CACHE[key]
+    owners: dict[int, str] = {}
+    for path in sorted((Path(game_dir) / "history" / "states").glob("*.txt")):
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        state, owner = _STATE_ID.search(text), _owner_in_history(text)
+        if state and owner:
+            owners[int(state.group(1))] = owner
+    labels: dict[int, str] = {}
+    for path in sorted((Path(game_dir) / "localisation" / "english").glob("state_names*_l_english.yml")):
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if m := _STATE_LOC.match(line):
+                labels.setdefault(int(m[1]), m[2])
+    _MAP_CACHE[key] = owners, labels
+    return owners, labels
+
+
+def _states(ids: list[int], labels: dict[int, str], most: int = 8) -> str:
+    shown = [f"{labels.get(i, 'state')} ({i})" for i in sorted(ids)[:most]]
+    more = f" and {len(ids) - most} more" if len(ids) > most else ""
+    return ", ".join(shown) + more
+
+
+def territory(world: PublicWorld, names: dict[str, str], start: dict[int, str],
+              labels: dict[int, str]) -> list[str]:
+    """The political map as any player sees it: countries gone since 1936 and who holds their
+    land, land that changed hands, and land occupied in war (controller is not the owner)."""
+    if not world.owners:
+        return []
+
+    def n(tag: str) -> str:
+        return name(world, names, tag)
+
+    moved: dict[tuple[str, str], list[int]] = {}
+    for state, owner in world.owners.items():
+        first = start.get(state)
+        if first and owner != first:
+            moved.setdefault((first, owner), []).append(state)
+    lines = []
+    for first in sorted(set(start.values())):
+        if world.alive(first):
+            continue
+        holders = {owner: ids for (was, owner), ids in moved.items() if was == first}
+        if not holders:
+            continue
+        lines.append(f"{n(first)} no longer exists; its 1936 land is held by "
+                     + "; ".join(f"{n(owner)}: {len(ids)} state(s): {_states(ids, labels)}"
+                                 for owner, ids in sorted(holders.items(), key=lambda kv: -len(kv[1]))))
+    for (first, owner), ids in sorted(moved.items(), key=lambda kv: (kv[0][1], -len(kv[1]))):
+        if world.alive(first):
+            lines.append(f"{n(owner)} owns {len(ids)} state(s) that were {n(first)}'s in 1936: "
+                         f"{_states(ids, labels)}")
+    occupied: dict[tuple[str, str], list[int]] = {}
+    for state, controller in world.controllers.items():
+        owner = world.owners.get(state)
+        if owner and controller and controller != owner:
+            occupied.setdefault((controller, owner), []).append(state)
+    for (controller, owner), ids in sorted(occupied.items(), key=lambda kv: -len(kv[1])):
+        lines.append(f"{n(controller)} occupies {len(ids)} state(s) owned by {n(owner)}: "
+                     f"{_states(ids, labels)}")
+    return lines
+
+
+def _map_facts(world: PublicWorld, names: dict[str, str], start: dict[int, str]) -> list[str]:
+    """Short map lines that change only when the map does (they feed the news)."""
+    if not world.owners or not start:
+        return []
+    out = []
+    holders: dict[str, set[str]] = {}
+    for state, owner in world.owners.items():
+        first = start.get(state)
+        if first and owner != first:
+            holders.setdefault(first, set()).add(owner)
+    for first in sorted(set(start.values())):
+        if not world.alive(first) and first in holders:
+            out.append(f"{name(world, names, first)} no longer exists")
+        for owner in sorted(holders.get(first, ())):
+            out.append(f"{name(world, names, owner)} holds land that was "
+                       f"{name(world, names, first)}'s in 1936")
+    return out
+
+
 # --- what the model reads -----------------------------------------------------------------
 
-def facts(world: PublicWorld, names: dict[str, str]) -> list[str]:
+def facts(world: PublicWorld, names: dict[str, str], start_owners: dict[int, str] | None = None) -> list[str]:
     """One line per public fact, worded the same from save to save so two saves can be compared."""
     def n(tag: str) -> str:
         return name(world, names, tag)
@@ -278,15 +421,27 @@ def facts(world: PublicWorld, names: dict[str, str]) -> list[str]:
         lines.append(f"volunteers on the move: {n(sender)} -> {n(receiver)}")
     for faction, ideology, members in world.factions:
         lines.append(f"faction {faction} ({ideology}): " + ", ".join(n(m) for m in members))
+    lines += _map_facts(world, names, start_owners or {})
     return lines
 
 
-def brief(world: PublicWorld, names: dict[str, str], other: str) -> str:
+#: What a player reads first in the diplomacy screens; access rights last (there are hundreds).
+_WEIGHTS = (" at war with ", "civil war in ", "faction ", " has as a subject ", " guarantees ",
+            "volunteer", " has a non-aggression pact with ", " embargoes ")
+
+
+def _weight(fact: str) -> int:
+    return next((i for i, mark in enumerate(_WEIGHTS) if mark in fact), len(_WEIGHTS))
+
+
+def brief(world: PublicWorld, names: dict[str, str], other: str,
+          start: dict[int, str] | None = None, labels: dict[int, str] | None = None) -> str:
     """The public world for the LLM player; ``other`` is the person's country, shown first."""
-    all_facts = facts(world, names)
+    all_facts = facts(world, names, start)
     other_name = name(world, names, other.upper())
     theirs = [f for f in all_facts if other_name in f]
-    rest = [f for f in all_facts if other_name not in f]
+    mapped = set(_map_facts(world, names, start or {}))      # the map section says these in full
+    rest = sorted((f for f in all_facts if other_name not in f and f not in mapped), key=_weight)
     lines = [f"The whole world on {'.'.join(world.date.split('.')[:3])}, as any player sees it on "
              "the map and in the diplomacy screens:"]
     if theirs:
@@ -295,6 +450,13 @@ def brief(world: PublicWorld, names: dict[str, str], other: str) -> str:
         lines += _focus_lines(world.countries.get(other.upper(), Country(other)), other_name)
     lines.append("Elsewhere:")
     lines += [f"- {f}" for f in rest[:MAX_FACTS]]
+    land = territory(world, names, start or {}, labels or {})
+    if land:
+        lines.append("The map (who holds what, as on the political map; 1936 owners from the game's "
+                     "history):")
+        lines += [f"- {f}" for f in land[:MAX_MAP]]
+        if len(land) > MAX_MAP:
+            lines.append(f"- ... {len(land) - MAX_MAP} more: open public with id=TAG")
     if world.tension:
         lines.append("World tension, newest last: " + "; ".join(
             f"{name(world, names, t)}: {label} (+{v:.1f})" for t, label, v in world.tension[-15:]))
@@ -395,10 +557,13 @@ class WorldWatch:
         self.spirits = spirits
         self._holdings: dict = {}
         self.names = country_names(game_dir)
+        #: 1936 state owners and state names, to read the map against.
+        self.start, self.labels = start_map(game_dir)
         self.poll = poll_seconds
         self.text: str | None = None
         self.error: str | None = None
         self._facts: list[str] | None = None
+        self._land: list[str] = []
         self._news: list[str] = []
         self._seen: tuple | None = None
         self._lock = threading.Lock()
@@ -415,7 +580,7 @@ class WorldWatch:
         """One screen: ``public`` from this module, any other view from ``own_query``."""
         if (view or "").lower() == "public":
             with self._lock:
-                known = list(self._facts or [])
+                known = list(self._facts or []) + list(self._land)
             if not known:
                 return {"error": "no save has been read yet (the game autosaves monthly)"}
             if ident:
@@ -473,8 +638,8 @@ class WorldWatch:
         except (SaveUnreadable, OSError, ValueError, zipfile.BadZipFile) as exc:
             self.error = f"{path.name}: {exc}"
             return False
-        now = facts(world, self.names)
-        text = brief(world, self.names, self.other)
+        now = facts(world, self.names, self.start)
+        text = brief(world, self.names, self.other, self.start, self.labels)
         if self.own is not None:
             try:
                 own = self.own(path)
@@ -507,6 +672,7 @@ class WorldWatch:
                 self._news += changes(self._facts, now)
             self._facts, self.text, self.error = now, text, None
             self._path, self._world = path, world
+            self._land = territory(world, self.names, self.start, self.labels)
             if self.me and self.me in world.countries:
                 self._completed = list(world.countries[self.me].completed)
                 self._current = world.countries[self.me].focus or None
