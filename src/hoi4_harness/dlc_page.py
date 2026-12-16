@@ -11,8 +11,8 @@ dlc/balance_of_power.md    value, sides, trend, the active range and its   take_
 dlc/mio.md                 the ``mio`` view + the tree of every MIO with   unlock_mio_trait,
                            unspent points                                  prefer_mio_trait,
                                                                            attach_mio_policy
-dlc/special_projects.md    ``special_projects`` + ``nukes`` views          (AI; scientists via
-                                                                           the AI)
+dlc/special_projects.md    ``special_projects`` + ``nukes`` views          prefer_special_
+                                                                           project
 dlc/raids.md               ``raids`` view                                  raid_priority
 dlc/faction.md             ``faction_detail`` view                         faction_initiative_
                                                                            priority, diplomacy
@@ -653,8 +653,8 @@ PAGES = {
     "dlc/mio.md": mio_page,
     "dlc/special_projects.md": _view_page("Special projects and nuclear weapons",
                                           [("special_projects", None), ("nukes", None)],
-                                          "the AI starts projects; take_decision where a project "
-                                          "has a decision"),
+                                          "prefer_special_project (the AI starts it in the next "
+                                          "free facility); take_decision where a project has one"),
     "dlc/raids.md": _view_page("Raids", [("raids", None)], "raid_priority"),
     "dlc/faction.md": _view_page("Faction", [("faction_detail", None)],
                                  "faction_initiative_priority, diplomacy_act leave_faction, "

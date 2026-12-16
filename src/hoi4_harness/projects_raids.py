@@ -55,7 +55,8 @@ REFUSED = {
         "raid_priority weights the game's AI raids against a country"),
     "start_special_project": (
         "no effect starts a project in a facility (complete_special_project finishes one at "
-        "once, skipping the prototype time); the game's AI assigns its own projects"),
+        "once, skipping the prototype time); prefer_special_project makes the AI start it in "
+        "the next free facility of its kind"),
     "choose_prototype_reward": (
         "complete_prototype_reward_option runs in a SPECIAL_PROJECT scope, which no country "
         "effect reaches; the AI picks rewards by their ai_will_do"),
@@ -495,6 +496,87 @@ def raid_priority(args: dict, tag: str, index) -> list[str]:
             f"raid_target_country id = {target} value = {value} }} {mark} }}"]
 
 
+# --- special project preference ------------------------------------------------------------------
+# A project's ai_will_do (common/special_projects/projects/documentation.md:142-148: "AI weight
+# modifier for this project ... current Project scope - FROM = country") decides which project the
+# AI starts in a free facility. The order sets the country flag llmb_sp_<project>; the mod
+# overrides the project files with copies in which every project's ai_will_do gets
+# ``modifier = { add = 1000 FROM = { has_country_flag = llmb_sp_<project> } }``: the flagged
+# project is started first, in the next facility of its specialisation that is free, with a
+# scientist the AI picks, taking the prototype time and resources the game charges. The patch is
+# the same for every plan, so the live channel can set the flag with no new file.
+
+PROJECT_FOLDER = "common/special_projects/projects"
+PROJECT_FLAG = "llmb_sp_"
+_ID = re.compile(r"^[A-Za-z0-9_]{1,80}$")
+
+
+def project_patch(text: str) -> str:
+    doc = _Doc(text, strict=False)
+    edits: list[tuple[int, str]] = []
+    for ident, a, b in _children(doc, -1, len(text)):
+        if not _ID.match(ident):
+            continue
+        mod = f"modifier = {{ add = 1000 FROM = {{ has_country_flag = {PROJECT_FLAG}{ident} }} }}"
+        ai = doc.blocks(a + 1, b, "ai_will_do")
+        if ai:
+            edits.append((ai[0][1], f" {mod} "))
+        else:
+            edits.append((b, f"\tai_will_do = {{ base = 1 {mod} }}\n"))
+    for pos, insert in sorted(edits, key=lambda e: -e[0]):
+        text = text[:pos] + insert + text[pos:]
+    return text
+
+
+def project_files(index, tag: str) -> dict[str, str]:
+    """Every project file of the playset, patched (plan-independent: live-channel ready)."""
+    if index is None or getattr(index, "playset", None) is None:
+        return {}
+    from . import industry_files as files
+
+    out = {}
+    for rel, path in files.source_files(index, PROJECT_FOLDER).items():
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        out[rel] = hooks.patched_header("projects_raids", tag) + project_patch(text)
+    return out
+
+
+@hooks.order("prefer_special_project",
+             "Start this special project next: the AI starts it in the next free facility of its "
+             "specialisation, with the scientist it picks, paying the prototype time and resources "
+             "the game charges (the project must be available to you: parents done, DLC, "
+             "conditions). clear: true drops it. Project ids are in the special_projects view.",
+             {"type": "object", "properties": {"project": {"type": "string"},
+                                               "clear": {"type": "boolean"}},
+              "required": ["project"]})
+def prefer_special_project(args: dict, tag: str, index) -> list[str]:
+    project = str(args.get("project") or "")
+    if not _ID.match(project):
+        raise hooks.OrderError(f"project {project!r} is not a project id")
+    if index is not None and getattr(index, "playset", None) is not None:
+        known = _project_defs(index)
+        if known and project not in known:
+            raise hooks.OrderError(f"there is no special project {project} in this playset")
+    if args.get("clear"):
+        return [f"clr_country_flag = {PROJECT_FLAG}{project}"]
+    return [f"set_country_flag = {PROJECT_FLAG}{project}"]
+
+
+@hooks.mod_files
+def special_project_files(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
+    wanted = any(isinstance(a, dict) and a.get("name") == "prefer_special_project"
+                 for rule in (plan or {}).get("rules") or [] for a in (rule or {}).get("do") or [])
+    return project_files(index, tag) if wanted else {}
+
+
+def live_mod_files(index, tag: str) -> dict[str, str]:
+    """The files the live channel's project op needs in place before launch."""
+    return project_files(index, tag)
+
+
 # --- the live channel (Track 5's mb_ops collects LIVE_OPS) ----------------------------------------
 
 
@@ -508,7 +590,11 @@ def _live_ops():
     return [LiveOp("raid_priority", {"target": {"type": "string"},
                                      "value": {"type": "number", "minimum": -100, "maximum": 500}},
                    _live_raid, "weight the AI's raids against a country (add_ai_strategy, "
-                               "raid_target_country): no file needed, it takes effect at once")]
+                               "raid_target_country): no file needed, it takes effect at once"),
+            LiveOp("prefer_special_project", {"project": {"type": "string"},
+                                              "clear": {"type": "boolean"}},
+                   lambda tag, args: " ".join(prefer_special_project(args, tag, None)),
+                   "start this project next (needs live_mod_files installed)")]
 
 
 LIVE_OPS = _live_ops()

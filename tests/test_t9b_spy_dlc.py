@@ -580,3 +580,39 @@ def _mio_index(tmp_path):
 def test_the_espionage_catalogue_still_reads_with_the_new_orders(tmp_path):
     index = spy_index(tmp_path)
     assert "operation_coup_government" in espionage.catalog(index).operations
+
+
+PROJECTS = """sp_test_tank = {
+	specialization = specialization_land
+	ai_will_do = {
+		base = 1
+	}
+}
+sp_test_rocket = {
+	specialization = specialization_rocket
+}
+"""
+
+
+def test_prefer_special_project_weights_the_ai_with_a_plan_independent_patch(tmp_path):
+    root = tmp_path / "game"
+    path = root / "common/special_projects/projects/test_projects.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(PROJECTS, encoding="utf-8")
+    index = SimpleNamespace(playset=Playset.from_paths(root), tags={"GER"}, states={})
+    assert projects_raids.prefer_special_project({"project": "sp_test_tank"}, "GER", index) == \
+        ["set_country_flag = llmb_sp_sp_test_tank"]
+    assert projects_raids.prefer_special_project({"project": "sp_test_tank", "clear": True}, "GER",
+                                                 index) == ["clr_country_flag = llmb_sp_sp_test_tank"]
+    with pytest.raises(hooks.OrderError, match="no special project sp_nope"):
+        projects_raids.prefer_special_project({"project": "sp_nope"}, "GER", index)
+    plan = {"rules": [{"do": [{"name": "prefer_special_project", "arguments": {"project": "sp_test_tank"}}]}]}
+    files = projects_raids.special_project_files(index, "GER", plan, [])
+    text = files["common/special_projects/projects/test_projects.txt"]
+    assert "base = 1\n\t modifier = { add = 1000 FROM = { has_country_flag = llmb_sp_sp_test_tank } }" in text
+    assert "ai_will_do = { base = 1 modifier = { add = 1000 FROM = { has_country_flag = " \
+           "llmb_sp_sp_test_rocket } } }" in text
+    assert projects_raids.special_project_files(index, "GER", {"rules": []}, []) == {}
+    assert projects_raids.live_mod_files(index, "GER") == files
+    op = {o.name: o for o in projects_raids.LIVE_OPS}["prefer_special_project"]
+    assert op.effect_body("GER", {"project": "sp_test_tank"}) == "set_country_flag = llmb_sp_sp_test_tank"
