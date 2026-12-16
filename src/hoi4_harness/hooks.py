@@ -38,6 +38,8 @@ PLUGINS: tuple[str, ...] = (
     "peace",
     "production",
     "mio",
+    "designs",
+    "template_designer",
 )
 
 
