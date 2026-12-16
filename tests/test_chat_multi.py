@@ -184,3 +184,24 @@ def test_alert_feed_dedups_and_respects_spectate(tmp_path):
         feed.push("GER", "war", "x", severity="loud")
     with pytest.raises(ValueError):
         feed.push("GER", "war", "x", audience="everyone")
+
+
+def test_messages_read_incrementally_and_a_half_line_waits(tmp_path):
+    path = tmp_path / "chat.jsonl"
+    log = ChatLog(path)
+    log.post("SOV", "person", "one")
+    assert [m.text for m in log.messages()] == ["one"]
+    other = ChatLog(path)                                   # another process appends
+    other.post("GER", "person", "two")
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"id": 3, "ts": 0, "from": "SOV", "to": "person", "te')   # half written
+    assert [m.text for m in log.messages()] == ["one", "two"]
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('xt": "three"}\n')
+    assert [m.text for m in log.messages()] == ["one", "two", "three"]
+    path.write_text(json.dumps({"id": 1, "ts": 0, "from": "person", "to": "SOV", "text": "new file"})
+                    + "\n", encoding="utf-8")                # replaced (shorter): parsed again
+    assert [m.text for m in log.messages()] == ["new file"]
+    got = log.messages()
+    got.append("junk")                                       # callers get a copy
+    assert len(log.messages()) == 1
