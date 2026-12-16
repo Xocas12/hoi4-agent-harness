@@ -954,7 +954,19 @@ _STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{2})\.(?P<d>\d{2})")
 _FOCUS = re.compile(r"LLMB\|v\d+\|focus\|tag=(?P<tag>[A-Z0-9]{3})\|id=(?P<id>\S+)")
 _RULE = re.compile(r"LLMB\|v\d+\|plan\|tag=(?P<tag>[A-Z0-9]{3})\|rule=(?P<rule>[A-Za-z0-9_]+)$")
 #: Not kinds 34/35, the peace conference lines (the peace plugin reports them).
-_WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|(?!kind=3[45]\|)")
+_WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|kind=(?P<k>\d+)\|")
+#: The bridge's evt kinds (mod on_actions; ROOT is ``a``, FROM is ``b``) and how each reads.
+#: Live 12-16 every kind read "war: A and B", the daily justification pulse included, and
+#: annexations away from the two players were dropped: SOV missed the Baltics changing hands.
+#: Kinds not here (22 justifying, 34/35 peace conference, ...) go to the plugins' news parsers.
+_WAR_KINDS = {
+    "1": "war: {a} declared war on {b}",
+    "2": "war: {a} capitulated ({b} on the other side)",
+    "21": "war: {a} entered a war against {b}",
+    "23": "{a} annexed {b}",
+    "24": "{a} became a subject of {b}",
+    "25": "{a} joined {b}'s faction",
+}
 _VOL_BEGIN = re.compile(r"LLMB\|v\d+\|volbegin\|")
 _EVENT = re.compile(r"LLMB\|v\d+\|event\|id=(?P<id>[^|]+)\|opt=(?P<n>\d+)\|tag=(?P<tag>[A-Z0-9]{3})")
 _VOL = re.compile(r"LLMB\|v\d+\|vol\|from=(?P<a>[A-Z0-9]{3})\|to=(?P<b>[A-Z0-9]{3})\|n=(?P<n>\S+)")
@@ -1035,10 +1047,8 @@ class GameNews:
             elif m := _VOL.search(line):
                 if self._week_date is not None:
                     self._week[(m["a"], m["b"])] = m["n"]
-            elif m := _WAR.search(line):
-                pair = {m["a"], m["b"]}
-                if pair & {self.tag, self.player}:
-                    notes.append(f"war: {m['a']} and {m['b']}")
+            elif (m := _WAR.search(line)) and m["k"] in _WAR_KINDS:
+                notes.append(_WAR_KINDS[m["k"]].format(a=m["a"], b=m["b"]))
             else:
                 notes += hooks.notes(line, self.tag)
             if self._week_date is not None and stamp and self.date != self._week_date:

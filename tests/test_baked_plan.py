@@ -249,11 +249,12 @@ def test_game_news_and_speaking_first(tmp_path):
                      "[2][1936.02.04.01]: LLMB|v5|plan|tag=SOV|rule=opening|done\n"
                      "[2][1936.02.05.01]: LLMB|v5|focus|tag=SOV|id=SOV_a\n"
                      "[2][1936.02.09.01]: LLMB|v5|focus|tag=SOV|id=SOV_b\n"
-                     "[2][1936.03.01.01]: LLMB|v5|evt|tag=GER|other=POL|kind=3|detail=0\n"
-                     "[2][1936.03.01.01]: LLMB|v5|evt|tag=ITA|other=ETH|kind=3|detail=0\n")
+                     "[2][1936.03.01.01]: LLMB|v5|evt|tag=GER|other=POL|kind=1|detail=0\n"
+                     "[2][1936.03.01.01]: LLMB|v5|evt|tag=GER|other=POL|kind=22|detail=0\n"
+                     "[2][1936.03.01.01]: LLMB|v5|evt|tag=D05|other=EST|kind=23|detail=0\n")
     notes = news.read()
     assert notes == ["your plan's rule 'opening' started", "your country moved on to the focus SOV_b",
-                     "war: GER and POL"]
+                     "war: GER declared war on POL", "D05 annexed EST"]
     assert news.date == "1936-03-01" and news.month == (1936, 3)
     assert not baked.time_to_speak(notes, (1936, 3), (1936, 1), 30)          # too soon
     assert baked.time_to_speak(notes, (1936, 3), (1936, 3), 300)             # a war: at once
@@ -270,7 +271,7 @@ def test_game_news_and_speaking_first(tmp_path):
         "Poland? Interesting move."
     sent = [m for m in chat.log.visible_to("person") if m.frm == "SOV"]
     assert sent[-1].text == "Poland? Interesting move." and sent[-1].date == "1936-03-01"
-    assert "war: GER and POL" in talk.asked[0]
+    assert "war: GER declared war on POL" in talk.asked[0]
 
 
 def test_two_ai_countries_have_their_own_files(tmp_path, no_plugin_files):
