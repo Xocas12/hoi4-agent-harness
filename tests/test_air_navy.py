@@ -235,17 +235,20 @@ def test_naval_orders_compile_to_flags(monkeypatch):
     monkeypatch.setattr(air_navy, "region_map", lambda index: (PROVINCES, NAMES, SEA))
     lines, cost = _order("naval_mission_priority", mission="convoy_escort", level="more")
     assert cost == 0.0
-    assert lines == ["clr_country_flag = llmb_SOV_an_mission_convoy_escort_more "
-                     "clr_country_flag = llmb_SOV_an_mission_convoy_escort_less "
-                     "set_country_flag = llmb_SOV_an_mission_convoy_escort_more"]
+    # Track 9a: the flags switch static blocks (the same for every country), with a marker line
+    assert lines == ["clr_country_flag = llmb_navy_mission_convoy_escort_more "
+                     "clr_country_flag = llmb_navy_mission_convoy_escort_less "
+                     "set_country_flag = llmb_navy_mission_convoy_escort_more "
+                     'log = "LLMB|v5|an|order|tag=[THIS.GetTag]|name=naval_mission_priority'
+                     '|id=convoy_escort|level=more"']
     lines, _ = _order("naval_mission_priority", mission="patrol", level="clear")
     assert "set_country_flag" not in lines[0]
     lines, _ = _order("naval_invasion_priority", level="much_more")
-    assert lines[0].endswith("set_country_flag = llmb_SOV_an_invfocus_all_much_more")
+    assert "set_country_flag = llmb_navy_invfocus_all_much_more " in lines[0]
     lines, _ = _order("naval_invasion_priority", level="less", region="9")
-    assert lines[0].endswith("set_country_flag = llmb_SOV_an_invregion_9_less")
+    assert "set_country_flag = llmb_navy_invregion_9_less " in lines[0]
     lines, _ = _order("invasion_sea_control", level="more")
-    assert lines[0].endswith("set_country_flag = llmb_SOV_an_invsea_all_more")
+    assert "set_country_flag = llmb_navy_invsea_all_more " in lines[0]
 
 
 @pytest.mark.parametrize("name,args,why", [
@@ -255,8 +258,10 @@ def test_naval_orders_compile_to_flags(monkeypatch):
     ("naval_invasion_priority", {"level": "more", "region": "33"}, "not a sea region"),
     ("naval_invasion_priority", {"level": "more", "region": "Baltic"}, "not a strategic region id"),
     ("invasion_sea_control", {"level": "less"}, "level is one of"),
-    ("air_mission", {"mission": "air_superiority", "region": "9"}, "set_region_order"),
-    ("air_mission", {"mission": "cas", "region": "9"}, "no effect assigns an air mission"),
+    ("air_mission", {"mission": "cas", "region": "9"}, "is a sea region"),
+    ("air_mission", {"mission": "naval_strike", "region": "33"}, "is land"),
+    ("air_mission", {"mission": "paradrop", "region": "33"}, "land operation"),
+    ("air_mission", {"mission": "dogfight", "region": "33"}, "mission is one of"),
 ])
 def test_orders_refuse_what_the_game_does_not_offer(monkeypatch, name, args, why):
     monkeypatch.setattr(air_navy, "region_map", lambda index: (PROVINCES, NAMES, SEA))
@@ -269,22 +274,21 @@ def test_the_plan_writes_one_strategy_block_per_order_used(monkeypatch, tmp_path
     plan = {"rules": [
         {"id": "opening", "do": [
             {"name": "naval_mission_priority", "arguments": {"mission": "convoy_escort", "level": "more"}},
-            {"name": "naval_invasion_priority", "arguments": {"level": "more", "region": "9"}}]},
+            {"name": "naval_blockade", "arguments": {"target": "GER", "region": "9", "level": "more"}}]},
         {"id": "war", "when": {"at_war": True}, "do": [
-            {"name": "naval_mission_priority", "arguments": {"mission": "convoy_escort", "level": "clear"}},
-            {"name": "invasion_sea_control", "arguments": {"level": "more"}},
+            {"name": "naval_blockade", "arguments": {"target": "GER", "region": "7", "level": "clear"}},
+            {"name": "naval_blockade", "arguments": {"target": "GER", "region": "33", "level": "more"}},
             {"name": "naval_mission_priority", "arguments": {"mission": "bogus", "level": "more"}}]}]}
     compiled = baked.compile_plan(plan, "SOV", None)
     path = "common/ai_strategy/llmb_SOV_air_navy.txt"
     text = compiled.files[path]
-    assert text.count("ai_strategy = {") == 3
-    assert ("llmb_SOV_an_mission_convoy_escort_more = {\n"
-            "\tenable = { tag = SOV has_country_flag = llmb_SOV_an_mission_convoy_escort_more }\n"
+    # only the blockade is per plan; region 33 is land, region 7 is cleared
+    assert text.count("ai_strategy = {") == 1
+    assert ("llmb_SOV_navy_blockade_GER_9 = {\n"
+            "\tenable = { tag = SOV has_country_flag = llmb_SOV_navy_blockade_GER_9 }\n"
             "\tabort_when_not_enabled = yes\n"
-            "\tai_strategy = { type = naval_mission_threshold id = MISSION_CONVOY_ESCORT value = -100 }\n"
+            "\tai_strategy = { type = naval_blockade target_country = GER id = 9 value = 100 }\n"
             "}") in text
-    assert "type = naval_invasion_support_priority id = 9 value = 200" in text
-    assert "type = naval_invasion_dominance_weight value = 30" in text
     assert text.count("{") == text.count("}")
     assert any("bogus" in r for r in compiled.refused)
     (tmp_path / path).parent.mkdir(parents=True)
@@ -326,9 +330,9 @@ def test_a_non_ascii_digit_is_a_name_not_a_region(ctx, view):
 def test_a_bad_region_does_not_cost_the_other_strategy_blocks(monkeypatch):
     monkeypatch.setattr(air_navy, "region_map", lambda index: (PROVINCES, NAMES, SEA))
     plan = {"rules": [{"id": "a", "do": [
-        {"name": "naval_invasion_priority", "arguments": {"level": "more", "region": "\u00b2"}},
-        {"name": "invasion_sea_control", "arguments": {"level": "more"}}]}]}
+        {"name": "naval_blockade", "arguments": {"target": "GER", "level": "more", "region": "\u00b2"}},
+        {"name": "naval_blockade", "arguments": {"target": "GER", "level": "more", "region": "7"}}]}]}
     with pytest.raises(baked.PlanError, match="not a strategic region id"):
         _order("naval_invasion_priority", level="more", region="\u00b2")
     files = air_navy.strategy_file(None, "SOV", plan, [])
-    assert "naval_invasion_dominance_weight" in files["common/ai_strategy/llmb_SOV_air_navy.txt"]
+    assert "llmb_SOV_navy_blockade_GER_7" in files["common/ai_strategy/llmb_SOV_air_navy.txt"]

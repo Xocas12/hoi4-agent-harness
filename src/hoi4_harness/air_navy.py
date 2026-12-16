@@ -24,8 +24,10 @@ submarine-only task force only while it is in combat. That is narrower than the 
 coastal spotting are not modelled); in a watched region every enemy surface task force is listed,
 where the game's spotting can still miss one. No admiral, no organisation, no mission.
 
-**Orders** (``ai_strategy`` blocks in ``common/ai_strategy/llmb_<TAG>_air_navy.txt``, each on
-while the country carries its flag; the order sets the flag, as steering.py does):
+**Orders** (``compile_order``; each switches ``ai_strategy`` blocks by country flag, the blocks
+being static mod files generated per playset by ``static_files``, so a baked plan rule and a live
+mailbox op (``LIVE_OPS``) both reach the game within the hour; each prints an
+``LLMB|v5|an|order|..`` marker line):
 
 * ``naval_mission_priority``: ``naval_mission_threshold`` with a ``MISSION_*`` id. The value is
   added to the define ``MIN_NAVAL_MISSION_PRIO_TO_ASSIGN`` (patrol 200, convoy escort 100...), the
@@ -34,16 +36,21 @@ while the country carries its flag; the order sets the flag, as steering.py does
 * ``naval_invasion_priority``: ``naval_invasion_focus`` (how much the AI wants naval invasions,
   vanilla 10-400 in ENG.txt/JAP.txt), or with a sea region ``naval_invasion_support_priority``
   (ENG.txt: 200 for the Mediterranean, -100 to keep its navy out of the Bismarck Sea).
-* ``invasion_sea_control``: ``naval_invasion_dominance_weight`` (documented with value 30): more
-  of the navy seeks control of the regions its invasions cross.
-* ``air_mission``: always refused, naming the faithful order that comes nearest. No ai_strategy
-  type picks an air wing's mission (the documentation's only air token is
-  ``strategic_air_importance``, which set_region_order air_superiority / steer_air already use),
-  and no effect assigns one.
+* ``invasion_sea_control``: ``naval_invasion_dominance_weight`` (documented with value 30).
+* ``coast_defense`` and ``naval_blockade`` (ai_strategy/_documentation.md:708-722; no vanilla use,
+  so the documentation's example values, unverified live). Blockades are written per plan.
+* ``air_mission``: the region's ``strategic_air_importance`` (more / much_more: steering.py's
+  blocks; avoid: -20000, the game's own value for keeping planes out). The AI picks each wing's
+  mission itself from what the region holds; that loop's only script lever is the region weight.
+  Missions flown over the wrong kind of region, and missions no AI request covers (paradrop,
+  nuke, air supply, training, kamikaze), are refused with the reason.
+* ``navy_reflex``: arms an hourly rule of the mod (navy_page.hourly_effect).
+
+The world-tree pages are navy_page.py and air_page.py.
 
 Not duplicated here: naval_dominance, naval_convoy_raid_region, naval_avoid_region,
-strike_force_home_base and strategic_air_importance (set_region_order, steer_navy, steer_air),
-``invade`` (set_ai_directive invade).
+strike_force_home_base and strategic_air_importance as such (set_region_order, steer_navy,
+steer_air), ``invade`` (set_ai_directive invade).
 """
 
 from __future__ import annotations
@@ -51,7 +58,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import hooks
+from . import hooks, navair_links
 from .adapters import savegame as sg
 
 # --- what the save's numbers mean ----------------------------------------------------------------
@@ -749,8 +756,18 @@ def navy_view(ctx, ident: str | None) -> dict:
 
 
 # --- the orders ---------------------------------------------------------------------------------
+#
+# Every order sets country flags that switch ``ai_strategy`` blocks on (a block is on while the
+# country carries its flag, ``llm_bridge_is_harness`` as in steering.py). The blocks are static
+# files of the mod (``llm_bridge_navy_steer.txt``, ``llm_bridge_air_regions.txt``, generated per
+# playset by ``static_files``), so the same flag works from a baked plan rule and from a live
+# mailbox op (``LIVE_OPS``) without a relaunch. Only ``naval_blockade`` (a country times a sea
+# region) is written per plan, to ``llmb_<TAG>_air_navy.txt``.
+#
+# Each order also prints ``LLMB|v5|an|order|tag=..|name=..|..`` when it runs: the marker the
+# verifier and the overnight check look for (``log``, effects_documentation.md:4803).
 
-#: Order name -> (ai_strategy type, needs an id, level -> value). Values are the game's own.
+#: The naval missions ``naval_mission_threshold`` takes (ai_strategy/_documentation.md:58).
 NAVAL_THRESHOLD_IDS = {
     "patrol": "MISSION_PATROL", "convoy_escort": "MISSION_CONVOY_ESCORT",
     "strike_force": "MISSION_STRIKE_FORCE", "convoy_raiding": "MISSION_CONVOY_RAIDING",
@@ -761,18 +778,45 @@ THRESHOLD = {"more": -100, "less": 150}
 INVASION_FOCUS = {"more": 30, "much_more": 400}
 INVASION_REGION = {"more": 200, "less": -100}
 SEA_CONTROL = {"more": 30}
-LEVEL = {"type": "string", "description": "more | less | clear (clear: back to the game's own)"}
+#: ``coast_defense`` (ai_strategy/_documentation.md:716-722): percent 0-100. No vanilla file uses
+#: it, so the value is the documentation's example; unverified live.
+COAST_DEFENSE = {"more": 100}
+#: ``naval_blockade`` (ai_strategy/_documentation.md:708-714): percent, the documentation's example.
+BLOCKADE = {"more": 100}
+#: ``strategic_air_importance`` against a region: the game's own files keep planes out with
+#: -20000 (24 uses in common/ai_strategy, "value of stocked main front in active combat is usually
+#: around 35,000"). ``more`` / ``much_more`` are steering.py's blocks (10000 / 40000).
+AIR_AVOID = {"avoid": -20000}
+
+FILE = "common/ai_strategy/llmb_{tag}_air_navy.txt"
+NAVY_STATIC = "common/ai_strategy/llm_bridge_navy_steer.txt"
+AIR_STATIC = "common/ai_strategy/llm_bridge_air_regions.txt"
+NAVY_HOURLY = "common/scripted_effects/llm_bridge_navy.txt"
+AIR_HOURLY = "common/scripted_effects/llm_bridge_air.txt"
+LOG = "LLMB|v5|an"
 
 
 def _level(*values: str) -> dict:
     """The level field of one order: only the values its compile accepts."""
     return {"type": "string", "enum": [*values, "clear"],
             "description": " | ".join(values) + " | clear (clear: back to the game's own)"}
-FILE = "common/ai_strategy/llmb_{tag}_air_navy.txt"
 
 
-def flag(tag: str, kind: str, ident: str, level: str) -> str:
-    return f"llmb_{tag.upper()}_an_{kind}_{ident.lower()}_{level}"
+def flag(kind: str, ident: str, level: str) -> str:
+    """The country flag that switches one static block on (the same for every country)."""
+    return f"llmb_navy_{kind}_{str(ident).lower()}_{level}"
+
+
+def blockade_flag(tag: str, target: str, region: str) -> str:
+    return f"llmb_{tag.upper()}_navy_blockade_{target.upper()}_{region}"
+
+
+def air_flag(region: str, level: str) -> str:
+    if level == "avoid":
+        return f"llmb_air_avoid_{region}"
+    from . import steering
+
+    return steering.flag("air", "importance", str(region), level)
 
 
 def _levels(name: str, args: dict, allowed) -> str:
@@ -782,15 +826,31 @@ def _levels(name: str, args: dict, allowed) -> str:
     return level
 
 
-def _effect(tag: str, kind: str, ident: str, levels, level: str) -> list[str]:
-    body = [f"clr_country_flag = {flag(tag, kind, ident, lv)}" for lv in levels]
-    if level != "clear":
-        body.append(f"set_country_flag = {flag(tag, kind, ident, level)}")
-    return [" ".join(body)]
+def _marker(name: str, **fields) -> str:
+    rest = "".join(f"|{k}={v}" for k, v in fields.items())
+    return f'log = "{LOG}|order|tag=[THIS.GetTag]|name={name}{rest}"'
+
+
+def _switch(flags: list[str], on: str | None) -> list[str]:
+    body = [f"clr_country_flag = {f}" for f in flags]
+    if on:
+        body.append(f"set_country_flag = {on}")
+    return body
+
+
+def _region_id(name: str, region, index, sea_only: bool) -> str:
+    rid = str(region if region is not None else "").strip()
+    if _number(rid) is None:
+        raise hooks.OrderError(f"{name}: region {region!r} is not a strategic region id (a number)")
+    _prov, _names, sea = region_map(index)
+    if sea_only and sea and int(rid) not in sea:
+        raise hooks.OrderError(f"{name}: region {rid} is not a sea region")
+    return rid
 
 
 def strategy(name: str, args: dict, index) -> tuple[str, str, dict[str, int], str, str]:
-    """(kind, id, levels, level, ai_strategy text without value) for one order; refuses bad args."""
+    """(kind, id, levels, level, ai_strategy text without value) for one static-block order;
+    refuses bad args."""
     if name == "naval_mission_priority":
         mission = str(args.get("mission") or "").lower()
         if mission not in NAVAL_THRESHOLD_IDS:
@@ -806,24 +866,150 @@ def strategy(name: str, args: dict, index) -> tuple[str, str, dict[str, int], st
                                        "invasions overall; name a sea region to keep its invasions out")
             return ("invfocus", "all", INVASION_FOCUS, _levels(name, args, INVASION_FOCUS),
                     "type = naval_invasion_focus")
-        rid = str(region).strip()
-        if _number(rid) is None:
-            raise hooks.OrderError(f"region {region!r} is not a strategic region id (a number)")
-        _prov, _names, sea = region_map(index)
-        if sea and int(rid) not in sea:
-            raise hooks.OrderError(f"region {rid} is not a sea region")
+        rid = _region_id(name, region, index, sea_only=True)
         return ("invregion", rid, INVASION_REGION, _levels(name, args, INVASION_REGION),
                 f"type = naval_invasion_support_priority id = {rid}")
     if name == "invasion_sea_control":
         return ("invsea", "all", SEA_CONTROL, _levels(name, args, SEA_CONTROL),
                 "type = naval_invasion_dominance_weight")
+    if name == "coast_defense":
+        rid = _region_id(name, args.get("region"), index, sea_only=True)
+        return ("coast", rid, COAST_DEFENSE, _levels(name, args, COAST_DEFENSE),
+                f"type = coast_defense id = {rid}")
     raise hooks.OrderError(f"{name} is not an air/navy order")
 
 
-def _compile(name: str):
-    def fn(args: dict, tag: str, index) -> list[str]:
+def compile_order(name: str, args: dict, tag: str, index=None) -> list[str]:
+    """The effect lines of one air/navy order in the country's scope (OrderError to refuse).
+    The same body serves the baked plan (``hooks.order``) and the live mailbox (``LIVE_OPS``)."""
+    args = dict(args or {})
+    if name in ("naval_mission_priority", "naval_invasion_priority", "invasion_sea_control",
+                "coast_defense"):
         kind, ident, levels, level, _text = strategy(name, args, index)
-        return _effect(tag, kind, ident, levels, level)
+        body = _switch([flag(kind, ident, lv) for lv in levels],
+                       None if level == "clear" else flag(kind, ident, level))
+        return [" ".join([*body, _marker(name, id=ident, level=level)])]
+    if name == "naval_blockade":
+        target = str(args.get("target") or "").upper()
+        if not re.fullmatch(r"[A-Z][A-Z0-9]{2}", target):
+            raise hooks.OrderError(f"naval_blockade: target is a country tag, not {target!r}")
+        if target == tag.upper():
+            raise hooks.OrderError("naval_blockade: a country does not blockade itself")
+        rid = _region_id(name, args.get("region"), index, sea_only=True)
+        level = _levels(name, args, BLOCKADE)
+        on = None if level == "clear" else blockade_flag(tag, target, rid)
+        body = _switch([blockade_flag(tag, target, rid)], on)
+        return [" ".join([*body, _marker(name, target=target, id=rid, level=level)])]
+    if name == "air_mission":
+        return [air_mission_effect(args, index)]
+    if name == "navy_reflex":
+        return [reflex_effect(args, index)]
+    raise hooks.OrderError(f"{name} is not an air/navy order")
+
+
+# --- air missions: what the game lets a country's own AI be told -------------------------------
+#
+# A player picks a wing, a region and a mission. The game's AI (which runs an LLM country) picks
+# its wings' missions itself: every DAYS_BETWEEN_AIR_PRIORITIES_UPDATE (4) days it scores each
+# region (NAI, 00_defines.lua:2927) and asks for the missions the region's contents call for:
+# CAS per enemy division and per combat (LAND_COMBAT_CAS_PER_ENEMY_ARMY / _PER_COMBAT), fighters
+# per enemy plane, naval bombers per enemy ship (NAVAL_STRIKE_PLANES_PER_SHIP), port strike per
+# ship in port, strategic bombers per factory (STR_BOMB_*), mine planes per home/enemy coast
+# (MINES_PLANTING_*), 00_defines.lua:2950-3040. The one lever script has on that loop is the
+# region's weight, ``strategic_air_importance`` (ai_strategy/_documentation.md:657-664). So
+# ``air_mission`` raises (or lowers) the region the mission is for, and the AI sends the wings
+# that suit what is there; a mission over the wrong kind of region is refused, and so are the
+# missions no AI request covers. A mission written into a wing (memory) would be undone by the
+# AI's next air update within 4 days, so the live channel carries the same flag, not a wing write.
+
+#: mission -> (where it is flown: land | sea | any, what the AI asks for it in that region).
+AIR_ORDER_MISSIONS = {
+    "air_superiority": ("any", "fighters against the enemy planes it sees there"),
+    "interception": ("any", "interceptors against enemy bombers passing through"),
+    "cas": ("land", "close air support for every division and battle of yours there"),
+    "close_air_support": ("land", "close air support for every division and battle of yours there"),
+    "strategic_bombing": ("land", "strategic bombers on the enemy factories there"),
+    "logistics_strike": ("land", "logistics strikes on the enemy armies there"),
+    "naval_strike": ("sea", "naval bombers against the enemy ships there"),
+    "naval_patrol": ("sea", "patrol planes that spot enemy fleets there"),
+    "port_strike": ("sea", "port strikes on enemy ships in the ports of that region"),
+    "mines_laying": ("sea", "mine laying off the coasts it borders"),
+    "mines_sweeping": ("sea", "mine sweeping where the enemy laid mines"),
+    "recon": ("any", "recon planes"),
+}
+#: missions no AI request covers, with what to do instead.
+AIR_ORDER_REFUSED = {
+    "paradrop": "a paradrop is a land operation: use the front orders' paradrop target (Track 8)",
+    "nuke_drop": "the AI's nuclear strikes are not steered by any ai_strategy",
+    "air_supply": "the AI flies air supply to its own cut-off divisions; there is no strategy for it",
+    "training": "the AI trains idle wings in peace by itself; leave wings idle (air_mission avoid "
+                "elsewhere) to let it",
+    "naval_kamikaze": "kamikaze wings follow the naval strike requests: order naval_strike",
+}
+AIR_LEVELS = ("more", "much_more", "avoid")
+
+
+def air_mission_effect(args: dict, index) -> str:
+    mission = str(args.get("mission") or "").lower().replace(" ", "_")
+    if mission in AIR_ORDER_REFUSED:
+        raise hooks.OrderError(f"air_mission {mission}: {AIR_ORDER_REFUSED[mission]}")
+    if mission not in AIR_ORDER_MISSIONS:
+        raise hooks.OrderError(f"air_mission: mission is one of {', '.join(AIR_ORDER_MISSIONS)}, "
+                               f"not {mission!r}")
+    where, _what = AIR_ORDER_MISSIONS[mission]
+    rid = _region_id("air_mission", args.get("region"), index, sea_only=False)
+    _prov, _names, sea = region_map(index)
+    if sea and where == "sea" and int(rid) not in sea:
+        raise hooks.OrderError(f"air_mission {mission}: region {rid} is land; {mission} is flown "
+                               "over a sea region")
+    if sea and where == "land" and int(rid) in sea:
+        raise hooks.OrderError(f"air_mission {mission}: region {rid} is a sea region; {mission} is "
+                               "flown over land")
+    level = str(args.get("level") or "more").lower()
+    if level not in (*AIR_LEVELS, "clear"):
+        raise hooks.OrderError(f"air_mission: level is one of {', '.join(AIR_LEVELS)} or clear, not "
+                               f"{level!r}")
+    body = _switch([air_flag(rid, lv) for lv in AIR_LEVELS],
+                   None if level == "clear" else air_flag(rid, level))
+    return " ".join([*body, _marker("air_mission", id=rid, mission=mission, level=level)])
+
+
+# --- reflexes: rules the mod runs every game hour (llm_bridge_navy_hourly) ----------------------
+
+#: convoy_threat (triggers_documentation.md:2364, 0-1) above which the escort reflex raises convoy
+#: escort, and below which it lets it go again.
+ESCORT_ON, ESCORT_OFF = 0.25, 0.10
+REFLEXES = ("convoy_escort", "contest", "watch")
+
+
+def reflex_flag(kind: str, region: str | None = None) -> str:
+    return f"llmb_navy_reflex_{kind}" + (f"_{region}" if region else "")
+
+
+def reflex_effect(args: dict, index) -> str:
+    """Arm or disarm one hourly reflex: ``convoy_escort`` (raise convoy escort while convoy_threat
+    is over 25%), ``contest`` (seek naval dominance in a sea region the enemy takes control of),
+    ``watch`` (log every change of naval control in a sea region, which wakes the model)."""
+    kind = str(args.get("kind") or "").lower()
+    if kind not in REFLEXES:
+        raise hooks.OrderError(f"navy_reflex: kind is one of {', '.join(REFLEXES)}, not {kind!r}")
+    on = args.get("on", True)
+    on = on if isinstance(on, bool) else str(on).lower() in ("1", "yes", "true", "on")
+    rid = None
+    if kind in ("contest", "watch"):
+        rid = _region_id("navy_reflex", args.get("region"), index, sea_only=True)
+    name = reflex_flag(kind, rid)
+    body = [f"set_country_flag = {name}" if on else f"clr_country_flag = {name}"]
+    if kind == "contest":
+        # contest needs the watch on the same region (that is where control is read)
+        body.append(f"set_country_flag = {reflex_flag('watch', rid)}" if on else "")
+    return " ".join(b for b in [*body, _marker("navy_reflex", kind=kind, id=rid or "all",
+                                                  on="yes" if on else "no")] if b)
+
+
+def _plan_order(name: str):
+    def fn(args: dict, tag: str, index) -> list[str]:
+        return compile_order(name, args, tag, index)
     return fn
 
 
@@ -834,67 +1020,193 @@ hooks.order("naval_mission_priority",
             {"type": "object",
              "properties": {"mission": {"type": "string", "enum": list(NAVAL_THRESHOLD_IDS)},
                             "level": _level(*THRESHOLD)},
-             "required": ["mission", "level"]})(_compile("naval_mission_priority"))
+             "required": ["mission", "level"]})(_plan_order("naval_mission_priority"))
 hooks.order("naval_invasion_priority",
             "How much your navy wants naval invasions (no region: more | much_more | clear), or how "
             "much it supports invasions through one sea region (region id: more | less | clear).",
             {"type": "object", "properties": {"level": _level("more", "much_more", "less"),
                                 "region": {"type": ["string", "integer"],
                                            "description": "A sea region id (less needs one)."}},
-             "required": ["level"]})(_compile("naval_invasion_priority"))
+             "required": ["level"]})(_plan_order("naval_invasion_priority"))
 hooks.order("invasion_sea_control",
             "More of your navy fights for control of the sea regions your invasions cross "
             "(level more | clear).",
             {"type": "object", "properties": {"level": _level(*SEA_CONTROL)}, "required": ["level"]}
-            )(_compile("invasion_sea_control"))
+            )(_plan_order("invasion_sea_control"))
+hooks.order("coast_defense",
+            "Your navy guards the coast of one sea region (the game's coast_defense; level more | "
+            "clear).",
+            {"type": "object", "properties": {"region": {"type": ["string", "integer"]},
+                                              "level": _level(*COAST_DEFENSE)},
+             "required": ["region", "level"]})(_plan_order("coast_defense"))
+hooks.order("naval_blockade",
+            "Your navy blockades one country in one sea region (the game's naval_blockade; level "
+            "more | clear). Takes effect with the next plan install, not live.",
+            {"type": "object", "properties": {"target": {"type": "string"},
+                                              "region": {"type": ["string", "integer"]},
+                                              "level": _level(*BLOCKADE)},
+             "required": ["target", "region", "level"]})(_plan_order("naval_blockade"))
+hooks.order("air_mission",
+            "Send your air force to a strategic region for a mission (air_superiority, "
+            "interception, cas, strategic_bombing, logistics_strike, naval_strike, naval_patrol, "
+            "port_strike, mines_laying, mines_sweeping, recon): level more | much_more raises the "
+            "region in your AI's air plan, avoid keeps your planes out, clear undoes it. Your AI "
+            "then flies the missions the region calls for with the planes that suit them (CAS where "
+            "your divisions fight, naval strike where enemy ships are); it re-plans every 4 days.",
+            {"type": "object",
+             "properties": {"mission": {"type": "string", "enum": list(AIR_ORDER_MISSIONS)},
+                            "region": {"type": ["string", "integer"]},
+                            "level": {"type": "string", "enum": [*AIR_LEVELS, "clear"]}},
+             "required": ["mission", "region"]})(_plan_order("air_mission"))
+hooks.order("navy_reflex",
+            "Arm (on=true) or disarm an hourly navy reflex the mod runs without waiting for you: "
+            "convoy_escort (more convoy escort while convoy threat is over 25%, back under 10%), "
+            "contest (seek naval dominance in a sea region as soon as the enemy controls it), "
+            "watch (tell you within the hour when naval control of a sea region changes).",
+            {"type": "object", "properties": {"kind": {"type": "string", "enum": list(REFLEXES)},
+                                              "region": {"type": ["string", "integer"]},
+                                              "on": {"type": "boolean"}},
+             "required": ["kind"]})(_plan_order("navy_reflex"))
 
-
-@hooks.order("air_mission",
-             "Choosing a wing's mission by type (CAS, bombing, naval strike, recon...) cannot be "
-             "done without the console: always refused, with the nearest order that works.",
-             {"type": "object", "properties": {"mission": {"type": "string"},
-                                               "region": {"type": "string"}},
-              "required": ["mission"]})
-def air_mission_order(args: dict, tag: str, index) -> list[str]:
-    mission = str(args.get("mission") or "").lower().replace(" ", "_")
-    if mission in ("air_superiority", "interception"):
-        raise hooks.OrderError("use set_region_order {region, order: air_superiority} (or steer_air "
-                               "importance): the game's AI then sends its fighters there")
-    raise hooks.OrderError("no effect assigns an air mission and the game's AI has no strategy that "
-                           "picks one by type (only strategic_air_importance, per region); use "
-                           "set_region_order air_superiority for the region, steer_production units "
-                           "for the plane mix, and the AI flies the missions its planes suit")
-
-
-ORDER_NAMES = ("naval_mission_priority", "naval_invasion_priority", "invasion_sea_control")
+ORDER_NAMES = ("naval_mission_priority", "naval_invasion_priority", "invasion_sea_control",
+               "coast_defense", "naval_blockade", "air_mission", "navy_reflex")
 
 
 @hooks.mod_files
 def strategy_file(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
-    """One ai_strategy block per (order, id, level) the plan uses, on while the flag is set."""
+    """The per-plan blocks: one naval_blockade block per (target, region) the plan uses. Every
+    other air/navy order switches a static block of the mod (static_files)."""
     tag = tag.upper()
     blocks: dict[str, str] = {}
     for rule in (plan or {}).get("rules") or []:
         for action in (rule or {}).get("do") or []:
-            if not isinstance(action, dict) or action.get("name") not in ORDER_NAMES:
+            if not isinstance(action, dict) or action.get("name") != "naval_blockade":
                 continue
+            args = dict(action.get("arguments") or {})
             try:
-                kind, ident, levels, level, text = strategy(action["name"], dict(
-                    action.get("arguments") or {}), index)
-            except ValueError:  # OrderError, or a bad value: the compiler named it already
+                compile_order("naval_blockade", args, tag, index)
+            except ValueError:  # OrderError: the compiler named it already
                 continue
-            if level == "clear":
+            if str(args.get("level") or "").lower() == "clear":
                 continue
-            name = flag(tag, kind, ident, level)
+            target = str(args["target"]).upper()
+            rid = str(args["region"]).strip()
+            name = blockade_flag(tag, target, rid)
             blocks[name] = "\n".join([
                 f"{name} = {{",
                 f"\tenable = {{ tag = {tag} has_country_flag = {name} }}",
                 "\tabort_when_not_enabled = yes",
-                f"\tai_strategy = {{ {text} value = {levels[level]} }}",
+                f"\tai_strategy = {{ type = naval_blockade target_country = {target} id = {rid} "
+                f"value = {BLOCKADE['more']} }}",
                 "}", ""])
     if not blocks:
         return {}
     head = ("# WRITTEN by hoi4-harness (src/hoi4_harness/air_navy.py) for " + tag + ": naval "
-            "steering of the baked plan.\n# Each block is on while the country carries its flag "
+            "blockades of the baked plan.\n# Each block is on while the country carries its flag "
             "(set by the plan's order). Do not edit by hand.\n\n")
     return {FILE.format(tag=tag): head + "\n".join(blocks[k] for k in sorted(blocks))}
+
+
+@hooks.news
+def hourly_news(line: str, tag: str) -> str | None:
+    """A note for the chat from the hourly navy/air lines (ship or planes lost, naval control
+    changed, a reflex acted) of ``tag``."""
+    if "|an|" not in line:
+        return None
+    from . import air_page, navy_page
+
+    found = navy_page.alerts_from_line(line, tag) + air_page.alerts_from_line(line, tag)
+    return "; ".join(a.text for a in found) or None
+
+
+# --- live ops (Track 5's mailbox: mb_ops collects LIVE_OPS by import) ---------------------------
+
+
+def _live_body(name: str):
+    def body(tag: str, args: dict) -> str:
+        return " ".join(compile_order(name, args, tag, None))
+    return body
+
+
+def _schema(name: str) -> dict:
+    return hooks.ORDERS[name].parameters
+
+
+#: Every order whose flags switch a static block: a mailbox write reaches the game within the
+#: hour. naval_blockade is plan-only (its blocks are written per plan).
+LIVE_OPS = [navair_links.live_op(f"an_{name}", _schema(name), _live_body(name))
+            for name in ("naval_mission_priority", "naval_invasion_priority", "invasion_sea_control",
+                         "coast_defense", "air_mission", "navy_reflex")]
+
+
+# --- the static mod files, generated per playset ------------------------------------------------
+
+
+def _static_block(name: str, strategy_text: str) -> list[str]:
+    return [f"{name} = {{",
+            f"\tenable = {{ llm_bridge_is_harness = yes has_country_flag = {name} }}",
+            f"\tabort = {{ OR = {{ llm_bridge_is_harness = no NOT = {{ has_country_flag = {name} }} }} }}",
+            f"\tai_strategy = {{ {strategy_text} }}",
+            "}", ""]
+
+
+def navy_static(sea: list[str]) -> str:
+    out = ["# GENERATED by src/hoi4_harness/air_navy.py (static_files) from the playset's sea regions.",
+           "# Do not edit by hand. One block per (order, id, level), on while the country carries its",
+           "# flag (air_navy.flag); the plan's orders and the live mailbox set the flags.",
+           "# Strategy types: ai_strategy/_documentation.md:54-61 (naval_mission_threshold,",
+           "# naval_invasion_focus, naval_invasion_dominance_weight), :338-399, :716-722 (coast_defense).",
+           ""]
+    for mission, ident in NAVAL_THRESHOLD_IDS.items():
+        for level, value in THRESHOLD.items():
+            out += _static_block(flag("mission", mission, level),
+                                 f"type = naval_mission_threshold id = {ident} value = {value}")
+    for level, value in INVASION_FOCUS.items():
+        out += _static_block(flag("invfocus", "all", level), f"type = naval_invasion_focus value = {value}")
+    for level, value in SEA_CONTROL.items():
+        out += _static_block(flag("invsea", "all", level),
+                             f"type = naval_invasion_dominance_weight value = {value}")
+    for rid in sea:
+        for level, value in INVASION_REGION.items():
+            out += _static_block(flag("invregion", rid, level),
+                                 f"type = naval_invasion_support_priority id = {rid} value = {value}")
+        for level, value in COAST_DEFENSE.items():
+            out += _static_block(flag("coast", rid, level),
+                                 f"type = coast_defense id = {rid} value = {value}")
+    return "\n".join(out)
+
+
+def air_static(every: list[str]) -> str:
+    out = ["# GENERATED by src/hoi4_harness/air_navy.py (static_files) from the playset's strategic",
+           "# regions. Do not edit by hand. air_mission level=avoid: keep the AI's planes out of the",
+           "# region (strategic_air_importance, ai_strategy/_documentation.md:657-664; the game's own",
+           "# files use -20000 for this). more / much_more are steering.py's blocks",
+           "# (llm_bridge_steer_regions.txt).",
+           ""]
+    for rid in every:
+        out += _static_block(air_flag(rid, "avoid"),
+                             f"type = strategic_air_importance id = {rid} value = {AIR_AVOID['avoid']}")
+    return "\n".join(out)
+
+
+def static_files(playset) -> dict[str, str]:
+    """The playset's static navy/air files: steering blocks and the two hourly reflex effects."""
+    from . import steering
+
+    every, sea = steering.regions(playset)
+    every_l = sorted(every, key=int)
+    sea_l = sorted(sea, key=int)
+    from . import air_page, navy_page
+
+    return {NAVY_STATIC: navy_static(sea_l), AIR_STATIC: air_static(every_l),
+            NAVY_HOURLY: navy_page.hourly_effect(sea_l), AIR_HOURLY: air_page.hourly_effect()}
+
+
+def write_static(playset, mod_dir: Path) -> list[Path]:
+    out = []
+    for rel, text in static_files(playset).items():
+        path = Path(mod_dir) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        out.append(path)
+    return out
