@@ -1,0 +1,142 @@
+"""The baked plan: an LLM country's rules compiled into the mod, no console (docs/baked-plan.md)."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from hoi4_harness import baked
+from hoi4_harness.adapters.console import Refused
+from hoi4_harness.chat import ChatChannel, ChatLog
+
+TAGS = {"SOV", "GER", "POL", "FIN"}
+
+
+class FakeChannel:
+    """Plans like the console channel: one line per order, a law that costs 150 PP."""
+
+    config = SimpleNamespace(effect_command="eval_effect")
+    index = SimpleNamespace(tags=TAGS)
+
+    def plan(self, call, state):
+        if call.name == "set_ai_directive":
+            tag, args = state.country, call.arguments
+            return SimpleNamespace(lines=[f"effect {tag} llm_bridge_select_{args['target']}",
+                                          f"effect {tag} llm_bridge_raise_{args['directive']}"])
+        if call.name == "change_law":
+            if state.political_power < 150:
+                raise Refused(f"{call.arguments['law']} costs 150 political power, 0 held")
+            law = call.arguments["law"]
+            return SimpleNamespace(lines=[f"eval_effect {state.country} = {{ add_ideas = {law} }}"])
+        if call.name == "take_decision":
+            raise Refused(f"there is no decision '{call.arguments['decision_id']}' in this playset")
+        raise KeyError("level")
+
+
+def test_triggers():
+    assert baked.trigger({"at_war_with": "ger"}, TAGS) == "has_war_with = GER"
+    assert baked.trigger({"war_between": ["GER", "POL"]}, TAGS) == "GER = { has_war_with = POL }"
+    assert baked.trigger({"any": [{"at_war": True}, {"after": "1938.6.1"}]}, TAGS) == \
+        "OR = { has_war = yes date > 1938.6.1 }"
+    assert baked.trigger({"not": {"capitulated": "POL"}}, TAGS) == \
+        "NOT = { country_exists = POL POL = { has_capitulated = yes } }"
+    assert baked.trigger({"war_support_over": 25}, TAGS) == "has_war_support > 0.25"
+    assert baked.trigger([{"pp_over": 100}, {"controls_state": "219"}], TAGS) == \
+        "has_political_power > 100 controls_state = 219"
+    for bad in ({"at_war_with": "XYZ"}, {"after": "soon"}, {"surrender_over": 3}, {"x": 1},
+                {"a": 1, "b": 2}):
+        with pytest.raises(baked.PlanError):
+            baked.trigger(bad, TAGS)
+
+
+def test_compile_rules_cost_and_refusals():
+    plan = {"rules": [
+        {"id": "open", "when": {"always": True}, "why": "opening",
+         "do": [{"name": "set_ai_directive", "arguments": {"directive": "protect", "target": "FIN"}}]},
+        {"id": "mob", "when": {"after": "1937.1.1"},
+         "do": [{"name": "change_law", "arguments": {"law": "partial_economic_mobilisation"}}]},
+        {"id": "bad", "when": {"at_war_with": "XYZ"},
+         "do": [{"name": "set_ai_directive", "arguments": {"directive": "invade", "target": "POL"}}]},
+        {"id": "nodec", "do": [{"name": "take_decision", "arguments": {"decision_id": "nope"}}]},
+        {"id": "open", "do": [ALLY_FIN]},
+        {"id": "live", "do": [{"name": "move_division", "arguments": {}}]},
+    ]}
+    compiled = baked.compile_plan(plan, "SOV", FakeChannel())
+    assert compiled.rules == ["open", "mob"]
+    text = compiled.files[baked.EFFECTS_FILE]
+    assert "limit = { NOT = { has_country_flag = llmb_plan_open } always = yes }" in text
+    assert "llm_bridge_select_FIN = yes" in text and "llm_bridge_raise_protect = yes" in text
+    # The law waits for its price, in the game.
+    assert "date > 1937.1.1 has_political_power > 149.99 }" in text
+    assert "add_ideas = partial_economic_mobilisation" in text
+    assert 'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule=mob"' in text
+    refused = "\n".join(compiled.refused)
+    for rid in ("bad", "nodec", "live"):
+        assert f"rule {rid}:" in refused
+    assert "each used once" in refused
+    hooks = compiled.files[baked.ON_ACTIONS_FILE]
+    assert "SOV = { llm_bridge_mark_harness = yes }" in hooks
+    assert "if = { limit = { tag = SOV } llm_bridge_plan_rules = yes }" in hooks
+    assert text.count("{") == text.count("}") and hooks.count("{") == hooks.count("}")
+
+
+def test_install_and_uninstall(tmp_path):
+    compiled = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "SOV", FakeChannel())
+    written = baked.install(compiled, tmp_path)
+    assert {p.relative_to(tmp_path).as_posix() for p in written} == {baked.EFFECTS_FILE,
+                                                                    baked.ON_ACTIONS_FILE}
+    assert len(baked.uninstall(tmp_path)) == 2 and not (tmp_path / baked.EFFECTS_FILE).exists()
+
+
+ALLY_FIN = {"name": "set_ai_directive", "arguments": {"directive": "ally", "target": "FIN"}}
+
+
+class Client:
+    """A model that answers with canned JSON, recording what it was asked."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def complete(self, system, messages, tools=None, max_tokens=None):
+        self.asked.append(messages[-1].text)
+        return SimpleNamespace(text=json.dumps(self.answers.pop(0)))
+
+
+def test_make_plan_retries_what_was_refused():
+    bad = {"rules": [{"id": "a", "when": {"at_war_with": "XYZ"},
+                      "do": [ALLY_FIN]}]}
+    good = {"rules": [{"id": "a", "when": {"at_war_with": "GER"},
+                       "do": [ALLY_FIN]}]}
+    client = Client(bad, good)
+    plan, compiled = baked.make_plan(client, FakeChannel(), "SOV", "GER")
+    assert compiled.rules == ["a"] and not compiled.refused and plan == good
+    assert "XYZ" in client.asked[1]
+
+
+def test_chat_replies_and_rewrites_the_plan(tmp_path):
+    log = ChatLog(tmp_path / "chat.jsonl")
+    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
+    mod = tmp_path / "mod"
+    plan = {"rules": []}
+    client = Client({"reply": "We have no quarrel with Germany.", "rules": [
+        {"id": "watch", "when": {"war_between": ["GER", "POL"]},
+         "do": [{"name": "set_ai_directive", "arguments": {"directive": "prepare_war", "target": "GER"}}]}]})
+    assert baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, mod)[1] is None
+    log.post("person", "SOV", "Stay out of Poland and we are friends")
+    plan, reply = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, mod,
+                                  run_dir=tmp_path / "run")
+    assert reply == "We have no quarrel with Germany."
+    assert [m.text for m in log.visible_to("person") if m.frm == "SOV"] == [reply]
+    assert plan["rules"][0]["id"] == "watch"
+    assert "llmb_plan_watch" in (mod / baked.EFFECTS_FILE).read_text(encoding="utf-8")
+    assert baked.load(tmp_path / "run")["rules"][0]["id"] == "watch"
+    assert "Stay out of Poland" in client.asked[0]
+    assert baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, mod)[1] is None
+
+
+def test_latest_state(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("[1][1936.01.01]: LLMB|v5|state|date=x|tag=GER|pp=1\n"
+                   "[1][1936.01.02]: LLMB|v5|state|date=y|tag=SOV|pp=7\n", encoding="utf-8")
+    assert baked.latest_state(log, "SOV") == "v5|state|date=y|tag=SOV|pp=7"
+    assert baked.latest_state(log, "POL") is None

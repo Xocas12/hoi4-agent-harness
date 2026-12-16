@@ -784,6 +784,70 @@ def cmd_chat(args: argparse.Namespace) -> int:
         return 0
 
 
+def cmd_baked(args: argparse.Namespace) -> int:
+    """``baked``: write a plan for an LLM country and compile it into the mod (docs/baked-plan.md)."""
+    from . import baked, paths
+    from .agent.llm.claude_cli import ClaudeCliClient
+    from .chat import ChatChannel, ChatLog
+    from .players import RunMark
+
+    tag, player = args.tag.upper(), args.player.upper()
+    user = paths.find_game_dir()
+    mod_dir = Path(args.mod_dir) if args.mod_dir else (user / "mod" / "llm_bridge" if user else None)
+    if args.remove:
+        if mod_dir is None:
+            print("baked: the game's user folder was not found; pass --mod-dir", file=sys.stderr)
+            return 1
+        for path in baked.uninstall(mod_dir):
+            print(f"removed {path}")
+        return 0
+    if mod_dir is None or not mod_dir.exists():
+        print(f"baked: no installed llm_bridge mod at {mod_dir}; run scripts/live_setup.py "
+              "prepare --apply first", file=sys.stderr)
+        return 1
+    run_dir = Path(args.run_dir or f"runs/baked-{tag.lower()}")
+    channel = baked.offline_channel(Path(args.game_dir), tag)
+    client = ClaudeCliClient(model=args.model, timeout_seconds=600)
+    plan = None if args.new else baked.load(run_dir)
+    if args.plan_file:
+        plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
+    if plan is None:
+        print(f"asking {args.model} for {tag}'s plan (the person plays {player})...", flush=True)
+        plan, compiled = baked.make_plan(client, channel, tag, player)
+    else:
+        compiled = baked.compile_plan(plan, tag, channel)
+    for path in baked.install(compiled, mod_dir):
+        print(f"wrote {path}")
+    print(f"saved {baked.save(run_dir, plan, compiled)}")
+    print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
+    for problem in compiled.refused:
+        print(f"left out: {problem}")
+    if plan.get("summary"):
+        print(f"plan: {plan['summary']}")
+    if not args.chat:
+        return 0
+    log = ChatLog(Path(args.chat_file) if args.chat_file else None)
+    chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
+    game_log = (user / "logs" / "game.log") if user else None
+    print(f"chat open: hoi4-harness chat-gui, or hoi4-harness chat --to {tag} \"...\" (Ctrl+C to stop)",
+          flush=True)
+    with RunMark([tag], lambda t: ("claude-cli", args.model), str(run_dir), status="planned"):
+        try:
+            while True:
+                try:
+                    plan, reply = baked.chat_once(client, channel, chat, tag, player, plan, mod_dir,
+                                                  game_log, run_dir)
+                except Exception as exc:          # a failed call must not end the chat
+                    print(f"chat: {type(exc).__name__}: {exc}", flush=True)
+                    reply = None
+                    time.sleep(10)
+                if reply:
+                    print(f"{tag}: {reply}", flush=True)
+                time.sleep(2.0)
+        except KeyboardInterrupt:
+            return 0
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     """``setup``: the window for who plays which country, with which model (docs/setup.md)."""
     from .setup_gui import run
@@ -2424,6 +2488,22 @@ def build_parser() -> argparse.ArgumentParser:
     domains.add_argument("--give", action="append", default=[], metavar="DOMAIN",
                          help="the model holds DOMAIN from now on (or all)")
     domains.set_defaults(func=cmd_domains)
+
+    baked = sub.add_parser(
+        "baked", help="an LLM country with no console: its plan is compiled into the mod before the "
+                      "game starts, and you can chat with it (docs/baked-plan.md)")
+    baked.add_argument("--tag", required=True, help="the LLM's country, e.g. SOV")
+    baked.add_argument("--player", required=True, help="the person's country, e.g. GER")
+    baked.add_argument("--game-dir", dest="game_dir", required=True)
+    baked.add_argument("--model", default="sonnet")
+    baked.add_argument("--run-dir", dest="run_dir")
+    baked.add_argument("--mod-dir", dest="mod_dir", help="the installed llm_bridge (default: found)")
+    baked.add_argument("--plan-file", dest="plan_file", help="compile this plan instead of asking")
+    baked.add_argument("--new", action="store_true", help="ask for a new plan even if one is saved")
+    baked.add_argument("--chat", action="store_true", help="then answer the chat until Ctrl+C")
+    baked.add_argument("--chat-file", dest="chat_file")
+    baked.add_argument("--remove", action="store_true", help="remove the plan from the mod")
+    baked.set_defaults(func=cmd_baked)
 
     chat = sub.add_parser(
         "chat", help="talk to the LLM countries in a single-player game: send a message, show the "
