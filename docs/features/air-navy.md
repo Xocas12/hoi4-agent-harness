@@ -20,9 +20,11 @@ and per-country wing pools; `effective_air_superiority` is per own wing), so thi
 **`task_forces`** (no id): its task forces as `fleet / task force: ships by type; mission (and the
 mission's regions); location region; admiral; average organisation; last combat date`.
 `enemy_spotted` lists enemy task forces (countries at war with it) with ships by type and region,
-only in a sea region where it has a task force or flies a naval-search air mission (naval strike,
-port strike, recon, naval patrol, mines, kamikaze), and a submarine-only task force only while in
-combat. No enemy admiral, organisation or mission. `id=<region id>` shows that region;
+only under a detection signal: a spotting process of its own or a partner's (the defines' levels),
+a battle report of the last 72 hours that reached it (shown to it, or its or a partner's ships in it;
+the report's ships), or as a low spot a surface force in a sea region it patrols or flies a
+naval-search air mission over (naval strike, port strike, recon, naval patrol, mines, kamikaze). A
+submarine-only task force only by spotting or a report. No enemy admiral, organisation or mission. `id=<region id>` shows that region;
 `id=<text>` finds own task forces by name (adds home base and average strength).
 
 Both views stay well under 15k characters (`MAX_CHARS` trims the list and says so). On the

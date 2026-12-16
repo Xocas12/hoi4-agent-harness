@@ -18,11 +18,13 @@ naval steering the game's AI really has (#9).
   every task force of a "Reserve fleet" read 8, and the one with ``num_convoys_in_regions`` read 4.
 
 Enemy fleets: the save keeps no per-country record of which foreign ships were spotted, so this
-shows an enemy task force only in a sea region where the country has a task force of its own or
-flies a naval-search mission (naval strike, port strike, recon, naval patrol, mines), and a
-submarine-only task force only while it is in combat. That is narrower than the game (radar and
-coastal spotting are not modelled); in a watched region every enemy surface task force is listed,
-where the game's spotting can still miss one. No admiral, no organisation, no mission.
+shows an enemy task force only under a detection signal of ours or a partner's: a spotting process
+on it (the defines' levels), a battle report of the last 72 hours that reached us (shown to us, or
+our or a partner's ships in it; the report's ship list, not the task force as it is now), or, as a
+low spot, a surface force in a sea region one of our task forces patrols or our naval-search planes
+fly (naval strike, port strike, recon, naval patrol, mines). A fleet only sharing a region, or
+docked by it, detects nothing. Submarine-only forces only by spotting or a report. Narrower than
+the game (radar and coastal spotting are not modelled). No admiral, no organisation, no mission.
 
 **Orders** (``compile_order``; each switches ``ai_strategy`` blocks by country flag, the blocks
 being static mod files generated per playset by ``static_files``, so a baked plan rule and a live
@@ -288,11 +290,14 @@ def read_fleets(text: str) -> list[dict]:
             regions = [_int(r) for r in (regions.get("_items", []) if isinstance(regions, dict) else [])]
             combat = str(tf.get("last_combat_date") or "1.1.1.1")
             spotters = [_ref(x) for x in sg._as_list(tf.get("spotters"))]
+            ship_ids = [_ref(ship.get("id")) for ship in sg._as_list(tf.get("ship"))
+                        if isinstance(ship, dict)]
             out.append({
                 "id": _ref(tf.get("id")),
                 "spotting_target": _ref(mission.get("spotting_target")) or None,
                 "spotting_process": _num(mission.get("spotting_process")),
                 "spotters": [x for x in spotters if x],
+                "ship_ids": [x for x in ship_ids if x],
                 "tag": str(tf.get("logical_country") or "?"), "fleet": str(fleet.get("name") or "?"),
                 "name": str(tf.get("name") or "?"), "ships": ships, "count": count,
                 "location": _int(tf.get("location")), "home_base": _int(fleet.get("home_base")) or None,
@@ -465,6 +470,7 @@ def read_naval_combats(text: str) -> list[dict]:
                 info = ship.get("cached_info") if isinstance(ship, dict) else None
                 if isinstance(info, dict):
                     rows.append({"tag": str(info.get("tag") or "?"), "name": str(info.get("ship") or ""),
+                                 "id": _ref(ship.get("unique_id")) or None,
                                  "kind": str(info.get("sprite") or "?"),
                                  "convoy": info.get("convoy") == "yes",
                                  "sunk": bool(info.get("sunk_by"))})
@@ -532,14 +538,18 @@ SPOT_LOW, SPOT_MEDIUM, SPOT_FULL = 10.0, 70.0, 100.0
 #: level -> (half range as a share, at least this many ships, at least this many capitals)
 #: (INTEL_LEVEL_LOW/MEDIUM_HALF_RANGE_PERCENTAGE, _MIN_SHIPS, _MIN_CAPITALS, 00_defines.lua:2016-2021).
 SPOT_RANGE = {"low": (0.10, 3, 1), "medium": (0.05, 1, 1)}
-#: Hours after a task force's last combat during which its composition counts as seen in a region
-#: we watch (the battle report lists every ship).
+#: Hours after a battle during which its report counts as what we know of the enemy ships in it.
 COMBAT_SEEN_HOURS = 72
+#: Naval missions whose task forces search their sea regions (a patrol's job is to find ships;
+#: NNavy SPOTTING_* defines, 00_defines.lua:2010-2013, run the spotting process on them).
+SEARCH_MISSIONS = frozenset({"patrol"})
 
 
 def spot_range(true: int, level: str, seed: str, capitals: bool = False, total: int = 0) -> str:
     """A ship count as a spotted-but-not-fully-spotted task force shows it: a range of the defines'
-    half width, placed by a stable hash (never centred on the truth)."""
+    half width, placed by a stable hash (never centred on the truth). The seed must stay the same
+    while the truth does (spotted_text: task force and true count, never the date), or ranges read
+    on successive saves intersect down to the true number."""
     import zlib
 
     if level == "exact":
@@ -555,24 +565,64 @@ def spot_range(true: int, level: str, seed: str, capitals: bool = False, total: 
     return f"{low}-{low + 2 * half}"
 
 
-def spotted(data: dict, me: str, friends: set[str], foes: set[str], provinces: dict[int, int]
-            ) -> list[dict]:
-    """Enemy task forces ``me`` sees, with how well: ``exact`` (spotting at 100, or in a battle in
-    a region we watch within COMBAT_SEEN_HOURS), ``medium`` / ``low`` (a spotting process of ours
-    or a partner's on it past the defines' thresholds; or a surface force in a sea region where our
-    or a partner's ships are or our search planes fly, which counts as ``low``). Faction partners
-    share what they see. Submarine-only forces only by a spotting process or in combat."""
+def _our_reports(data: dict, me: str, friends: set[str], now: int | None) -> list[dict]:
+    """The battle reports of the last COMBAT_SEEN_HOURS that reach ``me``: shown to us, or with
+    one of our or a partner's ships on a side. Newest first."""
+    out = []
+    for c in data.get("combats", []):
+        at = date_hours(c.get("date") or "")
+        if at is None or (now is not None and now - at > COMBAT_SEEN_HOURS):
+            continue
+        ships = c.get("attacker", []) + c.get("defender", [])
+        if me in c.get("shown", set()) or any(s["tag"] == me or s["tag"] in friends for s in ships):
+            out.append(c)
+    return sorted(out, key=lambda c: date_hours(c["date"]) or 0, reverse=True)
+
+
+def _in_report(tf: dict, report: dict) -> dict[str, int]:
+    """The task force's afloat ships as ``report`` lists them, matched by ship id (the report's
+    ``unique_id`` is the ship's ``id`` in its task force); no ids, no match."""
+    ids = set(tf.get("ship_ids") or ())
+    ships = [s for side in ("attacker", "defender") for s in report.get(side, [])
+             if s["tag"] == tf["tag"] and not s["sunk"] and s.get("id") in ids]
+    out: dict[str, int] = {}
+    for s in ships:
+        out[s["kind"]] = out.get(s["kind"], 0) + 1
+    return out
+
+
+def spotted(data: dict, me: str, friends: set[str], foes: set[str], provinces: dict[int, int],
+            sea: set[int] | None = None) -> list[dict]:
+    """Enemy task forces ``me`` sees, with how well:
+
+    * ``exact`` (spotting at 100; or the ships a battle report of the last COMBAT_SEEN_HOURS lists,
+      a report shown to us or with our or a partner's ships in the battle: that report's ships,
+      not the task force as it is now);
+    * ``medium`` / ``low`` (a spotting process of ours or a partner's on it past the defines'
+      thresholds);
+    * ``low`` for a surface force in a sea region we or a partner search: a task force of ours on
+      patrol there, or our search planes flying it.
+
+    A friendly fleet merely sharing (or docked next to) a region detects nothing here. Faction
+    partners share what they see. Submarine-only forces only by a spotting process or a report."""
     ours = [tf for tf in data["fleets"] if (tf["tag"] == me or tf["tag"] in friends) and tf["count"]]
-    watched = {provinces.get(tf["location"]) for tf in ours} - {None}
+    watched: set = set()
+    for tf in ours:
+        if tf["mission"] in SEARCH_MISSIONS:
+            watched |= set(tf["mission_regions"]) or {provinces.get(tf["location"])}
     for tag, rows in data["air"].items():
         if tag == me or tag in friends:
             watched |= {w["region"] for w in rows if w["active"] and _flies(w["mission"], SEARCHING)}
+    watched.discard(None)
+    if sea:
+        watched &= set(sea)
     process: dict[int, float] = {}
     for tf in ours:
         if tf.get("spotting_target"):
             process[tf["spotting_target"]] = max(process.get(tf["spotting_target"], 0.0),
                                                  tf.get("spotting_process") or 0.0)
     now = date_hours(data.get("date") or "")
+    reports = _our_reports(data, me, friends, now)
     out = []
     for tf in data["fleets"]:
         if tf["tag"] not in foes or not tf["count"]:
@@ -580,32 +630,36 @@ def spotted(data: dict, me: str, friends: set[str], foes: set[str], provinces: d
         rid = provinces.get(tf["location"])
         level = None
         how = ""
-        fought = date_hours(tf["last_combat"]) if tf.get("last_combat") else None
-        if (fought is not None and rid in watched
-                and (now is None or now - fought <= COMBAT_SEEN_HOURS)):
-            level, how = "exact", "in battle"
+        ships, count = dict(tf["ships"]), tf["count"]
+        for report in reports:
+            listed = _in_report(tf, report)
+            if listed:
+                level, how = "exact", f"in battle {report['date']}"
+                ships, count = listed, sum(listed.values())
+                break
         got = process.get(tf.get("id") or -1)
         if level is None and got is not None:
             level = ("exact" if got >= SPOT_FULL else "medium" if got >= SPOT_MEDIUM
                      else "low" if got >= SPOT_LOW else None)
             how = f"spotting {got:.0f}%"
         if level is None and rid in watched and not set(tf["ships"]) <= {"submarine"}:
-            level, how = "low", "in a sea region we watch"
+            level, how = "low", "in a sea region we search"
         if level:
             out.append({"tag": tf["tag"], "region": rid, "id": tf.get("id"), "level": level,
-                        "how": how, "ships": dict(tf["ships"]), "count": tf["count"]})
+                        "how": how, "ships": ships, "count": count})
     return out
 
 
-def spotted_text(s: dict, date: str) -> str:
-    """What the player reads of one spotted task force."""
+def spotted_text(s: dict, date: str = "") -> str:
+    """What the player reads of one spotted task force. The ranges are seeded on the task force
+    and its true count only, so they hold still from save to save while the count does."""
     if s["level"] == "exact":
         return _ships(s["ships"])
-    seed = f"{s['tag']}:{s.get('id')}:{date}"
+    seed = f"{s['tag']}:{s.get('id')}:{s['count']}"
     caps = sum(n for k, n in s["ships"].items() if k in CAPITALS)
     return (f"{spot_range(s['count'], s['level'], seed)} ships, of them "
-            f"{spot_range(caps, s['level'], seed + ':cap', capitals=True, total=s['count'])} capital"
-            f" ({s['level']} spotting: composition not known)")
+            f"{spot_range(caps, s['level'], f'{seed}:cap:{caps}', capitals=True, total=s['count'])}"
+            f" capital ({s['level']} spotting: composition not known)")
 
 
 # --- the views ----------------------------------------------------------------------------------
@@ -736,7 +790,7 @@ def navy_view(ctx, ident: str | None) -> dict:
     mine = [tf for tf in data["fleets"] if tf["tag"] == me]
     out: dict = {"view": "task_forces", "country": me}
     date = data.get("date") or save_date(ctx.text())
-    seen = spotted({**data, "date": date}, me, friends, foes, provinces)
+    seen = spotted({**data, "date": date}, me, friends, foes, provinces, sea)
     spotted_rows = [{"tag": x["tag"], "region": _region(x["region"], names),
                      "ships": spotted_text(x, date), "seen": x["how"]} for x in seen]
 
@@ -769,9 +823,9 @@ def navy_view(ctx, ident: str | None) -> dict:
         out["note"] = "no ships in the last save"
     out["task_forces"] = [line(tf) for tf in sorted(mine, key=lambda t: -t["count"])]
     out["enemy_spotted"] = spotted_rows[:30]
-    out["note_enemy"] = ("enemy task forces you or your faction spot: exact at full spotting or in "
-                         "battle, otherwise ship-count ranges as the game shows them; submarines "
-                         "only when spotted or in battle")
+    out["note_enemy"] = ("enemy task forces you or your faction spot: exact at full spotting or as "
+                         "a battle report you got lists them, otherwise ship-count ranges as the "
+                         "game shows them; submarines only when spotted or in a report")
     return _fit(out, "task_forces")
 
 

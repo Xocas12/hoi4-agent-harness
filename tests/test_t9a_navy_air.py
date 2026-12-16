@@ -318,6 +318,49 @@ def test_spot_range_contains_the_truth_and_has_the_defines_width():
     assert AN.spot_range(1, "medium", "a", capitals=True, total=3) == "1"
 
 
+def test_spotted_ranges_hold_still_while_the_count_does():
+    """Review of Track 9a: the range was re-seeded with the save date, so intersecting a few
+    saves' ranges (each containing the truth) recovered the exact count."""
+    s = {"tag": "GER", "id": 21, "level": "low", "count": 25,
+         "ships": {"battleship": 2, "destroyer": 23}}
+    shown = {AN.spotted_text(s, f"1941.{m}.{d}.12") for m in range(1, 7) for d in range(1, 29)}
+    assert len(shown) == 1
+    low, high = (int(x) for x in next(iter(shown)).split(" ships")[0].split("-"))
+    assert high - low == 2 * max(round(25 * 0.10), 3) and low <= 25 <= high
+    # a different true count draws again (the truth moved, so an intersection proves nothing)
+    assert AN.spotted_text({**s, "count": 26}, "1941.1.1.12") is not None
+
+
+def _seen_with(text, change, friends=(), foes=("GER",)):
+    data = AN.picture(text)
+    fleets = [dict(tf) for tf in data["fleets"]]
+    for tf in fleets:
+        if tf["tag"] == "SOV":
+            tf.update(change)
+    seen = AN.spotted({**data, "fleets": fleets}, "SOV", set(friends), set(foes), PROVINCES, SEA)
+    return {s["id"]: s for s in seen}
+
+
+def test_sharing_a_sea_region_is_not_detection():
+    """Review of Track 9a: any friendly fleet in a region made every enemy surface force there a
+    'low' spot. Only a patrol (or naval-search planes) searches a region."""
+    text = make_save(spot="")
+    assert _seen_with(text, {})[22]["how"] == "in a sea region we search"     # on patrol in 9
+    assert 22 not in _seen_with(text, {"mission": "hold"})
+    assert 22 not in _seen_with(text, {"mission": "strike force"})
+    # a patrol covers the regions its mission lists, not where it happens to be
+    assert 22 not in _seen_with(text, {"mission_regions": [7]})
+
+
+def test_a_docked_fleet_does_not_watch_a_land_region(monkeypatch):
+    provinces = {**PROVINCES, 6332: 33, 6333: 33}
+    monkeypatch.setattr(AN, "region_map", lambda index: (provinces, NAMES, SEA))
+    text = make_save(spot="", ger_cruiser_loc=6333).replace("location=900", "location=6332")
+    data = AN.picture(text)
+    seen = {s["id"] for s in AN.spotted(data, "SOV", set(), {"GER"}, provinces, SEA)}
+    assert 22 not in seen
+
+
 # --- pages ----------------------------------------------------------------------------------------
 
 

@@ -72,10 +72,10 @@ def supremacy(data: dict, me: str, friends: set[str], foes: set[str]) -> dict[in
 def snapshot(save_text: str, me: str, world, index=None) -> dict:
     """The facts the alerts compare between two saves."""
     data = AN.picture(save_text)
-    provinces, names, _sea = AN.region_map(index)
+    provinces, names, sea = AN.region_map(index)
     friends, foes = AN.sides(world, me)
     mine = [tf for tf in data["fleets"] if tf["tag"] == me]
-    seen = AN.spotted(data, me, friends, foes, provinces)
+    seen = AN.spotted(data, me, friends, foes, provinces, sea)
     convoys_lost: dict[int, int] = {}
     for row in data["sunk_convoys"]:
         if row["owner"] == me:
@@ -103,7 +103,7 @@ def render(ctx) -> str:
         return f"# Navy ({me})\n\nNo save read yet.\n"
     data = AN.picture(text)
     world = _world(ctx)
-    provinces, names, _sea = _names(ctx)
+    provinces, names, sea = _names(ctx)
     friends, foes = AN.sides(world, me)
     date = data["date"]
     out = [f"# Navy ({me}, save {date})", ""]
@@ -174,16 +174,16 @@ def render(ctx) -> str:
     if not combats:
         out.append("- none in the save")
 
-    seen = AN.spotted(data, me, friends, foes, provinces)
+    seen = AN.spotted(data, me, friends, foes, provinces, sea)
     out += ["", "## Enemy task forces you see (spotting by you and your faction)"]
     for s in seen[:30]:
         out.append(f"- {s['tag']} in {_region(s['region'], names)}: {AN.spotted_text(s, date)} "
                    f"[{s['how']}]")
     if not seen:
         out.append("- none spotted")
-    out.append("(exact only at full spotting or in battle; a force only sharing a region with you "
-               "is a low spot: ship-count ranges as the game shows them; submarines only spotted "
-               "or in battle)")
+    out.append("(exact only at full spotting or as a battle report you got lists it; a surface "
+               "force in a sea region you patrol or search from the air is a low spot: ship-count "
+               "ranges as the game shows them; submarines only spotted or in a report)")
 
     out += ["", "## Enemy navies (intel ledger; ??? = the game shows nothing at your intel)"]
     for tag in sorted(foes):
