@@ -98,6 +98,18 @@ class MapImage:
     height: int = 0
     seconds: float = 0.0
     note: str = ""
+    #: map pixels (x0, y0, x1, y1) shown, and the header band's height in image pixels
+    crop: tuple[int, int, int, int] = (0, 0, 0, 0)
+    header_h: int = 0
+
+    def pixel_for(self, x: float, y: float) -> tuple[int, int] | None:
+        """The image pixel showing map pixel (x, y), or None outside the crop."""
+        x0, y0, x1, y1 = self.crop
+        if not (x0 <= x < x1 and y0 <= y < y1) or x1 <= x0 or y1 <= y0:
+            return None
+        map_h = self.height - self.header_h
+        return (int((x - x0) * self.width / (x1 - x0)),
+                int((y - y0) * map_h / (y1 - y0)) + self.header_h)
 
 
 def tokens_for(width: int, height: int) -> int:
@@ -799,7 +811,7 @@ def _paint(scene: _Scene, mode: str, window: Window | None = None,
         lost = land & (scene.ctl != scene.me_i) & (prev_ctl == scene.me_i) & (scene.ctl > 0)
         moved = land & (scene.ctl != prev_ctl) & ~gained & ~lost & (prev_ctl > 0) & (scene.ctl > 0)
         stats.append(f"{int(gained.sum())} provinces gained by {scene.tag}, {int(lost.sum())} lost, "
-                     f"{int(moved.sum())} changed hands between others")
+                     f"{int(moved.sum())} changed hands between others (whole map)")
         changed_p = np.nonzero(gained | lost)[0].tolist()
         crop = scene.union_crop(changed_p)
     font, small, big = _font(13), _font(11), _font(16)
@@ -1201,7 +1213,8 @@ def _render_scene(scene: _Scene, mode: str, out_png: Path, window: Window | None
     entry = manifest.get(out_png.name)
     if (not force and entry and entry.get("digest") == digest and out_png.is_file() and sidecar.is_file()):
         return MapImage(out_png, sidecar, entry.get("tokens", 0), False, mode, entry.get("width", 0),
-                        entry.get("height", 0), time.perf_counter() - t0)
+                        entry.get("height", 0), time.perf_counter() - t0, entry.get("note", ""),
+                        tuple(entry.get("crop", (0, 0, 0, 0))), entry.get("header_h", 0))
     drawn = _paint(scene, mode, window, long_side, max_tokens)
     import io
     buf = io.BytesIO()
@@ -1210,11 +1223,13 @@ def _render_scene(scene: _Scene, mode: str, out_png: Path, window: Window | None
     _atomic_write(sidecar, _sidecar_text(drawn, out_png, mode).encode("utf-8"))
     tokens = tokens_for(drawn.width, drawn.height)
     manifest = _read_manifest(out_png.parent)
+    note = "; ".join(drawn.stats)
     manifest[out_png.name] = {"digest": digest, "tokens": tokens, "width": drawn.width,
-                              "height": drawn.height, "date": scene.date, "mode": mode}
+                              "height": drawn.height, "date": scene.date, "mode": mode, "note": note,
+                              "crop": list(drawn.crop), "header_h": drawn.header_h}
     _atomic_write(out_png.parent / MANIFEST, json.dumps(manifest, indent=1).encode("utf-8"))
     return MapImage(out_png, sidecar, tokens, True, mode, drawn.width, drawn.height,
-                    time.perf_counter() - t0, "; ".join(drawn.stats))
+                    time.perf_counter() - t0, note, drawn.crop, drawn.header_h)
 
 
 def _window_from_prev(scene: _Scene, prev: Any) -> Window:
