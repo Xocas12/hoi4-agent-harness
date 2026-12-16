@@ -272,3 +272,56 @@ def test_without_the_live_reader_the_live_brief_gives_the_date_and_the_wars():
     assert "Wars:\nAT WAR with SOV since 1941-06-22 (enemy divisions 150-260" in text
     assert "Your country (live):\nPP 960 | stability 100%\nResearch: aa_cannon_2" in text
     assert cursor == 0
+
+
+def test_map_changes_cut_from_tier_a_stay_reachable(tmp_path):
+    """Review of f2831ab: the cursor moves past every change, so the ones the map budget cut were
+    never shown again; tier A now points at map id=since:<cursor>, which lists them all."""
+    reader = LiveFrontReader(tmp_path / "game.log", ME)
+    sight = baked.GameSight(Watch(public_world(), saved="1941-05-01"), front=reader)
+    takers = ["JAP", "CHI", "ENG", "FRA", "ITA", "USA"]
+    pairs = [(a, b) for a in takers for b in takers if a != b][:30]
+    for n, (a, b) in enumerate(pairs):
+        reader.add("1941-05-10", 801 + n, a, b, b)
+    reader.tick("1941-05-10")
+    first = sight.tier_a("chat")
+    shown = {s for s in range(801, 831) if f"({s})" in first}
+    assert len(shown) < 30 and "look map id=since:0" in first
+    full = sight.lookup("map", "since:0")
+    listed = {s for s in range(801, 831) if f"({s})" in json.dumps(full)}
+    assert listed == set(range(801, 831))
+    # The next prompt starts after them, and the same look still lists them.
+    reader.tick("1941-05-11")
+    assert "(801)" not in sight.tier_a("chat")
+    assert "(830)" in json.dumps(sight.lookup("map", "since:0"))
+
+
+def test_news_cut_from_tier_a_stays_in_the_news_view(tmp_path):
+    """Review of f2831ab: tier A keeps 800 characters of news and the notes are consumed, so the
+    rest (wars and annexations too) was lost; the news view keeps every note."""
+    reader = LiveFrontReader(tmp_path / "game.log", ME)
+    sight = baked.GameSight(Watch(public_world(), saved="1941-05-01"), front=reader)
+    reader.tick("1941-05-10")
+    notes = [f"annexed: country {n:02d} annexed by a neighbour after a long war, a long note"
+             for n in range(20)]
+    notes.append("war: GER declared war on SOV")
+    text = sight.tier_a("chat", notes)
+    assert "look news" in text
+    assert sum(note in text for note in notes) < len(notes)
+    view = sight.lookup("news", None)
+    assert view["lines"][0] == "war: GER declared war on SOV"
+    assert set(view["lines"]) == set(notes)
+    assert sight.lookup("news", "war")["lines"] == ["war: GER declared war on SOV"]
+    assert "news (" in baked.LOOK_VIEWS
+
+
+def test_tier_a_says_when_its_own_live_line_trails_the_log(tmp_path):
+    """Review of f2831ab: SOV's last state line was 1941-05-02 in a game.log running to 05-14,
+    and tier A still headed it "NOW, live from the game (1941-05-02)"."""
+    reader = LiveFrontReader(tmp_path / "game.log", "SOV")
+    sight = baked.GameSight(Watch(public_world(), saved="1941-05-01"), front=reader)
+    reader.tick("1941-05-02")
+    assert "STALE" not in sight.tier_a("chat")
+    reader.write("1941-05-14", "evt|tag=GER|kind=26|detail=Kiev")    # another country's line
+    text = sight.tier_a("chat")
+    assert "STALE: SOV's last live line is 12 days older" in text and "(1941-05-14)" in text

@@ -6,7 +6,8 @@ Keys are ``(save key, view, ident)``. A save key is ``(path, mtime, size)``: the
 ``autosave.hoi4`` in place, so the name alone does not tell two saves apart. At most two save keys
 are kept (the one being served and the one being read). Views laid over live data (the map with
 live state control) put the live sequence number into ``ident``, so a new control change is a
-new entry, not a stale hit.
+new entry, not a stale hit; the screens with live numbers (world_public.SAVE_ONLY lists the ones
+without) put the live tick there, so they are rendered again once a game day.
 """
 
 from __future__ import annotations

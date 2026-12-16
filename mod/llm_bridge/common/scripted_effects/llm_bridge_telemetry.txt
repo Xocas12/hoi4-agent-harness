@@ -120,10 +120,11 @@ llm_bridge_emit_state = {
 	# Which focus and technologies are running (generated; see llm_bridge_probe.txt).
 	llm_bridge_emit_probe = yes
 
-	# The whole map's owners and controllers, once after a load, peace conference, annexation,
-	# civil war's end or release (llm_bridge_live.txt; flag set in llm_bridge_on_actions.txt).
-	# A no-op unless the flag is set (has_global_flag, documentation/triggers_documentation.md:4027).
-	# VERIFY LIVE: `effect GER llm_bridge_emit_owner_sweep`, then one daily and one weekly tick.
+	# The whole map's owners and controllers, once on a save never swept, and once after a peace
+	# conference, annexation, civil war's end or release (and a load, if on_startup fires on one:
+	# not seen live). llm_bridge_live.txt; flag set in llm_bridge_on_actions.txt. A no-op unless a
+	# flag says so (has_global_flag, documentation/triggers_documentation.md:4027).
+	# VERIFY LIVE (no console): as in llm_bridge_live.txt, an ownbegin ... ownend run in game.log.
 	llm_bridge_emit_owner_sweep = yes
 }
 

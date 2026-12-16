@@ -1445,6 +1445,9 @@ class GameSight:
         self.cursors: dict[str, int] = {}
         #: (view, id) -> (save key, live seq, hash of its lines, its lines, save date)
         self.last_seen: dict[tuple[str, str | None], tuple] = {}
+        #: Every news note tier A was handed, oldest first (the ``news`` view): tier A shows the
+        #: newest within its budget and the notes are consumed, so the rest would be lost.
+        self.news_log: list[str] = []
         self._seeded: tuple | None = None
         self._front_lock = threading.Lock()
         self._poller: threading.Thread | None = None
@@ -1558,7 +1561,9 @@ class GameSight:
         if self.front is None or key is None or key == self._seeded:
             return
         try:
-            self.front.seed(self.watch.controllers(), self.watch.owners(), self.watch.save_date())
+            stamp = getattr(self.watch, "save_stamp", None)
+            date = (stamp() if callable(stamp) else None) or self.watch.save_date()
+            self.front.seed(self.watch.controllers(), self.watch.owners(), date)
             self._seeded = key
         except Exception:  # noqa: BLE001 - the live lines stand without the save's map
             pass
@@ -1600,6 +1605,7 @@ class GameSight:
         from .tiers import build_tier_a
 
         front = self.poll_front()
+        self._keep_news(notes)
         live_text = self.live.text(front=False) if self.live is not None else None
         intel = self.live.intel if self.live is not None else None
         text, cursor = build_tier_a(front, live_text, self.watch, self.cursors.get(consumer, 0),
@@ -1608,6 +1614,25 @@ class GameSight:
                                     live_date=self.live.date if self.live is not None else None)
         self.cursors[consumer] = cursor
         return text
+
+    def _keep_news(self, notes: list[str] | None) -> None:
+        seen = set(self.news_log)
+        for note in notes or []:
+            if note not in seen:
+                self.news_log.append(note)
+                seen.add(note)
+        del self.news_log[:-NEWS_KEPT]
+
+    def news_view(self, ident: str | None) -> dict:
+        """Every news note handed to tier A lately, wars first, each newest first (id=war: the
+        war notes only)."""
+        notes = list(self.news_log)
+        if ident and ident.strip().lower().startswith("war"):
+            notes = [n for n in notes if n.startswith("war:")]
+        wars = [n for n in notes if n.startswith("war:")][::-1]
+        lines = wars + [n for n in notes if not n.startswith("war:")][::-1]
+        return {"view": "news", "id": ident,
+                "lines": lines or ["no news since the harness started"]}
 
     def pointer(self) -> str:
         from .tiers import tier_b_pointer
@@ -1663,11 +1688,33 @@ class GameSight:
         return {"view": "everything", "id": key, "from": self.age_line(),
                 "text": joined[key] or "(nothing in this section)"}
 
+    def map_changes_view(self, ident: str) -> dict:
+        """id=since:<seq>: every control change after that seq (since:0, since the save) in full,
+        as tier A's map section lists them before its budget cuts them."""
+        from .tiers import map_changes, map_lines, net_changes
+
+        front = self.poll_front()
+        if front is None:
+            return {"error": "no live control lines (no game.log, or the mod is not running)"}
+        try:
+            cursor = int(ident.split(":", 1)[1] or 0)
+        except (IndexError, ValueError):
+            return {"error": f"map id={ident!r}: since:<number>, as tier A gives it"}
+        labels = getattr(self.watch, "labels", None) or {}
+        lines = map_lines(net_changes(map_changes(front, cursor)), front.tag, labels)
+        return {"view": "map", "id": ident,
+                "as_of": f"live control changes to {front.date or 'the newest line'}"
+                         + (" since the save" if not cursor else ""),
+                "lines": lines or ["no control changes"]}
+
     def map_view(self, ident: str | None) -> dict:
-        """The political map with live control laid over the save's (id=TAG: that country)."""
+        """The political map with live control laid over the save's (id=TAG: that country;
+        id=since:<seq>: the control changes after that seq)."""
         from .tiers import _with_live_control
         from .world_public import territory
 
+        if ident and ident.strip().lower().startswith("since"):
+            return self.map_changes_view(ident.strip().lower())
         world = getattr(self.watch, "world", None)
         if world is None:
             return {"error": self.reading() if not self.ready.is_set()
@@ -1742,6 +1789,8 @@ class GameSight:
         name = (view or "").lower()
         if name == "changes":
             return self.changes()
+        if name == "news":
+            return self.news_view(ident)
         out = self._query(view, ident)
         if not isinstance(out, dict) or "error" in out:
             return out
@@ -1765,11 +1814,15 @@ class GameSight:
         return out
 
 
+#: News notes the ``news`` view keeps.
+NEWS_KEPT = 300
+
 #: The screens the model can open before it answers, and how many rounds of looking it gets.
 LOOK_VIEWS = (
     "everything (id=government|own|map|elsewhere|other_player|capitulated: one section of the "
     "save's full picture), map (the political map with today's live control; id=TAG: that "
-    "country), changes (what changed in every screen you looked at before), "
+    "country; id=since:N: the control changes tier A cut), news (every news note lately, wars "
+    "first; id=war: the war notes only), changes (what changed in every screen you looked at before), "
     "public (no id: how many wars, pacts, guarantees... and the majors' wars, factions and "
     "treaties; id=TAG: every war, pact, guarantee, subject, embargo, volunteer force and faction of "
     "that country), divisions, battles, fronts, odds, pockets, borders, "

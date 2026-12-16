@@ -14,10 +14,15 @@ days behind). The mod's lines are written as the game runs:
   sweep replaces the map only when the number of ``own`` lines equals n, the rule logtail keeps
   for a ``div`` run and its ``divend``.
 
-The map starts from the newest save (``seed``); live changes dated after the save are laid on top,
-and a complete sweep newer than the save replaces it. A reload (the log going back in time, the
-rule of ``baked.reload_point``) drops what the abandoned timeline did after the reload; the
-sweep ``on_startup`` prints then rebuilds the map.
+The map starts from the newest save (``seed``); live changes stamped at or after the save's own
+stamp (year, month, day, hour: an autosave is written at hour 1, so a flip at hour 12 of the same
+day is after it) are laid on top, and a complete sweep at or after the save replaces it. A reload
+(the log going back in time, the rule of ``baked.reload_point``) drops what the abandoned timeline
+did after the reload. A reload to before the save (or a new game.log) makes the save a picture of
+the abandoned timeline: until the log catches up with the save's stamp (or a new save is read),
+the map is the newest sweep printed after the reload, or failing one the save with every change
+since the reload laid on top. Whether ``on_startup`` prints a sweep after a load is not yet seen
+live (llm_bridge_on_actions.txt), so the reader does not count on one.
 
 Old-format ``evt`` kind 26/27 lines name a state, not an id, and are not read here.
 
@@ -124,6 +129,8 @@ class ControlChange:
     to: str
     frm: str
     owner: str | None
+    #: (year, month, day, hour) from the engine's prefix; None for a line without one.
+    stamp: tuple | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -147,12 +154,28 @@ class LiveFront:
     sweep_date: str | None
     seq: int
     _history: tuple[ControlChange, ...] = field(default=(), repr=False, compare=False)
+    #: The save's own stamp (year, month, day, hour; hour 24 when the seed gave only a day).
+    seed_stamp: tuple | None = None
+    #: True while the save is from a timeline a reload abandoned (see the module docstring).
+    seed_stale: bool = False
+    #: ``seq`` at the last reload (or new game.log); 0 before any.
+    reload_seq: int = 0
+    #: The newest date of any LLMB line in the log, whatever country printed it: when it is well
+    #: past ``date``, this country's lines have stopped (it is no longer a harness country).
+    log_date: str | None = None
 
     def changes_since(self, seq: int) -> list[ControlChange]:
         """Control changes after ``seq``, oldest first; the newest MAX_SINCE if there are more."""
         history = self._history
         at = bisect.bisect_right(history, seq, key=lambda change: change.seq)
         return list(history[max(at, len(history) - MAX_SINCE):])
+
+    def since_seed(self, changes) -> list[ControlChange]:
+        """The changes the save does not have: stamped at or after its stamp, or, while the save
+        is stale, every change since the last reload."""
+        if self.seed_stale:
+            return [c for c in changes if c.seq > self.reload_seq]
+        return [c for c in changes if after_stamp(c.stamp, c.date, self.seed_stamp, self.seed_date)]
 
 
 def _iso(stamp: Stamp | None) -> str | None:
@@ -162,6 +185,30 @@ def _iso(stamp: Stamp | None) -> str | None:
         return _date(stamp[0], stamp[1], stamp[2]).isoformat()
     except ValueError:
         return None
+
+
+def save_stamp(raw: str | None) -> Stamp | None:
+    """A save's or a line's date ("1941.5.1.1", "1941.05.01", "1941-05-01") as (y, m, d, h). With
+    only a day the hour is unknown and taken as 24, after every hour of that day: a change on the
+    save's day is then counted as in the save, the rule before the hour was kept."""
+    if not raw:
+        return None
+    match = re.fullmatch(r"\s*(\d{4})[.-](\d{1,2})[.-](\d{1,2})(?:[.-](\d{1,2}))?\s*", raw)
+    if not match:
+        return None
+    year, month, day, hour = match.groups()
+    stamp = (int(year), int(month), int(day), int(hour) if hour is not None else 24)
+    return stamp if _iso(stamp) else None
+
+
+def after_stamp(stamp: Stamp | None, iso: str | None, mark: Stamp | None, mark_iso: str | None) -> bool:
+    """Whether a line stamped ``stamp`` (ISO day ``iso`` when it had no prefix) is at or after the
+    save ``mark``. No mark: everything is."""
+    if mark is None:
+        return True
+    if stamp is not None:
+        return tuple(stamp) >= tuple(mark)
+    return bool(iso) and iso >= (mark_iso or "")
 
 
 def iso_date(raw: str | None) -> str | None:
@@ -237,6 +284,7 @@ class LiveFrontReader:
         self._identity: tuple[int, int] | None = None
         self._head = b""
         self._last_stamp: Stamp | None = None     # reload_point's newest stamp
+        self._built_stamp: Stamp | None = None    # _last_stamp when the snapshot was built
         self._newest_iso: str | None = None       # any line's date, for a ctl line with no prefix
         self._seq = 0
         #: Reads that found the log going back in time.
@@ -244,6 +292,12 @@ class LiveFrontReader:
         # the map
         self._seed: dict[int, tuple[str, str | None]] | None = None
         self._seed_date: str | None = None
+        self._seed_stamp: Stamp | None = None
+        #: seq and stamp (None: a new game.log) of the last reload; whether the save is stale.
+        self._reload_seq = 0
+        self._reload_stamp: Stamp | None = None
+        self._reloaded = False
+        self._stale = False
         self._sweeps: list[_Sweep] = []
         self._collect: dict[int, tuple[str, str | None]] | None = None
         self._collect_n = 0
@@ -270,8 +324,9 @@ class LiveFrontReader:
 
     def seed(self, controllers: Mapping[int, str], owners: Mapping[int, str], date: str | None) -> None:
         """The map from a save. Changes dated after ``date`` are laid on top again, and a complete
-        sweep dated after it wins. Call again on every new save: the change history is kept.
-        ``date`` may be the save's own "1941.5.1.1" or ISO; ``LiveFront.seed_date`` is ISO."""
+        sweep at or after it wins. Call again on every new save: the change history is kept.
+        ``date`` should be the save's own "1941.5.1.1" (its hour counts); an ISO day works, read
+        as hour 0. ``LiveFront.seed_date`` is ISO."""
         with self._lock:
             seed: dict[int, tuple[str, str | None]] = {}
             for state, controller in controllers.items():
@@ -280,6 +335,8 @@ class LiveFrontReader:
                 seed.setdefault(int(state), (str(owner), str(owner)))
             # PublicWorld.date is the save's own "1941.5.1.1"; the map compares ISO dates.
             self._seed, self._seed_date = seed, iso_date(date)
+            self._seed_stamp = save_stamp(date)
+            self._stale = self._seed_is_stale()
             self._seq += 1
             self._dirty = self._changed = True
             self._rebuild()
@@ -292,9 +349,13 @@ class LiveFrontReader:
                 self._read()
             except OSError:
                 pass        # no log yet, or the game holds it: the last picture stands
+            stale = self._seed_is_stale()
+            if stale != self._stale:
+                self._stale, self._dirty, self._changed = stale, True, True
             if self._dirty:
                 self._rebuild()
-            if self._changed:
+            if self._changed or self._last_stamp != self._built_stamp:
+                self._built_stamp = self._last_stamp      # log_date follows any country's line
                 self._snapshot = self._build()
             return self._snapshot
 
@@ -338,6 +399,9 @@ class LiveFrontReader:
         self._reset_country()
         self._date = None
         self._seq += 1
+        # Whatever was loaded may be older than the save: a reload to an unknown point.
+        self._reloaded, self._reload_seq, self._reload_stamp = True, self._seq, None
+        self._stale = self._seed_is_stale()
         self._dirty = self._changed = True
 
     def _reset_country(self) -> None:
@@ -393,7 +457,7 @@ class LiveFrontReader:
             self._seq += 1
             change = ControlChange(seq=self._seq, date=iso or self._newest_iso or "", state=state, to=to,
                                    frm=fields.get("from", "").upper(),
-                                   owner=fields.get("owner", "").upper() or None)
+                                   owner=fields.get("owner", "").upper() or None, stamp=stamp)
             self._changes.append((stamp, change))
             if not self._dirty and self._applies(change):
                 self._lay(change)
@@ -432,13 +496,26 @@ class LiveFrontReader:
         if iso and self._date and self._date > iso:
             self._date = iso
         self._seq += 1
+        self._reloaded, self._reload_seq, self._reload_stamp = True, self._seq, stamp
+        self._stale = self._seed_is_stale()
         self._dirty = self._changed = True
+
+    def _seed_is_stale(self) -> bool:
+        """The save belongs to a timeline a reload abandoned: the log went back to before the
+        save's stamp (or started over) and has not caught up with it since. Once the log passes
+        the save's stamp, the save is taken as this timeline's (an autosave written since)."""
+        mark = self._seed_stamp
+        if mark is None or not self._reloaded:
+            return False
+        if self._reload_stamp is not None and tuple(self._reload_stamp) >= tuple(mark):
+            return False
+        return self._last_stamp is None or tuple(self._last_stamp) < tuple(mark)
 
     def _applies(self, change: ControlChange) -> bool:
         kind, mark = self._base
-        if kind == "sweep":
+        if kind in ("sweep", "reload"):
             return change.seq > mark  # type: ignore[operator]
-        return mark is None or change.date > mark  # type: ignore[operator]
+        return after_stamp(change.stamp, change.date, self._seed_stamp, self._seed_date)
 
     def _lay(self, change: ControlChange) -> None:
         before = self._control.get(change.state)
@@ -446,15 +523,22 @@ class LiveFrontReader:
         self._control[change.state] = StateControl(change.state, change.to, owner, "live", change.date)
 
     def _rebuild(self) -> None:
-        sweep = self._sweeps[-1] if self._sweeps else None
-        if sweep is not None and (self._seed_date is None or (sweep.date or "") > self._seed_date):
+        if self._stale:
+            # Only a sweep printed after the reload describes the timeline now played.
+            sweep = next((s for s in reversed(self._sweeps) if s.seq_at > self._reload_seq), None)
+        else:
+            sweep = self._sweeps[-1] if self._sweeps else None
+            if sweep is not None and not after_stamp(sweep.stamp, sweep.date, self._seed_stamp,
+                                                     self._seed_date):
+                sweep = None
+        if sweep is not None:
             self._control = {s: StateControl(s, ctl, owner, "sweep", sweep.date)
                              for s, (ctl, owner) in sweep.states.items()}
             self._base = ("sweep", sweep.seq_at)
         else:
             self._control = {s: StateControl(s, ctl, owner, "save", None)
                              for s, (ctl, owner) in (self._seed or {}).items()}
-            self._base = ("seed", self._seed_date)
+            self._base = ("reload", self._reload_seq) if self._stale else ("seed", self._seed_date)
         for _, change in self._changes:
             if self._applies(change):
                 self._lay(change)
@@ -529,4 +613,5 @@ class LiveFrontReader:
             tag=self.tag, date=self._date, numbers=self._numbers(), enemies=self._enemies,
             front=self._front, control=MappingProxyType(dict(self._control)),
             seed_date=self._seed_date, sweep_date=sweep.date if sweep else None,
-            seq=self._seq, _history=self._history)
+            seq=self._seq, _history=self._history, seed_stamp=self._seed_stamp,
+            seed_stale=self._stale, reload_seq=self._reload_seq, log_date=_iso(self._last_stamp))

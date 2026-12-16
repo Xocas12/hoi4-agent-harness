@@ -103,6 +103,37 @@ def test_sweep_effect_and_its_lines():
     assert state.count("llm_bridge_emit_owner_sweep = yes") == 1
 
 
+def test_verify_live_notes_never_use_the_console():
+    """Review of f2831ab: the only live check for the sweep ran `effect GER ...`, a console
+    command, and the harness never uses the console."""
+    for path in TOUCHED:
+        rows = text(path).splitlines()
+        for i, row in enumerate(rows):
+            if "VERIFY LIVE" not in row:
+                continue
+            note = [row]
+            for nxt in rows[i + 1:]:
+                if not nxt.strip().startswith("#"):
+                    break
+                note.append(nxt)
+            joined = " ".join(note)
+            assert not re.search(r"`(eval_)?effect\s", joined), (path.name, i + 1, joined)
+        assert "effect GER llm_bridge_emit_owner_sweep" not in text(path), path.name
+
+
+def test_sweep_does_not_rest_on_on_startup_alone():
+    """Review of f2831ab: no log shows on_startup firing on a load (0 boot lines in the real
+    game.log), so the docs claim is gone and a save never swept is swept on the first tick."""
+    assert "on every load" not in text(ON_ACTIONS)
+    flagged = block(code(LIVE), "llm_bridge_emit_owner_sweep")
+    assert re.search(r"OR = \{\s*has_global_flag = llmb_owner_sweep\s*"
+                     r"NOT = \{ has_global_flag = llmb_owner_swept \}\s*\}", flagged), flagged
+    assert flagged.index("set_global_flag = llmb_owner_swept") < flagged.index(
+        "llm_bridge_emit_owner_sweep_now = yes")
+    # the live check names the load case
+    assert "dated after the load" in text(LIVE) and "dated after the load" in text(ON_ACTIONS)
+
+
 def test_state_and_div_lines_carry_exactly_these_fields():
     state = log_fields(text(TELEMETRY), "state")
     assert state == [["date", "tag", "pp", "stab", "ws", "civ", "mil", "doc", "owned", "mp", "ai", "techs",
@@ -143,6 +174,7 @@ CITED = [
     ("is_core_of", "documentation/triggers_documentation.md", 5439, "## "),
     ("is_fully_controlled_by", "documentation/triggers_documentation.md", 5663, "## "),
     ("NOT", "documentation/triggers_documentation.md", 6648, "## "),
+    ("OR", "documentation/triggers_documentation.md", 7043, "## "),
     ("fuel_k", "dynamic_variables_documentation.md", 392, "### "),
     ("max_fuel_k", "dynamic_variables_documentation.md", 490, "### "),
     ("num_equipment", "dynamic_variables_documentation.md", 564, "### "),

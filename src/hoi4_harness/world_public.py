@@ -903,6 +903,12 @@ def _context_class():
 #: Views a look never takes from the cache: the world file follows game.log, ``changes`` and
 #: ``map`` are built from live data each time (baked.GameSight), ``everything`` is kept as text.
 UNCACHED = frozenset({"world", "changes", "map", "everything"})
+#: Views built from the save alone (the save's focuses, spirits, relations; the game's events):
+#: kept for the whole save. Every other view also reads live data (world.WorldObserver.query lays
+#: view_extras and the economy's top bar from the live GameState over the screen, builds the
+#: picture with intel_from(live state), and claims lists the war goals game.log says are being
+#: justified), so it is kept per save AND live tick: a new telemetry day renders it again.
+SAVE_ONLY = frozenset({"public", "spirits", "focus", "event"})
 #: What the watch thread renders after each new save, in this order, one at a time.
 PREWARM = (("focus", None), ("spirits", None), ("public", None), ("event", None),
            ("economy", None), ("fronts", None))
@@ -1011,6 +1017,13 @@ class WorldWatch:
         parts = _date_key(world.date)[:3]
         return f"{parts[0]:04d}-{parts[1]:02d}-{parts[2]:02d}" if len(parts) == 3 else None
 
+    def save_stamp(self) -> str | None:
+        """The save's own date with its hour ("1941.5.1.1"), for the live reader's seed: a flip
+        later on the save's own day is after the save. None before a save was read."""
+        with self._lock:
+            world = self._world
+        return world.date if world is not None and world.date else None
+
     def save_text(self) -> str:
         """The save read, as text (decoded once per save, as hooks.save_text decodes it)."""
         with self._lock:
@@ -1036,13 +1049,32 @@ class WorldWatch:
         key = self._seen
         if name_ in UNCACHED or key is None:
             return self._query(view, ident)
-        hit = self.cache.get(key, name_, ident)
+        slot = self._slot(name_, ident)
+        hit = self.cache.get(key, name_, slot)
         if hit is not None:
             return hit
         out = self._query(view, ident)
         if self._seen == key:                   # a newer save came in meanwhile: not this one's
-            self.cache.put(key, name_, ident, out)
+            self.cache.put(key, name_, slot, out)
         return out
+
+    def live_stamp(self) -> tuple | None:
+        """The live tick the live-dependent views were rendered at: the live state's date and
+        telemetry tick count. None without a live reader (then the save alone decides)."""
+        if self.state is None:
+            return None
+        try:
+            state = self.state()
+        except Exception:  # noqa: BLE001 - no live state: the save alone decides
+            return None
+        return (getattr(state, "date", None), getattr(state, "telemetry_ticks", None))
+
+    def _slot(self, view: str, ident: str | None):
+        """The cache slot: ``ident`` for a view from the save alone, ``(ident, live tick)`` for
+        one with live parts, so those parts are as new as the last telemetry tick."""
+        ident = ident or None
+        stamp = None if view in SAVE_ONLY else self.live_stamp()
+        return ident if stamp is None else (ident, stamp)
 
     def _query(self, view: str, ident: str | None) -> dict:
         """One screen: ``public`` from this module, any other view from ``own_query``."""
@@ -1115,7 +1147,7 @@ class WorldWatch:
         for view, ident in views:
             if self._stop.is_set() or self._seen != key or self._newer_than(key):
                 break
-            if self.cache.has(key, view, ident):
+            if self.cache.has(key, view, self._slot(view, ident)):
                 continue
             try:
                 self.query(view, ident)

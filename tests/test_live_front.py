@@ -182,11 +182,66 @@ def test_seed_takes_the_saves_own_date_format(log):
     reader = LiveFrontReader(log, "GER")
     reader.seed(SEED_CTL, SEED_OWN, "1941.5.1.1")             # PublicWorld.date, as the save writes it
     front = reader.poll()
-    assert front.seed_date == "1941-05-01"
-    assert front.control[1].source == "save" and front.control[2].source == "live"
+    assert front.seed_date == "1941-05-01" and front.seed_stamp == (1941, 5, 1, 1)
+    # Hour 23 of the save's day is after a save written at hour 1 (the review of f2831ab).
+    assert front.control[1].source == "live" and front.control[2].source == "live"
     # A controller the save does not give (not occupied) is the owner.
     reader.seed({}, {5: "ITA"}, "1941-05-01")
     assert reader.snapshot().control[5].controller == "ITA"
+
+
+def test_a_flip_later_on_the_saves_own_day_is_laid_on_the_map(log):
+    """Review of f2831ab: the autosave is written at hour 1; a flip at hour 12 that day is after it
+    and must reach the map and the changes since the save."""
+    write(log, [ctl("1941.05.01", 1, "GER", "SOV", hour=0), ctl("1941.05.01", 2, "GER", "SOV", hour=12)])
+    reader = LiveFrontReader(log, "GER")
+    reader.seed(SEED_CTL, SEED_OWN, "1941.5.1.1")
+    front = reader.poll()
+    assert front.control[1].source == "save"              # hour 0: before the save was written
+    assert (front.control[2].controller, front.control[2].source) == ("GER", "live")
+    assert [c.state for c in front.since_seed(front.changes_since(0))] == [2]
+
+
+def _ticked(day: str) -> str:
+    return f"{stamp(day)}LLMB|v5|army|tag=GER|divisions=500|delegated=0"
+
+
+def test_a_reload_to_before_the_save_takes_the_sweep_after_it(log):
+    """Review of f2831ab: loading a save older than the seeded one kept the abandoned timeline,
+    because the post-load sweep (dated before the save) and the flips after it were thrown away."""
+    reader = LiveFrontReader(log, "GER")
+    reader.seed({5: "GER", 6: "GER", 7: "SOV"}, {5: "GER", 6: "GER", 7: "SOV"}, "1941.5.1.1")
+    write(log, [_ticked("1941.05.20")])
+    reader.poll()
+    write(log, sweep("1941.04.10", [(5, "SOV", "SOV"), (6, "GER", "GER"), (7, "SOV", "SOV")])
+          + [ctl("1941.04.11", 6, "SOV", "GER", owner="GER")])
+    front = reader.poll()
+    assert reader.reloads == 1 and front.seed_stale
+    assert (front.control[5].controller, front.control[5].source) == ("SOV", "sweep")
+    assert (front.control[6].controller, front.control[6].source) == ("SOV", "live")
+    assert [c.state for c in front.since_seed(front.changes_since(0))] == [6]
+
+
+def test_a_reload_to_before_the_save_with_no_sweep_lays_every_later_flip(log):
+    reader = LiveFrontReader(log, "GER")
+    reader.seed({5: "GER", 6: "GER"}, {5: "GER", 6: "GER"}, "1941.5.1.1")
+    write(log, [_ticked("1941.05.20"), _ticked("1941.04.10"), ctl("1941.04.11", 6, "SOV", "GER")])
+    front = reader.poll()
+    assert front.seed_stale and front.control[6].controller == "SOV"
+    assert front.control[5].source == "save"                # no sweep: the save is all there is
+    # Once the log passes the save's stamp, the save is taken as this timeline's again.
+    write(log, [_ticked("1941.05.02")])
+    front = reader.poll()
+    assert not front.seed_stale and front.control[6].source == "save"
+
+
+def test_a_reload_that_stays_after_the_save_keeps_the_save(log):
+    reader = LiveFrontReader(log, "GER")
+    reader.seed({5: "GER"}, {5: "GER"}, "1941.5.1.1")
+    write(log, [_ticked("1941.05.20"), _ticked("1941.05.10"), ctl("1941.05.11", 5, "SOV", "GER")])
+    front = reader.poll()
+    assert reader.reloads == 1 and not front.seed_stale
+    assert front.control[5].controller == "SOV"
 
 
 def test_reseed_replays_newer_changes_and_keeps_history(log):

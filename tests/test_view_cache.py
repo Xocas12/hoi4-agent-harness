@@ -200,3 +200,47 @@ def test_every_look_names_its_save_and_a_failed_read_keeps_the_last_good_cache(t
     again = sight.lookup("economy", None)
     assert counter.calls == []                        # still served from the last good save
     assert again["save_date"] == "1937-06-01" and "cut short" in again["save_note"]
+
+
+class LiveState:
+    """OwnView._state's surface: the live date and telemetry tick the live views read."""
+
+    def __init__(self):
+        self.date, self.telemetry_ticks = "1937-06-02", 10
+
+    def __call__(self):
+        return self
+
+
+class LiveEconomy:
+    """own_query whose economy screen carries the live top bar, as world.WorldObserver._economy_live
+    does, and counts its renders."""
+
+    def __init__(self, state):
+        self.state, self.stab, self.calls = state, 64.0, []
+
+    def __call__(self, view, ident):
+        self.calls.append(view)
+        return {"view": view, "stability": f"{self.stab:.1f}% (top bar, {self.state.date})"}
+
+
+def test_live_parts_of_a_cached_view_follow_the_live_tick(tmp_path):
+    """Review of f2831ab: a view with live parts (economy's top bar, view_extras, intel bands,
+    claims) was cached for the whole save, so its live numbers froze for up to a month."""
+    state = LiveState()
+    live = LiveEconomy(state)
+    watch = P.WorldWatch(tmp_path, None, "GER", me="SOV", own_query=live, state=state)
+    _save(tmp_path)
+    assert watch.check()
+    watch.prewarm()
+    sight = baked.GameSight(watch)
+    sight.ready.set()
+    first = sight.lookup("economy", None)
+    assert first["stability"] == "64.0% (top bar, 1937-06-02)"
+    renders = len(live.calls)
+    assert sight.lookup("economy", None)["stability"] == first["stability"]
+    assert len(live.calls) == renders                 # same tick: from the cache
+    live.stab, state.date, state.telemetry_ticks = 31.0, "1937-06-25", 33
+    assert sight.lookup("economy", None)["stability"] == "31.0% (top bar, 1937-06-25)"
+    # A view from the save alone stays cached across ticks.
+    assert "public" in P.SAVE_ONLY and watch.cache.has(watch.save_key, "public", None)

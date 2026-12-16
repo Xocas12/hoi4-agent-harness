@@ -8,15 +8,21 @@
 # as they are: events are what wake the planner early, and they are cheap.
 
 on_actions = {
-	# on_startup fires on a new game and on every load (common/on_actions/_documentation.md:8):
-	# the map the save had is the map from here on, so the owner sweep runs at once.
+	# on_startup (common/on_actions/_documentation.md:8; the entry is the name only, it says
+	# nothing about loads). NOT SEEN LIVE: whether it fires when a save is loaded. The boot line
+	# below has been in the installed mod since 2026-11-29 and the real game.log of 12-16 (one
+	# session launched from a 1936 save, 4 reloads) holds no LLMB|v5|boot line at all, so either it
+	# does not fire on a load or it fires before the harness countries qualify. Nothing relies on it
+	# alone: llm_bridge_emit_owner_sweep also sweeps once on a save that has never been swept, and
+	# the reader (src/hoi4_harness/live_front.py) keeps a usable map after a reload with no sweep.
 	on_startup = {
 		effect = {
 			# Owner sweep (live front tier): set_global_flag is scope any (documentation/effects_
 			# documentation.md:7087). The next harness state tick prints every state's owner and
 			# controller once and clears the flag (llm_bridge_live.txt, llm_bridge_emit_owner_sweep).
-			# VERIFY LIVE: after this fires, one `own` run (ownbegin ... ownend|n=) follows on the next
-			# daily tick, and only one however many harness countries tick.
+			# VERIFY LIVE (no console): load a save, let one daily tick pass, then read game.log for a
+			# boot line and one `own` run (ownbegin ... ownend|n=) dated after the load, and only one
+			# however many harness countries tick.
 			set_global_flag = llmb_owner_sweep
 			every_country = {
 				limit = { llm_bridge_is_harness = yes }
@@ -187,7 +193,8 @@ on_actions = {
 	#   on_civil_war_end      common/on_actions/_documentation.md:43
 	#   on_release_as_free    common/on_actions/_documentation.md:47
 	#   on_release_as_puppet  common/on_actions/_documentation.md:48
-	# VERIFY LIVE: as on_startup.
+	# VERIFY LIVE (no console): they fire rarely; when one did, game.log holds an ownbegin ... ownend
+	# run on the next daily tick.
 	on_civil_war_end = {
 		effect = {
 			set_global_flag = llmb_owner_sweep

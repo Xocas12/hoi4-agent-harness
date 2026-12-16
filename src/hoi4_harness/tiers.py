@@ -34,6 +34,8 @@ FRONT_STATES_SHOWN = 8
 MAP_NAMES_SHOWN = 5
 NEIGHBOURS_SHOWN = 10
 NEWS_SHOWN = 15
+#: Days this country's last live line may trail the log's newest line before tier A says so.
+STALE_DAYS = 2
 MAJORS = ("GER", "SOV", "ENG", "FRA", "ITA", "JAP", "USA")
 #: The views of tier B, for the pointer.
 TIER_B_VIEWS = ("everything", "map", "changes")
@@ -186,6 +188,19 @@ def net_changes(changes: Iterable) -> dict[int, tuple[str, str]]:
     return {s: (first[s], last[s]) for s in last if first[s] != last[s]}
 
 
+def map_changes(front, cursor: int) -> list:
+    """The control changes after ``cursor``; from the start (0), only those the save does not
+    have (LiveFront.since_seed; a stand-in without it: dated after the save's day)."""
+    changes = front.changes_since(cursor)
+    if not cursor:
+        since_seed = getattr(front, "since_seed", None)
+        if callable(since_seed):
+            return since_seed(changes)
+        if front.seed_date:
+            return [c for c in changes if c.date > front.seed_date]
+    return changes
+
+
 def map_lines(net: Mapping[int, tuple[str, str]], me: str, labels: Mapping[int, str]) -> list[str]:
     """Grouped by (to, from), your own first, then the largest groups."""
     groups: dict[tuple[str, str], list[int]] = {}
@@ -258,7 +273,7 @@ def news_lines(notes: list[str] | None) -> list[str]:
         return []
     wars = [n for n in notes if n.startswith("war:")][::-1]
     chosen = (wars + [n for n in notes if not n.startswith("war:")][::-1])
-    more = [f"and {len(chosen) - NEWS_SHOWN} older"] if len(chosen) > NEWS_SHOWN else []
+    more = [f"and {len(chosen) - NEWS_SHOWN} older: look news"] if len(chosen) > NEWS_SHOWN else []
     return chosen[:NEWS_SHOWN] + more
 
 
@@ -299,6 +314,14 @@ def build_tier_a(front, live_text: str | None, watch, cursor: int, notes: list[s
         head += (" The newest save is still being read (or there is none), so the map below is "
                  "the live lines only; look \"everything\" later.")
     parts = [head[:BUDGET["head"]]]
+    log_date = getattr(front, "log_date", None) if front is not None else None
+    behind = _days(live_date, log_date)
+    if behind is not None and behind >= STALE_DAYS:
+        # Review of f2831ab: SOV's last line was 05-02 in a log running to 05-14, and tier A
+        # still called it "now".
+        parts.append(f"STALE: {getattr(front, 'tag', 'your country')}'s last live line is {behind} "
+                     f"days older than the newest line in the log ({log_date}); the mod may no "
+                     "longer be ticking for this country, so the numbers above are that old.")
     new_cursor = cursor
     if front is not None:
         bar = top_bar(front.numbers)
@@ -316,21 +339,23 @@ def build_tier_a(front, live_text: str | None, watch, cursor: int, notes: list[s
             parts += _section("Wars:", war_lines(front.enemies, intel, live_date), BUDGET["wars"],
                               "public")
         parts += _section("Front:", front_lines(front, labels), BUDGET["front"], "fronts")
-        changes = front.changes_since(cursor)
-        if not cursor and front.seed_date:
-            changes = [c for c in changes if c.date > front.seed_date]
-        net = net_changes(changes)
+        net = net_changes(map_changes(front, cursor))
         title = "Map since you last looked:" if cursor else "Map since the save:"
-        parts += _section(title, map_lines(net, front.tag, labels), BUDGET["map"], "map")
+        # The cursor moves past every change below, so what the budget cuts must stay reachable:
+        # "map id=since:<cursor>" lists the same changes in full.
+        parts += _section(title, map_lines(net, front.tag, labels), BUDGET["map"],
+                          f"map id=since:{cursor}")
         world = _with_live_control(getattr(watch, "world", None), front)
         parts += _section("Neighbours and majors:", neighbour_lines(front, net, world, names, other),
                           BUDGET["neighbours"], "map id=TAG")
         new_cursor = max(cursor, front.seq)
+    # The notes are consumed once shown: what the budget cuts stays in the "news" view.
     parts += _section("News since you looked (wars first, newest first):", news_lines(notes),
-                      BUDGET["news"], "")
+                      BUDGET["news"], "news")
     text = "\n".join(parts)
     if len(text) > TIER_A_CHARS:
-        text = text[:TIER_A_CHARS - 12].rsplit("\n", 1)[0] + "\n  ...(cut)"
+        tail = f"\n  ...(cut: look news, map id=since:{cursor})"
+        text = text[:TIER_A_CHARS - len(tail)].rsplit("\n", 1)[0] + tail
     return text, new_cursor
 
 
@@ -346,6 +371,7 @@ def tier_b_pointer(sight) -> str:
     gap = _days(saved, live)
     age = f", {gap} days before the live date" if gap and gap > 0 else ""
     name = f" ({path.name})" if path is not None else ""
-    return (f"Everything else is in the save of {saved}{name}{age}, read once and cached, so a look "
-            f"costs nothing: look \"everything\" (id={'|'.join(EVERYTHING_IDS)}), \"map\" (live control, "
+    return (f"Everything else is in the save of {saved}{name}{age}, read once and kept, so a "
+            "screen opened again is quick (one with live numbers is rendered again each game "
+            f"day): look \"everything\" (id={'|'.join(EVERYTHING_IDS)}), \"map\" (live control, "
             "id=TAG), \"changes\" (what changed in what you looked at before) or any screen.")

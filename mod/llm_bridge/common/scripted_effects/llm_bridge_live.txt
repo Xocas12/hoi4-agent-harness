@@ -39,19 +39,33 @@
 # country to tick after the flag is set prints the sweep and clears the flag: one sweep per
 # trigger, about 1,081 own lines on vanilla 1.20, however many harness countries there are.
 #
-# llm_bridge_emit_owner_sweep runs only while the flag is set; llm_bridge_emit_owner_sweep_now
-# prints unconditionally, for the check below and for a harness that wants a fresh map.
+# llm_bridge_emit_owner_sweep runs while llmb_owner_sweep is set, and once on a save that has
+# never been swept (no llmb_owner_swept yet; the flag is kept in the save): on_startup is not
+# seen to fire on a load (llm_bridge_on_actions.txt), so the first tick of a campaign that
+# installs this mod sweeps regardless. A reload to a save that was swept before is not detected
+# here; the reader (live_front.py) then keeps the save with every change since the reload on top.
+# llm_bridge_emit_owner_sweep_now prints unconditionally; nothing calls it but the effect above.
 #
-# VERIFY LIVE (before relying on it; HOI4 crashed on new script before, scout item 9): run
-# `effect GER llm_bridge_emit_owner_sweep_now` (`effect GER llm_bridge_emit_owner_sweep` prints
-# nothing unless llmb_owner_sweep is set, as it is after a load), then let one daily and one
-# weekly tick pass. Expect one ownbegin, n own lines with numeric state= and tag owner=/ctl=,
-# and one ownend with the same n; no "[?" left in any of them; no second sweep the same day.
+# Tokens beyond the list above: OR documentation/triggers_documentation.md:7043 and NOT
+# documentation/triggers_documentation.md:6648 (both scope any).
+#
+# VERIFY LIVE (before relying on it; HOI4 crashed on new script before, scout item 9). No console,
+# ever: install the mod, start or load a save, let one daily and one weekly tick pass, then read
+# game.log. Expect ctl lines for any flip, the state line's new fields and the div line's owner=,
+# core=, cont= as numbers or tags (no "[?"), and one ownbegin, n own lines with numeric state= and
+# tag owner=/ctl=, and one ownend with the same n, dated after the load; no second sweep the same
+# day. A peace conference, an annexation, a civil war's end or a release prints another.
 
 llm_bridge_emit_owner_sweep = {
 	if = {
-		limit = { has_global_flag = llmb_owner_sweep }
+		limit = {
+			OR = {
+				has_global_flag = llmb_owner_sweep
+				NOT = { has_global_flag = llmb_owner_swept }
+			}
+		}
 		clr_global_flag = llmb_owner_sweep
+		set_global_flag = llmb_owner_swept
 		llm_bridge_emit_owner_sweep_now = yes
 	}
 }
