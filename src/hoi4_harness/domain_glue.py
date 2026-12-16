@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import hooks
+from .adapters import savegame as sg
 
 # --- -----------------------------------------------------------
 
@@ -131,9 +132,21 @@ def save_text_of(ctx) -> str:
 
 
 def _pseudo_path(text: str) -> Path:
-    # Not a file: a key unique to this save's text, so the plugin caches keyed on the path never
-    # serve one save's picture for another.
-    return Path(f"<save-{zlib.crc32(text[:262144].encode('utf-8', 'replace')):08x}-{len(text)}>")
+    """An empty marker file named after this save's text: the plugin caches key on the path's
+    name, size and mtime, so they hit for the same save and never serve one save for another.
+    The views read the text from the context, never from this file."""
+    import tempfile
+
+    name = f"save-{zlib.crc32(text[:262144].encode('utf-8', 'replace')):08x}-{len(text)}.marker"
+    folder = Path(tempfile.gettempdir()) / "hoi4_harness_pages"
+    path = folder / name
+    try:
+        if not path.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"")
+    except OSError:
+        return Path(f"<{name}>")
+    return path
 
 
 def view_context(ctx) -> hooks.ViewContext:
@@ -177,3 +190,23 @@ def save_date(text: str) -> str:
     return f"{int(y):04d}-{int(m):02d}-{int(d):02d}"
 
 
+
+
+# --- the save, read once per (save, country) ------------------------------------------------------
+
+_BLOCKS: dict[tuple, dict] = {}
+
+
+def _key(text: str) -> tuple:
+    return (zlib.crc32(text[:262144].encode("utf-8", "replace")), len(text))
+
+
+def own_block(text: str, tag: str) -> dict:
+    """The country's parsed save block, cached per save (one parse for every page and for
+    espionage.picture)."""
+    key = (*_key(text), tag.upper())
+    if key not in _BLOCKS:
+        if len(_BLOCKS) > 8:
+            _BLOCKS.clear()
+        _BLOCKS[key] = sg.country_block(text, tag.upper()) or {}
+    return _BLOCKS[key]

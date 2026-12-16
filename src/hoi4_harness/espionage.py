@@ -707,7 +707,9 @@ def picture(ctx) -> Picture | None:
     text = ctx.text()
     if not text:
         return None
-    block = sg.country_block(text, ctx.tag) or {}
+    from .domain_glue import own_block
+
+    block = own_block(text, ctx.tag)
     order = F.country_order(text)
     networks = []
     if ctx.tag in order:
