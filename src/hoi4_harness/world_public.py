@@ -756,6 +756,12 @@ def government(world: PublicWorld, names: dict[str, str], me: str, politics: dic
     return "\n".join(lines)
 
 
+#: Tag -> the name the game shows, from the newest save read (world.country_label uses it, so
+#: the own picture and the public world call a country the same: live 12-16 one said "Estonia
+#: split-off (D05)" and the other "Vapsid Estonia (D05)").
+SHOWN: dict[str, str] = {}
+
+
 def shown_names(world: PublicWorld, names: dict[str, str]) -> dict[str, str]:
     """Tag -> the name every fact uses for it (``name``), to tell a rename from a change."""
     return {tag: name(world, names, tag) for tag in world.countries}
@@ -933,6 +939,7 @@ class WorldWatch:
         self._seen, self._tries = mark, {}
         now = facts(world, self.names, self.start_owners)
         shown = shown_names(world, self.names)
+        SHOWN.update({t: display_name(world, self.names, t) for t in world.countries})
         text = brief(world, self.names, self.other, self.start_owners, self.labels, me=self.me)
         if self.own is not None:
             try:

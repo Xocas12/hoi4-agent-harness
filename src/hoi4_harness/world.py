@@ -1094,9 +1094,11 @@ def country_names(index) -> dict[str, str]:
 def country_label(index, world, tag: str, more: str = "") -> str:
     """``Germany (GER)``; a civil-war tag reads ``Latvia split-off (D04)``. ``more`` goes inside
     the brackets after the tag."""
+    from .world_public import SHOWN
+
     names = country_names(index)
     parent = (getattr(world, "dynamic", {}) or {}).get(tag)
-    name = f"{names.get(parent, parent)} split-off" if parent else names.get(tag)
+    name = SHOWN.get(tag) or (f"{names.get(parent, parent)} split-off" if parent else names.get(tag))
     inner = tag + (f"; {more}" if more else "")
     return f"{name} ({inner})" if name else (f"{tag} ({more})" if more else tag)
 
