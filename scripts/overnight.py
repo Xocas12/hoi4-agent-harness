@@ -1831,9 +1831,10 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
                     log(json.dumps(result.to_json(), default=str))
             options = _load(rig.options)
             game_rig = rig
-            if not any(k == "P1" and v["result"] == "PASS" for k, v in options.items()):
-                if args.no_fallback:
-                    stopped = "P1 (-userdir) did not pass and the live_setup fallback is off"
+            p1 = (options.get("P1") or {}).get("result")
+            if p1 != "PASS":
+                stopped = fallback_refusal(p1, allowed=args.allow_fallback)
+                if stopped:
                     return 2
                 backup = fallback_prepare(rig, real_user, log=log)
                 rig.write_state(fallback_backup=backup)
@@ -1869,6 +1870,20 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
         down = teardown(rig, ops, real_user=real_user, tags=tags, log=log)
         report = write_report(rig, checks=checks, night=night, down=down, stopped=stopped)
         log(f"rig: report at {report}")
+
+
+def fallback_refusal(p1: str | None, *, allowed: bool) -> str | None:
+    """Why the night must stop instead of using the person's own folder, or None to go on. Only a
+    recorded P1 FAIL (``-userdir`` seen not to isolate) may enter the fallback, and only with the
+    owner's ``--allow-fallback``. A P1 that was refused (person active, a game running), ERROR,
+    INCONCLUSIVE, or missing (``--skip-probes`` on another day's rig folder) proves nothing about
+    ``-userdir`` and stops the night."""
+    if p1 != "FAIL":
+        return (f"P1 (-userdir) has no PASS and no FAIL in this rig folder (recorded: {p1 or 'nothing'}); "
+                "the night stops rather than use the person's folder")
+    if not allowed:
+        return "P1 (-userdir) failed and the live_setup fallback needs --allow-fallback (owner confirmation)"
+    return None
 
 
 def fallback_prepare(rig: Rig, real_user: Path, *, log: Callable[[str], None] = print) -> str:
@@ -1936,7 +1951,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--autosave", choices=AUTOSAVE_CHOICES, default="DAILY")
     run.add_argument("--probes", nargs="*", default=["p1", "p2", "p3", "p4", "p5", "p6"])
     run.add_argument("--skip-probes", action="store_true", help="use the existing launch-options.json")
-    run.add_argument("--no-fallback", action="store_true", help="stop if P1 fails (no live_setup)")
+    run.add_argument("--allow-fallback", action="store_true",
+                     help="the owner's confirmation: if P1 FAILS, run in the person's folder after "
+                          "live_setup prepare (default: stop)")
     run.add_argument("--idle-until", default="01:00")
     run.add_argument("--until", default="06:30")
     run.add_argument("--baseline-minutes", type=float, default=30.0)

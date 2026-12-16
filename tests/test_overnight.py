@@ -614,3 +614,58 @@ def test_baseline_speed_ignores_the_main_menus_1936_lines():
     metrics = ov.baseline_metrics(lines_of(*rows))
     assert metrics["seconds_per_game_day"] == 180.0
     assert metrics["boot_tags"] == ["GER"]
+
+
+# --- review fixes: the real-playset fallback only on a recorded P1 FAIL, and only when allowed ------------
+
+def _no_prepare(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(ov, "fallback_prepare", lambda *a, **k: calls.append("PREPARE") or "x")
+    return calls
+
+
+def test_a_refused_p1_stops_the_night_instead_of_using_the_persons_folder(tmp_path, real_user, no_keep_awake,
+                                                                         monkeypatch):
+    calls = _no_prepare(monkeypatch)
+    rig = ov.Rig(tmp_path / "rig")
+    ops = FakeOps(real_user, FakeGame())
+    seq = iter([10_000.0] + [30.0] * 1000)              # idle at preflight, then the mouse moves
+    ops.idle_seconds = lambda: next(seq)
+    args = ov.build_parser().parse_args(["run", "--no-claude-check", "--spend-cap-usd", "5",
+                                         "--probes", "p1", "--baseline-minutes", "1", "--allow-fallback"])
+    assert ov.run_night(rig, ops, args, real_user=real_user, log=lambda _: None) == 2
+    assert calls == [] and not any(a[0] == "REAL" for a in ops.launches)
+    assert "no PASS and no FAIL" in (rig.root / "report.md").read_text()
+
+
+def test_skip_probes_with_no_recorded_p1_stops(tmp_path, real_user, no_keep_awake, monkeypatch):
+    calls = _no_prepare(monkeypatch)
+    rig = ov.Rig(tmp_path / "rig")
+    ops = FakeOps(real_user, FakeGame())
+    code = ov.run_night(rig, ops, night_args("--allow-fallback"), real_user=real_user, log=lambda _: None)
+    assert code == 2
+    assert calls == [] and not ops.launches
+
+
+@pytest.mark.parametrize("p1", ["ERROR", "INCONCLUSIVE", "SKIP"])
+def test_a_p1_that_did_not_fail_never_enters_the_fallback(tmp_path, real_user, no_keep_awake, monkeypatch,
+                                                          p1):
+    calls = _no_prepare(monkeypatch)
+    rig = ov.Rig(tmp_path / "rig")
+    ov._write_json(rig.options, {"P1": {"result": p1, "reason": "", "args": []}})
+    assert ov.run_night(rig, FakeOps(real_user, FakeGame()), night_args("--allow-fallback"),
+                        real_user=real_user, log=lambda _: None) == 2
+    assert calls == []
+
+
+def test_a_p1_fail_enters_the_fallback_only_with_allow_fallback(tmp_path, real_user, no_keep_awake,
+                                                                monkeypatch):
+    calls = _no_prepare(monkeypatch)
+    rig = ov.Rig(tmp_path / "rig")
+    ov._write_json(rig.options, {"P1": {"result": "FAIL", "reason": "", "args": []}})
+    assert ov.run_night(rig, FakeOps(real_user, FakeGame()), night_args(),
+                        real_user=real_user, log=lambda _: None) == 2
+    assert calls == [] and "--allow-fallback" in (rig.root / "report.md").read_text()
+    ov.run_night(rig, FakeOps(real_user, FakeGame()), night_args("--allow-fallback"),
+                 real_user=real_user, log=lambda _: None)
+    assert calls == ["PREPARE"]

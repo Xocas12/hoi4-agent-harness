@@ -80,14 +80,17 @@ not be taken as the originals.
 ### Fallback when P1 fails
 
 The owner's decision: if `-userdir` is not honoured, the night may use the person's folder after
-a backup. `run` then:
+a backup, with `--allow-fallback`. `run` then:
 1. copies `continue_game.json` and `save games/autosave.hoi4` too, because the game rewrites them;
 2. runs `live_setup.py prepare --apply --record <rig>/phase0/live_setup.json`;
 3. re-runs P2, P4, P3 and P6 against the real folder (`launch-options-fallback.json`);
 4. at teardown, runs `live_setup.py restore --apply --backup <the recorded name>`. It never uses
    a default restore. It then re-hashes every file against Phase 0.
 
-`--no-fallback` stops the night instead.
+The fallback is opt-in: `run` enters it only when `launch-options.json` records P1 as
+`FAIL` and `--allow-fallback` was given (the owner's confirmation). A P1 that was refused (the
+person was active, a game was running), ERROR, INCONCLUSIVE, SKIP or missing (`--skip-probes`
+against a rig folder with no P1, e.g. another day's folder) stops the night instead.
 
 `live_setup.py` changed for this:
 - `restore` refuses to run without `--backup NAME`. On 2026-12-15 the newest prepare backup held
