@@ -370,3 +370,54 @@ def test_session_serves_two_countries_from_one_log_and_delivers_baked_orders(tmp
     assert isinstance(refused, NotReady) and "no live op" in refused.reason
     stats = session.stats()
     assert stats["SOV"]["acks"] == 1 and stats["GER"]["acks"] == 1
+
+
+def _session(game, tmp_path, tags=("SOV",)):
+    return memchannel.Session(game.mem, list(tags), game.new_lines, None, tmp_path / "run",
+                              clock=game.clock(), sleep=game.sleeper(1))
+
+
+def test_stage_watch_survives_a_rehash_and_a_reload_without_writing_orders(tmp_path):
+    import random
+
+    game = FakeGame(("SOV",), seed=53)
+    game.advance(2)
+    session = _session(game, tmp_path)
+    events = {80: lambda: game.grow("SOV", 80), 200: game.reload}
+
+    def sleep(_s):
+        game.advance(1)
+        action = events.pop(game.vm.hour, None)
+        if action:
+            action()
+
+    report = memchannel.run_stage(session, "watch", tag="SOV", hours=300, clock=game.clock(),
+                                  sleep=sleep, rng=random.Random(1))
+    assert report["passed"], report
+    assert report["game_hours"] >= 300 and report["beacon_checks"] > 250
+    assert report["mismatches"] == 1                     # the rehash; the reload shows as a disc line
+    assert report["searches"] == 4 and report["failed_searches"] == 0
+    # read-only stage: the only writes are the discovery marks (done, rediscover)
+    values = {memchannel.decode(d, "i32x1000") for _, d in game.mem.writes}
+    assert values <= {float(modgen.MB_DONE), float(modgen.MB_REDISCOVER)}
+
+
+def test_stage_echo_two_hundred_posts(tmp_path):
+    import random
+
+    game = FakeGame(("SOV", "GER"), seed=59)
+    game.advance(2)
+    session = _session(game, tmp_path, ("SOV", "GER"))
+    report = memchannel.run_stage(session, "echo", tag="SOV", posts=200, clock=game.clock(),
+                                  sleep=game.sleeper(1), rng=random.Random(2))
+    assert report["passed"], report
+    assert report["acks"] == 200 and report["p99_hours"] <= 2 and report["bad"] == []
+
+
+def test_cli_refuses_a_pid_outside_pids_json(tmp_path, capsys):
+    pids = tmp_path / "pids.json"
+    pids.write_text("[]", encoding="utf-8")
+    code = memchannel.main(["discover", "--pid", "1", "--pids", str(pids), "--save", str(tmp_path / "s"),
+                            "--log", str(tmp_path / "g.log"), "--mod", str(tmp_path), "--run",
+                            str(tmp_path / "run"), "--tag", "SOV"])
+    assert code == 2 and '"passed": false' in capsys.readouterr().out

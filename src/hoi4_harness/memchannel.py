@@ -920,3 +920,135 @@ class Session:
     def stats(self) -> dict[str, dict]:
         return {tag: dict(vars(ch.stats), state=ch.state, reason=ch.reason, encoding=ch.encoding)
                 for tag, ch in self.channels.items()}
+
+
+# --- the night's stages (overnight S8): python -m hoi4_harness.memchannel ---------------------------
+
+
+def _percentile(values: list[float], q: float) -> float | None:
+    values = sorted(v for v in values if v is not None)
+    if not values:
+        return None
+    return values[min(len(values) - 1, max(0, int(round(q * len(values))) - 1))]
+
+
+def run_stage(session: Session, stage: str, *, tag: str, hours: int = 500, posts: int = 200,
+              order: dict | None = None, discover_s: float = 900.0, step_s: float = 0.05,
+              clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+              rng=None) -> dict:
+    """One S8 stage; returns the report (also what ``main`` prints).
+
+    * ``discover``: find the registers. PASS: ready, one cell per register.
+    * ``watch``: discover, then read the beacon every poll for ``hours`` game hours; never write.
+      PASS: 0 beacon mismatches outside re-searches that found the cells again.
+    * ``echo``: discover, then ``posts`` op-1 posts with a random a0. PASS: every ack echoes a0
+      and seq, p99 <= 2 game hours.
+    * ``order``: one baked order through ``deliver_order``. PASS: ok=1 in the ack line.
+    """
+    import random
+
+    rng = rng or random.Random()
+    ch = session.channels[tag.upper()]
+    report: dict = {"stage": stage, "tag": tag.upper()}
+    deadline = clock() + discover_s
+    while clock() < deadline and not session.ready(tag):
+        session.poll()
+        if ch.state == "disabled":
+            break
+        sleep(step_s)
+    report["ready"] = ch.ready()
+    report["encoding"] = ch.encoding
+    report["cells"] = {r: hex(a) for r, a in ch.cells.items()}
+    report["scan_seconds"] = [round(s, 2) for s in ch.stats.scan_seconds]
+    report["scanned_gb"] = round(ch.stats.scanned_bytes / 1e9, 2)
+    if not ch.ready():
+        report.update(passed=False, reason=ch.reason)
+        return report
+    if stage == "discover":
+        report["passed"] = len(ch.cells) == len(REGISTERS)
+    elif stage == "watch":
+        first = ch._newest_hour()
+        rehits = 0
+        while True:
+            session.poll()
+            if ch.ready():
+                ch.check_beacon()
+            elif ch.state == "disabled":
+                break
+            else:
+                rehits += 1
+            now = ch._newest_hour()
+            if first is not None and now is not None and now - first >= hours:
+                break
+            sleep(step_s)
+        report.update(game_hours=(ch._newest_hour() or 0) - (first or 0),
+                      beacon_checks=ch.stats.beacon_checks, mismatches=ch.stats.beacon_mismatches,
+                      searches=ch.stats.searches, failed_searches=ch.stats.failed_searches)
+        report["passed"] = ch.ready() and ch.stats.failed_searches == 0
+    elif stage == "echo":
+        hours_taken, walls, bad = [], [], []
+        for i in range(posts):
+            a0 = rng.randrange(1, MAX_CELL)
+            got = ch.post(OP_ECHO, [a0, i])
+            if not isinstance(got, Ack) or got.args[0] != a0 or got.ok != 1:
+                bad.append({"i": i, "got": repr(got)[:200]})
+                if not ch.ready():
+                    deadline = clock() + discover_s
+                    while clock() < deadline and not ch.ready() and ch.state != "disabled":
+                        session.poll()
+                        sleep(step_s)
+                continue
+            hours_taken.append(got.game_hours)
+            walls.append(got.wall_s)
+        report.update(posts=posts, acks=len(walls), bad=bad[:10],
+                      p50_hours=_percentile(hours_taken, 0.5), p99_hours=_percentile(hours_taken, 0.99),
+                      p50_wall_s=_percentile(walls, 0.5), p99_wall_s=_percentile(walls, 0.99))
+        p99 = report["p99_hours"]
+        report["passed"] = not bad and p99 is not None and p99 <= 2
+    elif stage == "order":
+        got = session.deliver_order(tag, order or {})
+        report["result"] = repr(got)
+        report["passed"] = isinstance(got, Ack) and got.ok == 1
+    else:
+        raise ValueError(f"unknown stage {stage!r}")
+    return report
+
+
+OP_ECHO = 1
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    import argparse
+
+    p = argparse.ArgumentParser(prog="python -m hoi4_harness.memchannel",
+                                description="The live mailbox's overnight stages (S8).")
+    p.add_argument("stage", choices=("discover", "watch", "echo", "order"))
+    p.add_argument("--pid", type=int, required=True)
+    p.add_argument("--pids", type=Path, action="append", required=True, help="pids.json (repeatable)")
+    p.add_argument("--save", type=Path, required=True, help="the text, non-ironman save the game runs")
+    p.add_argument("--log", type=Path, required=True, help="the rig's game.log")
+    p.add_argument("--mod", type=Path, required=True, help="the installed llm_bridge mod")
+    p.add_argument("--run", type=Path, required=True)
+    p.add_argument("--tag", required=True)
+    p.add_argument("--tags", default="", help="every harness country (comma separated)")
+    p.add_argument("--hours", type=int, default=500)
+    p.add_argument("--posts", type=int, default=200)
+    p.add_argument("--order", default="", help='a baked order as JSON for the "order" stage')
+    args = p.parse_args(argv)
+    tags = [t for t in (args.tags or args.tag).upper().split(",") if t]
+    try:
+        session = Session.start(pid=args.pid, pid_files=args.pids, save=args.save, game_log=args.log,
+                                tags=tags, mod_dir=args.mod, run_dir=args.run)
+    except ChannelError as exc:
+        print(json.dumps({"stage": args.stage, "passed": False, "reason": str(exc)}))
+        return 2
+    report = run_stage(session, args.stage, tag=args.tag, hours=args.hours, posts=args.posts,
+                       order=json.loads(args.order) if args.order else None)
+    args.run.mkdir(parents=True, exist_ok=True)
+    (args.run / f"memchannel-{args.stage}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    print(json.dumps(report))
+    return 0 if report.get("passed") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
