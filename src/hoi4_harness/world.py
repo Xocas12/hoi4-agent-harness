@@ -42,6 +42,11 @@ DEFAULT_INTEL = None
 MAX_COUNTRIES = 16
 #: A save older than this many days before the game's date is another moment, not this one.
 STALE_DAYS = 62
+#: How far a save may be dated after the last log line and still be this moment: the log's date
+#: moves only on a telemetry tick (daily by default, every N days with --telemetry-hours, up to
+#: cadence.SLOW_DAYS' 30), so the autosave of the 1st can be up to one interval ahead of it.
+#: Further ahead is a save of another, later game left in the folder.
+LOG_LAG_DAYS = 31
 _BUILDINGS = {"industrial_complex": "civ", "arms_factory": "mil", "dockyard": "dock",
               "infrastructure": "infra"}
 
@@ -1332,8 +1337,9 @@ def _date_key(date: str | None) -> tuple[int, ...]:
 
 
 def newest_save(save_dir: Path, game_date: str | None, player: str | None = None) -> Path | None:
-    """The newest text save that belongs to this moment of this campaign: written last, not after
-    the game's date, not more than STALE_DAYS before it, and (when known) the same player."""
+    """The newest text save that belongs to this moment of this campaign: written last, not more
+    than LOG_LAG_DAYS after the game's date (the log's date trails the game by up to one telemetry
+    tick), not more than STALE_DAYS before it, and (when known) the same player."""
     if save_dir is None or not Path(save_dir).is_dir():
         return None
     from .adapters.savegame import save_files
@@ -1355,7 +1361,7 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
                 continue
         if game_date and saved:
             gap = _days(saved, game_date)
-            if gap is None or gap < 0 or gap > STALE_DAYS:
+            if gap is None or gap < -LOG_LAG_DAYS or gap > STALE_DAYS:
                 continue
         return path
     return None
