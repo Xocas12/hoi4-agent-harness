@@ -82,3 +82,16 @@ def test_check_names_what_is_missing(tmp_path, monkeypatch):
                                    run_root=tmp_path, running=lambda: True)
     problems = " ".join(session.check())
     assert "was not found" in problems and "is running" in problems
+
+
+def test_cli_output_survives_characters_the_console_cannot_encode(monkeypatch):
+    import io
+    import sys
+
+    from hoi4_harness import cli
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    cli._safe_output()
+    print("stay out of my \u0442\u0435\u0430\u0442\u0440", flush=True)
+    assert raw.getvalue().startswith(b"stay out of my ?????")

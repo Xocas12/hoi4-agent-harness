@@ -3024,7 +3024,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _safe_output() -> None:
+    """Never die printing: on Windows a redirected stdout is cp1252, and one Cyrillic word in a
+    model's chat reply killed the chat responder mid-game (12-16)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _safe_output()
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
