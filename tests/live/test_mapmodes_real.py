@@ -73,6 +73,8 @@ def test_spr_momentum_1937_9_9_to_12_4(static, tmp_path):
     lost = [p for p in cb if ca.get(p) == "SPR" and cb[p] != "SPR"]
     assert (len(gained), len(lost)) == (32, 12)
     assert f"{len(gained)} provinces gained by SPR, {len(lost)} lost" in img.note
+    # a small theatre is widened rather than left under the plan's ~700-token floor
+    assert 700 <= img.tokens <= mapmodes.MAX_TOKENS + 2
     arr = np.asarray(Image.open(img.path).convert("RGB"))[img.header_h:]
     # which province each output pixel shows, from the same raster the renderer used
     sub = mapmodes._Scene(b, "SPR", static).sample(img.crop, img.width, img.height - img.header_h)
@@ -156,30 +158,77 @@ def test_warm_render_speed_and_no_player_field(static, tmp_path):
 
 
 def test_live_overlay_from_the_real_game_log(static, tmp_path):
+    """The log after the 1941.5.1 autosave really moves a state, and the map repaints it.
+
+    The div lines the game wrote after that save all agree with it, so on their own they would
+    prove nothing: a real-format ``ctl`` line (as the mod writes on a control change) is appended
+    to the copied log, and the test fails if the log moves no state at all."""
     src = DOCS / "logs" / "game.log"
     if not src.is_file():
         pytest.skip("no game.log")
     log = tmp_path / "in" / "game.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, log)
-    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    # the 1941 autosave (05-01) and the log that runs on to 05-14: the real between-saves case
     save = _copy(tmp_path, "autosave.hoi4")
     sv = mapmodes.read_save(save)
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     ctl, newest = mapmodes.live_ctl_from_lines(lines, since=sv.date)
     if not ctl:
         pytest.skip("no div/ctl lines newer than the save in this game.log")
     assert newest and all(re.fullmatch(r"[A-Z][A-Z0-9]{2}", t) for t in ctl.values())
     assert set(ctl) <= set(static.layer.states)
+
+    # a large enemy-held state in SOV's control map, held by its own owner: the appended line
+    # has the Soviets retake it (in this save the Germans hold almost all of the Soviet west)
+    base = mapmodes.render(sv, "SOV", "control", tmp_path / "base" / "control.png",
+                           layer=static.layer, playset=static.playset)
+    scene0 = mapmodes._Scene(sv, "SOV", static)
+    sov = static.colours.get("SOV") or mapmodes._fallback_colour("SOV")
+    picked = holder = None
+    for sid, state in sorted(static.layer.states.items()):
+        provs = [p for p in state.provinces if p in scene0.ctl_map]
+        held = {scene0.ctl_map[p] for p in provs}
+        owner = sv.state_owner.get(sid)
+        if (not provs or sid in ctl or held != {owner} or owner not in scene0.enemies
+                or static.layer.state_pixels(sid) < 3000
+                or (static.colours.get(owner) or mapmodes._fallback_colour(owner)) == sov):
+            continue
+        try:
+            xy = base.pixel_for(*static.layer.interior_point("state", sid))
+        except Exception:  # noqa: BLE001
+            continue
+        if xy is not None:
+            picked, holder = sid, owner
+            break
+    assert picked is not None, "no enemy-held state inside SOV's control crop"
+    stamp = "1941.05.03.01"
+    assert mapmodes._hour_number(stamp) > mapmodes._hour_number(newest)
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(f"[22:03:40][{stamp}]: LLMB|v5|ctl|state={picked}|to=SOV|from={holder}|owner={holder}\n")
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    ctl, newest = mapmodes.live_ctl_from_lines(lines, since=sv.date)
+    assert newest == stamp and ctl[picked] == "SOV"
+    moved = mapmodes.live_changes(sv, ctl)
+    assert moved, "the log moved no state: this test would pass vacuously"
+    assert picked in moved
+
     img = mapmodes.render(sv, "SOV", "control", tmp_path / "maps" / "control.png", live_ctl=ctl,
                           live_date=newest, layer=static.layer, playset=static.playset)
     text = img.sidecar_path.read_text(encoding="utf-8")
-    assert f"live control for {len(ctl)} states" in text and newest in text
+    assert f"live control for {len(moved)} states" in text and newest in text
     assert "foe" not in text
-    # every state the log moved shows the log's controller in the sidecar
+    name = static.names.get(static.layer.states[picked].name_key, "")
+    assert f"{picked} {name} SOV (owner {holder})" in text
+    # every state the log moved has the log's controller in the array the image was drawn from
     scene = mapmodes._Scene(sv, "SOV", static, ctl, None, newest)
-    for sid, tag in ctl.items():
+    for sid in moved:
         provs = [p for p in static.layer.states[sid].provinces if p in scene.ctl_map]
-        save_ctl = sv.state_ctl.get(sid, sv.state_owner.get(sid))
-        if provs and tag != save_ctl:
-            assert {scene.ctl_map[p] for p in provs} == {tag}
+        assert provs and {scene.ctl_map[p] for p in provs} == {ctl[sid]}
+    # and the pixels: SOV's colour with the owner's stripes where the save showed the owner
+    own = static.colours.get(holder) or mapmodes._fallback_colour(holder)
+    x, y = img.pixel_for(*static.layer.interior_point("state", picked))
+    arr = np.asarray(Image.open(img.path).convert("RGB"))
+    assert _has(arr, x, y, [sov], r=3) and _has(arr, x, y, [own], r=3)
+    bx, by = base.pixel_for(*static.layer.interior_point("state", picked))
+    before = np.asarray(Image.open(base.path).convert("RGB"))
+    assert not _has(before, bx, by, [sov], r=3) and _has(before, bx, by, [own], r=3)
