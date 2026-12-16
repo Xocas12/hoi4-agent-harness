@@ -34,6 +34,8 @@ from pathlib import Path
 
 #: Feature modules under hoi4_harness, imported by load(). One line per feature.
 PLUGINS: tuple[str, ...] = (
+    "designs",
+    "template_designer",
 )
 
 
