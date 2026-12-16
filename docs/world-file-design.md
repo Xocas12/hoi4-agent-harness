@@ -157,8 +157,8 @@ Rules the builder follows:
   that line and `world/wars.md` listed it under "Since the save: the lists above do not have
   these yet".
 - The save is only read in the version `WorldObserver` accepted. The game overwrites
-  `autosave.hoi4` in place, and `world.newest_save` refuses a save dated after the last log
-  line, so for up to one telemetry interval the file on disk is newer than the picture. The
+  `autosave.hoi4` in place, and `world.newest_save` refuses a save dated more than
+  `LOG_LAG_DAYS` after the last log line, so the file on disk can be newer than the picture. The
   public half waits for the same version, so one build never mixes two saves.
 - A file whose text did not change is not rewritten, so its modification time is the last time
   its content changed.
@@ -511,9 +511,10 @@ Things the sample shows that are the readers', not the file's:
 4. **Whose read mark.** One mark per `WorldFile` (`reader="llm"`). `chat_once` and `speak_up`
    are the same model, so one mark is right for them; a plan rewrite (`make_plan`) probably wants
    its own, since it should see everything since the last plan, not since the last chat line.
-5. **The save refused for up to a week.** `world.newest_save` drops a save dated after the last
-   log line. With weekly telemetry the new month's save is ignored until the next log tick. The
-   fix belongs in `world.py` (allow one telemetry interval), not here.
+5. **The save refused for up to a week.** Fixed: `world.newest_save` dropped a save dated after
+   the last log line, so the new month's save waited for the next log tick (a day with daily
+   telemetry, a week with weekly). It now accepts a save up to `world.LOG_LAG_DAYS` (8) ahead of
+   the log; see docs/features/world-file.md.
 6. **How much of the change log is noise.** Focus changes of every watched country arrive once a
    month (about 20 lines). They are ranked last in the index and capped per file, but a model
    reading `changes.md` whole gets them. Drop them, or keep them only for the person's country?

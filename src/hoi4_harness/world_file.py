@@ -1392,7 +1392,8 @@ class WorldFile:
         started = time.time()
         # The public half is read from the save the observer accepted, and only in the version
         # it read: the game overwrites autosave.hoi4 in place, and the observer refuses a save
-        # dated after the last log line, so the file on disk can be newer than the picture.
+        # dated more than world.LOG_LAG_DAYS after the last log line, so the file on disk can be
+        # newer than the picture.
         world = observer.world
         path = getattr(world, "path", None)
         held = getattr(observer, "_key", None)
@@ -1545,12 +1546,14 @@ class WorldFile:
             fresh.append("no live log lines yet")
         if src.save_date:
             fresh.append(f"SAVE sections are the autosave of {src.save_date}"
-                         + (f", {age} days old" if age is not None else "")
+                         + (f", {age} days old" if age is not None and age >= 0 else "")
+                         + (f", {-age} days newer than the last log line" if age is not None and age < 0
+                            else "")
                          + " (the game saves on the 1st of each month)")
         else:
             fresh.append("no save read yet")
-        lines.append("Freshness: " + "; ".join(fresh) + ". Where they disagree, the log is newer. "
-                     "Foreign armies, factories and stockpiles are what your intel shows (ranges or "
+        lines.append("Freshness: " + "; ".join(fresh) + ". Where they disagree, the newer of the two is "
+                     "right. Foreign armies, factories and stockpiles are what your intel shows (ranges or "
                      "unknown), never the true numbers.")
         now = next((s for s in built if s.path == "you/now.md"), None)
         if now is not None and now.ok:
