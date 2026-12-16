@@ -36,6 +36,8 @@ from pathlib import Path
 PLUGINS: tuple[str, ...] = (
     "diplomacy_claims",
     "peace",
+    "production",
+    "mio",
 )
 
 

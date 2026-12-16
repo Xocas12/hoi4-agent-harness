@@ -1,0 +1,124 @@
+# Industry, production and MIOs (#12, #17)
+
+Modules: `src/hoi4_harness/production.py` and `src/hoi4_harness/mio.py` (plugins in
+`hooks.PLUGINS`), with two helpers that are not plugins: `industry_save.py` (reads the save) and
+`industry_files.py` (reads the game files). Tests: `tests/test_production.py`.
+
+## What the model can see
+
+All three views read the newest text save; only the model's own country is shown, which is what a
+player of that country sees on these screens.
+
+| view | shows | drill-down |
+|---|---|---|
+| `construction` | factories in the states you control (civilian, military, dockyards); the construction queue (building, state or province, progress `produced/cost`, civilian factories on it, levels, days left at the current speed); civilian factories on construction; every owned or controlled state with its buildings and shared slots (used/total, free), the 45 with the most free slots; resources produced, imported, exported | `id=<state id>`: owner and controller, category, how the slot total is made up, each building against its cap, province buildings, the state's resource output, what is queued there |
+| `production` | each production line: design (type and design name, maker if foreign), factories active/requested, average factory efficiency, output (IC a day and units a day), priority, the MIO assigned, any resource shortfall; licences held and given; the equipment stockpile | `id=<line id>`: every factory's efficiency, resources used, unit cost, progress on the current unit |
+| `mio` | each MIO the player can see (one whose `visible` is an `IF` naming the country and a focus it has not completed is left out, as GER's Skoda MIOs before `GER_integrate_czech_manufacturers`): name, size, funds, unspent trait points, traits taken out of the tree's total, the lines it is assigned to, the traits it can take now when it has a point | `id=<MIO token>`: the whole trait tree (bonuses, parents, exclusions, status: completed / can be taken / needs ... / closed by ...), the equipment it covers, its allowed policies with their political-power price and cooldown, a preference set by the plan |
+
+Two header lines join the government header: factory counts, queue and line counts, and the MIOs
+holding unspent trait points. Sizes on the 1939 SOV autosave: construction 4.7k characters,
+production 4.7k, mio 3.4k, one MIO's tree 5.2k.
+
+### Where the facts come from
+
+Save (`industry_save.py`, layout checked on the 1939 SOV/GER autosave):
+
+- `countries/<TAG>/production`: `military_lines`, `naval_lines` (`equipment_variant_index`,
+  `active_factories`, `requested_factories`, `factory_efficiencies`, `speed`, `cost`, `priority`,
+  `resources/need`, `industrial_manufacturer`), `general_lines/building` (`building/template`,
+  `building/location`, `produced`, `cost`, `speed`, `active_factories`, `amount`), `equipments`,
+  `production_licenses/owned_license` (`giver`, `equipment`), `industrial_organisations`
+  (`funds`, `size`, `points`, `unlocked/trait`, `allowed_policies`, `flags`), `policies`
+  (`cost`, `cooldown`);
+- `countries/<TAG>/resources`: `produced`, `imported`, `exported`, `origin` (per state, after
+  modifiers); `countries/<TAG>/technology/technologies`;
+- top-level `equipments` (design id -> type, `name`, `creator`), `states` (`owner`, `controller`,
+  `state_category`, `extra_shared_slots`, `buildings/*/level`), `provinces` (province buildings),
+  and every `owned_license` whose `giver` is the country (licences given).
+
+In the save, `size` = traits unlocked + `points` for all 3,103 MIOs (13 of them with unspent points).
+
+Game files (`industry_files.py`, `mio.py`): `common/buildings` (`level_cap`: `state_max`,
+`province_max`, `shares_slots`), `common/state_category` (`local_building_slots`),
+`common/technologies` and `common/ideas` (`global_building_slots_factor`),
+`common/military_industrial_organization/organizations` (`include`, `trait`, `add_trait`,
+`override_trait`, `remove_trait`, `any_parent` / `all_parents` / `parent`, `mutually_exclusive`,
+`equipment_bonus`, `production_bonus`, `organization_modifier`, `ai_will_do`),
+`localisation/english` (names, one level of `$key$` resolved). The organisation files are walked
+without the bridge mod, so our own patched copy is never read as the original.
+
+## What the model can do
+
+| order | compiles to | why it is faithful |
+|---|---|---|
+| `construction_target {building, count}` | `set_variable = { llmb_bt_<building> = N }`, and a block in `common/ai_strategy/llmb_<TAG>_production.txt` with `ai_strategy = { type = building_target id = <building> value = N }`, `enable = { check_variable = { var = llmb_bt_<building> value = N compare = equals } }` | the AI running the country builds it with civilian factories over time, as a player would; nothing is built by script |
+| `construction_level_target {building, location, level}` | `set_variable = { llmb_blt_<building>_<location> = L }` and `ai_strategy = { type = building_level_target id = <building> target = <location> value = L }` | as above; the game queues the missing levels before its other construction |
+| `prefer_mio_trait {mio, trait}` | `mio:<token> = { set_mio_flag = { flag = llmb_pref_<trait> value = 1 } }`, and a patched copy of the file defining the MIO where every trait's `ai_will_do` gets `modifier = { factor = 0 has_mio_flag = llmb_pref_<trait> NOT = { is_mio_trait_completed = <trait> } ... }` off the way to the trait and `factor = 10` on it | the MIO still spends its own points, which only come from size-ups paid by its funds |
+| `unlock_mio_trait` | refused | `complete_mio_trait` adds the trait and one size (effects documentation), so the point a player spends stays unspent; no effect takes a point away (`add_mio_size`: "Input value cannot be negative") |
+| `attach_mio_policy` | refused | no effect attaches a policy; a player pays 25 political power (`DEFAULT_INITIAL_POLICY_ATTACH_COST`) and a 180-day cooldown |
+
+A later order for the same building (or building and place) replaces the target, since the
+variable holds one value; `clear: true` sets it to 0, or clears the MIO flag. Only targets that
+compile get a strategy block. The MIO file is overridden whole (it starts with
+`patched_header("mio", TAG)`), so `install` removes it when a plan stops preferring traits and
+`uninstall` removes it with the plan.
+
+### Where each script key was checked (game 1.20)
+
+- `building_target`, `building_level_target`: `common/ai_strategy/_documentation.md` (syntax,
+  `target` = state id or province id); used in `common/ai_strategy/BUL.txt`, `CHI.txt`, `ENG.txt`.
+- `allowed = { original_tag = X }`, `abort_when_not_enabled = yes`: `common/ai_strategy/ENG.txt`
+  (89 uses of the latter).
+- `check_variable` in a strategy's `enable`: `common/ai_strategy/ETH.txt` (e.g. line 154);
+  syntax `triggers_documentation.md` `## check_variable`; the long form with
+  `compare = equals` is in `common/characters/AST.txt` (line 164). Equality, not the short
+  `var = N` form, because `_documentation.md` says the values of active strategies with the same
+  building and target are ADDED: two targets of one building must never both be on. `set_variable`:
+  `effects_documentation.md` `## set_variable`.
+- `set_mio_flag` (`flag`/`value`), `clr_mio_flag`: `effects_documentation.md`; `has_mio_flag`,
+  `is_mio_trait_completed`: `triggers_documentation.md` (INDUSTRIAL_ORG scope).
+- `mio:<token> = { ... }` from a country scope: `events/AAT_Generic_Events.txt` (country event
+  option: `mio:CZE_skoda_shipyards_organization = { add_mio_size = 1 }`).
+- `override_trait` with any trait field, trait `ai_will_do`: `organizations/_documentation.md`;
+  trait `ai_will_do = { base = 2 }` in `00_generic_organization.txt` and `CZE_organization.txt`.
+- `complete_mio_trait`, `add_mio_size`: `effects_documentation.md` (why `unlock_mio_trait` is refused).
+- Defines (`common/defines/00_defines.lua`, `NIndustrialOrganisation`):
+  `ASSIGN_INDUSTRIAL_MANUFACTURER_PP_COST_PER_DAY = 0.0`, `DEFAULT_INITIAL_POLICY_ATTACH_COST = 25`,
+  `UNLOCKED_TRAITS_PER_SIZE_UP = 1`; `NAI.INDUSTRIAL_ORG_TRAIT_UNLOCK_RANDOMNESS = 3` (the AI picks
+  among its top three traits, which is why the traits off the way get `factor = 0`, not a boost
+  for the one wanted).
+
+## Limits
+
+- Lists are capped so a big country's screen stays small: 45 states, 30 queued constructions,
+  40 production lines, 40 stockpile designs; the rest is counted (`*_not_shown`).
+- A MIO's `visible` is only judged in the vanilla shape above; any other shape counts as visible.
+- A preferred MIO's traits that had no `ai_will_do` get `ai_will_do = { base = 1 <modifiers> }`.
+  Vanilla's `base = 2` on its special traits reads as a multiplier on the bonus-weighted score
+  (`ai_bonus_weights`), so `base = 1` should change nothing while the flag is unset, but that is
+  not proven: if a trait's `ai_will_do` replaced the bonus weighting, every country with that MIO
+  (or, for a generic MIO, every MIO that includes it) would weigh those traits differently.
+- `construction_level_target` checks that a province belongs to some state; not that the
+  building fits there (a naval base inland): the game's AI then just does not build it.
+
+- Nothing here was run in the game: the strategy blocks and the MIO weights are the documented
+  syntax, not an observed effect. Whether `has_mio_flag` is read inside a trait's `ai_will_do` (the
+  documentation gives that block's scope for the MIO's own `ai_will_do`, "current MIO scope", and
+  not for a trait's) is unverified. If the AI weighs every available trait 0 it may hold its point.
+- A preference whose trait an exclusive one has closed stops weighing once that trait is taken;
+  an ancestor closed that way (with no other way through) is not detected.
+- The MIO file override is whole-file: two LLM countries preferring traits of MIOs defined in the
+  same file (`00_generic_organization.txt` for the generic MIOs of minors) would overwrite each
+  other's copy; the last install wins.
+- Shared slots are the category's slots times (1 + `global_building_slots_factor` of researched
+  technologies and held ideas), rounded down, plus `extra_shared_slots`. Other modifiers
+  (occupation, a decision's `local_building_slots`) are not counted, and the game's rounding is not
+  documented.
+- Not in the save, so not shown: civilian factories on consumer goods and trade, equipment the
+  army still needs (the stockpile is what is in store), the funds needed for the next MIO size,
+  an attached MIO policy (none was attached in the save checked; any MIO key with `polic` in it
+  other than `allowed_policies` is shown raw).
+- No effect for: reordering or cancelling queued construction, changing a line's factories,
+  assigning a MIO to an existing line or to research (the AI does these). Queuing one building
+  directly is the existing `queue_construction` / `queue_province_building` order, and a new line
+  is `add_production_line`.
