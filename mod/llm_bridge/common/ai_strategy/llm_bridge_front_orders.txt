@@ -14,6 +14,15 @@ llmb_front_push = {
 	ai_strategy = { type = force_concentration_front_factor state_trigger = { has_state_flag = llmb_front_push } ratio = 0 value = 150 }
 }
 
+llmb_front_exploit = {
+	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_exploit } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_exploit } } } }
+	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_exploit } ratio = 0 priority = 300 ordertype = front execution_type = rush_weak execute_order = yes manual_attack = yes }
+	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_exploit } value = 120 }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_exploit } value = 400 }
+	ai_strategy = { type = force_concentration_front_factor state_trigger = { has_state_flag = llmb_front_exploit } ratio = 0 value = 200 }
+}
+
 llmb_front_attack = {
 	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_attack } }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_attack } } } }
@@ -21,6 +30,15 @@ llmb_front_attack = {
 	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_attack } value = 80 }
 	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_attack } value = 120 }
 	ai_strategy = { type = force_concentration_front_factor state_trigger = { has_state_flag = llmb_front_attack } ratio = 0 value = 60 }
+}
+
+llmb_front_careful = {
+	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_careful } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_careful } } } }
+	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_careful } ratio = 0 priority = 300 ordertype = front execution_type = careful execute_order = yes manual_attack = no }
+	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_careful } value = 50 }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_careful } value = 60 }
+	ai_strategy = { type = force_concentration_front_factor state_trigger = { has_state_flag = llmb_front_careful } ratio = 0 value = 20 }
 }
 
 llmb_front_probe = {
@@ -45,4 +63,25 @@ llmb_front_invade = {
 	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_invade } } } }
 	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_invade } ratio = 0 priority = 300 ordertype = invasion execution_type = rush execute_order = yes }
 	ai_strategy = { type = invasion_unit_request state_trigger = { has_state_flag = llmb_front_invade } value = 200 }
+}
+
+# Reflex (front_reflex.py, llm_bridge_front_hourly): the own states next to a state just
+# lost carry a timed flag; the AI holds there and sends divisions, below the model's
+# orders (priority 250 < 300), until the flag lapses.
+llmb_front_reflex = {
+	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_reflex } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_reflex } } } }
+	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_reflex CONTROLLER = { has_war_with = FROM } } ratio = 0 priority = 250 ordertype = front execution_type = careful execute_order = no manual_attack = no }
+	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_reflex CONTROLLER = { has_war_with = FROM } } value = 120 }
+}
+
+# Reflex retake: a lost state no enemy division has entered yet. Attack back into it at
+# rush, aimed at it (force_concentration_target_weight, _documentation.md:261). The flagged
+# state is the enemy's (is_controlled_by = FROM: triggers_documentation.md:5430), so an
+# enemy LLM country reading the same flag does not attack its own state.
+llmb_front_retake = {
+	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_retake } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_retake } } } }
+	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_retake is_controlled_by = FROM } ratio = 0 priority = 250 ordertype = front execution_type = rush execute_order = yes manual_attack = yes }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_retake is_controlled_by = FROM } value = 200 }
 }
