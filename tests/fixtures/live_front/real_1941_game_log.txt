@@ -1,0 +1,32 @@
+[21:48:32][1941.04.02.13]: LLMB|v5|evt|tag=RKU|other=GER|kind=27|detail=Odessa
+[21:48:33][1941.04.02.13]: LLMB|v5|evt|tag=RKU|other=GER|kind=27|detail=Vinnytsia
+[22:03:25][1941.05.02.02]: LLMB|v5|evt|tag=RNG|other=D04|kind=21|detail=0
+[22:03:31][1941.05.02.22]: LLMB|v5|state|date= 22:00, 2 May, 1941|tag=SOV|pp=121.27682|stab=76.92|ws=64.731|civ=2|mil=2|doc=0|owned=4|mp=738572|ai=1|techs=88|built_civ=22|built_mil=39|built_dock=0|built_infra=18|rslots=3|surr=100
+[22:03:31][1941.05.02.22]: LLMB|v5|army|tag=SOV|divisions=10|delegated=0
+[22:03:31][1941.05.02.22]: LLMB|v5|war|tag=SOV|enemy=GER|divs=546|border=1|surr=0
+[22:03:31][1941.05.02.22]: LLMB|v5|war|tag=SOV|enemy=HOL|divs=27|border=0|surr=0
+[22:03:31][1941.05.02.22]: LLMB|v5|war|tag=SOV|enemy=SPR|divs=31|border=0|surr=0
+[22:03:31][1941.05.02.22]: LLMB|v5|war|tag=SOV|enemy=ITA|divs=63|border=0|surr=0
+[22:03:31][1941.05.02.22]: LLMB|v5|war|tag=SOV|enemy=GRE|divs=30|border=0|surr=0
+[22:03:31][1941.05.02.22]: LLMB|v5|war|tag=SOV|enemy=NOR|divs=27|border=0|surr=0
+[22:03:31][1941.05.02.22]: LLMB|v5|war|tag=SOV|enemy=POR|divs=0|border=0|surr=0
+[22:03:31][1941.05.02.22]: LLMB|v5|war|tag=SOV|enemy=FIN|divs=19|border=0|surr=0
+[22:03:31][1941.05.02.22]: LLMB|v5|war|tag=SOV|enemy=D11|divs=0|border=0|surr=0
+[22:03:31][1941.05.02.22]: LLMB|v5|dyn|of=INS|tag=D04|ideo=fascist
+[22:03:31][1941.05.02.22]: LLMB|v5|dyn|of=SAF|tag=D05|ideo=non-aligned
+[22:03:31][1941.05.02.22]: LLMB|v5|research|tag=SOV|id=assembly_line_production
+[22:03:31][1941.05.02.22]: LLMB|v5|research|tag=SOV|id=cavity_magnatron
+[22:03:31][1941.05.02.22]: LLMB|v5|div|tag=SOV|state=214|ctl=SOV|own=5|own_weak=0|foe=0|foe_weak=0
+[22:03:31][1941.05.02.22]: LLMB|v5|div|tag=SOV|state=567|ctl=GER|own=0|own_weak=0|foe=3|foe_weak=0
+[22:03:31][1941.05.02.22]: LLMB|v5|div|tag=SOV|state=572|ctl=SOV|own=0|own_weak=0|foe=26|foe_weak=0
+[22:03:31][1941.05.02.22]: LLMB|v5|div|tag=SOV|state=573|ctl=GER|own=0|own_weak=0|foe=3|foe_weak=0
+[22:03:31][1941.05.02.22]: LLMB|v5|div|tag=SOV|state=583|ctl=RKT|own=0|own_weak=0|foe=2|foe_weak=0
+[22:03:31][1941.05.02.22]: LLMB|v5|div|tag=SOV|state=590|ctl=RKT|own=0|own_weak=0|foe=1|foe_weak=0
+[22:03:31][1941.05.02.22]: LLMB|v5|divend|tag=SOV|n=6
+[22:03:32][1941.05.03.01]: LLMB|v5|evt|tag=GER|other=ENG|kind=26|detail=Scottish Highlands
+[22:03:32][1941.05.03.01]: LLMB|v5|evt|tag=GER|other=ENG|kind=26|detail=Lothian
+[22:30:17][1941.05.05.01]: LLMB|v5|intel|tag=GER|of=ENG|civ=37.83103|army=22.42609|navy=18.75552|air=24.7479
+[22:35:21][1941.05.13.24]: LLMB|v5|state|date= 24:00, 13 May, 1941|tag=GER|pp=959.695|stab=100|ws=100|civ=406|mil=369|doc=60|owned=691|mp=3301129|ai=0|techs=132|built_civ=41|built_mil=69|built_dock=0|built_infra=10|rslots=5|surr=0
+[22:35:21][1941.05.13.24]: LLMB|v5|army|tag=GER|divisions=555|delegated=0
+[22:35:21][1941.05.13.24]: LLMB|v5|war|tag=GER|enemy=D04|divs=13|border=0|surr=20.683
+[22:35:21][1941.05.13.24]: LLMB|v5|divend|tag=GER|n=0
