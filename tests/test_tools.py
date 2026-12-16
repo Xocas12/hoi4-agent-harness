@@ -171,6 +171,31 @@ def test_add_rule_stages_only_when_every_order_compiles():
     assert h.changes()["rules"][0]["id"] == "laws"
 
 
+def test_add_rule_stages_whole_weeks_and_the_checked_arguments():
+    h = host()
+    out = h.call("add_rule", {"id": "w", "every_weeks": 2.0, "do": [
+        {"name": "set_front_order", "arguments": {"state": 219, "order": "hold"}}]})
+    assert not out.is_error
+    rule = h.changes()["rules"][0]
+    assert rule["every_weeks"] == 2 and isinstance(rule["every_weeks"], int)
+    assert rule["do"] == [{"name": "set_front_order", "arguments": {"state": "219", "order": "hold"}}]
+
+
+def test_stage_runs_structured_rules_through_add_rule():
+    h = host()
+    outcomes = h.stage({"messages": [], "wants_plan_change": False, "rules": [
+        {"id": "x", "do": [{"name": "dismantle_faction", "arguments": {}}]},
+        {"id": "ok", "do": [{"name": "change_law", "arguments": {"law": "war_economy"}}]}],
+        "drop": ["open"]})
+    assert [o.is_error for o in outcomes] == [True, False, False]
+    assert "confirm" in outcomes[0].text
+    changes = h.changes()
+    assert [r["id"] for r in changes["rules"]] == ["ok"] and changes["drop"] == ["open"]
+    assert any("rule x" in r for r in h.refused)
+    assert h.stage({"rules": [{"id": "bad id!", "do": []}]})[0].is_error
+    assert [r["id"] for r in h.changes()["rules"]] == ["ok"]
+
+
 def test_add_rule_checks_the_condition_and_the_shape():
     h = host()
     out = h.call("add_rule", {"id": "x", "when": {"raining": True},
@@ -259,6 +284,25 @@ def real_host():
 
     channel = baked.offline_channel(GAME, "SOV")
     return tools.ToolHost("SOV", tools.compile_with_channel(channel))
+
+
+def test_staged_rules_compile_in_the_real_plan(real_host):
+    """What add_rule calls staged, compile_plan accepts; a structured dismantle without confirm
+    is refused by stage() before it can reach compile_plan."""
+    from hoi4_harness import baked
+
+    real_host.reset()
+    out = real_host.call("add_rule", {"id": "w", "every_weeks": 2.0, "do": [
+        {"name": "set_front_order", "arguments": {"state": 219, "order": "hold"}}]})
+    assert not out.is_error
+    staged = real_host.stage({"rules": [{"id": "x", "do": [{"name": "dismantle_faction",
+                                                             "arguments": {}}]}]})
+    assert staged[0].is_error
+    channel = baked.offline_channel(GAME, "SOV")
+    compiled = baked.compile_plan(real_host.changes(), "SOV", channel)
+    assert compiled.refused == []
+    assert "dismantle_faction" not in json.dumps(real_host.changes())
+    real_host.reset()
 
 
 def test_no_keyerror_refusal_on_any_kind(real_host):

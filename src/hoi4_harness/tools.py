@@ -137,6 +137,8 @@ CHAT_SCHEMA = {
         "rules": {"type": "array", "items": RULE_SCHEMA},
         "drop": {"type": "array", "items": {"type": "string"}}},
     "required": ["messages", "wants_plan_change"]}
+# The structured ``rules`` are NOT checked against the order schemas: stage them with
+# ToolHost.stage(answer), never straight into baked.compile_plan.
 #: A plan answer: the rules added or changed, the ids dropped, the plan in a few sentences.
 PLAN_SCHEMA = {
     "type": "object",
@@ -597,8 +599,10 @@ class ToolHost:
             return False, f"{kind} refused: {reason}", {"refused": True, "reason": reason}
         price = (f"costs {cost:g} political power (the rule waits until you have it); "
                  if cost else "")
+        # ``order`` is what was checked and compiled (coerced): the rule stores this, not the raw input
         return True, f"{kind} accepted: {price}{len(lines)} effect line(s)", {
-            "accepted": True, "pp_cost": cost, "lines": lines}
+            "accepted": True, "pp_cost": cost, "lines": lines,
+            "order": {"name": kind, "arguments": args}}
 
     def _order_tool(self, kind: str, args: dict) -> Outcome:
         ok, text, data = self.compile_order({"name": kind, "arguments": args})
@@ -620,21 +624,51 @@ class ToolHost:
         except ValueError as exc:
             problems.append(f"when: {exc}")
         accepted: list[str] = []
+        compiled: list[dict] = []
         for i, order in enumerate(args["do"]):
-            ok, text, _data = self.compile_order(order)
+            ok, text, data = self.compile_order(order)
             (accepted if ok else problems).append(f"do[{i}] {text}")
+            if ok:
+                compiled.append(data["order"])
         if problems:
             self.refused += [f"rule {rid}: {p}" for p in problems]
             return Outcome(f"rule {rid} refused, nothing was staged:\n- " + "\n- ".join(problems)
                            + "\nFix these and call add_rule again.", True,
                            {"refused": True, "problems": problems})
-        rule = {k: args[k] for k in ("id", "when", "every_weeks", "do", "why") if k in args}
+        rule = {k: args[k] for k in ("id", "when", "every_weeks", "why") if k in args}
+        # the orders as checked; every_weeks as the whole number compile_plan demands (2.0 -> 2)
+        rule["do"] = compiled
+        if "every_weeks" in rule:
+            rule["every_weeks"] = int(rule["every_weeks"])
         self.staged[rid] = rule
         if rid in self.dropped:
             self.dropped.remove(rid)
         return Outcome(f"rule {rid} staged ({len(accepted)} order(s)):\n- " + "\n- ".join(accepted)
                        + f"\nIt is not done yet: it {_timing(self.is_live())}.", False,
                        {"staged": rid})
+
+    def stage(self, answer: dict) -> list[Outcome]:
+        """Stage a structured answer's ``rules`` and ``drop`` (CHAT_SCHEMA / PLAN_SCHEMA) through
+        add_rule and drop_rule, so they get the same checks as the tool path.
+
+        Required call site: the structured schemas let any order arguments through (ORDER_ITEM),
+        and ``baked.compile_plan`` does not check the order schemas (dismantle_faction without
+        ``confirm: true`` compiles). Never hand ``answer["rules"]`` to compile_plan or merge_rules
+        directly: call ``host.stage(answer)`` and pass ``host.changes()`` on. A refused rule is not
+        staged; its reason is in the returned outcomes and in ``self.refused``."""
+        outcomes: list[Outcome] = []
+        if not isinstance(answer, dict):
+            return [Outcome("the answer is not an object", True)]
+        rules = answer.get("rules") or []
+        for rule in rules if isinstance(rules, list) else [rules]:
+            outcome = self.call("add_rule", rule)
+            if outcome.is_error and not (outcome.data or {}).get("refused"):
+                self.refused.append(outcome.text)
+            outcomes.append(outcome)
+        drops = answer.get("drop") or []
+        for rid in drops if isinstance(drops, list) else [drops]:
+            outcomes.append(self.call("drop_rule", {"id": rid}))
+        return outcomes
 
     def _drop_rule(self, args: dict) -> Outcome:
         rid = args["id"]
