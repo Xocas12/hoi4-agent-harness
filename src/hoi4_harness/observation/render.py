@@ -128,11 +128,13 @@ def war_lines(wars, intel: dict | None = None, date: str | None = None) -> list[
     return lines + tail
 
 
-def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> str:
+def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
+                front: bool = True) -> str:
     """A complete situation brief.
 
     Fronts are capped at ``max_fronts`` full lines plus one folded line, however
-    many the war has -- see observation/fronts.py.
+    many the war has -- see observation/fronts.py. ``front=False`` leaves out the fronts, the
+    front picture and the front orders (tiers.build_tier_a has its own front section).
     """
     lines: list[str] = []
     lines.append(f"## {_country_label(state)} -- {state.date}")
@@ -249,9 +251,10 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> s
     elif unnamed_enemies(state):
         lines.append(_unnamed_war_line(state))
     lines.extend(mechanics_lines(state))
-    lines.extend(summarise_fronts(state.fronts, limit=max_fronts))
-    lines.extend(forces_lines(state))
-    lines.extend(order_lines(state))
+    if front:
+        lines.extend(summarise_fronts(state.fronts, limit=max_fronts))
+        lines.extend(forces_lines(state))
+        lines.extend(order_lines(state))
 
     if state.delegated_armies or state.ai_directives or state.posture or state.theater_postures:
         bits = []

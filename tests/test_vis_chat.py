@@ -136,7 +136,10 @@ def save_dir(tmp_path: Path) -> Path:
     return folder
 
 
-def test_1_the_first_answer_after_a_restart_waits_for_the_save(tmp_path):
+def test_1_the_first_answer_after_a_restart_waits_for_the_save(tmp_path, monkeypatch):
+    # The rollback switch restores the old push, and with it the wait for the save; with tier A
+    # (the default) the answer does not wait: test_tiers.py covers that.
+    monkeypatch.setattr(baked, "PUSH_TIER_B_IN_CHAT", True)
     watch = FakeWatch(save_dir(tmp_path))
     log = tmp_path / "game.log"
     log.write_text(state("1940.02.11.22", 94.6), encoding="utf-8")

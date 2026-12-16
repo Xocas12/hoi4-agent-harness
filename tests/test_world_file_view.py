@@ -187,3 +187,40 @@ def test_another_campaign_of_the_same_pair_starts_a_new_change_log(game):  # noq
     assert report.generation == 1 and report.changes == 0
     changes = (game["out"] / "changes.md").read_text(encoding="utf-8")
     assert "SWE_rearm" not in changes and "nothing has changed since the first build" in changes
+
+
+# --- one parse per save: the builder takes what the chat already read -----------------------------
+
+
+def test_a_shared_build_never_parses_the_save(game, monkeypatch):  # noqa: F811
+    """The game's WorldWatch read the public world and the OwnView's observer read the own
+    country; the world file is built from those two, and both readers raise if called."""
+    from hoi4_harness import world_public as WP
+
+    monkeypatch.setattr(V, "BACKGROUND", False)
+    monkeypatch.setattr(V, "_BUILDERS", {})
+    save = game["saves"] / "autosave.hoi4"
+    public = WP.read(save)
+    observer = W.WorldObserver("SWE", game["saves"], layer=game["layer"], others=("GER",))
+    from hoi4_harness.types import GameState
+
+    observer.refresh(GameState(country="SWE", unknown_fields=["date"]))
+    assert observer.world is not None
+
+    def no_parse(*args, **kwargs):
+        raise AssertionError("the builder parsed the save again")
+
+    monkeypatch.setattr(WP, "read", no_parse)
+    monkeypatch.setattr(W, "read_world", no_parse)
+    world = WF.WorldFile(game["out"], "SWE", "GER", save_dir=game["saves"], log_path=game["log"],
+                         game_dir=game["root"], layer=game["layer"])
+    found = V.Builder(world, game["saves"], game["log"], shared=True)
+    found.ctx = hooks.ViewContext(index=None, tag="SWE", player="GER", save_path=save)
+    assert found.step() is False                     # no shared objects yet: it waits, no read
+    found.ctx = hooks.ViewContext(index=None, tag="SWE", player="GER", save_path=save, world=public,
+                                  observer=observer)
+    assert found.step() is True and found.error is None
+    assert "- GER vs SWE" in (game["out"] / "world/wars.md").read_text(encoding="utf-8")
+    assert found.ready and found.world.last.date.startswith("1936-03")
+    # The OwnView's observer is not touched (a copy answers the world file's looks).
+    assert "refresh" not in observer.__dict__

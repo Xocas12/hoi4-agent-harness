@@ -165,9 +165,25 @@ class Spirits:
             out.append("- laws: " + ", ".join(f"{law['name']} ({law['id']})" for law in got["laws"]))
         return out
 
+    def summary(self, holding: Holding) -> dict:
+        """A country's spirits and laws by name, with the days left on timed ones; no effects."""
+        names = self._names([*holding.ideas, *holding.dynamic])
+        spirits, laws = [], []
+        for ident in [*holding.ideas, *holding.dynamic]:
+            idea = self.ideas.get(ident)
+            label = _clean(names.get(ident, "")) or ident
+            days = holding.timed.get(ident)
+            entry = f"{label} ({ident}" + (f", {days} days left" if days is not None else "") + ")"
+            (laws if idea is not None and idea.law else spirits).append(entry)
+        return {"spirits": spirits, "laws": laws}
+
     def view(self, ident: str | None, holdings: dict[str, Holding], me: str) -> dict:
-        """``spirits``: id=TAG for that country's spirits and laws, id=idea id for one idea, no id
-        for your own."""
+        """``spirits``: no id, your own by name with the days left; id=TAG for that country's
+        spirits and laws with what each does; id=idea id for one idea."""
+        if not ident and me.upper() in holdings:
+            return {"view": "spirits", "country": me.upper(), **self.summary(holdings[me.upper()]),
+                    "how": "open spirits with id=<idea id> for what one does, or id=TAG for a "
+                           "country's spirits with their effects"}
         tag = (ident or me).upper()
         if tag in holdings:
             return {"view": "spirits", "country": tag, **self.of(holdings[tag], full=True)}

@@ -311,8 +311,18 @@ def parse(data: bytes) -> PublicWorld:
     return reader.world
 
 
+#: Set by WorldWatch.check around its read: the bytes then ride along as ``world._bytes``, and
+#: the watch takes them off and shares them with the plugin views (other readers keep nothing).
+_KEEP_BYTES = threading.local()
+
+
 def read(path: Path) -> PublicWorld:
-    return parse(_raw(path))
+    """The public world of the save at ``path``."""
+    data = _raw(path)
+    world = parse(data)
+    if getattr(_KEEP_BYTES, "on", False):
+        world.__dict__["_bytes"] = data
+    return world
 
 
 # --- names --------------------------------------------------------------------------------
@@ -652,10 +662,12 @@ def tension_lines(world: PublicWorld, names: dict[str, str], other: str = "") ->
     return lines
 
 
-def brief(world: PublicWorld, names: dict[str, str], other: str,
-          start: dict[int, str] | None = None, labels: dict[int, str] | None = None,
-          me: str | None = None) -> str:
-    """The public world for the LLM player; ``other`` is the person's country, shown first."""
+def brief_sections(world: PublicWorld, names: dict[str, str], other: str,
+                   start: dict[int, str] | None = None, labels: dict[int, str] | None = None,
+                   me: str | None = None) -> dict[str, str]:
+    """``brief`` in its parts, in the order ``brief`` joins them: ``header``, ``other_player``,
+    ``capitulated``, ``elsewhere``, ``governments``, ``map`` and ``tension`` (empty parts are
+    "")."""
     all_facts = facts(world, names, start)
     other_name = name(world, names, other.upper())
     # Every later line about a capitulated country says so (France guaranteeing Romania).
@@ -672,31 +684,90 @@ def brief(world: PublicWorld, names: dict[str, str], other: str,
     mapped = set(_map_facts(world, names, start or {}))      # the map section says these in full
     rest = sorted((f for f in all_facts if other_name not in f and f not in mapped
                    and " capitulated on " not in f), key=_weight)
-    lines = [f"The whole world on {_day(world.date)}, as any player sees it on "
-             "the map and in the diplomacy screens:"]
+    parts: dict[str, list[str]] = {k: [] for k in SECTIONS}
+    parts["header"] = [f"The whole world on {_day(world.date)}, as any player sees it on "
+                       "the map and in the diplomacy screens:"]
     if theirs:
-        lines.append(f"About {other_name}, the other player:")
-        lines += [f"- {mark(f)}" for f in theirs]
-        lines += _focus_lines(world.countries.get(other.upper(), Country(other)), other_name)
+        parts["other_player"].append(f"About {other_name}, the other player:")
+        parts["other_player"] += [f"- {mark(f)}" for f in theirs]
+        parts["other_player"] += _focus_lines(world.countries.get(other.upper(), Country(other)),
+                                              other_name)
     fallen = capitulations(world, names, labels)
     if fallen:
-        lines.append("Capitulated (the flag stays after the peace):")
-        lines += [f"- {f}" for f in fallen]
-    lines.append("Elsewhere:")
-    lines += [f"- {mark(f)}" for f in rest[:MAX_FACTS]]
+        parts["capitulated"].append("Capitulated (the flag stays after the peace):")
+        parts["capitulated"] += [f"- {f}" for f in fallen]
+    parts["elsewhere"].append("Elsewhere:")
+    parts["elsewhere"] += [f"- {mark(f)}" for f in rest[:MAX_FACTS]]
     if len(rest) > MAX_FACTS:
-        lines.append(f"- ... {len(rest) - MAX_FACTS} more: open public with id=TAG")
+        parts["elsewhere"].append(f"- ... {len(rest) - MAX_FACTS} more: open public with id=TAG")
     if gov := governments(world, {t for t in (other.upper(), (me or "").upper()) if t}):
-        lines.append(gov)
+        parts["governments"].append(gov)
     land = territory(world, names, start or {}, labels or {})
     if land:
-        lines.append("The map (who holds what, as on the political map; 1936 owners from the game's "
-                     "history):")
-        lines += [f"- {f}" for f in land[:MAX_MAP]]
+        parts["map"].append("The map (who holds what, as on the political map; 1936 owners from "
+                            "the game's history):")
+        parts["map"] += [f"- {f}" for f in land[:MAX_MAP]]
         if len(land) > MAX_MAP:
-            lines.append(f"- ... {len(land) - MAX_MAP} more: open public with id=TAG")
-    lines += tension_lines(world, names, other)
-    return "\n".join(lines)
+            parts["map"].append(f"- ... {len(land) - MAX_MAP} more: open public with id=TAG")
+    parts["tension"] = tension_lines(world, names, other)
+    return {k: "\n".join(v) for k, v in parts.items()}
+
+
+#: The parts of ``brief``, in order.
+SECTIONS = ("header", "other_player", "capitulated", "elsewhere", "governments", "map", "tension")
+
+
+def brief(world: PublicWorld, names: dict[str, str], other: str,
+          start: dict[int, str] | None = None, labels: dict[int, str] | None = None,
+          me: str | None = None) -> str:
+    """The public world for the LLM player; ``other`` is the person's country, shown first."""
+    parts = brief_sections(world, names, other, start, labels, me)
+    return "\n".join(parts[k] for k in SECTIONS if parts[k])
+
+
+#: The public screen without an id stays under this (the whole world was 20k+ characters).
+PUBLIC_SUMMARY_CHARS = 6000
+#: The majors whose wars, factions and treaties the summary lists.
+MAJORS = ("GER", "SOV", "ENG", "FRA", "ITA", "JAP", "USA")
+#: Fact kinds counted in the summary, by the words the fact uses.
+_KINDS = (("wars", " at war with "), ("civil wars", "civil war in "),
+          ("capitulations", " capitulated on "), ("factions", "faction "),
+          ("subjects", " has as a subject "), ("war goals", " holds a war goal on "),
+          ("guarantees", " guarantees "), ("non-aggression pacts", " has a non-aggression pact with "),
+          ("truces", " has a truce until "), ("volunteers", "volunteer"),
+          ("expeditionary forces", "expeditionary"), ("embargoes", " embargoes "),
+          ("military access", " has military access from "), ("docking rights", " has docking rights from "),
+          ("air base access", " has air base access from "))
+
+
+def public_summary(world: PublicWorld, names: dict[str, str], known: list[str],
+                   majors: tuple[str, ...] = MAJORS, limit: int = PUBLIC_SUMMARY_CHARS) -> dict:
+    """The ``public`` screen without an id: how many facts of each kind, then the wars, factions
+    and treaties of the majors, under ``limit`` characters. ``id=TAG`` gives one country in full."""
+    counts: dict[str, int] = {}
+    for fact in known:
+        kind = next((k for k, mark in _KINDS if mark in fact), "map and other")
+        counts[kind] = counts.get(kind, 0) + 1
+    shown = {t: name(world, names, t) for t in majors if world.alive(t) or t in world.countries}
+    lines: list[str] = []
+    used = 0
+    left_out = 0
+    for kind in ("wars", "factions", "subjects", "guarantees", "non-aggression pacts", "war goals"):
+        mark = dict(_KINDS)[kind]
+        for fact in known:
+            if mark in fact and any(n in fact for n in shown.values()):
+                if used + len(fact) + 3 > limit - 600:
+                    left_out += 1
+                    continue
+                lines.append(fact)
+                used += len(fact) + 3
+    out = {"view": "public", "id": None, "date": _day(world.date),
+           "counts": dict(sorted(counts.items(), key=lambda kv: -kv[1])),
+           "majors": lines,
+           "how": "open public with id=TAG for every fact about one country"}
+    if left_out:
+        out["more"] = f"{left_out} more facts about the majors: open public with id=TAG"
+    return out
 
 
 def _focus_lines(country: Country, who: str, recent: int = 12, you: bool = False) -> list[str]:
@@ -808,19 +879,58 @@ def _game_date(state) -> str | None:
     return date if date and not (date == "1936-01-01" and not known("date")) else None
 
 
+_CONTEXT_CLASS: list = []
+
+
+def _context_class():
+    """A hooks.ViewContext whose ``text()`` is the watch's one decoded copy of the save
+    (hooks.save_text read and decoded the whole file again for every plugin that asked)."""
+    if _CONTEXT_CLASS:
+        return _CONTEXT_CLASS[0]
+    from . import hooks
+
+    class SharedContext(hooks.ViewContext):
+        def text(self) -> str:
+            if self._text is None:
+                loader = getattr(self, "loader", None)
+                self._text = loader() if loader is not None else super().text()
+            return self._text
+
+    _CONTEXT_CLASS.append(SharedContext)
+    return SharedContext
+
+
+#: Views a look never takes from the cache: the world file follows game.log, ``changes`` and
+#: ``map`` are built from live data each time (baked.GameSight), ``everything`` is kept as text.
+UNCACHED = frozenset({"world", "changes", "map", "everything"})
+#: What the watch thread renders after each new save, in this order, one at a time.
+PREWARM = (("focus", None), ("spirits", None), ("public", None), ("event", None),
+           ("economy", None), ("fronts", None))
+
+
 class WorldWatch:
     """Rereads the newest save in a thread whenever the game writes one.
 
     ``text`` is the world for the model (None until a save has been read); ``news()`` returns
     once what changed between two saves. ``own`` (optional) gives the country's own picture
-    from ``world.py`` for a save path, to put in front of the public part."""
+    from ``world.py`` for a save path, to put in front of the public part.
+
+    Each new save is read from disk once: the same bytes are parsed for the public world and
+    decoded once for the plugin views (ViewContext.text). Rendered views are kept per save
+    (view_cache.ViewCache), so a second look at a screen costs nothing; after a new save the
+    watch thread renders the usual screens (PREWARM) before anyone asks."""
 
     def __init__(self, save_dir: Path, game_dir: Path | None, other: str, own=None,
                  poll_seconds: float = 20.0, own_query=None, me: str | None = None,
-                 focus_view=None, spirits=None, index=None, state=None):
+                 focus_view=None, spirits=None, index=None, state=None, observer=None):
+        from .view_cache import ViewCache
+
         self.save_dir, self.other, self.own = Path(save_dir), other.upper(), own
         #: ``() -> GameState`` (baked.OwnView._state): its date picks this campaign's saves.
         self.state = state
+        #: ``() -> world.WorldObserver | None``: the own-country reader that already read the
+        #: save (baked.OwnView), handed to the plugin views so none reads the save again.
+        self.observer = observer
         #: the playset index, for the plugin views (hooks.VIEWS).
         self.index = index
         self._path: Path | None = None
@@ -839,6 +949,8 @@ class WorldWatch:
         self.start_owners, self.labels = start_map(game_dir)
         self.poll = poll_seconds
         self.text: str | None = None
+        #: The parts of ``text``: government, own, and brief_sections' parts.
+        self.sections: dict[str, str] = {}
         self.error: str | None = None
         self._facts: list[str] | None = None
         self._land: list[str] = []
@@ -849,6 +961,13 @@ class WorldWatch:
         self._tries: dict[tuple, int] = {}
         #: the last good text, to put a read error in front of.
         self._good: str | None = None
+        #: (save key, raw bytes) of the save read, and its text once a plugin asked for it.
+        self._data: tuple | None = None
+        self._decoded: tuple | None = None
+        self.cache = ViewCache()
+        #: Views rendered by the watch thread after the last save, and seconds it took.
+        self.prewarmed: list[str] = []
+        self.prewarm_seconds: float | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
 
@@ -859,17 +978,85 @@ class WorldWatch:
     def stop(self) -> None:
         self._stop.set()
 
+    # -- what the save says, for the live overlay and the tiers --------------------------------
+
+    @property
+    def save_key(self) -> tuple | None:
+        """``(path, mtime, size)`` of the save the text and the views come from."""
+        return self._seen
+
+    @property
+    def world(self) -> PublicWorld | None:
+        return self._world
+
+    def controllers(self) -> dict[int, str]:
+        """State id -> controller in the save read (the owner where the save gives none)."""
+        with self._lock:
+            world = self._world
+        if world is None:
+            return {}
+        return {**world.owners, **world.controllers}
+
+    def owners(self) -> dict[int, str]:
+        with self._lock:
+            world = self._world
+        return dict(world.owners) if world is not None else {}
+
+    def save_date(self) -> str | None:
+        """The save's date as ISO ``1941-05-01``, or None before a save was read."""
+        with self._lock:
+            world = self._world
+        if world is None or not world.date:
+            return None
+        parts = _date_key(world.date)[:3]
+        return f"{parts[0]:04d}-{parts[1]:02d}-{parts[2]:02d}" if len(parts) == 3 else None
+
+    def save_text(self) -> str:
+        """The save read, as text (decoded once per save, as hooks.save_text decodes it)."""
+        with self._lock:
+            data, decoded = self._data, self._decoded
+        if data is None or data[1] is None:
+            with self._lock:
+                path = self._path
+            from .hooks import save_text
+            return save_text(path) if path is not None else ""
+        if decoded is not None and decoded[0] == data[0]:
+            return decoded[1]
+        text = data[1].decode("utf-8", errors="replace")
+        with self._lock:
+            if self._data is not None and self._data[0] == data[0]:
+                self._decoded = (data[0], text)
+        return text
+
+    # -- the screens ---------------------------------------------------------------------------
+
     def query(self, view: str, ident: str | None) -> dict:
+        """One screen, from the cache when it was rendered for this save already."""
+        name_ = (view or "").lower()
+        key = self._seen
+        if name_ in UNCACHED or key is None:
+            return self._query(view, ident)
+        hit = self.cache.get(key, name_, ident)
+        if hit is not None:
+            return hit
+        out = self._query(view, ident)
+        if self._seen == key:                   # a newer save came in meanwhile: not this one's
+            self.cache.put(key, name_, ident, out)
+        return out
+
+    def _query(self, view: str, ident: str | None) -> dict:
         """One screen: ``public`` from this module, any other view from ``own_query``."""
         if (view or "").lower() == "public":
             with self._lock:
                 known = list(self._facts or []) + list(self._land)
+                world = self._world
             if not known:
                 why = f": {self.error}" if self.error else " (the game autosaves monthly)"
                 return {"error": f"no save has been read yet{why}"}
-            if ident:
-                tag = ident.upper()
-                known = [f for f in known if f"({tag})" in f or f"({tag}," in f]
+            if not ident:
+                return public_summary(world or PublicWorld(), self.names, known)
+            tag = ident.upper()
+            known = [f for f in known if f"({tag})" in f or f"({tag}," in f]
             return {"view": "public", "id": ident, "facts": known}
         if (view or "").lower() == "spirits" and self.spirits is not None:
             with self._lock:
@@ -893,16 +1080,63 @@ class WorldWatch:
             return {"error": f"view {view} is not available here"}
         return self.own_query(view, ident)
 
+    def _observer(self):
+        if self.observer is None:
+            return None
+        try:
+            return self.observer()
+        except Exception:  # noqa: BLE001 - without it the plugins wait for the next save
+            return None
+
+    def _make_context(self, path, world):
+        ctx = _context_class()(self.index, self.me or "", self.other, path, world)
+        ctx.observer = self._observer()
+        ctx.loader = self.save_text
+        ctx.save_key = self._data[0] if self._data is not None else None
+        return ctx
+
     def _context(self):
-        from . import hooks
         with self._lock:
             path, world = self._path, self._world
-        return hooks.ViewContext(self.index, self.me or "", self.other, path, world)
+        return self._make_context(path, world)
 
     def news(self) -> list[str]:
         with self._lock:
             out, self._news = self._news, []
         return out
+
+    def prewarm(self, views=PREWARM) -> list[str]:
+        """Render the usual screens for the save just read, one after another in this thread
+        (never a second parser beside it). Stops when a newer save appears. A look that comes
+        meanwhile renders on its own and does not wait."""
+        key = self._seen
+        done: list[str] = []
+        started = time.time()
+        for view, ident in views:
+            if self._stop.is_set() or self._seen != key or self._newer_than(key):
+                break
+            if self.cache.has(key, view, ident):
+                continue
+            try:
+                self.query(view, ident)
+            except Exception:  # noqa: BLE001 - a screen that fails is rendered when asked
+                continue
+            done.append(view)
+        self.prewarmed, self.prewarm_seconds = done, time.time() - started
+        return done
+
+    def _newer_than(self, key) -> bool:
+        """Whether the newest save on disk is no longer the one ``key`` names."""
+        if key is None:
+            return True
+        try:
+            path = newest_save(self.save_dir, None)
+            if path is None:
+                return False
+            stat = path.stat()
+        except OSError:
+            return False
+        return (str(path), stat.st_mtime, stat.st_size) != key and stat.st_mtime > key[1]
 
     def check(self, settle_seconds: float = 5.0) -> bool:
         """Read the newest save if it is new and the game has finished writing it."""
@@ -931,16 +1165,24 @@ class WorldWatch:
                 or time.time() - stat.st_mtime < settle_seconds):
             return False
         try:
-            world = read(path)
+            _KEEP_BYTES.on = True
+            try:
+                world = read(path)
+            finally:
+                _KEEP_BYTES.on = False
         except (SaveUnreadable, OSError, ValueError, zipfile.BadZipFile) as exc:
             self._tries[mark] = self._tries.get(mark, 0) + 1
             self._failed(f"{path.name}: {exc}")
             return False
-        self._seen, self._tries = mark, {}
+        # Read once: the public parse and the plugins' text share these bytes.
+        data = world.__dict__.pop("_bytes", None)
         now = facts(world, self.names, self.start_owners)
         shown = shown_names(world, self.names)
         SHOWN.update({t: display_name(world, self.names, t) for t in world.countries})
-        text = brief(world, self.names, self.other, self.start_owners, self.labels, me=self.me)
+        parts = brief_sections(world, self.names, self.other, self.start_owners, self.labels,
+                               me=self.me)
+        text = "\n".join(parts[k] for k in SECTIONS if parts[k])
+        own = ""
         if self.own is not None:
             try:
                 own = self.own(path)
@@ -948,6 +1190,7 @@ class WorldWatch:
                 own = f"(your own country's picture could not be read: {type(exc).__name__})"
             if own:
                 text = own + "\n\n" + text
+        head = ""
         if self.me:
             politics = None
             if self.own_query is not None:
@@ -961,26 +1204,36 @@ class WorldWatch:
                 head = government(world, self.names, self.me, politics)
             from . import hooks
             hooks.load()
-            ctx = hooks.ViewContext(self.index, self.me, self.other, path, world)
+            with self._lock:
+                self._data = (mark, data)    # the plugins' context reads this save's text
+            ctx = self._make_context(path, world)
             for fn in hooks.GOVERNMENT:
                 try:
                     head += "".join(f"\n{line}" for line in fn(ctx))
                 except Exception:  # noqa: BLE001 - one plugin must not cost the header
                     continue
             text = head + "\n\n" + text
+        sections = {"government": head, "own": own or "", **parts}
         with self._lock:
             if self._facts is not None:
                 renamed = {self._shown[t]: shown[t] for t in shown.keys() & self._shown.keys()}
                 self._news += changes(self._facts, now, renamed)
             self._facts, self.text, self.error, self._good = now, text, None, text
+            self.sections = sections
             self._shown = shown
+            self._seen, self._tries = mark, {}
             self._path, self._world = path, world
+            self._data = (mark, data)
+            if self._decoded is not None and self._decoded[0] != mark:
+                self._decoded = None
             self._land = territory(world, self.names, self.start_owners, self.labels)
             if self.me and self.me in world.countries:
                 self._completed = list(world.countries[self.me].completed)
                 self._current = world.countries[self.me].focus or None
             self._holdings = {tag: holding(c) for tag, c in world.countries.items()
                               if c.ideas or c.dynamic}
+        # The old save's screens served every look until now; from here they are this save's.
+        self.cache.clear_except(mark)
         return True
 
     def _failed(self, error: str) -> None:
@@ -994,7 +1247,8 @@ class WorldWatch:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                self.check()
+                if self.check():
+                    self.prewarm()
             except Exception as exc:  # noqa: BLE001 - the watch must never take the chat down
                 self.error = f"{type(exc).__name__}: {exc}"
             self._stop.wait(self.poll)

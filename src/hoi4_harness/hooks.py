@@ -63,6 +63,9 @@ class ViewContext:
     #: world_public.PublicWorld of the newest save, or None before one was read.
     world: object = None
     _text: str | None = field(default=None, repr=False)
+    #: world.WorldObserver that already read this save for the own country (baked.OwnView), so a
+    #: plugin can use its picture instead of reading the save again; None outside a WorldWatch.
+    observer: object = None
 
     def text(self) -> str:
         """The newest save as text ('' without one); a zipped save is opened."""
