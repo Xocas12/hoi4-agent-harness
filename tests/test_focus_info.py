@@ -29,11 +29,15 @@ def test_focus_reads_days_exclusives_and_reward():
 
 def test_focus_view_lists_what_can_start_now_and_drops_closed_branches():
     index = _index(ROOT, LEFT, RIGHT)
-    assert [f["id"] for f in focus_info.view(index, "SOV", None, [])["prerequisites_met"]] == ["a_root"]
-    now = focus_info.view(index, "SOV", None, ["a_root"])["prerequisites_met"]
+    # The full listing moved to id=all; no id is one line per focus (test_focus_compact.py).
+    assert [f["id"] for f in focus_info.view(index, "SOV", "all", [])["prerequisites_met"]] == ["a_root"]
+    now = focus_info.view(index, "SOV", "all", ["a_root"])["prerequisites_met"]
     assert [f["id"] for f in now] == ["b_left", "c_right"]
     assert now[0]["reward"] == "any_owned_state = { industrial_complex > 0 }"
-    assert focus_info.view(index, "SOV", None, ["a_root", "b_left"])["prerequisites_met"] == []
+    assert focus_info.view(index, "SOV", "all", ["a_root", "b_left"])["prerequisites_met"] == []
+    short = focus_info.view(index, "SOV", None, ["a_root"])["can_start"]
+    assert [line.split(" ", 1)[0] for line in short] == ["b_left", "c_right"]
+    assert focus_info.view(index, "SOV", None, ["a_root", "b_left"])["can_start"] == []
     one = focus_info.view(index, "SOV", "c_right", ["a_root", "b_left"])
     assert one["status"].startswith("closed") and one["days"] == 70
     assert focus_info.view(index, "SOV", "a_root", [])["leads_to"] == ["b_left", "c_right"]
@@ -51,8 +55,9 @@ def test_watch_answers_the_focus_view_with_the_saves_completed_focuses(tmp_path)
 
 def test_the_focus_in_progress_and_what_it_closes_are_not_listed():
     index = _index(ROOT, LEFT, RIGHT)
-    now = focus_info.view(index, "SOV", None, ["a_root"], current="b_left")
+    now = focus_info.view(index, "SOV", "all", ["a_root"], current="b_left")
     assert now["prerequisites_met"] == [] and now["in_progress"] == "b_left"
+    assert focus_info.view(index, "SOV", None, ["a_root"], current="b_left")["can_start"] == []
     assert focus_info.view(index, "SOV", "b_left", ["a_root"], current="b_left")["status"] == "in progress"
 
 

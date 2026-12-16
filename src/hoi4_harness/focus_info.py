@@ -161,16 +161,45 @@ def available(focuses: dict, completed, current: str | None = None) -> list:
             and all(set(group) & done for group in f.prerequisites)]
 
 
+#: The focus screen without an id stays under this (live 12-16 it was 33k characters).
+SUMMARY_CHARS = 6000
+#: A summary line's reward is cut to this many characters.
+GIST_CHARS = 120
+
+
+def gist(text: str, limit: int = GIST_CHARS) -> str:
+    """The start of a reward, cut on a word to at most ``limit`` characters."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    return text[:limit - 4].rsplit(" ", 1)[0] + " ..."
+
+
+def summary_line(index, focus, info: Raw | None, done: set[str]) -> str:
+    """``id (name) [70d] needs a_root (met) x other (if): reward gist``: one focus you can take."""
+    name = index.focus_name(focus.id) if hasattr(index, "focus_name") else None
+    d = days(focus, info)
+    need = " | ".join("/".join(group) for group in focus.prerequisites)
+    reward = info.reward if info is not None else (script(focus.reward) if focus.reward else "")
+    return (focus.id + (f" ({name})" if name and name != focus.id else "")
+            + (f" [{d}d]" if d is not None else "")
+            + (f" needs {need} (met)" if need else "")
+            + (" x " + "/".join(focus.exclusive) if focus.exclusive else "")
+            + (" (if)" if info is not None and info.available else "")
+            + ": " + (gist(reward) or "(no completion reward)"))
+
+
 def view(index, tag: str, ident: str | None, completed, current: str | None = None) -> dict:
-    """The ``focus`` screen: ``ident`` a focus id for that focus in full, otherwise every focus of
-    ``tag`` whose prerequisites are met. ``completed`` and ``current`` come from the save."""
+    """The ``focus`` screen: ``ident`` a focus id for that focus in full; no id, one line per focus
+    of ``tag`` whose prerequisites are met (under SUMMARY_CHARS); ``all`` for every one of those in
+    full. ``completed`` and ``current`` come from the save."""
     if index is None or not hasattr(index, "focuses_for"):
         return {"error": "the focus files could not be read"}
     focuses = index.focuses_for(tag)
     texts = raw(index)
     done = set(completed or ())
     closed = _closed(focuses, done | ({current} if current else set()))
-    if ident:
+    if ident and ident.lower() != "all":
         focus = focuses.get(ident)
         if focus is None:
             return {"error": f"there is no focus {ident!r} in {tag}'s tree"}
@@ -178,7 +207,22 @@ def view(index, tag: str, ident: str | None, completed, current: str | None = No
         out["leads_to"] = [f.id for f in focuses.values()
                            if any(focus.id in group for group in f.prerequisites)]
         return {"view": "focus", **out}
-    return {"view": "focus", "completed": len(done), "in_progress": current,
-            "prerequisites_met": [_detail(index, f, done, current, closed, texts.get(f.id))
-                                  for f in available(focuses, done, current)],
-            "note": "a focus with a condition can be started only while the condition holds"}
+    if ident:
+        return {"view": "focus", "completed": len(done), "in_progress": current,
+                "prerequisites_met": [_detail(index, f, done, current, closed, texts.get(f.id))
+                                      for f in available(focuses, done, current)],
+                "note": "a focus with a condition can be started only while the condition holds"}
+    lines, used, more = [], 0, 0
+    for f in available(focuses, done, current):
+        text = summary_line(index, f, texts.get(f.id), done)
+        if used + len(text) + 4 > SUMMARY_CHARS - 400:
+            more += 1
+            continue
+        lines.append(text)
+        used += len(text) + 4
+    out = {"view": "focus", "completed": len(done), "in_progress": current, "can_start": lines,
+           "how": "open focus with id=<focus id> for what it gives in full, its condition and "
+                  "what it leads to; (if) marks a focus with a condition of its own"}
+    if more:
+        out["more"] = f"{more} more focuses can be started: open focus with id=all for every one"
+    return out
