@@ -142,6 +142,9 @@ def _find(text: str, needle: str, start: int, end: int) -> int:
 
 def parse(text: str) -> Diplomacy:
     """The war goals, cores, claims and pending requests of every country in a save's text."""
+    if not text.startswith("HOI4txt"):
+        # A binary or foreign file would parse as "no war goals anywhere": say so instead.
+        raise ValueError("the save is not a plain-text HOI4 save (save_as_binary=no)")
     out = Diplomacy()
     if m := re.search(r'^date="?([0-9.]+)', text[:4000], re.M):
         out.date = m.group(1)
@@ -223,7 +226,7 @@ class Justifying:
 #: The model's tag -> (actor, target) -> what game.log said, and the newest date it showed.
 JUSTIFYING: dict[str, dict[tuple[str, str], Justifying]] = {}
 LOG_DATE: dict[str, str] = {}
-_DECLARED: dict[str, set[tuple[str, str]]] = {}
+_DECLARED: dict[str, set[tuple[str, str, str]]] = {}
 _LOG_LOCK = threading.Lock()
 
 
@@ -277,9 +280,12 @@ def news(line: str, tag: str) -> str | None:
                 known.last = when or known.last
         elif m := _DECLARE.search(line):
             if m["me"] == me and me not in (m["a"], m["b"]):
+                # Once per declaration: a log read again repeats it, a later war on the same
+                # country (after a peace) is news again.
                 seen = _DECLARED.setdefault(me, set())
-                if (m["a"], m["b"]) not in seen:
-                    seen.add((m["a"], m["b"]))
+                key = (m["a"], m["b"], today or LOG_DATE.get(me, ""))
+                if key not in seen:
+                    seen.add(key)
                     notes.append(f"world news: {m['a']} declared war on {m['b']}")
     return "; ".join(notes) or None
 
@@ -360,8 +366,8 @@ def _claimed_from(diplo: Diplomacy, tag: str) -> dict[str, list[str]]:
 
 
 def _country(diplo: Diplomacy, tag: str, me: str, index) -> dict:
-    held = [_goal(g, index, me) for g in diplo.goals if g.actor == tag]
-    against = [_goal(g, index, me) for g in diplo.goals if g.target == tag]
+    held = _capped([_goal(g, index, me) for g in diplo.goals if g.actor == tag])
+    against = _capped([_goal(g, index, me) for g in diplo.goals if g.target == tag])
     out = {"country": tag, "war_goals_held": held or "none", "war_goals_against": against or "none",
            "cores": f"{len(diplo.cores.get(tag, []))} states",
            "claims": _state_names(index, diplo.claims.get(tag, []), 30) or "none"}
@@ -381,6 +387,10 @@ def _state(diplo: Diplomacy, ident: str, index) -> dict:
     goals = sorted({f"{g.actor} -> {g.target} ({g.type})" for g in diplo.goals if ident in g.states})
     return {"state": _state_names(index, [ident]), "cores": cores or "none", "claims": claims or "none",
             "war_goals_on_it": goals or "none"}
+
+
+def _capped(lines: list[str]) -> list[str]:
+    return lines[:MAX_LIST] + ([f"... {len(lines) - MAX_LIST} more: id=TAG"] if len(lines) > MAX_LIST else [])
 
 
 @hooks.view("claims", "war goals held and being justified, by and against you and any country, "
@@ -403,8 +413,8 @@ def view_claims(ctx: hooks.ViewContext, ident: str | None) -> dict:
         return {**head, **_country(diplo, tag, me, ctx.index)}
     running = justifying(me)
     out = {**head,
-           "on_you": [_goal(g, ctx.index, me) for g in diplo.goals if g.target == me] or "none",
-           "yours": [_goal(g, ctx.index, me) for g in diplo.goals if g.actor == me] or "none",
+           "on_you": _capped([_goal(g, ctx.index, me) for g in diplo.goals if g.target == me]) or "none",
+           "yours": _capped([_goal(g, ctx.index, me) for g in diplo.goals if g.actor == me]) or "none",
            "being_justified": [f"{_who(j.actor, me)} on {_who(j.target, me)} since {j.first} "
                                f"(last pulse {j.last})" for j in running]
            or "none seen in game.log (a justification on you or by you shows here within a week)",
@@ -414,9 +424,7 @@ def view_claims(ctx: hooks.ViewContext, ident: str | None) -> dict:
     others = [g for g in diplo.goals if me not in (g.actor, g.target)]
     usable = [g for g in others if g.available or g.expire]
     rest = [g for g in others if g not in usable]
-    world = [_goal(g, ctx.index, me) for g in [*usable, *rest]]
-    out["world"] = world[:MAX_LIST] + ([f"... {len(world) - MAX_LIST} more: id=TAG"]
-                                       if len(world) > MAX_LIST else [])
+    out["world"] = _capped([_goal(g, ctx.index, me) for g in [*usable, *rest]])
     out["note"] = ("A war goal 'usable now' is in the holder's available list; 'justified' ones "
                    "lapse on their date. id=TAG or id=<state id> for detail.")
     return out

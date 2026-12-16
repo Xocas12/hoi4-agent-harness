@@ -21,7 +21,7 @@ Tests: `tests/test_diplomacy_claims.py`.
     `you are justifying a war goal on FIN (...)`, once per justification.
   - `GER stopped justifying a war goal on you (last seen <date>)`, after 10 days without a pulse.
     Whether the goal was won or dropped shows in the `claims` view once the next save is read.
-  - `world news: ITA declared war on ETH`, once per pair. Declarations that involve you are left
+  - `world news: ITA declared war on ETH`, once per declaration (pair and date). Declarations that involve you are left
     to GameNews.
 - **Header (`@government`), at most two lines.** `WAR GOALS ON YOU (a war can start from one): ...`
   lists goals on you held by countries you are not already at war with, leaving out civil-war
@@ -77,6 +77,10 @@ countries each one reads only its own lines.
   sees it, so it is not shown.
 
 ## Limits
+
+- A binary save (`HOI4bin`) is an error in the views, not an empty world: parsed as text it
+  would read as "no war goals on you". Every goal list is capped at 40 lines, with a count of
+  the rest.
 
 - **A justification in progress is not in the save.** No sampled save (17 from 1937 to 1940, and the
   1939.10/1939.12 autosaves) holds one under any `justif`/`generate_wargoal` key. The running

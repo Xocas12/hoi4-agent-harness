@@ -216,3 +216,42 @@ def test_owned_files_find_the_on_actions_file(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text(dc.on_actions("SOV"))
     assert hooks.owned_files(tmp_path, "SOV") == [path]
+
+
+def test_a_binary_save_is_an_error_not_an_empty_world(tmp_path):
+    with pytest.raises(ValueError):
+        dc.parse("HOI4bin5" + SAVE[7:])
+    save = tmp_path / "autosave.hoi4"
+    save.write_bytes(b"HOI4bin5\x00\x01")
+    ctx = hooks.ViewContext(None, "SOV", "GER", save, None)
+    assert dc.header(ctx) == []
+    with pytest.raises(ValueError):
+        hooks.VIEWS["claims"].fn(ctx, None)
+
+
+def test_a_later_war_on_the_same_country_is_news_again():
+    line = "[a][1939.9.1.1]: LLMB|v5|declare|for=SOV|tag=GER|target=POL"
+    assert dc.news(line, "SOV") == "world news: GER declared war on POL"
+    assert dc.news(line.replace("1939.9.1", "1941.3.2"), "SOV") == "world news: GER declared war on POL"
+
+
+def test_long_lists_are_capped(ctx, monkeypatch):
+    many = [dc.WarGoal("GER", "SOV", "annex_everything") for _ in range(dc.MAX_LIST + 5)]
+    monkeypatch.setattr(dc, "read", lambda _ctx: dc.Diplomacy(date="1940.1.1", goals=many))
+    out = hooks.VIEWS["claims"].fn(ctx(), None)
+    assert len(out["on_you"]) == dc.MAX_LIST + 1 and out["on_you"][-1].startswith("... 5 more")
+    assert len(hooks.VIEWS["claims"].fn(ctx(), "GER")["war_goals_held"]) == dc.MAX_LIST + 1
+
+
+def test_install_writes_and_uninstall_removes_the_claims_file(tmp_path):
+    from hoi4_harness import baked
+    from test_baked_plan import ALLY_FIN, FakeChannel
+
+    hooks.load()
+    compiled = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "SOV", FakeChannel())
+    rel = "common/on_actions/llmb_SOV_claims.txt"
+    assert rel in compiled.files
+    written = {p.relative_to(tmp_path).as_posix() for p in baked.install(compiled, tmp_path)}
+    assert rel in written and (tmp_path / rel).exists()
+    gone = {p.relative_to(tmp_path).as_posix() for p in baked.uninstall(tmp_path, "SOV")}
+    assert rel in gone and not (tmp_path / rel).exists()
