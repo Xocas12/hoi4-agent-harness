@@ -634,11 +634,13 @@ last_answer: dict = {}
 
 
 def make_plan(client, channel, tag: str, player: str, request: str = "",
-              retries: int = 1, instructions: str | None = None) -> tuple[dict, Compiled]:
-    """Ask for a plan, compile it, and give the model one go at what was refused."""
-    ask_text = request or f"Write {tag}'s plan for this game."
+              retries: int = 1, instructions: str | None = None, world: str | None = None,
+              lookup=None) -> tuple[dict, Compiled]:
+    """Ask for a plan, compile it, and give the model one go at what was refused. With a game in
+    progress, ``world`` and ``lookup`` (game_context) let it see the game before it writes."""
+    ask_text = (request or f"Write {tag}'s plan for this game.") + (f"\n\n{world}" if world else "")
     sheet = reference(getattr(channel, "index", None), tag)
-    plan = ask(client, tag, player, ask_text, instructions, sheet)
+    plan = ask_looking(client, tag, player, ask_text, instructions, sheet, lookup)
     last_answer["plan"] = plan
     compiled = compile_plan(plan, tag, channel, (player,))
     for _ in range(retries):
@@ -661,8 +663,28 @@ def plan_request(game_log: Path | None, tag: str, run_dir: Path) -> str:
     if not current:
         return ""
     return (f"Write {tag}'s plan. The game is already in progress: {tag}'s latest state line is "
-            f"{current}. Rule ids of the plan in force before (their flags stay set in the save, so "
-            f"reusing an id keeps it done): {', '.join(r.get('id', '') for r in before.get('rules', []))}.")
+            f"{current}. Rule ids of the plan in force before (an order kept unchanged under the same "
+            "id stays done in the save; a changed or new order runs): "
+            f"{', '.join(r.get('id', '') for r in before.get('rules', []))}.")
+
+
+def game_context(user_dir: Path | None, game_dir: Path, index, tag: str, player: str,
+                 game_log: Path | None):
+    """``(text, lookup)`` for a plan written while a game is in progress: the live picture, the
+    world from the newest save, and the views to open; ``(None, None)`` without a save."""
+    if user_dir is None:
+        return None, None
+    from .world_public import WorldWatch
+
+    live = LiveView(game_log, tag) if game_log else None
+    own = OwnView(index, tag, player, live)
+    watch = WorldWatch(Path(user_dir) / "save games", Path(game_dir), player, own=own.brief,
+                       own_query=own.query, me=tag)
+    if not watch.check(settle_seconds=0):
+        return None, None
+    live_text = live.text() if live is not None else None
+    text = (f"{tag} now, live from the game:\n{live_text}\n\n" if live_text else "") + (watch.text or "")
+    return text, watch.query
 
 
 def offline_channel(game_dir: Path, tag: str):

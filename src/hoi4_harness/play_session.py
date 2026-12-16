@@ -152,8 +152,13 @@ class Session:
 
                 client = ClaudeCliClient(model=self.model, timeout_seconds=900)
                 request = baked.plan_request(self.user_dir / "logs" / "game.log", tag, run_dir)
+                world = lookup = None
+                if request:                       # a game in progress: look at it first
+                    world, lookup = baked.game_context(self.user_dir, self.game_dir, channel.index,
+                                                       tag, self.me,
+                                                       self.user_dir / "logs" / "game.log")
                 plan, compiled = baked.make_plan(client, channel, tag, self.me, request=request,
-                                                 instructions=told)
+                                                 instructions=told, world=world, lookup=lookup)
                 verb = "wrote its plan"
             else:
                 compiled = baked.compile_plan(plan, tag, channel, (self.me,))

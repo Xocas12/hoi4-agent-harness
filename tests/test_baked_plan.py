@@ -339,3 +339,12 @@ def test_compiled_plan_runs_the_volunteer_watch_weekly_and_prompts_as_a_player()
     assert "llm_bridge_plan_watch_SOV = {" in effects and "tag = GER count > 0" in effects
     prompt = baked.system_prompt("SOV", "GER")
     assert "not the country's" in prompt and "not the historical one" in prompt
+
+
+def test_a_plan_for_a_game_in_progress_can_look_first():
+    good = {"rules": [{"id": "a", "do": [ALLY_FIN]}]}
+    client = Client({"look": [{"view": "public", "id": "GER"}]}, good)
+    plan, compiled = baked.make_plan(client, FakeChannel(), "SOV", "GER", request="Write it.",
+                                     world="THE WORLD", lookup=lambda v, i: {"facts": ["GER fact"]})
+    assert plan == good and compiled.rules == ["a"]
+    assert "THE WORLD" in client.asked[0] and "GER fact" in client.asked[1]

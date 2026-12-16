@@ -825,8 +825,12 @@ def cmd_baked(args: argparse.Namespace) -> int:
     if plan is None:
         print(f"asking {args.model} for {tag}'s plan (the person plays {player})...", flush=True)
         request = baked.plan_request((user / "logs" / "game.log") if user else None, tag, run_dir)
+        world = lookup = None
+        if request:                               # a game in progress: look at it first
+            world, lookup = baked.game_context(user, Path(args.game_dir), channel.index, tag, player,
+                                               (user / "logs" / "game.log") if user else None)
         plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
-                                         instructions=instructions)
+                                         instructions=instructions, world=world, lookup=lookup)
     else:
         compiled = baked.compile_plan(plan, tag, channel, (player,))
     for path in baked.install(compiled, mod_dir, tag):
