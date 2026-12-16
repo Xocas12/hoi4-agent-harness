@@ -669,3 +669,15 @@ def test_a_p1_fail_enters_the_fallback_only_with_allow_fallback(tmp_path, real_u
     ov.run_night(rig, FakeOps(real_user, FakeGame()), night_args("--allow-fallback"),
                  real_user=real_user, log=lambda _: None)
     assert calls == ["PREPARE"]
+
+
+def test_a_failed_screenshot_is_recorded_and_reported_not_dropped(tmp_path, real_user):
+    rig = ready_rig(tmp_path, real_user)
+    ops = FakeOps(real_user, FakeGame())
+    ops.windows_of = lambda pid: [0x1234]
+    night = ov.Night(rig, ops, night_args(), ["-continuelastsave"], log=lambda _: None)
+    night.launch()
+    assert night.screenshot() is None
+    assert len(night.shot_failures) == 1 and "AssertionError" in night.shot_failures[0]
+    report = ov.write_report(rig, night=night).read_text(encoding="utf-8")
+    assert "Screenshots failed: 1" in report

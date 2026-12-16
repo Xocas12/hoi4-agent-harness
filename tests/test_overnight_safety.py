@@ -222,3 +222,25 @@ def test_redact_blanks_the_player_field_and_save_header_never_returns_it(tmp_pat
     head = ov.save_header(save)
     assert head == {"date": (1941, 5, 1, 12), "ironman": False, "text": True}
     assert "GER" not in json.dumps(head)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="GDI is Windows-only")
+def test_getdibits_takes_64_bit_handles_on_this_python():
+    """No window, no screen: a memory DC and bitmap of our own, read back through the same gdi32
+    the capture uses. Without GetDIBits.argtypes a 64-bit handle raised ArgumentError."""
+    import ctypes
+
+    api = screen._Win32WindowApi()
+    assert len(api.gdi32.GetDIBits.argtypes) == 7
+    header = (ctypes.c_uint32 * 10)(40, 4, ctypes.c_uint32(-4).value, 1 | (32 << 16), 0, 0, 0, 0, 0, 0)
+    for _ in range(20):
+        memory_dc = api.gdi32.CreateCompatibleDC(None)
+        bitmap = api.gdi32.CreateCompatibleBitmap(memory_dc, 4, 4)
+        old = api.gdi32.SelectObject(memory_dc, bitmap)
+        try:
+            buffer = ctypes.create_string_buffer(4 * 4 * 4)
+            assert api.gdi32.GetDIBits(memory_dc, bitmap, 0, 4, buffer, ctypes.byref(header), 0) == 4
+        finally:
+            api.gdi32.SelectObject(memory_dc, old)
+            api.gdi32.DeleteObject(bitmap)
+            api.gdi32.DeleteDC(memory_dc)

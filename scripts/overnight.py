@@ -1451,6 +1451,7 @@ class Night:
         self.volume_ok: bool | None = None
         self.relaunches: list[dict] = []
         self.watchdog_failures: list[str] = []
+        self.shot_failures: list[str] = []
 
     # -- the game ---------------------------------------------------------------------------------
 
@@ -1550,7 +1551,10 @@ class Night:
             for hwnd in self.ops.windows_of(pid):
                 try:
                     png = self.ops.capture(hwnd, pids)
-                except Exception:  # noqa: BLE001 - a missed screenshot is not a failure
+                except Exception as exc:  # noqa: BLE001 - a missed screenshot is not a failure, but is reported
+                    why = f"{time.strftime('%H:%M:%S')} window {hwnd:#x}: {type(exc).__name__}: {exc}"
+                    self.shot_failures.append(why)
+                    self.log(f"rig: screenshot failed ({why})")
                     continue
                 path = self.rig.evidence / "shots" / time.strftime("%H%M%S.png")
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -1766,7 +1770,9 @@ def write_report(rig: Rig, *, checks: Sequence[Check] = (), probes: dict | None 
                   f"| relaunch (S9) | {json.dumps(night.relaunches, default=str)} |", "",
                   "## Fog", "", f"{night.scenarios['S3'].note}", "",
                   f"Watchdog: {len(night.watchdog_failures)} lost "
-                  f"({'; '.join(night.watchdog_failures) or 'none'})",
+                  f"({'; '.join(night.watchdog_failures) or 'none'})", "",
+                  f"Screenshots failed: {len(night.shot_failures)}"
+                  + (f" (last: {night.shot_failures[-1]})" if night.shot_failures else ""),
                   ""]
     if down is not None:
         real = down.get("real_files", {})

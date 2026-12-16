@@ -189,6 +189,12 @@ class _Win32WindowApi:  # pragma: no cover - needs Windows and a window
         self.gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
         self.gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
         self.gdi32.DeleteDC.argtypes = [wintypes.HDC]
+        # Without argtypes ctypes passes the handles as C int: a 64-bit HDC/HBITMAP then raises
+        # ArgumentError (OverflowError) on 64-bit Python, for most windows.
+        self.gdi32.GetDIBits.restype = ctypes.c_int
+        self.gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
+                                         ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+        self.user32.PrintWindow.restype = wintypes.BOOL
 
     def is_window(self, hwnd: int) -> bool:
         return bool(self.user32.IsWindow(hwnd))
