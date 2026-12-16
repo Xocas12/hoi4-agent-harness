@@ -384,7 +384,7 @@ _register("spy_operation",
           {"type": "object", "properties": {"operation": {"type": "string"}, "target": _TARGET,
                                             "states": _STATES,
                                             "regions": {"type": "array", "items": {"type": "integer"}},
-                                            "times": {"type": "integer"}, "level": _LEVEL},
+                                            "times": {"type": "integer", "minimum": 1}, "level": _LEVEL},
            "required": ["operation", "target"]})
 _register("agency_upgrade",
           "Push the agency towards an upgrade (ids in the intelligence_agency view, id=upgrades): "

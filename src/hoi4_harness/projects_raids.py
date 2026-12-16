@@ -472,7 +472,8 @@ _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
              "units, and launches only what the game lets it.",
              {"type": "object", "properties": {
                  "target": {"type": "string", "description": "A country tag, e.g. GER."},
-                 "value": {"type": "number"}}, "required": ["target", "value"]})
+                 "value": {"type": "number", "minimum": -100, "maximum": 500}},
+              "required": ["target", "value"]})
 def raid_priority(args: dict, tag: str, index) -> list[str]:
     target = str(args.get("target") or "").upper()
     if not _TAG.match(target):
