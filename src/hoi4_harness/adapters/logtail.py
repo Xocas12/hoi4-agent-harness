@@ -148,6 +148,11 @@ NOT_EMITTED = [
     "theater_postures",
 ]
 
+#: The live map's world-wide lines (mod llm_bridge_live.txt and on_state_control_changed): every
+#: state's controller flip and the owner sweep. They carry no country of the player's and are
+#: read by live_front.py; this reader ignores them.
+LIVE_MAP_KINDS = frozenset({"ctl", "own", "ownbegin", "ownend"})
+
 #: Events that say what the AI's posture now is.
 POSTURE_EVENTS = {"posture_defensive": "defensive", "posture_offensive": "offensive"}
 
@@ -427,6 +432,8 @@ class LogTailAdapter(GameAdapter):
         return not tags or self.country.upper() in tags
 
     def _apply(self, kind: str, fields: dict[str, str]) -> None:
+        if kind in LIVE_MAP_KINDS:
+            return      # the world map's lines (live_front.py reads them); nothing of this country
         state = self._state
         if self.country and not self._concerns_player(kind, fields):
             if kind == "state" and fields.get("ai", "").strip() == "0" and fields.get("tag"):
@@ -578,6 +585,9 @@ class LogTailAdapter(GameAdapter):
             return
         self._state.state_forces = sorted(picture, key=lambda f: f.state)
         self._state.state_forces_date = fields.get("_engine_date") or self._state.date
+        # A complete run is a real answer, n=0 included: the front is known from here on.
+        if "fronts" in self._state.unknown_fields:
+            self._state.unknown_fields.remove("fronts")
 
     def _open_tick(self, fields: dict[str, str]) -> None:
         """A state line starts a tick: the probe lines after it say what is running.
