@@ -4,12 +4,17 @@ One rule set for every sender: the baked responders, the rival runs and the wind
 is derived from the chat file itself (and the acts file beside it), so the policy survives a
 restart of any process and two responders agree on it without talking.
 
-* **Pair cap.** At most PAIR_CAP LLM-to-LLM lines between two countries (either direction) since
-  the later of: the start of the current game day, and the last act either of them recorded
-  (``record_act``: an order delivered, a plan revised). Two LLMs that only talk stop after three
-  lines; a new day or a deed opens the floor again.
-* **Daily credits.** At most DAILY_CREDITS lines per country per game day. Lines to the person
-  are exempt: a country always answers the human.
+* **The window.** Both counters below count the lines of a sliding window: a line still counts
+  while it is under WINDOW_SECONDS of wall time old OR under WINDOW_DAYS game days old, so it drops
+  out only when both have passed. A game day runs about 20 s of real time and one LLM reply takes
+  100 s or more, so a window that reset on every new game day reset between every two replies and
+  never stopped a loop (12-16 review). Dated and undated lines share the one window.
+* **Pair cap.** At most PAIR_CAP LLM-to-LLM lines between two countries (either direction) in the
+  window and since the last act either of them recorded (``record_act``: an order delivered, a
+  plan revised). Two LLMs that only talk stop after three lines; time or a deed opens the floor.
+* **Credits.** At most DAILY_CREDITS lines per country in the window. A reply to the person is
+  exempt (a country always answers the human): a line to the person while the person has a line
+  to that country it has not answered yet. An unprompted line to the person counts.
 * **Repeats.** A line nearly identical (ratio above REPEAT_RATIO, normalised text) to the
   sender's previous line to the same recipient is refused.
 * **Wakes.** Global lines wake nobody; direct and faction lines do, except an LLM's bare
@@ -23,7 +28,6 @@ The person is never limited: ``check`` is for LLM senders; a ``person`` sender i
 
 from __future__ import annotations
 
-import datetime as _dt
 import json
 import re
 import time
@@ -36,6 +40,8 @@ PAIR_CAP = 3
 DAILY_CREDITS = 2
 REPEAT_RATIO = 0.9
 ACK_CHARS = 40
+WINDOW_DAYS = 1
+WINDOW_SECONDS = 900.0
 REFUSED_FILE = "chat_refused.jsonl"
 ACTS_FILE = "chat_acts.jsonl"
 
@@ -68,17 +74,18 @@ def _normal(text: str) -> str:
     return re.sub(r"[^a-z0-9 ]+", "", " ".join((text or "").lower().split()))
 
 
-def _day(message: Message) -> str:
-    """A message's game day, or its wall-clock UTC day when it was sent without a date."""
-    if message.date:
-        return str(message.date)[:10].replace(".", "-")
-    return "wall:" + _dt.datetime.fromtimestamp(message.ts, _dt.timezone.utc).strftime("%Y-%m-%d")
+_MONTH_START = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)    # HOI4 has no leap years
 
 
-def _today(game_date: str | None, clock) -> str:
-    if game_date:
-        return str(game_date)[:10].replace(".", "-")
-    return "wall:" + _dt.datetime.fromtimestamp(clock(), _dt.timezone.utc).strftime("%Y-%m-%d")
+def _game_day(date) -> int | None:
+    """A game date ("1941.06.01", "1941.6.1.12", "1941-06-01") as a day number, or None."""
+    parts = re.findall(r"\d+", str(date or ""))
+    if len(parts) < 3:
+        return None
+    year, month, day = (int(x) for x in parts[:3])
+    if not 1 <= month <= 12:
+        return None
+    return year * 365 + _MONTH_START[month - 1] + day
 
 
 class Policy:
@@ -88,12 +95,15 @@ class Policy:
     logged). Acts go to ``chat_acts.jsonl`` beside the chat file, shared by every responder."""
 
     def __init__(self, run_dir: Path | str | None, log: ChatLog | None = None, clock=time.time,
-                 pair_cap: int = PAIR_CAP, daily_credits: int = DAILY_CREDITS):
+                 pair_cap: int = PAIR_CAP, daily_credits: int = DAILY_CREDITS,
+                 window_days: int = WINDOW_DAYS, window_seconds: float = WINDOW_SECONDS):
         self.run_dir = Path(run_dir) if run_dir else None
         self.log = log or ChatLog()
         self.clock = clock
         self.pair_cap = pair_cap
         self.daily_credits = daily_credits
+        self.window_days = window_days
+        self.window_seconds = window_seconds
 
     @property
     def acts_path(self) -> Path:
@@ -125,43 +135,80 @@ class Policy:
 
     # --- the rules ---------------------------------------------------------------------------
 
+    def in_window(self, message: Message, game_date: str | None, now: float | None = None) -> bool:
+        """Whether ``message`` still counts: under ``window_seconds`` of wall time old, or under
+        ``window_days`` game days old (a line dated after ``game_date``, from a game since
+        reloaded to an earlier date, counts by wall time only)."""
+        now = self.clock() if now is None else now
+        if now - message.ts < self.window_seconds:
+            return True
+        today, day = _game_day(game_date), _game_day(message.date)
+        return today is not None and day is not None and 0 <= today - day < self.window_days
+
+    @staticmethod
+    def _asked_by_person(message: Message, sender: str) -> bool:
+        return message.frm == "person" and (
+            message.to == sender or (message.to.startswith(FACTION) and sender in message.members))
+
+    def replies_to_person(self, sender: str, history) -> tuple[set[int], bool]:
+        """``(ids, owes)``: the ids of ``sender``'s lines to the person that answered a line of the
+        person's, and whether the person has a line to ``sender`` still unanswered."""
+        sender, replies, owes = _norm(sender), set(), False
+        for m in history:
+            if self._asked_by_person(m, sender):
+                owes = True
+            elif m.frm == sender and m.to == "person" and owes:
+                replies.add(m.id)
+                owes = False
+        return replies, owes
+
     def pair_count(self, a: str, b: str, game_date: str | None, history=None) -> int:
-        """LLM-to-LLM lines between ``a`` and ``b`` since the day began or either last acted."""
+        """LLM-to-LLM lines between ``a`` and ``b`` in the window and since either last acted."""
         a, b = _norm(a), _norm(b)
-        today = _today(game_date, self.clock)
-        since = self._last_act({a, b})
+        since, now = self._last_act({a, b}), self.clock()
         msgs = self.log.messages() if history is None else history
         return sum(1 for m in msgs
-                   if {m.frm, m.to} == {a, b} and _day(m) == today and m.ts > since)
+                   if {m.frm, m.to} == {a, b} and m.ts > since and self.in_window(m, game_date, now))
 
     def day_count(self, sender: str, game_date: str | None, history=None) -> int:
-        sender, today = _norm(sender), _today(game_date, self.clock)
+        """``sender``'s lines in the window that spend credits (every line but replies to the
+        person)."""
+        sender, now = _norm(sender), self.clock()
         msgs = self.log.messages() if history is None else history
-        return sum(1 for m in msgs if m.frm == sender and m.to != "person" and _day(m) == today)
+        replies, _ = self.replies_to_person(sender, msgs)
+        return sum(1 for m in msgs if m.frm == sender and m.id not in replies
+                   and self.in_window(m, game_date, now))
 
-    def check(self, sender: str, to: str, text: str, game_date: str | None = None
-              ) -> tuple[bool, str]:
+    def check(self, sender: str, to: str, text: str, game_date: str | None = None,
+              history=None) -> tuple[bool, str]:
+        """``history``: the chat as read under the chat lock (``ChatLog.post``'s ``check``);
+        None reads it now."""
         sender, to = _norm(sender), _norm(to)
         if sender == "person":
             return True, ""
-        history = self.log.messages()
+        history = self.log.messages() if history is None else list(history)
         reason = ""
         previous = [m for m in history if m.frm == sender and m.to == to]
         if previous and SequenceMatcher(None, _normal(previous[-1].text), _normal(text)).ratio() \
                 > REPEAT_RATIO:
             reason = (f"repeat: nearly the same as your last line to {to} (#{previous[-1].id}); "
                       "say something new or nothing")
-        elif to != "person" and self.day_count(sender, game_date, history) >= self.daily_credits:
-            reason = (f"daily limit: {self.daily_credits} lines a game day to anyone but the "
-                      "person; wait for the next day")
+        elif not (to == "person" and self.replies_to_person(sender, history)[1]) and \
+                self.day_count(sender, game_date, history) >= self.daily_credits:
+            reason = (f"daily limit: {self.daily_credits} lines per {self._window_text()} "
+                      "(replies to the person do not count); wait")
         elif is_tag(to) and to != sender and \
                 self.pair_count(sender, to, game_date, history) >= self.pair_cap:
-            reason = (f"pair limit: {self.pair_cap} lines between {sender} and {to} since the day "
-                      "began or either of you last acted; act, or wait for the next day")
+            reason = (f"pair limit: {self.pair_cap} lines between {sender} and {to} per "
+                      f"{self._window_text()} or since either of you last acted; act, or wait")
         if reason:
             self.log_refusal(sender, to, text, game_date, reason)
             return False, reason
         return True, ""
+
+    def _window_text(self) -> str:
+        days = f"{self.window_days} game day" + ("s" if self.window_days != 1 else "")
+        return f"{days} and {self.window_seconds / 60:g} minutes, whichever is longer"
 
     def wakes(self, message: Message, tag: str) -> bool:
         return wakes(message, tag)

@@ -208,6 +208,10 @@ def _read_json(path: Path, default):
         return default
 
 
+class PolicyRefusal(ValueError):
+    """``ChatLog.post``'s ``check`` refused the line (the reason is the message)."""
+
+
 class ChatLog:
     def __init__(self, path: Path | None = None, clock=time.time):
         self.path = Path(path) if path else default_path()
@@ -251,10 +255,15 @@ class ChatLog:
             return None           # a half-written line: the next read has it whole
 
     def post(self, frm: str, to: str, text: str, date: str | None = None,
-             members=None) -> Message:
+             members=None, check=None) -> Message:
         """Append one message. ``members``: for a ``faction:<id>`` line, the faction's members now
         (from the world picture, or ``Factions``); the sender must be one of them, and only they
-        will ever read it (a country that leaves does not read later lines)."""
+        will ever read it (a country that leaves does not read later lines).
+
+        ``check``: ``check(history) -> reason or ""``, run under the chat lock on the history as
+        it is at that moment, right before the append; a reason raises ``PolicyRefusal`` and
+        nothing is written. Two responders answering each other at the same instant used to both
+        pass a check made outside the lock and both post, one line past the pair cap."""
         text = " ".join((text or "").split())
         if not text:
             raise ValueError("an empty message")
@@ -284,6 +293,10 @@ class ChatLog:
         # Read-then-append under one lock: two responders posting at the same moment used to
         # get the same id, and the read markers and the overlay hid one of the two (12-16).
         with FileLock(self.path):
+            if check is not None:
+                reason = check(self.messages())
+                if reason:
+                    raise PolicyRefusal(reason)
             record["id"] = _last_id(self.path) + 1
             record["ts"] = self.clock()
             with self.path.open("a", encoding="utf-8") as handle:
@@ -416,8 +429,8 @@ class ChatChannel:
         lines += ["  NEW " + m.line() for m in fresh]
         return lines
 
-    def send(self, to: str, text: str, date: str | None = None, members=None) -> Message:
-        message = self.log.post(self.tag, to, text, date, members)
+    def send(self, to: str, text: str, date: str | None = None, members=None, check=None) -> Message:
+        message = self.log.post(self.tag, to, text, date, members, check=check)
         self.seen = max(self.seen, message.id)
         self._save_seen()
         return message
@@ -443,14 +456,16 @@ class ChatChannel:
             if to == self.tag:
                 out.append(Refused(to, text, "a country cannot write to itself"))
                 continue
+            check = None
             if policy is not None:
-                ok, reason = policy.check(sender, to, text, date)
-                if not ok:
-                    out.append(Refused(to, text, reason))
-                    continue
+                # Checked under the chat lock, on the history at the moment of the append.
+                def check(history, to=to, text=text):
+                    return policy.check(sender, to, text, date, history=history)[1]
             members = (factions or {}).get(to) if to.startswith(FACTION) else None
             try:
-                out.append(Sent(self.send(to, text, date, members)))
+                out.append(Sent(self.send(to, text, date, members, check=check)))
+            except PolicyRefusal as exc:          # the policy logged it already
+                out.append(Refused(to, text, str(exc)))
             except ValueError as exc:
                 out.append(Refused(to, text, str(exc)))
                 if policy is not None and hasattr(policy, "log_refusal"):

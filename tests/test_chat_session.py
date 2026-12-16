@@ -4,7 +4,10 @@ the person must never see a private line between the two LLMs unless spectating.
 
 from __future__ import annotations
 
+import datetime
 import itertools
+
+import pytest
 
 from hoi4_harness.chat import ChatChannel, ChatLog, Typing
 from hoi4_harness.chat_gui import OVERHEARD, ChatModel
@@ -50,20 +53,26 @@ class FakeResponder:
         return sum(1 for r in out if r.ok)
 
 
-def run_session(tmp_path, max_rounds=50, policy=True):
+def _date(offset: int) -> str:
+    d = datetime.date(1941, 6, 1) + datetime.timedelta(days=offset)
+    return f"{d.year}.{d.month:02d}.{d.day:02d}"
+
+
+def run_session(tmp_path, max_rounds=50, policy=True, days_per_round=0, daily_credits=99):
     log = ChatLog(tmp_path / "chat.jsonl")
     typing = Typing(tmp_path / "typing.json")
-    # Daily credits out of the way: the pair cap alone must end the loop.
-    responders = {t: FakeResponder(t, log, Policy(tmp_path / f"run-{t}", log, daily_credits=99)
+    # Daily credits out of the way by default: the pair cap alone must end the loop.
+    responders = {t: FakeResponder(t, log, Policy(tmp_path / f"run-{t}", log, daily_credits=daily_credits)
                                    if policy else None, typing, tmp_path)
                   for t in ("SOV", "GER")}
-    date = "1941.06.01"
+    date = _date(0)
     log.post("GER", "global", "Germany seeks only peace in the east.", date)
     log.post("SOV", "GER", "Explain the forty divisions in Poland.", date)
     log.post("person", "SOV", "Will you hold if Germany attacks?")
     rounds = 0
     while rounds < max_rounds:
         rounds += 1
+        date = _date(days_per_round * rounds)
         sent = sum(r.turn(date) for r in responders.values())
         if not sent and not any(r.channel.wakes() for r in responders.values()):
             break
@@ -82,6 +91,17 @@ def test_pair_loop_ends_at_the_cap(tmp_path):
     # global lines woke no one
     assert all(to != "global" for r in responders.values() for to in r.woken_by)
     assert Typing(tmp_path / "typing.json").now() == []
+
+
+@pytest.mark.parametrize("days_per_round,daily_credits", [(1, 99), (5, 99), (1, 2), (5, 2)])
+def test_m1_pair_loop_ends_while_the_game_date_moves(tmp_path, days_per_round, daily_credits):
+    """Review 12-16: in a running game the date moves between every two replies (a game day is
+    ~20 s, a reply 100 s or more). With the counters reset per game day this ran 40/40 rounds and
+    80 pair lines; the window must hold across the date change."""
+    log, _, rounds = run_session(tmp_path, days_per_round=days_per_round, daily_credits=daily_credits)
+    assert rounds < 50
+    assert sum(1 for m in log.messages() if {m.frm, m.to} == {"SOV", "GER"}) <= PAIR_CAP
+    assert [m.frm for m in log.messages() if m.to == "person"] == ["SOV"]   # the person answered
 
 
 def test_without_the_policy_the_pair_never_stops(tmp_path):
