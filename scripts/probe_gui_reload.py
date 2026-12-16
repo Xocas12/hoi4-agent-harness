@@ -24,7 +24,9 @@ build has one). The verdict per route is ``reload seen`` (a log line names the f
 ``no reload line`` (judge the screenshots), or ``error`` (the game logged an error on the file).
 
 It refuses a mod folder inside the real game's user folder unless ``--allow-real-user-dir`` is
-given: the probe belongs in the rig, and the real playset is never touched.
+given, and a mod folder inside the game install always: the probe belongs in the rig, the real
+playset is never touched and the install is never written. Generic "reload" lines that name
+neither probe file are kept under ``unattributed`` and credit no route.
 """
 
 from __future__ import annotations
@@ -134,16 +136,25 @@ def interesting(lines: list[str]) -> list[str]:
     return [x for x in lines if _INTEREST.search(x)]
 
 
+def _names(route_file: str, line: str) -> bool:
+    return Path(route_file).name.lower() in line.replace("\\", "/").lower()
+
+
 def verdict(route_file: str, hits: list[dict]) -> str:
-    """``hits``: ``[{"poke", "log", "line"}]`` after a poke. A line naming the route's file:
-    an error line is ``error``, any other ``reload seen``; none: ``no reload line``."""
-    stem = Path(route_file).name
-    named = [h for h in hits if h["poke"] > 0 and stem in h["line"]]
+    """``hits``: ``[{"poke", "log", "line"}]`` after a poke. Only a line that names this route's
+    own file counts: an error line is ``error``, any other ``reload seen``; none: ``no reload
+    line``. A generic "reload" line naming neither file credits no route (``unattributed``): it
+    used to mark both routes seen, so the night could claim loc reload from an interface line."""
+    named = [h for h in hits if h["poke"] > 0 and _names(route_file, h["line"])]
     if any(_ERROR.search(h["line"]) for h in named):
         return "error"
-    if named or any(h["poke"] > 0 and "reload" in h["line"].lower() for h in hits):
-        return "reload seen"
-    return "no reload line"
+    return "reload seen" if named else "no reload line"
+
+
+def unattributed(hits: list[dict]) -> list[dict]:
+    """Reload lines after a poke that name neither route's file: evidence for neither."""
+    return [h for h in hits if h["poke"] > 0 and "reload" in h["line"].lower()
+            and not any(_names(f, h["line"]) for f in (GUI, LOC))]
 
 
 def _capture(shots: Path | None, n: int) -> str | None:
@@ -176,16 +187,41 @@ def poke(mod_dir: Path, log_dir: Path, pokes: int, gap: float, shots: Path | Non
         record["pokes"][-1]["shot"] = _capture(shots, n)
     record["B_gui"] = verdict(GUI, hits)
     record["C_loc"] = verdict(LOC, hits)
+    record["unattributed"] = unattributed(hits)
     record["ended"] = time.time()
     return record
 
 
-def _guard(mod_dir: Path, allow_real: bool) -> None:
+def _install_dirs() -> list[Path]:
+    """The game installs to keep the probe out of: the one setup_model finds (HOI4_GAME_DIR or
+    Steam's) and Steam's default folder."""
+    dirs = [Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")]
     try:
-        inside = mod_dir.resolve().is_relative_to(REAL_USER_DIR.resolve())
+        from hoi4_harness.setup_model import find_install
+        found = find_install()
+        if found is not None:
+            dirs.append(Path(found))
+    except Exception:  # noqa: BLE001 - the guard below still holds without the package
+        pass
+    return dirs
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(root.resolve())
     except OSError:
-        inside = False
-    if inside and not allow_real:
+        return False
+
+
+def _guard(mod_dir: Path, allow_real: bool) -> None:
+    """Refuse the real user folder (unless ``allow_real``) and, always, the game install: the
+    probe writes interface/, common/ and localisation/ files, and the install is never written."""
+    parts = [x.lower() for x in mod_dir.resolve().parts]
+    in_steam = any(parts[i:i + 2] == ["steamapps", "common"] for i in range(len(parts)))
+    if in_steam or any(_inside(mod_dir, d) for d in _install_dirs()):
+        raise SystemExit(f"probe: {mod_dir} is inside the game install; the probe never writes "
+                         "there. Run it in the rig's -userdir mod folder")
+    if _inside(mod_dir, REAL_USER_DIR) and not allow_real:
         raise SystemExit(f"probe: {mod_dir} is inside the real game user folder; run it in the rig "
                          "(or pass --allow-real-user-dir)")
 
@@ -217,7 +253,8 @@ def main(argv=None) -> int:
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")
-    print(json.dumps({"B_gui": result["B_gui"], "C_loc": result["C_loc"], "hits": len(result["hits"])}))
+    print(json.dumps({"B_gui": result["B_gui"], "C_loc": result["C_loc"], "hits": len(result["hits"]),
+                      "unattributed": len(result["unattributed"])}))
     return 0
 
 
