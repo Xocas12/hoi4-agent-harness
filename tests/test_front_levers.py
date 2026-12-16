@@ -119,3 +119,18 @@ def test_every_cited_ai_strategy_line_is_where_the_audit_says():
     assert doc[317 - 1].startswith("### `front_unit_request`")
     assert doc[348 - 1].startswith("### `put_unit_buffers`")
     assert "state_trigger" in doc[291 - 1] and "FROM scope is enemy country" in doc[291 - 1]
+
+
+def test_the_one_call_tool_compiles_or_refuses_with_the_valid_choices():
+    model = FM.FrontModel("SOV", "1941-06-30", None, None)
+    model.fronts["GER"] = FM.Front("GER", [_sector("GER:R1")])
+    ok = FO.compile_sector_postures("SOV", model, {"GER:R1": "careful"})
+    assert ok["accepted"] and ok["pp_cost"] == 0 and ok["lines"] == ["GER:R1: careful"]
+    assert ok["effect"].count("set_state_flag = llmb_front_careful") == 5
+    assert "forder|tag=SOV" in ok["effect"]
+    assert FO.compile_sector_postures("SOV", model, {"GER:R1": "charge"})["refused"]
+    assert "sectors: GER:R1" in FO.compile_sector_postures("SOV", model, {"X": "hold"})["reason"]
+    schema = FO.SECTOR_TOOL["parameters"]["properties"]["postures"]["additionalProperties"]
+    assert schema["enum"] == list(FO.SECTOR_POSTURES)
+    assert FO.ORDER_ENUM == ["push", "exploit", "attack", "careful", "probe", "hold", "reserve",
+                             "invade", "clear"]

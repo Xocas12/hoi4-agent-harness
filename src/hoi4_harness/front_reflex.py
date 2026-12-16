@@ -31,7 +31,9 @@ from __future__ import annotations
 
 from .front_orders import REFLEX_FLAG, RETAKE_FLAG
 
-ON_ACTIONS_FILE = "common/on_actions/llm_bridge_front_on_actions.txt"
+ON_ACTIONS_FILE = "common/on_actions/llm_bridge_front_reflex_on_actions.txt"
+#: Not llm_bridge_front_on_actions.txt: that name was the old daily front hook, and
+#: tests/test_front_picture.py guards against it coming back.
 EFFECTS_FILE = "common/scripted_effects/llm_bridge_front_hourly.txt"
 LOST_FLAG = "llmb_front_lost"
 PENDING_FLAG = "llmb_front_pending"

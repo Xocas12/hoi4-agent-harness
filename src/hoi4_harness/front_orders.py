@@ -426,3 +426,45 @@ def cannot_do_text() -> str:
                  "in sovereign mode where the model owns the country; otherwise the game's AI draws "
                  "the fronts and the postures steer it.")
     return "\n".join(lines) + "\n"
+
+
+# --- the one-call tool (Track 2 renders it; Track 3 injects the model) ----------------------------
+
+ORDER_ENUM = [*ALL_ORDERS, "clear"]
+
+SECTOR_TOOL = {
+    "name": "set_sector_posture",
+    "description": (
+        "Set what each sector of your fronts does, all in one call: postures maps a sector key "
+        "from fronts/lines.md (e.g. 'GER:R138') to push (rush the stretch), exploit (rush at the "
+        "weak points: a breakthrough or an encirclement), attack (balanced), careful (keep "
+        "attacking, no pokes), probe (careful with pokes), hold (stop attacking, more divisions), "
+        "reserve (keep a tenth of the army behind it) or clear (the game's AI takes it back). "
+        "Leave out a sector to keep what stands. The game's AI moves the divisions; a posture "
+        "takes days to show, so do not flip it every look."),
+    "parameters": {
+        "type": "object", "required": ["postures"],
+        "properties": {"postures": {
+            "type": "object", "minProperties": 1,
+            "additionalProperties": {"type": "string", "enum": list(SECTOR_POSTURES)}}}},
+}
+
+
+def compile_sector_postures(tag: str, model, postures: dict) -> dict:
+    """``{accepted, pp_cost, lines, effect, pairs}`` or ``{refused, reason}``: the shape of Track
+    2's ``compile_fn``. ``effect`` is the inbox / live-channel script; ``pairs`` the (state, order)
+    pairs for front_orders.Standing.record after the game confirms."""
+    if not isinstance(postures, dict) or not postures:
+        return {"refused": True, "reason": "postures must map at least one sector key to a posture"}
+    bad = {k: v for k, v in postures.items() if v not in SECTOR_POSTURES}
+    if bad:
+        return {"refused": True, "reason": f"not a posture: {bad}; one of {', '.join(SECTOR_POSTURES)}"}
+    try:
+        pairs = sector_orders(model, postures)
+    except ValueError as exc:
+        return {"refused": True, "reason": str(exc)}
+    if not pairs:
+        return {"refused": True, "reason": "those sectors have no states to flag"}
+    lines = [f"{key}: {posture}" for key, posture in postures.items()]
+    return {"accepted": True, "pp_cost": 0, "lines": lines, "pairs": pairs,
+            "effect": " ".join(effect(st, order, tag) for st, order in pairs)}
