@@ -467,6 +467,12 @@ INVASION_FOCUS = {"more": 30, "much_more": 400}
 INVASION_REGION = {"more": 200, "less": -100}
 SEA_CONTROL = {"more": 30}
 LEVEL = {"type": "string", "description": "more | less | clear (clear: back to the game's own)"}
+
+
+def _level(*values: str) -> dict:
+    """The level field of one order: only the values its compile accepts."""
+    return {"type": "string", "enum": [*values, "clear"],
+            "description": " | ".join(values) + " | clear (clear: back to the game's own)"}
 FILE = "common/ai_strategy/llmb_{tag}_air_navy.txt"
 
 
@@ -530,17 +536,21 @@ hooks.order("naval_mission_priority",
             "How readily your navy takes a mission (patrol, convoy_escort, strike_force, "
             "convoy_raiding, mines_planting, mines_sweeping, naval_invasion_support): more = more "
             "sea regions get it, less = fewer (the game's naval_mission_threshold); clear undoes it.",
-            {"type": "object", "properties": {"mission": {"type": "string"}, "level": LEVEL},
+            {"type": "object",
+             "properties": {"mission": {"type": "string", "enum": list(NAVAL_THRESHOLD_IDS)},
+                            "level": _level(*THRESHOLD)},
              "required": ["mission", "level"]})(_compile("naval_mission_priority"))
 hooks.order("naval_invasion_priority",
             "How much your navy wants naval invasions (no region: more | much_more | clear), or how "
             "much it supports invasions through one sea region (region id: more | less | clear).",
-            {"type": "object", "properties": {"level": LEVEL, "region": {"type": "string"}},
+            {"type": "object", "properties": {"level": _level("more", "much_more", "less"),
+                                "region": {"type": ["string", "integer"],
+                                           "description": "A sea region id (less needs one)."}},
              "required": ["level"]})(_compile("naval_invasion_priority"))
 hooks.order("invasion_sea_control",
             "More of your navy fights for control of the sea regions your invasions cross "
             "(level more | clear).",
-            {"type": "object", "properties": {"level": LEVEL}, "required": ["level"]}
+            {"type": "object", "properties": {"level": _level(*SEA_CONTROL)}, "required": ["level"]}
             )(_compile("invasion_sea_control"))
 
 
@@ -548,7 +558,8 @@ hooks.order("invasion_sea_control",
              "Choosing a wing's mission by type (CAS, bombing, naval strike, recon...) cannot be "
              "done without the console: always refused, with the nearest order that works.",
              {"type": "object", "properties": {"mission": {"type": "string"},
-                                               "region": {"type": "string"}}})
+                                               "region": {"type": "string"}},
+              "required": ["mission"]})
 def air_mission_order(args: dict, tag: str, index) -> list[str]:
     mission = str(args.get("mission") or "").lower().replace(" ", "_")
     if mission in ("air_superiority", "interception"):

@@ -335,7 +335,8 @@ def level_variable(building: str, location: int) -> str:
              {"type": "object", "properties": {
                  "building": {"type": "string", "description": "e.g. industrial_complex, arms_factory, "
                                                                "dockyard, synthetic_refinery"},
-                 "count": {"type": "integer"}, "clear": {"type": "boolean"}},
+                 "count": {"type": "integer", "minimum": 1, "maximum": 2000},
+                 "clear": {"type": "boolean"}},
               "required": ["building"]})
 def construction_target(args, tag, index):
     building, _info = _building(args, index, provincial_ok=False)
@@ -352,9 +353,10 @@ def construction_target(args, tag, index):
              "levels are queued ahead of other construction and built with civilian factories as "
              "usual. clear: true drops it.",
              {"type": "object", "properties": {
-                 "building": {"type": "string"}, "location": {"type": "integer",
-                                                              "description": "state or province id"},
-                 "level": {"type": "integer"}, "clear": {"type": "boolean"}},
+                 "building": {"type": "string"},
+                 "location": {"type": "integer", "minimum": 1, "maximum": 200000,
+                              "description": "state or province id"},
+                 "level": {"type": "integer", "minimum": 1}, "clear": {"type": "boolean"}},
               "required": ["building", "location"]})
 def construction_level_target(args, tag, index):
     building, info = _building(args, index, provincial_ok=True)

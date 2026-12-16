@@ -223,7 +223,8 @@ def faction_detail_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
              "negative to avoid. Runs while you are in a faction.",
              {"type": "object", "properties": {
                  "spend_on": {"type": "string", "enum": list(INITIATIVE_IDS)},
-                 "value": {"type": "number"}}, "required": ["spend_on", "value"]})
+                 "value": {"type": "number", "minimum": -100, "maximum": 100}},
+              "required": ["spend_on", "value"]})
 def faction_initiative_priority(args: dict, tag: str, index) -> list[str]:
     spend_on = str(args.get("spend_on") or "")
     if spend_on not in INITIATIVE_IDS:

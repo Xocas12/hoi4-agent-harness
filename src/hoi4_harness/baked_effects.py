@@ -65,7 +65,10 @@ ORDERS: dict[str, Order] = {
         "faction and it is a member.",
         _schema(_TARGET, ["target"])),
     "dismantle_faction": Order(
-        "As faction leader, dismantle your faction.", _schema({}, [])),
+        "As faction leader, dismantle your faction. Permanent: confirm must be true.",
+        _schema({"confirm": {"type": "boolean", "const": True,
+                             "description": "true: you mean it (it cannot be undone)"}},
+                ["confirm"])),
     "grant_license": Order(
         "Grant a country a production licence for one of your equipment types (its newest "
         "variant), as the diplomacy screen does. Free for you, as in the game.",

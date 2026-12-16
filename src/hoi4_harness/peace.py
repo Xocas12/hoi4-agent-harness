@@ -432,7 +432,9 @@ def number(aim: dict) -> int:
         "liberate": {"type": "array", "items": {"type": "string"}},
         "force_government": {"type": "array", "items": {"type": "string"}},
         "leave_states": {"type": "array", "items": {"type": ["integer", "string"]}},
-        "only": {"type": "boolean"}}})
+        "only": {"type": "boolean"}},
+     # No one aim is required, but at least one is (aims() refuses an empty order).
+     "required": [], "minProperties": 1})
 def peace_aims(args: dict, tag: str, index) -> list[str]:
     aim = aims(args, tag, index)
     return [f"set_country_flag = {{ flag = {FLAG} value = {number(aim)} }}"]
