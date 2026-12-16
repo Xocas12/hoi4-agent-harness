@@ -245,3 +245,11 @@ def test_start_map_reads_history_owners_not_dated_blocks(tmp_path):
                                                      encoding="utf-8-sig")
     P._MAP_CACHE.clear()
     assert P.start_map(tmp_path) == ({13: "EST"}, {13: "Parnu"})
+
+
+def test_watch_with_a_game_dir_still_starts(tmp_path):
+    """Live 12-16: the 1936 map stored as ``watch.start`` hid ``start()`` and the chat crashed."""
+    (tmp_path / "history" / "states").mkdir(parents=True)
+    watch = P.WorldWatch(tmp_path, tmp_path, "GER", me="SOV", poll_seconds=3600)
+    assert watch.start() is watch
+    watch.stop()

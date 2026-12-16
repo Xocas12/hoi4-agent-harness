@@ -558,7 +558,7 @@ class WorldWatch:
         self._holdings: dict = {}
         self.names = country_names(game_dir)
         #: 1936 state owners and state names, to read the map against.
-        self.start, self.labels = start_map(game_dir)
+        self.start_owners, self.labels = start_map(game_dir)
         self.poll = poll_seconds
         self.text: str | None = None
         self.error: str | None = None
@@ -638,8 +638,8 @@ class WorldWatch:
         except (SaveUnreadable, OSError, ValueError, zipfile.BadZipFile) as exc:
             self.error = f"{path.name}: {exc}"
             return False
-        now = facts(world, self.names, self.start)
-        text = brief(world, self.names, self.other, self.start, self.labels)
+        now = facts(world, self.names, self.start_owners)
+        text = brief(world, self.names, self.other, self.start_owners, self.labels)
         if self.own is not None:
             try:
                 own = self.own(path)
@@ -672,7 +672,7 @@ class WorldWatch:
                 self._news += changes(self._facts, now)
             self._facts, self.text, self.error = now, text, None
             self._path, self._world = path, world
-            self._land = territory(world, self.names, self.start, self.labels)
+            self._land = territory(world, self.names, self.start_owners, self.labels)
             if self.me and self.me in world.countries:
                 self._completed = list(world.countries[self.me].completed)
                 self._current = world.countries[self.me].focus or None

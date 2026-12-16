@@ -866,6 +866,18 @@ def latest_state(log_path: Path | None, tag: str) -> str | None:
     return lines[-1].split("LLMB|", 1)[-1] if lines else None
 
 
+def merge_rules(rules: list, changed: list, drop) -> list:
+    """The plan in force with ``changed`` rules put in (same id: in its place; new id: at the
+    end) and the ``drop`` ids taken out."""
+    gone = {str(d) for d in drop} if isinstance(drop, list) else set()
+    news = {str(r.get("id")): r for r in changed if isinstance(r, dict) and r.get("id")}
+    out = [news.pop(str(r.get("id")), r) for r in rules
+           if isinstance(r, dict) and str(r.get("id")) not in gone]
+    out += [r for r in changed if isinstance(r, dict)
+            and (not r.get("id") or str(r.get("id")) in news) and str(r.get("id")) not in gone]
+    return out
+
+
 def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir: Path | None,
               log_path: Path | None = None, run_dir: Path | None = None,
               instructions: str | None = None, sheet: str = "",
@@ -888,32 +900,49 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
         "what you promise, whether you keep it, and whether you change your plan is your call. "
         "A revised plan takes effect the next time the game is launched, not now: until then the "
         "game runs the plan in force, so never tell the other player a revised order is done or "
-        "filed (say you have ordered it, or will). Reply with one "
-        'JSON object: {"reply": "your message", "rules": [...] (only if you revise your plan), '
-        '"summary": "..." (only with rules)}')
+        "filed (say you have ordered it, or will). To change your plan, send only the rules you add "
+        "or change (a rule with the id of one in force replaces it) and the ids of any you drop; "
+        "every other rule stays as it is. Reply with one JSON object: "
+        '{"reply": "your message", "rules": [...] (only rules you add or change), '
+        '"drop": ["rule ids"] (only rules you remove), "summary": "your whole plan in a few '
+        'sentences" (only when you change it)}')
     data = ask_looking(client, tag, player, request, instructions, sheet, lookup,
                        rounds=CHAT_LOOK_ROUNDS)
     chat.mark_seen()
-    reply = " ".join(str(data.get("reply") or "").split()) or "..."
+    reply = " ".join(str(data.get("reply") or "").split())
+    if not reply:       # live 12-16 an answer without "reply" went out as "..."
+        again = ask(client, tag, player, request + '\n\nYour answer had no "reply". Reply with '
+                    'the same JSON object, with "reply" filled in.', instructions, sheet)
+        if isinstance(again, dict) and again.get("reply"):
+            data = {**data, **again}
+            reply = " ".join(str(again["reply"]).split())
     # The reply goes before the revision is compiled and installed (seconds of event files):
     # the person is waiting for an answer, and the plan only takes effect at the next launch.
-    chat.send("person", reply)
-    if data.get("rules"):
+    if reply:
+        chat.send("person", reply)
+    if data.get("rules") or data.get("drop"):
+        # Live 12-16 a chat answer sent the 9 rules it changed and the other 22 of the plan
+        # were dropped without anyone deciding it: a revision now changes only what it names.
+        changed = data.get("rules") or []
+        data = {**data, "rules": merge_rules(plan.get("rules") or [], changed, data.get("drop"))}
         compiled = compile_plan(data, tag, channel, (player,))
         if compiled.refused:
             # Live 12-16 a revision lost an order ("'sell' is not a market steer") and the model
             # was never told. One go at the refused parts, as make_plan gives the first plan.
-            fix = (f"You revised your plan to:\n{json.dumps(data.get('rules'))}\n\nThese parts "
-                   "could not be compiled and were left out:\n- " + "\n- ".join(compiled.refused)
-                   + '\n\nReply with one JSON object: {"rules": [...the whole plan, fixed...], '
-                   '"summary": "..."}')
+            fix = (f"You changed your plan with these rules:\n{json.dumps(changed)}\n\nThese "
+                   "parts could not be compiled and were left out:\n- "
+                   + "\n- ".join(compiled.refused)
+                   + '\n\nReply with one JSON object: {"rules": [...the rules you changed, '
+                   'fixed...]}')
             again = ask(client, tag, player, fix, instructions, sheet)
             if isinstance(again, dict) and again.get("rules"):
-                retried = compile_plan(again, tag, channel, (player,))
+                fixed = {**data, "rules": merge_rules(data["rules"], again["rules"], None)}
+                retried = compile_plan(fixed, tag, channel, (player,))
                 if len(retried.refused) < len(compiled.refused) and retried.rules:
-                    data, compiled = {**data, **again}, retried
+                    data, compiled = fixed, retried
         if compiled.rules:
-            plan = {"rules": data["rules"], "summary": data.get("summary", "")}
+            plan = {"rules": data["rules"],
+                    "summary": data.get("summary") or plan.get("summary", "")}
             if mod_dir is not None:
                 install(compiled, mod_dir)
             if run_dir is not None:

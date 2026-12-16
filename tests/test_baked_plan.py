@@ -326,7 +326,7 @@ def test_a_chat_revision_gets_one_go_at_what_was_refused(tmp_path):
     client = Client(bad, good)
     plan, reply = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", {"rules": []},
                                   tmp_path / "mod", run_dir=tmp_path / "run")
-    assert reply == "Sure." and plan["rules"] == good["rules"]
+    assert reply == "Sure." and plan["rules"] == good["rules"] + bad["rules"][1:]
     assert "could not be compiled" in client.asked[1] and "nope" in client.asked[1]
 
 
@@ -422,3 +422,38 @@ def test_an_answer_without_json_is_asked_again_at_once():
 
     assert baked.ask(NS(complete=complete), "SOV", "GER", "hello") == {"reply": "ok"}
     assert len(seen) == 2 and "It had no JSON object" in seen[1]
+
+
+def test_a_chat_revision_changes_only_the_rules_it_names(tmp_path):
+    """Live 12-16 a chat answer sent 9 changed rules and the other 22 of the plan were lost."""
+    log = ChatLog(tmp_path / "chat.jsonl")
+    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
+    log.post("person", "SOV", "the Baltics are mine")
+    plan = {"rules": [{"id": "a", "do": [ALLY_FIN]}, {"id": "b", "do": [ALLY_FIN]},
+                      {"id": "c", "do": [ALLY_FIN]}], "summary": "old"}
+    changed_b = {"id": "b", "when": {"at_war_with": "GER"}, "do": [ALLY_FIN]}
+    client = Client({"reply": "No.", "rules": [changed_b, {"id": "d", "do": [ALLY_FIN]}],
+                     "drop": ["c"]})
+    plan, reply = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, tmp_path / "mod",
+                                  run_dir=tmp_path / "run")
+    assert reply == "No."
+    assert [r["id"] for r in plan["rules"]] == ["a", "b", "d"] and plan["rules"][1] == changed_b
+    assert plan["summary"] == "old"
+    assert "every other rule stays" in client.asked[0]
+
+
+def test_an_answer_without_a_reply_is_asked_for_one_not_sent_as_dots(tmp_path):
+    log = ChatLog(tmp_path / "chat.jsonl")
+    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
+    log.post("person", "SOV", "hello?")
+    client = Client({"summary": "nothing"}, {"reply": "Hello."})
+    _, reply = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", {"rules": []}, None)
+    assert reply == "Hello."
+    assert [m.text for m in log.visible_to("person") if m.frm == "SOV"] == ["Hello."]
+
+
+def test_merge_rules():
+    rules = [{"id": "a"}, {"id": "b"}]
+    assert baked.merge_rules(rules, [{"id": "b", "x": 1}, {"id": "c"}], ["a"]) == [
+        {"id": "b", "x": 1}, {"id": "c"}]
+    assert baked.merge_rules(rules, [], None) == rules
