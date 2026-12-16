@@ -1,4 +1,4 @@
-"""Events the game's AI answered, and events on their way, from the text save (#234 item 6).
+"""Events the game's AI answered, from the text save (#234 item 6).
 
 Under game_ai the AI answers the country's event windows itself and no trigger reports which
 fired. The save does: ``fired_event_names`` is the set of every event that has fired, so the
@@ -61,7 +61,8 @@ def brief_lines(new: list[str], scheduled: list[tuple[str, int]], titles: dict[s
         shown = ", ".join(name(i) for i in new[:limit])
         more = f" (+{len(new) - limit} more)" if len(new) > limit else ""
         out.append(f"  Events since the last save (the game's AI chose the options): {shown}{more}")
-    if scheduled:
-        out.append("  Events on their way to you: " + ", ".join(
-            f"{name(e)} in {d} days" for e, d in scheduled[:4]))
+    # ``scheduled`` is no longer printed: a player does not see an event before it fires (fog
+    # audit row 34, PLAN Track 1 F5). The argument stays for callers; ``delayed`` stays for code
+    # that needs it internally, never for the model's text.
+    del scheduled
     return out

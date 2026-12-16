@@ -745,13 +745,22 @@ class LogTailAdapter(GameAdapter):
                 else:
                     # A small enemy far away (no border, under 10 divisions) is news, not an
                     # emergency: 11-28 Liberia joining the war against Germany woke the planner
-                    # as a critical event. An unread border or size stays critical.
+                    # as a critical event. An unread border stays critical. The size is what
+                    # the player's intel ledger shows (fog.show), never the mod's exact count:
+                    # a far enemy whose size is ??? is news, a far one shown at 10 or more
+                    # is critical (fog audit row 10).
+                    from .. import fog
+
                     found = self._war(enemy, fields)
-                    minor = (found.borders is False and found.enemy_divisions is not None
-                             and found.enemy_divisions < MINOR_ENEMY_DIVISIONS)
+                    shown = (fog.show("divisions", found.enemy_divisions, enemy,
+                                      fog.intel_for(self._state.country).get(enemy),
+                                      fog.seed_date(self._state.country, self._state.date))
+                             if found.enemy_divisions is not None else fog.HIDDEN)
+                    numbers = [int(x) for x in re.findall(r"\d+", fog.untag(shown))]
+                    minor = found.borders is False and (not numbers or numbers[0] < MINOR_ENEMY_DIVISIONS)
                     self._pending.append(GameEvent(
                         kind="war_declared", text=f"at war with {enemy}"
-                        + (f" (no border, {found.enemy_divisions} divisions)" if minor else ""),
+                        + (f" (no border, divisions {shown} by your intel)" if minor else ""),
                         severity="notable" if minor else "critical", date=self._state.date))
         # Positive evidence shows at once, like a probe line; only a complete day
         # without the enemy takes it off the list.

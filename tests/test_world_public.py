@@ -60,10 +60,17 @@ def test_reads_the_public_world():
     assert "Latvia rebels (D04, neutrality) at war with Latvia (LAT) (since 1937.1.20)" in facts
     assert "civil war in Latvia: Latvia (LAT) against Latvia rebels (D04, neutrality)" in facts
     assert "Russia (SOV) has as a subject Latvia (LAT) (puppet)" in facts
-    brief = P.brief(world, NAMES, "GER")
+    # The other player's current focus shows from 70% civilian intel (fog audit F3).
+    brief = P.brief(world, NAMES, "GER", me="SOV")
     about, elsewhere = brief.split("Elsewhere:")
-    assert "volunteer division" in about and "GER_bribe_senior_officers" in about
+    assert "volunteer division" in about and "GER_bribe_senior_officers" not in about
+    assert "working on a national focus: ???" in about
     assert "subject Latvia" in elsewhere
+    from hoi4_harness import fog
+    from hoi4_harness.world import Intel
+
+    fog.publish("SOV", {"GER": Intel(civilian=0.75)}, "1937.6.1")
+    assert "GER_bribe_senior_officers" in P.brief(world, NAMES, "GER", me="SOV").split("Elsewhere:")[0]
 
 
 def test_changes_and_binary_saves(tmp_path):
@@ -184,10 +191,18 @@ def test_live_view_renders_the_game_log_and_gives_intel(tmp_path):
     live = baked.LiveView(log, "SOV")
     text = live.text()
     assert text and "SOV" in text and "PP 11" in text
+    # The mod's raw intel line is not trusted (it logs the same numbers for every target, fog
+    # audit F1): without a save ledger published for SOV nobody is known.
+    from hoi4_harness import fog
     from hoi4_harness import world as W
 
-    intel = W.intel_from(live.state())
-    assert "GER" in intel and intel["GER"].army == 0.55      # the mod logs 0..100
+    fog.forget()
+    assert W.intel_from(live.state()) == {}
+    fog.publish("SOV", {"GER": W.Intel(army=0.55)}, "1937.10.1")
+    try:
+        assert W.intel_from(live.state())["GER"].army == 0.55
+    finally:
+        fog.forget()
 
 
 MAP_SAVE = b'''HOI4txt

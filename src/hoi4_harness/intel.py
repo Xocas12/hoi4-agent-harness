@@ -1,58 +1,50 @@
-"""What intel lets a player see of another country, by the game's rules (#246 items 3-4).
+"""What intel lets a player see of another country: a thin shim over fog.py (#246 items 3-4).
 
-Fair play: the model may see no more than a human player without debug mode. The save and the
-mod know every country's exact numbers; the game shows them by intel level:
+The game's rules are per item (``common/defines/00_defines.lua`` NIntel): divisions show as a
+range from 5% army intel and exactly from 70%, factories from 10% / 50% civilian, ships from 10% /
+80% navy, air wings from 0% / 70% air, and so on. fog.py reads that table from the installed
+defines; this module keeps the old ``band`` / ``shown`` signatures for the readers that call them
+(tiers.py, frontodds.py), mapping each intel kind to its headline item.
 
-* below 5% (or with no intel reading at all): unknown;
-* from 5%: a range, about plus or minus 80% wide at 5% and narrowing as intel rises;
-* from 70% (navy 80%): exact (wiki Intel, "Army intel effects"; the 1.20 defines
-  ARMY_TEMPLATE_UNIT_COUNT_INTEL_MIN/MAX 0.5/0.7).
-
-Before this, 33-66% printed the true number rounded to 5 ("~140"), 66% counted as exact, a country
-with no intel line was assumed to sit at 40%, and the daily war line printed every enemy's exact
-division total at any intel.
-
-The range does not sit centred on the truth (that would give it away): a stable hash of the
-country, the kind and the date picks where the true value falls inside it, so two looks at one
-save agree and the next save moves it.
+Before fog.py this module used one curve for everything (shown from 5%, exact at 70%, navy 80%),
+which leaked factories at 5-10% civilian and hid them at 50-70%.
 """
 
 from __future__ import annotations
 
-import zlib
+from . import fog
 
-#: Intel from which a number is shown exactly, by kind.
-EXACT = {"army": 0.70, "air": 0.70, "civilian": 0.70, "navy": 0.80}
-#: Below this nothing is shown.
-SEEN = 0.05
-#: Half-width of the range, as a share of the true value, at SEEN intel.
-WIDEST = 0.80
+#: The item each intel kind's single number stands for in the old callers.
+HEADLINE = {"army": "divisions", "civilian": "factories", "navy": "ships", "air": "air_wings"}
+
+
+def item_for(kind: str) -> str:
+    return HEADLINE.get(kind, kind)
 
 
 def band(value: float | None, kind: str = "army") -> str:
-    """exact, estimate or unknown."""
-    if value is None or value < SEEN:
+    """exact, estimate or unknown, for the kind's headline item."""
+    item = item_for(kind)
+    if not fog.allowed(item, {fog.rule(item).kind if fog.rule(item) else kind: value}
+                       if value is not None else None):
         return "unknown"
-    return "exact" if value >= EXACT.get(kind, 0.70) else "estimate"
-
-
-def half_width(value: float, kind: str = "army") -> float:
-    exact = EXACT.get(kind, 0.70)
-    if value >= exact:
-        return 0.0
-    share = (exact - max(value, SEEN)) / (exact - SEEN)
-    return max(0.0, min(WIDEST, WIDEST * share))
+    found = fog.rule(item)
+    return "exact" if fog.exact(item, {found.kind: value}) else "estimate"
 
 
 def shown(true: int, value: float | None, seed: str, kind: str = "army") -> str:
-    """The number as the game would show it at this intel: exact, a range, or unknown."""
-    level = band(value, kind)
-    if level == "unknown":
-        return "unknown"
-    if level == "exact":
-        return str(true)
-    width = 2 * half_width(value, kind) * max(true, 1)
-    where = (zlib.crc32(seed.encode("utf-8")) % 1000) / 1000.0
-    low = max(0, round(true - where * width))
-    high = max(low, round(low + width))
-    return f"{low}-{high}" if high > low else f"~{low}"
+    """The number as the game would show it at this intel: exact, a range, or unknown.
+
+    ``seed`` is ``TAG|what|date``; the range is seeded by (tag, item, the newest save's date),
+    so it agrees with the world tree's."""
+    parts = seed.split("|")
+    tag = parts[0] if parts else ""
+    what = parts[1] if len(parts) > 1 else kind
+    date = parts[-1] if len(parts) > 2 else ""
+    item = item_for(kind)
+    found = fog.rule(item)
+    key = item if what in (kind, item, "army", "civilian", "navy", "air") else f"{item}.{what}"
+    text = fog.show(key, true, tag, {found.kind if found else kind: value} if value is not None
+                    else None, fog.latest_seed_date(date))
+    plain = fog.untag(text)
+    return "unknown" if plain == fog.HIDDEN else text

@@ -30,6 +30,15 @@ def log_lines(day="1936.03.05", focus="SWE_rearm", army_intel=50, extra=()):
         *extra))
 
 
+def with_ledger(text, civ=50, army=50, navy=50, air=50):
+    """The save with Sweden's intel ledger on Germany (the save's country order is SWE, GER:
+    entry 0 is a placeholder, 1 is SWE, 2 is GER). The gates read this, never the log line."""
+    block = ("\t\tintel={\n\t\t\tintel={\n\t\t\t\t{\n\t\t\t\t}\n\t\t\t\t{\n\t\t\t\t}\n"
+             f"\t\t\t\t{{\n\t\t\t\t\tcivilian={civ}\n\t\t\t\t\tarmy={army}\n"
+             f"\t\t\t\t\tnavy={navy}\n\t\t\t\t\tairforce={air}\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n")
+    return text.replace("\n\tSWE={\n", "\n\tSWE={\n" + block, 1)
+
+
 @pytest.fixture
 def game(tmp_path):
     """A game folder: the map, a save folder with one autosave, a game.log, country names."""
@@ -37,7 +46,7 @@ def game(tmp_path):
     layer = load_layer(write_grid_game(root))
     saves = tmp_path / "save games"
     saves.mkdir()
-    (saves / "autosave.hoi4").write_text(full_save(), encoding="utf-8")
+    (saves / "autosave.hoi4").write_text(with_ledger(full_save()), encoding="utf-8")
     log = tmp_path / "game.log"
     log.write_text(log_lines(), encoding="utf-8")
     loc = root / "localisation" / "english"
@@ -122,8 +131,11 @@ def test_the_public_world_is_grouped_not_one_sentence_per_fact(game):
 @pytest.mark.parametrize("army_intel, shown", [(2, "at least 2 seen"), (90, "2")])
 def test_a_foreign_army_is_shown_as_the_readers_intel_allows(game, army_intel, shown):
     # Germany has 2 divisions, both next to Swedish land. Under 5% army intel the reader knows
-    # only the ones it sees on the map (world.py's wording); from 70% it knows the total.
-    game["log"].write_text(log_lines(army_intel=army_intel), encoding="utf-8")
+    # only the ones it sees on the map (world.py's wording); from 70% it knows the total. The
+    # level comes from the save's ledger; the log line says the opposite and is ignored (F1).
+    (game["saves"] / "autosave.hoi4").write_text(with_ledger(full_save(), army=army_intel),
+                                                 encoding="utf-8")
+    game["log"].write_text(log_lines(army_intel=100 - army_intel), encoding="utf-8")
     build(game)
     page = read(game, "countries/GER.md")
     assert f"divisions: {shown} |" in page
@@ -307,11 +319,12 @@ def test_without_a_save_the_log_sections_stand_and_the_others_say_why(game):
 
 def test_without_a_log_the_save_sections_stand(game):
     game["log"].write_text("", encoding="utf-8")
+    (game["saves"] / "autosave.hoi4").write_text(full_save(), encoding="utf-8")    # no ledger
     world, _ = build(game)
     assert WF.NO_LOG in read(game, "you/now.md")
     assert "- GER vs SWE" in read(game, "world/wars.md")
     assert "your intel: no reading" in read(game, "countries/GER.md")
-    assert "divisions: at least 2 seen | factories civ/mil/dock: unknown" in read(game, "countries/GER.md")
+    assert "divisions: at least 2 seen | factories civ/mil/dock: ???" in read(game, "countries/GER.md")
 
 
 def test_a_section_that_fails_costs_only_itself(game, monkeypatch):

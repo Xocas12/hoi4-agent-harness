@@ -107,3 +107,14 @@ def _no_real_idle_clock(monkeypatch):
 
     monkeypatch.setattr(safety, "system_input_watch",
                         lambda: safety.InputWatch(lambda: 0, lambda: 10 ** 9))
+
+
+@pytest.fixture(autouse=True)
+def _fresh_fog_ledger():
+    """fog.publish keeps the newest save's intel ledger per country for the whole process (one
+    game per process in play); between tests it must not carry over."""
+    from hoi4_harness import fog
+
+    fog.forget()
+    yield
+    fog.forget()

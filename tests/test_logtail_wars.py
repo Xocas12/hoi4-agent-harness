@@ -89,9 +89,18 @@ def test_the_brief_says_what_the_enemy_is(tmp_path):
     # Fair play (#246): with no intel reading the enemy's total is unknown, not the mod's count.
     assert ("AT WAR with POL since 1939-09-02 (enemy divisions unknown (by your intel), "
             "no shared border, surrender progress 12%)") in brief
+    # The mod's raw intel line is not trusted (fog audit F1): only the save's ledger counts.
     state.intel = {"POL": {"army": 0.9}}
-    assert ("AT WAR with POL since 1939-09-02 (enemy divisions 40 (by your intel), "
-            "no shared border, surrender progress 12%)") in render_full(state)
+    assert "enemy divisions unknown (by your intel)" in render_full(state)
+    from hoi4_harness import fog
+    from hoi4_harness.world import Intel
+
+    fog.publish(state.country, {"POL": Intel(army=0.9)}, "1939-09-01")
+    try:
+        assert ("AT WAR with POL since 1939-09-02 (enemy divisions 40 (by your intel), "
+                "no shared border, surrender progress 12%)") in render_full(state)
+    finally:
+        fog.forget()
 
 
 def test_a_war_line_that_did_not_expand_is_a_missing_number_not_zero(tmp_path):
@@ -125,7 +134,15 @@ def test_183_a_small_far_enemy_joining_is_notable_not_critical(tmp_path):
     state = _read(tmp_path, _day(1), _day(2, {"LIB": (2, 0, 0)}), _day(3, {"LIB": (2, 0, 0)}),
                   _day(4))
     (event,) = [e for e in state.events if e.kind == "war_declared"]
-    assert event.severity == "notable" and "no border, 2 divisions" in event.text
-    state = _read(tmp_path, _day(1), _day(2, {"POL": (40, 0, 0)}), _day(3, {"POL": (40, 0, 0)}),
-                  _day(4))
+    # The size is the ledger's (fog audit row 10): with no reading it is ???, never the mod's 2.
+    assert event.severity == "notable" and "no border, divisions ??? by your intel" in event.text
+    from hoi4_harness import fog
+    from hoi4_harness.world import Intel
+
+    fog.publish("SWE", {"POL": Intel(army=0.9)}, "1939-09-01")      # POL shown exactly: 40
+    try:
+        state = _read(tmp_path, _day(1), _day(2, {"POL": (40, 0, 0)}), _day(3, {"POL": (40, 0, 0)}),
+                      _day(4))
+    finally:
+        fog.forget()
     assert [e.severity for e in state.events if e.kind == "war_declared"] == ["critical"]

@@ -247,7 +247,8 @@ def test_the_overview_shows_own_agency_operations_networks_and_ledger(ctx):
 def test_a_country_drill_down_shows_intel_bands_and_what_targets_it(ctx):
     out = espionage.view(ctx, "SOV")
     assert out["intel_percent"]["navy"] == 76.0
-    assert out["what_you_see"] == {"civilian": "estimate", "army": "estimate", "navy": "estimate",
+    # Each headline by its own defines row (fog.py): factories are exact from 50% civilian.
+    assert out["what_you_see"] == {"civilian": "exact", "army": "estimate", "navy": "estimate",
                                    "airforce": "estimate"}
     assert out["network"]["target"] == "SOV"
     assert out["cipher"]["decrypted"] is True
