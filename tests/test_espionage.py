@@ -97,15 +97,15 @@ countries={
 			}
 			upgrades={ upgrade_form_department=1 upgrade_passive_defense=4 }
 			cryptology={ targets={
-				{ target="SOV" decryption=yes amount=12000 }
-				{ target="FRA" amount=6000 }
+				{ target="SOV" amount=12000 date="1938.11.4.1" }
+				{ target="FRA" decryption=yes amount=6000 }
 			} }
 			recruitment={ recruitable_operatives={
 				{ name="GER_nikolaus_ritter" skill=1 traits={ operative_safe_cracker } }
 			} }
 			defense=4.95
 			max_operative_count=7
-			usable_operative_slots=6
+			usable_operative_slots=3
 			elapsed_days_for_next_slot=25
 		}
 		operations={
@@ -219,13 +219,17 @@ def test_the_overview_shows_own_agency_operations_networks_and_ledger(ctx):
     out = espionage.view(ctx, None)
     assert out["name"] == "Abwehr" and out["founded"] is True and out["date"] == "1939.10.1"
     assert out["upgrading"] == "upgrade_crypto_strength" and out["upgrades_done"] == 5
-    assert (out["operative_slots"], out["free_slots"], out["days_to_next_slot"]) == (7, 6, 25)
+    # usable_operative_slots is the agency's slots (3), two hold operatives: one is free.
+    assert (out["operative_slots"], out["free_slots"], out["days_toward_next_slot"]) == (3, 1, 25)
     fritz, heinz = out["operatives"]
     assert fritz["mission"] == "boost_ideology" and fritz["target"] == "HOL" and fritz["state"] == "7"
     assert fritz["traits"] == ["tough", "commando"]
     assert heinz["status"] == "on operation" and heinz["operation"] == "23690"
     assert out["recruitable"][0]["name"] == "Nikolaus ritter"
-    assert {"target": "SOV", "progress": 12000, "decrypted": True} in out["ciphers"]
+    # Decrypted is the date the save writes; decryption=yes is only the department's current target.
+    assert {"target": "SOV", "progress": 12000, "decrypted": True,
+            "decrypted_on": "1938.11.4"} in out["ciphers"]
+    assert {"target": "FRA", "progress": 6000, "decrypted": False, "selected": True} in out["ciphers"]
     # Only the operation still under way; the completed one counts as finished.
     [running] = out["operations_in_progress"]
     assert running["target"] == "SOV" and running["operatives"] == 2
@@ -291,7 +295,7 @@ def test_a_mission_order_sets_a_flag_and_the_mod_file_steers_it(index):
     args = {"mission": "build_intel_network", "target": "GER", "states": [64]}
     lines, cost = _order(index, "spy_mission", args)
     assert cost == 0.0
-    assert lines[-1].startswith("set_country_flag = llmb_esp_miss") and lines[-1].endswith("_more")
+    assert lines[-1].startswith("set_country_flag = llmb_esp_SOV_miss") and lines[-1].endswith("_more")
     flag = lines[-1].split(" = ")[1]
     plan = {"rules": [{"id": "a", "do": [{"name": "spy_mission", "arguments": args}]}]}
     files = espionage.mod_files(index, "SOV", plan, [])
@@ -343,7 +347,7 @@ def test_upgrade_and_decrypt_orders_end_when_the_game_says_done(index):
     up = {"rules": [{"do": [{"name": "agency_upgrade", "arguments": {"upgrade": "upgrade_crypto_strength"}},
                             {"name": "decrypt_cipher", "arguments": {"target": "GER"}}]}]}
     text = espionage.mod_files(index, "SOV", up, [])["common/ai_strategy/llmb_SOV_espionage.txt"]
-    assert "type = intelligence_agency_branch_desire_factor id = branch_crypto value = 100" in text
+    assert "type = intelligence_agency_branch_desire_factor id = branch_crypto value = 1000" in text
     assert "type = agency_ai_base_num_factories_factor value = -25" in text
     assert "NOT = { has_done_agency_upgrade = upgrade_crypto_strength }" in text
     assert "type = decrypt_target id = GER value = 200" in text
@@ -383,3 +387,46 @@ def test_the_files_are_owned_by_the_country(tmp_path, index):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     assert [p.name for p in hooks.owned_files(tmp_path / "mod", "SOV")] == ["llmb_SOV_espionage.txt"]
+
+
+def test_two_countries_giving_the_same_order_get_their_own_blocks(index):
+    """Every AI country's file is loaded together: a shared block name would let one override the
+    other's (and its allowed = { tag } would then shut the other out)."""
+    plan = {"rules": [{"do": [{"name": "decrypt_cipher", "arguments": {"target": "FRA"}}]}]}
+    sov = espionage.mod_files(index, "SOV", plan, [])["common/ai_strategy/llmb_SOV_espionage.txt"]
+    ger = espionage.mod_files(index, "GER", plan, [])["common/ai_strategy/llmb_GER_espionage.txt"]
+    names = [{line.split(" = ")[0] for line in text.splitlines() if line.endswith(" = {")}
+             for text in (sov, ger)]
+    assert names[0] and names[1] and not names[0] & names[1]
+
+
+def test_malformed_arguments_are_refused_not_written(index):
+    """Nothing the model types reaches the mod file unchecked, with or without a playset."""
+    for idx in (index, None):
+        with pytest.raises(baked.PlanError, match="not a mission id"):
+            _order(idx, "spy_mission", {"mission": "x } ai_strategy = { type = conquer", "target": "GER"})
+    with pytest.raises(baked.PlanError, match="times"):
+        _order(index, "spy_operation", {"operation": "operation_steal_tech_army", "target": "GER",
+                                        "times": True})
+    with pytest.raises(baked.PlanError, match="states"):
+        _order(index, "spy_mission", {"mission": "build_intel_network", "target": "GER",
+                                      "states": [True]})
+
+
+def test_an_operation_still_preparing_has_no_start(tmp_path, index):
+    save = tmp_path / "prep.hoi4"
+    save.write_text(SAVE.replace('date="1939.7.20.1"\n', ""), encoding="utf-8")
+    espionage._CACHE.clear()
+    out = espionage.view(hooks.ViewContext(index, "GER", "SOV", save, None), None)
+    [running] = out["operations_in_progress"]
+    assert running["status"] == "preparing" and "started" not in running and "days" not in running
+
+
+def test_the_upgrade_refusal_does_not_promise_a_slot_per_five_upgrades(index):
+    with pytest.raises(baked.PlanError, match="at most one more slot"):
+        _order(index, "recruit_operative", {})
+
+
+def test_a_view_without_another_player_still_opens(ctx):
+    ctx.player = None
+    assert espionage.view(ctx, None)["name"] == "Abwehr"

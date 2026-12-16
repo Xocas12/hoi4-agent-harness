@@ -57,14 +57,16 @@ LEVELS = ("more", "much_more")
 STOP = "stop"
 #: Values per level. The game's own files: operative_mission 100 (operatives_default.txt) and 800
 #: (generic_operation_strats.txt), 1000 (GER_operation_strats.txt); operative_operation 900
-#: (generic) and 1200 (GER); branch desire -50 (the documentation's example), pace -50/-25
-#: (default.txt). decrypt_target adds to a score of base 100 (ai_decryption_scorer.txt).
-#: A starting point, not measured.
+#: (generic) and 1200 (GER); pace -50/-25 (default.txt). Branch desire is a percent on the AI's
+#: weight, and default.txt's add_intelligence_agency_normal_upgrade_prio already gives every country
+#: +100 (operative) to +2000 (crypto), so a named upgrade needs 1000/2500 to be felt at all.
+#: decrypt_target adds to a score of base 100 (ai_decryption_scorer.txt). A starting point, not
+#: measured.
 VALUES = {
     "mission": {"more": 500, "much_more": 1000},
     "operation": {"more": 900, "much_more": 1200},
     "network": {"more": 800, "much_more": 1000},
-    "branch": {"more": 100, "much_more": 500},
+    "branch": {"more": 1000, "much_more": 2500},
     "decrypt": {"more": 200, "much_more": 1000},
 }
 PACE = {"more": (-25, -10), "much_more": (-50, -25)}
@@ -197,10 +199,12 @@ class Steer:
         return f"{FLAG_PREFIX}{self.key}_{level or self.level}"
 
 
-def _key(kind: str, args: dict) -> str:
+def _key(kind: str, args: dict, tag: str) -> str:
+    """The steer's name: the tag is in it, since every AI country's file is loaded together and two
+    countries giving the same order must not define the same ai_strategy block."""
     keep = {k: v for k, v in sorted(args.items()) if k != "level"}
-    text = json.dumps([kind, keep], sort_keys=True, separators=(",", ":"))
-    return f"{kind[:4]}{hashlib.sha1(text.encode('utf-8')).hexdigest()[:8]}"
+    text = json.dumps([kind, keep], sort_keys=True, separators=(",", ":"), default=str)
+    return f"{tag.upper()}_{kind[:4]}{hashlib.sha1(text.encode('utf-8')).hexdigest()[:8]}"
 
 
 def _level(args: dict) -> str:
@@ -224,7 +228,9 @@ def _target(args: dict, tag: str, index, own_ok: bool = False) -> str:
 
 def _numbers(args: dict, key: str) -> list[int]:
     value = args.get(key) or []
-    if not isinstance(value, list) or not all(isinstance(v, int) or str(v).isdigit() for v in value):
+    if not isinstance(value, list) or not all(
+            not isinstance(v, bool) and (isinstance(v, int) or re.fullmatch(r"[0-9]{1,6}", str(v)))
+            for v in value):
         raise hooks.OrderError(f"{key} is a list of ids (numbers)")
     return [int(v) for v in value][:10]
 
@@ -235,6 +241,8 @@ def _places(field_: str, ids: list[int]) -> str:
 
 def _mission(args: dict, tag: str, index) -> Steer:
     mission = str(args.get("mission") or "")
+    if not _ID.match(mission):
+        raise hooks.OrderError(f"{mission!r} is not a mission id")
     known = catalog(index).missions
     if known and mission not in known:
         raise hooks.OrderError(f"{mission!r} is not an operative mission of this playset; one of "
@@ -259,7 +267,7 @@ def _mission(args: dict, tag: str, index) -> Steer:
     value = VALUES["mission"].get(level, 0)
     strategy = (f"type = operative_mission mission = {mission} value = {value} "
                 f"mission_target = {target}{_places('state', states)}")
-    return Steer("mission", _key("mission", {**args, "target": target}), level, [strategy])
+    return Steer("mission", _key("mission", {**args, "target": target}, tag), level, [strategy])
 
 
 def _operation(args: dict, tag: str, index) -> Steer:
@@ -277,7 +285,8 @@ def _operation(args: dict, tag: str, index) -> Steer:
     level = _level(args)
     states, regions = _numbers(args, "states"), _numbers(args, "regions")
     times = args.get("times")
-    if times is not None and (not isinstance(times, int) or not 1 <= times <= 50):
+    if times is not None and (isinstance(times, bool) or not isinstance(times, int)
+                              or not 1 <= times <= 50):
         raise hooks.OrderError("times is how many to finish against the target, 1 to 50")
     strategies = [
         f"type = operative_operation operation = {operation} value = "
@@ -291,7 +300,7 @@ def _operation(args: dict, tag: str, index) -> Steer:
     if times:
         until = (f"num_finished_operations = {{ target = {target} operation = {operation} "
                  f"value < {times} }}")
-    return Steer("operation", _key("operation", {**args, "target": target}), level, strategies,
+    return Steer("operation", _key("operation", {**args, "target": target}, tag), level, strategies,
                  until)
 
 
@@ -315,7 +324,7 @@ def _upgrade(args: dict, tag: str, index) -> Steer:
         f"type = agency_ai_base_num_factories_factor value = {base}",
         f"type = agency_ai_per_upgrade_factories_factor value = {per}",
     ]
-    return Steer("upgrade", _key("upgrade", args), level, strategies,
+    return Steer("upgrade", _key("upgrade", args, tag), level, strategies,
                  f"NOT = {{ has_done_agency_upgrade = {upgrade} }}")
 
 
@@ -328,7 +337,7 @@ def _decrypt(args: dict, tag: str, index) -> Steer:
             "activates by its own crypto rules (NAI CRYPTO_ACTIVATION_*)")
     target = _target(args, tag, index)
     level = _level(args)
-    return Steer("decrypt", _key("decrypt", {**args, "target": target}), level,
+    return Steer("decrypt", _key("decrypt", {**args, "target": target}, tag), level,
                  [f"type = decrypt_target id = {target} value = {VALUES['decrypt'].get(level, 0)}"],
                  f"NOT = {{ is_fully_decrypted = {target} }}")
 
@@ -360,7 +369,9 @@ _register("spy_mission",
           "Send operatives on a mission (build_intel_network, counter_intelligence, propaganda, "
           "root_out_resistance...) against a country, optionally in given states. Your agency's AI "
           "assigns its free operatives by the game's rules; the mission costs what it costs a player "
-          "(an operative's time, and the risk). Missions the game's AI never runs are refused.",
+          "(an operative's time, and the risk). Missions the game's AI never runs are refused. The AI "
+          "only weighs the targets the mission's scorer names (intelligence_agency id=missions), "
+          "so a target outside them is ignored.",
           {"type": "object", "properties": {"mission": {"type": "string"}, "target": _TARGET,
                                             "states": _STATES, "level": _LEVEL},
            "required": ["mission"]})
@@ -384,7 +395,9 @@ _register("agency_upgrade",
            "required": ["upgrade"]})
 _register("decrypt_cipher",
           "Make a country's cipher the cryptology department's target, until it is fully "
-          "decrypted. Needs the agency's cryptology upgrades; takes the time the game takes.",
+          "decrypted. Needs the agency's cryptology upgrades; takes the time the game takes. The "
+          "game's scorer only weighs enemies, enemies of allies, neighbours and majors "
+          "(ai_decryption_scorer.txt), so another target is ignored.",
           {"type": "object", "properties": {"target": _TARGET, "level": _LEVEL},
            "required": ["target"]})
 
@@ -398,8 +411,9 @@ def recruit_operative(args: dict, tag: str, index) -> list[str]:
         "the game's AI founds the agency and recruits into every free operative slot by itself "
         "(slots open with agency upgrades, NOperatives AGENCY_OPERATIVE_RECRUITMENT_TIME); the "
         "effects that would do it at once (create_intelligence_agency, create_operative_leader) "
-        "skip the 30 days and 5 factories of founding, and the slot an operative needs. To get "
-        "more operatives sooner, use agency_upgrade (every 5 upgrades open a slot)")
+        "skip the 30 days and 5 factories of founding, and the slot an operative needs. Upgrades "
+        "open at most one more slot (AGENCY_UPGRADE_PER_OPERATIVE_SLOT 5, "
+        "MAX_OPERATIVE_SLOT_FROM_AGENCY_UPGRADES 1); the rest come from the game's own sources")
 
 
 # --- the mod file --------------------------------------------------------------------------------
@@ -512,12 +526,15 @@ def read_operations(block: dict) -> tuple[list[dict], dict[str, dict[str, int]]]
             factories = resources.get("civilian_factories")
             if isinstance(factories, dict):
                 cost["civilian_factories"] = f"{factories.get('amount')} for {factories.get('days')} days"
-            running.append({"operation": kind, "id": _ref(entry.get("id")),
-                            "target": entry.get("target"), "started": entry.get("date"),
-                            "days": int(_f(entry.get("duration"))),
-                            "phases": [str(p) for p in _items(entry.get("phases"))],
-                            "cost": cost,
-                            "operatives": len(_items(entry.get("operative_slots")))})
+            one = {"operation": kind, "id": _ref(entry.get("id")), "target": entry.get("target"),
+                   "phases": [str(p) for p in _items(entry.get("phases"))], "cost": cost,
+                   "operatives": len(_items(entry.get("operative_slots")))}
+            if entry.get("date"):
+                one["started"] = ".".join(str(entry["date"]).split(".")[:3])
+                one["days"] = int(_f(entry.get("duration")))
+            else:       # no start date yet: its equipment and factories are still being gathered
+                one["status"] = "preparing"
+            running.append({k: v for k, v in one.items() if v not in (None, [], {})})
     finished: dict[str, dict[str, int]] = {}
     for kind, pairs in (ops.get("finished") or {}).items():
         flat = [str(x) for x in _items(pairs)]
@@ -547,9 +564,19 @@ def read_agency(block: dict) -> dict:
         return {"founded": False}
     upgrades = {k: int(_f(v)) for k, v in (agency.get("upgrades") or {}).items() if _f(v)}
     crypto = agency.get("cryptology") if isinstance(agency.get("cryptology"), dict) else {}
-    ciphers = [{"target": t.get("target"), "progress": int(_f(t.get("amount"))),
-                "decrypted": t.get("decryption") == "yes"}
-               for t in _items(crypto.get("targets")) if isinstance(t, dict)]
+    # A target gets a ``date`` when its cipher is fully decrypted; ``decryption=yes`` marks the one
+    # the department works on (one per country in the 1.20 save, plus a decrypted one in use).
+    ciphers = []
+    for t in _items(crypto.get("targets")):
+        if not isinstance(t, dict):
+            continue
+        one = {"target": t.get("target"), "progress": int(_f(t.get("amount"))),
+               "decrypted": bool(t.get("date"))}
+        if t.get("date"):
+            one["decrypted_on"] = ".".join(str(t["date"]).split(".")[:3])
+        if t.get("decryption") == "yes":
+            one["selected"] = True
+        ciphers.append(one)
     pool = [{"name": _name(op.get("name")), "skill": int(_f(op.get("skill"))),
              "traits": [str(t).replace("operative_", "") for t in _items(op.get("traits"))]}
             for op in _items((agency.get("recruitment") or {}).get("recruitable_operatives"))
@@ -557,13 +584,16 @@ def read_agency(block: dict) -> dict:
     captured = [{"country": c.get("country"), "intel": {k: round(_f(v), 1) for k, v in
                                                          (c.get("intel") or {}).items()}}
                 for c in _items(agency.get("captured")) if isinstance(c, dict)]
+    operatives = read_operatives(agency)
+    # usable_operative_slots is the number of slots the agency has (it equals the operatives held,
+    # captured ones included, in every agency of the 1.20 save), not the free ones.
+    slots = int(_f(agency.get("usable_operative_slots", agency.get("max_operative_count"))))
     out = {"name": agency.get("name"), "founded": agency.get("is_created") == "yes",
            "upgrades": upgrades, "upgrades_done": sum(upgrades.values()),
-           "operative_slots": int(_f(agency.get("max_operative_count"))),
-           "free_slots": int(_f(agency.get("usable_operative_slots"))),
-           "days_to_next_slot": int(_f(agency.get("elapsed_days_for_next_slot"))) or None,
+           "operative_slots": slots, "free_slots": max(0, slots - len(operatives)),
+           "days_toward_next_slot": int(_f(agency.get("elapsed_days_for_next_slot"))) or None,
            "counter_intelligence": round(_f(agency.get("defense")), 2),
-           "operatives": read_operatives(agency), "recruitable": pool,
+           "operatives": operatives, "recruitable": pool,
            "captured": captured, "ciphers": ciphers}
     if isinstance(agency.get("upgrade"), str):
         out["upgrading"] = agency["upgrade"]
@@ -581,7 +611,8 @@ class Picture:
     date: str = ""
 
 
-_CACHE: dict[tuple, Picture] = {}
+#: (save path, mtime, size) -> {tag: Picture}: one save's pictures, for every country asked.
+_CACHE: dict[tuple, dict[str, Picture]] = {}
 
 
 def picture(ctx) -> Picture | None:
@@ -590,11 +621,11 @@ def picture(ctx) -> Picture | None:
         return None
     try:
         stat = Path(ctx.save_path).stat()
-        key = (str(ctx.save_path), stat.st_mtime_ns, stat.st_size, ctx.tag)
+        key = (str(ctx.save_path), stat.st_mtime_ns, stat.st_size)
     except OSError:
-        key = (str(ctx.save_path), ctx.tag)
-    if key in _CACHE:
-        return _CACHE[key]
+        key = (str(ctx.save_path),)
+    if ctx.tag in _CACHE.get(key, {}):
+        return _CACHE[key][ctx.tag]
     from . import world_full as F
     from .adapters import savegame as sg
 
@@ -612,8 +643,9 @@ def picture(ctx) -> Picture | None:
     date = ".".join(found.group(1).split(".")[:3]) if found else ""
     pic = Picture(read_agency(block), running, finished, networks,
                   read_ledger(block, order, ctx.tag), date)
-    _CACHE.clear()
-    _CACHE[key] = pic
+    if key not in _CACHE:
+        _CACHE.clear()
+    _CACHE.setdefault(key, {})[ctx.tag] = pic
     return pic
 
 
@@ -645,7 +677,7 @@ def _fit(out: dict) -> dict:
 
 def _overview(ctx, pic: Picture) -> dict:
     spied = {n.get("target") for n in pic.networks}
-    ledger = sorted(pic.ledger.items(), key=lambda tr: (tr[0] != ctx.player.upper(),
+    ledger = sorted(pic.ledger.items(), key=lambda tr: (tr[0] != (ctx.player or "").upper(),
                                                          tr[0] not in spied,
                                                          -max(tr[1].values(), default=0)))
     finished = [f"{_name(k)} vs {t} x{n}" for k, by in pic.finished.items() for t, n in by.items()]

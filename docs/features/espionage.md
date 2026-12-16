@@ -8,11 +8,12 @@ Module: `src/hoi4_harness/espionage.py` (plugin `espionage` in `hooks.PLUGINS`).
 View `intelligence_agency` (pasted into the prompt, kept under 14k characters):
 
 - no id: its own agency as the agency screen shows it: name, founded or not, upgrades with their
-  levels, the upgrade in progress and its days, operative slots (total, free, days to the next),
+  levels, the upgrade in progress and its days, operative slots (total, free, days toward the next),
   counter-intelligence, every operative (skill, traits, status, mission with target/state/ideology,
   or the operation it is on), the recruitment pool, captured operatives, cipher targets with
-  progress and whether fully decrypted, operations under way (target, start, days, phases, what
-  they cost) and the ones finished per target, its intel networks (target, strength, active
+  progress, whether fully decrypted (and when) and which one the department has selected,
+  operations under way (target, start and days, or `preparing` while the equipment and factories
+  are gathered; phases; what they cost) and the ones finished per target, its intel networks (target, strength, active
   nodes), and its intel ledger on other countries (civilian/army/navy/air percent, the other player
   first, then countries it has a network in, then by intel);
 - `id=TAG`: its intel on that country with what the game shows at that level (exact from 70%,
@@ -37,12 +38,21 @@ save GER's ledger put France at 100% civilian intel (four collaboration operatio
 and England's read 36% civilian intel on Italy, where its only network is. That is consistent
 with the convention, not a proof of it.
 
+Two fields mean something other than their names suggest, checked across every agency of the
+12-16 autosave: `usable_operative_slots` is the agency's slots and equals the operatives it holds
+(captured ones included), so the free slots are that minus the operatives; and a cipher target is
+fully decrypted when it has a `date`, while `decryption=yes` marks the target the department has
+selected (exactly one per country, plus GER's decrypted SOV cipher). A running operation without a
+`date` is still being prepared.
+
 ## What the model can order
 
 All five are plan orders (`hooks.order`). None emits a game effect: each sets or clears a country
 flag, and the plan's mod file `common/ai_strategy/llmb_<TAG>_espionage.txt` holds one
 `ai_strategy` block per order and level, `allowed = { tag = <TAG> }`, on while the flag is set
-(`abort_when_not_enabled = yes`). The game's own AI then does the work through the game's rules and
+(`abort_when_not_enabled = yes`). Block and flag names carry the tag
+(`llmb_esp_<TAG>_<kind><hash>_<level>`): every AI country's file is loaded together, and two
+countries giving the same order must not define the same block. The game's own AI then does the work through the game's rules and
 pays what a player pays: operatives' time and risk, network strength, equipment, civilian factories
 and days. `level` is `more` (default), `much_more`, or `stop` (same arguments) to end it.
 
@@ -92,7 +102,11 @@ Refused, with the reason in the error:
   `modifiers_during_progress civilian_factory_use`, `available`).
 - Defines quoted in refusals: `common/defines/00_defines.lua` (`AGENCY_CREATION_DAYS`,
   `AGENCY_UPGRADE_DAYS`, `AGENCY_CREATION_FACTORIES`, `AGENCY_UPGRADE_PER_OPERATIVE_SLOT`,
+  `MAX_OPERATIVE_SLOT_FROM_AGENCY_UPGRADES` (1: upgrades open at most one slot),
   `AGENCY_OPERATIVE_RECRUITMENT_TIME`).
+- Branch desire values (1000 / 2500): `intelligence_agency_branch_desire_factor` is a percent on the
+  AI's weight, and `default.txt`'s `add_intelligence_agency_normal_upgrade_prio` already gives every
+  country +100 (operative) to +2000 (crypto); a smaller value would not move a named upgrade.
 
 ## Limits
 
@@ -100,6 +114,15 @@ Refused, with the reason in the error:
   which upgrade of the branch comes first; a sibling upgrade may come before the one named. The
   values are a starting point from the game's own files, not measured in a live game.
 - Founding the agency and recruiting cannot be hurried by any order.
+- The AI only weighs the targets a scorer names: `build_intel_network` and `propaganda` look at
+  enemies, enemies of allies, neighbours and majors; `counter_intelligence` at faction members,
+  subjects, the overlord and itself; `ai_decryption_target_scorer` at the same set as
+  `build_intel_network`. An order on another target compiles but the game ignores it (whether a
+  `mission_target` outside the scorer's set is ever used is not proven either way;
+  `generic_operation_strats.txt` sets one on any operation target).
+- `stop` must repeat the order's arguments (target, states, times...): they name the steer.
+- Several `agency_upgrade` orders each write the pace factors; if the game sums strategies of one
+  type (not checked), the pace quickens with each.
 - The ledger's percentages are the save's; a few entries exceed 100 and are shown as 100.
 - Foreign operatives working against the country (beyond the `captured` list) are not read.
 - Overlaps on purpose with older steering: `steer_intelligence` (branch weight, agency factories,
