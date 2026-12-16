@@ -543,6 +543,26 @@ def test_the_pages_render_without_an_index_or_a_save():
     assert "bought from OTH" in out and "- OTH: infantry_equipment_1 x700" in out
 
 
+
+def test_enemies_come_from_war_relations_and_volunteers_from_the_count():
+    from hoi4_harness.world_public import Country, PublicWorld
+    world = PublicWorld()
+    world.relations[("war_relation", "GER", "POL")] = "1939.9.1"
+    world.relations[("war_relation", "ENG", "GER")] = "1939.9.3"
+    world.relations[("guarantee", "ENG", "POL")] = "1939.3.31"
+    world.relations[("war_relation", "JAP", "CHI")] = "1937.7.7"
+    assert spy_page._enemies(SimpleNamespace(tag="GER", public=world)) == ["ENG", "POL"]
+    assert spy_page._enemies(SimpleNamespace(tag="GER", public=None)) == []
+    world.countries["GER"] = Country(tag="GER", volunteers_sent=3, volunteer_theatres={"spain"})
+    world.countries["ITA"] = Country(tag="ITA", volunteers_sent=0)
+    ctx = _ctx(DLC_SAVE, "TST")
+    ctx.public = world
+    world.countries["TST"] = world.countries.pop("GER")
+    world.countries["TST"].tag = "TST"
+    out = dlc_page.PAGES["dlc/volunteers_lend_lease.md"](ctx)
+    assert "- you send 3 volunteer division(s) (spain)" in out and "ITA" not in out
+
+
 # --- helpers ----------------------------------------------------------------------------------
 
 ORG = """SOV_tank_org = {

@@ -271,11 +271,16 @@ def compare(before: dict, after: dict, tag: str, enemies=()) -> list:
 def _enemies(ctx) -> list[str]:
     public = getattr(ctx, "public", None) or getattr(ctx, "world", None)
     tag = str(ctx.tag).upper()
+    # world_public.PublicWorld.relations is {(kind, first, second): date}; wars are "war_relation".
     try:
-        country = public.countries.get(tag)
-        return sorted(getattr(country, "enemies", None) or getattr(country, "at_war_with", None) or [])
+        relations = public.relations
     except AttributeError:
         return []
+    out = set()
+    for key in relations:
+        if len(key) == 3 and key[0] == "war_relation" and tag in (key[1], key[2]):
+            out.add(key[2] if key[1] == tag else key[1])
+    return sorted(out)
 
 
 @detector

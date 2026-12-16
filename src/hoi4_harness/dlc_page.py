@@ -509,10 +509,15 @@ def lend_lease_page(ctx) -> str:
     public = getattr(ctx, "public", None)
     vol = []
     try:
-        for c in public.countries.values():
-            for target in getattr(c, "volunteers_sent", None) or []:
-                if tag in (c.tag, target):
-                    vol.append(f"- {c.tag} sends volunteers to {target}")
+        # PublicWorld.Country.volunteers_sent counts divisions; volunteer_theatres names where
+        # they fight (world_public.py:71-72). The save does not name the receiving country.
+        for c in sorted(public.countries.values(), key=lambda c: c.tag):
+            n = int(getattr(c, "volunteers_sent", 0) or 0)
+            if n <= 0:
+                continue
+            where = ", ".join(sorted(getattr(c, "volunteer_theatres", None) or ())) or "theatre unknown"
+            who = "you send" if c.tag == tag else f"{c.tag} sends"
+            vol.append(f"- {who} {n} volunteer division(s) ({where})")
     except AttributeError:
         pass
     lines += ["", "## Volunteers", *(vol or ["- none known (see world/volunteers.md)"]), "",
