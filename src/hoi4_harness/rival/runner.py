@@ -46,6 +46,7 @@ from .safety import (
     NeverPolicy,
     PausedPolicy,
     WindowPolicy,
+    hook_keys,
     system_input_watch,
 )
 from .setup import apply_defaults
@@ -199,7 +200,7 @@ def build_session(env: HOI4Env, config: HarnessConfig, log: CampaignLog) -> Riva
         driver = adapter.writer.router.driver
         driver.key_watch = watch
         keys = driver._keys()
-        keys.on_send, keys.before_send = watch.own_input, watch.check
+        hook_keys(driver, keys, watch)
         env.handover.attach(policy, watch)
     session = RivalSession(env, config, policy, watch, log, now=now, sleep=sleep, alive=alive)
     adapter.on_poll = session.poll
