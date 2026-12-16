@@ -34,6 +34,7 @@ import difflib
 import hashlib
 import json
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,6 +45,13 @@ from .hooks import OrderError, government, order, save_text, view
 #: The newest save the world watch read, by country tag (``remember``).
 _SAVES: dict[str, Path] = {}
 _CACHE: dict[tuple, OwnSave] = {}
+#: The save text the cache was read from, ``(path, mtime, size)`` -> text: one save at a time.
+_TEXT: dict[tuple, str] = {}
+#: The plan is compiled for several countries in parallel threads (play_session), and the chat
+#: opens views in another: one reader at a time, so one country's read does not drop another's.
+_LOCK = threading.Lock()
+#: Rows of current designs the overview lists per designer, newest first (a view goes into a prompt).
+MAX_ROWS = 30
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _\-]{0,39}$")
 _SAFE = re.compile(r"^[A-Za-z0-9_.\-]+$")
 #: Numbers in an upgrade's body that are not stats.
@@ -159,12 +167,21 @@ def own_save(tag: str, ctx=None) -> OwnSave | None:
         stat = path.stat()
     except OSError:
         return None
-    key = (str(path), stat.st_mtime, stat.st_size, tag)
-    if key not in _CACHE:
-        text = ctx.text() if ctx is not None and ctx.save_path else save_text(path)
-        _CACHE.clear()          # one save at a time: a real one is tens of megabytes
-        _CACHE[key] = read_own(text, tag)
-    return _CACHE[key]
+    mark = (str(path), stat.st_mtime, stat.st_size)
+    key = (*mark, tag)
+    with _LOCK:
+        got = _CACHE.get(key)
+        if got is not None:
+            return got
+        text = _TEXT.get(mark)
+        if text is None:
+            text = ctx.text() if ctx is not None and ctx.save_path else save_text(path)
+            _TEXT.clear()       # one save at a time: a real one is tens of megabytes
+            _TEXT[mark] = text
+        if any(k[:3] != mark for k in _CACHE):
+            _CACHE.clear()
+        got = _CACHE[key] = read_own(text, tag)
+        return got
 
 
 # --- stats ----------------------------------------------------------------------------------------
@@ -269,10 +286,13 @@ def overview(index, own: OwnSave) -> dict:
                 continue
             stats = variant_stats(index, v) or {}
             rows.append(f"{_label(v)} [{v.type} v{v.version}]: {_short(stats, kind)}")
+        hidden = max(0, len(rows) - MAX_ROWS)
+        rows = rows[::-1][:MAX_ROWS]        # the save lists designs oldest first
         by_kind[kind] = {
             "designer": gap or "on",
             "experience": f"{D.KIND_XP[kind][0]} {own.xp.get(D.KIND_XP[kind][0], '?')}",
             "current": rows, "default_designs": frames, "obsolete_hidden": obsolete,
+            **({"older_current_not_listed": hidden} if hidden else {}),
             "unlocked": _unlocked(data, own.techs, kind) if not gap else None}
     old = [f"{o.name} [{o.type} v{o.version}]"
            + (" " + ",".join(f"{u}={n}" for u, n in o.upgrades.items() if n) if any(o.upgrades.values())
@@ -369,6 +389,18 @@ def _note_save(ctx) -> list[str]:
 # --- the order ------------------------------------------------------------------------------------
 
 
+def truthy(value) -> bool:
+    """A yes/no argument: the model may send true, "true", "yes" or "false" (bool("false") is True)."""
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in ("", "false", "no", "0", "off", "none", "null"):
+            return False
+        if word in ("true", "yes", "1", "on"):
+            return True
+        raise OrderError(f"{value!r} is not true or false")
+    return bool(value)
+
+
 def marker(name: str, args: dict) -> str:
     """The baked plan's ``done`` marker: inside the guard, so a week the guard fails the rule tries
     again (baked._done_flag)."""
@@ -426,5 +458,5 @@ def design_equipment(args: dict, tag: str, index) -> list[str]:
     for tech in (t for group in plan.tech_groups for t in group):
         if not _SAFE.match(tech):
             raise OrderError(f"a technology that unlocks part of this design ({tech!r}) is not an id")
-    body = plan.body(name, bool(args.get("obsolete_older")))
+    body = plan.body(name, truthy(args.get("obsolete_older")))
     return [f"if = {{ limit = {{ {plan.guard(dlc_test=True)} }} {body} {marker('design_equipment', args)} }}"]

@@ -39,6 +39,9 @@ with, and the edit prices with the current army experience.
   the same group, then a new column. Price: `BASE_DIVISION_BRIGADE_CHANGE_COST` (5) a battalion,
   plus `BASE_DIVISION_BRIGADE_GROUP_COST` (20) for each new column, `BASE_DIVISION_SUPPORT_SLOT_COST`
   (10) a support company; reported as an upper bound.
+- `edit_template` refuses a template name the country has twice (two such names exist in the
+  1939 autosave): `has_template` and the effect go by name, so the game could change the other
+  one, whose layout and price differ. `obsolete_older` takes true/false/yes/no, written or not.
 - A new template stays `design_division_template` (already in `baked.ACTIONS`); not duplicated.
 
 ## Files read
@@ -90,6 +93,8 @@ in a division and an archetype as a chassis are refused.
 - Template and design names are ASCII here (letters, digits, space, `_-.'()` for templates; the
   console's rule for designs). The save stores some names in a single-byte code page, which the
   reader decodes with replacement characters, so such a template cannot be named in an order.
+- The `designs` overview lists the newest 30 current designs per designer and counts the rest;
+  `templates_detail` gives numbers for 40 templates and names the rest. Each is reachable by id.
 - Older-style designs are shown, not made: `design_equipment` makes modular designs only.
 - A design order in a repeating rule would make the design (and pay for it) again each time.
 - Without a save read yet, `design_equipment` can only start from the chassis' default modules and

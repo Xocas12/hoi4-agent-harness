@@ -44,6 +44,8 @@ COST_DEFINES = ("BASE_DIVISION_BRIGADE_GROUP_COST", "BASE_DIVISION_BRIGADE_CHANG
 GRID_DEFINES = ("MAX_DIVISION_BRIGADE_WIDTH", "MAX_DIVISION_BRIGADE_HEIGHT",
                 "MAX_DIVISION_SUPPORT_HEIGHT")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _\-.'()]{0,59}$")
+#: Templates the overview gives numbers for (obsolete ones last); the rest are listed by name.
+MAX_TEMPLATES = 40
 _SAFE = re.compile(r"^[A-Za-z0-9_.\-]+$")
 
 
@@ -346,12 +348,15 @@ def templates_view(ctx, ident):
     templates = read_templates(own.text, own.tag)
     if not ident:
         rows = []
-        for t in sorted(templates, key=lambda t: (t.obsolete, t.name)):
+        listed = sorted(templates, key=lambda t: (t.obsolete, t.name))
+        for t in listed[:MAX_TEMPLATES]:
             got = stats(index, units, own, t)["totals"]
             rows.append(f"{t.name}{' (obsolete)' if t.obsolete else ''}{' (locked)' if t.locked else ''}"
                         f": {_shape(t)} | {_compact(got)}")
         return {"view": "templates_detail", "army_experience": own.xp.get("army"),
                 "templates": rows, "can_add": _unlocked_units(index, units, own),
+                **({"not_listed": [t.name for t in listed[MAX_TEMPLATES:]]}
+                   if len(listed) > MAX_TEMPLATES else {}),
                 "note": "numbers are the designer's sums with the newest equipment you have, before "
                         "doctrines, research bonuses and spirits; id=<template name> for the "
                         "detail. edit_template adds battalions or support companies for army "
@@ -406,11 +411,21 @@ def plan_edit(index, own, tag: str, args: dict) -> tuple[str, float, list[str]]:
         raise OrderError(f"you have no template {name!r}"
                          + (f" (nearest: {', '.join(difflib.get_close_matches(name, names, n=4))})"
                             if names else ""))
-    template = found[-1]
+    if len(found) > 1:
+        # has_template and add_units_to_division_template go by name: with two templates of one
+        # name the game may change the other one, whose layout (and so price) is not this one's.
+        raise OrderError(f"you have {len(found)} templates named {name!r}: the game cannot tell "
+                         "which one to change, so rename one in the division designer first")
+    template = found[0]
     if template.locked:
         raise OrderError(f"{name} is locked: the division designer does not let you edit it")
     adds = args.get("add_battalions") or []
-    support = [str(s) for s in args.get("add_support") or []]
+    support = args.get("add_support") or []
+    if isinstance(support, str):
+        support = [support]
+    if not isinstance(support, list):
+        raise OrderError("add_support is a list of support company ids")
+    support = [str(s) for s in support]
     if not isinstance(adds, list) or (not adds and not support):
         raise OrderError("add_battalions [{type, count}] and/or add_support [types]: nothing to add")
     if args.get("remove_battalions") or args.get("remove_support"):
@@ -449,8 +464,11 @@ def plan_edit(index, own, tag: str, args: dict) -> tuple[str, float, list[str]]:
         if not isinstance(item, dict):
             raise OrderError("each of add_battalions is {\"type\": ..., \"count\": n}")
         kind = str(item.get("type") or "")
+        raw = item.get("count", 1)
         try:
-            count = int(item.get("count", 1))
+            count = int(raw)
+            if isinstance(raw, bool) or float(raw) != count:
+                raise ValueError(raw)
         except (TypeError, ValueError):
             raise OrderError("count is a whole number") from None
         if not 1 <= count <= width * height:

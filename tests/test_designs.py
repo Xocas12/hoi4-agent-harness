@@ -164,6 +164,7 @@ def world(tmp_path, monkeypatch):
     save.write_text(save_text(), encoding="utf-8")
     monkeypatch.setattr(designs, "_SAVES", {})
     monkeypatch.setattr(designs, "_CACHE", {})
+    monkeypatch.setattr(designs, "_TEXT", {})
     ctx = hooks.ViewContext(index, "SWE", "GER", save, None)
     return SimpleNamespace(index=index, save=save, ctx=ctx, channel=SimpleNamespace(index=index))
 
@@ -377,3 +378,57 @@ def test_edit_template_needs_a_save(world):
 def test_the_header_hook_remembers_the_save_for_the_orders(world):
     assert designs._note_save(world.ctx) == []
     assert designs._SAVES["SWE"] == Path(world.save)
+
+
+# --- review fixes ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("flag, marked", [("false", False), ("no", False), (False, False), ("", False),
+                                          ("true", True), (True, True), ("yes", True)])
+def test_obsolete_older_reads_a_written_false_as_false(world, flag, marked):
+    designs.remember(world.ctx)
+    text = compile_order(world, "design_equipment", {
+        "kind": "tank", "base": "demo_tank_chassis_1", "name": "Strv m-38", "parent": "Strv m/37",
+        "modules": {"engine_slot": "engine_diesel"}, "obsolete_older": flag})
+    assert ("mark_older_equipment_obsolete = yes" in text) is marked
+
+
+def test_edit_template_refuses_a_name_two_templates_share(world, tmp_path):
+    text = save_text().replace('name="Pansar"', 'name="Infanteri"')
+    save = tmp_path / "twins.hoi4"
+    save.write_text(text, encoding="utf-8")
+    designs.remember(hooks.ViewContext(world.index, "SWE", "GER", save, None))
+    with pytest.raises(baked.PlanError, match="2 templates named"):
+        compile_order(world, "edit_template", {"template": "Infanteri", "add_support": ["engineer"]})
+
+
+@pytest.mark.parametrize("count", [2.5, True, "x", None])
+def test_edit_template_count_is_a_whole_number(world, count):
+    designs.remember(world.ctx)
+    with pytest.raises(baked.PlanError, match="whole number"):
+        compile_order(world, "edit_template", {
+            "template": "Infanteri", "add_battalions": [{"type": "infantry", "count": count}]})
+
+
+def test_edit_template_takes_one_support_company_given_as_a_string(world):
+    designs.remember(world.ctx)
+    text = compile_order(world, "edit_template", {"template": "Infanteri", "add_support": "engineer"})
+    assert "support = { engineer = 0 }" in text and "army_experience = -10" in text
+
+
+def test_two_countries_read_from_one_save_in_parallel_threads(world):
+    from concurrent.futures import ThreadPoolExecutor
+
+    designs.remember(world.ctx)
+    designs.remember(hooks.ViewContext(world.index, "GER", "SWE", world.save, None))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        got = list(pool.map(designs.own_save, ["SWE", "GER"] * 20))
+    assert all(g is not None for g in got)
+    assert {g.tag for g in got} == {"SWE", "GER"}
+    assert len(designs._TEXT) == 1               # the save was read once, not once per country
+
+
+def test_the_overview_lists_the_newest_designs_up_to_its_cap(world, monkeypatch):
+    monkeypatch.setattr(designs, "MAX_ROWS", 0)
+    tank = designs.designs_view(world.ctx, None)["by_designer"]["tank"]
+    assert tank["current"] == [] and tank["older_current_not_listed"] == 1
