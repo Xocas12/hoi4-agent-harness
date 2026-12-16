@@ -641,7 +641,8 @@ def tension_lines(world: PublicWorld, names: dict[str, str], other: str = "") ->
         when = f" {_day(e[3])}" if e[3] else ""
         return (f"{name(world, names, e[0])}: " if who else "") + f"{e[1]}{when} ({e[2]:+.1f})"
 
-    total = sum(e[2] for e in log)
+    # The game shows tension between 0 and 100 %; the log's sum can run past either end.
+    total = min(max(sum(e[2] for e in log), 0.0), 100.0)
     lines = [f"World tension {total:.0f}% (the log's {len(log)} entries summed); newest first: "
              + "; ".join(entry(e) for e in newest[:MAX_TENSION])]
     theirs = [e for e in newest if e[0] == other.upper()]
@@ -755,10 +756,24 @@ def government(world: PublicWorld, names: dict[str, str], me: str, politics: dic
     return "\n".join(lines)
 
 
-def changes(before: list[str], after: list[str]) -> list[str]:
-    old, new = set(before), set(after)
-    return ([f"new: {f}" for f in after if f not in old]
-            + [f"ended: {f}" for f in before if f not in new])
+def shown_names(world: PublicWorld, names: dict[str, str]) -> dict[str, str]:
+    """Tag -> the name every fact uses for it (``name``), to tell a rename from a change."""
+    return {tag: name(world, names, tag) for tag in world.countries}
+
+
+def changes(before: list[str], after: list[str], renamed: dict[str, str] | None = None) -> list[str]:
+    """What is new and what ended between two saves' facts. ``renamed`` maps a country's old
+    name in the facts to its new one (a new government, a civil war that ended): its facts are
+    compared under the new name, so a rename is one line, not every relation "ended" and "new"."""
+    renamed = {a: b for a, b in (renamed or {}).items() if a != b}
+    shown = list(before)
+    if renamed:
+        pattern = re.compile("|".join(re.escape(k) for k in sorted(renamed, key=len, reverse=True)))
+        shown = [pattern.sub(lambda m: renamed[m[0]], f) for f in before]
+    old, new = set(shown), set(after)
+    return ([f"now called: {a} is shown as {b}" for a, b in sorted(renamed.items())]
+            + [f"new: {f}" for f in after if f not in old]
+            + [f"ended: {f}" for f, norm in zip(before, shown, strict=True) if norm not in new])
 
 
 #: A save that fails to read is tried this many times, then left until it changes (a 70 MB
@@ -823,6 +838,8 @@ class WorldWatch:
         self._land: list[str] = []
         self._news: list[str] = []
         self._seen: tuple | None = None
+        #: tag -> name in the last facts (changes: a rename is not every relation ending).
+        self._shown: dict[str, str] = {}
         self._tries: dict[tuple, int] = {}
         #: the last good text, to put a read error in front of.
         self._good: str | None = None
@@ -915,6 +932,7 @@ class WorldWatch:
             return False
         self._seen, self._tries = mark, {}
         now = facts(world, self.names, self.start_owners)
+        shown = shown_names(world, self.names)
         text = brief(world, self.names, self.other, self.start_owners, self.labels, me=self.me)
         if self.own is not None:
             try:
@@ -945,8 +963,10 @@ class WorldWatch:
             text = head + "\n\n" + text
         with self._lock:
             if self._facts is not None:
-                self._news += changes(self._facts, now)
+                renamed = {self._shown[t]: shown[t] for t in shown.keys() & self._shown.keys()}
+                self._news += changes(self._facts, now, renamed)
             self._facts, self.text, self.error, self._good = now, text, None, text
+            self._shown = shown
             self._path, self._world = path, world
             self._land = territory(world, self.names, self.start_owners, self.labels)
             if self.me and self.me in world.countries:

@@ -120,7 +120,7 @@ def test_a_new_capitulation_is_news():
 def test_tension_is_newest_first_with_dates_and_the_total():
     lines = P.tension_lines(world(), NAMES, "GER")
     first = lines[0]
-    assert first.startswith("World tension -15% (the log's 5 entries summed); newest first: "
+    assert first.startswith("World tension 0% (the log's 5 entries summed); newest first: "
                             "Mexico (MEX): Mexico Marching Southwards 1939.12.6 (+1.9); "
                             "German Reich (GER): Peace - Treaty of Paris 1939.1.2 (-40.6); ")
     assert first.index("Declared war on France") < first.index("Anschluss") < first.index("Old Italian")
@@ -229,3 +229,50 @@ def test_own_view_without_a_live_game_does_not_claim_a_date():
 
     state = baked.OwnView(None, "SOV", "GER")._state()
     assert not state.known("date") and P._game_date(state) is None
+
+
+def test_tension_total_is_shown_within_the_games_range():
+    # The log above sums to -14.8 and the game shows 0 %; a log past 100 shows 100 %.
+    assert P.tension_lines(world(), NAMES)[0].startswith("World tension 0% ")
+    high = P.parse(SAVE.replace(b"threat=14.8", b"threat=140.8"))
+    assert P.tension_lines(high, NAMES)[0].startswith("World tension 100% ")
+
+
+def test_a_rename_is_one_news_line_not_every_relation_ending():
+    # A new government renames the country in every fact; the news says that once.
+    old = P.parse(SAVE.replace(b"ruling_party=fascism }\n\t\tunits={ division={ name=",
+                               b"ruling_party=neutrality }\n\t\tunits={ division={ name="))
+    new = world()
+    assert P.name(old, NAMES, "GER") == "Germany (GER)"
+    renamed = {a: b for a, b in ((P.shown_names(old, NAMES)[t], P.shown_names(new, NAMES)[t])
+                                 for t in new.countries)}
+    news = P.changes(P.facts(old, NAMES), P.facts(new, NAMES), renamed)
+    assert news == ["now called: Germany (GER) is shown as German Reich (GER)"]
+    # Without the names every German relation would read as ended and new again.
+    assert any(f.startswith("ended: Germany (GER)") for f in
+               P.changes(P.facts(old, NAMES), P.facts(new, NAMES)))
+
+
+def test_watch_news_carries_a_rename_once(tmp_path):
+    save = tmp_path / "autosave.hoi4"
+    save.write_bytes(SAVE.replace(b"ruling_party=fascism }\n\t\tunits={ division={ name=",
+                                  b"ruling_party=neutrality }\n\t\tunits={ division={ name="))
+    watch = P.WorldWatch(tmp_path, None, "GER")
+    watch.names = NAMES
+    assert watch.check(settle_seconds=0)
+    save.write_bytes(SAVE)
+    os.utime(save, (time.time() - 5, time.time() - 5))
+    assert watch.check(settle_seconds=0)
+    assert watch.news() == ["now called: Germany (GER) is shown as German Reich (GER)"]
+
+
+def test_world_file_lists_only_civil_wars_being_fought():
+    from hoi4_harness import world_file as F
+
+    src = F.Sources("SOV", "GER", names=NAMES)
+    src.public = world()
+    src.public.countries["D08"].civil_war_target = "FRA"   # the save keeps it after the war
+    text = "\n".join(F.wars_section(src).lines)
+    civil = text.split("## Civil wars", 1)[1]
+    assert "against" in civil and "D06" in civil      # Finland's war is still fought
+    assert "D08" not in civil                         # Nation Francaise broke away long ago
