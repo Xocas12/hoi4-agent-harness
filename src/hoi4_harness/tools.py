@@ -13,7 +13,7 @@ the same loop:
   either result as text the model can act on;
 * ``add_rule`` checks every order of a rule and stages the rule only when all of them compile:
   the turn engine reads what was staged with ``ToolHost.changes()``;
-* the four kinds that always refuse (``CANNOT_DO``) are not tools; their reasons are one
+* the kinds that always refuse (``CANNOT_DO``) are not tools; their reasons are one
   reference file (``cannot_do_text()``), and ``declare_war`` is gone from ``diplomacy_act``.
 
 A result never says an order ran. It says when it can: within about a game hour on the live
@@ -50,7 +50,9 @@ __all__ = [
 ]
 
 #: Kinds that exist only to be refused: not offered as tools, explained in reference/cannot_do.md.
-CANNOT_DO = ("unlock_mio_trait", "attach_mio_policy", "air_mission", "recruit_operative")
+# Track 9b made unlock_mio_trait, attach_mio_policy and recruit_operative real orders (mio.py,
+# espionage.py); only air_mission is left here (Track 9a's).
+CANNOT_DO = ("air_mission",)
 #: Values taken out of an order's enum because the order always refuses them, with the reason.
 REMOVED_VALUES: dict[str, dict[str, dict[str, str]]] = {
     "diplomacy_act": {"action": {"declare_war": (

@@ -36,8 +36,10 @@ WRONG = [
 ]
 
 
-def test_there_are_53_kinds_and_4_are_not_tools():
-    assert len(tools.kinds(include_refused=True)) == 53
+def test_there_are_54_kinds_and_1_is_not_a_tool():
+    # 53 + prefer_special_project (Track 9b); recruit_operative, unlock_mio_trait and
+    # attach_mio_policy left CANNOT_DO when they became real orders.
+    assert len(tools.kinds(include_refused=True)) == 54
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:
         assert kind not in offered
@@ -51,7 +53,7 @@ def test_empty_arguments_get_a_reason_with_the_shape(kind):
     errors = tools.validate(kind, {})
     text = " ".join(errors)
     assert "KeyError" not in text and "bad arguments" not in text
-    if kind == "clear_ai_directives":
+    if kind in ("clear_ai_directives", "recruit_operative"):     # every argument has a default
         assert errors == []
     elif kind in tools.CANNOT_DO:
         assert "cannot be ordered" in text
