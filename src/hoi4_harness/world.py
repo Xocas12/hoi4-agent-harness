@@ -25,6 +25,7 @@ Estimates are rounded, not randomised, so two looks at the same save agree.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import date
@@ -2031,12 +2032,19 @@ class WorldObserver:
         self._history = None
         self._rules = None
         self._crossings = None
+        #: One read at a time: the baked chat calls refresh from the watch thread (the brief) and
+        #: the chat thread (a look); without it both parsed the same 74 MB save side by side.
+        self._refresh_lock = threading.RLock()
 
     def _me(self, state: GameState) -> str:
         tag = (state.country or "").upper()
         return tag if len(tag) == 3 and tag != "___" else self.me
 
     def refresh(self, state: GameState) -> World | None:
+        with self._refresh_lock:
+            return self._refresh(state)
+
+    def _refresh(self, state: GameState) -> World | None:
         self.me = self._me(state)
         # Bounded by the game's date whenever it is known, 1936-01-01 included: live 11-28 a
         # campaign starting on that date read a 1940 save left in the folder by another run, and

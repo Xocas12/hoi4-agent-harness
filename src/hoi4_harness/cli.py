@@ -819,16 +819,21 @@ def cmd_baked(args: argparse.Namespace) -> int:
         instructions = given
     elif note.exists():
         instructions = note.read_text(encoding="utf-8")
+    game_log = (user / "logs" / "game.log") if user else None
+    # The live lines, the own country and the save's world, built once: the plan's read of the
+    # newest save is kept for the chat (it takes about two minutes on a 74 MB save).
+    sight = (baked.GameSight.build(user, Path(args.game_dir), channel.index, tag, player, game_log)
+             if user else None)
     plan = None if args.new else baked.load(run_dir)
     if args.plan_file:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
         print(f"asking {args.model} for {tag}'s plan (the person plays {player})...", flush=True)
-        request = baked.plan_request((user / "logs" / "game.log") if user else None, tag, run_dir)
+        request = baked.plan_request(game_log, tag, run_dir)
         world = lookup = None
         if request:                               # a game in progress: look at it first
             world, lookup = baked.game_context(user, Path(args.game_dir), channel.index, tag, player,
-                                               (user / "logs" / "game.log") if user else None)
+                                               game_log, sight)
         plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
                                          instructions=instructions, world=world, lookup=lookup)
     else:
@@ -845,53 +850,42 @@ def cmd_baked(args: argparse.Namespace) -> int:
         return 0
     log = ChatLog(Path(args.chat_file) if args.chat_file else None)
     chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
-    game_log = (user / "logs" / "game.log") if user else None
     sheet = baked.reference(channel.index, tag)
     print(f"chat open: hoi4-harness chat-overlay, or hoi4-harness chat --to {tag} \"...\" (Ctrl+C to stop)",
           flush=True)
     news = baked.GameNews(game_log, tag, player)
     news.read()                                   # start from now: old lines are not news
-    watch = live = None
-    if user:
-        from .spirits import Spirits
-        from .world_public import WorldWatch
-
-        # The world as a person playing sees it, from the game's newest save (read in a thread).
-        live = baked.LiveView(game_log, tag) if game_log else None
-        own = baked.OwnView(channel.index, tag, player, live)
-        news.events = own.events            # an event line names the event and the option taken
-        watch = WorldWatch(user / "save games", Path(args.game_dir), player, own=own.brief,
-                           own_query=own.query, me=tag,
-                           focus_view=baked.focus_view(channel.index, tag),
-                           spirits=Spirits(channel.index), index=channel.index,
-                           state=own._state).start()
+    if sight is not None:
+        news.events = sight.own.events      # an event line names the event and the option taken
+        # The first read of the newest save, if the plan did not do it, then the watch thread;
+        # the first answer waits for it (chat_once).
+        sight.start()
     notes: list[str] = []
     asked_at, asked_month = time.time(), news.month
     with RunMark([tag], lambda t: ("claude-cli", args.model), str(run_dir), status="planned"):
         try:
             while True:
+                notes += news.read() + (sight.watch.news() if sight else [])
                 try:
                     plan, reply = baked.chat_once(client, channel, chat, tag, player, plan, mod_dir,
                                                   game_log, run_dir, instructions, sheet,
-                                                  watch.text if watch else None,
-                                                  watch.query if watch else None,
-                                                  live.text if live else None)
+                                                  notes=notes, sight=sight)
                 except Exception as exc:          # a failed call must not end the chat
                     print(f"chat: {type(exc).__name__}: {exc}", flush=True)
                     reply = None
                     time.sleep(10)
+                if reply is not None:             # the model saw the news with the message
+                    notes = []
                 if reply:
                     print(f"{tag}: {reply}", flush=True)
                     asked_at, asked_month = time.time(), news.month
-                notes += news.read() + (watch.news() if watch else [])
                 if news.month and baked.time_to_speak(notes, news.month, asked_month,
                                                       time.time() - asked_at):
                     try:
-                        said = baked.speak_up(client, chat, tag, player, plan, notes,
-                                              (live.text() if live else None)
-                                              or baked.latest_state(game_log, tag), news.date,
-                                              instructions, sheet, watch.text if watch else None,
-                                              watch.query if watch else None)
+                        state = (sight.live_text() if sight else None) or baked.latest_state(game_log, tag)
+                        said = baked.speak_up(client, chat, tag, player, plan, notes, state, news.date,
+                                              instructions, sheet, sight.world() if sight else None,
+                                              sight.lookup if sight else None)
                     except Exception as exc:      # a failed call must not end the chat
                         print(f"chat: {type(exc).__name__}: {exc}", flush=True)
                         said = None

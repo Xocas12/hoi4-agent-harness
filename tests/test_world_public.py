@@ -118,10 +118,12 @@ def test_the_model_can_look_before_it_answers():
     data = baked.ask_looking(client, "SOV", "GER", "the chat...", None, "", lookup)
     assert data == {"reply": "I see your volunteers."} and looked == [("public", "GER")]
     assert "GER sends volunteers" in client.asked[1]
-    # It cannot look forever: the last round tells it to answer.
-    client = Client(*([{"look": [{"view": "battles"}]}] * (baked.LOOK_ROUNDS + 1)))
+    # It cannot look forever: the last round tells it to answer, and a look asked for anyway is
+    # opened and followed by one last call for the answer, with no more looking on offer.
+    client = Client(*([{"look": [{"view": "battles"}]}] * (baked.LOOK_ROUNDS + 2)))
     baked.ask_looking(client, "SOV", "GER", "x", None, "", lambda v, i: {})
-    assert len(client.asked) == baked.LOOK_ROUNDS + 1 and "answer now" in client.asked[-1]
+    assert len(client.asked) == baked.LOOK_ROUNDS + 2 and "answer now" in client.asked[-2]
+    assert "last call" in client.asked[-1] and "you may look" not in client.asked[-1]
 
 
 
