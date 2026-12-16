@@ -164,7 +164,7 @@ def test_air_mission_mask_follows_the_defines_order():
     assert air_navy.air_mission(1) == "air superiority"
     assert air_navy.air_mission(2) == "close air support"
     assert air_navy.air_mission(16384) == "recon"
-    assert air_navy.air_mission(514) == "close air support"
+    assert air_navy.air_mission(514) == "close air support + logistics strike"
     assert air_navy.naval_mission(8) == "reserve fleet"
     assert air_navy.naval_mission(4) == "convoy escort"
 
@@ -290,3 +290,41 @@ def test_the_plan_writes_one_strategy_block_per_order_used(monkeypatch, tmp_path
 
 def test_a_plan_without_naval_orders_writes_no_file():
     assert air_navy.strategy_file(None, "SOV", {"rules": [{"id": "a", "do": []}]}, []) == {}
+
+
+def test_executing_mission_uses_the_defines_name(ctx):
+    # 1937 saves: executing_mission=cas / naval_bomber, the define's name, not the bit's label
+    ctx._text = (SAVE.replace("type=2 active=no strategic_region=33",
+                              "type=2 active=yes executing_mission=cas strategic_region=33")
+                 .replace("type=16384 active=yes executing_mission=recon strategic_region=7",
+                          "type=16 active=yes executing_mission=naval_bomber strategic_region=7"))
+    ctx._text = ctx._text.replace('last_combat_date="1.1.1.1"\n\t\t\t\t\tlogical_country="GER"\n'
+                                  '\t\t\t\t\tship={ definition=submarine',
+                                  'last_combat_date="1940.4.30.2"\n\t\t\t\t\tlogical_country="GER"\n'
+                                  '\t\t\t\t\tship={ definition=submarine')
+    air_navy._CACHE.clear()
+    out = hooks.VIEWS["air_missions"].fn(ctx, None)
+    karelia = next(r for r in out["regions"] if r.startswith("Karelia (33)"))
+    assert "80 CAS close air support" in karelia and "cas" not in karelia
+    # an active mission without fighters still gets the air map's colour, as in the game
+    assert "no fighters either side" in karelia
+    # a naval strike mission searches the sea: the U-boat in combat there is seen
+    spotted = hooks.VIEWS["task_forces"].fn(ctx, None)["enemy_spotted"]
+    assert {"tag": "GER", "region": "Baltic Sea (7)", "ships": "1 submarine"} in spotted
+
+
+@pytest.mark.parametrize("view", ["air_missions", "task_forces"])
+def test_a_non_ascii_digit_is_a_name_not_a_region(ctx, view):
+    out = hooks.VIEWS[view].fn(ctx, "\u00b2")
+    assert "error" in out
+
+
+def test_a_bad_region_does_not_cost_the_other_strategy_blocks(monkeypatch):
+    monkeypatch.setattr(air_navy, "region_map", lambda index: (PROVINCES, NAMES, SEA))
+    plan = {"rules": [{"id": "a", "do": [
+        {"name": "naval_invasion_priority", "arguments": {"level": "more", "region": "\u00b2"}},
+        {"name": "invasion_sea_control", "arguments": {"level": "more"}}]}]}
+    with pytest.raises(baked.PlanError, match="not a strategic region id"):
+        _order("naval_invasion_priority", level="more", region="\u00b2")
+    files = air_navy.strategy_file(None, "SOV", plan, [])
+    assert "naval_invasion_dominance_weight" in files["common/ai_strategy/llmb_SOV_air_navy.txt"]

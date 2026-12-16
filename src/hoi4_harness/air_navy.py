@@ -21,7 +21,8 @@ Enemy fleets: the save keeps no per-country record of which foreign ships were s
 shows an enemy task force only in a sea region where the country has a task force of its own or
 flies a naval-search mission (naval strike, port strike, recon, naval patrol, mines), and a
 submarine-only task force only while it is in combat. That is narrower than the game (radar and
-coastal spotting are not modelled), never wider: no admiral, no organisation, no mission.
+coastal spotting are not modelled); in a watched region every enemy surface task force is listed,
+where the game's spotting can still miss one. No admiral, no organisation, no mission.
 
 **Orders** (``ai_strategy`` blocks in ``common/ai_strategy/llmb_<TAG>_air_navy.txt``, each on
 while the country carries its flag; the order sets the flag, as steering.py does):
@@ -60,6 +61,12 @@ AIR_MISSIONS = ("air superiority", "close air support", "interception", "strateg
                 "naval strike", "nuke drop", "paradrop", "naval kamikaze", "port strike",
                 "logistics strike", "air supply", "training", "mine laying", "mine sweeping",
                 "recon", "naval patrol")
+#: The save's ``executing_mission`` is the same list's define name in lower case (checked on 1937
+#: saves: cas = bit 1, strategic_bomber = bit 3, attack_logistics = bit 9, naval_patrol = bit 15).
+EXECUTING = dict(zip(("air_superiority", "cas", "interception", "strategic_bomber", "naval_bomber",
+                      "drop_nuke", "paradrop", "naval_kamikaze", "port_strike", "attack_logistics",
+                      "air_supply", "training", "naval_mines_planting", "naval_mines_sweeping",
+                      "recon", "naval_patrol"), AIR_MISSIONS, strict=True))
 #: Naval missions in the order of ``MISSION_FUEL_COSTS`` (00_defines.lua, NNavy).
 NAVAL_MISSIONS = ("hold", "patrol", "strike force", "convoy raiding", "convoy escort",
                   "mine laying", "mine sweeping", "training", "reserve fleet",
@@ -81,13 +88,22 @@ MAX_CHARS = 14000
 
 
 def air_mission(mask: int) -> str:
-    """The mission a wing's ``mission.type`` names ('idle' for 0, the lowest bit when several)."""
+    """The missions a wing's ``mission.type`` names ('idle' for 0; several joined with ' + ', as a
+    wing can hold CAS and logistics strike at once: 514 on a 1939 save)."""
     if mask <= 0:
         return "idle"
-    for bit, name in enumerate(AIR_MISSIONS):
-        if mask & (1 << bit):
-            return name
-    return f"mission {mask}"
+    names = [name for bit, name in enumerate(AIR_MISSIONS) if mask & (1 << bit)]
+    return " + ".join(names) if names else f"mission {mask}"
+
+
+def _flies(mission: str, wanted) -> bool:
+    """Whether a wing's mission label holds one of ``wanted``."""
+    return any(part in wanted for part in mission.split(" + "))
+
+
+def _number(key: str) -> int | None:
+    """A region id typed as ASCII digits; anything else (also '²', which isdigit() accepts) None."""
+    return int(key) if re.fullmatch(r"[0-9]+", key) else None
 
 
 def naval_mission(value: int) -> str:
@@ -158,7 +174,8 @@ def read_air(text: str) -> tuple[dict[str, list[dict]], dict[int, int]]:
                 mask = _int(mission.get("type"))
                 name = air_mission(mask)
                 if mission.get("executing_mission"):
-                    name = str(mission["executing_mission"]).replace("_", " ")
+                    raw = str(mission["executing_mission"])
+                    name = EXECUTING.get(raw, raw.replace("_", " "))
                 rows.append({
                     "wing": str(wing.get("name") or "?"), "kind": kind,
                     "type": PLANES.get(kind, kind.replace("_", " ")),
@@ -331,7 +348,8 @@ def air_view(ctx, ident: str | None) -> dict:
     _prov, names, _sea = region_map(ctx.index)
     friends, foes = sides(ctx.world, me)
     for_airsup = {tag: [{**w, "type": _AIRSUP_TYPE.get(w["kind"], w["type"]),
-                         "mission": w["mission"].replace(" ", "_") if w["active"] else "idle"}
+                         "mission": ("idle" if not w["active"] else "air_superiority" if _flies(
+                             w["mission"], ("air superiority", "interception")) else "flying")}
                         for w in rows] for tag, rows in data["air"].items()}
     colour = {r: airsup.band(s) for r, s in airsup.estimate(for_airsup, me, friends, foes)}
     out: dict = {"view": "air_missions", "country": me}
@@ -339,13 +357,14 @@ def air_view(ctx, ident: str | None) -> dict:
         return {**out, "note": "no air wings in the last save"}
     if ident:
         key = str(ident).strip()
-        rows = ([w for w in mine if w["region"] == int(key)] if key.isdigit()
+        rid = _number(key)
+        rows = ([w for w in mine if w["region"] == rid] if rid is not None
                 else [w for w in mine if key.lower() in w["wing"].lower()])
         if not rows:
             return {**out, "error": f"no wing of yours flies in region {key} or is named like it"}
-        if key.isdigit():
-            out["region"] = _region(int(key), names)
-            out["air"] = colour.get(int(key), "no active mission of yours here, so no colour shown")
+        if rid is not None:
+            out["region"] = _region(rid, names)
+            out["air"] = colour.get(rid, "no active mission of yours here, so no colour shown")
         out["wings"] = [_wing_line(w) for w in rows]
         return _fit(out, "wings")
     by_region: dict = {}
@@ -390,7 +409,7 @@ def navy_view(ctx, ident: str | None) -> dict:
     present = {provinces.get(tf["location"]) for tf in mine} - {None}
     for tag, rows in data["air"].items():
         if tag == me:
-            present |= {w["region"] for w in rows if w["active"] and w["mission"] in SEARCHING}
+            present |= {w["region"] for w in rows if w["active"] and _flies(w["mission"], SEARCHING)}
     spotted = []
     for tf in data["fleets"]:
         if tf["tag"] not in foes or not tf["count"]:
@@ -412,8 +431,8 @@ def navy_view(ctx, ident: str | None) -> dict:
 
     if ident:
         key = str(ident).strip()
-        if key.isdigit():
-            rid = int(key)
+        rid = _number(key)
+        if rid is not None:
             out["region"] = _region(rid, names) + (" (sea)" if rid in sea else "")
             out["task_forces"] = [line(tf) for tf in mine
                                   if provinces.get(tf["location"]) == rid or rid in tf["mission_regions"]]
@@ -487,7 +506,7 @@ def strategy(name: str, args: dict, index) -> tuple[str, str, dict[str, int], st
             return ("invfocus", "all", INVASION_FOCUS, _levels(name, args, INVASION_FOCUS),
                     "type = naval_invasion_focus")
         rid = str(region).strip()
-        if not rid.isdigit():
+        if _number(rid) is None:
             raise hooks.OrderError(f"region {region!r} is not a strategic region id (a number)")
         _prov, _names, sea = region_map(index)
         if sea and int(rid) not in sea:
@@ -556,8 +575,8 @@ def strategy_file(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
             try:
                 kind, ident, levels, level, text = strategy(action["name"], dict(
                     action.get("arguments") or {}), index)
-            except hooks.OrderError:
-                continue        # the compiler named it already
+            except ValueError:  # OrderError, or a bad value: the compiler named it already
+                continue
             if level == "clear":
                 continue
             name = flag(tag, kind, ident, level)

@@ -48,6 +48,10 @@ Both views stay well under 15k characters (`MAX_CHARS` trims the list and says s
   TRAINING, NAVAL_MINES_PLANTING, NAVAL_MINES_SWEEPING, RECON, NAVAL_PATROL). On the 1939 save every
   active wing's `executing_mission` matched its bit (1 = air_superiority, 16384 = recon), and the
   types' `allow_mission_type` masks fit (fighters 2053 = superiority + interception + training).
+  `executing_mission` is the same list's define name in lower case (`cas`, `strategic_bomber`,
+  `naval_bomber`, `attack_logistics`, `naval_patrol` on the 1937 SPR saves, each on its bit); the
+  view maps it to the same label as the bit. A wing holding several missions (514 = CAS + logistics
+  strike) shows them all.
 - Naval `mission.mission` indexes `NNavy.MISSION_FUEL_COSTS` (HOLD, PATROL, STRIKE FORCE, CONVOY
   RAIDING, CONVOY ESCORT, MINES PLANTING, MINES SWEEPING, TRAIN, RESERVE_FLEET,
   NAVAL_INVASION_SUPPORT). On the save, every "Reserve fleet" task force reads 8, the one with
@@ -102,7 +106,9 @@ air superiority by region (`set_region_order`, `steer_navy`, `steer_air`), invas
   `common/ai_navy/goals` take only `available_for`/`blocked_for` tags, no trigger, so they cannot be
   gated on a flag. Steering is through the thresholds above.
 - Enemy spotting is approximated from presence (no per-country detection record in the save):
-  narrower than the game (radar, coastal and air superiority spotting not modelled), never wider.
+  radar, coastal and air spotting are not modelled, so a region nobody watches shows nothing;
+  in a watched region every enemy surface task force is listed, where the game's spotting could
+  still miss one.
 - The air colour is an estimate from fighter counts; the game also weighs agility, detection and
   more.
 - Steering values follow vanilla uses; how strongly they move the AI is unmeasured in a live game.
