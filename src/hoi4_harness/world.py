@@ -1143,7 +1143,7 @@ def _border_lines(pic: Picture, layer, index, always: tuple[str, ...] = ()) -> l
              "your divisions in those, theirs in sight):"]
     for tag, entry in sorted(borders.items(), key=rank):
         faction = full.faction_of(tag) if full is not None and hasattr(full, "faction_of") else None
-        bits = [faction["template"] if faction else "no faction",
+        bits = [(faction.get("template") or "a faction") if faction else "no faction",
                 "AT WAR with you" if tag in enemies else "at peace"]
         if tag in always:
             bits.append("the other player")
@@ -1538,6 +1538,8 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
         return FO.view(odds, lambda state: _state_name(index, state), limit)
     from . import world_full
 
+    if view in ("diplomacy", "country") and ident:
+        ident = _tag_for(pic, ident, index)
     if view in ("diplomacy", "country") and ident and ident.upper() != pic.me:
         gone = _gone(pic, ident.upper(), index, view)
         if gone is not None:
@@ -1640,6 +1642,21 @@ def _state_controllers(world: World, sid: int, layer) -> dict[str, int]:
     return out
 
 
+def _tag_for(pic: Picture, ident: str, index) -> str:
+    """The tag a country page was asked for: a tag as given, or the tag of an English country name
+    (``Germany`` -> ``GER``), preferring a country that holds land. Live the model asked for
+    id=Germany and was told "GERMANY does not exist now"."""
+    text = ident.strip()
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2}", text):
+        return text.upper()
+    want = text.lower()
+    tags = [t for t, n in country_names(index).items() if n.lower() == want]
+    world = pic.world
+    alive = {s.owner for s in world.states.values()} if world is not None else set()
+    tags.sort(key=lambda t: (t not in alive, t))
+    return tags[0] if tags else text
+
+
 def _gone(pic: Picture, tag: str, index, view: str) -> dict | None:
     """``{exists: False, ...}`` for a country that owns no state in the save, naming who holds
     the land it had in 1936 (world_public.start_map); None while it exists or when the save has
@@ -1658,6 +1675,9 @@ def _gone(pic: Picture, tag: str, index, view: str) -> dict | None:
     for sid, first in start.items():
         if first == tag and sid in world.states and world.states[sid].owner:
             held.setdefault(world.states[sid].owner, []).append(sid)
+    if not re.fullmatch(r"[A-Z][A-Z0-9]{2}", tag):
+        return {"view": view, "error": f"no country called {tag!r}: give its three-letter tag "
+                "(Germany is GER) or its English name"}
     if not start or not any(first == tag for first in start.values()):
         note = f"{tag} owns no state in this save: it does not exist now (or never formed)"
     elif held:
@@ -1807,10 +1827,11 @@ def _research(data: dict, pic: Picture, index) -> dict:
         spec = techs.get(item.get("technology")) or {}
         try:
             cost = float(spec.get("research_cost"))
+            start = int(float(spec.get("start_year") or 0))
         except (TypeError, ValueError):
-            cost = None
-        if cost:
-            ahead = max(0, int(spec.get("start_year") or 0) - year) if year and spec.get("start_year") else 0
+            cost = start = None
+        if cost and cost > 0:
+            ahead = max(0, start - year) if year and start else 0
             need = cost * BASE_TECH_COST * (1 + YEAR_AHEAD * ahead)
             points = float(item.get("points") or 0)
             row["done"] = f"{min(points / need, 1):.0%}"

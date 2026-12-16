@@ -177,6 +177,18 @@ def test_gap11_a_country_that_owns_nothing_says_so_and_who_holds_its_land(tmp_pa
         assert out["note"].startswith("GER no longer exists; its 1936 land is held by SWE: 2 state(s)")
 
 
+def test_gap11_a_country_asked_by_name_is_found_and_never_called_gone(tmp_path, grid, game, monkeypatch):
+    monkeypatch.setattr(W, "country_names", lambda index: {"GER": "Germany", "SWE": "Sweden"})
+    pic = _pic(tmp_path, grid)
+    by_name = W.query(pic, "diplomacy", "Germany", _index(game), grid)
+    assert by_name.get("exists") is not False and by_name["tag"] == "GER"
+    assert by_name["opinion"]["their_opinion_of_you"] == -10
+    page = W.query(pic, "country", "germany", _index(game), grid)
+    assert page.get("exists") is not False and page["tag"] == "GER"
+    odd = W.query(pic, "country", "Narnia", _index(game), grid)
+    assert "exists" not in odd and "three-letter tag" in odd["error"]
+
+
 # --- gap 12: the economy screen --------------------------------------------------------------------
 
 
