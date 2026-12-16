@@ -149,3 +149,75 @@ def test_latest_state(tmp_path):
                    "[1][1936.01.02]: LLMB|v5|state|date=y|tag=SOV|pp=7\n", encoding="utf-8")
     assert baked.latest_state(log, "SOV") == "v5|state|date=y|tag=SOV|pp=7"
     assert baked.latest_state(log, "POL") is None
+
+
+TREE = """# braces in a comment { do not count
+focus_tree = {
+	id = sov_tree
+	country = { factor = 0 modifier = { add = 10 tag = SOV } }
+	focus = {
+		id = SOV_a
+		ai_will_do = { factor = 1 }
+	}
+	focus = {
+		id = SOV_b
+		text = "a { quoted brace"
+	}
+}
+"""
+
+
+def test_focus_patch_weights_answer_to_the_flags():
+    from hoi4_harness import focus_steer
+
+    out, count = focus_steer.patch(TREE, {"SOV_b": 0})
+    assert count == 2 and out.count("{") - out.count("}") == TREE.count("{") - TREE.count("}")
+    a = out[out.index("id = SOV_a"):out.index("id = SOV_b")]
+    assert ("ai_will_do = { factor = 1  modifier = { factor = 0.05 has_country_flag = llmb_focus_plan "
+            "NOT = { has_country_flag = llmb_focus_SOV_a } }") in a
+    assert "add = " not in a                                   # not on the path
+    b = out[out.index("id = SOV_b"):]
+    assert "ai_will_do = { base = 1 modifier" in b             # a focus with no weight gets one
+    assert "modifier = { add = 1010 has_country_flag = llmb_focus_SOV_b }" in b
+    assert focus_steer.tree_ids(TREE) == ["sov_tree"]
+
+
+def test_focus_order_and_repeating_rules():
+    channel = FakeChannel()
+    channel.index = SimpleNamespace(tags=TAGS, focuses_for=lambda tag: {"SOV_a": None, "SOV_b": None})
+    plan = {"rules": [
+        {"id": "path", "do": [{"name": "set_focus_path", "arguments": {"focuses": ["SOV_a", "SOV_b"]}}]},
+        {"id": "late", "when": {"at_war": True},
+         "do": [{"name": "set_focus_path", "arguments": {"focuses": ["SOV_b"]}}]},
+        {"id": "bad", "do": [{"name": "set_focus_path", "arguments": {"focuses": ["SOV_zzz"]}}]},
+        {"id": "again", "every_weeks": 4, "do": [ALLY_FIN]},
+        {"id": "never", "every_weeks": 0, "do": [ALLY_FIN]},
+    ]}
+    compiled = baked.compile_plan(plan, "SOV", channel)
+    assert compiled.rules == ["path", "late", "again"]
+    text = compiled.files[baked.EFFECTS_FILE]
+    assert ("set_country_flag = llmb_focus_SOV_a set_country_flag = llmb_focus_SOV_b "
+            "set_country_flag = llmb_focus_plan") in text
+    # A later path clears the focuses it drops.
+    assert "clr_country_flag = llmb_focus_SOV_a set_country_flag = llmb_focus_SOV_b" in text
+    assert "set_country_flag = { flag = llmb_plan_again days = 28 }" in text
+    assert "set_country_flag = { flag = llmb_plan_again_1 days = 27 }" in text
+    refused = "\n".join(compiled.refused)
+    assert "SOV_zzz" in refused and "every_weeks" in refused
+
+
+def test_uninstall_keeps_focus_files_that_are_not_ours(tmp_path):
+    ours = tmp_path / "common" / "national_focus" / "soviet.txt"
+    theirs = tmp_path / "common" / "national_focus" / "other_mod.txt"
+    ours.parent.mkdir(parents=True)
+    ours.write_text(baked.FOCUS_HEADER + "focus_tree = {}", encoding="utf-8")
+    theirs.write_text("focus_tree = {}", encoding="utf-8")
+    assert ours in baked.uninstall(tmp_path) and theirs.exists() and not ours.exists()
+
+
+def test_instructions_and_sheet_reach_the_prompt():
+    prompt = baked.system_prompt("SOV", "GER", "Be aggressive toward Japan.", "FOCUSES: x")
+    assert "Instructions from the person, given before the game:\nBe aggressive toward Japan." in prompt
+    assert prompt.endswith("Reference (ids from this game's files):\nFOCUSES: x")
+    assert "Instructions" not in baked.system_prompt("SOV", "GER")
+    assert "in character" not in prompt and "bluff" not in prompt

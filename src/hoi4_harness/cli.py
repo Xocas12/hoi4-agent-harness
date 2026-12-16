@@ -808,12 +808,23 @@ def cmd_baked(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir or f"runs/baked-{tag.lower()}")
     channel = baked.offline_channel(Path(args.game_dir), tag)
     client = ClaudeCliClient(model=args.model, timeout_seconds=600)
+    instructions = None
+    note = run_dir / "instructions.txt"
+    if args.instructions:
+        given = args.instructions
+        if given.startswith("@"):
+            given = Path(given[1:]).read_text(encoding="utf-8")
+        run_dir.mkdir(parents=True, exist_ok=True)
+        note.write_text(given, encoding="utf-8")
+        instructions = given
+    elif note.exists():
+        instructions = note.read_text(encoding="utf-8")
     plan = None if args.new else baked.load(run_dir)
     if args.plan_file:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
         print(f"asking {args.model} for {tag}'s plan (the person plays {player})...", flush=True)
-        plan, compiled = baked.make_plan(client, channel, tag, player)
+        plan, compiled = baked.make_plan(client, channel, tag, player, instructions=instructions)
     else:
         compiled = baked.compile_plan(plan, tag, channel)
     for path in baked.install(compiled, mod_dir):
@@ -829,14 +840,15 @@ def cmd_baked(args: argparse.Namespace) -> int:
     log = ChatLog(Path(args.chat_file) if args.chat_file else None)
     chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
     game_log = (user / "logs" / "game.log") if user else None
-    print(f"chat open: hoi4-harness chat-gui, or hoi4-harness chat --to {tag} \"...\" (Ctrl+C to stop)",
+    sheet = baked.reference(channel.index, tag)
+    print(f"chat open: hoi4-harness chat-overlay, or hoi4-harness chat --to {tag} \"...\" (Ctrl+C to stop)",
           flush=True)
     with RunMark([tag], lambda t: ("claude-cli", args.model), str(run_dir), status="planned"):
         try:
             while True:
                 try:
                     plan, reply = baked.chat_once(client, channel, chat, tag, player, plan, mod_dir,
-                                                  game_log, run_dir)
+                                                  game_log, run_dir, instructions, sheet)
                 except Exception as exc:          # a failed call must not end the chat
                     print(f"chat: {type(exc).__name__}: {exc}", flush=True)
                     reply = None
@@ -2510,6 +2522,8 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--chat", action="store_true", help="then answer the chat until Ctrl+C")
     baked.add_argument("--chat-file", dest="chat_file")
     baked.add_argument("--remove", action="store_true", help="remove the plan from the mod")
+    baked.add_argument("--instructions", help="what the person tells the model before the game (text, "
+                       "or @file); kept in the run folder. Without it the model plays by its own judgement")
     baked.set_defaults(func=cmd_baked)
 
     chat = sub.add_parser(

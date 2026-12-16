@@ -22,11 +22,43 @@ reloaded, docs/inbox.md). So the model plans **before the game starts**:
 
 What could not be compiled is named and sent back to the model once; what still fails is left out.
 
+## What it controls
+
+The model is a player: it decides by its own judgement unless the person gives it instructions
+before the game (`--instructions "..."` or `--instructions @file`, kept in the run folder; there is
+no persona otherwise). It gets a reference sheet from the playset (its focuses with prerequisites,
+laws, advisors, decisions, buildable equipment, battalions and support companies, its states,
+technologies) so it names real ids, and steers as much as the game allows without input:
+
+- **Focus path** (`set_focus_path`): the mod overrides the country's focus tree file with a copy
+  whose `ai_will_do` answers to flags (focus_steer.py): a focus on the path gets `add = 1000+`, any
+  other is weighed down while a path is set. A later order replaces the path.
+- Research, production, army, navy, air, spending and intelligence steering; production lines;
+  division templates; construction and province buildings; laws, advisors, decisions; occupation
+  laws; AI directives, postures, front and region orders.
+- **Repeating rules** (`"every_weeks": N`): the rule's flags expire, so it runs again every N weeks
+  while its condition holds.
+
+Each order has its own done-flag, set where the order is known to have run (inside the game's
+guard for a law, a decision, an advisor), so an order the game refused that week is retried weekly.
+Flags are named after the rule and the order's place in it, so recompiling keeps a saved game's
+progress.
+
+What stays with the game's AI: battle plans and division moves (the console-free channel has no
+faithful effect for them), and the exact research queue (steered by weights, not set).
+
+## The chat on the game
+
+`hoi4-harness chat-overlay --to SOV` draws the chat over the game window: HOI4-styled, owned by the
+game window (above it only, no taskbar or Alt+Tab entry), shown while the game is in front;
+Ctrl+Enter to write, Enter to send, Esc back to the game. Borderless or windowed mode only.
+
 ## Talking to it
 
 With `--chat`, the command stays and answers the chat (docs/chat.md): `hoi4-harness chat-gui`, or
 `hoi4-harness chat --to SOV "..."`. The model sees its plan, its latest state line and the
-conversation, answers in character, and may rewrite its plan. **A rewritten plan takes effect the
+conversation, answers as a player, and decides for itself what to say, promise and keep, and whether
+to rewrite its plan. **A rewritten plan takes effect the
 next time the game is launched** (the game reads mod files only at launch).
 
 ## Notes

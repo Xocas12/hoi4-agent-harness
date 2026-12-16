@@ -48,8 +48,13 @@ ACTIONS = (
     "set_ai_directive", "clear_ai_directives", "set_ai_posture", "steer_research",
     "steer_production", "steer_army", "steer_spending", "steer_navy", "steer_air",
     "steer_intelligence", "steer_market", "set_region_order", "diplomacy_act", "take_decision",
-    "change_law", "hire_advisor", "queue_construction",
+    "change_law", "hire_advisor", "queue_construction", "fire_advisor", "set_occupation_law",
+    "design_division_template", "set_production", "add_production_line", "queue_province_building",
+    "set_front_order",
 )
+#: Orders the plan adds itself (no console form): the national focus path (focus_steer.py).
+FOCUS_ORDER = "set_focus_path"
+MAX_EVERY_WEEKS = 52
 
 CONDITIONS = {
     "always": "true: fires the first week of the game",
@@ -206,7 +211,12 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
 _MARKER = re.compile(r'log = "LLMB\|v5\|click\|(?P<nonce>[A-Za-z0-9]+)"')
 
 
-def _done_flag(body: str, done: str) -> tuple[str, str]:
+def _set_flag(name: str, days: int | None) -> str:
+    return (f"set_country_flag = {{ flag = {name} days = {days} }}" if days
+            else f"set_country_flag = {name}")
+
+
+def _done_flag(body: str, done: str, days: int | None = None) -> tuple[str, str]:
     """``body`` with the done-flag ``done`` set where the order is known to have run.
 
     An order the console channel guards (a law's conditions, a decision's, an advisor's) logs
@@ -216,8 +226,8 @@ def _done_flag(body: str, done: str) -> tuple[str, str]:
     each compile), so a plan compiled again keeps a saved game's progress."""
     match = _MARKER.search(body)
     if match is None:
-        return f"{body} set_country_flag = {done}", done
-    return body[:match.start()] + f"set_country_flag = {done} " + body[match.start():], done
+        return f"{body} {_set_flag(done, days)}", done
+    return body[:match.start()] + f"{_set_flag(done, days)} " + body[match.start():], done
 
 
 @dataclass
@@ -227,10 +237,45 @@ class Compiled:
     refused: list[str] = field(default_factory=list)
 
 
+def _focus_ids(plan: dict) -> list[str]:
+    """Every focus the plan names in a set_focus_path order, in order of first mention."""
+    out: list[str] = []
+    for rule in plan.get("rules") or []:
+        for action in (rule or {}).get("do") or []:
+            if isinstance(action, dict) and action.get("name") == FOCUS_ORDER:
+                for focus in (action.get("arguments") or {}).get("focuses") or []:
+                    if isinstance(focus, str) and focus not in out:
+                        out.append(focus)
+    return out
+
+
+def _focus_order(action: dict, known: dict | None, every: list[str]) -> list[str]:
+    """``set_focus_path``: the flags that make the AI take these focuses, in this order."""
+    from . import focus_steer
+
+    focuses = (action.get("arguments") or {}).get("focuses")
+    if not isinstance(focuses, list) or not focuses:
+        raise PlanError(f"{FOCUS_ORDER} takes {{\"focuses\": [focus ids, in order]}}")
+    for focus in focuses:
+        if not isinstance(focus, str) or not _SYMBOL.match(focus):
+            raise PlanError(f"{FOCUS_ORDER}: {focus!r} is not a focus id")
+        if known is not None and focus not in known:
+            raise PlanError(f"{FOCUS_ORDER}: there is no focus {focus!r} in this country's tree")
+    script = [f"clr_country_flag = {focus_steer.FLAG_PREFIX}{f}" for f in every if f not in focuses]
+    script += [f"set_country_flag = {focus_steer.FLAG_PREFIX}{f}" for f in focuses]
+    script.append(f"set_country_flag = {focus_steer.FLAG_PLAN}")
+    return script
+
+
 def compile_plan(plan: dict, tag: str, channel) -> Compiled:
     """The mod files for ``plan``; a rule or order that cannot compile is left out and named."""
     tag = tag.upper()
-    tags = getattr(getattr(channel, "index", None), "tags", None)
+    index = getattr(channel, "index", None)
+    tags = getattr(index, "tags", None)
+    known = None
+    if index is not None and hasattr(index, "focuses_for"):
+        known = index.focuses_for(tag)
+    every_focus = [f for f in _focus_ids(plan) if known is None or f in known]
     blocks, names, refused, seen = [], [], [], set()
     for number, rule in enumerate(plan.get("rules") or [], 1):
         rid = str((rule or {}).get("id") or f"r{number}")
@@ -240,18 +285,28 @@ def compile_plan(plan: dict, tag: str, channel) -> Compiled:
                 raise PlanError("a rule id is letters, digits and _ (up to 40), each used once")
             seen.add(rid)
             limit = trigger(rule.get("when", {"always": True}), tags)
+            weeks = rule.get("every_weeks")
+            if weeks is not None:
+                if not isinstance(weeks, int) or not 1 <= weeks <= MAX_EVERY_WEEKS:
+                    raise PlanError(f"every_weeks is a whole number from 1 to {MAX_EVERY_WEEKS}")
         except PlanError as exc:
             refused.append(f"{where}: {exc}")
             continue
+        # A repeating rule's flags expire, so it runs again every N weeks while its condition holds.
+        days = weeks * 7 if weeks else None
         flag = FLAG_PREFIX + rid
         orders, done_flags = [], []
-        for index, action in enumerate(rule.get("do") or [], 1):
+        for number_in_rule, action in enumerate(rule.get("do") or [], 1):
             try:
-                lines, need = _order(channel, tag, action)
+                if isinstance(action, dict) and action.get("name") == FOCUS_ORDER:
+                    lines, need = _focus_order(action, known, every_focus), 0.0
+                else:
+                    lines, need = _order(channel, tag, action)
             except PlanError as exc:
                 refused.append(f"{where}: {exc}")
                 continue
-            body, done = _done_flag(" ".join(lines), f"{flag}_{index}")
+            body, done = _done_flag(" ".join(lines), f"{flag}_{number_in_rule}",
+                                    days - 1 if days else None)
             limit_order = f"NOT = {{ has_country_flag = {done} }}"
             if need:
                 limit_order += f" has_political_power > {need - 0.01:g}"
@@ -266,10 +321,10 @@ def compile_plan(plan: dict, tag: str, channel) -> Compiled:
             "\tif = {",
             f"\t\tlimit = {{ NOT = {{ has_country_flag = {flag} }} {limit} }}",
             f"\t\tif = {{ limit = {{ NOT = {{ has_country_flag = {flag}_on }} }} "
-            f"set_country_flag = {flag}_on "
+            f"{_set_flag(flag + '_on', days - 1 if days else None)} "
             f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}" }}',
             *[f"\t\t{order}" for order in orders],
-            f"\t\tif = {{ limit = {{ {all_done} }} set_country_flag = {flag} "
+            f"\t\tif = {{ limit = {{ {all_done} }} {_set_flag(flag, days)} "
             f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}|done" }}',
             "\t}",
         ]
@@ -286,11 +341,46 @@ def compile_plan(plan: dict, tag: str, channel) -> Compiled:
         "\ton_weekly = {\n\t\teffect = {\n"
         f"\t\t\tif = {{ limit = {{ tag = {tag} }} llm_bridge_plan_rules = yes }}\n"
         "\t\t}\n\t}\n}\n")
-    return Compiled({EFFECTS_FILE: effects, ON_ACTIONS_FILE: on_actions}, names, refused)
+    files = {EFFECTS_FILE: effects, ON_ACTIONS_FILE: on_actions}
+    if every_focus and index is not None and hasattr(index, "playset"):
+        files.update(_focus_files(index, tag, every_focus, refused))
+    return Compiled(files, names, refused)
+
+
+FOCUS_HEADER = "# PATCHED by hoi4-harness (focus_steer.py): the AI takes the plan's focus path.\n"
+
+
+def _focus_files(index, tag: str, focuses: list[str], refused: list[str]) -> dict[str, str]:
+    from . import focus_steer
+
+    ranks = {focus: rank for rank, focus in enumerate(focuses)}
+    out = {}
+    for path in focus_steer.tree_files(index, tag):
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            patched, count = focus_steer.patch(text, ranks)
+        except (OSError, ValueError) as exc:
+            refused.append(f"focus path: {path.name} could not be patched ({exc})")
+            continue
+        if count:
+            out[f"common/national_focus/{path.name}"] = FOCUS_HEADER + patched
+    if not out:
+        refused.append(f"focus path: no focus tree file for {tag} was found, so the AI picks focuses")
+    return out
 
 
 def install(compiled: Compiled, mod_dir: Path) -> list[Path]:
     """Write the compiled files into the installed mod folder."""
+    # A focus path dropped from the plan must not leave its patched tree behind.
+    focus_dir = Path(mod_dir) / "common" / "national_focus"
+    for old in sorted(focus_dir.glob("*.txt")) if focus_dir.exists() else []:
+        rel = f"common/national_focus/{old.name}"
+        if rel not in compiled.files:
+            try:
+                if old.read_text(encoding="utf-8", errors="replace").startswith(FOCUS_HEADER):
+                    old.unlink()
+            except OSError:
+                pass
     out = []
     for rel, text in compiled.files.items():
         path = Path(mod_dir) / rel
@@ -303,41 +393,102 @@ def install(compiled: Compiled, mod_dir: Path) -> list[Path]:
 def uninstall(mod_dir: Path) -> list[Path]:
     """Remove the plan files (the mod then plays no plan)."""
     gone = []
-    for rel in (EFFECTS_FILE, ON_ACTIONS_FILE):
-        path = Path(mod_dir) / rel
-        if path.exists():
-            path.unlink()
-            gone.append(path)
+    paths = [Path(mod_dir) / rel for rel in (EFFECTS_FILE, ON_ACTIONS_FILE)]
+    paths += sorted((Path(mod_dir) / "common" / "national_focus").glob("*.txt"))
+    for path in paths:
+        if not path.exists():
+            continue
+        if path.parent.name == "national_focus":
+            try:
+                if not path.read_text(encoding="utf-8", errors="replace").startswith(FOCUS_HEADER):
+                    continue          # not ours
+            except OSError:
+                continue
+        path.unlink()
+        gone.append(path)
     return gone
 
 
 # --- the model -------------------------------------------------------------------------
 
 
-def system_prompt(tag: str, player: str) -> str:
+def reference(index, tag: str, limit: int = 400) -> str:
+    """What the plan can name, from the playset: ids the model would otherwise guess."""
+    if index is None:
+        return ""
+    parts = []
+    try:
+        focuses = index.focuses_for(tag)
+        lines = []
+        for focus in focuses.values():
+            need = " | ".join("/".join(group) for group in focus.prerequisites)
+            name = index.focus_name(focus.id) if hasattr(index, "focus_name") else None
+            lines.append(f"{focus.id}" + (f" ({name})" if name and name != focus.id else "")
+                         + (f" <- {need}" if need else ""))
+        parts.append(f"National focuses of {tag} (id (name) <- prerequisites; / = any of):\n"
+                     + "\n".join(lines[:limit]))
+    except Exception:  # noqa: BLE001 - the sheet is a help, never a reason to fail
+        pass
+    try:
+        ctx = index.mod_context()
+        laws = ctx.ideas()["laws"]
+        parts.append("Laws (group: ids):\n" + "\n".join(
+            f"{group}: {', '.join(r['id'] for r in options)}" for group, options in sorted(laws.items())))
+        advisors = ctx.advisors(tag)
+        parts.append(f"Advisors {tag} can hire (character, slot, cost):\n" + "\n".join(
+            f"{a['character']}, {a['slot']}, {a['cost'] if a['cost'] is not None else '?'}"
+            for a in advisors[:limit]))
+        decisions = ctx.decision_for(tag)
+        parts.append(f"Decisions {tag} may get (id):\n" + ", ".join(d.id for d in decisions[:limit]))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        parts.append("Equipment for production lines:\n" + ", ".join(sorted(index.equipment_types())))
+        units = index.sub_units()
+        from .identifiers import BATTALION_GROUPS, SUPPORT_GROUPS
+
+        parts.append("Battalions for templates:\n" + ", ".join(
+            sorted(u for u, s in units.items() if s.group in BATTALION_GROUPS)))
+        parts.append("Support companies for templates:\n" + ", ".join(
+            sorted(u for u, s in units.items() if s.group in SUPPORT_GROUPS)))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        own = [st for st in index.states.values() if st.owner == tag]
+        parts.append(f"States {tag} owns at the start (id name):\n" + ", ".join(
+            f"{st.id} {st.name}" for st in sorted(own, key=lambda st: int(st.id))))
+        parts.append("Technologies:\n" + ", ".join(sorted(index.technologies)))
+    except Exception:  # noqa: BLE001
+        pass
+    return "\n\n".join(parts)
+
+
+def system_prompt(tag: str, player: str, instructions: str | None = None, sheet: str = "") -> str:
     specs = []
     for name in ACTIONS:
         spec = catalog.get(name)
         if spec is not None:
             specs.append(f"- {name}: {spec.description}\n  arguments: {json.dumps(spec.parameters)}")
+    specs.append(f"- {FOCUS_ORDER}: the national focuses you want, in the order you want them; the game's "
+                 "AI then takes these over any other it could take (a later set_focus_path replaces "
+                 'the path).\n  arguments: {"focuses": ["focus ids, in order"]}')
     conditions = "\n".join(f"- {k}: {v}" for k, v in CONDITIONS.items())
+    told = (f"\n\nInstructions from the person, given before the game:\n{instructions.strip()}\n"
+            if instructions and instructions.strip() else "")
+    ref = f"\n\nReference (ids from this game's files):\n{sheet}" if sheet else ""
     return f"""You are a player in a game of Hearts of Iron IV 1.20 (vanilla), starting 1936.
 You play {tag}; another player, a person, plays {player}. Play {tag} the way a good human
-player would: to win, by your own judgement.
+player would: to win, by your own judgement.{told}
 
-You cannot act while the game runs. Instead you write a plan before it starts, and the harness compiles
-it into the game: a list of rules, each checked once a week in {tag}'s scope. A rule runs its orders the first
-week its condition holds; an order the game refuses that week (its conditions unmet) is retried weekly
-while the condition holds, and once every order has run the rule is done for good. The game's own AI
-plays everything else (production,
-research, divisions, battle plans) and your orders steer it. Orders that cost political power wait
-until {tag} can pay for them. A law or decision whose own conditions (war support, stability, a
-focus) are not met the week its rule fires is skipped for good, so put those conditions in the rule
-(war_support_over, stability_over, focus_done, after). The person sees nothing of this.
-
-Plan for the whole game, from day one through war: an opening, then the turns you expect (the person's
-moves, wars starting, setbacks), each as a rule with a condition. Steering stands until changed, so a
-rule that changes course should say what replaces what. 10 to 30 rules is a good size.
+You cannot touch the game while it runs. You write a plan before it starts, and the harness compiles
+it into the game: rules checked once a week in {tag}'s scope. A rule runs its orders the first week its
+condition holds. An order the game refuses that week (a law short of war support, a decision not yet
+available) is retried weekly while the condition holds; once every order has run, the rule is done. A
+rule with "every_weeks": N runs again every N weeks while its condition holds (keep building, keep
+adjusting). Orders that cost political power wait until {tag} can pay. The game's AI carries out what
+you steer and runs what you leave alone (battle plans, division moves), so steer as much as you can:
+focus path, research, production lines, templates, construction, laws, advisors, diplomacy, fronts.
+You can rewrite the plan between game sessions.
 
 Orders (the arguments follow each schema):
 {chr(10).join(specs)}
@@ -346,18 +497,20 @@ Conditions (an object with one key; a list means all of them):
 {conditions}
 
 Reply with one JSON object and nothing else:
-{{"rules": [{{"id": "short_id", "when": <condition>, "do": [{{"name": "<order>", "arguments": {{...}}}}],
-  "why": "one line"}}], "summary": "two or three sentences: the plan in plain words"}}
+{{"rules": [{{"id": "short_id", "when": <condition>, "every_weeks": <optional N>,
+  "do": [{{"name": "<order>", "arguments": {{...}}}}], "why": "one line"}}],
+  "summary": "two or three sentences: the plan in plain words"}}
 A rule id that already fired in this game keeps its flag: reuse an id to keep a rule as done, use a new
-id to have it fire again."""
+id to have it fire again.{ref}"""
 
 
-def ask(client, tag: str, player: str, request: str) -> dict:
+def ask(client, tag: str, player: str, request: str, instructions: str | None = None,
+        sheet: str = "") -> dict:
     """One model call; the JSON object it answered."""
     from .agent.llm.base import Msg
     from .agent.llm.claude_cli import extract_json
 
-    system = system_prompt(tag, player)
+    system = system_prompt(tag, player, instructions, sheet)
     prose = getattr(client, "prose", None)
     if prose is not None:
         with prose():
@@ -368,10 +521,11 @@ def ask(client, tag: str, player: str, request: str) -> dict:
 
 
 def make_plan(client, channel, tag: str, player: str, request: str = "",
-              retries: int = 1) -> tuple[dict, Compiled]:
+              retries: int = 1, instructions: str | None = None) -> tuple[dict, Compiled]:
     """Ask for a plan, compile it, and give the model one go at what was refused."""
     ask_text = request or f"Write {tag}'s plan for this game."
-    plan = ask(client, tag, player, ask_text)
+    sheet = reference(getattr(channel, "index", None), tag)
+    plan = ask(client, tag, player, ask_text, instructions, sheet)
     compiled = compile_plan(plan, tag, channel)
     for _ in range(retries):
         if not compiled.refused:
@@ -379,7 +533,7 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
         fix = (f"{ask_text}\n\nYour plan was:\n{json.dumps(plan)}\n\nThese parts could not be "
                "compiled and were left out:\n- " + "\n- ".join(compiled.refused)
                + "\n\nReply with the whole plan again, fixed.")
-        plan = ask(client, tag, player, fix)
+        plan = ask(client, tag, player, fix, instructions, sheet)
         compiled = compile_plan(plan, tag, channel)
     return plan, compiled
 
@@ -415,7 +569,8 @@ def latest_state(log_path: Path | None, tag: str) -> str | None:
 
 
 def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir: Path | None,
-              log_path: Path | None = None, run_dir: Path | None = None) -> tuple[dict, str | None]:
+              log_path: Path | None = None, run_dir: Path | None = None,
+              instructions: str | None = None, sheet: str = "") -> tuple[dict, str | None]:
     """Answer the person's new messages; rewrite the plan if the model chose to.
 
     Returns the plan in force and the reply sent (None when there was nothing new)."""
@@ -434,7 +589,7 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
         "A revised plan takes effect the next time the game is launched, not now. Reply with one "
         'JSON object: {"reply": "your message", "rules": [...] (only if you revise your plan), '
         '"summary": "..." (only with rules)}')
-    data = ask(client, tag, player, request)
+    data = ask(client, tag, player, request, instructions, sheet)
     chat.mark_seen()
     reply = " ".join(str(data.get("reply") or "").split()) or "..."
     if data.get("rules"):
