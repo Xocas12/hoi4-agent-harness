@@ -1745,8 +1745,14 @@ class GameSight:
             added, removed = _line_diff(before[3], lines)
             out = {"since_your_last_look": {"from": before[4] or "an earlier save",
                                             "added": added, "removed": removed}, **out}
-        self.last_seen[slot] = (*stamp, digest, lines, self.watch.save_date()
-                                if hasattr(self.watch, "save_date") else None)
+        saved = self.watch.save_date() if hasattr(self.watch, "save_date") else None
+        self.last_seen[slot] = (*stamp, digest, lines, saved)
+        if saved and name not in ("event", "map"):
+            out = {**out, "save_date": saved}          # every result says which save it is
+        error = getattr(self.watch, "error", None)
+        if error and name != "event":
+            out = {**out, "save_note": f"the newest save could not be read ({error}); this is from "
+                                       "the last one that was"}
         return out
 
 

@@ -186,3 +186,17 @@ def test_everything_serves_one_section_of_the_full_picture(tmp_path):
     # The sections put together are the text the chat used to get.
     parts = watch.sections
     assert all(parts[k] in watch.text for k in ("government", "header", "elsewhere") if parts[k])
+
+
+def test_every_look_names_its_save_and_a_failed_read_keeps_the_last_good_cache(tmp_path):
+    counter = Counter(delay=0)
+    watch = watch_on(tmp_path, counter)
+    sight = baked.GameSight(watch)
+    sight.ready.set()
+    first = sight.lookup("economy", None)
+    assert first["save_date"] == "1937-06-01" and "save_note" not in first
+    watch._failed("autosave.hoi4: cut short")
+    counter.calls.clear()
+    again = sight.lookup("economy", None)
+    assert counter.calls == []                        # still served from the last good save
+    assert again["save_date"] == "1937-06-01" and "cut short" in again["save_note"]
