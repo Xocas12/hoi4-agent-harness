@@ -26,10 +26,26 @@ class ToolCall:
 
 @dataclass
 class ToolResult:
+    """A tool's answer. ``content`` is text, or a list of provider blocks (``{"type": "text",
+    ...}``, ``{"type": "image", "source": ...}``) when the result carries a picture; ``text``
+    flattens it for providers that take text only."""
+
     call_id: str
-    content: str
+    content: str | list[dict]
     is_error: bool = False
     name: str = ""
+
+    @property
+    def text(self) -> str:
+        if isinstance(self.content, str):
+            return self.content
+        parts = []
+        for block in self.content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                parts.append(str(block.get("text") or ""))
+            elif isinstance(block, dict):
+                parts.append(f"[{block.get('type', 'block')}]")
+        return "\n".join(parts)
 
 
 @dataclass
