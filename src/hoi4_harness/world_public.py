@@ -54,6 +54,10 @@ class Country:
     volunteer_theatres: set[str] = field(default_factory=set)
     focus: str = ""
     completed: list[str] = field(default_factory=list)
+    #: Spirits and laws (the save's ``ideas``), timed ones' days left, dynamic modifiers' values.
+    ideas: list[str] = field(default_factory=list)
+    timed: dict[str, int] = field(default_factory=dict)
+    dynamic: dict[str, list[float]] = field(default_factory=dict)
 
 
 @dataclass
@@ -102,6 +106,8 @@ class _Reader:
     def __init__(self) -> None:
         self.world = PublicWorld()
         self.block: dict = {}
+        self._timed: str | None = None
+        self._dynamic: str | None = None
 
     def country(self, tag: str) -> Country:
         if tag not in self.world.countries:
@@ -141,6 +147,23 @@ class _Reader:
             self.country(tag).focus = _text(value)
         elif depth == 3 and path[2] == "focus" and key == "completed":
             self.country(tag).completed.append(_text(value))
+        # The spirits sit in the country's politics block (countries/SOV/politics/ideas).
+        elif depth == 4 and path[2] == "politics" and path[3] == "ideas" and key is None:
+            self.country(tag).ideas.append(_text(value))
+        elif depth == 4 and path[2] == "politics" and path[3] == "timed_idea" and key == "idea":
+            self._timed = _text(value)
+        elif (depth == 4 and path[2] == "politics" and path[3] == "timed_idea" and key == "days"
+              and self._timed):
+            self.country(tag).timed[self._timed] = int(float(_text(value)))
+        elif depth == 4 and path[2] == "dynamic_modifier" and key == "modifier":
+            self._dynamic = _text(value)
+            self.country(tag).dynamic[self._dynamic] = []
+        elif (depth == 5 and path[2] == "dynamic_modifier" and path[4] == "value" and key is None
+              and self._dynamic):
+            try:
+                self.country(tag).dynamic[self._dynamic].append(float(_text(value)))
+            except ValueError:
+                pass
         elif depth == 4 and path[2] == "theatres" and key == "volunteers_theatre":
             self.country(tag).volunteer_theatres.add(_text(value))
 
@@ -289,7 +312,14 @@ def _focus_lines(country: Country, who: str, recent: int = 12, you: bool = False
     return lines
 
 
-def government(world: PublicWorld, names: dict[str, str], me: str, politics: dict | None) -> str:
+def holding(country: Country):
+    from .spirits import Holding
+
+    return Holding(list(country.ideas), dict(country.timed), dict(country.dynamic))
+
+
+def government(world: PublicWorld, names: dict[str, str], me: str, politics: dict | None,
+               spirits=None) -> str:
     """The AI country's own government, first in what it reads: live 12-16 the model went on
     calling itself Stalin's USSR after a Trotskyist coup and a civil war it had not looked at."""
     me = me.upper()
@@ -304,7 +334,11 @@ def government(world: PublicWorld, names: dict[str, str], me: str, politics: dic
         share = (politics.get("parties") or {}).get(party)
         lines.append(f"- ruling party {party}" + (f" ({share:g}% support)" if share is not None else "")
                      + (f", led by {leader}" if leader else ""))
-    if politics.get("spirits"):
+    if spirits is not None and (country.ideas or country.dynamic):
+        lines.append("- national spirits, advisors and designers (name (id, days left if timed): "
+                     "what each does now):")
+        lines += spirits.lines(holding(country))
+    elif politics.get("spirits"):
         lines.append("- national spirits: " + ", ".join(politics["spirits"]))
     lines += _focus_lines(country, "you", you=True)
     for tag, other in sorted(world.countries.items()):
@@ -344,10 +378,18 @@ class WorldWatch:
     from ``world.py`` for a save path, to put in front of the public part."""
 
     def __init__(self, save_dir: Path, game_dir: Path | None, other: str, own=None,
-                 poll_seconds: float = 20.0, own_query=None, me: str | None = None):
+                 poll_seconds: float = 20.0, own_query=None, me: str | None = None,
+                 focus_view=None, spirits=None):
         self.save_dir, self.other, self.own = Path(save_dir), other.upper(), own
         self.me = me.upper() if me else None
         self.own_query = own_query
+        #: ``(ident, completed focuses, current focus) -> dict``, the focus screen (focus_info.view).
+        self.focus_view = focus_view
+        self._completed: list[str] = []
+        self._current: str | None = None
+        #: spirits.Spirits: names and effects of every country's spirits (the ``spirits`` view).
+        self.spirits = spirits
+        self._holdings: dict = {}
         self.names = country_names(game_dir)
         self.poll = poll_seconds
         self.text: str | None = None
@@ -376,6 +418,16 @@ class WorldWatch:
                 tag = ident.upper()
                 known = [f for f in known if f"({tag})" in f or f"({tag}," in f]
             return {"view": "public", "id": ident, "facts": known}
+        if (view or "").lower() == "spirits" and self.spirits is not None:
+            with self._lock:
+                holdings = dict(self._holdings)
+            if not holdings:
+                return {"error": "no save has been read yet (the game autosaves monthly)"}
+            return self.spirits.view(ident, holdings, self.me or "")
+        if (view or "").lower() == "focus" and self.focus_view is not None:
+            with self._lock:
+                completed, current = list(self._completed), self._current
+            return self.focus_view(ident, completed, current)
         if self.own_query is None:
             return {"error": f"view {view} is not available here"}
         return self.own_query(view, ident)
@@ -419,11 +471,20 @@ class WorldWatch:
                     politics = self.own_query("politics", None)
                 except Exception:  # noqa: BLE001 - the header stands without the politics screen
                     politics = None
-            text = government(world, self.names, self.me, politics) + "\n\n" + text
+            try:
+                head = government(world, self.names, self.me, politics, self.spirits)
+            except Exception:  # noqa: BLE001 - the spirits' names are a help, not the header
+                head = government(world, self.names, self.me, politics)
+            text = head + "\n\n" + text
         with self._lock:
             if self._facts is not None:
                 self._news += changes(self._facts, now)
             self._facts, self.text, self.error = now, text, None
+            if self.me and self.me in world.countries:
+                self._completed = list(world.countries[self.me].completed)
+                self._current = world.countries[self.me].focus or None
+            self._holdings = {tag: holding(c) for tag, c in world.countries.items()
+                              if c.ideas or c.dynamic}
         return True
 
     def _run(self) -> None:

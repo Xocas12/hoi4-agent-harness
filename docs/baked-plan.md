@@ -33,6 +33,22 @@ technologies) so it names real ids, and steers as much as the game allows withou
 - **Focus path** (`set_focus_path`): the mod overrides the country's focus tree file with a copy
   whose `ai_will_do` answers to flags (focus_steer.py): a focus on the path gets `add = 1000+`, any
   other is weighed down while a path is set. A later order replaces the path.
+- **Event answers** (`answer_events`, event_steer.py): the option the model picks in each event
+  window, decided ahead (the mod is read at launch). The mod overrides every event file of the
+  playset with a copy where each option of an answered event gets two `ai_chance` modifiers keyed
+  on `llmb_ev_<event>` / `llmb_ev_<event>_o<n>`: `add = 100000` for the chosen option, `factor = 0`
+  for the rest. Without the flags every weight is the game's own. An option whose own `trigger`
+  fails cannot be chosen; the game then takes the first it can. The modifiers name the country
+  (`tag = X`), so an answer a revision drops stops at once though its flags stay in the save. One
+  patched copy serves every AI country: `install` merges each country's answers through
+  `llmb_event_answers.json` in the mod root, under a lock file that holds across the helper
+  processes, and writes each file whole (temp file + rename) and only when its bytes change. A
+  book that cannot be read stops the install (never written over). The bridge mod's own
+  `llm_bridge_*` events are never patched, and the sources are walked without the bridge mod, so
+  our own copies are never read as originals.
+- **Single effects at the game's price** (baked_effects.py): embargo, recall volunteers, release a
+  subject, faction kick/dismantle/goal, licences, doctrines (XP charged from the game files), each
+  behind the game's own condition.
 - Research, production, army, navy, air, spending and intelligence steering; production lines;
   division templates; construction and province buildings; laws, advisors, decisions; occupation
   laws; AI directives, postures, front and region orders.
@@ -82,7 +98,20 @@ next time the game is launched** (the game reads mod files only at launch).
   volunteer forces, factions, the tension log), with the person's country first. What changed
   between two saves is news, which can prompt the model to write first.
 - **Views it opens before answering** (`ask_looking`): the `inspect_world` screens plus
-  `public id=TAG`, up to 4 rounds of 6.
+  `public id=TAG`, `focus` (one focus's reward, days, exclusives; or every focus it can start
+  now) and `event` (one event's text, when it fires and each option's script; or the events
+  written for a country). Up to 4 rounds of 6 for a plan; one round for a chat reply or for
+  speaking first, because each round is a model call (live 12-16 four rounds kept the other
+  player waiting seven minutes).
+- **National spirits, advisors and laws** (spirits.py): from the save, every country's ideas (in its
+  `politics` block), the days left on timed ones and the dynamic modifiers' current values, named
+  and described from `common/ideas` and `common/dynamic_modifiers` (a dynamic modifier's lines line
+  up with the save's values). The government header lists the country's own with what each does
+  now; the `spirits` view opens any country's.
+- **Every event window the moment it is answered**: each option of every country and news event
+  logs `LLMB|v5|event|id=|opt=|tag=` when a country with `llmb_event_watch` (set weekly by the
+  plan) takes it; the chat turns it into "event 'Title' (id): you took option N 'Name'". Hidden
+  events are not reported (they show no window).
 - **Volunteers within the week** (`volunteer_watch`): the plan file runs
   `llm_bridge_plan_watch_<TAG>` weekly, one `every_country` per watched sender (the person, the AI
   country, the majors) with a constant tag and a `country_exists` guard, and logs

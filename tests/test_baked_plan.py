@@ -407,3 +407,18 @@ def test_doctrines_are_charged_what_the_game_files_say(tmp_path):
     sub = E.compile_order("set_doctrine", {"doctrine": "armored_spearhead"}, "SOV", index)[0]
     assert "has_tech = gwtank" in sub and "set_sub_doctrine = armored_spearhead army_experience = -75" in sub
     assert any("mobile_warfare (100 army xp)" in line for line in E.reference_lines(index))
+
+
+def test_an_answer_without_json_is_asked_again_at_once():
+    # live 12-16: a prose answer cost the person a whole extra round of waiting
+    from types import SimpleNamespace as NS
+
+    answers = iter(["Sure, here is my reply in words.", '{"reply": "ok"}'])
+    seen = []
+
+    def complete(system, msgs):
+        seen.append(msgs[0].text)
+        return NS(text=next(answers))
+
+    assert baked.ask(NS(complete=complete), "SOV", "GER", "hello") == {"reply": "ok"}
+    assert len(seen) == 2 and "It had no JSON object" in seen[1]

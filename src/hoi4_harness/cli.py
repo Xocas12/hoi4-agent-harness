@@ -853,13 +853,17 @@ def cmd_baked(args: argparse.Namespace) -> int:
     news.read()                                   # start from now: old lines are not news
     watch = live = None
     if user:
+        from .spirits import Spirits
         from .world_public import WorldWatch
 
         # The world as a person playing sees it, from the game's newest save (read in a thread).
         live = baked.LiveView(game_log, tag) if game_log else None
         own = baked.OwnView(channel.index, tag, player, live)
+        news.events = own.events            # an event line names the event and the option taken
         watch = WorldWatch(user / "save games", Path(args.game_dir), player, own=own.brief,
-                           own_query=own.query, me=tag).start()
+                           own_query=own.query, me=tag,
+                           focus_view=baked.focus_view(channel.index, tag),
+                           spirits=Spirits(channel.index)).start()
     notes: list[str] = []
     asked_at, asked_month = time.time(), news.month
     with RunMark([tag], lambda t: ("claude-cli", args.model), str(run_dir), status="planned"):
