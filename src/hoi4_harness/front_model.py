@@ -252,6 +252,10 @@ def controllers(inp: FrontInputs) -> tuple[dict[int, str], str]:
     if world is not None and getattr(world, "states", None):
         return ({sid: (st.controller or st.owner) for sid, st in world.states.items()
                  if (st.controller or st.owner)}, "save")
+    front = getattr(live, "front", None) if live is not None else None
+    if front:
+        # No save and no sweep yet: the div lines name the controller of every state on the line.
+        return {fs.state: fs.controller for fs in front}, "div"
     return {}, "none"
 
 

@@ -57,6 +57,8 @@ def _flags(sec: FM.Sector) -> str:
         bits.append(f"+{len(sec.gained)} state{'s' * (len(sec.gained) != 1)}")
     if sec.foe_seen is not None and sec.own_divs and sec.foe_seen >= FM.OUTNUMBERED * sec.own_divs:
         bits.append("OUTNUMBERED")
+    elif not sec.own_divs and sec.foe_seen:
+        bits.append("UNDEFENDED")
     if sec.chances:
         bits.append("encirclement on")
     return ", ".join(bits)
