@@ -285,3 +285,58 @@ def test_mcp_tools_are_not_deferred_and_init_is_kept(fake, tree, tmp_path):
     finally:
         s.close()
         plain.close()
+
+
+# --- the one-shot CLI client and the SDK provider (Track 2 changes) ---------------------------
+
+
+def test_cli_client_structured_output_replaces_fence_parsing(tmp_path):
+    from types import SimpleNamespace
+
+    from hoi4_harness.agent.llm.base import Msg
+    from hoi4_harness.agent.llm.claude_cli import ClaudeCliClient
+
+    commands = []
+
+    def run(cmd, **kwargs):
+        commands.append(cmd)
+        envelope = {"result": "```json\n{\"reply\": \"fenced\"}\n```", "is_error": False}
+        if "--json-schema" in cmd:
+            envelope["structured_output"] = {"reply": "clean"}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(envelope), stderr="")
+
+    client = ClaudeCliClient(cli="claude", workdir=tmp_path, run=run)
+    with client.prose(), client.structured(SCHEMA):
+        reply = client.complete("sys", [Msg(role="user", text="hi")])
+    assert json.loads(reply.text) == {"reply": "clean"}
+    assert json.loads(commands[-1][commands[-1].index("--json-schema") + 1]) == SCHEMA
+    with client.prose():
+        plain = client.complete("sys", [Msg(role="user", text="hi")])
+    assert "--json-schema" not in commands[-1] and "fenced" in plain.text
+
+
+def test_anthropic_model_effort_thinking_per_call_and_image_results():
+    from types import SimpleNamespace as NS
+
+    from hoi4_harness.agent.llm.anthropic_provider import AnthropicClient, wire_messages
+    from hoi4_harness.agent.llm.base import Msg, ToolResult
+
+    client = AnthropicClient.__new__(AnthropicClient)
+    client.client = NS()
+    client.model, client.max_tokens, client.effort, client.cache_prefix = "opus", 100, "high", False
+    msgs = [Msg(role="user", text="hi")]
+    default = client.request("sys", msgs)
+    assert default["model"] == "opus" and default["thinking"] == {"type": "adaptive"}
+    chat = client.request("sys", msgs, model="haiku", effort="low", thinking=False)
+    assert chat["model"] == "haiku" and chat["output_config"] == {"effort": "low"}
+    assert "thinking" not in chat
+    with client.settings(model="sonnet", thinking=False):
+        assert client.request("sys", msgs)["model"] == "sonnet"
+        assert "thinking" not in client.request("sys", msgs)
+    assert client.model == "opus" and client.thinking is True
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}}
+    result = ToolResult("tu_1", [{"type": "text", "text": "the front"}, image], name="view_image")
+    wire = wire_messages([Msg(role="user", tool_results=[result])])
+    assert wire[0]["content"][0]["content"][1]["type"] == "image"
+    assert result.text == "the front\n[image]"
+    assert ToolResult("tu_2", "plain").text == "plain"
