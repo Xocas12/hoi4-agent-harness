@@ -19,9 +19,11 @@ player does, with civilian factories over time; nothing is built by script):
   in this state (or province) up to level N", queued before the AI's other construction.
 
 Each target is a block in ``common/ai_strategy/llmb_<TAG>_production.txt``, enabled while a
-country variable holds the target's value (``check_variable``, as the game's own ETH.txt gates
-its strategies); the order sets the variable, so a later order for the same building replaces
-the earlier target, and ``clear`` sets it to 0. Strategy types and fields are from
+country variable equals the target's value (``check_variable`` with ``compare = equals``, the
+long form of common/characters/AST.txt; ETH.txt gates strategies on ``check_variable``); the
+order sets the variable, so a later order for the same building replaces the earlier target
+(only one block of a building is ever on: the game ADDS the values of active strategies with the
+same building and target), and ``clear`` sets it to 0. Strategy types and fields are from
 ``common/ai_strategy/_documentation.md`` (1.20) and its uses in ENG.txt and BUL.txt.
 
 Not done, and why: queuing a building directly is ``queue_construction`` (the console planner,
@@ -41,6 +43,8 @@ from . import industry_save as save
 _ID = re.compile(r"^[A-Za-z0-9_]+$")
 MAX_STATES = 45
 MAX_STOCK = 40
+MAX_QUEUE = 30
+MAX_LINES = 40
 FACTORIES = ("industrial_complex", "arms_factory", "dockyard")
 
 
@@ -189,7 +193,7 @@ def construction_view(ctx, ident):
                                                "military": totals["arms_factory"],
                                                "dockyards": totals["dockyard"]},
            "civilian_factories_on_construction": on_queue,
-           "queue": queue,
+           "queue": queue[:MAX_QUEUE],
            "free_shared_slots": sum(max(s[0], 0) for s in states),
            "states": [s[2] for s in states[:MAX_STATES]],
            "resources": {"produced": industry.produced, "imported": industry.imported,
@@ -200,6 +204,9 @@ def construction_view(ctx, ident):
                      "civilian factories on consumer goods and trade are not in the save"]}
     if len(states) > MAX_STATES:
         out["states_not_shown"] = len(states) - MAX_STATES
+    if len(queue) > MAX_QUEUE:
+        out["queue_not_shown"] = (f"{len(queue) - MAX_QUEUE} more constructions; id=<state id> "
+                                  "lists what is queued in one state")
     return out
 
 
@@ -272,14 +279,19 @@ def production_view(ctx, ident):
             name = industry.design(save.ref(save.get(e, "id")))
             stock[name] = stock.get(name, 0) + int(save.num(save.get(e, "amount")))
     ranked = sorted(stock.items(), key=lambda kv: -kv[1])
-    return {"view": "production", "date": industry.date,
-            "lines": [_line(industry, k.split("_")[0], v, mios) for k, v in lines],
-            "licences_held": held, "licences_given": given,
-            "stockpile": dict(ranked[:MAX_STOCK]),
-            "notes": ["output is the line's IC a day (the save's speed) and that over one unit's "
-                      "cost; efficiency is the average of the line's factories",
-                      "the stockpile is what is in store, not what the army still needs (that is "
-                      "not in the save)"]}
+    out = {"view": "production", "date": industry.date,
+           "lines": [_line(industry, k.split("_")[0], v, mios) for k, v in lines[:MAX_LINES]],
+           "licences_held": held, "licences_given": given,
+           "stockpile": dict(ranked[:MAX_STOCK]),
+           "notes": ["output is the line's IC a day (the save's speed) and that over one unit's "
+                     "cost; efficiency is the average of the line's factories",
+                     "the stockpile is what is in store, not what the army still needs (that is "
+                     "not in the save)"]}
+    if len(lines) > MAX_LINES:
+        out["lines_not_shown"] = len(lines) - MAX_LINES
+    if len(ranked) > MAX_STOCK:
+        out["stockpile_not_shown"] = len(ranked) - MAX_STOCK
+    return out
 
 
 # --- orders -----------------------------------------------------------------------------------
@@ -351,6 +363,9 @@ def construction_level_target(args, tag, index):
     if info is not None and not info.provincial and states and str(location) not in states:
         raise hooks.OrderError(f"there is no state {location} ({building} is a state building: "
                                "location is a state id)")
+    if info is not None and info.provincial and states and _province_state(index, str(location)) is None:
+        raise hooks.OrderError(f"there is no province {location} in any state ({building} is a province "
+                               "building: location is a province id)")
     variable = level_variable(building, location)
     if args.get("clear"):
         return [f"set_variable = {{ {variable} = 0 }}"]
@@ -406,7 +421,7 @@ def strategies(index, tag, plan, refused):
             strategy = f"type = building_level_target id = {building} target = {location} value = {value}"
         out += [f"{block} = {{",
                 f"\tallowed = {{ original_tag = {tag} }}",
-                f"\tenable = {{ check_variable = {{ {variable} = {value} }} }}",
+                f"\tenable = {{ check_variable = {{ var = {variable} value = {value} compare = equals }} }}",
                 "\tabort_when_not_enabled = yes",
                 f"\tai_strategy = {{ {strategy} }}",
                 "}", ""]

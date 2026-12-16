@@ -13,7 +13,7 @@ player of that country sees on these screens.
 |---|---|---|
 | `construction` | factories in the states you control (civilian, military, dockyards); the construction queue (building, state or province, progress `produced/cost`, civilian factories on it, levels, days left at the current speed); civilian factories on construction; every owned or controlled state with its buildings and shared slots (used/total, free), the 45 with the most free slots; resources produced, imported, exported | `id=<state id>`: owner and controller, category, how the slot total is made up, each building against its cap, province buildings, the state's resource output, what is queued there |
 | `production` | each production line: design (type and design name, maker if foreign), factories active/requested, average factory efficiency, output (IC a day and units a day), priority, the MIO assigned, any resource shortfall; licences held and given; the equipment stockpile | `id=<line id>`: every factory's efficiency, resources used, unit cost, progress on the current unit |
-| `mio` | each MIO: name, size, funds, unspent trait points, traits taken out of the tree's total, the lines it is assigned to, the traits it can take now when it has a point | `id=<MIO token>`: the whole trait tree (bonuses, parents, exclusions, status: completed / can be taken / needs ... / closed by ...), the equipment it covers, its allowed policies with their political-power price and cooldown, a preference set by the plan |
+| `mio` | each MIO the player can see (one whose `visible` is an `IF` naming the country and a focus it has not completed is left out, as GER's Skoda MIOs before `GER_integrate_czech_manufacturers`): name, size, funds, unspent trait points, traits taken out of the tree's total, the lines it is assigned to, the traits it can take now when it has a point | `id=<MIO token>`: the whole trait tree (bonuses, parents, exclusions, status: completed / can be taken / needs ... / closed by ...), the equipment it covers, its allowed policies with their political-power price and cooldown, a preference set by the plan |
 
 Two header lines join the government header: factory counts, queue and line counts, and the MIOs
 holding unspent trait points. Sizes on the 1939 SOV autosave: construction 4.7k characters,
@@ -51,7 +51,7 @@ without the bridge mod, so our own patched copy is never read as the original.
 
 | order | compiles to | why it is faithful |
 |---|---|---|
-| `construction_target {building, count}` | `set_variable = { llmb_bt_<building> = N }`, and a block in `common/ai_strategy/llmb_<TAG>_production.txt` with `ai_strategy = { type = building_target id = <building> value = N }`, `enable = { check_variable = { llmb_bt_<building> = N } }` | the AI running the country builds it with civilian factories over time, as a player would; nothing is built by script |
+| `construction_target {building, count}` | `set_variable = { llmb_bt_<building> = N }`, and a block in `common/ai_strategy/llmb_<TAG>_production.txt` with `ai_strategy = { type = building_target id = <building> value = N }`, `enable = { check_variable = { var = llmb_bt_<building> value = N compare = equals } }` | the AI running the country builds it with civilian factories over time, as a player would; nothing is built by script |
 | `construction_level_target {building, location, level}` | `set_variable = { llmb_blt_<building>_<location> = L }` and `ai_strategy = { type = building_level_target id = <building> target = <location> value = L }` | as above; the game queues the missing levels before its other construction |
 | `prefer_mio_trait {mio, trait}` | `mio:<token> = { set_mio_flag = { flag = llmb_pref_<trait> value = 1 } }`, and a patched copy of the file defining the MIO where every trait's `ai_will_do` gets `modifier = { factor = 0 has_mio_flag = llmb_pref_<trait> NOT = { is_mio_trait_completed = <trait> } ... }` off the way to the trait and `factor = 10` on it | the MIO still spends its own points, which only come from size-ups paid by its funds |
 | `unlock_mio_trait` | refused | `complete_mio_trait` adds the trait and one size (effects documentation), so the point a player spends stays unspent; no effect takes a point away (`add_mio_size`: "Input value cannot be negative") |
@@ -70,7 +70,10 @@ compile get a strategy block. The MIO file is overridden whole (it starts with
 - `allowed = { original_tag = X }`, `abort_when_not_enabled = yes`: `common/ai_strategy/ENG.txt`
   (89 uses of the latter).
 - `check_variable` in a strategy's `enable`: `common/ai_strategy/ETH.txt` (e.g. line 154);
-  syntax `triggers_documentation.md` `## check_variable`. `set_variable`:
+  syntax `triggers_documentation.md` `## check_variable`; the long form with
+  `compare = equals` is in `common/characters/AST.txt` (line 164). Equality, not the short
+  `var = N` form, because `_documentation.md` says the values of active strategies with the same
+  building and target are ADDED: two targets of one building must never both be on. `set_variable`:
   `effects_documentation.md` `## set_variable`.
 - `set_mio_flag` (`flag`/`value`), `clr_mio_flag`: `effects_documentation.md`; `has_mio_flag`,
   `is_mio_trait_completed`: `triggers_documentation.md` (INDUSTRIAL_ORG scope).
@@ -86,6 +89,17 @@ compile get a strategy block. The MIO file is overridden whole (it starts with
   for the one wanted).
 
 ## Limits
+
+- Lists are capped so a big country's screen stays small: 45 states, 30 queued constructions,
+  40 production lines, 40 stockpile designs; the rest is counted (`*_not_shown`).
+- A MIO's `visible` is only judged in the vanilla shape above; any other shape counts as visible.
+- A preferred MIO's traits that had no `ai_will_do` get `ai_will_do = { base = 1 <modifiers> }`.
+  Vanilla's `base = 2` on its special traits reads as a multiplier on the bonus-weighted score
+  (`ai_bonus_weights`), so `base = 1` should change nothing while the flag is unset, but that is
+  not proven: if a trait's `ai_will_do` replaced the bonus weighting, every country with that MIO
+  (or, for a generic MIO, every MIO that includes it) would weigh those traits differently.
+- `construction_level_target` checks that a province belongs to some state; not that the
+  building fits there (a naval base inland): the game's AI then just does not build it.
 
 - Nothing here was run in the game: the strategy blocks and the MIO weights are the documented
   syntax, not an observed effect. Whether `has_mio_flag` is read inside a trait's `ai_will_do` (the

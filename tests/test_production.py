@@ -271,6 +271,10 @@ GENERIC = """generic_tank = {
 
 SOV_ORG = """SOV_tank_org = {
 	include = generic_tank
+	visible = {
+		IF = { limit = { FROM = { original_tag = SOV } } FROM = { has_completed_focus = SOV_tank_plan } }
+		IF = { limit = { FROM = { original_tag = ETH } } FROM = { has_completed_focus = ETH_other } }
+	}
 	remove_trait = { t_gone }
 	override_trait = {
 		token = t_right
@@ -412,6 +416,9 @@ def test_construction_orders(game):
     assert production.construction_level_target(
         {"building": "naval_base", "location": 11, "level": 4}, "SOV", index) == \
         ["set_variable = { llmb_blt_naval_base_11 = 4 }"]
+    with pytest.raises(hooks.OrderError, match="no province 99999"):
+        production.construction_level_target({"building": "naval_base", "location": 99999, "level": 2},
+                                             "SOV", index)
 
 
 PLAN = {"rules": [
@@ -431,7 +438,11 @@ def test_the_strategy_file_has_one_gated_block_per_target(game):
     text = files["common/ai_strategy/llmb_SOV_production.txt"]
     _Doc(text)                                                    # balanced braces
     assert text.count("ai_strategy = {") == 3
-    assert "enable = { check_variable = { llmb_bt_arms_factory = 30 } }" in text
+    assert ("enable = { check_variable = { var = llmb_bt_arms_factory value = 30 compare = equals } }"
+            in text)
+    # 30 then 50 for the same building: two blocks, each on only at its own value (the game adds
+    # the values of active strategies with the same building, so ">=" would make it 80)
+    assert "var = llmb_bt_arms_factory value = 50 compare = equals" in text
     assert "ai_strategy = { type = building_target id = arms_factory value = 50 }" in text
     assert ("ai_strategy = { type = building_level_target id = infrastructure target = 1 value = 5 }"
             in text)
@@ -537,3 +548,27 @@ def test_government_lines(game):
         "- industry: 2 civilian, 1 military factories, 0 dockyards; 2 constructions queued, "
         "1 production lines (views: construction, production, mio)"]
     assert mio.mio_line(ctx) == ["- MIOs with unspent trait points: SOV_tank_org (1)"]
+
+
+def test_a_long_queue_and_many_lines_are_capped(game, monkeypatch):
+    monkeypatch.setattr(production, "MAX_QUEUE", 1)
+    out = production.construction_view(_ctx(game), None)
+    assert len(out["queue"]) == 1 and out["queue_not_shown"].startswith("1 more")
+    monkeypatch.setattr(production, "MAX_LINES", 0)
+    out = production.production_view(_ctx(game), None)
+    assert out["lines"] == [] and out["lines_not_shown"] == 1
+
+
+def test_a_mio_its_visible_trigger_hides_is_not_shown(game):
+    lib = mio.library(game.index)
+    assert mio.hidden(lib, "SOV_tank_org", "SOV", [])
+    assert not mio.hidden(lib, "SOV_tank_org", "SOV", ["SOV_tank_plan"])
+    assert not mio.hidden(lib, "SOV_tank_org", "ITA", [])        # no IF names ITA: visible
+    assert not mio.hidden(lib, "SOV_tank_org", "SOV", None)      # no save picture: not judged
+    world = SimpleNamespace(countries={"SOV": SimpleNamespace(completed=[])})
+    ctx = hooks.ViewContext(game.index, "SOV", "GER", game.save, world)
+    assert mio.mio_view(ctx, None)["mios"] == []
+    assert "traits" not in mio.mio_view(ctx, "SOV_tank_org")      # no tree of a hidden MIO
+    assert mio.mio_line(ctx) == []
+    world.countries["SOV"].completed = ["SOV_tank_plan"]
+    assert [r["token"] for r in mio.mio_view(ctx, None)["mios"]] == ["SOV_tank_org"]

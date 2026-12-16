@@ -152,7 +152,7 @@ def _trait(doc: _Doc, a: int, b: int, origin: str) -> Trait | None:
         bonuses.append("for " + " ".join(_words(text[limit[0][0] + 1:limit[0][1]])))
     ai = doc.blocks(a + 1, b, "ai_will_do")
     return Trait(token, doc.value(a + 1, b, "name") or token, parents, needed, exclusive,
-                 " | ".join(bonuses), _flat(text[ai[0][0] + 1:ai[0][1]], 2000) if ai else None, origin)
+                 " | ".join(bonuses), _flat(text[ai[0][0] + 1:ai[0][1]], 10 ** 9) if ai else None, origin)
 
 
 def library(index) -> Library:
@@ -222,6 +222,44 @@ def _state(industry) -> dict[str, dict]:
     return out
 
 
+_TAG_IN_LIMIT = re.compile(r"\b(?:original_tag|tag)\s*=\s*([A-Z0-9]{3})\b")
+_FOCUS = re.compile(r"\bhas_completed_focus\s*=\s*([A-Za-z0-9_.\-]+)")
+
+
+def hidden(lib: Library, token: str, tag: str, completed) -> bool:
+    """True when the MIO's ``visible`` hides it from ``tag``'s player.
+
+    Vanilla writes ``visible`` as ``IF = { limit = { FROM = { original_tag = X } } FROM = {
+    has_completed_focus = ... } }`` (GER's Skoda MIOs before GER_integrate_czech_manufacturers,
+    SOV's for ETH): an IF whose limit names the country and whose body names focuses, none of
+    them completed, hides it. Any other shape is taken as visible (it is not evaluated).
+    ``completed`` None (no save picture) hides nothing."""
+    mio = lib.mios.get(token)
+    if mio is None or completed is None:
+        return False
+    doc = lib.docs[mio.rel]
+    done = set(completed)
+    for a, b in doc.blocks(mio.span[0] + 1, mio.span[1], "visible"):
+        for x, y in doc.blocks(a + 1, b, "IF") + doc.blocks(a + 1, b, "if"):
+            limit = doc.blocks(x + 1, y, "limit")
+            if not limit:
+                continue
+            tags = set(_TAG_IN_LIMIT.findall(doc.text[limit[0][0]:limit[0][1]]))
+            if tag.upper() not in tags:
+                continue
+            body = doc.text[limit[0][1] + 1:y]
+            focuses = _FOCUS.findall(body)
+            if focuses and not done.intersection(focuses):
+                return True
+    return False
+
+
+def _completed(ctx):
+    world = getattr(ctx, "world", None)
+    country = getattr(world, "countries", {}).get(ctx.tag.upper()) if world is not None else None
+    return list(country.completed) if country is not None else None
+
+
 def _lines(industry) -> dict[str, list[str]]:
     """MIO id -> the designs of the production lines it is assigned to."""
     out: dict[str, list[str]] = {}
@@ -253,9 +291,11 @@ def mio_view(ctx, ident):
     if industry is None or industry.production is None:
         return {"error": "no text save of this country has been read yet (the game autosaves monthly)"}
     mios = _state(industry)
+    lib = library(ctx.index) if ctx.index is not None else Library({}, {}, {})
+    done_focuses = _completed(ctx)
+    mios = {t: m for t, m in mios.items() if not hidden(lib, t, ctx.tag, done_focuses)}
     if not mios:
         return {"view": "mio", "mios": [], "note": "your country has no MIOs in the last save"}
-    lib = library(ctx.index) if ctx.index is not None else Library({}, {}, {})
     lines = _lines(industry)
     names = files.names(ctx.index, set(mios)) if ctx.index is not None else {}
     if ident:
@@ -322,7 +362,10 @@ def mio_line(ctx):
     industry = save.from_context(ctx)
     if industry is None or industry.production is None:
         return []
-    ready = [(t, m["points"]) for t, m in _state(industry).items() if m["points"] > 0]
+    lib = library(ctx.index) if getattr(ctx.index, "playset", None) is not None else None
+    done_focuses = _completed(ctx)
+    ready = [(t, m["points"]) for t, m in _state(industry).items()
+             if m["points"] > 0 and not (lib and hidden(lib, t, ctx.tag, done_focuses))]
     if not ready:
         return []
     return ["- MIOs with unspent trait points: " + ", ".join(f"{t} ({p})" for t, p in ready[:8])
