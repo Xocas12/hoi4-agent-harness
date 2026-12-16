@@ -116,7 +116,31 @@ def _raid_defs(index) -> tuple[dict[str, dict], dict[str, dict]]:
                     "once": doc.value(ia + 1, ib, "fire_only_once") == "yes",
                     # the documented default is nuclear_bomb (common/raids/_documentation.md)
                     "nuke_type": doc.value(ia + 1, ib, "nuke_type") or ""}
+    _expand_triggers(index, types)
     return types, categories
+
+
+def _expand_triggers(index, types: dict[str, dict]) -> None:
+    """A type whose ``allowed`` or ``visible`` calls a scripted trigger (``is_literally_china =
+    yes``) gets that trigger's body added under ``who``, one level deep, so _for_me sees the tags
+    it names."""
+    called = {name for d in types.values()
+              for name in re.findall(r"\b([A-Za-z0-9_]+)\s*=\s*yes\b", d["allowed"] + " " + d["visible"])}
+    if not called:
+        return
+    bodies: dict[str, str] = {}
+    for path in S.files(index, "common/scripted_triggers"):
+        text = S.read(path)
+        for m in re.finditer(r"(?m)^([A-Za-z0-9_]+)\s*=\s*\{", text):
+            if m.group(1) in called and m.group(1) not in bodies:
+                depth, i = 1, m.end()
+                while i < len(text) and depth:
+                    depth += {"{": 1, "}": -1}.get(text[i], 0)
+                    i += 1
+                bodies[m.group(1)] = _flat(text[m.end():i - 1], 2000)
+    for d in types.values():
+        names = re.findall(r"\b([A-Za-z0-9_]+)\s*=\s*yes\b", d["allowed"] + " " + d["visible"])
+        d["who"] = " ".join(bodies[n] for n in names if n in bodies)
 
 
 def _reactor_buildings(index) -> dict[str, str]:
@@ -273,7 +297,7 @@ def _isnum(value) -> bool:
 def _for_me(d: dict, me: str) -> bool:
     """A raid type meant for some other country (its ``allowed`` or ``visible`` names tags, not
     ours) is left out."""
-    said = d.get("allowed", "") + " " + d.get("visible", "")
+    said = " ".join((d.get("allowed", ""), d.get("visible", ""), d.get("who", "")))
     tags = set(re.findall(r"(?:original_tag|tag)\s*=\s*([A-Z][A-Z0-9]{2})\b", said))
     return not tags or me in tags
 
@@ -464,6 +488,7 @@ def raid_priority(args: dict, tag: str, index) -> list[str]:
         raise hooks.OrderError(f"value is a number, got {args.get('value')!r}") from None
     if not -100 <= value <= 500:
         raise hooks.OrderError("value is a percent between -100 and 500")
+    value = round(value)       # ai_strategy values are whole numbers (a save stores them so)
     mark = _marker("raid_priority", {"target": target, "value": value})
     return [f"if = {{ limit = {{ country_exists = {target} }} add_ai_strategy = {{ type = "
-            f"raid_target_country id = {target} value = {value:g} }} {mark} }}"]
+            f"raid_target_country id = {target} value = {value} }} {mark} }}"]

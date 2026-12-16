@@ -255,9 +255,31 @@ def cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
 
 
+_HIDDEN = re.compile(r"\b(?:hidden_effect|hidden_trigger|hidden_modifier)\s*=\s*\{")
+_COMMENT = re.compile(r"#[^\n]*")
+
+
+def visible(script: str) -> str:
+    """``script`` without its ``hidden_effect``/``hidden_trigger``/``hidden_modifier`` blocks:
+    the game leaves them off the tooltip, so a player never reads them."""
+    script = _COMMENT.sub("", script)
+    out, at = [], 0
+    for m in _HIDDEN.finditer(script):
+        if m.start() < at:
+            continue
+        depth, i = 1, m.end()
+        while i < len(script) and depth:
+            depth += {"{": 1, "}": -1}.get(script[i], 0)
+            i += 1
+        out.append(script[at:m.start()])
+        at = i
+    out.append(script[at:])
+    return "".join(out)
+
+
 def inner(doc, start: int, end: int, key: str, limit: int = 400) -> str:
     """Every ``key = { ... }`` directly inside the block ``(start, end)`` of an event_steer._Doc,
-    flattened to one line."""
+    flattened to one line, hidden blocks left out (``visible``)."""
     from .event_steer import _flat
 
-    return " ".join(_flat(doc.text[x + 1:y], limit) for x, y in doc.blocks(start + 1, end, key))
+    return " ".join(_flat(visible(doc.text[x + 1:y]), limit) for x, y in doc.blocks(start + 1, end, key))

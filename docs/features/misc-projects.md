@@ -66,8 +66,17 @@ Game files (through the playset, mods layered): `common/game_rules`, `common/cou
   save (no real save has a reactor).
 - `not_started_ids` lists every project the game holds for the country, not only those whose
   `available` holds now; the id view shows the condition.
-- Raid types are filtered by tags in `allowed`/`visible` only; DLC and technology conditions are
-  shown, not evaluated.
+- Raid types are filtered by the tags in `allowed`/`visible`, with a scripted trigger they call
+  (`is_literally_china = yes`, common/scripted_triggers) opened one level; DLC and technology
+  conditions are shown, not evaluated.
+- Script text in the views (goal completion and effects, project output, raid conditions) leaves
+  out `hidden_effect`, `hidden_trigger` and `hidden_modifier` blocks, as the game's tooltips do
+  (`savescan.visible`).
+- Order weights are rounded to whole numbers (a save stores ai_strategy values as integers, and
+  Python's `1e-05` form would not parse). An `add_ai_strategy` entry stays in the save after the
+  plan drops the rule or the mod is uninstalled: the game keeps it in the country's `ai` block,
+  as with the other AI-weight orders (whether a second entry adds to it or replaces it is not
+  proven here).
 - `add_ai_strategy` with `spent_faction_initiative_priority` is documented for strategy plans
   (`ai_strategy = { }` in common/ai_strategy); the effect form is the documented generic one, not
   seen used with that type in the game's files.

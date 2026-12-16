@@ -234,7 +234,8 @@ def faction_initiative_priority(args: dict, tag: str, index) -> list[str]:
         raise hooks.OrderError(f"value is a number, got {args.get('value')!r}") from None
     if not -100 <= value <= 100:
         raise hooks.OrderError("value is between -100 and 100 (the game's own weights are 2-10)")
+    value = round(value)       # ai_strategy values are whole numbers (a save stores them so)
     # the marker inside the guard: the rule's done-flag is set only a week the guard held
     mark = _marker("faction_initiative_priority", {"spend_on": spend_on, "value": value})
     return [f"if = {{ limit = {{ is_in_faction = yes }} add_ai_strategy = {{ type = "
-            f"spent_faction_initiative_priority id = {spend_on} value = {value:g} }} {mark} }}"]
+            f"spent_faction_initiative_priority id = {spend_on} value = {value} }} {mark} }}"]

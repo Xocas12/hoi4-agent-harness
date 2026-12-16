@@ -86,7 +86,8 @@ sp_nuclear_bomb = {
 \tspecialization = specialization_nuclear
 \tcomplexity = sp_complexity.large
 \tspecial_project_parent = { sp_nuclear_reactor }
-\tproject_output = { country_effects = { add_nuclear_bombs = 1 } }
+\tproject_output = { country_effects = { add_nuclear_bombs = 1
+\t\thidden_effect = { set_country_flag = secret_bomb_flag } } }
 }
 sp_land_flamethrower_tank = { specialization = specialization_land }
 """,
@@ -106,6 +107,11 @@ types = {
 \t\tcommand_power = 15
 \t\tallowed = { original_tag = GER }
 \t}
+\tCHI_great_wall_raid_land = {
+\t\tcategory = land_infiltration_raids
+\t\tcommand_power = 15
+\t\tallowed = { is_literally_china = yes has_dlc = "No Compromise, No Surrender" }
+\t}
 \tJAP_pearl_harbor_strike = {
 \t\tcategory = air_raids
 \t\tcommand_power = 30
@@ -117,6 +123,14 @@ types = {
 \t\tcommand_power = 20
 \t\tessential_equipment = { nukes = 1 }
 \t\tlaunchable = { has_war_with = FROM }
+\t}
+}
+""",
+    "common/scripted_triggers/CHI_scripted_triggers.txt": """
+is_literally_china = {
+\tOR = {
+\t\toriginal_tag = CHI
+\t\toriginal_tag = PRC
 \t}
 }
 """,
@@ -632,6 +646,7 @@ def test_raids_own_detected_against_and_types_for_this_country(index):
     assert len(against) == 1 and against[0]["by"] == "ENG" and against[0]["outcome"] == "CANCELED"
     ids = [r["id"] for r in out["raid_types"]]
     assert "GER_kremlin_bombing" in ids and "JAP_pearl_harbor_strike" not in ids
+    assert "CHI_great_wall_raid_land" not in ids      # is_literally_china, a scripted trigger
     strike = next(r for r in out["raid_types"] if r["id"] == "facility_strike")
     assert strike["command_power"] == 25 and strike["days_to_prepare"] == 90
     assert "strategic_bomber" in strike["needs"] and strike["name"] == "Facility Strike"
@@ -684,3 +699,26 @@ def test_views_without_a_save_say_so(index):
     for fn in (projects_raids.raids_view, projects_raids.nukes_view, projects_raids.special_projects_view,
                leader_info.leader_view, faction_detail.faction_detail_view, game_rules_info.rules_view):
         assert "error" in fn(empty, None)
+
+
+def test_raid_types_behind_a_scripted_trigger_go_to_the_countries_it_names(index):
+    china = {r["id"] for r in projects_raids.raids_view(ctx(index, "CHI"), None)["raid_types"]}
+    assert "CHI_great_wall_raid_land" in china and "GER_kremlin_bombing" not in china
+
+
+def test_hidden_blocks_are_cut_from_script_text():
+    text = "a = 1 hidden_effect = { b = { c = 2 } } d = 3 # x {\n e = 4"
+    assert S.visible(text) == "a = 1  d = 3 \n e = 4"
+
+
+def test_project_output_leaves_out_its_hidden_effect(index):
+    one = projects_raids.special_projects_view(ctx(index), "sp_nuclear_bomb")
+    assert "add_nuclear_bombs = 1" in one["output"]
+    assert "secret_bomb_flag" not in one["output"] and "hidden_effect" not in one["output"]
+
+
+def test_ai_weights_are_whole_numbers():
+    line = projects_raids.raid_priority({"target": "ENG", "value": 0.00001}, "GER", None)[0]
+    assert "value = 0 }" in line and "e-" not in line
+    line = faction_detail.faction_initiative_priority({"spend_on": "program", "value": 7.6}, "GER", None)[0]
+    assert "value = 8 }" in line
