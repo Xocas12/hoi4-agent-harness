@@ -116,19 +116,29 @@ def render(ctx) -> str:
     colour = bands(data, me, friends, foes)
     out = [f"# Air force ({me}, save {date})", "",
            f"## Your wings: {len(mine)} wings, {sum(w['planes'] for w in mine)} planes"]
-    by_region: dict[int, dict[str, int]] = {}
+    # region -> label -> [planes, planes x efficiency, planes with an efficiency, wings]
+    by_region: dict[int, dict[str, list]] = {}
     idle: dict[str, int] = {}
     for w in mine:
         if w["mission"] == "idle" or not w["region"]:
             idle[w["type"]] = idle.get(w["type"], 0) + w["planes"]
             continue
-        label = (f"{w['type']} {w['mission']}" + ("" if w["active"] else " (not flying)")
-                 + (f" {w['efficiency']}%" if w.get("efficiency") is not None and w["active"] else ""))
-        group = by_region.setdefault(w["region"], {})
-        group[label] = group.get(label, 0) + w["planes"]
-    for rid, group in sorted(by_region.items(), key=lambda kv: -sum(kv[1].values())):
+        label = f"{w['type']} {w['mission']}" + ("" if w["active"] else " (not flying)")
+        acc = by_region.setdefault(w["region"], {}).setdefault(label, [0, 0.0, 0, 0])
+        acc[0] += w["planes"]
+        acc[3] += 1
+        if w.get("efficiency") is not None and w["active"]:
+            acc[1] += w["planes"] * w["efficiency"]
+            acc[2] += w["planes"]
+
+    def part(label: str, acc: list) -> str:
+        eff = f" at {acc[1] / acc[2]:.0f}% efficiency" if acc[2] else ""
+        return f"{acc[0]} {label} ({acc[3]} wing{'s' if acc[3] > 1 else ''}{eff})"
+
+    for rid, group in sorted(by_region.items(), key=lambda kv: -sum(a[0] for a in kv[1].values())):
         out.append(f"- {AN._region(rid, names)}{' (sea)' if rid in sea else ''}: "
-                   + ", ".join(f"{n} {label}" for label, n in group.items())
+                   + ", ".join(part(label, acc) for label, acc in
+                               sorted(group.items(), key=lambda kv: -kv[1][0]))
                    + f"; air: {colour.get(rid, 'no colour (no active mission here)')}")
     if idle:
         out.append("- idle: " + ", ".join(f"{n} {t}" for t, n in sorted(idle.items())))

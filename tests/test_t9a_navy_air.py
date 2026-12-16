@@ -353,7 +353,7 @@ def test_navy_page_asks_fog_for_every_foreign_number(fake_fog):
 
 def test_air_page_shows_wings_bases_contacts_and_fog(fake_fog):
     page = air_page.render(ctx(intel={"GER": Intel(air=0.2)}))
-    assert "Karelia (33): 100 fighter air superiority 80%" in page
+    assert "Karelia (33): 100 fighter air superiority (1 wing at 80% efficiency)" in page
     assert "ENEMY's (red)" in page                     # 100 of ours against 300 of theirs
     assert "idle: 150 fighter" in page
     assert "base 40 (state 219): 250 / 200 OVERLOADED" in page

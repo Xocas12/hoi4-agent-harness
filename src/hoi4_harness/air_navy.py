@@ -152,12 +152,22 @@ def _block_at(text: str, key: str) -> str | None:
 
     str.find, not a multiline regex: on an 88 MB save the regex took 1.0-1.3 s per key, the find
     takes a few ms."""
+    memo = (id(text), len(text), key)
+    if memo in _BLOCKS:
+        return _BLOCKS[memo]
+    if len(_BLOCKS) > 16:
+        _BLOCKS.clear()
     head = f"{key}={{"
     at = 0 if text.startswith(head) else text.find("\n" + head)
     if at < 0:
+        _BLOCKS[memo] = None
         return None
     open_at = text.index("{", at)
-    return text[open_at:sg.matching_brace(text, open_at)]
+    _BLOCKS[memo] = text[open_at:sg.matching_brace(text, open_at)]
+    return _BLOCKS[memo]
+
+
+_BLOCKS: dict[tuple, str | None] = {}
 
 
 def _starts(text: str, token: str, indent: str = "\t"):
@@ -175,24 +185,34 @@ def _starts(text: str, token: str, indent: str = "\t"):
         pos = at + len(needle)
 
 
+def _country_blocks(body: str):
+    """(tag, block text) for each country block one tab deep in a root block's text."""
+    for match in re.finditer(r"\n\t([A-Z][A-Z0-9]{2})=\{", body):
+        open_at = match.end() - 1
+        yield match.group(1), body[open_at:sg.matching_brace(body, open_at)]
+
+
 def read_air(text: str) -> tuple[dict[str, list[dict]], dict[int, int]]:
-    """Every country's wings (``{tag: [wing]}``) and air base id -> state, from ``strategic_air``."""
+    """Every country's wings (``{tag: [wing]}``) and air base id -> state, from ``strategic_air``.
+
+    Only the ``air_wing_pool`` blocks are parsed: the country blocks also hold the air combat
+    record and mission statistics, most of the 4 MB, which a full parse spent 1.4-3 s on."""
     body = _block_at(text, "strategic_air")
     if body is None:
         return {}, {}
-    parsed = sg.parse_clausewitz(body[1:-1])
-    bases = {}
-    for base in sg._as_list(parsed.get("air_base")):
-        if isinstance(base, dict) and base.get("state"):
-            bases[_ref(base.get("id"))] = _int(base.get("state"))
+    bases = {bid: info["state"] for bid, info in read_air_bases(text).items() if info["state"]}
     out: dict[str, list[dict]] = {}
-    for tag, block in parsed.items():
-        if not re.fullmatch(r"[A-Z][A-Z0-9]{2}", tag) or not isinstance(block, dict):
-            continue
+    for tag, block in _country_blocks(body):
         rows = out.setdefault(tag, [])
-        for pool in sg._as_list(block.get("air_wing_pool")):
-            if not isinstance(pool, dict):
-                continue
+        pos = 0
+        while True:
+            at = block.find("\n\t\tair_wing_pool={", pos)
+            if at < 0:
+                break
+            open_at = block.index("{", at)
+            end = sg.matching_brace(block, open_at)
+            pos = end
+            pool = sg.parse_clausewitz(block[open_at + 1:end - 1])
             kind = str(pool.get("definition") or "?")
             base = _ref(pool.get("air_base"))
             for wing in sg._as_list(pool.get("air_wings")):
