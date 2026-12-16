@@ -354,6 +354,10 @@ def test_upgrade_and_decrypt_orders_end_when_the_game_says_done(index):
     assert "NOT = { is_fully_decrypted = GER }" in text
     with pytest.raises(baked.PlanError, match="no agency upgrade"):
         _order(index, "agency_upgrade", {"upgrade": "upgrade_mind_control"})
+    act = {"rules": [{"do": [{"name": "decrypt_cipher", "arguments": {"target": "GER", "activate": True}}]}]}
+    text = espionage.mod_files(index, "SOV", act, [])["common/ai_strategy/llmb_SOV_espionage.txt"]
+    assert "type = activate_crypto id = GER value = 200" in text
+    assert "NOT = { is_active_decryption_bonuses_enabled = GER }" in text
 
 
 def test_stop_clears_every_level_and_writes_no_block(index):
@@ -368,8 +372,6 @@ def test_stop_clears_every_level_and_writes_no_block(index):
 
 
 def test_instant_and_free_outcomes_are_refused(index):
-    with pytest.raises(baked.PlanError, match="activate_crypto"):
-        _order(index, "decrypt_cipher", {"target": "GER", "activate": True})
     # No order of this module emits an effect: every line is a flag.
     for name, args in (("spy_operation", {"operation": "operation_coup_government", "target": "GER"}),
                        ("agency_upgrade", {"upgrade": "upgrade_passive_defense"}),

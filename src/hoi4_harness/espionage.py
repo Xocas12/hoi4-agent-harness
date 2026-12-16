@@ -341,14 +341,19 @@ def _upgrade(args: dict, tag: str, index) -> Steer:
 
 
 def _decrypt(args: dict, tag: str, index) -> Steer:
-    if args.get("activate"):
-        raise hooks.OrderError(
-            "activating a decrypted cipher cannot be ordered: activate_crypto is named in "
-            "ai_strategy/_documentation.md and nowhere else (no syntax, no value scale, no use in "
-            "the game's files), so a block would be a guess the game may ignore. The game's AI "
-            "activates by its own crypto rules (NAI CRYPTO_ACTIVATION_*)")
     target = _target(args, tag, index)
     level = _level(args)
+    if args.get("activate"):
+        # activate_crypto: an ai_strategy type of common/ai_strategy/_documentation.md:64 whose id
+        # is the target country (dynamic_variables_documentation.md:68,
+        # ai_strategy_activate_crypto@TAG), read by the engine's own activation rule (NAI
+        # CRYPTO_ACTIVATION_*, 00_defines.lua:3394-3403). No vanilla file uses it, so its value
+        # scale is the decrypt_target one, unmeasured; llm_bridge_spy_on_actions.txt logs
+        # on_activated_active_decryption_bonuses (k=activated), the overnight evidence.
+        return Steer("activate", _key("activate", {**args, "target": target}, tag), level,
+                     [f"type = decrypt_target id = {target} value = {VALUES['decrypt'].get(level, 0)}",
+                      f"type = activate_crypto id = {target} value = {VALUES['decrypt'].get(level, 0)}"],
+                     f"NOT = {{ is_active_decryption_bonuses_enabled = {target} }}")
     return Steer("decrypt", _key("decrypt", {**args, "target": target}, tag), level,
                  [f"type = decrypt_target id = {target} value = {VALUES['decrypt'].get(level, 0)}"],
                  f"NOT = {{ is_fully_decrypted = {target} }}")
@@ -409,8 +414,11 @@ _register("decrypt_cipher",
           "Make a country's cipher the cryptology department's target, until it is fully "
           "decrypted. Needs the agency's cryptology upgrades; takes the time the game takes. The "
           "game's scorer only weighs enemies, enemies of allies, neighbours and majors "
-          "(ai_decryption_scorer.txt), so another target is ignored.",
-          {"type": "object", "properties": {"target": _TARGET, "level": _LEVEL},
+          "(ai_decryption_scorer.txt), so another target is ignored. activate: true also asks the "
+          "AI to activate the decrypted cipher's bonuses against it (by the game's own activation "
+          "rule), until they are active.",
+          {"type": "object", "properties": {"target": _TARGET, "level": _LEVEL,
+                                            "activate": {"type": "boolean"}},
            "required": ["target"]})
 
 

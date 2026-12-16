@@ -300,6 +300,7 @@ LINE_KINDS = {
     "killed": (2, "an operative of yours was killed (by {other})"),
     "op_done": (2, "operation finished against {other}"),
     "decrypted": (2, "cipher of {other} fully decrypted"),
+    "activated": (2, "decryption bonuses against {other} are active"),
 }
 
 
@@ -485,6 +486,15 @@ on_actions = {{
 			if = {{
 				limit = {{ ROOT = {{ llm_bridge_is_harness = yes }} }}
 				log = "{_LOGP}|tag=[ROOT.GetTag]|k=op_done|other=[FROM.GetTag]"
+			}}
+		}}
+	}}
+	# THIS the target, FROM the country activating its decryption bonuses (05_lar:349-353).
+	on_activated_active_decryption_bonuses = {{
+		effect = {{
+			if = {{
+				limit = {{ FROM = {{ llm_bridge_is_harness = yes }} }}
+				log = "{_LOGP}|tag=[FROM.GetTag]|k=activated|other=[THIS.GetTag]"
 			}}
 		}}
 	}}

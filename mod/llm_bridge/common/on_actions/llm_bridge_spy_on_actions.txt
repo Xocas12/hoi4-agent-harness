@@ -58,6 +58,15 @@ on_actions = {
 			}
 		}
 	}
+	# THIS the target, FROM the country activating its decryption bonuses (05_lar:349-353).
+	on_activated_active_decryption_bonuses = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|spy|date=[GetDateText]|tag=[FROM.GetTag]|k=activated|other=[THIS.GetTag]"
+			}
+		}
+	}
 	# THIS the country whose cipher is decrypted, FROM the decrypter (05_lar:344-347).
 	on_fully_decrypted_cipher = {
 		effect = {
