@@ -200,7 +200,11 @@ def test_task_forces_show_own_fleets_and_enemies_only_where_seen(ctx):
     spotted = out["enemy_spotted"]
     # the cruiser shares the Gulf with our ships; the U-boat is in the Baltic where our recon flies,
     # but submarines show only in combat; the battleship is in a region we do not watch
-    assert spotted == [{"tag": "GER", "region": "Gulf of Finland (9)", "ships": "1 heavy cruiser"}]
+    # Track 9a fog: a force seen only by sharing the region is a "low" spot, so its ship count is a
+    # range of the defines' width (at least 3 ships either way) and its composition is unknown
+    assert [(x["tag"], x["region"], x["seen"]) for x in spotted] == [
+        ("GER", "Gulf of Finland (9)", "in a sea region we watch")]
+    assert "ships, of them" in spotted[0]["ships"] and "cruiser" not in spotted[0]["ships"]
     text = json.dumps(out)
     assert "Raeder" not in text and "Far Away" not in text and "Hochseeflotte" not in text
     assert len(text) < air_navy.MAX_CHARS
@@ -211,7 +215,7 @@ def test_task_forces_drill_down(ctx):
     assert "home base province 6332" in out["task_forces"][0]
     out = hooks.VIEWS["task_forces"].fn(ctx, "9")
     assert out["region"] == "Gulf of Finland (9) (sea)" and len(out["task_forces"]) == 1
-    assert out["enemy_spotted"][0]["ships"] == "1 heavy cruiser"
+    assert "low spotting" in out["enemy_spotted"][0]["ships"]
     assert "error" in hooks.VIEWS["task_forces"].fn(ctx, "nothing")
 
 
@@ -220,7 +224,7 @@ def test_a_submarine_in_combat_is_seen(ctx):
                              'name="U-Boote"\n\t\t\t\t\tlocation=902\n\t\t\t\t\tlast_combat_date="1940.4.30.2"')
     air_navy._CACHE.clear()
     spotted = hooks.VIEWS["task_forces"].fn(ctx, None)["enemy_spotted"]
-    assert {"tag": "GER", "region": "Baltic Sea (7)", "ships": "1 submarine"} in spotted
+    assert {"tag": "GER", "region": "Baltic Sea (7)", "ships": "1 submarine", "seen": "in battle"} in spotted
 
 
 def _order(name, **args):
@@ -310,7 +314,7 @@ def test_executing_mission_uses_the_defines_name(ctx):
     assert "no fighters either side" in karelia
     # a naval strike mission searches the sea: the U-boat in combat there is seen
     spotted = hooks.VIEWS["task_forces"].fn(ctx, None)["enemy_spotted"]
-    assert {"tag": "GER", "region": "Baltic Sea (7)", "ships": "1 submarine"} in spotted
+    assert {"tag": "GER", "region": "Baltic Sea (7)", "ships": "1 submarine", "seen": "in battle"} in spotted
 
 
 @pytest.mark.parametrize("view", ["air_missions", "task_forces"])

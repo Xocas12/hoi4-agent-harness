@@ -57,16 +57,17 @@ from .adapters import savegame as sg
 # --- what the save's numbers mean ----------------------------------------------------------------
 
 #: Air missions in the order of ``MISSION_COMMAND_POWER_COSTS`` (00_defines.lua, NAir): bit i.
+#: 1.20 has 18 (BARRAGE and SAM last: the NIntel AIR_MAPICON_MISSION_* lists, 00_defines.lua:4196-4215).
 AIR_MISSIONS = ("air superiority", "close air support", "interception", "strategic bombing",
                 "naval strike", "nuke drop", "paradrop", "naval kamikaze", "port strike",
                 "logistics strike", "air supply", "training", "mine laying", "mine sweeping",
-                "recon", "naval patrol")
+                "recon", "naval patrol", "barrage", "sam")
 #: The save's ``executing_mission`` is the same list's define name in lower case (checked on 1937
 #: saves: cas = bit 1, strategic_bomber = bit 3, attack_logistics = bit 9, naval_patrol = bit 15).
 EXECUTING = dict(zip(("air_superiority", "cas", "interception", "strategic_bomber", "naval_bomber",
                       "drop_nuke", "paradrop", "naval_kamikaze", "port_strike", "attack_logistics",
                       "air_supply", "training", "naval_mines_planting", "naval_mines_sweeping",
-                      "recon", "naval_patrol"), AIR_MISSIONS, strict=True))
+                      "recon", "naval_patrol", "barrage", "sam"), AIR_MISSIONS, strict=True))
 #: Naval missions in the order of ``MISSION_FUEL_COSTS`` (00_defines.lua, NNavy).
 NAVAL_MISSIONS = ("hold", "patrol", "strike force", "convoy raiding", "convoy escort",
                   "mine laying", "mine sweeping", "training", "reserve fleet",
@@ -140,11 +141,31 @@ def _ref(value) -> int:
 
 
 def _block_at(text: str, key: str) -> str | None:
-    match = re.search(rf"(?m)^{key}=\{{", text)
-    if not match:
+    """The root block ``key={...}`` (at column 0), braces included; None without one.
+
+    str.find, not a multiline regex: on an 88 MB save the regex took 1.0-1.3 s per key, the find
+    takes a few ms."""
+    head = f"{key}={{"
+    at = 0 if text.startswith(head) else text.find("\n" + head)
+    if at < 0:
         return None
-    open_at = match.end() - 1
+    open_at = text.index("{", at)
     return text[open_at:sg.matching_brace(text, open_at)]
+
+
+def _starts(text: str, token: str, indent: str = "\t"):
+    """Offsets just past ``token`` (e.g. ``fleet={``) wherever it starts a line after tabs or
+    spaces: the fast form of ``(?m)^[ \t]*token``."""
+    pos = 0
+    needle = indent + token
+    while True:
+        at = text.find(needle, pos)
+        if at < 0:
+            return
+        line = text.rfind("\n", 0, at) + 1
+        if not text[line:at].strip(" \t"):
+            yield at + len(needle)
+        pos = at + len(needle)
 
 
 def read_air(text: str) -> tuple[dict[str, list[dict]], dict[int, int]]:
@@ -183,15 +204,16 @@ def read_air(text: str) -> tuple[dict[str, list[dict]], dict[int, int]]:
                     "mission": name, "active": mission.get("active") == "yes",
                     "region": (_int(mission.get("strategic_region")) or None) if mask else None,
                     "efficiency": round(_num(mission.get("effectiveness")) * 100) if mask else None,
-                    "experience": round(_num(wing.get("experience")), 1)})
+                    "experience": round(_num(wing.get("experience")), 1),
+                    "can_fly": air_mission(_int(wing.get("allow_mission_type")))})
     return out, bases
 
 
 def read_admirals(text: str) -> dict[int, str]:
     """Naval headquarters id -> its admiral's name (``navy_leader`` blocks of the characters)."""
     out: dict[int, str] = {}
-    for match in re.finditer(r"(?m)^[ \t]*navy_leader=\{", text):
-        open_at = match.end() - 1
+    for end in _starts(text, "navy_leader={"):
+        open_at = end - 1
         body = text[open_at:sg.matching_brace(text, open_at)]
         hq = re.search(r"naval_headquarter=\{\s*id=(\d+)", body)
         name = re.search(r'\bname=(?:"([^"]*)"|([^\s}]+))', body)
@@ -212,12 +234,10 @@ def read_fleets(text: str) -> list[dict]:
     """Every country's task forces, with the fleet each belongs to."""
     out: list[dict] = []
     pos = 0
-    pattern = re.compile(r"(?m)^[ \t]*fleet=\{")
-    while True:
-        match = pattern.search(text, pos)
-        if not match:
-            break
-        open_at = match.end() - 1
+    for after in _starts(text, "fleet={"):
+        if after <= pos:
+            continue
+        open_at = after - 1
         end = sg.matching_brace(text, open_at)
         pos = end
         body = text[open_at:end]
@@ -240,7 +260,12 @@ def read_fleets(text: str) -> list[dict]:
             regions = mission.get("accessible_regions")
             regions = [_int(r) for r in (regions.get("_items", []) if isinstance(regions, dict) else [])]
             combat = str(tf.get("last_combat_date") or "1.1.1.1")
+            spotters = [_ref(x) for x in sg._as_list(tf.get("spotters"))]
             out.append({
+                "id": _ref(tf.get("id")),
+                "spotting_target": _ref(mission.get("spotting_target")) or None,
+                "spotting_process": _num(mission.get("spotting_process")),
+                "spotters": [x for x in spotters if x],
                 "tag": str(tf.get("logical_country") or "?"), "fleet": str(fleet.get("name") or "?"),
                 "name": str(tf.get("name") or "?"), "ships": ships, "count": count,
                 "location": _int(tf.get("location")), "home_base": _int(fleet.get("home_base")) or None,
@@ -251,6 +276,201 @@ def read_fleets(text: str) -> list[dict]:
                 "strength": round(strength / count, 1) if count else None,
                 "last_combat": None if combat.startswith("1.1.1") else combat})
     return out
+
+
+# --- what else the save keeps of the war at sea and in the air -------------------------------
+
+#: Ship definitions by the categories the spotting ranges use (NNavy INTEL_LEVEL_*_MIN_CAPITALS,
+#: 00_defines.lua:2018-2021): capital ships against the rest.
+CAPITALS = frozenset({"battleship", "battle_cruiser", "battlecruiser", "super_heavy_battleship",
+                      "heavy_cruiser", "carrier"})
+
+#: The game counts time in hours from year -5000 (save ``time=`` fields: 60806017 on a 1941.5.1 save
+#: is 1941.4.30 at 1h; checked against the newest air combat entries of that save).
+_EPOCH_YEAR = -5000
+_MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def hours_date(hours: int) -> str:
+    """A save ``time=`` hour count as ``Y.M.D.H`` (the game has no leap years)."""
+    year, rest = divmod(int(hours), 8760)
+    day, hour = divmod(rest, 24)
+    month = 0
+    while month < 11 and day >= _MONTH_DAYS[month]:
+        day -= _MONTH_DAYS[month]
+        month += 1
+    return f"{year + _EPOCH_YEAR}.{month + 1}.{day + 1}.{hour}"
+
+
+def date_hours(date: str) -> int | None:
+    """``Y.M.D[.H]`` -> the game's hour count; None for a bad date."""
+    try:
+        parts = [int(x) for x in str(date).strip('"').split(".")]
+    except ValueError:
+        return None
+    if len(parts) < 3:
+        return None
+    year, month, day = parts[:3]
+    hour = parts[3] if len(parts) > 3 else 0
+    if not 1 <= month <= 12:
+        return None
+    return ((year - _EPOCH_YEAR) * 365 + sum(_MONTH_DAYS[:month - 1]) + day - 1) * 24 + hour
+
+
+def save_date(text: str) -> str:
+    found = re.search(r'(?m)^date="([^"]+)"', text[:4000])
+    return found.group(1) if found else ""
+
+
+def read_air_bases(text: str) -> dict[int, dict]:
+    """Air base id -> {state, capacity, level} (``strategic_air`` air_base blocks)."""
+    body = _block_at(text, "strategic_air")
+    out: dict[int, dict] = {}
+    if body is None:
+        return out
+    for match in re.finditer(r"(?m)^\tair_base=\{", body):
+        open_at = match.end() - 1
+        chunk = body[open_at:sg.matching_brace(body, open_at)]
+        ident = re.search(r"\bid=\{ id=(\d+)", chunk)
+        state = re.search(r"(?m)^\t\tstate=(\d+)", chunk)
+        cap = re.search(r"(?m)^\t\tcapacity=(\d+)", chunk)
+        level = re.search(r"(?m)^\t\tlevel=(\d+)", chunk)
+        if ident:
+            out[int(ident.group(1))] = {"state": int(state.group(1)) if state else None,
+                                        "capacity": int(cap.group(1)) if cap else None,
+                                        "level": int(level.group(1)) if level else None}
+    return out
+
+
+def read_air_contacts(text: str, tag: str) -> dict[int, list[dict]]:
+    """What ``tag``'s air force met, by strategic region: the ``combat_history`` of its block in
+    ``strategic_air`` (each ``enemy`` entry: the other side's wing in an air fight, its tag, plane
+    count, mission mask and hour). This is the country's own combat record, so it is what the game
+    shows that country, not a look at the enemy's air force."""
+    body = _block_at(text, "strategic_air")
+    if body is None:
+        return {}
+    found = re.search(rf"(?m)^\t{re.escape(tag.upper())}=\{{", body)
+    if not found:
+        return {}
+    open_at = found.end() - 1
+    block = body[open_at:sg.matching_brace(body, open_at)]
+    hist = re.search(r"(?m)^\t\tcombat_history=\{", block)
+    if not hist:
+        return {}
+    start = hist.end() - 1
+    parsed = sg.parse_clausewitz(block[start + 1:sg.matching_brace(block, start)])
+    out: dict[int, list[dict]] = {}
+    for key, entry in parsed.items():
+        region = _number(str(key))
+        if region is None or not isinstance(entry, dict):
+            continue
+        rows = []
+        for enemy in sg._as_list(entry.get("enemy")):
+            if isinstance(enemy, dict) and enemy.get("tag"):
+                rows.append({"tag": str(enemy["tag"]), "planes": _int(enemy.get("count")),
+                             "mission": air_mission(_int(enemy.get("mission"))),
+                             "hours": _int(enemy.get("time"))})
+        if rows:
+            out[region] = rows
+    return out
+
+
+def read_dominance(text: str) -> dict[int, dict[str, float]]:
+    """Strategic region -> {tag: naval dominance} (the top-level ``region`` block, 1.20 naval
+    supremacy: ``dominance.values`` with each country's ``current``)."""
+    body = _block_at(text, "region")
+    out: dict[int, dict[str, float]] = {}
+    if body is None:
+        return out
+    for match in re.finditer(r"(?m)^\t(\d+)=\{", body):
+        open_at = match.end() - 1
+        chunk = body[open_at:sg.matching_brace(body, open_at)]
+        if "values=" not in chunk:
+            continue
+        values = {tag: float(cur) for tag, cur in
+                  re.findall(r'\{ "([A-Z][A-Z0-9]{2})"\s*\{[^{}]*?current=([-0-9.]+)', chunk)}
+        if values:
+            out[int(match.group(1))] = values
+    return out
+
+
+def read_sunk_convoys(text: str) -> list[dict]:
+    """``sunk_convoys_history``: {month (year*12 + month-1), convoys, killer, owner} rows."""
+    body = _block_at(text, "sunk_convoys_history")
+    if body is None:
+        return []
+    out = []
+    for chunk in re.findall(r"sunk_convoy=\{([^{}]*)\}", body):
+        month = re.search(r"\bmonth=(\d+)", chunk)
+        convoys = re.search(r"\bconvoys=(\d+)", chunk)
+        killer = re.search(r'killer_country="([^"]+)"', chunk)
+        owner = re.search(r'owner="([^"]+)"', chunk)
+        if month and convoys and killer and owner:
+            out.append({"month": int(month.group(1)), "convoys": int(convoys.group(1)),
+                        "killer": killer.group(1), "owner": owner.group(1)})
+    return out
+
+
+def month_label(month: int) -> str:
+    return f"{month // 12}.{month % 12 + 1}"
+
+
+def read_naval_combats(text: str) -> list[dict]:
+    """The ``naval_combat_result`` blocks the save keeps (the game's battle reports): date, place,
+    who was shown the report, and per side the ships with their tag and whether they sank."""
+    out = []
+    pos = 0
+    while True:
+        at = text.find("\nnaval_combat_result={", pos)
+        if at < 0:
+            break
+        open_at = text.index("{", at)
+        pos = open_at
+        parsed = sg.parse_clausewitz(text[open_at + 1:sg.matching_brace(text, open_at)])
+        shown = parsed.get("shown_to_countries")
+        shown_tags = set(shown.get("_items", [])) if isinstance(shown, dict) else set()
+        sides = {}
+        for side in ("attacker", "defender"):
+            rows = []
+            block = parsed.get(side) if isinstance(parsed.get(side), dict) else {}
+            for ship in sg._as_list(block.get("ship")):
+                info = ship.get("cached_info") if isinstance(ship, dict) else None
+                if isinstance(info, dict):
+                    rows.append({"tag": str(info.get("tag") or "?"), "name": str(info.get("ship") or ""),
+                                 "kind": str(info.get("sprite") or "?"),
+                                 "convoy": info.get("convoy") == "yes",
+                                 "sunk": bool(info.get("sunk_by"))})
+            sides[side] = rows
+        out.append({"date": str(parsed.get("date") or ""), "location": _int(parsed.get("location")),
+                    "shown": {str(t).strip('"') for t in shown_tags}, **sides})
+    return out
+
+
+_PICTURE: dict[tuple, dict] = {}
+
+
+def picture(text: str) -> dict:
+    """Everything this module reads from one save text, read once (kept for the newest text):
+    ``air``, ``bases`` (base id -> state), ``base_info``, ``fleets``, ``admirals``, ``dominance``,
+    ``sunk_convoys``, ``combats``, ``date``; ``contacts(tag)`` reads one country's air record."""
+    key = (id(text), len(text), text[-64:])
+    if key not in _PICTURE:
+        air, bases = read_air(text)
+        _PICTURE.clear()
+        contacts: dict[str, dict] = {}
+
+        def contacts_of(tag: str, _text=text, _cache=contacts) -> dict[int, list[dict]]:
+            if tag not in _cache:
+                _cache[tag] = read_air_contacts(_text, tag)
+            return _cache[tag]
+
+        _PICTURE[key] = {"air": air, "bases": bases, "base_info": read_air_bases(text),
+                         "fleets": read_fleets(text), "admirals": read_admirals(text),
+                         "dominance": read_dominance(text), "sunk_convoys": read_sunk_convoys(text),
+                         "combats": read_naval_combats(text), "date": save_date(text),
+                         "contacts": contacts_of}
+    return _PICTURE[key]
 
 
 # --- the map: provinces to strategic regions, names -------------------------------------------
@@ -276,6 +496,91 @@ def region_map(index) -> tuple[dict[int, int], dict[int, str], set[int]]:
     return _MAPS[key]
 
 
+# --- what a player sees of enemy fleets ---------------------------------------------------------
+
+#: Spotting progress (0-100) from which a spotted task force shows very coarse / coarse
+#: information; 100 shows it exactly (NNavy SPOTTING_MISSION_DETECTION_THRESHOLD_LOW / _MEDIUM,
+#: common/defines/00_defines.lua:2012-2013).
+SPOT_LOW, SPOT_MEDIUM, SPOT_FULL = 10.0, 70.0, 100.0
+#: level -> (half range as a share, at least this many ships, at least this many capitals)
+#: (INTEL_LEVEL_LOW/MEDIUM_HALF_RANGE_PERCENTAGE, _MIN_SHIPS, _MIN_CAPITALS, 00_defines.lua:2016-2021).
+SPOT_RANGE = {"low": (0.10, 3, 1), "medium": (0.05, 1, 1)}
+#: Hours after a task force's last combat during which its composition counts as seen in a region
+#: we watch (the battle report lists every ship).
+COMBAT_SEEN_HOURS = 72
+
+
+def spot_range(true: int, level: str, seed: str, capitals: bool = False, total: int = 0) -> str:
+    """A ship count as a spotted-but-not-fully-spotted task force shows it: a range of the defines'
+    half width, placed by a stable hash (never centred on the truth)."""
+    import zlib
+
+    if level == "exact":
+        return str(true)
+    share, min_ships, min_caps = SPOT_RANGE[level]
+    half = max(round(true * share), min_caps if capitals else min_ships)
+    if capitals and level == "medium" and total < 4:
+        half = 0    # INTEL_LEVEL_MEDIUM_HALF_RANGE_MIN_CAPITALS is overridden to 0 under 4 ships
+    if half == 0:
+        return str(true)
+    where = (zlib.crc32(seed.encode("utf-8")) % 1000) / 1000.0
+    low = max(0, round(true - where * 2 * half))
+    return f"{low}-{low + 2 * half}"
+
+
+def spotted(data: dict, me: str, friends: set[str], foes: set[str], provinces: dict[int, int]
+            ) -> list[dict]:
+    """Enemy task forces ``me`` sees, with how well: ``exact`` (spotting at 100, or in a battle in
+    a region we watch within COMBAT_SEEN_HOURS), ``medium`` / ``low`` (a spotting process of ours
+    or a partner's on it past the defines' thresholds; or a surface force in a sea region where our
+    or a partner's ships are or our search planes fly, which counts as ``low``). Faction partners
+    share what they see. Submarine-only forces only by a spotting process or in combat."""
+    ours = [tf for tf in data["fleets"] if tf["tag"] == me or tf["tag"] in friends]
+    watched = {provinces.get(tf["location"]) for tf in ours} - {None}
+    for tag, rows in data["air"].items():
+        if tag == me or tag in friends:
+            watched |= {w["region"] for w in rows if w["active"] and _flies(w["mission"], SEARCHING)}
+    process: dict[int, float] = {}
+    for tf in ours:
+        if tf.get("spotting_target"):
+            process[tf["spotting_target"]] = max(process.get(tf["spotting_target"], 0.0),
+                                                 tf.get("spotting_process") or 0.0)
+    now = date_hours(data.get("date") or "")
+    out = []
+    for tf in data["fleets"]:
+        if tf["tag"] not in foes or not tf["count"]:
+            continue
+        rid = provinces.get(tf["location"])
+        level = None
+        how = ""
+        fought = date_hours(tf["last_combat"]) if tf.get("last_combat") else None
+        if (fought is not None and rid in watched
+                and (now is None or now - fought <= COMBAT_SEEN_HOURS)):
+            level, how = "exact", "in battle"
+        got = process.get(tf.get("id") or -1)
+        if level is None and got is not None:
+            level = ("exact" if got >= SPOT_FULL else "medium" if got >= SPOT_MEDIUM
+                     else "low" if got >= SPOT_LOW else None)
+            how = f"spotting {got:.0f}%"
+        if level is None and rid in watched and not set(tf["ships"]) <= {"submarine"}:
+            level, how = "low", "in a sea region we watch"
+        if level:
+            out.append({"tag": tf["tag"], "region": rid, "id": tf.get("id"), "level": level,
+                        "how": how, "ships": dict(tf["ships"]), "count": tf["count"]})
+    return out
+
+
+def spotted_text(s: dict, date: str) -> str:
+    """What the player reads of one spotted task force."""
+    if s["level"] == "exact":
+        return _ships(s["ships"])
+    seed = f"{s['tag']}:{s.get('id')}:{date}"
+    caps = sum(n for k, n in s["ships"].items() if k in CAPITALS)
+    return (f"{spot_range(s['count'], s['level'], seed)} ships, of them "
+            f"{spot_range(caps, s['level'], seed + ':cap', capitals=True, total=s['count'])} capital"
+            f" ({s['level']} spotting: composition not known)")
+
+
 # --- the views ----------------------------------------------------------------------------------
 
 _CACHE: dict[tuple, dict] = {}
@@ -292,11 +597,8 @@ def _read(ctx) -> dict:
         except OSError:
             pass
     if key not in _CACHE:
-        text = ctx.text()
-        air, bases = read_air(text)
         _CACHE.clear()
-        _CACHE[key] = {"air": air, "bases": bases, "fleets": read_fleets(text),
-                       "admirals": read_admirals(text)}
+        _CACHE[key] = picture(ctx.text())
     return _CACHE[key]
 
 
@@ -403,21 +705,13 @@ def navy_view(ctx, ident: str | None) -> dict:
     data = _read(ctx)
     me = (ctx.tag or "").upper()
     provinces, names, sea = region_map(ctx.index)
-    _friends, foes = sides(ctx.world, me)
+    friends, foes = sides(ctx.world, me)
     mine = [tf for tf in data["fleets"] if tf["tag"] == me]
     out: dict = {"view": "task_forces", "country": me}
-    present = {provinces.get(tf["location"]) for tf in mine} - {None}
-    for tag, rows in data["air"].items():
-        if tag == me:
-            present |= {w["region"] for w in rows if w["active"] and _flies(w["mission"], SEARCHING)}
-    spotted = []
-    for tf in data["fleets"]:
-        if tf["tag"] not in foes or not tf["count"]:
-            continue
-        rid = provinces.get(tf["location"])
-        subs_only = set(tf["ships"]) <= {"submarine"}
-        if rid in present and (not subs_only or tf["last_combat"]):
-            spotted.append({"tag": tf["tag"], "region": _region(rid, names), "ships": _ships(tf["ships"])})
+    date = data.get("date") or save_date(ctx.text())
+    seen = spotted({**data, "date": date}, me, friends, foes, provinces)
+    spotted_rows = [{"tag": x["tag"], "region": _region(x["region"], names),
+                     "ships": spotted_text(x, date), "seen": x["how"]} for x in seen]
 
     def line(tf: dict) -> str:
         admiral = data["admirals"].get(tf["hq"])
@@ -436,7 +730,7 @@ def navy_view(ctx, ident: str | None) -> dict:
             out["region"] = _region(rid, names) + (" (sea)" if rid in sea else "")
             out["task_forces"] = [line(tf) for tf in mine
                                   if provinces.get(tf["location"]) == rid or rid in tf["mission_regions"]]
-            out["enemy_spotted"] = [s for s in spotted if s["region"].endswith(f"({rid})")]
+            out["enemy_spotted"] = [s for s in spotted_rows if s["region"].endswith(f"({rid})")]
         else:
             rows = [tf for tf in mine if key.lower() in (tf["name"] + " " + tf["fleet"]).lower()]
             if not rows:
@@ -447,9 +741,10 @@ def navy_view(ctx, ident: str | None) -> dict:
     if not mine:
         out["note"] = "no ships in the last save"
     out["task_forces"] = [line(tf) for tf in sorted(mine, key=lambda t: -t["count"])]
-    out["enemy_spotted"] = spotted[:30]
-    out["note_enemy"] = ("enemy task forces only in regions where your ships are or your planes search "
-                         "the sea; submarines only in combat")
+    out["enemy_spotted"] = spotted_rows[:30]
+    out["note_enemy"] = ("enemy task forces you or your faction spot: exact at full spotting or in "
+                         "battle, otherwise ship-count ranges as the game shows them; submarines "
+                         "only when spotted or in battle")
     return _fit(out, "task_forces")
 
 
