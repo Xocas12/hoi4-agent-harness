@@ -44,7 +44,8 @@ def test_reserve_blocks_are_generated_per_state_and_committed_for_vanilla():
 def test_an_order_leaves_one_flag_on_the_state_and_clear_leaves_none():
     assert front_orders.effect(42, "push").endswith("set_state_flag = llmb_front_push }")
     clear = front_orders.effect(42, "clear")
-    assert "set_state_flag" not in clear and clear.count("clr_state_flag") == len(front_orders.ALL_ORDERS) == 8
+    assert "set_state_flag" not in clear
+    assert clear.count("clr_state_flag") == len(front_orders.ALL_ORDERS) == 8
 
 
 def test_front_orders_are_steering_so_a_game_ai_country_can_give_them():

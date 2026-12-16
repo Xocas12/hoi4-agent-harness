@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from hoi4_harness import front_orders as FO
 from hoi4_harness import front_model as FM
+from hoi4_harness import front_orders as FO
 from hoi4_harness.modcontext.script import parse
 
 MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
