@@ -116,6 +116,8 @@ def test_command_flags(fake, tree, tmp_path):
     assert cmd[cmd.index("--max-turns") + 1] == "4"
     assert json.loads(cmd[cmd.index("--json-schema") + 1]) == SCHEMA
     assert cmd[cmd.index("--mcp-config") + 1] == str(mcp)
+    # the file tools only inside the tree: unscoped Read read the other country's tree (live)
+    assert cmd[cmd.index("--allowedTools") + 1] == "Read(./**),Grep(./**),Glob(./**),mcp__hoi4"
     assert "--bare" not in cmd and "--add-dir" not in cmd
 
 

@@ -6,8 +6,12 @@ so a reply with three looks took minutes (research-tooling.md section 1). A ``Cl
 one process in stream-json mode that stays up between messages:
 
 * it reads the world tree with the CLI's own Read, Grep and Glob, in ``cwd`` (the tree), which
-  is the only readable root: no ``--add-dir`` is ever passed, so the save folder (true numbers)
-  stays out of reach and the fog of war holds;
+  is the only readable root: the tools are allowed only as ``Read(./**)``, ``Grep(./**)`` and
+  ``Glob(./**)``, so under ``--permission-mode dontAsk`` a path outside the tree is denied, and no
+  ``--add-dir`` is ever passed. Live 12-16, ``--allowedTools Read`` (unscoped) let Haiku read
+  ``../GER-vs-SOV/INDEX.md``, the other country's tree; with the scoped rules Read, Grep and Glob
+  on it were all denied and an absolute path inside the tree still read. The save folder (true
+  numbers) stays out of reach and the fog of war holds;
 * the final answer is the CLI's ``structured_output``, checked against ``json_schema`` by the
   CLI itself; ``extract_json`` on the text is only a fallback;
 * the process is started with no console window and with ``ANTHROPIC_API_KEY`` removed, so play
@@ -73,10 +77,21 @@ class Reply:
     denials: list[dict] = field(default_factory=list)
     #: Every tool the model called this turn, in order: ``(name, input)``.
     tool_calls: list[tuple[str, dict]] = field(default_factory=list)
+    #: The tool results the CLI fed back, in order: ``(is_error, first 300 characters)``.
+    tool_results: list[tuple[bool, str]] = field(default_factory=list)
     #: The last turn's input tokens (uncached + cache read + cache written): the context size.
     context_tokens: int = 0
     #: Wall time from the message written to the first event of the answer.
     first_event_s: float | None = None
+
+
+def scoped_rules(tools: Sequence[str], mcp: bool = False) -> list[str]:
+    """``--allowedTools`` rules: the file tools only inside the cwd (the tree), any other tool by
+    name, and the ``hoi4`` MCP server's tools when one is configured."""
+    rules = [f"{t}(./**)" if t in READ_TOOLS else t for t in tools]
+    if mcp:
+        rules.append("mcp__hoi4")
+    return rules
 
 
 def clean_env(extra: dict | None = None) -> dict:
@@ -103,10 +118,11 @@ class ClaudeSession:
         self.system_file = Path(system_file) if system_file else None
         self.cwd = Path(cwd) if cwd else None
         self.tools = list(tools)
-        self.allowed_tools = list(allowed_tools) if allowed_tools is not None else list(self.tools)
+        self.mcp_config = Path(mcp_config) if mcp_config else None
+        self.allowed_tools = (list(allowed_tools) if allowed_tools is not None
+                              else scoped_rules(self.tools, mcp=self.mcp_config is not None))
         self.json_schema = json_schema
         self.max_turns = max_turns
-        self.mcp_config = Path(mcp_config) if mcp_config else None
         self.effort = effort
         self.cli = cli
         self.max_context_tokens = max_context_tokens
@@ -354,6 +370,8 @@ class ClaudeSession:
                 break
             if kind == "assistant":
                 self._take_assistant(event, reply)
+            elif kind == "user":
+                self._take_tool_results(event, reply)
             elif kind == "control_response":
                 continue
             elif kind == "result":
@@ -378,6 +396,15 @@ class ClaudeSession:
                     reply.files_read.append(str(args["file_path"]))
             elif block.get("type") == "text" and block.get("text"):
                 reply.text = str(block["text"])
+
+    def _take_tool_results(self, event: dict, reply: Reply) -> None:
+        content = (event.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                body = block.get("content")
+                if isinstance(body, list):
+                    body = " ".join(str(b.get("text") or "") for b in body if isinstance(b, dict))
+                reply.tool_results.append((bool(block.get("is_error")), str(body or "")[:300]))
 
     def _take_result(self, event: dict, reply: Reply) -> None:
         reply.turns = int(event.get("num_turns") or 0)
