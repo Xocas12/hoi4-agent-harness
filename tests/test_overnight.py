@@ -140,7 +140,8 @@ class FakeOps:
     def disk_free_gb(self, path):
         return 100.0
 
-    def claude_check(self):
+    def claude_check(self, **kw):
+        self.claude_kw = kw
         return True, "fake"
 
     def start_child(self, argv, env, cwd, log):
@@ -245,7 +246,7 @@ def test_preflight_fails_with_a_running_game_a_busy_person_or_a_modded_playset(t
     assert not checks["no_game_or_launcher"].ok
     assert not checks["person_idle"].ok and ops.t >= 180          # it waited, then gave up
     assert not checks["real_playset_not_modded"].ok
-    assert not checks["spend_cap_set"].ok
+    assert not checks["spend_cap_given"].ok
     assert ops.killed == []                                       # a running game is never killed
 
 
@@ -825,3 +826,36 @@ def test_the_fallback_night_needs_a_p6_pass(tmp_path, real_user, no_keep_awake, 
     assert code == 2, (rig.root / "report.md").read_text()
     assert calls == ["PREPARE"] and not ops.launches
     assert "P6" in (rig.root / "report.md").read_text()
+
+
+
+# --- review fixes: the spend cap is passed on and the check says what it proves; the disk gate is a flag --
+
+def test_the_spend_cap_reaches_the_claude_check_and_the_responders_and_is_not_called_enforced(tmp_path,
+                                                                                              real_user):
+    rig = ov.Rig(tmp_path / "rig")
+    ops = FakeOps(real_user)
+    checks = {c.name: c for c in ov.preflight(rig, ops, real_user=real_user, spend_cap_usd=7.5,
+                                              log=lambda _: None)}
+    assert ops.claude_kw == {"spend_cap_usd": 7.5}
+    assert "spend_cap_set" not in checks
+    assert checks["spend_cap_given"].ok and "NOT enforced" in checks["spend_cap_given"].detail
+    rig = ready_rig(tmp_path, real_user)
+    envs: list[dict] = []
+    ops.start_child = lambda argv, env, cwd, log: envs.append(env) or ops._spawn("python.exe")
+    night = ov.Night(rig, ops, night_args("--responder", "SOV:GER"), ["-continuelastsave"],
+                     log=lambda _: None)
+    night.start_responders()
+    assert envs and envs[0][ov.SPEND_CAP_ENV] == "5"
+    assert "not enforced" in ov.write_report(rig, night=night).read_text(encoding="utf-8")
+
+
+def test_the_disk_gate_is_a_flag_with_plans_20_gb_default(tmp_path, real_user):
+    rig = ov.Rig(tmp_path / "rig")
+    ops = FakeOps(real_user)
+    ops.disk_free_gb = lambda path: 19.2
+    quiet = dict(real_user=real_user, check_claude=False, spend_cap_usd=1.0, log=lambda _: None)
+    assert not {c.name: c for c in ov.preflight(rig, ops, **quiet)}["disk_free"].ok
+    assert {c.name: c for c in ov.preflight(rig, ops, min_disk_gb=5, **quiet)}["disk_free"].ok
+    assert ov.build_parser().parse_args(["run"]).min_disk_gb == ov.DISK_NEEDED_GB == 20.0
+    assert ov.build_parser().parse_args(["preflight", "--min-disk-gb", "5"]).min_disk_gb == 5

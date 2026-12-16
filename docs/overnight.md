@@ -14,7 +14,7 @@ Each step can be run on its own. Each prints JSON and exits 0 only on PASS.
 | command | what it does | writes |
 |---|---|---|
 | `hashes` | SHA-256 of the real `dlc_load.json`, `settings.txt`, `pdx_settings.txt`, `launcher-v2.sqlite` | nothing |
-| `preflight [--min-idle S] [--idle-until HH:MM] [--spend-cap-usd X] [--no-claude-check]` | Phase 0 | `<rig>/phase0/` (hashes and copies of the real files) |
+| `preflight [--min-idle S] [--idle-until HH:MM] [--spend-cap-usd X] [--min-disk-gb G] [--no-claude-check]` | Phase 0 | `<rig>/phase0/` (hashes and copies of the real files) |
 | `build [--save PATH ...] [--autosave DAILY]` | makes `<rig>/hoi4user` | the rig only |
 | `probe p1` ... `probe p7 [--variant V] [--cap S] [--min-idle S]` | one launch-option probe, launch to kill | `<rig>/launch-options.json` |
 | `teardown` | kills the recorded PIDs, re-hashes and restores, writes `report.md` | the rig; restores real files only if they changed |
@@ -150,9 +150,11 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
 - **Phase 0:**
   - no hoi4.exe, Paradox Launcher.exe or dowser.exe running;
   - idle for 600 s, waiting until `--idle-until` (01:00 by default);
-  - at least 20 GB free;
-  - one `claude -p` JSON call (Haiku, no API key);
-  - `--spend-cap-usd` given;
+  - at least `--min-disk-gb` free (20 GB, PLAN's number, by default);
+  - one `claude -p` JSON call (Haiku, no API key), with `--max-budget-usd` set to the cap;
+  - `--spend-cap-usd` given (check `spend_cap_given`). The cap reaches every responder as
+    `HOI4_SPEND_CAP_USD`, but nothing in the harness enforces it yet: Track 3's claude client
+    must read it. The report says so; it is not a cap in force.
   - the Phase 0 snapshot taken;
   - the real playset not modded.
 
@@ -239,7 +241,7 @@ The hourly-rule cost check (Phase 1b, `hourly_cost_ok`: at most +15% seconds per
 | check | result |
 |---|---|
 | `preflight` against a scratch rig, claude check included | 10.4 s; `claude -p` JSON took 3.0 s |
-| free disk | 20.1 GB on C:, just over the 20 GB gate |
+| free disk | 20.1 GB on C: at build time; 19.2 GB at review and 19.9 GB on 2026-12-17, under the 20 GB gate |
 | `build` from the real 1941 autosave | 0.9 s; 26 mod files; start date 1941.5.1.1 |
 | Windows audio session read | 0.024 s for 4 sessions |
 | hoi4.exe command-line query (CIM) | 2.1 s |
@@ -247,7 +249,8 @@ The hourly-rule cost check (Phase 1b, `hourly_cost_ok`: at most +15% seconds per
 | private bytes of one PID | 0.9 s |
 | parsing the real `game.log` | 0.78 s for 92,734 stamped lines, 3,699 `state` lines, worst state gap 1.0 day for both SOV and GER |
 
-The free-disk margin is thin. Free some space before the night, or the gate fails.
+The free disk is under the gate. Free about 2 GB before the night, or pass `--min-disk-gb` with
+a smaller number (the rig plus daily text autosaves of about 88 MB each needs far less than 20 GB).
 
 ## Not verified until the night
 

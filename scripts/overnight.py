@@ -69,7 +69,12 @@ IDLE_NEEDED_S = 600.0
 RESUME_IDLE_S = 600.0
 PROBE_CAP_S = 600.0
 MEMORY_CAP_GB = 20.0
+#: PLAN's Phase 0 number; ``--min-disk-gb`` overrides it (the rig plus daily text autosaves of
+#: about 88 MB each is far below it).
 DISK_NEEDED_GB = 20.0
+#: The night's spend cap, in the environment of every responder the rig starts. Nothing under
+#: src/ reads it yet: Track 3's ClaudeCliClient is the call site that must enforce it.
+SPEND_CAP_ENV = "HOI4_SPEND_CAP_USD"
 LOG_STALL_S = 600.0
 WATCH_EVERY_S = 15.0
 #: S9 kills the game only after the autosave's size and mtime have held still this long.
@@ -468,7 +473,7 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
 
         return capture_window(hwnd, allowed_pids=allowed_pids)
 
-    def claude_check(self, timeout: float = 120.0) -> tuple[bool, str]:
+    def claude_check(self, timeout: float = 120.0, spend_cap_usd: float | None = None) -> tuple[bool, str]:
         exe = shutil.which("claude")
         if exe is None:
             return False, "claude CLI not on PATH"
@@ -479,8 +484,10 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
         if sys.platform == "win32":
             kwargs["creationflags"] = CREATE_NO_WINDOW
         try:
+            cap = ["--max-budget-usd", f"{spend_cap_usd:g}"] if spend_cap_usd else []
             out = subprocess.run([exe, "-p", 'Reply with exactly {"ok": true}', "--output-format", "json",
-                                  "--model", "haiku", "--max-turns", "1", "--setting-sources", ""], **kwargs)
+                                  "--model", "haiku", "--max-turns", "1", "--setting-sources", "", *cap],
+                                 **kwargs)
         except (OSError, subprocess.SubprocessError) as exc:
             return False, f"{type(exc).__name__}"
         try:
@@ -839,7 +846,8 @@ def wait_for_idle(ops, need_s: float, until: dt.datetime | None, poll_s: float =
 
 def preflight(rig: Rig, ops, *, real_user: Path, need_idle_s: float = IDLE_NEEDED_S,
               idle_until: dt.datetime | None = None, check_claude: bool = True,
-              spend_cap_usd: float | None = None, log: Callable[[str], None] = print) -> list[Check]:
+              spend_cap_usd: float | None = None, min_disk_gb: float = DISK_NEEDED_GB,
+              log: Callable[[str], None] = print) -> list[Check]:
     """Phase 0. Writes only inside the rig (the hash record and copies)."""
     checks: list[Check] = []
     try:
@@ -851,13 +859,18 @@ def preflight(rig: Rig, ops, *, real_user: Path, need_idle_s: float = IDLE_NEEDE
     ok, idle = wait_for_idle(ops, need_idle_s, idle_until, log=log)
     checks.append(Check("person_idle", ok, f"idle {idle} s, need {need_idle_s:.0f}"))
     free = ops.disk_free_gb(rig.root)
-    checks.append(Check("disk_free", free >= DISK_NEEDED_GB,
-                        f"{free:.1f} GB free, need {DISK_NEEDED_GB:.0f}"))
+    checks.append(Check("disk_free", free >= min_disk_gb,
+                        f"{free:.1f} GB free, need {min_disk_gb:g} (--min-disk-gb)"))
     if check_claude:
-        good, detail = ops.claude_check()
-        checks.append(Check("claude_cli_json", good, detail))
-    checks.append(Check("spend_cap_set", bool(spend_cap_usd and spend_cap_usd > 0),
-                        f"cap {spend_cap_usd} USD" if spend_cap_usd else "no --spend-cap-usd given"))
+        good, detail = ops.claude_check(spend_cap_usd=spend_cap_usd)
+        checks.append(Check("claude_cli_json", good,
+                            detail + (" with --max-budget-usd" if spend_cap_usd else "")))
+    # Named for what it proves: a cap was GIVEN. It reaches the responders as SPEND_CAP_ENV, but no
+    # harness code enforces it yet, so the check must not read as "a cap is in force".
+    checks.append(Check("spend_cap_given", bool(spend_cap_usd and spend_cap_usd > 0),
+                        f"cap {spend_cap_usd} USD, passed to responders as {SPEND_CAP_ENV}; NOT enforced "
+                        "until the responders' claude client reads it" if spend_cap_usd
+                        else "no --spend-cap-usd given"))
     guard = RealFilesGuard(real_user, rig)
     state = rig.read_state()
     if guard.record.is_file() and state.get("launched_since_snapshot") and not state.get("clean_teardown"):
@@ -1585,7 +1598,10 @@ class Night:
             argv = [sys.executable, "-m", "hoi4_harness.cli", "baked", "--tag", tag, "--player", player,
                     "--chat", "--game-dir", str(self.args.game_dir),
                     "--run-dir", str(self.rig.root / "runs" / tag.lower())]
-            pid = self.ops.start_child(argv, self.rig.env(), REPO, self.rig.evidence / f"baked-{tag}.out")
+            env = self.rig.env()
+            if getattr(self.args, "spend_cap_usd", None):
+                env[SPEND_CAP_ENV] = f"{self.args.spend_cap_usd:g}"
+            pid = self.ops.start_child(argv, env, REPO, self.rig.evidence / f"baked-{tag}.out")
             self.book.add(pid, "responder", Path(sys.executable).name)
             self.log(f"rig: responder {tag} (vs {player}) pid {pid}")
 
@@ -1861,6 +1877,8 @@ def write_report(rig: Rig, *, checks: Sequence[Check] = (), probes: dict | None 
                   "## Fog", "", f"{night.scenarios['S3'].note}", "",
                   f"Watchdog: {len(night.watchdog_failures)} lost "
                   f"({'; '.join(night.watchdog_failures) or 'none'})", "",
+                  f"Spend cap: {getattr(night.args, 'spend_cap_usd', None)} USD passed to the responders as "
+                  f"{SPEND_CAP_ENV}; not enforced by the harness (no code reads it yet).", "",
                   f"Screenshots failed: {len(night.shot_failures)}"
                   + (f" (last: {night.shot_failures[-1]})" if night.shot_failures else ""),
                   ""]
@@ -1912,7 +1930,7 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
             idle_until = _clock_time(ops.now(), args.idle_until) if args.idle_until else None
             checks = preflight(rig, ops, real_user=real_user, idle_until=idle_until,
                                check_claude=not args.no_claude_check,
-                               spend_cap_usd=args.spend_cap_usd, log=log)
+                               spend_cap_usd=args.spend_cap_usd, min_disk_gb=args.min_disk_gb, log=log)
             if not all(c.ok for c in checks):
                 stopped = "Phase 0: " + "; ".join(f"{c.name}: {c.detail}" for c in checks if not c.ok)
                 return 2
@@ -2031,6 +2049,7 @@ def build_parser() -> argparse.ArgumentParser:
     pre.add_argument("--idle-until", metavar="HH:MM", help="wait for idle until this time, then fail")
     pre.add_argument("--no-claude-check", action="store_true")
     pre.add_argument("--spend-cap-usd", type=float)
+    pre.add_argument("--min-disk-gb", type=float, default=DISK_NEEDED_GB)
 
     build = sub.add_parser("build", help="make the rig folder")
     build.add_argument("--save", type=Path, action="append", help="start save(s); the first is loaded")
@@ -2066,7 +2085,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--reflex-rule")
     run.add_argument("--reflex-state")
     run.add_argument("--no-claude-check", action="store_true")
-    run.add_argument("--spend-cap-usd", type=float)
+    run.add_argument("--spend-cap-usd", type=float,
+                     help=f"passed to the claude check and to responders as {SPEND_CAP_ENV}; "
+                          "not enforced by the harness yet (see the report)")
+    run.add_argument("--min-disk-gb", type=float, default=DISK_NEEDED_GB)
     return parser
 
 
@@ -2093,7 +2115,8 @@ def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] 
         rig.root.mkdir(parents=True, exist_ok=True)
         until = _clock_time(ops.now(), args.idle_until) if args.idle_until else None
         checks = preflight(rig, ops, real_user=real_user, need_idle_s=args.min_idle, idle_until=until,
-                           check_claude=not args.no_claude_check, spend_cap_usd=args.spend_cap_usd, log=out)
+                           check_claude=not args.no_claude_check, spend_cap_usd=args.spend_cap_usd,
+                           min_disk_gb=args.min_disk_gb, log=out)
         out(json.dumps([asdict(c) for c in checks], indent=2))
         return 0 if all(c.ok for c in checks) else 2
     if args.command == "build":
