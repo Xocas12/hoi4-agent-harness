@@ -311,3 +311,19 @@ def test_revised_rule_does_not_inherit_old_progress():
     twice = {"rules": [{"id": "twice", "do": [ALLY_FIN, ALLY_FIN]}]}
     t3 = baked.compile_plan(twice, "SOV", FakeChannel()).files[baked.effects_file("SOV")]
     assert len({f for f in flags(t3) if "_o" in f and not f.endswith("_on")}) == 2
+
+
+def test_a_chat_revision_gets_one_go_at_what_was_refused(tmp_path):
+    """Live 12-16 a revision lost an order and the model was never told."""
+    log = ChatLog(tmp_path / "chat.jsonl")
+    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
+    log.post("person", "SOV", "will you trade?")
+    bad = {"reply": "Sure.", "rules": [
+        {"id": "t", "do": [{"name": "take_decision", "arguments": {"decision_id": "nope"}}]},
+        {"id": "u", "do": [ALLY_FIN]}]}
+    good = {"rules": [{"id": "t", "do": [ALLY_FIN]}], "summary": "fixed"}
+    client = Client(bad, good)
+    plan, reply = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", {"rules": []},
+                                  tmp_path / "mod", run_dir=tmp_path / "run")
+    assert reply == "Sure." and plan["rules"] == good["rules"]
+    assert "could not be compiled" in client.asked[1] and "nope" in client.asked[1]

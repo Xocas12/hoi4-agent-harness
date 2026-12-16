@@ -688,6 +688,18 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
     reply = " ".join(str(data.get("reply") or "").split()) or "..."
     if data.get("rules"):
         compiled = compile_plan(data, tag, channel)
+        if compiled.refused:
+            # Live 12-16 a revision lost an order ("'sell' is not a market steer") and the model
+            # was never told. One go at the refused parts, as make_plan gives the first plan.
+            fix = (f"You revised your plan to:\n{json.dumps(data.get('rules'))}\n\nThese parts "
+                   "could not be compiled and were left out:\n- " + "\n- ".join(compiled.refused)
+                   + '\n\nReply with one JSON object: {"rules": [...the whole plan, fixed...], '
+                   '"summary": "..."}')
+            again = ask(client, tag, player, fix, instructions, sheet)
+            if isinstance(again, dict) and again.get("rules"):
+                retried = compile_plan(again, tag, channel)
+                if len(retried.refused) < len(compiled.refused) and retried.rules:
+                    data, compiled = {**data, **again}, retried
         if compiled.rules:
             plan = {"rules": data["rules"], "summary": data.get("summary", "")}
             if mod_dir is not None:

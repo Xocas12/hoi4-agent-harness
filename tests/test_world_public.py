@@ -122,3 +122,4 @@ def test_the_model_can_look_before_it_answers():
     client = Client(*([{"look": [{"view": "battles"}]}] * (baked.LOOK_ROUNDS + 1)))
     baked.ask_looking(client, "SOV", "GER", "x", None, "", lambda v, i: {})
     assert len(client.asked) == baked.LOOK_ROUNDS + 1 and "answer now" in client.asked[-1]
+
