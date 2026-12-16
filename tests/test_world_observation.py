@@ -148,8 +148,9 @@ def test_the_brief_section_and_the_query_views(save, grid):
     text = "\n".join(W.brief_lines(pic, layer=grid))
     assert text.startswith("Forces and map (save of 1936-03-01")
     assert "Army: 3 divisions" in text
-    assert "Industry: 7 civ / 3 mil / 0 dock; producing infantry_equipment_1 x3" in text
-    assert "state 11 [plains]: 2 (2 Infantry) org 55, manpower 90%, dug in 6 | facing 2" in text
+    assert ("Industry: 7 civ / 3 mil / 0 dock; military factories running 3 of 3 requested; lines "
+            "running/requested @efficiency: infantry_equipment_1 3/3") in text
+    assert "state 11 [plains]: 2 (2 Infantry) org 55, manpower 90%, dug in 6 | facing 2 GER" in text
     # SWE and GER are at peace in this save: neighbours seen are "at the border", not "in
     # contact" (a model read "in contact" as a war, overnight campaign 2026-11-22)
     assert "GER: divisions 5 (3 at the border, at peace); factories 23 civ / 17 mil / 0 dock" in text
@@ -161,7 +162,7 @@ def test_the_brief_section_and_the_query_views(save, grid):
     assert state["held_by"] == "GER" and [d["province"] for d in state["enemy_seen"]] == [7, 7]
     assert [d["province"] for d in W.query(pic, "state", "13")["enemy_seen"]] == [12]
     assert W.query(pic, "country", "GER")["divisions"] == "5"
-    assert W.query(pic, "country", "ITA")["known"] is False
+    assert W.query(pic, "country", "ITA")["exists"] is False      # owns no state in this save
     assert "error" in W.query(pic, "nonsense", None)
 
 

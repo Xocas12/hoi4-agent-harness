@@ -406,7 +406,10 @@ def test_diplomacy_wars_with_score_guarantees_puppets_and_lend_lease(save, grid)
     ger = ask(world, grid, "diplomacy", "GER", EXACT)
     assert ger["wars"]["SWE"]["score_ours"] == {"province_capture": 5.0}
     assert ger["treaties"]["AUS"]["guarantee"]["direction"] == "to"
-    assert ger["faction"] == ["GER", "ITA"] and ger["towards_you"] == {"opinion": -10, "attitude": "hostile"}
+    # GER's page: GER's opinion of SWE (its own block) beside SWE's of GER; no AI attitude
+    assert ger["faction"] == ["GER", "ITA"]
+    assert ger["opinion"] == {"their_opinion_of_you": -10, "your_opinion_of_them": -10}
+    assert "attitude" not in str(ger)
 
 
 # --- politics --------------------------------------------------------------------------------------
@@ -541,14 +544,14 @@ def test_own_air_wings_by_type_base_and_mission(save, grid):
 
 def test_economy_stockpile_what_divisions_hold_and_trade(save, grid):
     economy = ask(world_of(save, grid), grid, "economy")
-    assert economy["fuel"] == {"stock": 1200, "max": 5000, "gain": 2.0, "cost": 0.5}
+    assert economy["fuel"] == {"stock": 1200, "max": 5000}          # the save's gain/cost are wrong
     assert economy["manpower"] == {"available": 1500, "population_not_yet_recruitable": 15000}
     assert economy["convoys"] == 40 and economy["command_power"] == 14.2
     assert economy["stockpile"] == {"infantry_equipment_1": 3200, "artillery_equipment_1": 40}
     assert economy["in_service"] == {"infantry_equipment_1": 90}
     assert economy["industrial_organisations"] == ["Bofors organization"]
-    assert economy["trade_routes"] == [{"partner": "GER", "direction": "export", "sea": True,
-                                        "from_state": 10, "to_state": 12}]
+    # delivery_routes are cached paths, not trade: no export block here, so no deals
+    assert "trade_routes" not in economy and economy["trade"]["exports"] == "none"
     assert economy["occupation_law"] == "military_governor_occupation"
 
 
