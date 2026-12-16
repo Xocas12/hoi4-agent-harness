@@ -95,7 +95,16 @@ def test_compile_rules_cost_and_refusals():
     assert text.count("{") == text.count("}") and hooks.count("{") == hooks.count("}")
 
 
-def test_install_and_uninstall(tmp_path):
+@pytest.fixture
+def no_plugin_files(monkeypatch):
+    """The plan's own files only: a feature module's files (hooks.MOD_FILES) are its own tests'."""
+    from hoi4_harness import hooks
+
+    monkeypatch.setattr(hooks, "MOD_FILES", [])
+    monkeypatch.setattr(hooks, "_loaded", True)
+
+
+def test_install_and_uninstall(tmp_path, no_plugin_files):
     compiled = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "SOV", FakeChannel())
     written = baked.install(compiled, tmp_path)
     assert {p.relative_to(tmp_path).as_posix() for p in written} == {baked.effects_file('SOV'),
@@ -264,7 +273,7 @@ def test_game_news_and_speaking_first(tmp_path):
     assert "war: GER and POL" in talk.asked[0]
 
 
-def test_two_ai_countries_have_their_own_files(tmp_path):
+def test_two_ai_countries_have_their_own_files(tmp_path, no_plugin_files):
     (tmp_path / "common" / "scripted_effects").mkdir(parents=True)
     legacy = tmp_path / baked.LEGACY_FILES[0]
     legacy.write_text("llm_bridge_plan_rules = { }", encoding="utf-8")
