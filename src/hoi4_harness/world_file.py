@@ -736,7 +736,7 @@ def wars_section(c: Sources) -> Section:
     civil = []
     for tag, country in sorted(c.public.countries.items()):
         if (c.public.alive(tag) and country.original_tag and country.original_tag != tag
-                and country.civil_war_target):
+                and country.civil_war_target and c.public.at_war(tag, country.original_tag)):
             civil.append(f"- in {c.names.get(country.original_tag, country.original_tag)}: "
                          f"{c.name(country.civil_war_target)} against {c.name(tag)}")
     lines += civil or ["- none"]
