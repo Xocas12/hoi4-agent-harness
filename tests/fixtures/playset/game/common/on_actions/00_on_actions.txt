@@ -22,4 +22,9 @@ on_actions = {
 	on_nuke_drop = { }
 	on_operative_captured = { }
 	on_ruling_party_change = { }
+	# The live front's owner sweep (llm_bridge_live.txt) also runs after these; 1.20 documents
+	# them at common/on_actions/_documentation.md:43, :47 and :48.
+	on_civil_war_end = { }
+	on_release_as_free = { }
+	on_release_as_puppet = { }
 }

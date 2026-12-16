@@ -1178,7 +1178,9 @@ class WorldWatch:
         data = world.__dict__.pop("_bytes", None)
         now = facts(world, self.names, self.start_owners)
         shown = shown_names(world, self.names)
-        SHOWN.update({t: display_name(world, self.names, t) for t in world.countries})
+        # Only real names: with no localisation display_name is the bare tag, and keeping that
+        # made world.country_label say "GER (GER)" (and leaked between tests via this global).
+        SHOWN.update({t: n for t in world.countries if (n := display_name(world, self.names, t)) != t})
         parts = brief_sections(world, self.names, self.other, self.start_owners, self.labels,
                                me=self.me)
         text = "\n".join(parts[k] for k in SECTIONS if parts[k])
