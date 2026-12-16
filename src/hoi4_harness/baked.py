@@ -816,7 +816,7 @@ def game_context(user_dir: Path | None, game_dir: Path, index, tag: str, player:
     own = OwnView(index, tag, player, live)
     watch = WorldWatch(Path(user_dir) / "save games", Path(game_dir), player, own=own.brief,
                        own_query=own.query, me=tag, focus_view=focus_view(index, tag),
-                       spirits=Spirits(index), index=index)
+                       spirits=Spirits(index), index=index, state=own._state)
     if not watch.check(settle_seconds=0):
         return None, None
     live_text = live.text() if live is not None else None
@@ -1158,7 +1158,8 @@ class OwnView:
 
         state = self.live.state() if self.live is not None else None
         if state is None or not getattr(state, "country", None):
-            state = GameState(country=self.tag)
+            # No live game: the date is not known (the default 1936-01-01 refused every real save).
+            state = GameState(country=self.tag, unknown_fields=["date"])
         return state
 
     def brief(self, path: Path) -> str:

@@ -59,7 +59,7 @@ def test_reads_the_public_world():
             "(D04, neutrality)") in facts
     assert "Latvia rebels (D04, neutrality) at war with Latvia (LAT) (since 1937.1.20)" in facts
     assert "civil war in Latvia: Latvia (LAT) against Latvia rebels (D04, neutrality)" in facts
-    assert "Russia (SOV) has as a subject Latvia (LAT)" in facts
+    assert "Russia (SOV) has as a subject Latvia (LAT) (puppet)" in facts
     brief = P.brief(world, NAMES, "GER")
     about, elsewhere = brief.split("Elsewhere:")
     assert "volunteer division" in about and "GER_bribe_senior_officers" in about
@@ -129,7 +129,9 @@ def test_government_comes_first_and_says_what_the_game_shows():
     save = SAVE.replace(b'\tSOV={\n', b'\tSOV={\n\t\tfocus={ completed="SOV_left_opposition_coup" '
                                          b'current="SOV_vanguard" }\n', 1)
     save = save.replace(b'\tPOL={', b'\tD07={ original_tag="SOV" civil_war_target="SOV" '
-                                     b'politics={ ruling_party=communism } units={ division={ } } }\n\tPOL={')
+                                     b'politics={ ruling_party=communism } units={ division={ } }\n'
+                                     b'\t\tdiplomacy={ active_relations={ SOV={ war_relation={ first="D07" '
+                                     b'second="SOV" start_date="1937.5.1.1" } } } } }\n\tPOL={')
     world = P.parse(save)
     politics = {"ruling_party": "communism", "parties": {"communism": 88.0},
                 "leaders": {"communism": "Ivan Smirnov (marxism)"}, "spirits": ["SOV_x"]}
