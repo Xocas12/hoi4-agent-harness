@@ -927,13 +927,16 @@ class LiveView:
 
 
 class OwnView:
-    """The country's own picture from a save (world.py: its army, fronts, economy, what its intel
-    shows of others), and the drill-down views a player opens on screen, from the same save."""
+    """The country's own picture from the newest save, through the rival harness's observer
+    (world.WorldObserver): army, fronts and their history, attack odds, pockets, economy, what its
+    intel shows of others, the game AI's intentions, and the events that fired since the last save
+    or are about to. ``query`` answers the drill-down views a player opens on screen."""
 
-    def __init__(self, index, tag: str, other: str, live: LiveView | None = None):
+    def __init__(self, index, tag: str, other: str, live: LiveView | None = None,
+                 run_dir: Path | None = None):
         self.index, self.tag, self.other = index, tag.upper(), other.upper()
-        self.live = live
-        self.pic = None
+        self.live, self.run_dir = live, run_dir
+        self.observer = None
         self._layer: object = False
 
     @property
@@ -947,23 +950,31 @@ class OwnView:
                 self._layer = None
         return self._layer
 
+    def _state(self):
+        from .types import GameState
+
+        state = self.live.state() if self.live is not None else None
+        if state is None or not getattr(state, "country", None):
+            state = GameState(country=self.tag)
+        return state
+
     def brief(self, path: Path) -> str:
         from . import world as W
 
-        found = W.read_world(path, self.tag, layer=self.layer, also=(self.other,))
-        # The intel table from the mod's weekly lines: without it every foreign army, economy
-        # and navy read "unknown" (the 12-16 wiki checklist's first gap).
-        intel = W.intel_from(self.live.state()) if self.live is not None else {}
-        self.pic = W.picture(found, self.tag, intel, self.layer)
-        return "Your own country:\n" + "\n".join(W.brief_lines(self.pic, self.index, self.layer))
+        if self.observer is None:
+            self.observer = W.WorldObserver(self.tag, Path(path).parent, index=self.index,
+                                            layer=self.layer, others=(self.other,),
+                                            run_dir=self.run_dir)
+        lines = self.observer.brief_lines(self._state())
+        if self.observer.error:
+            lines.append(f"(the save could not be read in full: {self.observer.error})")
+        return "Your own country:\n" + "\n".join(lines)
 
     def query(self, view: str, ident: str | None) -> dict:
-        from . import world as W
-
-        if self.pic is None:
+        if self.observer is None:
             return {"error": "no save of this campaign has been read yet (the game autosaves "
                              "monthly)"}
-        return W.query(self.pic, view, ident, self.index, self.layer, 60)
+        return self.observer.query(self._state(), view, ident, 60)
 
 
 #: The screens the model can open before it answers, and how many rounds of looking it gets.
