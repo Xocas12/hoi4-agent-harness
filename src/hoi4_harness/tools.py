@@ -1,0 +1,896 @@
+"""The baked AI player's tools: one definition, rendered for MCP (the CLI) and for the SDK.
+
+Before this module the order surface was a list of schemas pasted into the prompt, and the model
+learned what was refused only after it had told the person it acted (research-tooling.md section
+5). Here every order kind is a tool that checks its arguments and returns the compile result in
+the same loop:
+
+* ``validate(kind, args)`` checks the arguments against the kind's schema first and names the
+  path and the expected shape (``battalions[0]: expected an object {type: string, count: integer
+  1..25}, got a string``), so a missing field is never a ``bad arguments ('level')`` KeyError;
+* ``ToolHost.call`` then runs the compile function the turn engine injects
+  (``compile_fn(tag, order) -> {accepted, pp_cost, lines} | {refused, reason}``) and returns
+  either result as text the model can act on;
+* ``add_rule`` checks every order of a rule and stages the rule only when all of them compile:
+  the turn engine reads what was staged with ``ToolHost.changes()``;
+* the four kinds that always refuse (``CANNOT_DO``) are not tools; their reasons are one
+  reference file (``cannot_do_text()``), and ``declare_war`` is gone from ``diplomacy_act``.
+
+A result never says an order ran. It says when it can: within about a game hour on the live
+channel, otherwise at the next launch (the rule is then checked every game hour).
+
+The MCP server (hoi4_mcp.py) runs in its own process, started by ``claude.exe``; it forwards each
+call to a ``ToolServer`` in the harness process (a localhost socket with a token), where the
+compile function and the plan live. ``make_mcp_config`` writes the config the CLI loads.
+"""
+
+from __future__ import annotations
+
+import copy
+import difflib
+import json
+import os
+import re
+import secrets
+import socket
+import socketserver
+import sys
+import threading
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .actions.registry import ToolSpec
+
+__all__ = [
+    "CANNOT_DO", "CHAT_SCHEMA", "PLAN_SCHEMA", "RULE_SCHEMA", "Outcome", "ToolHost", "ToolServer",
+    "ToolSpec", "cannot_do_text", "chat_specs", "check", "compile_with_channel", "kinds",
+    "make_mcp_config", "order_schema", "order_specs", "shape", "to_mcp", "to_sdk", "validate",
+    "write_reference", "write_views",
+]
+
+#: Kinds that exist only to be refused: not offered as tools, explained in reference/cannot_do.md.
+CANNOT_DO = ("unlock_mio_trait", "attach_mio_policy", "air_mission", "recruit_operative")
+#: Values taken out of an order's enum because the order always refuses them, with the reason.
+REMOVED_VALUES: dict[str, dict[str, dict[str, str]]] = {
+    "diplomacy_act": {"action": {"declare_war": (
+        "declaring war has no faithful effect: a player needs a justified war goal first. Use "
+        "diplomacy_act action=justify_war_goal, then set_ai_directive directive=prepare_war or "
+        "declare_war: the game's AI declares when the goal is ready")}},
+}
+#: Proper JSON Schemas for plugin orders whose registered parameters are an example, not a schema.
+SCHEMA_OVERRIDES: dict[str, dict] = {
+    "design_equipment": {
+        "type": "object",
+        "properties": {
+            "kind": {"type": "string", "enum": ["tank", "ship", "plane"]},
+            "base": {"type": "string", "description": "Chassis type id (a type, not an archetype; "
+                                                      "see the designs view)."},
+            "name": {"type": "string", "maxLength": 40},
+            "modules": {"type": "object", "additionalProperties": {"type": "string"},
+                        "description": "{slot: module id or \"empty\"}, changed from the parent."},
+            "upgrades": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0},
+                         "description": "{upgrade: level}, only up."},
+            "parent": {"type": ["string", "integer"], "description": "A design of the same chassis, "
+                                                                     "by version or name."},
+            "obsolete_older": {"type": "boolean"}},
+        "required": ["kind", "base", "name"], "additionalProperties": False},
+    "edit_template": {
+        "type": "object",
+        "properties": {
+            "template": {"type": "string", "description": "The template's name."},
+            "add_battalions": {"type": "array", "items": {
+                "type": "object", "properties": {"type": {"type": "string"},
+                                                 "count": {"type": "integer", "minimum": 1,
+                                                           "maximum": 25}},
+                "required": ["type", "count"], "additionalProperties": False}},
+            "add_support": {"type": "array", "items": {"type": "string"}}},
+        "required": ["template"], "additionalProperties": False},
+}
+FOCUS_SCHEMA = {
+    "type": "object",
+    "properties": {"focuses": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                               "description": "Focus ids, in the order you want them."}},
+    "required": ["focuses"], "additionalProperties": False}
+EVENT_SCHEMA = {
+    "type": "object",
+    "properties": {"events": {"type": "object", "minProperties": 1,
+                              "additionalProperties": {"type": ["integer", "string"]},
+                              "description": "{event id: option number from 1, or the option's "
+                                             "name}"}},
+    "required": ["events"], "additionalProperties": False}
+FOCUS_DESCRIPTION = ("The national focuses you want, in the order you want them; the game's AI then "
+                     "takes these over any other it could take (a later set_focus_path replaces the "
+                     "path).")
+EVENT_DESCRIPTION = ("How you answer event windows, decided ahead: the option you pick in each (a "
+                     "number from 1, or the option's name), for country and news events. Events left "
+                     "out are answered by the game's AI.")
+
+_RULE_ID = "^[A-Za-z0-9_]{1,40}$"
+CONDITION = {"type": ["object", "array"],
+             "description": "A condition: an object with one key (see reference/conditions.md), "
+                            "or a list meaning all of them. Omit for always."}
+ORDER_ITEM = {"type": "object",
+              "properties": {"name": {"type": "string", "description": "The order kind."},
+                             "arguments": {"type": "object"}},
+              "required": ["name"]}
+RULE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string", "description": "letters, digits and _, up to 40"},
+        "when": CONDITION,
+        "every_weeks": {"type": "integer", "minimum": 1, "maximum": 52},
+        "do": {"type": "array", "items": ORDER_ITEM, "minItems": 1},
+        "why": {"type": "string"}},
+    "required": ["id", "do"]}
+MESSAGES = {"type": "array", "items": {
+    "type": "object", "properties": {"to": {"type": "string", "description": "A tag, or "
+                                                                             "\"person\""},
+                                     "text": {"type": "string"}},
+    "required": ["to", "text"]}}
+#: A chat answer: what to say and to whom, whether a plan job should run, and small rule edits.
+CHAT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "messages": MESSAGES,
+        "wants_plan_change": {"type": "boolean"},
+        "rules": {"type": "array", "items": RULE_SCHEMA},
+        "drop": {"type": "array", "items": {"type": "string"}}},
+    "required": ["messages", "wants_plan_change"]}
+#: A plan answer: the rules added or changed, the ids dropped, the plan in a few sentences.
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "rules": {"type": "array", "items": RULE_SCHEMA},
+        "drop": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"},
+        "messages": MESSAGES},
+    "required": ["rules", "summary"]}
+
+
+# --- the order kinds -------------------------------------------------------------------------
+
+
+def _sources() -> dict[str, tuple[str, dict]]:
+    """Every order kind a plan can hold: ``{kind: (description, parameters as registered)}``."""
+    from . import baked, baked_effects, hooks
+    from .actions import catalog
+
+    hooks.load()
+    out: dict[str, tuple[str, dict]] = {}
+    for name in baked.ACTIONS:
+        spec = catalog.get(name)
+        if spec is not None:
+            out[name] = (spec.description, spec.parameters)
+    for name, order in hooks.ORDERS.items():
+        out[name] = (order.description, order.parameters)
+    for name, order in baked_effects.ORDERS.items():
+        out[name] = (order.description, order.parameters)
+    out[baked.FOCUS_ORDER] = (FOCUS_DESCRIPTION, FOCUS_SCHEMA)
+    out[baked.EVENT_ORDER] = (EVENT_DESCRIPTION, EVENT_SCHEMA)
+    return out
+
+
+def kinds(include_refused: bool = False) -> list[str]:
+    """Every order kind, in the order the plan prompt lists them (``CANNOT_DO`` only on request)."""
+    return [k for k in _sources() if include_refused or k not in CANNOT_DO]
+
+
+def order_schema(kind: str) -> dict:
+    """The kind's parameters as a JSON Schema: overrides applied, removed values taken out."""
+    sources = _sources()
+    if kind not in sources:
+        raise KeyError(kind)
+    description, params = sources[kind]
+    schema = copy.deepcopy(SCHEMA_OVERRIDES.get(kind) or params)
+    if schema.get("type") != "object" or "properties" not in schema:
+        schema = {"type": "object", "properties": {}, "additionalProperties": True}
+    schema.setdefault("required", [])
+    for arg, removed in REMOVED_VALUES.get(kind, {}).items():
+        prop = schema["properties"].get(arg)
+        if isinstance(prop, dict) and "enum" in prop:
+            prop["enum"] = [v for v in prop["enum"] if v not in removed]
+    return schema
+
+
+def _description(kind: str) -> str:
+    description = _sources()[kind][0]
+    if kind == "diplomacy_act":
+        description += (" (No declare_war: justify a war goal with justify_war_goal and let the "
+                        "game's AI declare through set_ai_directive.)")
+    if kind == "dismantle_faction":
+        description += " Permanent: confirm must be true."
+    return description
+
+
+# --- validation ------------------------------------------------------------------------------
+
+_TYPES: dict[str, type | tuple[type, ...]] = {
+    "string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list,
+    "object": dict, "null": type(None)}
+_ARTICLE = {"object": "an object", "array": "a list", "integer": "an integer", "string": "a string",
+            "number": "a number", "boolean": "true or false", "null": "null"}
+
+
+def _type_name(value) -> str:
+    if isinstance(value, bool):
+        return "true or false"
+    for name in ("string", "integer", "number", "array", "object"):
+        if isinstance(value, _TYPES[name]):
+            return _ARTICLE[name]
+    return "null" if value is None else type(value).__name__
+
+
+def _is(value, expected: str) -> bool:
+    if expected in ("integer", "number") and isinstance(value, bool):
+        return False
+    if expected == "integer" and isinstance(value, float) and value.is_integer():
+        return True
+    py = _TYPES.get(expected)
+    return py is not None and isinstance(value, py)
+
+
+def shape(schema: dict, depth: int = 0) -> str:
+    """A schema in one short line: ``{technology: string, level: "first"|"clear", note?: string}``."""
+    if not isinstance(schema, dict):
+        return "any"
+    if "const" in schema:
+        return json.dumps(schema["const"])
+    if "enum" in schema:
+        values = [json.dumps(v) for v in schema["enum"]]
+        return "|".join(values[:12]) + ("|..." if len(values) > 12 else "")
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        return " or ".join(shape({**schema, "type": k}, depth) for k in kind)
+    if kind == "object" or "properties" in schema:
+        props = schema.get("properties") or {}
+        extra = schema.get("additionalProperties")
+        if not props and isinstance(extra, dict):
+            return "{<key>: " + shape(extra, depth + 1) + "}"
+        if depth > 2:
+            return "{...}"
+        required = set(schema.get("required") or [])
+        parts = [f"{k}{'' if k in required else '?'}: {shape(v, depth + 1)}" for k, v in props.items()]
+        return "{" + ", ".join(parts) + "}"
+    if kind == "array":
+        return "[" + shape(schema.get("items") or {}, depth + 1) + "]"
+    if kind in ("integer", "number"):
+        low, high = schema.get("minimum"), schema.get("maximum")
+        if low is not None and high is not None:
+            return f"{kind} {low:g}..{high:g}"
+        if low is not None:
+            return f"{kind} >= {low:g}"
+        if high is not None:
+            return f"{kind} <= {high:g}"
+    return str(kind or "any")
+
+
+def check(value, schema: dict, path: str = "") -> list[str]:
+    """Problems with ``value`` against ``schema`` (the JSON Schema subset the orders use), each
+    naming the path and what was expected. Empty means valid."""
+    where = path or "arguments"
+    if not isinstance(schema, dict) or not schema:
+        return []
+    kind = schema.get("type")
+    if kind:
+        allowed = kind if isinstance(kind, list) else [kind]
+        if not any(_is(value, k) for k in allowed):
+            return [f"{where}: expected {shape(schema)}, got {_type_name(value)}"
+                    + (f" {json.dumps(value)[:40]}" if isinstance(value, (str, int, float))
+                       and not isinstance(value, bool) else "")]
+    if "const" in schema and value != schema["const"]:
+        return [f"{where}: must be {json.dumps(schema['const'])}, got {json.dumps(value)[:40]}"]
+    if "enum" in schema and value not in schema["enum"]:
+        close = difflib.get_close_matches(str(value), [str(v) for v in schema["enum"]], n=1)
+        hint = f" (did you mean {close[0]!r}?)" if close else ""
+        return [f"{where}: {json.dumps(value)[:40]} is not one of {shape({'enum': schema['enum']})}"
+                + hint]
+    errors: list[str] = []
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            errors.append(f"{where}: {value:g} is below the minimum {schema['minimum']:g}")
+        if "maximum" in schema and value > schema["maximum"]:
+            errors.append(f"{where}: {value:g} is above the maximum {schema['maximum']:g}")
+    if isinstance(value, str):
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            errors.append(f"{where}: longer than {schema['maxLength']} characters")
+        if "minLength" in schema and len(value) < schema["minLength"]:
+            errors.append(f"{where}: shorter than {schema['minLength']} characters")
+        if "pattern" in schema and not re.search(schema["pattern"], value):
+            errors.append(f"{where}: {value[:40]!r} does not match {schema['pattern']}")
+    if isinstance(value, list):
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            errors.append(f"{where}: needs at least {schema['minItems']} item(s), got {len(value)}")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            errors.append(f"{where}: at most {schema['maxItems']} item(s), got {len(value)}")
+        if isinstance(schema.get("items"), dict):
+            for i, item in enumerate(value):
+                errors += check(item, schema["items"], f"{where}[{i}]")
+    if isinstance(value, dict):
+        props = schema.get("properties") or {}
+        prefix = f"{path}." if path else ""
+        if "minProperties" in schema and len(value) < schema["minProperties"]:
+            errors.append(f"{where}: needs at least {schema['minProperties']} field(s); expected "
+                          f"{shape(schema)}")
+        for name in schema.get("required") or []:
+            if name not in value:
+                errors.append(f"{prefix}{name}: missing (required, {shape(props.get(name, {}))})")
+        extra = schema.get("additionalProperties", True)
+        for name, item in value.items():
+            if name in props:
+                errors += check(item, props[name], f"{prefix}{name}")
+            elif extra is False:
+                close = difflib.get_close_matches(str(name), list(props), n=1)
+                hint = f" (did you mean {close[0]!r}?)" if close else ""
+                errors.append(f"{prefix}{name}: unknown field{hint}; the fields are "
+                              f"{', '.join(props) or '(none)'}")
+            elif isinstance(extra, dict):
+                errors += check(item, extra, f"{prefix}{name}")
+    return errors
+
+
+def _cannot_do_reason(kind: str) -> str:
+    from . import hooks
+
+    hooks.load()
+    order = hooks.ORDERS.get(kind)
+    if order is None:
+        return "it cannot be ordered"
+    try:
+        order.fn({}, "TAG", None)
+    except ValueError as exc:
+        return str(exc)
+    return order.description
+
+
+def validate(kind: str, args) -> list[str]:
+    """Why ``args`` cannot be an order of ``kind`` (empty: the shape is right; the compile still
+    checks the values against the game). Every message names the field and the expected shape."""
+    sources = _sources()
+    if kind in CANNOT_DO:
+        return [f"{kind} cannot be ordered: {_cannot_do_reason(kind)} (reference/cannot_do.md)"]
+    if kind not in sources:
+        close = difflib.get_close_matches(str(kind), list(sources), n=3)
+        hint = f" Did you mean: {', '.join(close)}?" if close else ""
+        return [f"{kind!r} is not an order kind.{hint} The kinds are in reference/orders.md."]
+    schema = order_schema(kind)
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return [f"arguments: expected an object {shape(schema)}, got {_type_name(args)}"]
+    for arg, removed in REMOVED_VALUES.get(kind, {}).items():
+        if args.get(arg) in removed:
+            return [f"{arg}: {args[arg]!r} cannot be ordered: {removed[args[arg]]}"]
+    errors = check(args, schema)
+    if errors:
+        errors.append(f"expected: {kind} {shape(schema)}")
+    return errors
+
+
+# --- tool specs ------------------------------------------------------------------------------
+
+def _timing(live: bool) -> str:
+    return ("takes effect within ~1 game hour (live channel)" if live
+            else "takes effect at next launch, rule checked hourly")
+
+
+def _meta_specs(tag: str) -> list[ToolSpec]:
+    return [
+        ToolSpec("add_rule",
+                 f"Add a rule to {tag}'s plan, or replace the rule with this id: when the condition "
+                 "holds, the orders run (each order is {name, arguments}, as the order tools take "
+                 "them). Every order is checked now; the rule is staged only if all of them "
+                 "compile, otherwise the refusals come back for you to fix. A staged rule is not "
+                 "done: it takes effect when the game picks it up.",
+                 {"type": "object",
+                  "properties": {"id": {"type": "string", "pattern": _RULE_ID,
+                                        "description": "letters, digits and _, up to 40"},
+                                 "when": CONDITION,
+                                 "every_weeks": {"type": "integer", "minimum": 1, "maximum": 52,
+                                                 "description": "Run again every N weeks while the "
+                                                                "condition holds."},
+                                 "do": {"type": "array", "items": ORDER_ITEM, "minItems": 1},
+                                 "why": {"type": "string"}},
+                  "required": ["id", "do"], "additionalProperties": False}),
+        ToolSpec("drop_rule", f"Take a rule out of {tag}'s plan by id.",
+                 {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"],
+                  "additionalProperties": False}),
+        ToolSpec("plan", f"{tag}'s plan: the rules in force, the ones staged or dropped this turn, "
+                         "what was refused, and when changes take effect.",
+                 {"type": "object", "properties": {}, "required": [], "additionalProperties": False}),
+        ToolSpec("look", "Open a game screen that is not a file in the tree (odds, focus <id>, "
+                         "event <id>, and the plugin views). Most screens are files: Read them.",
+                 {"type": "object", "properties": {"view": {"type": "string"},
+                                                   "id": {"type": "string"}},
+                  "required": ["view"], "additionalProperties": False}),
+        ToolSpec("say", "Have a message reach a country by a game event when a condition holds "
+                        "(a promise kept at the right hour, a warning). Staged like a rule.",
+                 {"type": "object", "properties": {"id": {"type": "string", "pattern": _RULE_ID},
+                                                   "to": {"type": "string"},
+                                                   "title": {"type": "string"},
+                                                   "text": {"type": "string"}, "when": CONDITION},
+                  "required": ["id", "to", "text"], "additionalProperties": False}),
+    ]
+
+
+CHECK_ORDER = ToolSpec(
+    "check_order",
+    "Check one order without staging it: {name, arguments}. Returns accepted (with its political "
+    "power cost) or the reason it is refused.",
+    {"type": "object", "properties": {"name": {"type": "string"}, "arguments": {"type": "object"}},
+     "required": ["name"], "additionalProperties": False})
+
+
+def order_specs(tag: str) -> list[ToolSpec]:
+    """The planner's tools: add_rule, drop_rule, plan, look, say, check_order, and one per order
+    kind (which checks and compiles the order; it does not stage it)."""
+    specs = _meta_specs(tag) + [CHECK_ORDER]
+    for kind in kinds():
+        specs.append(ToolSpec(kind, _description(kind) + " Checks the order and returns what it "
+                              "compiles to; it does not run it: put it in add_rule.",
+                              order_schema(kind)))
+    return specs
+
+
+def chat_specs(tag: str) -> list[ToolSpec]:
+    """The chat's tools: few, so the tool block stays small and the reply fast."""
+    return _meta_specs(tag)[:3] + [CHECK_ORDER]
+
+
+def to_mcp(specs: Iterable[ToolSpec]) -> list[dict]:
+    return [{"name": s.name, "description": s.description, "inputSchema": s.parameters} for s in specs]
+
+
+def to_sdk(specs: Iterable[ToolSpec], cache_prefix: bool = True) -> list[dict]:
+    from .agent.llm.anthropic_provider import wire_tools
+
+    return wire_tools(list(specs), cache_prefix)
+
+
+# --- the host: compile, stage, report --------------------------------------------------------
+
+
+@dataclass
+class Outcome:
+    text: str
+    is_error: bool = False
+    data: dict = field(default_factory=dict)
+
+
+def _normalise(result) -> tuple[bool, float, list[str], str]:
+    """``(accepted, pp_cost, lines, reason)`` from a compile_fn result."""
+    if not isinstance(result, dict):
+        return False, 0.0, [], f"the compiler returned {type(result).__name__}, not a result"
+    refused = result.get("refused")
+    if refused or result.get("accepted") is False:
+        reason = result.get("reason") or (refused if isinstance(refused, str) else "") or "refused"
+        return False, 0.0, [], str(reason)
+    return True, float(result.get("pp_cost") or 0.0), list(result.get("lines") or []), ""
+
+
+class ToolHost:
+    """The harness side of the tools for one country: checks, compiles, stages, reports.
+
+    ``compile_fn(tag, order) -> {accepted, pp_cost, lines} | {refused, reason}`` is the turn
+    engine's (baked._order behind it). ``plan`` is the plan in force (``plan_fn`` returns it fresh
+    each call instead), ``look_fn(view, id) -> dict | str`` opens a view, ``say_fn(tag, rule) ->
+    dict`` compiles a say rule, ``condition_fn(when) -> None`` raises ValueError for a bad
+    condition, ``live`` (or a callable) says whether the live channel is up."""
+
+    def __init__(self, tag: str, compile_fn: Callable[[str, dict], dict], *,
+                 plan: dict | None = None, plan_fn: Callable[[], dict] | None = None,
+                 look_fn: Callable[[str, str | None], object] | None = None,
+                 say_fn: Callable[[str, dict], dict] | None = None,
+                 condition_fn: Callable[[object], object] | None = None,
+                 live: bool | Callable[[], bool] = False, look_chars: int = 40000,
+                 log: Callable[[str], None] | None = None):
+        self.tag = tag.upper()
+        self.compile_fn = compile_fn
+        self.plan_in_force = plan or {"rules": []}
+        self.plan_fn = plan_fn
+        self.look_fn = look_fn
+        self.say_fn = say_fn
+        self.condition_fn = condition_fn if condition_fn is not None else _baked_condition
+        self.live = live
+        self.look_chars = look_chars
+        self._log = log or (lambda message: None)
+        self._lock = threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        """Forget what this turn staged (after the turn engine took ``changes()``)."""
+        self.staged: dict[str, dict] = {}
+        self.dropped: list[str] = []
+        self.says: dict[str, dict] = {}
+        self.refused: list[str] = []
+        self.calls: list[tuple[str, dict, Outcome]] = []
+
+    def is_live(self) -> bool:
+        return bool(self.live() if callable(self.live) else self.live)
+
+    def changes(self) -> dict:
+        """What this turn staged: ``{"rules": [...], "drop": [...], "say": [...]}`` for
+        baked.merge_rules and the say compiler."""
+        return {"rules": list(self.staged.values()), "drop": list(self.dropped),
+                "say": list(self.says.values())}
+
+    def call(self, name: str, args) -> Outcome:
+        with self._lock:
+            try:
+                outcome = self._call(name, args if args is not None else {})
+            except Exception as exc:  # noqa: BLE001 - a tool must answer, never kill the loop
+                outcome = Outcome(f"{name} failed inside the harness ({type(exc).__name__}: {exc}); "
+                                  "nothing was staged", True)
+            self.calls.append((name, args, outcome))
+            self._log(f"tool {name}: {'refused' if outcome.is_error else 'ok'}: "
+                      f"{outcome.text[:160]}")
+            return outcome
+
+    def _call(self, name: str, args) -> Outcome:
+        if not isinstance(args, dict):
+            return Outcome(f"{name}: arguments must be an object", True)
+        handlers = {"add_rule": self._add_rule, "drop_rule": self._drop_rule, "plan": self._plan,
+                    "look": self._look, "say": self._say, "check_order": self._check_order}
+        if name in handlers:
+            meta = {s.name: s for s in _meta_specs(self.tag) + [CHECK_ORDER]}
+            errors = check(args, meta[name].parameters)
+            if errors:
+                return Outcome(f"{name} refused: " + "; ".join(errors)
+                               + f". Expected: {name} {shape(meta[name].parameters)}", True)
+            return handlers[name](args)
+        return self._order_tool(name, args)
+
+    def compile_order(self, order: dict) -> tuple[bool, str, dict]:
+        """``(accepted, text, data)`` for one ``{name, arguments}``: validated, then compiled."""
+        if not isinstance(order, dict) or not isinstance(order.get("name"), str):
+            return False, 'an order is {"name": <kind>, "arguments": {...}}', {}
+        kind, args = order["name"], order.get("arguments")
+        if args is None:
+            args = {}
+        errors = validate(kind, args)
+        if errors:
+            return False, f"{kind} refused: " + "; ".join(errors), {"refused": True}
+        try:
+            result = self.compile_fn(self.tag, {"name": kind, "arguments": args})
+        except Exception as exc:  # noqa: BLE001 - the compiler's crash is a refusal, with its words
+            text = str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"
+            return False, f"{kind} refused: {text}", {"refused": True}
+        accepted, cost, lines, reason = _normalise(result)
+        if not accepted:
+            return False, f"{kind} refused: {reason}", {"refused": True, "reason": reason}
+        price = (f"costs {cost:g} political power (the rule waits until you have it); "
+                 if cost else "")
+        return True, f"{kind} accepted: {price}{len(lines)} effect line(s)", {
+            "accepted": True, "pp_cost": cost, "lines": lines}
+
+    def _order_tool(self, kind: str, args: dict) -> Outcome:
+        ok, text, data = self.compile_order({"name": kind, "arguments": args})
+        if not ok:
+            self.refused.append(text)
+            return Outcome(text + ". Nothing was staged.", True, data)
+        return Outcome(f"{text}. Checked only, not staged: put it in add_rule; it then "
+                       f"{_timing(self.is_live())}.", False, data)
+
+    def _check_order(self, args: dict) -> Outcome:
+        return self._order_tool(args["name"], args.get("arguments") or {})
+
+    def _add_rule(self, args: dict) -> Outcome:
+        rid = args["id"]
+        when = args.get("when", {"always": True})
+        problems: list[str] = []
+        try:
+            self.condition_fn(when)
+        except ValueError as exc:
+            problems.append(f"when: {exc}")
+        accepted: list[str] = []
+        for i, order in enumerate(args["do"]):
+            ok, text, _data = self.compile_order(order)
+            (accepted if ok else problems).append(f"do[{i}] {text}")
+        if problems:
+            self.refused += [f"rule {rid}: {p}" for p in problems]
+            return Outcome(f"rule {rid} refused, nothing was staged:\n- " + "\n- ".join(problems)
+                           + "\nFix these and call add_rule again.", True,
+                           {"refused": True, "problems": problems})
+        rule = {k: args[k] for k in ("id", "when", "every_weeks", "do", "why") if k in args}
+        self.staged[rid] = rule
+        if rid in self.dropped:
+            self.dropped.remove(rid)
+        return Outcome(f"rule {rid} staged ({len(accepted)} order(s)):\n- " + "\n- ".join(accepted)
+                       + f"\nIt is not done yet: it {_timing(self.is_live())}.", False,
+                       {"staged": rid})
+
+    def _drop_rule(self, args: dict) -> Outcome:
+        rid = args["id"]
+        known = {str(r.get("id")) for r in self._current().get("rules") or [] if isinstance(r, dict)}
+        if rid not in known and rid not in self.staged:
+            return Outcome(f"there is no rule {rid!r} in the plan; the ids are "
+                           f"{', '.join(sorted(known)) or '(none)'}", True)
+        self.staged.pop(rid, None)
+        if rid in known and rid not in self.dropped:
+            self.dropped.append(rid)
+        return Outcome(f"rule {rid} dropped; the game stops running it: it "
+                       f"{_timing(self.is_live())}.", False, {"dropped": rid})
+
+    def _current(self) -> dict:
+        if self.plan_fn is not None:
+            try:
+                return self.plan_fn() or {"rules": []}
+            except Exception:  # noqa: BLE001 - the plan view must not fail the turn
+                return self.plan_in_force
+        return self.plan_in_force
+
+    def _plan(self, args: dict) -> Outcome:
+        plan = self._current()
+        lines = [f"{self.tag}'s plan in force:"]
+        for rule in plan.get("rules") or []:
+            if not isinstance(rule, dict):
+                continue
+            rid = str(rule.get("id"))
+            mark = " (DROPPED this turn)" if rid in self.dropped else (
+                " (REPLACED this turn)" if rid in self.staged else "")
+            orders = ", ".join(str(o.get("name")) for o in rule.get("do") or [] if isinstance(o, dict))
+            every = f" every {rule['every_weeks']} weeks" if rule.get("every_weeks") else ""
+            lines.append(f"- {rid}{mark}: when {json.dumps(rule.get('when', {'always': True}))}"
+                         f"{every} -> {orders}")
+        for key, label in (("pending", "pending"), ("refused", "refused at the last compile")):
+            for item in plan.get(key) or []:
+                lines.append(f"- {label}: {item}")
+        if self.staged:
+            lines.append("Staged this turn (not done yet): " + ", ".join(self.staged))
+        if self.says:
+            lines.append("Say rules staged this turn: " + ", ".join(self.says))
+        if self.refused:
+            lines.append("Refused this turn:\n  - " + "\n  - ".join(self.refused[-10:]))
+        if plan.get("next_launch"):
+            lines.append(f"Next launch: {plan['next_launch']}")
+        lines.append(f"Changes {_timing(self.is_live())}.")
+        return Outcome("\n".join(lines), False, {"rules": len(plan.get("rules") or [])})
+
+    def _look(self, args: dict) -> Outcome:
+        if self.look_fn is None:
+            return Outcome("look is not available here; the views are files: Read views/ and "
+                           "reference/", True)
+        result = self.look_fn(args["view"], args.get("id"))
+        text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False,
+                                                                  indent=1, default=str)
+        is_error = isinstance(result, dict) and set(result) == {"error"}
+        if len(text) > self.look_chars:
+            text = text[:self.look_chars] + "\n... (cut)"
+        return Outcome(text, is_error)
+
+    def _say(self, args: dict) -> Outcome:
+        if self.say_fn is None:
+            return Outcome("say is not available in this session", True)
+        try:
+            self.condition_fn(args.get("when", {"always": True}))
+        except ValueError as exc:
+            return Outcome(f"say {args['id']} refused: when: {exc}", True)
+        try:
+            result = self.say_fn(self.tag, dict(args))
+        except ValueError as exc:
+            return Outcome(f"say {args['id']} refused: {exc}", True)
+        accepted, _cost, _lines, reason = _normalise(result or {"accepted": True})
+        if not accepted:
+            return Outcome(f"say {args['id']} refused: {reason}", True)
+        self.says[args["id"]] = dict(args)
+        return Outcome(f"say {args['id']} staged: it {_timing(self.is_live())}.", False)
+
+
+def _baked_condition(when) -> None:
+    from . import baked
+
+    try:
+        baked.trigger(when, None)
+    except baked.PlanError as exc:
+        raise ValueError(str(exc)) from None
+
+
+def compile_with_channel(channel) -> Callable[[str, dict], dict]:
+    """A ``compile_fn`` over a console channel (baked.offline_channel): baked._order, and the
+    plan's focus path and event answers checked as compile_plan checks them."""
+    from . import baked
+
+    index = getattr(channel, "index", None)
+
+    def compile_fn(tag: str, order: dict) -> dict:
+        name = order.get("name")
+        try:
+            if name == baked.FOCUS_ORDER:
+                known = index.focuses_for(tag) if hasattr(index, "focuses_for") else None
+                focuses = list((order.get("arguments") or {}).get("focuses") or [])
+                lines = baked._focus_order(order, known, focuses)
+                return {"accepted": True, "pp_cost": 0.0, "lines": lines}
+            if name == baked.EVENT_ORDER:
+                from . import event_steer
+
+                events = event_steer.catalog(index) if hasattr(index, "playset") else {}
+                lines = baked._event_order(order, events, {})
+                return {"accepted": True, "pp_cost": 0.0, "lines": lines}
+            lines, cost = baked._order(channel, tag, order)
+        except baked.PlanError as exc:
+            return {"refused": True, "reason": str(exc)}
+        return {"accepted": True, "pp_cost": cost, "lines": lines}
+
+    return compile_fn
+
+
+# --- the socket the MCP process calls --------------------------------------------------------
+
+
+class ToolServer:
+    """``host`` served on 127.0.0.1 for the MCP process: one JSON line in, one out, with a token.
+
+    Request ``{"token", "name", "arguments"}`` (or ``{"token", "list": true}`` for the specs);
+    reply ``{"text", "is_error"}``."""
+
+    def __init__(self, host: ToolHost, *, toolset: str = "plan", token: str | None = None):
+        self.host = host
+        self.toolset = toolset
+        self.token = token or secrets.token_hex(16)
+        server = self
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                for raw in self.rfile:
+                    try:
+                        request = json.loads(raw.decode("utf-8"))
+                    except ValueError:
+                        break
+                    reply = server.answer(request)
+                    self.wfile.write((json.dumps(reply) + "\n").encode("utf-8"))
+                    self.wfile.flush()
+
+        self._server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True,
+                                        name=f"tool-server-{host.tag}")
+        self._thread.start()
+
+    @property
+    def endpoint(self) -> str:
+        host, port = self._server.server_address[:2]
+        return f"{host}:{port}"
+
+    def answer(self, request: dict) -> dict:
+        if not isinstance(request, dict) or not secrets.compare_digest(
+                str(request.get("token") or ""), self.token):
+            return {"text": "bad token", "is_error": True}
+        if request.get("list"):
+            specs = order_specs(self.host.tag) if self.toolset == "plan" else chat_specs(self.host.tag)
+            return {"tools": to_mcp(specs)}
+        outcome = self.host.call(str(request.get("name") or ""), request.get("arguments"))
+        return {"text": outcome.text, "is_error": outcome.is_error}
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def call_endpoint(endpoint: str, token: str, request: dict, timeout: float = 120.0) -> dict:
+    """One request to a ToolServer (used by the MCP process)."""
+    host, _, port = endpoint.rpartition(":")
+    with socket.create_connection((host or "127.0.0.1", int(port)), timeout=timeout) as conn:
+        conn.sendall((json.dumps({**request, "token": token}) + "\n").encode("utf-8"))
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    return json.loads(data.decode("utf-8"))
+
+
+def _pythonw() -> str:
+    """The interpreter for the MCP child: pythonw on Windows, which opens no console window even
+    when its parent (claude.exe, itself started with CREATE_NO_WINDOW) does not pass one."""
+    exe = Path(sys.executable)
+    if sys.platform == "win32":
+        quiet = exe.with_name("pythonw.exe")
+        if quiet.exists():
+            return str(quiet)
+    return str(exe)
+
+
+def make_mcp_config(run_dir: str | Path, tag: str, compile_fn_endpoint, *, toolset: str = "plan",
+                    token: str | None = None, python: str | None = None) -> Path:
+    """Write ``<run_dir>/mcp_<TAG>_<toolset>.json`` for ``claude --mcp-config``: the server ``hoi4``
+    (tools appear as ``mcp__hoi4__<name>``), forwarding to ``compile_fn_endpoint`` (a ToolServer,
+    or its ``host:port`` with ``token``)."""
+    if isinstance(compile_fn_endpoint, ToolServer):
+        token = token or compile_fn_endpoint.token
+        toolset = compile_fn_endpoint.toolset if toolset == "plan" else toolset
+        endpoint = compile_fn_endpoint.endpoint
+    else:
+        endpoint = str(compile_fn_endpoint)
+    if not token:
+        raise ValueError("make_mcp_config needs the ToolServer's token")
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    src = str(Path(__file__).resolve().parents[1])
+    env = {"HOI4_MCP_TOKEN": token, "PYTHONPATH": os.pathsep.join(
+        [src] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])),
+        "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
+    config = {"mcpServers": {"hoi4": {
+        "type": "stdio", "command": python or _pythonw(),
+        "args": ["-m", "hoi4_harness.hoi4_mcp", "--tag", tag.upper(), "--endpoint", endpoint,
+                 "--toolset", toolset],
+        "env": env}}}
+    path = run_dir / f"mcp_{tag.upper()}_{toolset}.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(config, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+    return path
+
+
+# --- reference and view files in the tree ----------------------------------------------------
+
+
+def cannot_do_text() -> str:
+    """reference/cannot_do.md: what a player does that this player cannot order, and why."""
+    lines = ["# What you cannot order, and what to do instead", "",
+             "These are not tools. Each is refused by the game's rules as the harness keeps them "
+             "(no effect does it at a player's price), with the nearest thing that works.", ""]
+    for kind in CANNOT_DO:
+        lines += [f"## {kind}", _cannot_do_reason(kind), ""]
+    for kind, args in REMOVED_VALUES.items():
+        for arg, values in args.items():
+            for value, reason in values.items():
+                lines += [f"## {kind} {arg}={value}", reason, ""]
+    lines += ["## dismantle_faction without confirm",
+              "Dismantling your faction is permanent: the order needs confirm: true.", ""]
+    return "\n".join(lines)
+
+
+def orders_text(tag: str) -> str:
+    lines = [f"# Orders {tag} can give", "",
+             "Each is {name, arguments}; put orders in a rule (add_rule). `?` marks an optional "
+             "field.", ""]
+    for kind in kinds():
+        lines += [f"## {kind}", f"`{kind} {shape(order_schema(kind))}`", "", _description(kind), ""]
+    return "\n".join(lines)
+
+
+def conditions_text() -> str:
+    from . import baked
+
+    return "\n".join(["# Conditions (`when`)", "",
+                      "An object with one key; a list means all of them.", ""]
+                     + [f"- `{k}`: {v}" for k, v in baked.CONDITIONS.items()]) + "\n"
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+    return path
+
+
+def write_reference(tree_dir: str | Path, tag: str) -> list[Path]:
+    """reference/cannot_do.md, reference/orders.md, reference/conditions.md in the tree."""
+    root = Path(tree_dir) / "reference"
+    return [_write(root / "cannot_do.md", cannot_do_text()),
+            _write(root / "orders.md", orders_text(tag.upper())),
+            _write(root / "conditions.md", conditions_text())]
+
+
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9_.\-]+")
+
+
+def write_views(tree_dir: str | Path, lookup: Callable[[str, str | None], object],
+                wanted: Iterable[tuple[str, str | None]]) -> list[Path]:
+    """Views that are not files yet, written as views/<view>.md or views/<view>/<id>.md so a plain
+    Read reaches them. A view that fails is written with its error, not skipped."""
+    out = []
+    for view, ident in wanted:
+        try:
+            result = lookup(view, ident)
+        except Exception as exc:  # noqa: BLE001 - one view must not stop the others
+            result = {"error": f"{type(exc).__name__}: {exc}"}
+        body = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False,
+                                                                  indent=1, default=str)
+        name = _SAFE_NAME.sub("_", view)
+        rel = Path("views") / (f"{name}/{_SAFE_NAME.sub('_', str(ident))}.md" if ident else f"{name}.md")
+        title = f"# {view}" + (f" {ident}" if ident else "")
+        out.append(_write(Path(tree_dir) / rel, f"{title}\n\n{body}\n"))
+    return out
