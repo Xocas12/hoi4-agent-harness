@@ -149,8 +149,11 @@ class GeneratedFile:
     bom: bool = False  # HOI4 reads localisation only as UTF-8 with a BOM
 
 
-def generate(tags: tuple[str, ...] | list[str] = DEFAULT_TAGS) -> list[GeneratedFile]:
-    from . import front_orders, steering
+def generate(tags: tuple[str, ...] | list[str] = DEFAULT_TAGS,
+             mod_root: Path | None = None) -> list[GeneratedFile]:
+    """The playset-independent generated files. ``mod_root``: the mod whose domain files say
+    which hourly hooks exist (``defined_hooks``; default the repo's mod)."""
+    from . import front_orders, reflex_conditions, steering
 
     tags = tuple(dict.fromkeys(tag.strip().upper() for tag in tags if tag.strip()))
     for tag in tags:
@@ -167,6 +170,11 @@ def generate(tags: tuple[str, ...] | list[str] = DEFAULT_TAGS) -> list[Generated
         GeneratedFile(front_orders.FILE, front_orders.strategies()),
         GeneratedFile(steering.FILE, steering.strategies()),
         GeneratedFile("events/llm_bridge_cadence_events.txt", _cadence_events()),
+        GeneratedFile(HOURLY_PATH, _hourly_effects(defined_hooks(mod_root))),
+        GeneratedFile(HOUR_EVENTS_PATH, _hour_events()),
+        GeneratedFile(MAILBOX_PATH, _mailbox()),
+        GeneratedFile(reflex_conditions.SCRIPTED_TRIGGERS_PATH,
+                      reflex_conditions.scripted_triggers_text(HEADER)),
         # The empty inbox: the game must know both events at load. The harness rewrites the
         # INSTALLED copies while it runs (inbox.py); this repo copy stays empty.
         *(GeneratedFile(rel, text) for rel, text in _empty_inbox().items()),
@@ -178,7 +186,7 @@ def generate(tags: tuple[str, ...] | list[str] = DEFAULT_TAGS) -> list[Generated
 
 def write(mod_dir: Path, tags=DEFAULT_TAGS) -> list[Path]:
     written = []
-    for item in generate(tags):
+    for item in generate(tags, mod_root=mod_dir if (Path(mod_dir) / "common").is_dir() else None):
         target = mod_dir / item.path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(item.text, encoding="utf-8-sig" if item.bom else "utf-8", newline="\n")
@@ -189,7 +197,7 @@ def write(mod_dir: Path, tags=DEFAULT_TAGS) -> list[Path]:
 def drift(mod_dir: Path, tags=DEFAULT_TAGS) -> list[str]:
     """Generated files whose committed copy differs from what would be written."""
     stale = []
-    for item in generate(tags):
+    for item in generate(tags, mod_root=mod_dir if (Path(mod_dir) / "common").is_dir() else None):
         target = mod_dir / item.path
         # Bytes, not text: utf-8-sig reads a file with or without its BOM, and
         # the game ignores localisation that has lost it.
@@ -424,6 +432,8 @@ def _cadence_effects() -> str:
         "llm_bridge_emit_tick = {",
         "\tllm_bridge_emit_state = yes",
         "\tllm_bridge_emit_front = yes",
+        "\t# Province control of contested front states (llm_bridge_pc.txt, generate_pc).",
+        "\tllm_bridge_emit_pc = yes",
         "}",
         "",
         "# on_daily, in the player's scope. The three limits are mutually exclusive.",
@@ -653,9 +663,448 @@ def write_probe(mod_dir: Path, index: IdentifierIndex) -> Path:
 
     target = mod_dir / PROBE_PATH
     region_file = GeneratedFile(regions.FILE, regions.strategies(regions.read_regions(index.playset)))
+    try:
+        pc_file = [generate_pc(index)]
+    except Exception:  # noqa: BLE001 - a playset without readable history/states keeps the stub
+        pc_file = []
     for item in (generate_probe(index), generate_reserves(index), generate_research(index),
-                 generate_regions(index), region_file):
+                 generate_regions(index), region_file, *pc_file):
         out = mod_dir / item.path
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(item.text, encoding="utf-8", newline="\n")
     return target
+
+
+# --- the hourly chain (reflex layer) and the live mailbox (Track 5) ------------------------------
+#
+# Every token below is in the 1.20 install's documentation/ (a test greps every keyword of the
+# generated files against it, tests/test_mod_docs.py):
+#   country_event                   effects_documentation.md:2944
+#   set_variable / add_to_variable  effects_documentation.md:7890 / :2344
+#   subtract_from_variable          effects_documentation.md:8215
+#   multiply_variable               effects_documentation.md:5029
+#   modulo_variable                 effects_documentation.md:5000
+#   log                             effects_documentation.md:4803
+#   if                              effects_documentation.md:4678
+#   check_variable                  triggers_documentation.md:2136 (var against number or var)
+#   has_variable                    triggers_documentation.md:5042
+#   tag                             triggers_documentation.md:7727
+#   on_startup / on_daily           common/on_actions/_documentation.md:8 / :9
+
+#: The domains whose reflex effect the hourly chain calls when the owning track's file defines
+#: it (llm_bridge_<x>_hourly): Track 8 front, Track 9a navy and air, Track 9b spy and dlc.
+HOURLY_HOOKS = ("front", "navy", "air", "spy", "dlc")
+HOURLY_PATH = "common/scripted_effects/llm_bridge_hourly.txt"
+HOURLY_PLAN_PATH = "common/scripted_effects/llm_bridge_hourly_plan.txt"
+HOUR_EVENTS_PATH = "events/llm_bridge_hour_events.txt"
+MAILBOX_PATH = "common/scripted_effects/llm_bridge_mailbox.txt"
+MAILBOX_CONFIG_PATH = "common/scripted_effects/llm_bridge_mb_config.txt"
+MAILBOX_DISPATCH_TAGS_PATH = "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt"
+PC_PATH = "common/scripted_effects/llm_bridge_pc.txt"
+REPO_MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
+
+#: The mailbox registers, in register order: r0 is the beacon. Each is a country variable the
+#: mod creates at startup and never clears, so its cell stays where it is (memchannel.py).
+MB_REGISTERS = ("llmb_mb_beacon", "llmb_mb_op", *(f"llmb_mb_a{i}" for i in range(8)),
+                "llmb_mb_seq", "llmb_mb_ack", "llmb_mb_spare")
+#: Discovery values: register i of slot s at step k holds DISC_BASE + DISC_SLOT*s + DISC_STRIDE*i + k,
+#: k = 0..DISC_STRIDE-1 (unique per register and step). The beacon holds BEACON_BASE +
+#: BEACON_SLOT*s + (hour counter mod BEACON_SLOT) in both modes. All stay under the 2,147,483
+#: a 32-bit x1000 fixed-point variable can hold.
+DISC_BASE = 200_000
+DISC_SLOT = 1_000
+DISC_STRIDE = 13
+BEACON_BASE = 1_000_000
+BEACON_SLOT = 1_000
+#: Written by the helper into the beacon: "search again" (the mod restarts discovery).
+MB_REDISCOVER = 7
+#: Written by the helper into the spare register during discovery: "found them, run".
+MB_DONE = 9
+#: Discovery gives up (goes to run mode, logs timeout=1) after this many hours.
+MB_DISC_MAX_HOURS = 24 * 30
+#: The tags a mailbox slot is generated for (slot = position + 1; 0 = not in the list).
+MB_SLOT_TAGS = DEFAULT_TAGS
+
+
+def mb_slot(tag: str) -> int:
+    tag = tag.upper()
+    return MB_SLOT_TAGS.index(tag) + 1 if tag in MB_SLOT_TAGS else 0
+
+
+def defined_hooks(mod_root: Path | None = None) -> tuple[str, ...]:
+    """The HOURLY_HOOKS whose ``llm_bridge_<x>_hourly`` some scripted effect file defines.
+
+    The hourly chain calls only those, so a track that has not landed yet costs nothing and the
+    game never logs an unknown effect. When a track adds its file the committed hourly file
+    drifts (``drift``) and is regenerated."""
+    root = Path(mod_root) if mod_root is not None else REPO_MOD
+    folder = root / "common" / "scripted_effects"
+    found = set()
+    if folder.is_dir():
+        wanted = {f"llm_bridge_{h}_hourly": h for h in HOURLY_HOOKS}
+        names = "|".join(HOURLY_HOOKS)
+        pattern = re.compile(rf"(?m)^(llm_bridge_(?:{names})_hourly)\s*=\s*\{{")
+        for path in sorted(folder.glob("*.txt")):
+            if path.name == Path(HOURLY_PATH).name:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                continue
+            found.update(wanted[m.group(1)] for m in pattern.finditer(text))
+    return tuple(h for h in HOURLY_HOOKS if h in found)
+
+
+def _hourly_effects(hooks: tuple[str, ...]) -> str:
+    """The 1-hour chain every harness country runs, whatever the telemetry cadence.
+
+    Same shape as the telemetry chain (``_cadence_effects``): an inflight counter keeps one event
+    waiting per country, the daily watchdog restarts a chain whose event was lost, and the delay
+    asks for one hour more than wanted because the game fires a delayed event an hour early
+    (EVENT_HOUR_EARLY, live 2026-11-29)."""
+    out = [
+        HEADER,
+        "# The hourly chain (reflex layer). Each hour, in every harness country's scope:",
+        "#   llm_bridge_hourly_plan   the baked plan's rules (Track 3 overwrites the empty stub)",
+        "#   llm_bridge_mb_tick       the live mailbox (memchannel.py)",
+        "#   llm_bridge_<x>_hourly    each domain's reflexes, called only when a file defines it",
+        f"# Domain hooks found when this was generated: {', '.join(hooks) or 'none'}.",
+        "",
+        "llm_bridge_hour_tick = {",
+        "\tllm_bridge_hourly_plan = yes",
+        "\tllm_bridge_mb_tick = yes",
+        *(f"\tllm_bridge_{h}_hourly = yes" for h in hooks),
+        "}",
+        "",
+        "llm_bridge_hour_schedule = {",
+        "\tadd_to_variable = { llmb_hour_inflight = 1 }",
+        f"\tcountry_event = {{ id = llmb_hour.1 hours = {1 + EVENT_HOUR_EARLY} }}",
+        "}",
+        "",
+        "# on_startup (new game and every load) and the daily watchdog: start the chain unless one",
+        "# event is already waiting (a loaded save keeps its scheduled event and the counter).",
+        "llm_bridge_hour_start = {",
+        "\tif = {",
+        "\t\tlimit = { check_variable = { llmb_hour_inflight < 1 } }",
+        "\t\tllm_bridge_hour_schedule = yes",
+        "\t}",
+        "\tset_variable = { llmb_hour_alive = 1 }",
+        "}",
+        "",
+        "# The hidden event llmb_hour.1 runs this. The chain stops by itself when the country is",
+        "# no longer a harness country (the watchdog starts it again when it is).",
+        "llm_bridge_hour_fire = {",
+        "\tsubtract_from_variable = { llmb_hour_inflight = 1 }",
+        "\tif = {",
+        "\t\tlimit = { llm_bridge_is_harness = yes }",
+        "\t\tset_variable = { llmb_hour_alive = 1 }",
+        "\t\tllm_bridge_hour_tick = yes",
+        "\t\tllm_bridge_hour_schedule = yes",
+        "\t}",
+        "}",
+        "",
+        "# on_daily, harness countries only: a day without a firing means the event was lost.",
+        "llm_bridge_hour_watchdog = {",
+        "\tif = {",
+        "\t\tlimit = { check_variable = { llmb_hour_alive < 1 } }",
+        "\t\tset_variable = { llmb_hour_inflight = 0 }",
+        "\t\tllm_bridge_hour_start = yes",
+        "\t}",
+        "\tset_variable = { llmb_hour_alive = 0 }",
+        "\t# A country marked after on_startup ran (a new game) gets its mailbox here.",
+        "\tif = {",
+        "\t\tlimit = { NOT = { has_variable = llmb_mb_beacon } }",
+        "\t\tllm_bridge_mb_startup = yes",
+        "\t}",
+        "}",
+        "",
+    ]
+    return "\n".join(out)
+
+
+def _hour_events() -> str:
+    return "\n".join([
+        HEADER,
+        "# The hidden event of the 1-hour reflex chain (llm_bridge_hourly.txt).",
+        "",
+        "add_namespace = llmb_hour",
+        "",
+        "country_event = {",
+        "\tid = llmb_hour.1",
+        "\thidden = yes",
+        "\tis_triggered_only = yes",
+        "\timmediate = { llm_bridge_hour_fire = yes }",
+        "}",
+        "",
+    ])
+
+
+def hourly_plan_stub() -> str:
+    """The empty plan hook. Track 3's install overwrites the installed copy with one
+    ``if = { limit = { tag = X } llm_bridge_plan_rules_X = yes }`` per country; its uninstall
+    writes this back."""
+    return "\n".join([
+        HEADER,
+        "# Empty until a baked plan is installed (baked.py writes one branch per AI country).",
+        "llm_bridge_hourly_plan = {",
+        "}",
+        "",
+    ])
+
+
+def mailbox_config(enabled: bool = False) -> str:
+    """``llm_bridge_mb_config``: whether the mailbox runs. Off in the repo; the harness writes
+    the installed copy with ``write_live_config`` when ``--live-channel`` is given."""
+    return "\n".join([
+        HEADER,
+        "# The live mailbox's switch (memchannel.py, --live-channel). 0 = off: no register churn,",
+        "# no mb lines. Rewritten in the installed mod by modgen.write_live_config.",
+        "llm_bridge_mb_config = {",
+        f"\tset_variable = {{ llmb_mb_on = {1 if enabled else 0} }}",
+        "}",
+        "",
+    ])
+
+
+def mailbox_dispatch_stub() -> str:
+    """The empty tag dispatch: the generated ops (mb_ops.install) replace it at install."""
+    return "\n".join([
+        HEADER,
+        "# Empty until mb_ops.install writes the ops (10 and up) for the installed countries.",
+        "llm_bridge_mb_dispatch_tags = {",
+        "}",
+        "",
+    ])
+
+
+def write_live_config(mod_dir: Path, enabled: bool) -> Path:
+    target = Path(mod_dir) / MAILBOX_CONFIG_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(mailbox_config(enabled), encoding="utf-8", newline="\n")
+    return target
+
+
+def _mailbox() -> str:
+    regs = MB_REGISTERS
+    out = [
+        HEADER,
+        "# The live mailbox (memchannel.py; PLAN.md Track 5 decision 3; research-runtime-actions.md (b)).",
+        "# A register file of country variables, created at startup and never cleared, that the",
+        "# harness finds in the game's memory and writes: args, then op, then seq. Each hour, if",
+        "# seq differs from ack, the op runs and an ack line says so. Two modes:",
+        "#   discovery: every register holds a value that changes each hour and is logged",
+        f"#     (r_i = {DISC_BASE} + {DISC_SLOT}*slot + {DISC_STRIDE}*i + k), so the helper can find each",
+        "#     cell by a differential search. Ends when the helper writes 9 into the spare register,",
+        f"#     or after {MB_DISC_MAX_HOURS} hours.",
+        "#   run: the beacon moves each hour and is logged; the other registers are the helper's.",
+        f"# The beacon is {BEACON_BASE} + {BEACON_SLOT}*slot + (hour counter mod {BEACON_SLOT}) in",
+        f"# both modes. The helper writes {MB_REDISCOVER} into the beacon to ask for a new discovery.",
+        "# Lines: mb|disc (each discovery hour), mb|run (the switch to run mode), mb|b (each run",
+        "# hour), mb|ack (an op ran), mb|redisc.",
+        "",
+        "# Which slot this country's values use (its position in modgen.MB_SLOT_TAGS, +1).",
+        "llm_bridge_mb_slot = {",
+        "\tset_variable = { llmb_mb_slot = 0 }",
+    ]
+    for i, tag in enumerate(MB_SLOT_TAGS):
+        word = "if" if i == 0 else "else_if"
+        out.append(f"\t{word} = {{ limit = {{ tag = {tag} }} set_variable = {{ llmb_mb_slot = {i + 1} }} }}")
+    out += [
+        "}",
+        "",
+        "# on_startup (every load) for each harness country: create the registers and start a",
+        "# discovery. Values pending from before the save are dropped (seq = ack), never replayed.",
+        "llm_bridge_mb_startup = {",
+        "\tllm_bridge_mb_config = yes",
+        "\tllm_bridge_mb_slot = yes",
+        *(f"\tset_variable = {{ {r} = 0 }}" for r in regs),
+        "\tset_variable = { llmb_mb_h = 0 }",
+        "\tset_variable = { llmb_mb_k = 0 }",
+        "\tset_variable = { llmb_mb_base = 0 }",
+        "\tset_variable = { llmb_mb_ok = 0 }",
+        "\tset_variable = { llmb_mb_dh = 0 }",
+        "\tset_variable = { llmb_mb_disc = 1 }",
+        "}",
+        "",
+        "llm_bridge_mb_set_beacon = {",
+        "\tset_variable = { llmb_mb_beacon = llmb_mb_slot }",
+        f"\tmultiply_variable = {{ llmb_mb_beacon = {BEACON_SLOT} }}",
+        f"\tadd_to_variable = {{ llmb_mb_beacon = {BEACON_BASE} }}",
+        "\tadd_to_variable = { llmb_mb_beacon = llmb_mb_h }",
+        "}",
+        "",
+        "llm_bridge_mb_disc_step = {",
+        "\tadd_to_variable = { llmb_mb_k = 1 }",
+        f"\tmodulo_variable = {{ llmb_mb_k = {DISC_STRIDE} }}",
+        "\tadd_to_variable = { llmb_mb_dh = 1 }",
+        "\tset_variable = { llmb_mb_base = llmb_mb_slot }",
+        f"\tmultiply_variable = {{ llmb_mb_base = {DISC_SLOT} }}",
+        f"\tadd_to_variable = {{ llmb_mb_base = {DISC_BASE} }}",
+        "\tadd_to_variable = { llmb_mb_base = llmb_mb_k }",
+    ]
+    for i, reg in enumerate(regs[1:], start=1):
+        out.append(f"\tset_variable = {{ {reg} = llmb_mb_base }}")
+        out.append(f"\tadd_to_variable = {{ {reg} = {DISC_STRIDE * i} }}")
+    out += [
+        f'\tlog = "LLMB|v{SCHEMA_VERSION}|mb|disc|tag=[THIS.GetTag]|slot=[?llmb_mb_slot]|k=[?llmb_mb_k]'
+        '|b=[?llmb_mb_beacon]"',
+        "}",
+        "",
+        "# Discovery is over: zero the helper's registers and say so.",
+        "llm_bridge_mb_to_run = {",
+        "\tset_variable = { llmb_mb_disc = 0 }",
+        *(f"\tset_variable = {{ {r} = 0 }}" for r in regs[1:]),
+        f'\tlog = "LLMB|v{SCHEMA_VERSION}|mb|run|tag=[THIS.GetTag]|slot=[?llmb_mb_slot]|b=[?llmb_mb_beacon]'
+        '|dh=[?llmb_mb_dh]"',
+        "}",
+        "",
+        "# The fixed ops; 10 and up go to the generated per-country tables (mb_ops.py).",
+        "llm_bridge_mb_dispatch = {",
+        "\tset_variable = { llmb_mb_ok = 0 }",
+        "\tif = {",
+        "\t\tlimit = { check_variable = { llmb_mb_op = 1 } }",
+        "\t\tset_variable = { llmb_mb_ok = 1 }",
+        "\t}",
+        "\telse_if = {",
+        "\t\tlimit = { check_variable = { llmb_mb_op = 2 } }",
+        "\t\tset_variable = { llmb_mb_ok = 1 }",
+        "\t}",
+        "\telse_if = {",
+        "\t\tlimit = { check_variable = { llmb_mb_op > 9 } }",
+        "\t\tllm_bridge_mb_dispatch_tags = yes",
+        "\t}",
+        f'\tlog = "LLMB|v{SCHEMA_VERSION}|mb|ack|tag=[THIS.GetTag]|seq=[?llmb_mb_seq]|op=[?llmb_mb_op]'
+        + "".join(f"|a{i}=[?llmb_mb_a{i}]" for i in range(8)) + '|ok=[?llmb_mb_ok]"',
+        "}",
+        "",
+        "# The hourly step (llm_bridge_hour_tick).",
+        "llm_bridge_mb_tick = {",
+        "\tif = {",
+        "\t\tlimit = { check_variable = { llmb_mb_on > 0 } }",
+        "\t\tadd_to_variable = { llmb_mb_h = 1 }",
+        f"\t\tmodulo_variable = {{ llmb_mb_h = {BEACON_SLOT} }}",
+        "\t\tif = {",
+        f"\t\t\tlimit = {{ check_variable = {{ llmb_mb_beacon = {MB_REDISCOVER} }} }}",
+        "\t\t\tset_variable = { llmb_mb_disc = 1 }",
+        "\t\t\tset_variable = { llmb_mb_dh = 0 }",
+        f'\t\t\tlog = "LLMB|v{SCHEMA_VERSION}|mb|redisc|tag=[THIS.GetTag]"',
+        "\t\t}",
+        "\t\tllm_bridge_mb_set_beacon = yes",
+        "\t\tif = {",
+        "\t\t\tlimit = { check_variable = { llmb_mb_disc > 0 } }",
+        "\t\t\tif = {",
+        f"\t\t\t\tlimit = {{ check_variable = {{ llmb_mb_spare = {MB_DONE} }} }}",
+        "\t\t\t\tllm_bridge_mb_to_run = yes",
+        "\t\t\t}",
+        "\t\t\telse_if = {",
+        f"\t\t\t\tlimit = {{ check_variable = {{ llmb_mb_dh > {MB_DISC_MAX_HOURS - 1} }} }}",
+        "\t\t\t\tllm_bridge_mb_to_run = yes",
+        f'\t\t\t\tlog = "LLMB|v{SCHEMA_VERSION}|mb|timeout|tag=[THIS.GetTag]"',
+        "\t\t\t}",
+        "\t\t\telse = {",
+        "\t\t\t\tllm_bridge_mb_disc_step = yes",
+        "\t\t\t}",
+        "\t\t}",
+        "\t\telse = {",
+        "\t\t\tif = {",
+        "\t\t\t\tlimit = { NOT = { check_variable = { llmb_mb_seq = llmb_mb_ack } } }",
+        "\t\t\t\tllm_bridge_mb_dispatch = yes",
+        "\t\t\t\tset_variable = { llmb_mb_ack = llmb_mb_seq }",
+        "\t\t\t}",
+        f'\t\t\tlog = "LLMB|v{SCHEMA_VERSION}|mb|b|tag=[THIS.GetTag]|b=[?llmb_mb_beacon]|seq=[?llmb_mb_seq]'
+        '|ack=[?llmb_mb_ack]"',
+        "\t\t}",
+        "\t}",
+        "}",
+        "",
+    ]
+    return "\n".join(out)
+
+
+def pc_stub() -> str:
+    return "\n".join([
+        HEADER.replace("hoi4-harness mod-directives", "hoi4-harness mod-probe"),
+        "# Province control of contested front states: generated per playset by write_probe",
+        "# (generate_pc). Empty here; the installed copy carries the states.",
+        "llm_bridge_emit_pc = {",
+        "}",
+        "",
+    ])
+
+
+def generate_pc(index: IdentifierIndex) -> GeneratedFile:
+    """``LLMB|v5|pc|tag=..|state=..|own=c0,c1,..`` for each contested front state, each tick.
+
+    A front state that one side holds whole needs no province bits; one split between two
+    controllers does (the map draws the split, mapmodes.parse_pc_lines). Bit i of chunk j is the
+    state's (16*j+i)-th province in its history/states order; a set bit means ROOT controls it
+    (controls_province, triggers_documentation.md:2346). The state is picked with ``state = N``
+    (triggers_documentation.md:7639) in a chain: no state-id variable exists to branch on
+    (dynamic_variables_documentation.md:1103 lists none). Contested front states are few, so the
+    chain runs a handful of times a tick.
+    Scopes: every_state effects_documentation.md:4156, is_fully_controlled_by
+    triggers_documentation.md:5663, is_controlled_by :5430, any_neighbor_state :1502."""
+    states = sorted((sid, [str(p) for p in provinces])
+                    for sid, provinces in state_provinces(index.playset).items() if provinces)
+    out = [
+        HEADER.replace("hoi4-harness mod-directives", "hoi4-harness mod-probe"),
+        "# Province control of contested front states (generate_pc). Called from llm_bridge_emit_tick.",
+        "",
+        "llm_bridge_emit_pc = {",
+        "\tif = {",
+        "\t\tlimit = { has_war = yes }",
+        "\t\tevery_state = {",
+        "\t\t\tlimit = {",
+        "\t\t\t\tNOT = { is_fully_controlled_by = CONTROLLER }",
+        "\t\t\t\tOR = {",
+        "\t\t\t\t\tis_controlled_by = ROOT",
+        "\t\t\t\t\tany_neighbor_state = { is_controlled_by = ROOT }",
+        "\t\t\t\t}",
+        "\t\t\t}",
+    ]
+    for n, (sid, provinces) in enumerate(states):
+        word = "if" if n == 0 else "else_if"
+        chunks = (len(provinces) + 15) // 16
+        out.append(f"\t\t\t{word} = {{ limit = {{ state = {sid} }}")
+        out += [f"\t\t\t\tset_temp_variable = {{ llmb_pc{c} = 0 }}" for c in range(chunks)]
+        for j, prov in enumerate(provinces):
+            out.append(f"\t\t\t\tif = {{ limit = {{ ROOT = {{ controls_province = {prov} }} }} "
+                       f"add_to_temp_variable = {{ llmb_pc{j // 16} = {1 << (j % 16)} }} }}")
+        own = ",".join(f"[?llmb_pc{c}]" for c in range(chunks))
+        out.append(f'\t\t\t\tlog = "LLMB|v{SCHEMA_VERSION}|pc|tag=[ROOT.GetTag]|state=[THIS.GetID]'
+                   f'|own={own}"')
+        out.append("\t\t\t}")
+    out += ["\t\t}", "\t}", "}", ""]
+    return GeneratedFile(PC_PATH, "\n".join(out))
+
+
+def state_provinces(playset) -> dict[int, list[int]]:
+    """State id -> its provinces in history/states file order: the order mapmodes reads the
+    ``pc`` bits in, taken from the very reader the map uses (mapdata.MapLayer._read_states), so
+    the two cannot disagree. Reads only history/states, not the map picture."""
+    from .mapdata import MapLayer
+
+    layer = MapLayer(width=0, height=0, provinces={}, adjacent={}, straits={})
+    layer._read_states(playset)
+    return {sid: list(state.provinces) for sid, state in layer.states.items()}
+
+
+#: Files the repo ships empty and an install overwrites (the installed copy only): never part of
+#: ``generate``/``write``, so regenerating the directives cannot wipe an installed plan.
+def stubs() -> list[GeneratedFile]:
+    return [
+        GeneratedFile(HOURLY_PLAN_PATH, hourly_plan_stub()),
+        GeneratedFile(MAILBOX_CONFIG_PATH, mailbox_config(False)),
+        GeneratedFile(MAILBOX_DISPATCH_TAGS_PATH, mailbox_dispatch_stub()),
+        GeneratedFile(PC_PATH, pc_stub()),
+    ]
+
+
+def write_stubs(mod_dir: Path) -> list[Path]:
+    written = []
+    for item in stubs():
+        target = Path(mod_dir) / item.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(item.text, encoding="utf-8", newline="\n")
+        written.append(target)
+    return written

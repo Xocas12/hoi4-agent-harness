@@ -9,6 +9,8 @@
 llm_bridge_emit_tick = {
 	llm_bridge_emit_state = yes
 	llm_bridge_emit_front = yes
+	# Province control of contested front states (llm_bridge_pc.txt, generate_pc).
+	llm_bridge_emit_pc = yes
 }
 
 # on_daily, in the player's scope. The three limits are mutually exclusive.
