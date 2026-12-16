@@ -801,7 +801,6 @@ LINE_KINDS = {
     "hosting_exile": (1, "{other} set up its government in exile with you"),
     "volunteers_sent": (1, "volunteers sent to {other}"),
     "volunteers_in": (2, "{other} sends you volunteers"),
-    "volunteers_recalled": (1, "volunteers recalled ({other})"),
     "autonomy": (2, "autonomy level changed between you and {other}"),
     "faction_lead": (2, "faction leadership passed to {new} (from {other})"),
     "left_faction": (2, "{who} left the faction led by {other}"),
@@ -917,8 +916,8 @@ def _on_actions_text() -> str:
                     "k=volunteers_sent|other=[FROM.GetTag]")
             + block("on_send_volunteers", f"FROM = {{ {harness} }}", "FROM",
                     "k=volunteers_in|other=[ROOT.GetTag]")
-            + block("on_recall_volunteers", f"ROOT = {{ {harness} }}", "ROOT",
-                    "k=volunteers_recalled|other=[FROM.GetTag]")
+            # on_recall_volunteers is listed in _documentation.md:32 but defined in no vanilla
+            # on_actions file (bridge_check refuses it), so recalls are not reported.
             + block("on_subject_autonomy_level_change", f"OR = {{ {harness} FROM = {{ {harness} }} }}",
                     "ROOT", "k=autonomy|other=[FROM.GetTag]")
             + block("on_assume_faction_leadership",

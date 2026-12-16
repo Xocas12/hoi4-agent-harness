@@ -51,14 +51,6 @@ on_actions = {
 			}
 		}
 	}
-	on_recall_volunteers = {
-		effect = {
-			if = {
-				limit = { ROOT = { llm_bridge_is_harness = yes } }
-				log = "LLMB|v5|dlc|date=[GetDateText]|tag=[ROOT.GetTag]|k=volunteers_recalled|other=[FROM.GetTag]"
-			}
-		}
-	}
 	on_subject_autonomy_level_change = {
 		effect = {
 			if = {
