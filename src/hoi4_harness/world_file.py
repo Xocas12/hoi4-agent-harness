@@ -1328,6 +1328,15 @@ class WorldFile:
                 return data
         except (OSError, ValueError):
             pass
+        return self._fresh_state()
+
+    def _rewound(self, src: Sources) -> bool:
+        """The log or the save is dated before what the last build read from the same source."""
+        state = self._state
+        return any(now and state.get(key) and now < state[key]
+                   for now, key in ((src.log_date, "log_date"), (src.save_date, "save_date")))
+
+    def _fresh_state(self) -> dict:
         return {"me": self.me, "generation": 0, "serial": 0, "facts": {}, "changes": [],
                 "events": [], "cursors": {}, "hashes": {}}
 
@@ -1431,6 +1440,11 @@ class WorldFile:
         seconds["render"] = time.time() - started
         started = time.time()
         with self._lock:
+            if self._rewound(src):
+                # Time went backwards: another campaign of the same pair (the tree is kept per
+                # country and person) or a reload of an earlier save. Its facts and change log
+                # are not this game's: start again rather than diff against them.
+                self._state = self._fresh_state()
             state = self._state
             first = state["generation"] == 0
             texts = {sec.path: sec.text() for sec in built}
@@ -1455,6 +1469,9 @@ class WorldFile:
                     old.unlink(missing_ok=True)
             state["hashes"] = hashes
             state["date"] = src.date
+            # Each source's own date, so a rewind is told from a log that has no line yet.
+            state["log_date"] = src.log_date or state.get("log_date", "")
+            state["save_date"] = src.save_date or state.get("save_date", "")
             self._last = (src, built)
             self._texts = texts
             # The index last: it only ever names files that are complete on disk.

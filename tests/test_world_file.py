@@ -197,11 +197,12 @@ def test_what_changed_between_two_saves_and_in_the_log_is_listed_until_it_is_rea
 def test_a_relation_that_ended_is_reported_as_ended(game):
     world, _ = build(game)
     assert "- GER vs SWE" in read(game, "world/wars.md")
-    new_save(game, full_save().replace("war_relation=", "old_war="))
+    # Dated beyond any telemetry interval after the log (world.LOG_LAG_DAYS): another game's.
+    new_save(game, full_save().replace("war_relation=", "old_war="), day="1936.5.1.12")
     world.refresh()
     assert "- GER vs SWE" in read(game, "world/wars.md")     # a save from the future is not read
     with game["log"].open("a", encoding="utf-8") as handle:
-        handle.write(log_lines("1936.04.03"))
+        handle.write(log_lines("1936.05.03"))
     world.refresh()
     assert "- GER vs SWE" not in read(game, "world/wars.md")
     assert ("[save] world/wars.md: ended: war between Germany (GER) and Sweden (SWE)"

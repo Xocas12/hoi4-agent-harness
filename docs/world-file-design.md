@@ -511,10 +511,11 @@ Things the sample shows that are the readers', not the file's:
 4. **Whose read mark.** One mark per `WorldFile` (`reader="llm"`). `chat_once` and `speak_up`
    are the same model, so one mark is right for them; a plan rewrite (`make_plan`) probably wants
    its own, since it should see everything since the last plan, not since the last chat line.
-5. **The save refused for up to a week.** Fixed: `world.newest_save` dropped a save dated after
-   the last log line, so the new month's save waited for the next log tick (a day with daily
-   telemetry, a week with weekly). It now accepts a save up to `world.LOG_LAG_DAYS` (8) ahead of
-   the log; see docs/features/world-file.md.
+5. **The save refused until the next log tick.** Fixed: `world.newest_save` dropped a save dated
+   after the last log line, so the new month's save waited for the next log tick (a day with
+   daily telemetry, up to 30 days with `--telemetry-hours 720`). It now accepts a save up to
+   `world.LOG_LAG_DAYS` (31, the slowest supported cadence) ahead of the log; see
+   docs/features/world-file.md.
 6. **How much of the change log is noise.** Focus changes of every watched country arrive once a
    month (about 20 lines). They are ranked last in the index and capped per file, but a model
    reading `changes.md` whole gets them. Drop them, or keep them only for the person's country?

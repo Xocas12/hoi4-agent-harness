@@ -13,7 +13,9 @@ baked player can open. The module `world_file_view.py` (listed in `hooks.PLUGINS
     14k.
   - `id=find:<words>`: every line of every file that contains the words.
 - **one header line** (`@government`): the world file exists, the date it is built to, how many
-  files it has, and how to open it.
+  files it has, and how to open it. The header is written once per save (WorldWatch), so before
+  the first build the line only says the build started with this save, and the view says
+  whether it is ready.
 
 The existing views (`public`, `spirits`, `focus`, the own-country views) are unchanged; this one
 sits beside them.
@@ -23,7 +25,8 @@ sits beside them.
 There is one `Builder` per (country, person, save folder), made the first time the view or the
 header asks for it. It starts a daemon thread that polls every 30 s and calls
 `WorldFile.refresh()` only when the newest save (name, mtime, size) or the size of game.log has
-changed since its last pass. A look reads what is already built and never waits. Before the
+changed since its last pass. A save the game is still writing (`*_temp.hoi4`) does not count.
+A look reads what is already built and never waits. Before the
 first build finishes, the view answers `status: building` straight away.
 
 Measured on the real 1939 SOV/GER autosave (73 MB, a copy), running at below-normal priority
@@ -58,9 +61,11 @@ On the real files, the autosave is dated 1939-11-01 (hour 2) and the last LLM Br
 game.log is 1939-10-31. With the old rule, `newest_save` returned **None** (no save at all). With
 the fix it returns the autosave.
 
-The fix: `world.LOG_LAG_DAYS = 8`. A save up to 8 days after the log's date counts as this
-moment, which covers one weekly tick plus hour slack. A save further ahead is still refused as
-another, later game left in the folder (the 11-28 case). The INDEX now says "N days newer than
+The fix: `world.LOG_LAG_DAYS = 31`. A save up to 31 days after the log's date counts as this
+moment, which covers the slowest supported cadence (`--telemetry-hours 720`, every 30 days,
+`cadence.SLOW_DAYS`) plus a day. A save further ahead is still refused as another, later game
+left in the folder (the 11-28 case). The cost of the wider window: after a reload of an earlier
+save, an abandoned autosave less than a month ahead is read until the game writes the next one. The INDEX now says "N days newer than
 the last log line" instead of "-N days old", and "the newer of the two is right" instead of
 "the log is newer". Tests: `tests/test_world_file_view.py::test_a_save_a_few_days_ahead_of_the_log_is_this_moment`
 and `::test_the_world_file_reads_the_new_save_before_the_next_log_tick` both fail on the old rule.
@@ -82,8 +87,13 @@ plugin adds no data of its own.
 - The first build of a new save costs 40 to 100 s of one core. At speed 5 the save sections can
   lag one save behind, and the INDEX says how old they are.
 - The tree persists across runs with the same tag and opponent. The change log and read mark
-  carry over, so a new campaign with the same pair diffs once against the old one. The view only
-  serves a tree built in this process.
+  carry over to the next run. When the log or the save is dated before what the last build read
+  (a reload, or another campaign of the same pair) the change log starts again; a different
+  campaign that is LATER in date still diffs once against the old one. The view only serves a
+  tree built in this process.
+- The build runs in a thread of the chat's process: while a new save is parsed (40-100 s) it
+  shares the GIL with the chat. A log-only pass (the log grows every tick) costs about 2 s every
+  30 s poll on the real 1939 save.
 - The read mark moves whenever the INDEX is opened through the view. A plan rewrite and a chat
   line share it (design doc, open question 4).
 - `WorldFile` and `OwnView` still each parse the save (design doc, open question 1).

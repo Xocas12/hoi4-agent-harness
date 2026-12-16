@@ -48,8 +48,8 @@ def test_a_look_before_the_first_build_answers_at_once_and_says_so(wired):
     out = V.world_view(ctx, None)
     assert time.time() - started < 1.0
     assert out["status"] == "building" and "first build" in out["note"]
-    assert V.world_line(ctx) == ["- the world file (view world) is being built from this save; it lists "
-                                 "what changed and every country's page"]
+    assert V.world_line(ctx)[0].startswith("- the world file (view world, id=<file> to open one): its "
+                                           "first build started with this save")
 
 
 def test_no_save_and_no_game_files_are_explained_not_built(monkeypatch):
@@ -133,8 +133,16 @@ def test_a_save_a_few_days_ahead_of_the_log_is_this_moment(tmp_path):
     # Weekly telemetry: the last log line is of 02-24 when the game writes the save of 03-01.
     assert W.newest_save(folder, "1936-02-24") == new
     assert W.newest_save(folder, "1936-02-29") == new
+    # --telemetry-hours 720 (every 30 days): the last tick can be a whole month before the save.
+    assert W.newest_save(folder, "1936-01-31") == new
     # A save more than one telemetry interval ahead is another (later) game left in the folder.
-    assert W.newest_save(folder, "1936-02-20") == old
+    assert W.newest_save(folder, "1935-12-20") is None
+
+
+def test_the_save_lag_covers_every_supported_telemetry_cadence():
+    from hoi4_harness import cadence
+
+    assert W.LOG_LAG_DAYS > max(cadence.SLOW_DAYS)
 
 
 def test_the_world_file_reads_the_new_save_before_the_next_log_tick(game):  # noqa: F811
@@ -150,3 +158,32 @@ def test_the_world_file_reads_the_new_save_before_the_next_log_tick(game):  # no
     index = (game["out"] / "INDEX.md").read_text(encoding="utf-8")
     assert "autosave of 1936-04-01, 4 days newer than the last log line" in index
     assert "-4 days old" not in index
+
+
+# --- review fixes ---------------------------------------------------------------------------------
+
+
+def test_a_save_still_being_written_does_not_start_a_pass(wired, game):  # noqa: F811
+    found, _ = wired
+    assert found.step() is True
+    temp = game["saves"] / "autosave_temp.hoi4"
+    temp.write_text("HOI4txt\n", encoding="utf-8")
+    later = time.time() + 120
+    os.utime(temp, (later, later))
+    assert found.key()[0][0].endswith("autosave.hoi4")
+    assert found.step() is False
+
+
+def test_another_campaign_of_the_same_pair_starts_a_new_change_log(game):  # noqa: F811
+    first = WF.WorldFile(game["out"], "SWE", "GER", save_dir=game["saves"], log_path=game["log"],
+                         game_dir=game["root"], layer=game["layer"])
+    first.refresh()
+    # The next run: an earlier campaign date (another game, or a reload) in the same folder.
+    game["log"].write_text(log_lines("1936.02.10", focus="SWE_other_path"), encoding="utf-8")
+    new_save(game, full_save(), day="1936.2.1.12")
+    second = WF.WorldFile(game["out"], "SWE", "GER", save_dir=game["saves"], log_path=game["log"],
+                          game_dir=game["root"], layer=game["layer"])
+    report = second.refresh()
+    assert report.generation == 1 and report.changes == 0
+    changes = (game["out"] / "changes.md").read_text(encoding="utf-8")
+    assert "SWE_rearm" not in changes and "nothing has changed since the first build" in changes

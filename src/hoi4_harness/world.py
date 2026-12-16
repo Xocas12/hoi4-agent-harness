@@ -43,10 +43,10 @@ MAX_COUNTRIES = 16
 #: A save older than this many days before the game's date is another moment, not this one.
 STALE_DAYS = 62
 #: How far a save may be dated after the last log line and still be this moment: the log's date
-#: moves only on a telemetry tick (daily by default, every N days with --telemetry-hours), so the
-#: autosave of the 1st can be up to one weekly interval ahead of it. Further ahead is a save of
-#: another, later game left in the folder.
-LOG_LAG_DAYS = 8
+#: moves only on a telemetry tick (daily by default, every N days with --telemetry-hours, up to
+#: cadence.SLOW_DAYS' 30), so the autosave of the 1st can be up to one interval ahead of it.
+#: Further ahead is a save of another, later game left in the folder.
+LOG_LAG_DAYS = 31
 _BUILDINGS = {"industrial_complex": "civ", "arms_factory": "mil", "dockyard": "dock",
               "infrastructure": "infra"}
 

@@ -60,10 +60,15 @@ class Builder:
         self._lock = threading.Lock()
 
     def key(self) -> tuple:
-        """What a rebuild depends on: the newest save's name, time and size, and game.log's size."""
-        from .world_public import newest_save
+        """What a rebuild depends on: the newest save's name, time and size, and game.log's size.
+        A save the game is still writing (``*_temp.hoi4``) is not one yet."""
+        from .adapters.savegame import save_files
 
-        save = newest_save(self.save_dir)
+        try:
+            listed = save_files(self.save_dir)
+        except OSError:
+            listed = []
+        save = listed[0][0] if listed else None
         parts: list = []
         for path in (save, self.log_path):
             try:
@@ -100,7 +105,10 @@ class Builder:
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            self.step()
+            try:
+                self.step()
+            except Exception as exc:  # noqa: BLE001 - a dead thread would leave the view "building"
+                self.error = f"{type(exc).__name__}: {exc}"
             self._stop.wait(self.poll)
 
     @property
@@ -189,7 +197,10 @@ def world_line(ctx: hooks.ViewContext) -> list[str]:
         return []
     last = found.world.last
     if last is None:
-        return ["- the world file (view world) is being built from this save; it lists what "
-                "changed and every country's page"]
+        # The header is written once per save and read for a month: say when the build started,
+        # not that it is still running.
+        return ["- the world file (view world, id=<file> to open one): its first build started "
+                "with this save; the view says whether it is ready. It lists what changed and "
+                "every country's page"]
     return [f"- the world file (view world, id=<file> to open one) is built to {last.date}: "
             f"{last.files} files; its INDEX lists what changed since you last looked"]
