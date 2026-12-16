@@ -41,8 +41,11 @@ technologies) so it names real ids, and steers as much as the game allows withou
 
 Each order has its own done-flag, set where the order is known to have run (inside the game's
 guard for a law, a decision, an advisor), so an order the game refused that week is retried weekly.
-Flags are named after the rule and the order's place in it, so recompiling keeps a saved game's
-progress.
+Flags are named after the rule id plus a short digest of the order (and, for the rule's own flag,
+of all its orders), so recompiling the same plan keeps a saved game's progress, while a revised
+plan that keeps a rule id but changes an order runs the changed order. Naming them by position
+once let a revised `opening` rule inherit the old one's "done" and never run. Timed flags carry
+`value = 1`: without it the game stores value 0, which `has_country_flag` reads as unset.
 
 What stays with the game's AI: battle plans and division moves (the console-free channel has no
 faithful effect for them), and the exact research queue (steered by weights, not set).

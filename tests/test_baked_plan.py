@@ -1,6 +1,7 @@
 """The baked plan: an LLM country's rules compiled into the mod, no console (docs/baked-plan.md)."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -66,19 +67,23 @@ def test_compile_rules_cost_and_refusals():
     compiled = baked.compile_plan(plan, "SOV", FakeChannel())
     assert compiled.rules == ["open", "mob"]
     text = compiled.files[baked.effects_file('SOV')]
-    assert "limit = { NOT = { has_country_flag = llmb_plan_open } always = yes }" in text
+    d = baked._digest
+    open_order, mob_order = plan["rules"][0]["do"][0], plan["rules"][1]["do"][0]
+    o1, m1 = f"llmb_plan_open_o{d(open_order)}", f"llmb_plan_mob_o{d(mob_order)}"
+    opened, mob = f"llmb_plan_open_{d([[open_order], None])}", f"llmb_plan_mob_{d([[mob_order], None])}"
+    assert f"limit = {{ NOT = {{ has_country_flag = {opened} }} always = yes }}" in text
     # An order with no guard is done once run.
-    assert ("if = { limit = { NOT = { has_country_flag = llmb_plan_open_1 } } llm_bridge_select_FIN = yes "
-            "llm_bridge_raise_protect = yes set_country_flag = llmb_plan_open_1 }") in text
+    assert (f"if = {{ limit = {{ NOT = {{ has_country_flag = {o1} }} }} llm_bridge_select_FIN = yes "
+            f"llm_bridge_raise_protect = yes set_country_flag = {o1} }}") in text
     # The law waits for its price, and its done-flag is set inside the game's own guard, so a
     # week the guard fails it is tried again.
-    assert ("if = { limit = { NOT = { has_country_flag = llmb_plan_mob_1 } has_political_power > 149.99 } "
+    assert (f"if = {{ limit = {{ NOT = {{ has_country_flag = {m1} }} has_political_power > 149.99 }} "
             "if = { limit = { has_war_support > 0.5 } add_ideas = partial_economic_mobilisation "
-            'set_country_flag = llmb_plan_mob_1 log = "LLMB|v5|click|pabc123" } }') in text
-    assert ('if = { limit = { has_country_flag = llmb_plan_mob_1 } set_country_flag = llmb_plan_mob '
+            f'set_country_flag = {m1} log = "LLMB|v5|click|pabc123" }} }}') in text
+    assert (f'if = {{ limit = {{ has_country_flag = {m1} }} set_country_flag = {mob} '
             'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule=mob|done" }') in text
-    assert ('if = { limit = { NOT = { has_country_flag = llmb_plan_mob_on } } set_country_flag = '
-            'llmb_plan_mob_on log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule=mob" }') in text
+    assert (f'if = {{ limit = {{ NOT = {{ has_country_flag = {mob}_on }} }} set_country_flag = '
+            f'{mob}_on log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule=mob" }}') in text
     refused = "\n".join(compiled.refused)
     for rid in ("bad", "nodec", "live"):
         assert f"rule {rid}:" in refused
@@ -200,8 +205,9 @@ def test_focus_order_and_repeating_rules():
             "set_country_flag = llmb_focus_plan") in text
     # A later path clears the focuses it drops.
     assert "clr_country_flag = llmb_focus_SOV_a set_country_flag = llmb_focus_SOV_b" in text
-    assert "set_country_flag = { flag = llmb_plan_again days = 28 }" in text
-    assert "set_country_flag = { flag = llmb_plan_again_1 days = 27 }" in text
+    d = baked._digest
+    assert f"set_country_flag = {{ flag = llmb_plan_again_{d([[ALLY_FIN], 4])} value = 1 days = 28 }}" in text
+    assert f"set_country_flag = {{ flag = llmb_plan_again_o{d(ALLY_FIN)} value = 1 days = 27 }}" in text
     refused = "\n".join(compiled.refused)
     assert "SOV_zzz" in refused and "every_weeks" in refused
 
@@ -280,3 +286,28 @@ def test_two_ai_countries_have_their_own_files(tmp_path):
     assert tree.read_text(encoding="utf-8").endswith("x") and "steered by SOV" in other.refused[0]
     assert {p.name for p in baked.uninstall(tmp_path, "POL")} == {"llm_bridge_plan_POL.txt"}
     assert {p.name for p in baked.uninstall(tmp_path)} == {"llm_bridge_plan_SOV.txt", "generic.txt"}
+
+
+def test_revised_rule_does_not_inherit_old_progress():
+    """A saved game marked v1's ``opening`` rule done; v2 kept the id and put a new order first,
+    and that order never ran (12-16 live run). Flags follow content, not the rule id and position."""
+    law = {"name": "change_law", "arguments": {"law": "partial_economic_mobilisation"}}
+    v1 = {"rules": [{"id": "opening", "do": [ALLY_FIN]}]}
+    v2 = {"rules": [{"id": "opening", "do": [law, ALLY_FIN]}]}
+    t1 = baked.compile_plan(v1, "SOV", FakeChannel()).files[baked.effects_file("SOV")]
+    t2 = baked.compile_plan(v2, "SOV", FakeChannel()).files[baked.effects_file("SOV")]
+
+    def flags(text):
+        return set(re.findall(r"set_country_flag = (llmb_plan_\w+)", text))
+
+    f1, f2 = flags(t1), flags(t2)
+    # The unchanged order keeps its done-flag; the rule and the new order get fresh ones.
+    assert f"llmb_plan_opening_o{baked._digest(ALLY_FIN)}" in f1 & f2
+    assert f1 & f2 == {f"llmb_plan_opening_o{baked._digest(ALLY_FIN)}"}
+    # The same plan compiled again names the same flags (a save keeps its progress).
+    again = baked.compile_plan(v2, "SOV", FakeChannel()).files[baked.effects_file("SOV")]
+    assert flags(again) == f2
+    # The same order twice in a rule gets two flags.
+    twice = {"rules": [{"id": "twice", "do": [ALLY_FIN, ALLY_FIN]}]}
+    t3 = baked.compile_plan(twice, "SOV", FakeChannel()).files[baked.effects_file("SOV")]
+    assert len({f for f in flags(t3) if "_o" in f and not f.endswith("_on")}) == 2

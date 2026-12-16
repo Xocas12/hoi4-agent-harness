@@ -29,6 +29,7 @@ and the reply says so.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -224,7 +225,9 @@ _MARKER = re.compile(r'log = "LLMB\|v5\|click\|(?P<nonce>[A-Za-z0-9]+)"')
 
 
 def _set_flag(name: str, days: int | None) -> str:
-    return (f"set_country_flag = {{ flag = {name} days = {days} }}" if days
+    # ``value = 1`` is not optional: without it the game stores value=0, which has_country_flag
+    # reads as unset, so a repeating rule ran every week (save of the 12-16 live run).
+    return (f"set_country_flag = {{ flag = {name} value = 1 days = {days} }}" if days
             else f"set_country_flag = {name}")
 
 
@@ -234,12 +237,19 @@ def _done_flag(body: str, done: str, days: int | None = None) -> tuple[str, str]
     An order the console channel guards (a law's conditions, a decision's, an advisor's) logs
     its marker inside the guard: the flag is set right there, so a week the guard fails leaves
     it unset and the rule tries again the next week. An order with no marker is done once run.
-    The flag is named after the rule and the order's place in it, not the marker (a new nonce
-    each compile), so a plan compiled again keeps a saved game's progress."""
+    The flag is named after the rule and the order's content (see ``_digest``), not the marker
+    (a new nonce each compile): a plan compiled again keeps a saved game's progress, and a revised
+    plan whose rule keeps its id but changes an order runs the changed order."""
     match = _MARKER.search(body)
     if match is None:
         return f"{body} {_set_flag(done, days)}", done
     return body[:match.start()] + f"{_set_flag(done, days)} " + body[match.start():], done
+
+
+def _digest(value) -> str:
+    """Six hex characters naming ``value``'s content, the same on every compile."""
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:6]
 
 
 @dataclass
@@ -306,9 +316,13 @@ def compile_plan(plan: dict, tag: str, channel) -> Compiled:
             continue
         # A repeating rule's flags expire, so it runs again every N weeks while its condition holds.
         days = weeks * 7 if weeks else None
-        flag = FLAG_PREFIX + rid
-        orders, done_flags = [], []
-        for number_in_rule, action in enumerate(rule.get("do") or [], 1):
+        # Flags are named by content, not by position: a revised plan that keeps a rule's id but
+        # changes its orders must not inherit the old orders' progress from a saved game (it did:
+        # v2's opening rule never ran, because v1's opening was done in the save).
+        actions = list(rule.get("do") or [])
+        flag = f"{FLAG_PREFIX}{rid}_{_digest([actions, weeks])}"
+        orders, done_flags, used = [], [], set()
+        for action in actions:
             try:
                 if isinstance(action, dict) and action.get("name") == FOCUS_ORDER:
                     lines, need = _focus_order(action, known, every_focus), 0.0
@@ -321,7 +335,11 @@ def compile_plan(plan: dict, tag: str, channel) -> Compiled:
                 refused.append(f"{where}: {action.get('name') if isinstance(action, dict) else action}"
                                f" could not be compiled ({type(exc).__name__}: {exc})")
                 continue
-            body, done = _done_flag(" ".join(lines), f"{flag}_{number_in_rule}",
+            done = f"{FLAG_PREFIX}{rid}_o{_digest(action)}"
+            while done in used:  # the same order twice in one rule
+                done += "x"
+            used.add(done)
+            body, done = _done_flag(" ".join(lines), done,
                                     days - 1 if days else None)
             limit_order = f"NOT = {{ has_country_flag = {done} }}"
             if need:
