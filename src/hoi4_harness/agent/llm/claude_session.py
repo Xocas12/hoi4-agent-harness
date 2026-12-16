@@ -1,0 +1,409 @@
+"""One persistent ``claude -p`` process per AI country: a chat reply without the process start.
+
+``ClaudeCliClient`` starts a new ``claude -p`` for every call. That costs about 3 s of process
+start each time and a cold prompt cache, and the baked chat used one call per round of looking,
+so a reply with three looks took minutes (research-tooling.md section 1). A ``ClaudeSession`` is
+one process in stream-json mode that stays up between messages:
+
+* it reads the world tree with the CLI's own Read, Grep and Glob, in ``cwd`` (the tree), which
+  is the only readable root: no ``--add-dir`` is ever passed, so the save folder (true numbers)
+  stays out of reach and the fog of war holds;
+* the final answer is the CLI's ``structured_output``, checked against ``json_schema`` by the
+  CLI itself; ``extract_json`` on the text is only a fallback;
+* the process is started with no console window and with ``ANTHROPIC_API_KEY`` removed, so play
+  stays on the subscription (never ``--bare``, whose auth is the API key only);
+  ``--setting-sources ""`` and ``--strict-mcp-config`` keep the person's settings, hooks and MCP
+  servers out of it;
+* ``ask`` has a deadline: past ``hold_s`` the caller is told once (``on_hold``, to send a holding
+  line), past ``deadline_s`` the turn is interrupted (the process is killed if the interrupt is
+  not answered) and the reply comes back with ``timed_out=True``;
+* the process is rebuilt when its context passes ``max_context_tokens`` or when the game month
+  changes (``new_month``), so a long game does not carry a month-old conversation.
+
+Images ride in the user message as base64 image blocks. If the CLI refuses them once, the session
+falls back for good to naming the files for the model to open with Read (which is measured to
+work), as long as they are inside the tree.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .claude_cli import CREATE_NO_WINDOW, extract_json, find_cli
+
+#: Rebuild the process past this many tokens of context (the last turn's whole input).
+MAX_CONTEXT_TOKENS = 100_000
+#: The tools a chat session reads the tree with. Nothing that writes, nothing that runs a shell.
+READ_TOOLS = ("Read", "Grep", "Glob")
+_MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+          ".webp": "image/webp"}
+
+
+class SessionError(RuntimeError):
+    """The session process could not be started or died in a way a retry will not fix."""
+
+
+@dataclass
+class Reply:
+    """One answer. ``structured`` is the schema-checked object (None without a schema, or when
+    the turn was cut off); ``text`` the model's final text."""
+
+    structured: dict | None = None
+    text: str = ""
+    turns: int = 0
+    files_read: list[str] = field(default_factory=list)
+    elapsed_s: float = 0.0
+    timed_out: bool = False
+    #: ``on_hold`` was called (the caller sent a holding line).
+    held: bool = False
+    is_error: bool = False
+    error: str = ""
+    cost_usd: float = 0.0
+    #: Tool calls the CLI refused (``permission_denials`` in the result): an out-of-tree Read.
+    denials: list[dict] = field(default_factory=list)
+    #: Every tool the model called this turn, in order: ``(name, input)``.
+    tool_calls: list[tuple[str, dict]] = field(default_factory=list)
+    #: The last turn's input tokens (uncached + cache read + cache written): the context size.
+    context_tokens: int = 0
+    #: Wall time from the message written to the first event of the answer.
+    first_event_s: float | None = None
+
+
+def clean_env(extra: dict | None = None) -> dict:
+    """The environment for a CLI child: the API key removed (subscription play), ``extra`` added."""
+    env = dict(os.environ)
+    env.pop("ANTHROPIC_API_KEY", None)
+    if extra:
+        env.update(extra)
+    return env
+
+
+class ClaudeSession:
+    """A persistent ``claude -p --input-format stream-json --output-format stream-json``."""
+
+    def __init__(self, model: str = "haiku", system_file: str | Path | None = None,
+                 cwd: str | Path | None = None, tools: Sequence[str] = READ_TOOLS,
+                 json_schema: dict | None = None, max_turns: int = 4,
+                 mcp_config: str | Path | None = None, *, effort: str | None = "low",
+                 cli: str | Sequence[str] | None = None, allowed_tools: Sequence[str] | None = None,
+                 max_context_tokens: int = MAX_CONTEXT_TOKENS, interrupt_grace_s: float = 3.0,
+                 popen: Callable[..., subprocess.Popen] | None = None,
+                 log: Callable[[str], None] | None = None):
+        self.model = model or "haiku"
+        self.system_file = Path(system_file) if system_file else None
+        self.cwd = Path(cwd) if cwd else None
+        self.tools = list(tools)
+        self.allowed_tools = list(allowed_tools) if allowed_tools is not None else list(self.tools)
+        self.json_schema = json_schema
+        self.max_turns = max_turns
+        self.mcp_config = Path(mcp_config) if mcp_config else None
+        self.effort = effort
+        self.cli = cli
+        self.max_context_tokens = max_context_tokens
+        self.interrupt_grace_s = interrupt_grace_s
+        self._popen = popen or subprocess.Popen
+        self._log = log or (lambda message: None)
+        self.proc: subprocess.Popen | None = None
+        self._events: queue.Queue = queue.Queue()
+        self._reader: threading.Thread | None = None
+        self._stderr: list[str] = []
+        self.month: str | None = None
+        self.context_tokens = 0
+        self.starts = 0
+        self.total_cost_usd = 0.0
+        self.images_inline = True
+        self._lock = threading.Lock()
+        self._requests = 0
+        self._cost_seen = 0.0
+
+    # --- the process ------------------------------------------------------------------------
+
+    def command(self) -> list[str]:
+        if isinstance(self.cli, (list, tuple)):
+            head = list(self.cli)
+        else:
+            head = [find_cli(self.cli)]
+        cmd = head + ["-p", "--model", self.model,
+                      "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                      "--tools", ",".join(self.tools),
+                      "--permission-mode", "dontAsk",
+                      "--max-turns", str(self.max_turns),
+                      "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"]
+        if self.allowed_tools:
+            cmd += ["--allowedTools", ",".join(self.allowed_tools)]
+        if self.effort:
+            cmd += ["--effort", self.effort]
+        if self.json_schema is not None:
+            cmd += ["--json-schema", json.dumps(self.json_schema, separators=(",", ":"))]
+        if self.system_file is not None:
+            cmd += ["--system-prompt-file", str(self.system_file)]
+        if self.mcp_config is not None:
+            cmd += ["--mcp-config", str(self.mcp_config)]
+        return cmd
+
+    @property
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self) -> None:
+        if self.alive:
+            return
+        kwargs = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                      cwd=str(self.cwd) if self.cwd else None, env=clean_env(), bufsize=0)
+        if sys.platform == "win32":
+            kwargs["creationflags"] = CREATE_NO_WINDOW
+        try:
+            self.proc = self._popen(self.command(), **kwargs)
+        except OSError as exc:
+            raise SessionError(f"could not start the claude CLI: {exc}") from exc
+        self._events = queue.Queue()
+        self._stderr = []
+        self.context_tokens = 0
+        self._cost_seen = 0.0
+        self.starts += 1
+        proc, events = self.proc, self._events
+        self._reader = threading.Thread(target=self._read, args=(proc, events), daemon=True,
+                                        name="claude-session-reader")
+        self._reader.start()
+        threading.Thread(target=self._drain_stderr, args=(proc,), daemon=True,
+                         name="claude-session-stderr").start()
+        self._log(f"claude session started ({self.model}, pid {getattr(proc, 'pid', '?')})")
+
+    def _read(self, proc, events: queue.Queue) -> None:
+        for raw in iter(proc.stdout.readline, b""):
+            line = raw.decode("utf-8", "replace").strip() if isinstance(raw, bytes) else raw.strip()
+            if not line:
+                continue
+            try:
+                events.put(json.loads(line))
+            except ValueError:
+                events.put({"type": "_text", "text": line})
+        events.put({"type": "_eof"})
+
+    def _drain_stderr(self, proc) -> None:
+        stream = getattr(proc, "stderr", None)
+        if stream is None:
+            return
+        for raw in iter(stream.readline, b""):
+            text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+            self._stderr.append(text)
+            del self._stderr[:-50]
+
+    def close(self) -> None:
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def kill(self) -> None:
+        proc, self.proc = self.proc, None
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def new_month(self, month: str) -> bool:
+        """Call with the game's year-month; a change rebuilds the process. True when it did."""
+        before, self.month = self.month, month
+        if before is not None and before != month and self.proc is not None:
+            self._log(f"claude session rebuilt: game month {before} -> {month}")
+            self.close()
+            return True
+        return False
+
+    def needs_rebuild(self) -> bool:
+        return self.context_tokens >= self.max_context_tokens
+
+    # --- one turn ---------------------------------------------------------------------------
+
+    def _content(self, text: str, images: Sequence[Path]) -> list[dict] | str:
+        if not images:
+            return text
+        if not self.images_inline:
+            return text + self._images_as_reads(images)
+        blocks: list[dict] = []
+        for path in images:
+            path = Path(path)
+            media = _MEDIA.get(path.suffix.lower())
+            if media is None:
+                continue
+            data = base64.b64encode(path.read_bytes()).decode("ascii")
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": media,
+                                                       "data": data}})
+        blocks.append({"type": "text", "text": text})
+        return blocks
+
+    def _images_as_reads(self, images: Sequence[Path]) -> str:
+        names = []
+        for path in images:
+            path = Path(path)
+            if self.cwd is not None:
+                try:
+                    names.append(path.resolve().relative_to(self.cwd.resolve()).as_posix())
+                    continue
+                except ValueError:
+                    pass
+            # outside the tree: the model cannot open it, and must not be pointed outside
+        if not names:
+            return ""
+        return "\n\n(Pictures for this message, open them with Read: " + ", ".join(names) + ")"
+
+    def _send(self, content) -> None:
+        self._requests += 1
+        message = {"type": "user", "message": {"role": "user", "content": content},
+                   "parent_tool_use_id": None, "session_id": "default"}
+        data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+        try:
+            self.proc.stdin.write(data)
+            self.proc.stdin.flush()
+        except (OSError, ValueError, AttributeError) as exc:
+            raise SessionError(f"the claude session's input is closed: {exc}") from exc
+
+    def _interrupt(self) -> None:
+        request = {"type": "control_request", "request_id": f"int-{self._requests}",
+                   "request": {"subtype": "interrupt"}}
+        try:
+            self.proc.stdin.write((json.dumps(request) + "\n").encode("utf-8"))
+            self.proc.stdin.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def ask(self, text: str, images: Sequence[Path] = (), deadline_s: float = 25.0, *,
+            hold_s: float | None = None, on_hold: Callable[[], None] | None = None) -> Reply:
+        """Send one user message; wait for the answer up to ``deadline_s``."""
+        with self._lock:
+            if self.alive and self.needs_rebuild():
+                self._log(f"claude session rebuilt: context {self.context_tokens} tokens")
+                self.close()
+            reply = self._ask(text, list(images), deadline_s, hold_s, on_hold)
+            if (reply.is_error and images and self.images_inline
+                    and "image" in (reply.error + reply.text).lower()):
+                # The CLI refused the image blocks: name the files for Read from now on.
+                self._log("claude session: image blocks refused, falling back to Read")
+                self.images_inline = False
+                remaining = max(1.0, deadline_s - reply.elapsed_s)
+                again = self._ask(text, list(images), remaining, None, None)
+                again.elapsed_s += reply.elapsed_s
+                return again
+            return reply
+
+    def _ask(self, text, images, deadline_s, hold_s, on_hold) -> Reply:
+        if not self.alive:
+            self.start()
+        start = time.monotonic()
+        reply = Reply()
+        self._send(self._content(text, images))
+        deadline = start + deadline_s
+        hold_at = start + hold_s if hold_s is not None and on_hold is not None else None
+        interrupted_at: float | None = None
+        while True:
+            now = time.monotonic()
+            if hold_at is not None and now >= hold_at and not reply.held:
+                reply.held = True
+                try:
+                    on_hold()
+                except Exception as exc:  # noqa: BLE001 - a holding line must not lose the reply
+                    self._log(f"claude session: on_hold failed: {exc}")
+            if interrupted_at is None and now >= deadline:
+                reply.timed_out = True
+                interrupted_at = now
+                self._interrupt()
+            if interrupted_at is not None and now >= interrupted_at + self.interrupt_grace_s:
+                # The interrupt was not answered: the turn dies with the process.
+                self.kill()
+                break
+            wake = [deadline if interrupted_at is None else interrupted_at + self.interrupt_grace_s]
+            if hold_at is not None and not reply.held:
+                wake.append(hold_at)
+            try:
+                event = self._events.get(timeout=max(0.05, min(min(wake) - now, 1.0)))
+            except queue.Empty:
+                continue
+            if reply.first_event_s is None and event.get("type") not in ("system", "_text"):
+                reply.first_event_s = time.monotonic() - start
+            kind = event.get("type")
+            if kind == "_eof":
+                reply.is_error = True
+                tail = "".join(self._stderr)[-400:].strip()
+                reply.error = reply.error or f"the claude session ended{': ' + tail if tail else ''}"
+                self.proc = None
+                break
+            if kind == "assistant":
+                self._take_assistant(event, reply)
+            elif kind == "control_response":
+                continue
+            elif kind == "result":
+                self._take_result(event, reply)
+                break
+        reply.elapsed_s = time.monotonic() - start
+        if reply.timed_out:
+            reply.structured = None
+        self.total_cost_usd += reply.cost_usd
+        return reply
+
+    def _take_assistant(self, event: dict, reply: Reply) -> None:
+        message = event.get("message") or {}
+        for block in message.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                name = str(block.get("name") or "")
+                args = block.get("input") if isinstance(block.get("input"), dict) else {}
+                reply.tool_calls.append((name, args))
+                if name == "Read" and args.get("file_path"):
+                    reply.files_read.append(str(args["file_path"]))
+            elif block.get("type") == "text" and block.get("text"):
+                reply.text = str(block["text"])
+
+    def _take_result(self, event: dict, reply: Reply) -> None:
+        reply.turns = int(event.get("num_turns") or 0)
+        # The CLI reports the session's running total: this turn's cost is the difference.
+        total = float(event.get("total_cost_usd") or 0.0)
+        reply.cost_usd = max(0.0, total - self._cost_seen)
+        self._cost_seen = max(self._cost_seen, total)
+        reply.denials = list(event.get("permission_denials") or [])
+        usage = event.get("usage") or {}
+        self.context_tokens = (int(usage.get("input_tokens") or 0)
+                               + int(usage.get("cache_read_input_tokens") or 0)
+                               + int(usage.get("cache_creation_input_tokens") or 0))
+        reply.context_tokens = self.context_tokens
+        result = event.get("result")
+        if isinstance(result, str) and result:
+            reply.text = result
+        subtype = str(event.get("subtype") or "")
+        if event.get("is_error") or (subtype and subtype != "success"):
+            reply.is_error = True
+            errors = event.get("errors")
+            reply.error = (str(errors) if errors else subtype or str(result or ""))[:400]
+        structured = event.get("structured_output")
+        if isinstance(structured, dict):
+            reply.structured = structured
+        elif self.json_schema is not None and reply.text and not reply.timed_out:
+            try:
+                reply.structured = extract_json(reply.text)
+            except ValueError:
+                reply.structured = None
