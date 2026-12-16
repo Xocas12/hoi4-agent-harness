@@ -195,6 +195,9 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
             raise PlanError(f"{name} {json.dumps(args)}: {again}") from None
     except (KeyError, TypeError, ValueError) as exc:
         raise PlanError(f"{name} {json.dumps(args)}: bad arguments ({exc})") from None
+    except Exception as exc:  # noqa: BLE001 - one order must never lose the whole plan
+        raise PlanError(f"{name} {json.dumps(args)}: could not be compiled "
+                        f"({type(exc).__name__}: {exc})") from None
     script = []
     for line in planned.lines:
         try:
@@ -304,6 +307,10 @@ def compile_plan(plan: dict, tag: str, channel) -> Compiled:
                     lines, need = _order(channel, tag, action)
             except PlanError as exc:
                 refused.append(f"{where}: {exc}")
+                continue
+            except Exception as exc:  # noqa: BLE001 - one order must never lose the whole plan
+                refused.append(f"{where}: {action.get('name') if isinstance(action, dict) else action}"
+                               f" could not be compiled ({type(exc).__name__}: {exc})")
                 continue
             body, done = _done_flag(" ".join(lines), f"{flag}_{number_in_rule}",
                                     days - 1 if days else None)
@@ -520,12 +527,17 @@ def ask(client, tag: str, player: str, request: str, instructions: str | None = 
     return extract_json(response.text)
 
 
+#: The model's last plan, kept before compiling so a crash does not lose a paid-for answer.
+last_answer: dict = {}
+
+
 def make_plan(client, channel, tag: str, player: str, request: str = "",
               retries: int = 1, instructions: str | None = None) -> tuple[dict, Compiled]:
     """Ask for a plan, compile it, and give the model one go at what was refused."""
     ask_text = request or f"Write {tag}'s plan for this game."
     sheet = reference(getattr(channel, "index", None), tag)
     plan = ask(client, tag, player, ask_text, instructions, sheet)
+    last_answer["plan"] = plan
     compiled = compile_plan(plan, tag, channel)
     for _ in range(retries):
         if not compiled.refused:
@@ -534,6 +546,7 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
                "compiled and were left out:\n- " + "\n- ".join(compiled.refused)
                + "\n\nReply with the whole plan again, fixed.")
         plan = ask(client, tag, player, fix, instructions, sheet)
+        last_answer["plan"] = plan
         compiled = compile_plan(plan, tag, channel)
     return plan, compiled
 
@@ -544,7 +557,11 @@ def offline_channel(game_dir: Path, tag: str):
     from .config import HarnessConfig
 
     config = HarnessConfig(game_dir=Path(game_dir), country=tag)
-    return ConsoleChannel(None, ConsoleConfig(country=tag), index=config.build_index(),
+    from types import SimpleNamespace
+
+    # No driver sends anything; a few planners ask whether this is a dry run (it is).
+    driver = SimpleNamespace(dry_run=True, _sleep=lambda seconds: None)
+    return ConsoleChannel(driver, ConsoleConfig(country=tag), index=config.build_index(),
                           sleep=lambda seconds: None)
 
 
@@ -602,6 +619,102 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
                 save(run_dir, plan, compiled)
     chat.send("person", reply)
     return plan, reply
+
+
+_STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{2})\.(?P<d>\d{2})")
+_FOCUS = re.compile(r"LLMB\|v\d+\|focus\|tag=(?P<tag>[A-Z0-9]{3})\|id=(?P<id>\S+)")
+_RULE = re.compile(r"LLMB\|v\d+\|plan\|tag=(?P<tag>[A-Z0-9]{3})\|rule=(?P<rule>[A-Za-z0-9_]+)$")
+_WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|")
+
+
+class GameNews:
+    """What happened in the game since the last look, for a player who may want to speak first.
+
+    Reads game.log from where it stopped: rules of the plan that started, the country's focus
+    changing, wars involving either player, and the in-game month (a quiet stretch of months is
+    news of its own: the player may want to say something anyway)."""
+
+    def __init__(self, log_path: Path | None, tag: str, player: str):
+        self.path, self.tag, self.player = log_path, tag.upper(), player.upper()
+        self.offset: int | None = None
+        self.focus: str | None = None
+        self.month: tuple[int, int] | None = None
+        self.date: str | None = None
+
+    def read(self) -> list[str]:
+        if self.path is None:
+            return []
+        try:
+            size = Path(self.path).stat().st_size
+            if self.offset is None or size < self.offset:      # first look, or a new game.log
+                self.offset = size if self.offset is None else 0
+            with Path(self.path).open("rb") as handle:
+                handle.seek(self.offset)
+                chunk = handle.read()
+            self.offset += len(chunk)
+        except OSError:
+            return []
+        notes = []
+        for line in chunk.decode("utf-8", "replace").splitlines():
+            stamp = _STAMP.match(line)
+            if stamp:
+                self.date = f"{stamp['y']}-{stamp['m']}-{stamp['d']}"
+                self.month = (int(stamp["y"]), int(stamp["m"]))
+            if m := _RULE.search(line):
+                if m["tag"] == self.tag:
+                    notes.append(f"your plan's rule '{m['rule']}' started")
+            elif m := _FOCUS.search(line):
+                if m["tag"] == self.tag and m["id"] != self.focus:
+                    if self.focus is not None:
+                        notes.append(f"your country moved on to the focus {m['id']}")
+                    self.focus = m["id"]
+            elif m := _WAR.search(line):
+                pair = {m["a"], m["b"]}
+                if pair & {self.tag, self.player}:
+                    notes.append(f"war: {m['a']} and {m['b']}")
+        return notes
+
+
+#: Real seconds between two offers to speak first, and in-game months of quiet that are news.
+SPEAK_GAP_SECONDS = 120
+QUIET_MONTHS = 3
+
+
+def time_to_speak(notes: list[str], month: tuple[int, int], last_month: tuple[int, int] | None,
+                  seconds_since: float) -> bool:
+    """Whether to offer the player a chance to write first: something happened and it is a new
+    in-game month since the last offer (a war, at once), or a quiet stretch of months."""
+    if seconds_since < SPEAK_GAP_SECONDS:
+        return False
+    if last_month is None:
+        return bool(notes)
+    months = (month[0] - last_month[0]) * 12 + month[1] - last_month[1]
+    if any(n.startswith("war:") for n in notes):
+        return True
+    return (bool(notes) and months >= 1) or months >= QUIET_MONTHS
+
+
+def speak_up(client, chat, tag: str, player: str, plan: dict, notes: list[str], state: str | None,
+             date: str | None, instructions: str | None = None, sheet: str = "") -> str | None:
+    """Offer the player the chance to write first. Returns what it sent, or None (it chose not)."""
+    history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-12:]
+    request = (
+        f"You play {tag}; the other player plays {player}. The game is at {date or 'an unknown date'}. "
+        + ("Since you last looked: " + "; ".join(notes[:12]) + ".\n\n" if notes
+           else "Nothing in particular happened for a while.\n\n")
+        + (f"{tag}'s latest state line: {state}\n\n" if state else "")
+        + f"Your plan's summary: {plan.get('summary', '')}\n\n"
+        + ("The chat so far (newest last):\n" + "\n".join(history) + "\n\n" if history
+           else "Nobody has written in the chat yet.\n\n")
+        + "Do you want to write to the other player now? Only if you have a reason; most of the time "
+        "a player stays quiet. Reply with one JSON object: {\"message\": \"...\"} to write, or "
+        "{\"message\": \"\"} to stay quiet.")
+    data = ask(client, tag, player, request, instructions, sheet)
+    text = " ".join(str(data.get("message") or "").split())
+    if not text:
+        return None
+    chat.send("person", text, date=date)
+    return text
 
 
 def save(run_dir: Path, plan: dict, compiled: Compiled) -> Path:

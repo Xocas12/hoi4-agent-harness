@@ -824,7 +824,16 @@ def cmd_baked(args: argparse.Namespace) -> int:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
         print(f"asking {args.model} for {tag}'s plan (the person plays {player})...", flush=True)
-        plan, compiled = baked.make_plan(client, channel, tag, player, instructions=instructions)
+        request = ""
+        current = baked.latest_state((user / "logs" / "game.log") if user else None, tag)
+        if current:
+            done = baked.load(run_dir) or {}
+            request = (f"Write {tag}'s plan. The game is already in progress: {tag}'s latest state "
+                       f"line is {current}. Rule ids of the plan in force before (their flags stay "
+                       f"set in the save, so reusing an id keeps it done): "
+                       f"{', '.join(r.get('id', '') for r in done.get('rules', []))}.")
+        plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
+                                         instructions=instructions)
     else:
         compiled = baked.compile_plan(plan, tag, channel)
     for path in baked.install(compiled, mod_dir):
@@ -843,6 +852,10 @@ def cmd_baked(args: argparse.Namespace) -> int:
     sheet = baked.reference(channel.index, tag)
     print(f"chat open: hoi4-harness chat-overlay, or hoi4-harness chat --to {tag} \"...\" (Ctrl+C to stop)",
           flush=True)
+    news = baked.GameNews(game_log, tag, player)
+    news.read()                                   # start from now: old lines are not news
+    notes: list[str] = []
+    asked_at, asked_month = time.time(), news.month
     with RunMark([tag], lambda t: ("claude-cli", args.model), str(run_dir), status="planned"):
         try:
             while True:
@@ -855,6 +868,20 @@ def cmd_baked(args: argparse.Namespace) -> int:
                     time.sleep(10)
                 if reply:
                     print(f"{tag}: {reply}", flush=True)
+                    asked_at, asked_month = time.time(), news.month
+                notes += news.read()
+                if news.month and baked.time_to_speak(notes, news.month, asked_month,
+                                                      time.time() - asked_at):
+                    try:
+                        said = baked.speak_up(client, chat, tag, player, plan, notes,
+                                              baked.latest_state(game_log, tag), news.date,
+                                              instructions, sheet)
+                    except Exception as exc:      # a failed call must not end the chat
+                        print(f"chat: {type(exc).__name__}: {exc}", flush=True)
+                        said = None
+                    print(f"{tag} (first): {said}" if said else f"{tag} stays quiet ({news.date})",
+                          flush=True)
+                    notes, asked_at, asked_month = [], time.time(), news.month
                 time.sleep(2.0)
         except KeyboardInterrupt:
             return 0

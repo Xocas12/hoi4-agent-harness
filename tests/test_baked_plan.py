@@ -221,3 +221,37 @@ def test_instructions_and_sheet_reach_the_prompt():
     assert prompt.endswith("Reference (ids from this game's files):\nFOCUSES: x")
     assert "Instructions" not in baked.system_prompt("SOV", "GER")
     assert "in character" not in prompt and "bluff" not in prompt
+
+
+def test_game_news_and_speaking_first(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("[1][1936.01.01.12]: old line\n", encoding="utf-8")
+    news = baked.GameNews(log, "SOV", "GER")
+    assert news.read() == []                       # what was there before is not news
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write("[2][1936.02.04.01]: LLMB|v5|plan|tag=SOV|rule=opening\n"
+                     "[2][1936.02.04.01]: LLMB|v5|plan|tag=SOV|rule=opening|done\n"
+                     "[2][1936.02.05.01]: LLMB|v5|focus|tag=SOV|id=SOV_a\n"
+                     "[2][1936.02.09.01]: LLMB|v5|focus|tag=SOV|id=SOV_b\n"
+                     "[2][1936.03.01.01]: LLMB|v5|evt|tag=GER|other=POL|kind=3|detail=0\n"
+                     "[2][1936.03.01.01]: LLMB|v5|evt|tag=ITA|other=ETH|kind=3|detail=0\n")
+    notes = news.read()
+    assert notes == ["your plan's rule 'opening' started", "your country moved on to the focus SOV_b",
+                     "war: GER and POL"]
+    assert news.date == "1936-03-01" and news.month == (1936, 3)
+    assert not baked.time_to_speak(notes, (1936, 3), (1936, 1), 30)          # too soon
+    assert baked.time_to_speak(notes, (1936, 3), (1936, 3), 300)             # a war: at once
+    assert not baked.time_to_speak(["x"], (1936, 3), (1936, 3), 300)         # same month
+    assert baked.time_to_speak(["x"], (1936, 4), (1936, 3), 300)
+    assert baked.time_to_speak([], (1936, 6), (1936, 3), 300)                # a quiet stretch
+    assert not baked.time_to_speak([], (1936, 5), (1936, 3), 300)
+
+    chat = ChatChannel(ChatLog(tmp_path / "chat.jsonl"), "SOV", seen_path=tmp_path / "seen.json")
+    quiet = Client({"message": ""})
+    assert baked.speak_up(quiet, chat, "SOV", "GER", {}, notes, None, news.date) is None
+    talk = Client({"message": "Poland? Interesting move."})
+    assert baked.speak_up(talk, chat, "SOV", "GER", {}, notes, None, news.date) == \
+        "Poland? Interesting move."
+    sent = [m for m in chat.log.visible_to("person") if m.frm == "SOV"]
+    assert sent[-1].text == "Poland? Interesting move." and sent[-1].date == "1936-03-01"
+    assert "war: GER and POL" in talk.asked[0]
