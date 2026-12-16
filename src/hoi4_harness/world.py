@@ -164,6 +164,14 @@ class World:
     #: The observed country's own division templates and experience pools (templates.py, #246 12).
     own_templates: list = field(default_factory=list)
     xp: dict = field(default_factory=dict)
+    #: Opinions as the diplomacy screen shows them: every country's opinion OF the observed one
+    #: (its ``active_relations/<me>/cached_sum``) and the observed one's of every other.
+    opinions_of_me: dict[str, int] = field(default_factory=dict)
+    my_opinions: dict[str, int] = field(default_factory=dict)
+    #: The trade screen: export deals (resources.export blocks) both ways (read_trade_deals).
+    trade: dict = field(default_factory=dict)
+    #: The observed country's construction queue (read_construction).
+    construction: list = field(default_factory=list)
 
     def owner_of(self, province: int, layer) -> str | None:
         state = layer.state_of(province) if layer is not None else None
@@ -505,11 +513,131 @@ def _assign_generals(block, divisions, skills: dict[str, tuple[int, int]]) -> No
             d.leader_attack, d.leader_defense = skills[lid]
 
 
+def _line_counts(production) -> list[tuple[int | None, int | None]]:
+    """(requested, active) factories of each military then naval line, in the order
+    savegame._read_production reads them."""
+    out = []
+    if not isinstance(production, dict):
+        return out
+    for key in ("military_lines", "naval_lines"):
+        for line in sg._as_list(production.get(key)):
+            if isinstance(line, dict):
+                req = sg._integer(line.get("requested_factories"))
+                act = sg._integer(line.get("active_factories"))
+                out.append((req if req is not None else sg._integer(line.get("queued_factories")),
+                            act if act is not None else 0))
+    return out
+
+
 def read_production(country: dict, names: dict[str, str]) -> list[ProductionLine]:
+    """The country's lines; each also carries ``requested`` and ``active`` factories (the save's
+    ``factories`` is what a line asked for, not what runs on it: live 1940.1.1 the USSR had 52
+    of 60 requested running)."""
     holder = GameState()
-    sg._read_production(holder, country.get("production") if isinstance(country, dict) else None,
-                        names, set())
+    production = country.get("production") if isinstance(country, dict) else None
+    sg._read_production(holder, production, names, set())
+    counts = _line_counts(production)
+    if len(counts) == len(holder.production):
+        for line, (req, act) in zip(holder.production, counts, strict=True):
+            line.requested, line.active = req, act
     return holder.production
+
+
+def read_construction(country: dict) -> list[dict]:
+    """The construction queue (``production.general_lines`` ``building`` entries): building,
+    state, levels left, civilian factories on it, progress and days left."""
+    production = country.get("production") if isinstance(country, dict) else None
+    lines = production.get("general_lines") if isinstance(production, dict) else None
+    out = []
+    for entry in sg._as_list(lines.get("building") if isinstance(lines, dict) else None):
+        what = entry.get("building") if isinstance(entry, dict) else None
+        if not isinstance(what, dict):
+            continue
+        cost, done = sg._number(entry.get("cost")), sg._number(entry.get("produced")) or 0.0
+        speed = sg._number(entry.get("speed"))
+        out.append({"building": str(what.get("template", "?")), "where": _int(what.get("location")),
+                    "levels": max(sg._integer(entry.get("amount")) or 1, 1),
+                    "factories": sg._integer(entry.get("active_factories")) or 0,
+                    "progress": round(done / cost, 2) if cost else None,
+                    "days_left": round(max(cost - done, 0) / speed) if cost and speed else None})
+    return out
+
+
+_COUNTRY_HEAD = re.compile(r"\n\t([A-Z][A-Z0-9]{2})=\{\n")
+_RELATIONS = re.compile(r"\n\t\tdiplomacy=\{\n\t\t\tactive_relations=\{\n")
+_FIELD = re.compile(r'\b(country|resource|delivered|lended_cic)="?([\w.]+)"?')
+_CACHED = re.compile(r"\n\t{5}cached_sum=(-?[\d.]+)")
+
+
+def _country_heads(text: str) -> tuple[list[int], list[str]]:
+    start = text.find("\ncountries={")
+    if start < 0:
+        return [], []
+    heads = [(m.start(), m.group(1)) for m in _COUNTRY_HEAD.finditer(text, start)]
+    return [p for p, _ in heads], [t for _, t in heads]
+
+
+def _owner_at(pos: int, starts: list[int], tags: list[str]) -> str | None:
+    import bisect
+
+    k = bisect.bisect_right(starts, pos) - 1
+    return tags[k] if k >= 0 else None
+
+
+def opinions_of(text: str, me: str, heads=None) -> dict[str, int]:
+    """Every country's opinion OF ``me``, as its diplomacy screen shows it: the ``cached_sum`` of
+    the ``<me>`` entry in that country's ``active_relations`` (0 when it has an entry list but
+    none for ``me``). Live 1940.1.1 the view gave the USSR's opinion of Germany (-85) as
+    Germany's of the USSR (-10)."""
+    starts, tags = heads or _country_heads(text)
+    out: dict[str, int] = {}
+    key = f"\n\t\t\t\t{me}={{\n"
+    for m in _RELATIONS.finditer(text, starts[0] if starts else 0):
+        tag = _owner_at(m.start(), starts, tags)
+        if not tag or tag == me:
+            continue
+        end = text.find("\n\t\t\t}\n", m.end())
+        at = text.find(key, m.end() - 1, end if end > 0 else len(text))
+        if at < 0:
+            out[tag] = 0
+            continue
+        stop = text.find("\n\t\t\t\t}", at + len(key))
+        found = _CACHED.search(text, at, stop if stop > 0 else len(text))
+        out[tag] = round(float(found.group(1))) if found else 0
+    return out
+
+
+def read_trade_deals(text: str, me: str, heads=None) -> dict:
+    """The trade screen: what ``me`` exports (its own ``resources.export`` blocks) and imports
+    (other countries' export blocks naming it), with the civilian factories each deal moves
+    (``lended_cic``: the buyer pays the seller in factories). ``resources.delivery_routes`` is
+    not trade: it is a cached path to every country (438 entries live), so it is not read."""
+    starts, tags = heads or _country_heads(text)
+    exports: dict[str, dict] = {}
+    imports: dict[str, dict] = {}
+    pos = starts[0] if starts else 0
+    while True:
+        pos = text.find("\texport={\n", pos)
+        if pos < 0:
+            break
+        line = text.rfind("\n", 0, pos) + 1
+        indent = text[line:pos + 1]
+        end = text.find("\n" + indent + "}", pos)
+        if end < 0:
+            break
+        found = dict(_FIELD.findall(text, pos, end))
+        pos = end
+        if "resource" not in found or "country" not in found:
+            continue
+        seller, buyer = _owner_at(line, starts, tags), found["country"]
+        if me not in (seller, buyer) or seller == buyer:
+            continue
+        book, other = (exports, buyer) if seller == me else (imports, seller)
+        deal = book.setdefault(other, {"resources": {}, "civ": 0})
+        amount = round(float(found.get("delivered") or 0))
+        deal["resources"][found["resource"]] = deal["resources"].get(found["resource"], 0) + amount
+        deal["civ"] += round(float(found.get("lended_cic") or 0))
+    return {"exports": exports, "imports": imports}
 
 
 def neighbours_of(tag: str, states: dict[int, StatePicture], controllers: dict[int, str],
@@ -678,6 +806,17 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                 world.full_error = f"{tag}: {type(exc).__name__}: {exc}"
     world.full = shared
     world.dynamic = dynamic_tags(text)
+    try:
+        heads = _country_heads(text)
+        world.opinions_of_me = opinions_of(text, me, heads)
+        world.trade = read_trade_deals(text, me, heads)
+        relations = ((mine.get("diplomacy") or {}).get("active_relations") or {}) if isinstance(
+            mine, dict) and isinstance(mine.get("diplomacy"), dict) else {}
+        world.my_opinions = {t: round(sg._number(r.get("cached_sum")) or 0) for t, r in relations.items()
+                             if isinstance(r, dict) and t != me}
+        world.construction = read_construction(mine) if isinstance(mine, dict) else []
+    except Exception as exc:  # noqa: BLE001 - the diplomacy and trade screens are extras
+        world.full_error = world.full_error or f"opinions/trade: {type(exc).__name__}: {exc}"
     world.seconds = round(time.time() - started, 2)
     return world
 
@@ -745,14 +884,20 @@ class Picture:
     fighting: set[str] = field(default_factory=set)
 
 
-def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
-    mine = world.countries.get(me, CountryPicture(me))
-    held = set()
+def _held(world: World, me: str, layer) -> set[int]:
+    """The provinces ``me`` holds: its own not occupied by others, and others' it occupies."""
+    held: set[int] = set()
     if layer is not None:
         for sid, s in world.states.items():
             if s.owner == me:
                 held |= {p for p in _provinces(layer, sid) if world.controllers.get(p, me) == me}
         held |= {p for p, c in world.controllers.items() if c == me}
+    return held
+
+
+def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
+    mine = world.countries.get(me, CountryPicture(me))
+    held = _held(world, me, layer)
     contact_provinces = held | {d.province for d in mine.divisions}
     seen = set(contact_provinces)
     borders: dict[int, tuple[str, str]] = {}
@@ -811,7 +956,8 @@ def _foreign(world: World, country: CountryPicture, near: list[Division], intel:
         out["divisions"] = str(total)
         out["templates"] = _templates(country.divisions)
     elif army == "estimate":
-        out["divisions"] = I.shown(total, intel.army, f"{country.tag}|army|{world.date}")
+        out["divisions"] = at_least(I.shown(total, intel.army, f"{country.tag}|army|{world.date}"),
+                                    len(near))
     else:
         out["divisions"] = f"at least {len(near)} seen" if near else "unknown"
     factories = world.factories(country.tag)
@@ -829,6 +975,20 @@ def _foreign(world: World, country: CountryPicture, near: list[Division], intel:
         out["factories"] = "unknown"
         out["production"] = "unknown"
     return out
+
+
+def at_least(shown: str, seen: int) -> str:
+    """An intel range never lower than the divisions on the map: live 1940.1.1 the brief read
+    "PER 0-32 (11 at the border)", a low end the screen itself contradicts."""
+    if seen <= 0:
+        return shown
+    m = re.fullmatch(r"(\d+)-(\d+)|~(\d+)", shown or "")
+    if not m:
+        return shown
+    low = int(m.group(1) or m.group(3))
+    high = int(m.group(2) or m.group(3))
+    low, high = max(low, seen), max(high, seen)
+    return f"{low}-{high}" if high > low else f"~{low}"
 
 
 def _templates(divisions: list[Division]) -> dict[str, int]:
@@ -879,8 +1039,14 @@ def _group_line(index, state, divisions: list[Division], foe: list[Division] | N
     if bits:
         text += " " + ", ".join(bits)
     if foe:
-        kinds = ", ".join(f"{n} {t}" for t, n in list(_templates(foe).items())[:2])
-        text += f" | facing {len(foe)} ({kinds})"
+        by_country: dict[str, list[Division]] = {}
+        for d in foe:
+            by_country.setdefault(d.country, []).append(d)
+        parts = []
+        for tag, divs in sorted(by_country.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            kinds = ", ".join(f"{n} {t}" for t, n in list(_templates(divs).items())[:2])
+            parts.append(f"{len(divs)} {tag} ({kinds})")
+        text += " | facing " + ", ".join(parts)
     return text
 
 
@@ -906,6 +1072,129 @@ def _abroad_lines(pic: Picture, layer, name_of) -> list[str]:
         parts.append(f"{len(divs)} in {tag}'s land ({', '.join(places[:3])})")
     return ["  Abroad, not at war with the owner (volunteers or access; battles there are not "
             "wars of yours): " + "; ".join(parts)]
+
+
+_COUNTRY_NAMES: dict[str, dict[str, str]] = {}
+
+
+def country_names(index) -> dict[str, str]:
+    """Tag -> English name from the game's localisation (world_public.country_names), once."""
+    game_dir = getattr(getattr(index, "playset", None), "game_dir", None)
+    if game_dir is None:
+        return {}
+    key = str(game_dir)
+    if key not in _COUNTRY_NAMES:
+        from .world_public import country_names as read_names
+
+        _COUNTRY_NAMES[key] = read_names(Path(game_dir))
+    return _COUNTRY_NAMES[key]
+
+
+def country_label(index, world, tag: str, more: str = "") -> str:
+    """``Germany (GER)``; a civil-war tag reads ``Latvia split-off (D04)``. ``more`` goes inside
+    the brackets after the tag."""
+    names = country_names(index)
+    parent = (getattr(world, "dynamic", {}) or {}).get(tag)
+    name = f"{names.get(parent, parent)} split-off" if parent else names.get(tag)
+    inner = tag + (f"; {more}" if more else "")
+    return f"{name} ({inner})" if name else (f"{tag} ({more})" if more else tag)
+
+
+def land_borders(pic: Picture, layer) -> dict[str, dict]:
+    """Who holds the land across the country's own land borders, as the map shows it: per holder,
+    the own states and theirs that touch, from the provinces each side holds (not from where
+    divisions stand: a volunteer in Mexico gives no border with Guatemala)."""
+    world = pic.world
+    if world is None or layer is None:
+        return {}
+    held = _held(world, pic.me, layer)
+    out: dict[str, dict] = {}
+    for p in held:
+        for n in layer.neighbours(p, straits=False):
+            if n in held:
+                continue
+            holder = world.controller_of(n, layer)
+            if not holder or holder == pic.me:
+                continue
+            entry = out.setdefault(holder, {"own": set(), "theirs": set()})
+            entry["own"].add(layer.state_of(p))
+            entry["theirs"].add(layer.state_of(n))
+    return out
+
+
+def _border_lines(pic: Picture, layer, index, always: tuple[str, ...] = ()) -> list[str]:
+    """One line per country across a land border: who it is, its faction, war or peace, the own
+    divisions in the touching states and its divisions in sight (0 is a reading too). Live
+    1940.1.1 Germany, the other player, held four states on the USSR's border and no line
+    named it."""
+    borders = land_borders(pic, layer)
+    if not borders:
+        return []
+    world = pic.world
+    full = getattr(world, "full", None)
+    enemies = getattr(world, "enemies", set()) or set()
+    name_of = lambda state: _state_name(index, state)  # noqa: E731
+
+    def rank(kv):
+        tag, entry = kv
+        return (tag not in enemies, tag not in always, -len(entry["own"]), tag)
+
+    lines = ["  Land borders (who holds the land across them: their states | your states that touch, "
+             "your divisions in those, theirs in sight):"]
+    for tag, entry in sorted(borders.items(), key=rank):
+        faction = full.faction_of(tag) if full is not None and hasattr(full, "faction_of") else None
+        bits = [(faction.get("template") or "a faction") if faction else "no faction",
+                "AT WAR with you" if tag in enemies else "at peace"]
+        if tag in always:
+            bits.append("the other player")
+        own = sum(1 for d in pic.own if d.state in entry["own"])
+        theirs = sorted(entry["theirs"] - {None}, key=lambda s: name_of(s))
+        where = (", ".join(name_of(s) for s in theirs[:2])
+                 + (f" +{len(theirs) - 2}" if len(theirs) > 2 else ""))
+        lines.append(f"    {country_label(index, world, tag, '; '.join(bits))}: {where} | "
+                     f"{len(entry['own'] - {None})} states of yours touch; yours there {own}, "
+                     f"theirs in sight {len(pic.contact.get(tag, []))}")
+    return lines
+
+
+def _industry_lines(pic: Picture, index) -> list[str]:
+    """Factories, the production lines as running/requested factories at their efficiency, the
+    construction queue, and the civilian factories trade moves."""
+    lines_ = sorted(pic.production, key=lambda x: -(x.factories or 0))
+
+    def one(p) -> str:
+        active, req = getattr(p, "active", None), getattr(p, "requested", None)
+        text = f"{p.equipment} {active}/{req}" if active is not None and req is not None else \
+            f"{p.equipment} x{p.factories}"
+        return text + (f" @{p.efficiency:.0%}" if p.efficiency else "")
+
+    making = ", ".join(one(p) for p in lines_[:5]) or "nothing"
+    fac = pic.industry or {}
+    running = sum(getattr(p, "active", 0) or 0 for p in pic.production if p.kind == "military")
+    asked = sum(getattr(p, "requested", 0) or 0 for p in pic.production if p.kind == "military")
+    out = [f"  Industry: {fac.get('civ', 0)} civ / {fac.get('mil', 0)} mil / {fac.get('dock', 0)} dock"
+           + (f"; military factories running {running} of {asked} requested" if asked else "")
+           + f"; lines running/requested @efficiency: {making}"
+           + (f" (+{len(lines_) - 5} more lines)" if len(lines_) > 5 else "")]
+    world = pic.world
+    queue = list(getattr(world, "construction", None) or [])
+    trade = getattr(world, "trade", None) or {}
+    got = sum(d["civ"] for d in (trade.get("exports") or {}).values())
+    paid = sum(d["civ"] for d in (trade.get("imports") or {}).values())
+    if queue or got or paid:
+        building = sum(q["factories"] for q in queue)
+        shown = ", ".join(f"{q['building']}" + (f" x{q['levels']}" if q["levels"] > 1 else "")
+                          + f" {_state_name(index, q['where'])}"
+                          + (f" {q['progress']:.0%}" if q["progress"] is not None else "")
+                          for q in queue[:4])
+        civ = fac.get("civ", 0) + got - paid
+        out.append(f"  Construction: {len(queue)} projects on {building} civilian factories"
+                   + (f" ({shown}{' ...' if len(queue) > 4 else ''})" if queue else "")
+                   + (f"; trade: +{got} civ from your exports, -{paid} civ for imports"
+                      if got or paid else "")
+                   + (f"; about {civ - building} civ left for consumer goods" if civ - building >= 0 else "")
+                   + " (views: construction, economy)")
+    return out
 
 
 _VP_NAMES: dict[int, dict[int, str]] = {}
@@ -1103,7 +1392,11 @@ def _own_laws(pic: Picture) -> list[str]:
     return list(ideas.get("laws", [])) if isinstance(ideas, dict) else []
 
 
-def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countries: int = 4) -> list[str]:
+def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countries: int = 4,
+                always: tuple[str, ...] = ()) -> list[str]:
+    """The country's own section of the brief. ``always``: tags whose line is shown whatever
+    their contact (the other player); enemies and the faction partners of the countries across
+    a land border are always shown too, when they were read."""
     lines = [f"Forces and map (save of {pic.date or '?'}; own army in full, others as your intel "
              "and the map show them; inspect_world for more):"]
     by_state: dict[int | None, list[Division]] = {}
@@ -1154,12 +1447,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     lines += _war_vp_lines(pic, layer, index)
     lines += _civil_war_line(pic, "\n".join(lines))
     if pic.industry or pic.production:
-        lines_ = sorted(pic.production, key=lambda x: -x.factories)
-        making = ", ".join(f"{p.equipment} x{p.factories}" for p in lines_[:5]) or "nothing"
-        fac = pic.industry or {}
-        lines.append(f"  Industry: {fac.get('civ', 0)} civ / {fac.get('mil', 0)} mil / "
-                     f"{fac.get('dock', 0)} dock; producing {making}"
-                     + (f" (+{len(lines_) - 5} more lines)" if len(lines_) > 5 else ""))
+        lines += _industry_lines(pic, index)
     laws = _own_laws(pic)
     lines += _economy_lines(pic, laws)
     if laws:
@@ -1167,12 +1455,13 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
         # war_economy. The laws are in the save; one line shows them, and a change, every brief.
         lines.append("  Laws: " + ", ".join(laws))
     lines += _path_lines(pic, index)
+    lines += _border_lines(pic, layer, index, always)
     order = sorted(by_state, key=lambda s: (-len(foe_by_neighbour.get(s, [])), -len(by_state[s])))
     for s in order[:states]:
         lines.append("  " + _group_line(index, s, by_state[s], foe_by_neighbour.get(s)))
     if len(order) > states:
         lines.append(f"  (+{len(order) - states} more states: inspect_world view=divisions)")
-    for tag, info in list(_ranked(pic).items())[:countries]:
+    for tag, info in _country_rows(pic, layer, countries, always):
         seen = len(pic.contact.get(tag, []))
         intel = info["intel"]
         note = " (intel assumed)" if intel.get("assumed") else ""
@@ -1201,6 +1490,23 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
 def _ranked(pic: Picture) -> dict[str, dict]:
     return dict(sorted(pic.foreign.items(),
                        key=lambda kv: (-len(pic.contact.get(kv[0], [])), kv[0])))
+
+
+def _country_rows(pic: Picture, layer, countries: int, always: tuple[str, ...]) -> list[tuple[str, dict]]:
+    """The countries the brief gives a line: the most in contact, then the other player, every
+    enemy and the faction partners of those across a land border (each only when read)."""
+    ranked = _ranked(pic)
+    rows = list(ranked)[:countries]
+    world = pic.world
+    must = [t.upper() for t in always if t]
+    must += sorted(getattr(world, "enemies", set()) or set())
+    full = getattr(world, "full", None)
+    if full is not None and hasattr(full, "faction_of"):
+        for holder in land_borders(pic, layer):
+            faction = full.faction_of(holder)
+            must += [m for m in (faction or {}).get("members", []) if m != pic.me]
+    rows += [t for t in dict.fromkeys(must) if t in ranked and t not in rows]
+    return [(t, ranked[t]) for t in rows]
 
 
 _VIEW_FEATURES = {"projects": "special_projects", "economy": "mios"}
@@ -1232,6 +1538,12 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
         return FO.view(odds, lambda state: _state_name(index, state), limit)
     from . import world_full
 
+    if view in ("diplomacy", "country") and ident:
+        ident = _tag_for(pic, ident, index)
+    if view in ("diplomacy", "country") and ident and ident.upper() != pic.me:
+        gone = _gone(pic, ident.upper(), index, view)
+        if gone is not None:
+            return gone
     if view in world_full.NEW_VIEWS:
         gap = _feature_gap(index, view, pic.me)
         if gap and view == "projects":
@@ -1241,6 +1553,12 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
         if gap and view == "economy" and isinstance(data, dict) and "industrial_organisations" in data:
             data["industrial_organisations"] = "none exist in this game"
             data["industrial_organisations_note"] = gap
+        if view == "diplomacy" and isinstance(data, dict) and "error" not in data:
+            data = _diplomacy(data, pic, ident)
+        elif view == "economy" and isinstance(data, dict) and data.get("tag") == pic.me:
+            data = _economy(data, pic, index)
+        elif view == "research" and isinstance(data, dict) and "error" not in data:
+            data = _research(data, pic, index)
         return data
     if view == "templates":
         from . import templates as TP
@@ -1274,12 +1592,26 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
             return {"error": "view=state needs id=<state id>"}
         own = [d for d in pic.own if d.state == sid]
         foe = [d for divs in pic.contact.values() for d in divs if d.state == sid]
-        holder = pic.borders.get(sid, (None, ""))
-        return {"view": "state", "state": sid, "name": _state_name(index, sid),
-                "held_by": holder[0] or ("you" if own else "?"), "terrain": holder[1] or
-                (own[0].terrain if own else ""),
-                "own": [_division(d, index) for d in own],
-                "enemy_seen": [_foreign_division(d, index, pic) for d in foe]}
+        holder, terrain = pic.borders.get(sid, (None, ""))
+        out = {"view": "state", "state": sid, "name": _state_name(index, sid)}
+        # Any state's owner and controller are on the map for everyone (live 1940.1.1 Moscow
+        # and Kaunas read held_by "?": only border states and states with own units had one).
+        found = pic.world.states.get(sid) if pic.world is not None else None
+        if found is not None:
+            controllers = _state_controllers(pic.world, sid, layer)
+            mine = lambda t: "you" if t == pic.me else t  # noqa: E731
+            out["owner"] = mine(found.owner) if found.owner else "?"
+            if controllers and set(controllers) != {found.owner}:
+                out["controlled_by"] = {mine(t): n for t, n in controllers.items()}
+            holder = holder or (max(controllers, key=controllers.get) if controllers else found.owner)
+        if not terrain and layer is not None:
+            terrains = [layer.provinces[p].terrain for p in _provinces(layer, sid) if p in layer.provinces]
+            terrain = max(set(terrains), key=terrains.count) if terrains else ""
+        out.update({"held_by": ("you" if holder == pic.me else holder) or ("you" if own else "?"),
+                    "terrain": terrain or (own[0].terrain if own else ""),
+                    "own": [_division(d, index) for d in own],
+                    "enemy_seen": [_foreign_division(d, index, pic) for d in foe]})
+        return out
     if view == "country":
         tag = (ident or "").upper()
         if tag == pic.me:
@@ -1295,6 +1627,235 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
             for s, (h, t) in sorted(pic.borders.items(), key=lambda kv: (kv[1][0], kv[0]))][:limit]}
     return {"error": f"unknown view {view!r}: divisions, battles, fronts, state, country, borders, "
                      + ", ".join(world_full.NEW_VIEWS)}
+
+
+def _state_controllers(world: World, sid: int, layer) -> dict[str, int]:
+    """Provinces of the state by who controls them (the owner where no one else does)."""
+    owner = world.states[sid].owner if sid in world.states else None
+    out: dict[str, int] = {}
+    for p in _provinces(layer, sid):
+        holder = world.controllers.get(p) or owner
+        if holder:
+            out[holder] = out.get(holder, 0) + 1
+    if not out and sid in world.states and world.states[sid].controller:
+        out[world.states[sid].controller] = 1
+    return out
+
+
+def _tag_for(pic: Picture, ident: str, index) -> str:
+    """The tag a country page was asked for: a tag as given, or the tag of an English country name
+    (``Germany`` -> ``GER``), preferring a country that holds land. Live the model asked for
+    id=Germany and was told "GERMANY does not exist now"."""
+    text = ident.strip()
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2}", text):
+        return text.upper()
+    want = text.lower()
+    tags = [t for t, n in country_names(index).items() if n.lower() == want]
+    world = pic.world
+    alive = {s.owner for s in world.states.values()} if world is not None else set()
+    tags.sort(key=lambda t: (t not in alive, t))
+    return tags[0] if tags else text
+
+
+def _gone(pic: Picture, tag: str, index, view: str) -> dict | None:
+    """``{exists: False, ...}`` for a country that owns no state in the save, naming who holds
+    the land it had in 1936 (world_public.start_map); None while it exists or when the save has
+    no states to tell."""
+    world = pic.world
+    if world is None or not world.states or any(s.owner == tag for s in world.states.values()):
+        return None
+    if tag in pic.foreign and (pic.contact.get(tag) or world.countries.get(tag) and
+                               world.countries[tag].divisions):
+        return None             # an exile with divisions still fights; the save reads it
+    from . import world_public as WP
+
+    game_dir = getattr(getattr(index, "playset", None), "game_dir", None)
+    start, _labels = WP.start_map(Path(game_dir)) if game_dir else ({}, {})
+    held: dict[str, list[int]] = {}
+    for sid, first in start.items():
+        if first == tag and sid in world.states and world.states[sid].owner:
+            held.setdefault(world.states[sid].owner, []).append(sid)
+    if not re.fullmatch(r"[A-Z][A-Z0-9]{2}", tag):
+        return {"view": view, "error": f"no country called {tag!r}: give its three-letter tag "
+                "(Germany is GER) or its English name"}
+    if not start or not any(first == tag for first in start.values()):
+        note = f"{tag} owns no state in this save: it does not exist now (or never formed)"
+    elif held:
+        parts = [f"{country_label(index, world, owner)}: {len(ids)} state(s) "
+                 f"({', '.join(_state_name(index, s) for s in sorted(ids)[:4])}"
+                 f"{' ...' if len(ids) > 4 else ''})"
+                 for owner, ids in sorted(held.items(), key=lambda kv: -len(kv[1]))]
+        note = (f"{country_label(index, world, tag)} no longer exists; its 1936 land is held by "
+                + "; ".join(parts))
+    else:
+        note = f"{country_label(index, world, tag)} no longer exists"
+    return {"view": view, "tag": tag, "exists": False, "note": note}
+
+
+def _diplomacy(data: dict, pic: Picture, ident: str | None) -> dict:
+    """Opinions the way the diplomacy screen shows them, never the game AI's ``attitude``: on a
+    country's page its opinion OF you; on your own page what others think of you, and yours of
+    them beside it (live 1940.1.1 Germany's -10 of the USSR read as the USSR's -85 of Germany,
+    with an AI attitude "allied" the screen never shows)."""
+    world = pic.world
+    theirs = getattr(world, "opinions_of_me", {}) or {}
+    yours = getattr(world, "my_opinions", {}) or {}
+    data = dict(data)
+    tag = (ident or pic.me).upper()
+    data.pop("towards_you", None)
+    data.pop("opinions", None)
+    for other, entry in list((data.get("treaties") or {}).items()):
+        if isinstance(entry, dict) and "attitude" in entry:
+            data["treaties"][other] = {k: v for k, v in entry.items() if k != "attitude"}
+    if tag != pic.me:
+        rel = {}
+        if tag in theirs:
+            rel["their_opinion_of_you"] = theirs[tag]
+        if tag in yours:
+            rel["your_opinion_of_them"] = yours[tag]
+        data["opinion"] = rel or "not in the save"
+        return data
+    alive = {s.owner for s in world.states.values()} if world is not None else set()
+    keep = set(getattr(world, "countries", {}) or {}) | set(getattr(world, "enemies", set()) or set())
+    shown = sorted((t for t in alive | set(theirs) if t != pic.me and t in alive and (
+        t in keep or abs(theirs.get(t, 0)) >= 50 or abs(yours.get(t, 0)) >= 50)),
+        key=lambda t: (theirs.get(t, 0), t))
+    data["opinions"] = {t: {"of_you": theirs.get(t), "yours_of_them": yours.get(t, 0)} for t in shown}
+    data["opinions_note"] = ("of_you: that country's opinion of you; yours_of_them: yours of it; "
+                             "neighbours, enemies, partners and anyone at 50 or more either way")
+    return data
+
+
+#: A view result is pasted into the model's prompt; the economy screen keeps to about this.
+ECONOMY_CHARS = 8000
+
+
+def _economy(data: dict, pic: Picture, index) -> dict:
+    """The economy screen of the country's own: numbers first, then the lists; the real trade
+    deals (exports and imports, from the save's ``resources.export`` blocks) instead of the
+    cached delivery routes, which were 41k characters of paths to every country (live 1940.1.1)."""
+    data = {k: v for k, v in data.items() if k != "trade_routes"}
+    world = pic.world
+    trade = getattr(world, "trade", None) or {}
+
+    def deals(book: dict) -> dict:
+        return {t: ", ".join(f"{r} {n}" for r, n in sorted(d["resources"].items(), key=lambda kv: -kv[1]))
+                + f" ({d['civ']} civ)" for t, d in sorted(book.items(), key=lambda kv: -kv[1]["civ"])}
+
+    exports, imports = trade.get("exports") or {}, trade.get("imports") or {}
+    data["trade"] = {
+        "civ_factories_from_buyers": sum(d["civ"] for d in exports.values()),
+        "civ_factories_to_sellers": sum(d["civ"] for d in imports.values()),
+        "exports": deals(exports) or "none", "imports": deals(imports) or "none",
+        "note": "amounts are resource units a day delivered; a buyer pays the seller in civilian "
+                "factories (in brackets)"}
+    for key in ("stability_base", "war_support_base"):
+        if key in data:
+            data[key] = f"{data[key]}% (base, before modifiers; the top bar shows the real value)"
+    fuel = data.get("fuel")
+    if isinstance(fuel, dict):
+        # The save's fuel_gain/fuel_cost read 2 and 0 in every save checked: never shown.
+        fuel = {k: v for k, v in fuel.items() if k in ("stock", "max")}
+        if fuel.get("max") and fuel.get("stock", 0) >= fuel["max"]:
+            fuel["state"] = "full"
+        data["fuel"] = fuel
+    if pic.production:
+        data["production_lines"] = [
+            f"{p.equipment} {getattr(p, 'active', '?')}/{getattr(p, 'requested', p.factories)}"
+            + (f" @{p.efficiency:.0%}" if p.efficiency else "")
+            for p in sorted(pic.production, key=lambda x: -(x.factories or 0))]
+    queue = list(getattr(world, "construction", None) or [])
+    if queue:
+        data["construction"] = [
+            f"{q['building']}" + (f" x{q['levels']}" if q["levels"] > 1 else "")
+            + f" in {_state_name(index, q['where'])}: {q['factories']} civ"
+            + (f", {q['progress']:.0%}" if q["progress"] is not None else "")
+            + (f", {q['days_left']}d" if q["days_left"] is not None else "") for q in queue]
+    scalars = {k: v for k, v in data.items() if not isinstance(v, (dict, list))}
+    nested = {k: v for k, v in data.items() if isinstance(v, (dict, list))}
+    order = ("fuel", "manpower", "trade", "production_lines", "construction", "stockpile",
+             "in_service", "industrial_organisations")
+    out = {**scalars, **{k: nested[k] for k in order if k in nested},
+           **{k: v for k, v in nested.items() if k not in order}}
+    return _fit(out, ECONOMY_CHARS)
+
+
+def _fit(data: dict, most: int) -> dict:
+    """Trim the longest list or mapping until the result is under ``most`` characters, and say so."""
+    import json
+
+    cut = []
+    for _ in range(40):
+        if len(json.dumps(data, default=str)) <= most:
+            break
+        key = max((k for k, v in data.items() if isinstance(v, (dict, list)) and len(v) > 3),
+                  key=lambda k: len(json.dumps(data[k], default=str)), default=None)
+        if key is None:
+            break
+        value = data[key]
+        keep = max(3, len(value) * 2 // 3)
+        data[key] = dict(list(value.items())[:keep]) if isinstance(value, dict) else value[:keep]
+        if key not in cut:
+            cut.append(key)
+    if cut:
+        data["trimmed"] = f"{', '.join(cut)} cut to the largest entries to keep this screen short"
+    return data
+
+
+#: Points a technology of research_cost 1 needs (defines BASE_TECH_COST) and the share each year
+#: ahead of its start_year adds (BASE_YEAR_AHEAD_PENALTY_FACTOR).
+BASE_TECH_COST, YEAR_AHEAD = 110.0, 2.0
+
+
+def _tech_costs(index) -> dict:
+    try:
+        ctx = index.mod_context()
+        return ctx._technologies(index.playset)  # noqa: SLF001 - the parsed tech list it memoises
+    except Exception:  # noqa: BLE001 - without the files no estimate
+        return {}
+
+
+def _research(data: dict, pic: Picture, index) -> dict:
+    """Each running technology with its share done and days left at base speed (points a day 1;
+    research bonuses make it sooner), and the national focus with its days left."""
+    data = dict(data)
+    techs = _tech_costs(index) if index is not None else {}
+    year = _date_key(pic.date)[0] if pic.date else None
+    rows = []
+    for item in data.get("researching") or []:
+        row = dict(item)
+        spec = techs.get(item.get("technology")) or {}
+        try:
+            cost = float(spec.get("research_cost"))
+            start = int(float(spec.get("start_year") or 0))
+        except (TypeError, ValueError):
+            cost = start = None
+        if cost and cost > 0:
+            ahead = max(0, start - year) if year and start else 0
+            need = cost * BASE_TECH_COST * (1 + YEAR_AHEAD * ahead)
+            points = float(item.get("points") or 0)
+            row["done"] = f"{min(points / need, 1):.0%}"
+            row["days_left_at_base_speed"] = max(0, round(need - points))
+            if ahead:
+                row["years_ahead"] = ahead
+        rows.append(row)
+    if rows:
+        data["researching"] = rows
+        data["research_note"] = ("days at base speed (1 point a day); research speed bonuses "
+                                 "shorten them")
+    focus, progress = data.get("focus_current"), data.get("focus_progress")
+    if focus and index is not None:
+        from . import focus_info
+
+        try:
+            found = (index.focuses_for(pic.me) or {}).get(focus)
+            days = focus_info.days(found, focus_info.raw(index).get(focus)) if found else None
+        except Exception:  # noqa: BLE001 - a focus the files do not have: no days
+            days = None
+        if days:
+            data["focus_days_total"] = days
+            data["focus_days_left"] = max(0, round(days - float(progress or 0)))
+    return data
 
 
 def _foreign_division(d: Division, index, pic: Picture) -> dict:
@@ -1693,7 +2254,7 @@ class WorldObserver:
         from .front_orders import Standing
 
         pic = self.picture(state)
-        lines = brief_lines(pic, self.index, self.layer) if pic is not None else []
+        lines = brief_lines(pic, self.index, self.layer, always=tuple(self.others)) if pic is not None else []
         if lines and pic is not None and pic.date and state.date:
             try:
                 age = (date.fromisoformat(state.date) - date.fromisoformat(pic.date)).days
@@ -1871,7 +2432,40 @@ class WorldObserver:
             from .observation.mechanics import view_extras
 
             data.update(view_extras(state, (view or "").lower()))
+            if wanted == "economy":
+                data = self._economy_live(state, pic, data)
         return data
+
+    def _economy_live(self, state: GameState, pic, data: dict) -> dict:
+        """The economy screen with the top bar's own numbers where the mod logged them (the save
+        has only the base stability and war support), the fuel trend between saves, and only the
+        equipment gaps worth a look."""
+        data = dict(data)
+        for key, field_ in (("stability", "stability"), ("war_support", "war_support")):
+            # only a reader of the mod's lines (it counts telemetry ticks) has the top bar; a
+            # bare GameState holds defaults, not readings
+            if getattr(state, "telemetry_ticks", None) is not None and state.known(field_):
+                data.pop(f"{key}_base", None)
+                data[key] = f"{getattr(state, field_) * 100:.1f}% (top bar, {state.date})"
+        trend = self.fuel_lines(pic)
+        if trend and isinstance(data.get("fuel"), dict):
+            data["fuel"] = {**data["fuel"], "trend": trend[0].split(": ", 1)[-1]}
+        gaps = data.get("equipment_vs_need")
+        if isinstance(gaps, dict):
+            data["equipment_vs_need"] = {
+                name: {k: v for k, v in line.items() if k != "short"} if real_gap(line) is False else line
+                for name, line in gaps.items()}
+        return _fit(data, ECONOMY_CHARS)
+
+
+def real_gap(line: dict) -> bool | None:
+    """Whether an equipment line is a gap a player would act on: None without a shortfall, False
+    when the stockpile covers it or it is under 1% of the need (live 1940.1.1: "support_equipment
+    short 1 (stock 2442)"), True otherwise."""
+    if not isinstance(line, dict) or "short" not in line:
+        return None
+    short, need = line.get("short") or 0, line.get("need") or 0
+    return not (short <= line.get("stock", 0) or (need and short < 0.01 * need))
 
 
 def intel_from(state: GameState) -> dict[str, Intel]:
