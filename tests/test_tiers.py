@@ -13,7 +13,8 @@ import pytest
 from hoi4_harness import baked, tiers
 from hoi4_harness import world_public as P
 from hoi4_harness.chat import ChatChannel, ChatLog
-from live_front_stub import EnemyLine, FrontState, KeyNumbers, LiveFrontReader
+from live_front_feed import EnemyLine, FrontState, KeyNumbers
+from live_front_feed import FedReader as LiveFrontReader
 
 ME = "GER"
 LABELS = {i: f"State{i}" for i in range(1, 1200)}
@@ -66,13 +67,13 @@ class Watch:
 def big_reader(tmp_path) -> LiveFrontReader:
     reader = LiveFrontReader(tmp_path / "game.log", ME)
     reader.seed(Watch(public_world()).controllers(), Watch(public_world()).owners(), "1941-05-01")
-    reader.numbers = KeyNumbers(date="1941-05-13", tag=ME, pp=152, stab=64, ws=88, civ=120, mil=210,
-                                avail_civ=34, manpower_k=1204, fuel_k=21, max_fuel_k=48, convoys=310,
-                                convoy_threat=0.12, casualties_k=410, command_power=120, divisions=546,
-                                controlled_states=312, occupied_states=88)
-    reader.enemies = tuple(EnemyLine(f"E{n:02d}", 10 + n, n < 3, float(n)) for n in range(33))
-    reader.front = tuple(FrontState(300 + n, ME if n % 2 else "SOV", "SOV", n % 3 == 0, n % 4 == 0,
-                                    n % 7, 0, 84 - n, n % 2) for n in range(84))
+    numbers = KeyNumbers(date="1941-05-13", tag=ME, pp=152, stab=64, ws=88, civ=120, mil=210,
+                         avail_civ=34, manpower_k=1204, fuel_k=21, max_fuel_k=48, convoys=310,
+                         convoy_threat=0.12, casualties_k=410, command_power=120, divisions=546,
+                         controlled_states=312, occupied_states=88)
+    enemies = tuple(EnemyLine(f"E{n:02d}", 10 + n, n < 3, float(n)) for n in range(33))
+    front = tuple(FrontState(300 + n, ME if n % 2 else "SOV", "SOV", n % 3 == 0, n % 4 == 0,
+                       n % 7, 0, 84 - n, n % 2) for n in range(84))
     for n in range(200):     # 200 changes: Germany takes Soviet land, loses some, JAP takes CHI
         state = 301 + n
         if n < 120:
@@ -81,7 +82,7 @@ def big_reader(tmp_path) -> LiveFrontReader:
             reader.add("1941-05-12", 100 + n, "SOV", ME, ME)
         else:
             reader.add("1941-05-12", 700 + n, "JAP", "CHI", "CHI")
-    reader.date = "1941-05-13"
+    reader.tick("1941-05-13", numbers, enemies, front)
     return reader
 
 
@@ -94,7 +95,7 @@ def test_tier_a_stays_under_6000_with_a_world_war(tmp_path):
     text, cursor = tiers.build_tier_a(reader.poll(), live, Watch(public_world()), 0, notes,
                                       {"GER": "Germany"}, intel=intel)
     assert len(text) <= tiers.TIER_A_CHARS
-    assert cursor == 200
+    assert cursor == reader.snapshot().seq and len(reader.snapshot().changes_since(0)) == 200
     assert text.startswith("NOW, live from the game (1941-05-13). The save is from 1941-05-01 "
                            "(12 days older; look \"everything\").")
     assert ("PP 152 | stability 64% | war support 88% | manpower 1,204k | fuel 21k/48k | convoys 310 "
@@ -141,7 +142,7 @@ def test_a_change_the_save_already_has_is_not_news_on_the_first_look(tmp_path):
 
 def test_while_the_save_is_unread_tier_a_says_so_in_one_line(tmp_path):
     reader = LiveFrontReader(tmp_path / "game.log", ME)
-    reader.date = "1941-05-13"
+    reader.tick("1941-05-13")
     text, _ = tiers.build_tier_a(reader.poll(), "## GER\nPP 152", Watch(None), 0, [], {})
     head = text.splitlines()[0]
     assert "still being read" in head and "PP 152" in text
@@ -209,7 +210,7 @@ def test_chat_carries_tier_a_and_never_waits_for_the_save(tmp_path, monkeypatch)
     assert "NOW, live from the game (1941-05-13)" in prompt and "still being read" in prompt
     assert "war: JAP declared war on USA" in prompt
     assert "Since you last looked" not in prompt          # the news is in tier A, once
-    assert "Everything else" in prompt and sight.cursors["chat"] == 200
+    assert "Everything else" in prompt and sight.cursors["chat"] == reader.snapshot().seq
 
 
 def test_the_live_reader_is_waited_for_at_most_two_seconds(tmp_path, monkeypatch):
@@ -235,12 +236,13 @@ def test_the_switch_restores_the_whole_save_picture_in_chat(tmp_path, monkeypatc
 
 
 def test_the_plan_gets_tier_a_and_tier_b_government_and_own(tmp_path):
-    sight = baked.GameSight(Watch(public_world()), front=big_reader(tmp_path))
+    reader = big_reader(tmp_path)
+    sight = baked.GameSight(Watch(public_world()), front=reader)
     text = sight.plan_world()
     assert text.startswith("NOW, live from the game")
     assert "Your country, Germany" in text and "Your own country: 546 divisions" in text
     assert "Everything else is in the save of 1941-05-01" in text
-    assert sight.cursors["plan"] == 200 and "chat" not in sight.cursors
+    assert sight.cursors["plan"] == reader.snapshot().seq and "chat" not in sight.cursors
 
 
 def test_each_new_save_seeds_the_live_reader_once(tmp_path):

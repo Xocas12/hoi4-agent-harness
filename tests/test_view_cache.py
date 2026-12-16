@@ -9,7 +9,7 @@ import time
 from hoi4_harness import baked
 from hoi4_harness import world_public as P
 from hoi4_harness.view_cache import ViewCache
-from live_front_stub import LiveFrontReader
+from live_front_feed import FedReader as LiveFrontReader
 from test_world_public import SAVE
 
 

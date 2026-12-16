@@ -1447,6 +1447,7 @@ class GameSight:
         self.last_seen: dict[tuple[str, str | None], tuple] = {}
         self._seeded: tuple | None = None
         self._front_lock = threading.Lock()
+        self._poller: threading.Thread | None = None
         #: Set once the first read of the newest save has finished (or failed, or found none).
         self.ready = threading.Event()
         self._started = False
@@ -1575,20 +1576,24 @@ class GameSight:
         game.log reads it all); past that, the last poll's picture. Never waits for the save."""
         if self.front is None:
             return None
+        # One poll at a time: a prompt that comes while the first (whole-log) read still runs
+        # waits on that read instead of queueing another thread behind the reader's lock. The
+        # seed runs in the same thread, since it too takes the reader's lock.
         with self._front_lock:
-            self._seed()
-        done: list = []
-
-        def run() -> None:
-            try:
-                done.append(self.front.poll())
-            except Exception:  # noqa: BLE001 - a failed read leaves the last picture
-                pass
-
-        worker = threading.Thread(target=run, name="live-front", daemon=True)
-        worker.start()
+            worker = self._poller
+            if worker is None or not worker.is_alive():
+                worker = threading.Thread(target=self._poll_once, name="live-front", daemon=True)
+                self._poller = worker
+                worker.start()
         worker.join(wait)
-        return done[0] if done else self._front_snapshot()
+        return self._front_snapshot()
+
+    def _poll_once(self) -> None:
+        try:
+            self._seed()
+            self.front.poll()
+        except Exception:  # noqa: BLE001 - a failed read leaves the last picture
+            pass
 
     def tier_a(self, consumer: str = "chat", notes: list[str] | None = None) -> str:
         """Tier A for one consumer; its cursor moves to the newest control change shown."""
@@ -1680,6 +1685,10 @@ class GameSight:
             tag = ident.upper()
             lines = [line for line in lines if f"({tag})" in line or f"({tag}," in line]
         live = getattr(front, "date", None) if front is not None else None
+        if front is not None and front.control:
+            # The map's own newest date: a ctl line can be newer than this country's last tick
+            # (or come before its first one).
+            live = max([live or ""] + [c.since for c in front.control.values() if c.since]) or None
         out = {"view": "map", "id": ident,
                "as_of": (f"live control of {live} over the save of {self.watch.save_date()}" if live
                          and front is not None and front.control else
