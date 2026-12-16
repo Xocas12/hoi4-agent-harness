@@ -40,8 +40,8 @@ def test_the_enemy_total_and_the_live_state_count_pass_through_fog_and_nothing_e
     lv = live(front=[fs(sid(1, 1), "SOV", own=3), fs(sid(1, 2), "GER", foe=37)])
     model = _model(pic=pic, live=lv)
     r2 = model.sector("GER:R2")
-    assert r2.foe_live == "<fog:army_count:GER:37>"
-    assert model.fronts["GER"].enemy_total == "<fog:army_count:GER:180>"   # the live war line
+    assert r2.foe_live == "<fog:divisions:GER:37>"
+    assert model.fronts["GER"].enemy_total == "<fog:divisions:GER:180>"   # the live war line
     assert {c[0] for c in MarkFog.calls} == {FC.FOG_DIVISIONS}
     # without Track 1's fog every foreign number is "???", never the true count
     hidden = _model(pic=pic, live=lv, fog=FC._FallbackFog)
@@ -156,4 +156,24 @@ def test_the_pages_register_and_render_from_a_context():
     # every foreign number on the page came from the fog
     for page in pages.values():
         for chunk in re.findall(r"<fog:[^>]+>", page):
-            assert chunk.startswith("<fog:army_count:GER:")
+            assert chunk.startswith("<fog:divisions:GER:")
+
+
+def test_fog_item_names_are_track_1s_names():
+    # An item fog.py does not know prints "???" even at 100% intel: every enemy division total on
+    # the fronts pages would be hidden. Track 1 calls them "divisions" and "template_basic".
+    assert (FC.FOG_DIVISIONS, FC.FOG_TEMPLATE) == ("divisions", "template_basic")
+
+
+def test_fog_item_names_resolve_in_track_1s_fog_module():
+    import importlib
+
+    import pytest
+
+    try:
+        fog = importlib.import_module("hoi4_harness.fog")
+    except ImportError:
+        pytest.skip("Track 1's fog.py is not on this branch")
+    assert fog.rule(FC.FOG_DIVISIONS) is not None
+    assert fog.rule(FC.FOG_TEMPLATE) is not None
+    assert fog.show(FC.FOG_DIVISIONS, 180, "GER", {"army": 1.0}, "1941-06-01") != FC.UNKNOWN

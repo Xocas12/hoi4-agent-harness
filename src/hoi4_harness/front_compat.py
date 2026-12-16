@@ -24,11 +24,14 @@ import importlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-#: The fog item names Track 8 passes to fog.show / fog.allowed. They follow the NIntel defines in
-#: common/defines/00_defines.lua (ARMY_ARMY_COUNT_RANGE_INTEL_MIN at l.4071 is "army_count").
-FOG_DIVISIONS = "army_count"
-#: Basic template information (ARMY_TEMPLATE_BASIC_INFO, 0.3): whether a division is armoured.
-FOG_TEMPLATE = "army_template_basic"
+#: The fog item names Track 8 passes to fog.show / fog.allowed: Track 1's names (fog.py ITEMS),
+#: not the defines'. "divisions" is ARMY_ARMY_COUNT (common/defines/00_defines.lua:4071-4073);
+#: an unknown name makes fog.show print "???" even at full intel, so tests/test_front_model.py
+#: checks both against fog.rule whenever fog.py is on the branch.
+FOG_DIVISIONS = "divisions"
+#: Basic template information (ARMY_MIN_INTEL_TO_SHOW_BASIC_TEMPLATE_INFO): whether a division is
+#: armoured.
+FOG_TEMPLATE = "template_basic"
 
 UNKNOWN = "???"
 
