@@ -882,9 +882,14 @@ def cmd_baked(args: argparse.Namespace) -> int:
                 if news.month and baked.time_to_speak(notes, news.month, asked_month,
                                                       time.time() - asked_at):
                     try:
-                        state = (sight.live_text() if sight else None) or baked.latest_state(game_log, tag)
+                        # Tier A carries the live lines (speak_up lists the news itself).
+                        tiered = sight is not None and not baked.PUSH_TIER_B_IN_CHAT
+                        state = None if tiered else (
+                            (sight.live_text() if sight else None) or baked.latest_state(game_log, tag))
+                        world = (sight.chat_world(None) if tiered
+                                 else sight.world() if sight else None)
                         said = baked.speak_up(client, chat, tag, player, plan, notes, state, news.date,
-                                              instructions, sheet, sight.world() if sight else None,
+                                              instructions, sheet, world,
                                               sight.lookup if sight else None)
                     except Exception as exc:      # a failed call must not end the chat
                         print(f"chat: {type(exc).__name__}: {exc}", flush=True)

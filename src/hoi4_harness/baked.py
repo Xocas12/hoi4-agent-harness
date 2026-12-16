@@ -816,9 +816,9 @@ def game_context(user_dir: Path | None, game_dir: Path, index, tag: str, player:
         sight.read_now()
     if sight.watch.text is None:
         return None, None
-    live_text = sight.live_text()
-    text = (f"{tag} now, live from the game:\n{live_text}\n\n" if live_text else "") + (sight.world() or "")
-    return text, sight.lookup
+    # Tier A, then the government and own-country parts of tier B (a plan needs the detail),
+    # and where the rest is.
+    return sight.plan_world(), sight.lookup
 
 
 def focus_view(index, tag: str):
@@ -889,20 +889,28 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
     if not new:
         return plan, None
     history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-20:]
-    if sight is not None:
-        # Live 12-16 the first answer after a restart came before the save was read, and the
-        # model told the person the game had no save: wait for the first read (about 2 minutes).
-        sight.wait()
-        live, lookup = sight.live_text, sight.lookup
-    state = (live() if live else None) or latest_state(log_path, tag)
-    if sight is not None:
-        world = sight.world()      # after the live read: its age is against the live date
+    tiered = sight is not None and not PUSH_TIER_B_IN_CHAT
+    if tiered:
+        # Tier A: the live front, map and news, about a day old. The answer never waits for the
+        # save (at most LIVE_WAIT_SECONDS for the live reader); tier A says while it is unread.
+        lookup = sight.lookup
+        state = None
+        world = sight.chat_world(notes)
+    else:
+        if sight is not None:
+            # Live 12-16 the first answer after a restart came before the save was read, and the
+            # model told the person the game had no save: wait for the first read (~2 minutes).
+            sight.wait()
+            live, lookup = sight.live_text, sight.lookup
+        state = (live() if live else None) or latest_state(log_path, tag)
+        if sight is not None:
+            world = sight.world()      # after the live read: its age is against the live date
     request = (
         f"The other player ({player}) wrote to you in the game's chat. You play {tag}. Your plan in "
         f"force:\n{json.dumps(plan)}\n\n"
         + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
         + (f"{world}\n\n" if world else "")
-        + (since_you_looked(notes) + "\n\n" if notes else "")
+        + (since_you_looked(notes) + "\n\n" if notes and not tiered else "")
         + "The chat (newest last):\n" + "\n".join(history)
         + "\n\nReply as yourself, a player in this game talking to another player. What you say, "
         "what you promise, whether you keep it, and whether you change your plan is your call. "
@@ -1210,7 +1218,13 @@ class LiveView:
         """The live in-game date as last read (no new read)."""
         return getattr(self.adapter._state, "date", None) or None
 
-    def text(self) -> str | None:
+    @property
+    def intel(self) -> dict:
+        """The intel lines as last read (no new read): tag -> {civ, army, navy, air}."""
+        return dict(getattr(self.adapter._state, "intel", None) or {})
+
+    def text(self, front: bool = True) -> str | None:
+        """The live brief; ``front=False`` without the front lines (tier A has its own)."""
         from .observation.render import render_full
 
         try:
@@ -1220,7 +1234,7 @@ class LiveView:
             shown = list(state.events)
             # Newest first: render_full lists the first few and counts the rest. On a copy: the
             # state is the reader's own, and the watch thread's read resets its events.
-            text = render_full(replace(state, events=shown[::-1]))
+            text = render_full(replace(state, events=shown[::-1]), front=front)
         except Exception:  # noqa: BLE001 - the chat must answer without the live picture
             return None
         with self._lock:
@@ -1290,11 +1304,37 @@ class OwnView:
 
     def query(self, view: str, ident: str | None) -> dict:
         if (view or "").lower() == "event":
-            return self.events.view(ident)
+            out = self.events.view(ident)
+            return out if ident else event_summary(out)
         if self.observer is None:
             return {"error": "no save of this campaign has been read yet (the game autosaves "
                              "monthly)"}
         return self.observer.query(self._state(), view, ident, 60)
+
+
+#: The event screen without an id stays under this.
+EVENT_SUMMARY_CHARS = 4000
+
+
+def event_summary(full: dict) -> dict:
+    """The event screen without an id: the id and title of the country's events that can fire
+    (hidden ones left out), under EVENT_SUMMARY_CHARS. An id gives the full screen as before."""
+    if "error" in full:
+        return full
+    listed = [re.sub(r" \(\d+ options\)$", "", e) for e in full.get("events") or []
+              if not e.endswith("(hidden)") and " (hidden) (" not in e]
+    shown, used = [], 0
+    for line in listed:
+        if used + len(line) + 4 > EVENT_SUMMARY_CHARS - 300:
+            break
+        shown.append(line)
+        used += len(line) + 4
+    out = {"view": "event", "id": None, "count": full.get("count", len(listed)), "events": shown,
+           "how": "open event with id=<event id> for its text and every option's script, id=TAG for "
+                  "another country's events, or other text to search ids and titles"}
+    if len(listed) > len(shown):
+        out["more"] = f"{len(listed) - len(shown)} more: open event with text from the id to search"
+    return out
 
 
 #: How long the first chat answer waits for the first read of the newest save (about two
@@ -1315,9 +1355,77 @@ def _save_head_date(path: Path) -> str | None:
     return sg.save_date(m.group(1).decode()) if m else None
 
 
+#: Rollback switch: True pushes the whole save picture (tier B) into every chat prompt, as
+#: before the tiers; False pushes tier A and a pointer to tier B.
+PUSH_TIER_B_IN_CHAT = False
+#: Seconds a chat answer waits for the live reader (never for the save).
+LIVE_WAIT_SECONDS = 2.0
+#: A "since your last look" diff is cut to this many characters.
+DIFF_CHARS = 1500
+
+
+def _flat_lines(value, prefix: str = "") -> list[str]:
+    """A view's result as lines, to compare two looks at it."""
+    if isinstance(value, dict):
+        out = []
+        for k, v in value.items():
+            if k in ("since_your_last_look",):
+                continue
+            out += _flat_lines(v, f"{prefix}{k}: ")
+        return out
+    if isinstance(value, (list, tuple)):
+        out = []
+        for item in value:
+            out += _flat_lines(item, prefix)
+        return out
+    if isinstance(value, str):
+        return [f"{prefix}{line}" for line in value.splitlines() if line.strip()] or [prefix.rstrip()]
+    return [f"{prefix}{value}"]
+
+
+def _line_diff(before: list[str], after: list[str], limit: int = DIFF_CHARS) -> tuple[list, list]:
+    old, new = set(before), set(after)
+    added = [line for line in after if line not in old]
+    removed = [line for line in before if line not in new]
+    out_a, out_r, used = [], [], 0
+    for line in added:
+        if used + len(line) > limit:
+            out_a.append(f"... {len(added) - len(out_a)} more added")
+            break
+        out_a.append(line)
+        used += len(line)
+    for line in removed:
+        if used + len(line) > limit:
+            out_r.append(f"... {len(removed) - len(out_r)} more removed")
+            break
+        out_r.append(line)
+        used += len(line)
+    return out_a, out_r
+
+
+def live_reader(game_log: Path | None, tag: str):
+    """live_front.LiveFrontReader for the game.log, or None (no log, or no such module yet)."""
+    if game_log is None:
+        return None
+    try:
+        from .live_front import LiveFrontReader
+    except ImportError:
+        return None
+    try:
+        return LiveFrontReader(Path(game_log), tag)
+    except Exception:  # noqa: BLE001 - the chat stands on the live brief alone
+        return None
+
+
 class GameSight:
     """What the model sees of the game, built once for the plan and the chat: the live lines
-    (LiveView), the own country (OwnView) and the save's world (world_public.WorldWatch).
+    (LiveView), the live front and map (live_front.LiveFrontReader, when the mod writes its
+    lines), the own country (OwnView) and the save's world (world_public.WorldWatch).
+
+    Two tiers. Tier A (tiers.build_tier_a) goes into every prompt: about a day old, at most 6,000
+    characters. Tier B is the save's full picture and every screen, read once per save in the
+    background and served from a cache (WorldWatch.cache); a prompt carries only a pointer to it.
+    A look at a screen seen before says what changed since (``since_your_last_look``).
 
     The save is read once: the plan's read is kept for the chat, and the watch thread starts
     after the first read, so the two never parse the same save side by side. Every prompt says
@@ -1325,11 +1433,20 @@ class GameSight:
 
     A new save is still read twice, by two different readers: world_public.read (a byte
     tokenizer, the public facts: ~21 s on the 74 MB 1940 save) and world.read_world (block
-    extraction for the own country: ~40 s). Sharing one parse would mean rewriting one reader on
-    top of the other; what is shared is that each runs once per save."""
+    extraction for the own country: ~40 s). The world file and the plugin views share these two
+    reads (no third parse)."""
 
-    def __init__(self, watch, live: LiveView | None = None, own: OwnView | None = None):
+    def __init__(self, watch, live: LiveView | None = None, own: OwnView | None = None,
+                 front=None):
         self.watch, self.live, self.own = watch, live, own
+        #: live_front.LiveFrontReader, or None (no game.log, or the module is not there).
+        self.front = front
+        #: consumer ("chat", "plan", ...) -> the seq of the last control change it was shown.
+        self.cursors: dict[str, int] = {}
+        #: (view, id) -> (save key, live seq, hash of its lines, its lines, save date)
+        self.last_seen: dict[tuple[str, str | None], tuple] = {}
+        self._seeded: tuple | None = None
+        self._front_lock = threading.Lock()
         #: Set once the first read of the newest save has finished (or failed, or found none).
         self.ready = threading.Event()
         self._started = False
@@ -1344,8 +1461,9 @@ class GameSight:
         own = OwnView(index, tag, player, live)
         watch = WorldWatch(Path(user_dir) / "save games", Path(game_dir), player, own=own.brief,
                            own_query=own.query, me=tag, focus_view=focus_view(index, tag),
-                           spirits=Spirits(index), index=index, state=own._state)
-        return cls(watch, live, own)
+                           spirits=Spirits(index), index=index, state=own._state,
+                           observer=lambda: own.observer)
+        return cls(watch, live, own, front=live_reader(game_log, tag))
 
     def read_now(self) -> bool:
         """Read the newest save now, in this thread."""
@@ -1355,7 +1473,7 @@ class GameSight:
             self.ready.set()
 
     def start(self) -> GameSight:
-        """The first read in a thread (unless done), then the watch's own polling."""
+        """The first read in a thread (unless done) and its screens, then the watch's polling."""
         if self._started:
             return self
         self._started = True
@@ -1363,7 +1481,8 @@ class GameSight:
         def run() -> None:
             if not self.ready.is_set():
                 try:
-                    self.read_now()
+                    if self.read_now():
+                        self.watch.prewarm()
                 except Exception as exc:  # noqa: BLE001 - the chat answers without the save
                     self.watch.error = f"{type(exc).__name__}: {exc}"
             self.watch.start()
@@ -1376,6 +1495,11 @@ class GameSight:
 
     def live_text(self) -> str | None:
         return self.live.text() if self.live is not None else None
+
+    def live_date(self) -> str | None:
+        front = self._front_snapshot()
+        date = getattr(front, "date", None) if front is not None else None
+        return date or (self.live.date if self.live is not None else None)
 
     def reading(self) -> str:
         """What to say while the first read runs, instead of "no save"."""
@@ -1425,26 +1549,224 @@ class GameSight:
             return f"({self.reading()} Until then only the live lines above are known.)"
         return self.age_line() + "\n" + text
 
-    def lookup(self, view: str, ident: str | None) -> dict:
-        if (self.watch.text is None and not self.ready.is_set()
-                and (view or "").lower() != "event"):
+    # -- the live front (tier A) ---------------------------------------------------------------
+
+    def _seed(self) -> None:
+        """Seed the live reader with the map of each new save (its own changes on top)."""
+        key = getattr(self.watch, "save_key", None)
+        if self.front is None or key is None or key == self._seeded:
+            return
+        try:
+            self.front.seed(self.watch.controllers(), self.watch.owners(), self.watch.save_date())
+            self._seeded = key
+        except Exception:  # noqa: BLE001 - the live lines stand without the save's map
+            pass
+
+    def _front_snapshot(self):
+        if self.front is None:
+            return None
+        try:
+            return self.front.snapshot()
+        except Exception:  # noqa: BLE001 - no poll yet
+            return None
+
+    def poll_front(self, wait: float = LIVE_WAIT_SECONDS):
+        """The live front after a poll, waiting at most ``wait`` seconds (the first poll of a big
+        game.log reads it all); past that, the last poll's picture. Never waits for the save."""
+        if self.front is None:
+            return None
+        with self._front_lock:
+            self._seed()
+        done: list = []
+
+        def run() -> None:
+            try:
+                done.append(self.front.poll())
+            except Exception:  # noqa: BLE001 - a failed read leaves the last picture
+                pass
+
+        worker = threading.Thread(target=run, name="live-front", daemon=True)
+        worker.start()
+        worker.join(wait)
+        return done[0] if done else self._front_snapshot()
+
+    def tier_a(self, consumer: str = "chat", notes: list[str] | None = None) -> str:
+        """Tier A for one consumer; its cursor moves to the newest control change shown."""
+        from .tiers import build_tier_a
+
+        front = self.poll_front()
+        live_text = self.live.text(front=False) if self.live is not None else None
+        intel = self.live.intel if self.live is not None else None
+        text, cursor = build_tier_a(front, live_text, self.watch, self.cursors.get(consumer, 0),
+                                    notes, getattr(self.watch, "names", {}), intel=intel,
+                                    other=getattr(self.watch, "other", None))
+        self.cursors[consumer] = cursor
+        return text
+
+    def pointer(self) -> str:
+        from .tiers import tier_b_pointer
+
+        return tier_b_pointer(self)
+
+    def chat_world(self, notes: list[str] | None = None) -> str:
+        """What a chat prompt carries: tier A (with the news) and the pointer to tier B; with
+        PUSH_TIER_B_IN_CHAT the whole save picture as before."""
+        if PUSH_TIER_B_IN_CHAT:
+            return self.world() or ""
+        return self.tier_a("chat", notes) + "\n\n" + self.pointer()
+
+    def plan_world(self, notes: list[str] | None = None) -> str:
+        """What a planning prompt carries: tier A, tier B's government and own country (a plan
+        needs the detail), and the pointer."""
+        parts = [self.tier_a("plan", notes)]
+        sections = getattr(self.watch, "sections", None) or {}
+        if sections:
+            parts.append(self.age_line())
+            parts += [sections[k] for k in ("government", "own") if sections.get(k)]
+        elif (text := self.world()):
+            parts.append(text)
+        parts.append(self.pointer())
+        return "\n\n".join(parts)
+
+    # -- looks (tier B) ----------------------------------------------------------------------
+
+    def everything(self, ident: str | None) -> dict:
+        """One section of the save's full picture (no id: what the sections are)."""
+        from .tiers import EVERYTHING_IDS
+
+        sections = getattr(self.watch, "sections", None) or {}
+        if not sections:
+            return {"error": self.reading() if not self.ready.is_set()
+                    else "no save has been read yet (the game autosaves monthly)"}
+        joined = {
+            "government": sections.get("government", ""),
+            "own": sections.get("own", ""),
+            "map": sections.get("map", ""),
+            "elsewhere": "\n".join(sections.get(k, "") for k in ("header", "elsewhere", "governments",
+                                                                  "tension") if sections.get(k)),
+            "other_player": sections.get("other_player", ""),
+            "capitulated": sections.get("capitulated", ""),
+        }
+        if not ident:
+            return {"view": "everything", "from": self.age_line(),
+                    "sections": {k: f"{len(joined[k])} chars" for k in EVERYTHING_IDS},
+                    "how": "open everything with id=<section>"}
+        key = ident.strip().lower()
+        if key not in joined:
+            return {"error": f"no section {ident!r}: one of {', '.join(EVERYTHING_IDS)}"}
+        return {"view": "everything", "id": key, "from": self.age_line(),
+                "text": joined[key] or "(nothing in this section)"}
+
+    def map_view(self, ident: str | None) -> dict:
+        """The political map with live control laid over the save's (id=TAG: that country)."""
+        from .tiers import _with_live_control
+        from .world_public import territory
+
+        world = getattr(self.watch, "world", None)
+        if world is None:
+            return {"error": self.reading() if not self.ready.is_set()
+                    else "no save has been read yet (the game autosaves monthly)"}
+        front = self.poll_front()
+        seq = getattr(front, "seq", 0) if front is not None else 0
+        key = getattr(self.watch, "save_key", None)
+        cache = getattr(self.watch, "cache", None)
+        slot = ((ident or "").upper() or None, seq)
+        if cache is not None and (hit := cache.get(key, "map", slot)) is not None:
+            return hit
+        shown = _with_live_control(world, front)
+        lines = territory(shown, self.watch.names, self.watch.start_owners, self.watch.labels)
+        if ident:
+            tag = ident.upper()
+            lines = [line for line in lines if f"({tag})" in line or f"({tag}," in line]
+        live = getattr(front, "date", None) if front is not None else None
+        out = {"view": "map", "id": ident,
+               "as_of": (f"live control of {live} over the save of {self.watch.save_date()}" if live
+                         and front is not None and front.control else
+                         f"the save of {self.watch.save_date()} (no live control lines yet)"),
+               "lines": lines}
+        if cache is not None:
+            cache.put(key, "map", slot, out)
+        return out
+
+    def _query(self, view: str, ident: str | None) -> dict:
+        name = (view or "").lower()
+        if name == "everything":
+            return self.everything(ident)
+        if name == "map":
+            return self.map_view(ident)
+        if (self.watch.text is None and not self.ready.is_set() and name != "event"):
             return {"error": self.reading()}
         return self.watch.query(view, ident)
+
+    def _stamp(self, view: str) -> tuple:
+        seq = 0
+        if view == "map":
+            front = self._front_snapshot()
+            seq = getattr(front, "seq", 0) if front is not None else 0
+        return getattr(self.watch, "save_key", None), seq
+
+    def changes(self) -> dict:
+        """Every view looked at before whose content has changed since, one line each."""
+        lines = []
+        for (view, ident), (key, seq, digest, _lines, when) in list(self.last_seen.items()):
+            if (key, seq) == self._stamp(view):
+                continue
+            try:
+                now = self._query(view, ident)
+            except Exception:  # noqa: BLE001 - a view that fails is left out
+                continue
+            if not isinstance(now, dict) or "error" in now:
+                continue
+            after = _flat_lines(now)
+            if hashlib.sha1("\n".join(after).encode()).hexdigest() == digest:
+                continue
+            added, removed = (len(set(after) - set(_lines)), len(set(_lines) - set(after)))
+            lines.append(f"{view}" + (f" {ident}" if ident else "")
+                         + f": changed since you looked ({when or 'an earlier save'}): "
+                         f"{added} lines added, {removed} removed")
+        return {"view": "changes", "lines": lines or ["nothing you looked at before has changed"]}
+
+    def lookup(self, view: str, ident: str | None) -> dict:
+        """One screen. A screen opened before under an older save (or older live map) says what
+        changed since, above the screen as it is now."""
+        name = (view or "").lower()
+        if name == "changes":
+            return self.changes()
+        out = self._query(view, ident)
+        if not isinstance(out, dict) or "error" in out:
+            return out
+        lines = _flat_lines(out)
+        digest = hashlib.sha1("\n".join(lines).encode()).hexdigest()
+        stamp = self._stamp(name)
+        slot = (name, ident or None)
+        before = self.last_seen.get(slot)
+        if before is not None and before[:2] != stamp and before[2] != digest:
+            added, removed = _line_diff(before[3], lines)
+            out = {"since_your_last_look": {"from": before[4] or "an earlier save",
+                                            "added": added, "removed": removed}, **out}
+        self.last_seen[slot] = (*stamp, digest, lines, self.watch.save_date()
+                                if hasattr(self.watch, "save_date") else None)
+        return out
 
 
 #: The screens the model can open before it answers, and how many rounds of looking it gets.
 LOOK_VIEWS = (
-    "public (id=TAG: every war, pact, guarantee, subject, embargo, volunteer force and faction of "
-    "that country; no id: the whole world), divisions, battles, fronts, odds, pockets, borders, "
+    "everything (id=government|own|map|elsewhere|other_player|capitulated: one section of the "
+    "save's full picture), map (the political map with today's live control; id=TAG: that "
+    "country), changes (what changed in every screen you looked at before), "
+    "public (no id: how many wars, pacts, guarantees... and the majors' wars, factions and "
+    "treaties; id=TAG: every war, pact, guarantee, subject, embargo, volunteer force and faction of "
+    "that country), divisions, battles, fronts, odds, pockets, borders, "
     "templates, state (id=state id), country (id=TAG: what your intel knows of its army, "
     "factories and production), faction, diplomacy, politics, economy, research, intel, navy, "
-    "air, projects, occupation, supply, commanders (id=TAG where it applies), focus (id=focus "
-    "id: what it gives, its days, what it closes and leads to; no id: every focus you can start "
-    "now and what each gives), event (id=event id: its text, when it fires and every option's "
-    "script; id=TAG: the events written for that country; other text: events whose id or title "
-    "holds it; no id: your country's events), spirits (id=TAG: that country's national spirits and "
-    "laws with what each does now and the days left on timed ones; id=idea id: one spirit; no id: "
-    "yours)")
+    "air, projects, occupation, supply, commanders (id=TAG where it applies), focus (no id: one "
+    "line per focus you can start now; id=focus id: what it gives, its days, what it closes and "
+    "leads to; id=all: every focus you can start, in full), event (no id: your country's events by "
+    "id and title; id=event id: its text, when it fires and every option's script; id=TAG: the "
+    "events written for that country; other text: events whose id or title holds it), spirits "
+    "(no id: yours by name with the days left; id=TAG: that country's national spirits and laws "
+    "with what each does now and the days left on timed ones; id=idea id: one spirit). A screen "
+    "you opened before under an older save starts with since_your_last_look")
 LOOK_ROUNDS = 4
 #: A chat answer looks once: each round is a model call, and live 12-16 four rounds of looking
 #: kept the other player waiting seven minutes for a reply.
