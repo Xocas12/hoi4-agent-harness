@@ -72,7 +72,43 @@ llm_bridge_emit_state = {
 	set_variable = { llmb_surr = surrender_progress }
 	multiply_variable = { llmb_surr = 100 }
 
-	log = "LLMB|v5|state|date=[GetDateText]|tag=[THIS.GetTag]|pp=[?llmb_pp]|stab=[?llmb_stab]|ws=[?llmb_ws]|civ=[?llmb_civ]|mil=[?llmb_mil]|doc=[?llmb_doc]|owned=[?llmb_owned]|mp=[?llmb_mp]|ai=[?llmb_ai]|techs=[?llmb_techs]|built_civ=[?llmb_built_civ]|built_mil=[?llmb_built_mil]|built_dock=[?llmb_built_dock]|built_infra=[?llmb_built_infra]|rslots=[?llmb_rslots]|surr=[?llmb_surr]"
+	# The top bar's own numbers (live front tier, src/hoi4_harness/live_front.py KeyNumbers).
+	# Additive fields on the state line, still schema v5: a reader that does not know them
+	# ignores them. The harness country's own numbers only, nothing of another country's (fog).
+	# Every one is a COUNTRY-scope dynamic variable (documentation/dynamic_variables_documentation.md,
+	# section "Dynamic variables for scope country", :18-978), read in the harness country's scope:
+	#   fuel_k                               dynamic_variables_documentation.md:392 (thousands)
+	#   max_fuel_k                           dynamic_variables_documentation.md:490 (thousands)
+	#   num_equipment@convoy                 dynamic_variables_documentation.md:564; vanilla reads
+	#                                        it the same way in common/decisions/NOR.txt:39
+	#   convoy_threat                        dynamic_variables_documentation.md:217 (0-1, logged raw)
+	#   manpower_k                           dynamic_variables_documentation.md:476 (thousands; the
+	#                                        old mp= stays: manpower is DEPRECATED, MAY OVERFLOW, :473);
+	#                                        vanilla set_variable from it: RAJ_GOE_scripted_effects.txt:494
+	#   casualties_k                         dynamic_variables_documentation.md:194
+	#   command_power                        dynamic_variables_documentation.md:201
+	#   num_of_available_civilian_factories  dynamic_variables_documentation.md:599
+	#   num_controlled_states                dynamic_variables_documentation.md:548
+	#   num_occupied_states                  dynamic_variables_documentation.md:595
+	# Careful: on this state line ostates= is OCCUPIED states (num_occupied_states); on the weekly
+	# camp line below ostates= is OWNED states (num_owned_states). Each reader keys by line kind.
+	# set_variable (documentation/effects_documentation.md:7890), the pattern every field above uses:
+	# the log reads the scope's own variables.
+	# VERIFY LIVE: the state line shows a number, not "[?", for each of fuel_k, max_fuel_k,
+	# convoys, cthreat, mp_k, cas_k, cp, avail_civ, cstates and ostates after one daily tick, and
+	# fuel_k / convoys match the top bar.
+	set_variable = { llmb_fuel_k = fuel_k }
+	set_variable = { llmb_max_fuel_k = max_fuel_k }
+	set_variable = { llmb_convoys = num_equipment@convoy }
+	set_variable = { llmb_cthreat = convoy_threat }
+	set_variable = { llmb_mp_k = manpower_k }
+	set_variable = { llmb_cas_k = casualties_k }
+	set_variable = { llmb_cp = command_power }
+	set_variable = { llmb_avail_civ = num_of_available_civilian_factories }
+	set_variable = { llmb_cstates = num_controlled_states }
+	set_variable = { llmb_ostates = num_occupied_states }
+
+	log = "LLMB|v5|state|date=[GetDateText]|tag=[THIS.GetTag]|pp=[?llmb_pp]|stab=[?llmb_stab]|ws=[?llmb_ws]|civ=[?llmb_civ]|mil=[?llmb_mil]|doc=[?llmb_doc]|owned=[?llmb_owned]|mp=[?llmb_mp]|ai=[?llmb_ai]|techs=[?llmb_techs]|built_civ=[?llmb_built_civ]|built_mil=[?llmb_built_mil]|built_dock=[?llmb_built_dock]|built_infra=[?llmb_built_infra]|fuel_k=[?llmb_fuel_k]|max_fuel_k=[?llmb_max_fuel_k]|convoys=[?llmb_convoys]|cthreat=[?llmb_cthreat]|mp_k=[?llmb_mp_k]|cas_k=[?llmb_cas_k]|cp=[?llmb_cp]|avail_civ=[?llmb_avail_civ]|cstates=[?llmb_cstates]|ostates=[?llmb_ostates]|rslots=[?llmb_rslots]|surr=[?llmb_surr]"
 
 	llm_bridge_emit_army = yes
 
@@ -83,6 +119,12 @@ llm_bridge_emit_state = {
 
 	# Which focus and technologies are running (generated; see llm_bridge_probe.txt).
 	llm_bridge_emit_probe = yes
+
+	# The whole map's owners and controllers, once after a load, peace conference, annexation,
+	# civil war's end or release (llm_bridge_live.txt; flag set in llm_bridge_on_actions.txt).
+	# A no-op unless the flag is set (has_global_flag, documentation/triggers_documentation.md:4027).
+	# VERIFY LIVE: `effect GER llm_bridge_emit_owner_sweep`, then one daily and one weekly tick.
+	llm_bridge_emit_owner_sweep = yes
 }
 
 # What this country's intelligence knows of the countries that matter to it (#139): enemies,

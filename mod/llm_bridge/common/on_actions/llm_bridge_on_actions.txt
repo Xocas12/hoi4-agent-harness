@@ -8,8 +8,16 @@
 # as they are: events are what wake the planner early, and they are cheap.
 
 on_actions = {
+	# on_startup fires on a new game and on every load (common/on_actions/_documentation.md:8):
+	# the map the save had is the map from here on, so the owner sweep runs at once.
 	on_startup = {
 		effect = {
+			# Owner sweep (live front tier): set_global_flag is scope any (documentation/effects_
+			# documentation.md:7087). The next harness state tick prints every state's owner and
+			# controller once and clears the flag (llm_bridge_live.txt, llm_bridge_emit_owner_sweep).
+			# VERIFY LIVE: after this fires, one `own` run (ownbegin ... ownend|n=) follows on the next
+			# daily tick, and only one however many harness countries tick.
+			set_global_flag = llmb_owner_sweep
 			every_country = {
 				limit = { llm_bridge_is_harness = yes }
 				set_variable = { llmb_ai_delegated_armies = 0 }
@@ -124,8 +132,10 @@ on_actions = {
 	}
 
 	# Annexations, puppets and faction joins anywhere: rare, and they move the map.
+	# on_annex (common/on_actions/_documentation.md:41) moves every state of the annexed country.
 	on_annex = {
 		effect = {
+			set_global_flag = llmb_owner_sweep   # effects_documentation.md:7087; see on_startup
 			set_variable = { llmb_event_kind = 23 }   # annexed
 			llm_bridge_emit_war = yes
 		}
@@ -158,6 +168,39 @@ on_actions = {
 				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=26|detail=[FROM.FROM.GetName]"
 			}
+			# Live control, world-wide (live front tier, src/hoi4_harness/live_front.py): one line
+			# per flip, AI against AI included, so the harness keeps the political and control map
+			# a day old instead of as old as the save. A map fact every player sees: no fog.
+			# on_state_control_changed: common/on_actions/_documentation.md:69; scopes from vanilla
+			# common/on_actions/00_on_actions.txt:5205 "ROOT is new controller #FROM is old
+			# controller #FROM.FROM is state ID". log: documentation/effects_documentation.md:4803
+			# (scope any). State GetID and the Owner promotion: documentation/loc_objects_
+			# documentation.md:645 and :640; GetTag on a country: loc_objects_documentation.md:253.
+			# Fires for every flip in the world, so it stays a single log: no every_*, no variables.
+			# VERIFY LIVE: one ctl line per flip with state= a number and owner= a tag (not "[?").
+			log = "LLMB|v5|ctl|state=[FROM.FROM.GetID]|to=[ROOT.GetTag]|from=[FROM.GetTag]|owner=[FROM.FROM.Owner.GetTag]"
+		}
+	}
+
+	# Civil wars and releases redraw ownership without a peace conference: owner sweep, as
+	# on_startup (set_global_flag: documentation/effects_documentation.md:7087).
+	#   on_civil_war_end      common/on_actions/_documentation.md:43
+	#   on_release_as_free    common/on_actions/_documentation.md:47
+	#   on_release_as_puppet  common/on_actions/_documentation.md:48
+	# VERIFY LIVE: as on_startup.
+	on_civil_war_end = {
+		effect = {
+			set_global_flag = llmb_owner_sweep
+		}
+	}
+	on_release_as_free = {
+		effect = {
+			set_global_flag = llmb_owner_sweep
+		}
+	}
+	on_release_as_puppet = {
+		effect = {
+			set_global_flag = llmb_owner_sweep
 		}
 	}
 
@@ -200,8 +243,11 @@ on_actions = {
 			}
 		}
 	}
+	# on_peaceconference_ended (common/on_actions/_documentation.md:28) hands states over: owner
+	# sweep. Fires once per winner and loser pair; setting a set flag again is harmless.
 	on_peaceconference_ended = {
 		effect = {
+			set_global_flag = llmb_owner_sweep   # effects_documentation.md:7087; see on_startup
 			if = {
 				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=35|detail=ended"
