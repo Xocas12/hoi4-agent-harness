@@ -72,6 +72,8 @@ MEMORY_CAP_GB = 20.0
 DISK_NEEDED_GB = 20.0
 LOG_STALL_S = 600.0
 WATCH_EVERY_S = 15.0
+#: S9 kills the game only after the autosave's size and mtime have held still this long.
+SAVE_SETTLE_S = 30.0
 KILL_WAIT_S = 60.0
 #: Autosave choices, as the game's own settings enum spells them (hoi4.exe 1.20.2 strings).
 AUTOSAVE_CHOICES = ("NEVER", "DAILY", "WEEKLY", "MONTHLY", "HALFYEAR", "YEARLY")
@@ -1481,12 +1483,29 @@ class Night:
         self.relaunches: list[dict] = []
         self.watchdog_failures: list[str] = []
         self.shot_failures: list[str] = []
+        #: No launch after this time: every launch (relaunches included) first waits for
+        #: IDLE_NEEDED_S of no input, and gives up when the night ends.
+        self.until: dt.datetime | None = (_clock_time(ops.now(), args.until)
+                                          if getattr(args, "until", None) else None)
 
     # -- the game ---------------------------------------------------------------------------------
 
+    def _silent(self) -> bool:
+        return (volume_is_zero(_read_text(self.rig.user / "settings.txt"))
+                or "-nosound" in self.launch_args)
+
     def launch(self) -> None:
+        """Start the game, only after IDLE_NEEDED_S of no input (a new window takes focus) and only
+        muted: master_volume 0 in the settings it reads, or -nosound from a P6 PASS."""
         from hoi4_harness.campaign.watch import CrashWatch
 
+        ok, idle = wait_for_idle(self.ops, IDLE_NEEDED_S, self.until, poll_s=WATCH_EVERY_S, log=self.log)
+        if not ok:
+            raise RuntimeError(f"the person was not idle {IDLE_NEEDED_S:.0f} s (last {idle} s) before "
+                               "the night ended: not launching")
+        if not self._silent():
+            self.volume_ok = False
+            raise RuntimeError("master_volume is not 0 and -nosound is not on: not launching")
         self.crash_watch = CrashWatch(self.rig.user)
         self.game = _GameRun(self.rig, self.ops, self.book, self.launch_args, real=self.real)
         self.rig.write_state(launched_since_snapshot=True)
@@ -1495,6 +1514,10 @@ class Night:
         self.log_grew_at = self.ops.clock()
         self.log_size = _size(self.rig.game_log)
         self.volume_ok = volume_is_zero(_read_text(self.rig.user / "settings.txt"))
+        if not self._silent():
+            self.game.close()
+            raise RuntimeError("master_volume read non-zero after the launch and -nosound is not on: "
+                               "the game was killed by PID")
 
     def watchdog(self) -> str | None:
         """One watchdog pass: None when healthy, else why the game is lost."""
@@ -1626,12 +1649,23 @@ class Night:
         self.scenarios["S7"].numbers = {"samples": len(lags), "max_lag_h": max(lags) if lags else None}
 
     def relaunch_fallback(self) -> None:
-        """S9: wait for an autosave, kill by PID, relaunch with -continuelastsave, and time it."""
+        """S9: wait for an autosave and for its write to finish, kill by PID, relaunch with
+        -continuelastsave, and time it."""
         save = self.rig.user / "save games" / "autosave.hoi4"
         before = _mtime(save)
         stamp = _wait(self.ops, 3 * 3600, 15.0, lambda: _mtime(save) != before and _mtime(save))
         if not stamp:
             self.scenarios["S9"].result, self.scenarios["S9"].note = "FAIL", "no autosave within 3 h"
+            return
+        # The mtime moves when the write starts; an 88 MB text save takes a while. A kill before
+        # it settles would leave -continuelastsave a truncated save.
+        if not settled(self.ops, save):
+            self.scenarios["S9"].result = "FAIL"
+            self.scenarios["S9"].note = f"the autosave never stopped changing for {SAVE_SETTLE_S:.0f} s"
+            return
+        ok, _ = wait_for_idle(self.ops, IDLE_NEEDED_S, self.until, poll_s=WATCH_EVERY_S, log=self.log)
+        if not ok:
+            self.scenarios["S9"].note = "not run: the person was active until the night ended"
             return
         write_continue(self.rig.user, "autosave.hoi4")
         last = (read_lines(self.rig.game_log) or [None])[-1]
@@ -1685,6 +1719,7 @@ class Night:
         return metrics
 
     def loop(self, until: dt.datetime) -> None:
+        self.until = until
         next_ask = next_seed = next_shot = self.ops.clock()
         while self.ops.now() < until:
             why = self.watchdog()
@@ -1705,9 +1740,26 @@ class Night:
                     self.screenshot()
                     next_shot = now + 30 * 60
             if free and self.args.relaunch_at and self.scenarios["S9"].result == "NOT RUN" and \
+                    (self.ops.idle_seconds() or 0) >= IDLE_NEEDED_S and \
                     self.ops.now().strftime("%H:%M") >= self.args.relaunch_at:
                 self.relaunch_fallback()
             self.ops.sleep(WATCH_EVERY_S)
+
+
+def settled(ops, path: Path, *, quiet_s: float | None = None, poll_s: float = 5.0,
+            cap_s: float = 1800.0) -> bool:
+    """True once ``path`` exists and its size and mtime have not changed for ``quiet_s``."""
+    quiet_s = SAVE_SETTLE_S if quiet_s is None else quiet_s
+    start = ops.clock()
+    last, since = (_mtime(path), _size(path)), start
+    while ops.clock() - start < cap_s:
+        ops.sleep(poll_s)
+        now = (_mtime(path), _size(path))
+        if now != last:
+            last, since = now, ops.clock()
+        elif now[0] is not None and ops.clock() - since >= quiet_s:
+            return True
+    return False
 
 
 def _size(path: Path) -> int | None:
@@ -1887,6 +1939,10 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
                     result = run_probe(probe, game_rig, ops, real_user=real_user, log=log)
                     log(json.dumps(result.to_json(), default=str))
                 options = _load(game_rig.options)
+                if not any(k.startswith("P6") and v.get("result") == "PASS" for k, v in options.items()):
+                    stopped = ("the fallback runs on the person's own settings.txt, which the rig never "
+                               "mutes: it needs a P6 (-nosound) PASS, and has none")
+                    return 2
             launch_args, why = best_launch_args(options)
             if launch_args is None:
                 stopped = why

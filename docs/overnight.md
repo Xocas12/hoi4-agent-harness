@@ -175,8 +175,9 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
   - **Every hour:** a global line and a DM from the first responder to the second.
   - **Every 30 minutes:** a screenshot of a window owned by a recorded game PID (PrintWindow,
     `capture_window`), only when the person is idle.
-  - **At `--relaunch-at` (03:00), S9:**
-    1. wait for an autosave;
+  - **At `--relaunch-at` (03:00), S9**, only when the person has been idle 600 s:
+    1. wait for an autosave, then for its size and mtime to hold still for 30 s (the mtime moves
+       when the write starts; a kill mid-write would leave a truncated save);
     2. kill by PID;
     3. relaunch;
     4. time it;
@@ -189,6 +190,11 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
 
   When the game is lost, the rig copies the crash folder and the last 500 lines of `game.log` and
   `error.log` (redacted) to `evidence/lost-N/`, then relaunches, at most 3 times.
+- **Every launch** (the first, each relaunch, S9's) waits for 600 s of no input, because a new
+  game window takes focus; if the night ends first, it does not launch. It also refuses unless the
+  game will be muted: `master_volume=0` in the settings it reads, or `-nosound` from a P6 PASS.
+  The fallback runs on the person's own settings.txt, so it needs a P6 PASS.
+- **Screenshots** that fail are listed in the report (`Screenshots failed: N`), not dropped.
 - **The person:** if they are active (idle under 60 s), the schedule pauses. Nothing is killed
   and nothing is sent. It resumes after 10 idle minutes.
 - **Teardown:** runs in `finally`, so on any exception, abort or Ctrl+C. It:

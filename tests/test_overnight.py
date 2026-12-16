@@ -726,3 +726,102 @@ def test_the_launcher_journal_is_guarded_with_its_database(tmp_path, real_user):
     assert set(result.evidence["real_files"]["restored"]) == set(ov.LAUNCHER_DB)
     assert (real_user / "launcher-v2.sqlite-journal").read_bytes() == b"journal at snapshot time"
     assert not (real_user / "launcher-v2.sqlite-wal").exists()
+
+
+# --- review fixes: no launch while the person is active; S9 waits for the save; volume enforced ----------
+
+def test_a_relaunch_waits_for_600_s_of_idle_and_none_comes_while_the_person_stays_active(tmp_path, real_user):
+    rig = ready_rig(tmp_path, real_user)
+    ops = FakeOps(real_user, FakeGame())
+    night = ov.Night(rig, ops, night_args(), ["-continuelastsave"], log=lambda _: None)
+    night.launch()
+    ops.idle = 3.0                                                    # the person is at the keyboard
+    n = len(ops.launches)
+    with pytest.raises(RuntimeError, match="not idle"):
+        night.on_lost("the game process is gone")
+    assert len(ops.launches) == n and ops.now() >= night.until        # waited out the night instead
+
+    ops2 = FakeOps(real_user, FakeGame())
+    night2 = ov.Night(rig, ops2, night_args(), ["-continuelastsave"], log=lambda _: None)
+    night2.launch()
+    calls = iter([30.0] * 5 + [700.0] * 100)                          # active, then away for good
+    ops2.idle_seconds = lambda: next(calls)
+    t0 = ops2.clock()
+    assert night2.on_lost("the game process is gone") is True
+    assert len(ops2.launches) == 2 and ops2.clock() > t0
+
+
+def test_s9_needs_600_s_of_idle_not_60(tmp_path, real_user):
+    rig = ready_rig(tmp_path, real_user)
+    ops = FakeOps(real_user, FakeGame(hours_per_tick=24))
+    night = ov.Night(rig, ops, night_args("--relaunch-at", "00:00"), ["-continuelastsave"],
+                     log=lambda _: None)
+    night.launch()
+    ran: list[bool] = []
+    night.relaunch_fallback = lambda: ran.append(True)
+    ops.idle = 120.0                                                  # person_gate's 60 s passes
+    night.loop(ops.now() + dt.timedelta(minutes=2))
+    assert ran == []
+    ops.idle = 700.0
+    night.loop(ops.now() + dt.timedelta(minutes=2))
+    assert ran
+
+
+def test_s9_kills_only_after_the_autosave_has_stopped_changing(tmp_path, real_user):
+    rig = ready_rig(tmp_path, real_user)
+    ops = FakeOps(real_user, FakeGame(hours_per_tick=24))
+    night = ov.Night(rig, ops, night_args(), ["-continuelastsave"], log=lambda _: None)
+    night.launch()
+    save = rig.user / "save games" / "autosave.hoi4"
+    writes = {"n": 0}
+    sizes_at_kill: list[int] = []
+    original_sleep, original_kill = ops.sleep, ops.kill
+
+    def sleep(seconds):
+        original_sleep(seconds)
+        if ops.t > 60 and writes["n"] < 8:                            # an 8-step write, 15 s apart
+            writes["n"] += 1
+            with save.open("ab") as handle:
+                handle.write(b"x" * 1000)
+
+    def kill(pid):
+        sizes_at_kill.append(save.stat().st_size)
+        return original_kill(pid)
+
+    ops.sleep, ops.kill = sleep, kill
+    night.relaunch_fallback()
+    assert writes["n"] == 8 and sizes_at_kill and sizes_at_kill[0] == save.stat().st_size
+    assert ov.settled(ops, save, quiet_s=30)
+
+
+def test_a_launch_that_would_not_be_muted_is_refused(tmp_path, real_user):
+    rig = ready_rig(tmp_path, real_user)
+    ov._set_rig_setting(rig, "master_volume", "0.500000")
+    ops = FakeOps(real_user, FakeGame())
+    night = ov.Night(rig, ops, night_args(), ["-continuelastsave"], log=lambda _: None)
+    with pytest.raises(RuntimeError, match="master_volume"):
+        night.launch()
+    assert not ops.launches and night.volume_ok is False
+    night = ov.Night(rig, ops, night_args(), ["-continuelastsave", "-nosound"], log=lambda _: None)
+    night.launch()                                                    # -nosound from a P6 PASS
+    assert ops.launches
+
+
+def test_the_fallback_night_needs_a_p6_pass(tmp_path, real_user, no_keep_awake, monkeypatch):
+    calls = _no_prepare(monkeypatch)
+    rig = ov.Rig(tmp_path / "rig")
+    ov._write_json(rig.options, {"P1": {"result": "FAIL", "reason": "", "args": []}})
+    args = {"p2": ["-continuelastsave"], "p4": ["-continuelastsave", "-start_speed=5"],
+            "p3": ["-continuelastsave", "-hands_off"], "p6": ["-continuelastsave", "-nosound"]}
+
+    def fake_probe(name, r, *_a, **_k):
+        result = ov.ProbeResult(name.upper(), "FAIL" if name == "p6" else "PASS", "", args[name])
+        ov.record_probe(r, result)
+        return result
+
+    monkeypatch.setattr(ov, "run_probe", fake_probe)
+    ops = FakeOps(real_user, FakeGame())
+    code = ov.run_night(rig, ops, night_args("--allow-fallback"), real_user=real_user, log=lambda _: None)
+    assert code == 2, (rig.root / "report.md").read_text()
+    assert calls == ["PREPARE"] and not ops.launches
+    assert "P6" in (rig.root / "report.md").read_text()
