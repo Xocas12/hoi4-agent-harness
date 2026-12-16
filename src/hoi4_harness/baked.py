@@ -33,7 +33,7 @@ import hashlib
 import json
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import hooks
@@ -1218,9 +1218,9 @@ class LiveView:
             if state is None:
                 return None
             shown = list(state.events)
-            # Newest first: render_full lists the first few and counts the rest.
-            state.events = shown[::-1]
-            text = render_full(state)
+            # Newest first: render_full lists the first few and counts the rest. On a copy: the
+            # state is the reader's own, and the watch thread's read resets its events.
+            text = render_full(replace(state, events=shown[::-1]))
         except Exception:  # noqa: BLE001 - the chat must answer without the live picture
             return None
         with self._lock:

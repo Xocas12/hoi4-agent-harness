@@ -83,6 +83,21 @@ def test_7_since_last_turn_is_newest_first_and_shown_once(tmp_path):
     assert "GER on SOV" not in again and "ITA on SOV" not in again  # shown once
 
 
+
+def test_7_newest_first_is_rendered_from_a_copy_of_the_readers_state(tmp_path):
+    # The watch thread reads the same LiveView (OwnView): reversing the reader's own event list
+    # let its read put the oldest first again between the reverse and the render.
+    log = tmp_path / "game.log"
+    log.write_text(state("1937.10.01.01", 112), encoding="utf-8")
+    live = baked.LiveView(log, "SOV")
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(war("1937.10.09.01", "GER") + war("1937.10.10.01", "ITA")
+                     + state("1937.10.15.01", 114))
+    held = live.adapter._state
+    before = [e.text for e in live.adapter.read_state().events]
+    live.text()
+    assert [e.text for e in held.events] == before
+
 # --- #1 and #8: one read of the save, waited for, dated per prompt ------------------------------
 
 
