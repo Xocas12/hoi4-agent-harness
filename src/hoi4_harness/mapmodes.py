@@ -41,6 +41,7 @@ from __future__ import annotations
 import colorsys
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
@@ -54,6 +55,8 @@ from typing import Any
 
 from . import map_snapshots
 from .map_snapshots import DifferentGame, NoMomentum, Ring, Window, owner_change_share
+
+_log = logging.getLogger(__name__)
 
 RENDER_VERSION = 3
 MODES = ("control", "momentum", "political", "factions", "infrastructure")
@@ -69,6 +72,12 @@ DECIMATE = 2
 MANIFEST = ".mapmodes.json"
 #: States named per grid cell in a sidecar (split and changed states are always named).
 CELL_STATES = 12
+#: Smallest crop (full-map pixels). A small theatre is shown with more of its surroundings
+#: rather than blown up past UPSCALE_CAP, so it still reaches about 700 tokens.
+MIN_CROP = (560, 440)
+#: os.replace retries when a reader holds the target open (Windows): attempts, first sleep (s).
+REPLACE_TRIES = 8
+REPLACE_SLEEP = 0.02
 
 SEA = (38, 58, 88)
 LAKE = (60, 90, 130)
@@ -81,7 +90,7 @@ NO_FACTION = (170, 170, 170)
 __all__ = [
     "MODES", "MapImage", "MapUnavailable", "DifferentGame", "NoMomentum", "SaveMap",
     "read_save", "render", "render_set", "parse_pc_line", "parse_pc_lines", "controller_array",
-    "live_ctl_from_lines",
+    "live_ctl_from_lines", "PcLines", "hoi4_date",
     "tokens_for", "output_size",
 ]
 
@@ -275,13 +284,10 @@ def read_save(source: Any) -> SaveMap:
 _PC = re.compile(r"LLMB\|v\d+\|pc\|(?P<fields>[^\r\n]*)")
 
 
-def parse_pc_line(line: str) -> tuple[int, str, list[bool]] | None:
-    """``LLMB|v5|pc|tag=SOV|state=64|own=<c0>,<c1>,...`` -> (state, tag, bits).
+_TAG = re.compile(r"[A-Z][A-Z0-9]{2}")
 
-    Spec assumed with Track 5: ``own`` is a list of 16-bit chunks (comma, dot or space
-    separated); bit ``i`` of chunk ``j`` is province ``16*j + i`` of the state in the order its
-    ``history/states`` file lists them; a set bit means ``tag`` (the logging country) controls
-    that province. Anything else returns None."""
+
+def _pc_fields(line: str) -> dict[str, str] | None:
     m = _PC.search(line)
     if not m:
         return None
@@ -290,25 +296,74 @@ def parse_pc_line(line: str) -> tuple[int, str, list[bool]] | None:
         if "=" in part:
             k, v = part.split("=", 1)
             fields[k.strip()] = v.strip()
-    tag = fields.get("tag", "").upper()
+    return fields
+
+
+def _pc_reading(fields: dict[str, str], tag: str | None) -> tuple[int, str, list[bool]] | str:
+    """(state, tag, bits), or why the line was refused."""
+    who = (fields.get("tag") or tag or "").strip().upper()
+    if not who:
+        return "no tag= field and no tag given by the caller"
+    if not _TAG.fullmatch(who):
+        return f"bad tag {who!r}"
     try:
         state = int(fields.get("state", ""))
+    except ValueError:
+        return f"bad state {fields.get('state', '')!r}"
+    try:
         chunks = [int(float(c)) for c in re.split(r"[,\s;]+", fields.get("own", "")) if c]
     except ValueError:
-        return None
-    if not tag or not chunks or any(c < 0 or c >= 1 << 16 for c in chunks):
-        return None
-    bits = [bool(c >> i & 1) for c in chunks for i in range(16)]
-    return state, tag, bits
+        return f"bad own {fields.get('own', '')!r}"
+    if not chunks:
+        return "no own= bits"
+    if any(c < 0 or c >= 1 << 16 for c in chunks):
+        return f"own chunk outside 16 bits: {fields.get('own', '')!r}"
+    return state, who, [bool(c >> i & 1) for c in chunks for i in range(16)]
 
 
-def parse_pc_lines(lines: Iterable[str]) -> dict[int, tuple[str, list[bool]]]:
-    """The newest ``pc`` reading per state."""
-    out: dict[int, tuple[str, list[bool]]] = {}
+def parse_pc_line(line: str, tag: str | None = None) -> tuple[int, str, list[bool]] | None:
+    """``LLMB|v5|pc|state=64|own=<c0>,<c1>,...`` -> (state, tag, bits).
+
+    The PLAN's format (Track 5 decision 2, research-map-images.md section 4) carries no tag: the
+    country whose ROOT ran the check is the one the caller reads the log for, so pass ``tag``.
+    A ``tag=`` field on the line, if the mod adds one, wins over the caller's. ``own`` is a list
+    of 16-bit chunks (comma, dot or space separated); bit ``i`` of chunk ``j`` is province
+    ``16*j + i`` of the state in the order its ``history/states`` file lists them; a set bit
+    means that country controls the province. Anything else returns None; use
+    :func:`parse_pc_lines` to learn why."""
+    fields = _pc_fields(line)
+    if fields is None:
+        return None
+    got = _pc_reading(fields, tag)
+    return None if isinstance(got, str) else got
+
+
+class PcLines(dict):
+    """State -> (tag, bits), the newest reading per state, plus the ``pc`` lines refused.
+
+    ``rejected`` holds (reason, line) for each ``pc`` line that could not be read, so a format
+    mismatch with the mod is reported (render_set writes it to INDEX.md) instead of vanishing."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.rejected: list[tuple[str, str]] = []
+
+
+def parse_pc_lines(lines: Iterable[str], tag: str | None = None) -> PcLines:
+    """The newest ``pc`` reading per state; refused ``pc`` lines are counted in ``.rejected``
+    and logged once per call. ``tag``: the country the log's ROOT is (see :func:`parse_pc_line`)."""
+    out = PcLines()
     for line in lines:
-        got = parse_pc_line(line)
-        if got:
-            out[got[0]] = (got[1], got[2])
+        fields = _pc_fields(line)
+        if fields is None:
+            continue
+        got = _pc_reading(fields, tag)
+        if isinstance(got, str):
+            out.rejected.append((got, line.strip()[-200:]))
+            continue
+        out[got[0]] = (got[1], got[2])
+    if out.rejected:
+        _log.warning("mapmodes: %d pc line(s) refused, first: %s", len(out.rejected), out.rejected[0][0])
     return out
 
 
@@ -358,6 +413,61 @@ def live_ctl_from_lines(lines: Iterable[str], since: str | None = None) -> tuple
     return out, newest
 
 
+_ISO = re.compile(r"\s*(\d{1,4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2})(?::\d{2}){0,2})?\s*")
+
+
+def hoi4_date(value: Any) -> str | None:
+    """A live date in the game's dotted form, as the ring and the titles use it.
+
+    Takes a HOI4 date (``1941.5.2`` or ``1941.05.02.24``, returned as given), an ISO date
+    (``1941-05-02``, what live_front's ``LiveFront.date`` and ``StateControl.since`` carry), a
+    live_front ``Stamp`` tuple ``(year, month, day[, hour])`` or a ``datetime.date``. None or ""
+    gives None; anything else raises ValueError naming the value."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (tuple, list)):
+        if not 3 <= len(value) <= 4 or not all(isinstance(v, int) for v in value):
+            raise ValueError(f"live_date: not a date stamp: {value!r}")
+        out = ".".join(str(int(v)) for v in value)
+    elif hasattr(value, "year") and hasattr(value, "month") and hasattr(value, "day"):
+        out = f"{value.year}.{value.month}.{value.day}"
+        if getattr(value, "hour", None) is not None:
+            out += f".{value.hour}"
+    else:
+        text = str(value).strip()
+        m = _ISO.fullmatch(text)
+        if m:
+            out = f"{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
+            if m.group(4) is not None:
+                out += f".{int(m.group(4))}"
+        else:
+            out = text
+    if not re.fullmatch(r"\d{1,4}\.\d{1,2}\.\d{1,2}(?:\.\d{1,2})?", out):
+        raise ValueError(f"live_date: not a HOI4 or ISO date: {value!r}")
+    try:
+        map_snapshots.day_number(out)
+    except ValueError:
+        raise ValueError(f"live_date: not a HOI4 or ISO date: {value!r}") from None
+    return out
+
+
+def _has_hour(date: str) -> bool:
+    return len(str(date).split(".")) > 3
+
+
+def _live_is_stale(live_date: str, save_date: str) -> bool:
+    """True when the log's date is not after the save's: the save already has those lines.
+
+    A date without an hour (ISO, or a day stamp) is only known to the day, so it is stale only
+    when its day is before the save's day."""
+    live_n, save_n = _hour_number(live_date), _hour_number(save_date)
+    if live_n is None or save_n is None:
+        return False
+    if not _has_hour(live_date):
+        return live_n // 24 < save_n // 24
+    return live_n <= save_n
+
+
 def _hour_number(date: str | None) -> int | None:
     try:
         return map_snapshots.day_number(str(date)) * 24 + _hour(str(date))
@@ -373,8 +483,24 @@ def _hour(date: str) -> int:
 def _ctl_tag(value: Any) -> str | None:
     if isinstance(value, str):
         return value.upper() or None
+    if getattr(value, "source", None) == "save":
+        # live_front's StateControl seeded from a save: the save passed here is the authority
+        return None
     tag = getattr(value, "controller", None) or getattr(value, "ctl", None)
     return str(tag).upper() if tag else None
+
+
+def live_changes(save: SaveMap, live_ctl: Mapping[int, Any] | None) -> list[int]:
+    """The states whose live controller differs from the save's: what the log really moved.
+
+    live_front's full ``LiveFront.control`` mapping can be passed as it is: entries with
+    ``source == "save"`` and entries that agree with the save are not counted."""
+    out = []
+    for sid, value in (live_ctl or {}).items():
+        tag = _ctl_tag(value)
+        if tag and tag != save.state_ctl.get(int(sid), save.state_owner.get(int(sid))):
+            out.append(int(sid))
+    return sorted(out)
 
 
 def controller_array(save: SaveMap, layer, live_ctl: Mapping[int, Any] | None = None,
@@ -629,12 +755,14 @@ class _Scene:
         self.np = np
         self.save, self.tag, self.st = save, tag.upper(), static
         self.stale_live = False
-        if live_date and _hour_number(live_date) is not None and _hour_number(save.date) is not None \
-                and _hour_number(live_date) <= _hour_number(save.date):
+        live_date = hoi4_date(live_date)
+        if live_date and _live_is_stale(live_date, save.date):
             # log lines older than the save describe a map the save has already replaced
             live_ctl, live_pc, live_date, self.stale_live = None, None, None, True
         self.live_date = live_date
-        self.live_states = sorted(int(s) for s in (live_ctl or {}))
+        #: states the log moved away from the save's controller (not every entry passed)
+        self.live_states = live_changes(save, live_ctl)
+        self.live_pc_states = sorted(int(s) for s in (live_pc or {}))
         self.ctl_map, self.own_map = controller_array(save, static.layer, live_ctl, live_pc)
         r = static.raster
         tags = sorted(set(self.ctl_map.values()) | set(self.own_map.values()) | {self.tag})
@@ -706,8 +834,8 @@ class _Scene:
     def _pad(self, bx0, by0, bx1, by1) -> tuple[int, int, int, int]:
         r = self.st.raster
         px, py = max(160, 0.25 * (bx1 - bx0)), max(110, 0.25 * (by1 - by0))
-        x0, x1 = max(0, int(bx0 - px)), min(r.width, int(bx1 + px))
-        y0, y1 = max(0, int(by0 - py)), min(r.height, int(by1 + py))
+        x0, x1 = _span(bx0 - px, bx1 + px, MIN_CROP[0], r.width)
+        y0, y1 = _span(by0 - py, by1 + py, MIN_CROP[1], r.height)
         return x0, y0, x1, y1
 
     def union_crop(self, provinces: Iterable[int]) -> tuple[int, int, int, int]:
@@ -738,6 +866,19 @@ class _Scene:
             ys = np.clip(ys, 0, r.pid.shape[0] - 1)
             self._samples[key] = r.pid[ys[:, None], xs[None, :]]
         return self._samples[key]
+
+
+def _span(a: float, b: float, least: int, limit: int) -> tuple[int, int]:
+    """[a, b) widened about its middle to at least ``least`` (shifted to stay on the map) and
+    clipped to [0, limit)."""
+    if b - a < least:
+        mid = (a + b) / 2
+        a, b = mid - least / 2, mid + least / 2
+        if a < 0:
+            a, b = 0, b - a
+        if b > limit:
+            a, b = a - (b - limit), limit
+    return max(0, int(a)), min(limit, int(b))
 
 
 def output_size(crop_w: float, crop_h: float, header_h: int = 0, long_side: int = LONG_SIDE,
@@ -1079,8 +1220,15 @@ def _paint(scene: _Scene, mode: str, window: Window | None = None,
 def _title_legend(scene: _Scene, mode: str, window: Window | None):
     save = scene.save
     date = scene.date
-    live = (f"; live control for {len(scene.live_states)} states from the log, save {save.date}"
-            if scene.live_states and scene.live_date and scene.live_date != save.date else "")
+    live = ""
+    if scene.live_date and scene.live_date != save.date:
+        if scene.live_states:
+            live = f"; live control for {len(scene.live_states)} states from the log, save {save.date}"
+        elif scene.live_pc_states:
+            live = (f"; live province control for {len(scene.live_pc_states)} states from the log, "
+                    f"save {save.date}")
+        else:
+            live = f"; log read to {scene.live_date}: no control change since the save {save.date}"
     swatches: list[tuple[tuple[int, int, int], str]] = []
     enemies = ", ".join(sorted(scene.enemies)) or "none"
     if mode == "control":
@@ -1267,13 +1415,28 @@ def _atomic_write(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
         except OSError:
             pass
         raise
+
+
+def _replace(src: str, dst: Path) -> None:
+    """os.replace, retried on PermissionError: on Windows it fails while any reader (Track 2
+    base64-ing a PNG, Track 3 reading INDEX.md) has the target open."""
+    delay = REPLACE_SLEEP
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.5)
 
 
 def _read_manifest(folder: Path) -> dict:
@@ -1283,21 +1446,33 @@ def _read_manifest(folder: Path) -> dict:
         return {}
 
 
+def _split_states(scene: _Scene) -> list[int]:
+    """States held by more than one controller (always named in a sidecar, whatever the mode)."""
+    held: dict[int, set[str]] = {}
+    for sid, state in scene.st.layer.states.items():
+        tags = {scene.ctl_map[p] for p in state.provinces if p in scene.ctl_map}
+        if len(tags) > 1:
+            held[sid] = tags
+    return sorted(held)
+
+
 def _digest(scene: _Scene, mode: str, window: Window | None, long_side: int) -> str:
     np = scene.np
     h = hashlib.sha1()
+    if mode in ("political", "factions", "infrastructure"):
+        # drawn from the save alone (title dated by the save): a live update does not touch them,
+        # except through the crop and the split states the sidecar names
+        h.update(f"{RENDER_VERSION}|{mode}|{scene.tag}|{long_side}|{scene.crop}|{scene.save.digest}".encode())
+        h.update(repr(_split_states(scene)).encode())
+        return h.hexdigest()
     h.update(f"{RENDER_VERSION}|{mode}|{scene.tag}|{long_side}|{scene.crop}|{scene.date}".encode())
+    h.update(repr((scene.live_states, scene.live_pc_states)).encode())
     h.update(repr(scene.tags).encode())
     h.update(np.ascontiguousarray(scene.ctl).tobytes())
     h.update(np.ascontiguousarray(scene.own).tobytes())
     h.update(repr(sorted(scene.enemies)).encode())
-    if mode == "factions":
-        h.update(repr([(f.name, f.color, f.members) for f in scene.save.factions]).encode())
-    if mode == "infrastructure":
-        h.update(repr((sorted(scene.save.infra.items()), sorted(scene.save.rail.items()),
-                       sorted(scene.save.supply_nodes))).encode())
-    if mode in ("control", "momentum"):
-        h.update(repr(sorted(scene.side)).encode())
+    h.update(repr(sorted(scene.side)).encode())
+    h.update(repr(sorted(scene.save.vp.items())).encode())
     if window is not None:
         h.update(f"{window.old_date}|{window.days}".encode())
         h.update(repr(sorted(window.old_ctl.items())).encode())
@@ -1380,6 +1555,10 @@ def render(save: Any, tag: str, mode: str, out_png: str | os.PathLike, prev: Any
     return _render_scene(scene, mode, Path(out_png), window, long_side, force=force)
 
 
+def _write_failed(exc: OSError) -> str:
+    return f"write failed, the previous image (if any) is left: {type(exc).__name__}: {exc}"
+
+
 def render_set(tree_dir: str | os.PathLike, save: Any, tag: str, *, modes: Sequence[str] = DEFAULT_MODES,
                live_ctl: Mapping[int, Any] | None = None, live_pc=None, live_date: str | None = None,
                layer=None, playset=None, ring: Ring | None = None, prev: Any = None,
@@ -1391,7 +1570,14 @@ def render_set(tree_dir: str | os.PathLike, save: Any, tag: str, *, modes: Seque
     date first, then momentum uses ``ring.window(days)`` for each of ``momentum_days``: the first
     window is ``momentum.png``, later ones ``momentum_<N>d.png``. With ``prev`` (and no ring)
     momentum compares against that save. A refused momentum ("different game", "no snapshots
-    yet") is written to INDEX.md and its stale PNG removed, never drawn wrong."""
+    yet") is written to INDEX.md and its stale PNG removed, never drawn wrong.
+
+    ``live_date`` may be a HOI4 date, an ISO date (live_front's ``LiveFront.date``) or a
+    live_front stamp; see :func:`hoi4_date`. ``live_ctl`` may be live_front's whole
+    ``LiveFront.control``: only states whose controller differs from the save are counted as
+    live. A mode that fails to write (a file held open past the retries, a full disk) is
+    reported in INDEX.md and the other modes still render; ``pc`` lines refused by
+    :func:`parse_pc_lines` are counted there too."""
     t0 = time.perf_counter()
     folder = Path(tree_dir) / "maps"
     folder.mkdir(parents=True, exist_ok=True)
@@ -1406,8 +1592,13 @@ def render_set(tree_dir: str | os.PathLike, save: Any, tag: str, *, modes: Seque
     for mode in modes:
         if mode not in MODES:
             raise ValueError(f"unknown map mode {mode!r}")
+    for mode in modes:
         if mode != "momentum":
-            out[mode] = _render_scene(scene, mode, folder / f"{mode}.png", None, long_side)
+            try:
+                out[mode] = _render_scene(scene, mode, folder / f"{mode}.png", None, long_side)
+            except OSError as exc:
+                _log.warning("mapmodes: %s not written: %s", mode, exc)
+                notes[mode] = _write_failed(exc)
             continue
         for i, days in enumerate(momentum_days or (30,)):
             name = "momentum" if i == 0 else f"momentum_{int(days)}d"
@@ -1426,6 +1617,9 @@ def render_set(tree_dir: str | os.PathLike, save: Any, tag: str, *, modes: Seque
                         stale.unlink()
                     except OSError:
                         pass
+            except OSError as exc:
+                _log.warning("mapmodes: %s not written: %s", name, exc)
+                notes[name] = _write_failed(exc)
     index = [f"# Maps for {scene.tag}, {scene.date}", "",
              "Flattened map modes; each PNG has a .md beside it mapping grid cells to states. "
              "Everything drawn is public on the game map (no units).", ""]
@@ -1434,11 +1628,19 @@ def render_set(tree_dir: str | os.PathLike, save: Any, tag: str, *, modes: Seque
                      + (f" ({img.note})" if img.note else "") + ("" if img.changed else " (unchanged)"))
     for name, why in notes.items():
         index.append(f"- {name}: not drawn: {why}")
+    rejected = getattr(live_pc, "rejected", None)
+    if rejected:
+        index.append(f"- live province bits: {len(rejected)} pc line(s) refused, first: {rejected[0][0]}")
+    if scene.stale_live:
+        index.append("- live control: the log is older than the save, so the save is shown")
     index.append("")
     index.append(f"Rendered in {time.perf_counter() - t0:.2f} s.")
     text = "\n".join(index) + "\n"
     idx = folder / "INDEX.md"
     old = idx.read_text(encoding="utf-8") if idx.is_file() else None
     if old is None or old.split("Rendered in")[0] != text.split("Rendered in")[0]:
-        _atomic_write(idx, text.encode("utf-8"))
+        try:
+            _atomic_write(idx, text.encode("utf-8"))
+        except OSError as exc:
+            _log.warning("mapmodes: INDEX.md not written: %s", exc)
     return out

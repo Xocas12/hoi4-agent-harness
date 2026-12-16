@@ -326,3 +326,154 @@ def test_live_lines_older_than_the_save_are_ignored(game, tmp_path):
                           playset=game, live_ctl={2: "BBB"}, live_date="1941.6.3.12")
     assert BBB not in colours_in(img.path, img, states()[2][0])
     assert "live control" not in img.sidecar_path.read_text(encoding="utf-8")
+
+
+# --- review fixes -----------------------------------------------------------------------------
+
+
+def test_render_set_takes_live_fronts_iso_dates_and_stamps(game, tmp_path):
+    """live_front's LiveFront.date and StateControl.since are ISO; they reach the ring and title."""
+    from dataclasses import dataclass
+
+    @dataclass(frozen=True)
+    class StateControl:          # live_front.StateControl's exact fields
+        state: int
+        controller: str
+        owner: str | None
+        source: str
+        since: str | None
+
+    sv = save_text(date="1941.6.1.1")
+    control = {sid: StateControl(sid, owner_of_state(sid), owner_of_state(sid), "save", None)
+               for sid in states()}
+    control[2] = StateControl(2, "BBB", "AAA", "live", "1941-06-03")
+    ring = Ring(tmp_path / "run")
+    out = mapmodes.render_set(tmp_path / "tree", sv, "AAA", playset=game, ring=ring,
+                              live_ctl=control, live_date="1941-06-03", modes=("control",))
+    assert ring.dates() == ["1941.6.3"]
+    text = out["control"].sidecar_path.read_text(encoding="utf-8")
+    assert "CONTROL  AAA  1941.6.3" in text
+    assert BBB in colours_in(out["control"].path, out["control"], states()[2][0])
+    # a stamp tuple, and a date object, work too
+    assert mapmodes.hoi4_date((1941, 6, 3, 12)) == "1941.6.3.12"
+    import datetime
+    assert mapmodes.hoi4_date(datetime.date(1941, 6, 3)) == "1941.6.3"
+    assert mapmodes.hoi4_date("1941.05.02.24") == "1941.05.02.24"
+    with pytest.raises(ValueError, match="not a HOI4 or ISO date"):
+        mapmodes.hoi4_date("last tuesday")
+    with pytest.raises(ValueError, match="not a HOI4 or ISO date"):
+        mapmodes.render_set(tmp_path / "t2", sv, "AAA", playset=game, live_ctl=control,
+                            live_date="1941/06/03", modes=("control",))
+
+
+def test_an_iso_live_date_before_the_save_is_stale(game, tmp_path):
+    st = mapmodes._static(playset=game)
+    sv = mapmodes.read_save(save_text(date="1941.6.5.1"))
+    old = mapmodes._Scene(sv, "AAA", st, {2: "BBB"}, None, "1941-06-03")
+    assert old.stale_live and old.date == "1941.6.5.1" and old.live_states == []
+    # the same day as the save is kept: an ISO date carries no hour
+    same = mapmodes._Scene(sv, "AAA", st, {2: "BBB"}, None, "1941-06-05")
+    assert not same.stale_live and same.live_states == [2]
+    out = mapmodes.render_set(tmp_path / "tree", sv, "AAA", playset=game, live_ctl={2: "BBB"},
+                              live_date="1941-06-03", modes=("control",))
+    index = (tmp_path / "tree" / "maps" / "INDEX.md").read_text(encoding="utf-8")
+    assert "log is older than the save" in index
+    assert BBB not in colours_in(out["control"].path, out["control"], states()[2][0])
+
+
+def test_pc_lines_in_the_plans_format_need_the_callers_tag_and_refusals_are_counted(game, tmp_path):
+    plan_line = "[10:00][1941.06.02.03]: LLMB|v5|pc|state=3|own=9"      # PLAN Track 5 decision 2
+    bits = [True, False, False, True] + [False] * 12
+    assert mapmodes.parse_pc_line(plan_line, tag="BBB") == (3, "BBB", bits)
+    assert mapmodes.parse_pc_line("LLMB|v5|pc|state=3|own=13,2", tag="bbb")[2][16:18] == [False, True]
+    # a tag on the line wins over the caller's
+    assert mapmodes.parse_pc_line("LLMB|v5|pc|tag=CCC|state=3|own=1", tag="BBB")[1] == "CCC"
+    got = mapmodes.parse_pc_lines([plan_line, "LLMB|v5|pc|state=x|own=1", "LLMB|v5|div|state=3"], tag="BBB")
+    assert dict(got) == {3: ("BBB", [True, False, False, True] + [False] * 12)}
+    assert len(got.rejected) == 1 and "bad state" in got.rejected[0][0]
+    untagged = mapmodes.parse_pc_lines([plan_line])
+    assert not untagged and "no tag" in untagged.rejected[0][0]
+    mapmodes.render_set(tmp_path / "tree", save_text(), "AAA", playset=game, live_pc=untagged,
+                        live_date="1941.6.2.3", modes=("control",))
+    index = (tmp_path / "tree" / "maps" / "INDEX.md").read_text(encoding="utf-8")
+    assert "1 pc line(s) refused, first: no tag" in index
+
+
+def test_a_live_update_does_not_rewrite_the_save_only_modes(game, tmp_path):
+    sv = save_text(date="1941.6.1.1")
+    tree = tmp_path / "tree"
+    modes = ("control", "political", "factions", "infrastructure")
+    mapmodes.render_set(tree, sv, "AAA", playset=game, modes=modes)
+    # the log moved nothing, only its date is newer
+    again = mapmodes.render_set(tree, sv, "AAA", playset=game, modes=modes,
+                                live_ctl={1: "AAA"}, live_date="1941.6.2.5")
+    assert {m: i.changed for m, i in again.items()} == {"control": True, "political": False,
+                                                        "factions": False, "infrastructure": False}
+    # a new save still re-renders them
+    later = mapmodes.render_set(tree, save_text(date="1941.6.9.1"), "AAA", playset=game, modes=modes)
+    assert all(i.changed for i in later.values())
+
+
+def test_the_legend_counts_only_states_the_log_moved(game, tmp_path):
+    class StateControl:
+        def __init__(self, controller, source):
+            self.controller, self.source = controller, source
+
+    control = {sid: StateControl(owner_of_state(sid), "save") for sid in states()}
+    control[1] = StateControl("AAA", "live")          # agrees with the save
+    control[2] = StateControl("BBB", "live")          # moved
+    control[3] = StateControl("BBB", "save")          # a save-sourced entry is never live
+    img = mapmodes.render(save_text(), "AAA", "control", tmp_path / "c.png", playset=game,
+                          live_ctl=control, live_date="1941.6.2.5")
+    text = img.sidecar_path.read_text(encoding="utf-8")
+    assert "live control for 1 states from the log" in text
+    assert BBB not in colours_in(img.path, img, states()[3][0])
+    quiet = mapmodes.render(save_text(), "AAA", "control", tmp_path / "q.png", playset=game,
+                            live_ctl={1: "AAA"}, live_date="1941.6.2.5")
+    text = quiet.sidecar_path.read_text(encoding="utf-8")
+    assert "live control for" not in text and "no control change since the save" in text
+
+
+def test_atomic_write_retries_while_a_reader_holds_the_file(tmp_path, monkeypatch):
+    target = tmp_path / "x.png"
+    mapmodes._atomic_write(target, b"a")
+    real = os.replace
+    calls = []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) < 3:
+            raise PermissionError(5, "Access is denied")
+        real(src, dst)
+
+    monkeypatch.setattr(mapmodes.os, "replace", flaky)
+    monkeypatch.setattr(mapmodes, "REPLACE_SLEEP", 0.001)
+    mapmodes._atomic_write(target, b"b")
+    assert target.read_bytes() == b"b" and len(calls) == 3
+
+
+def test_a_mode_that_cannot_be_written_is_reported_and_the_rest_still_render(game, tmp_path, monkeypatch):
+    real = mapmodes._replace
+
+    def locked(src, dst):
+        if Path(dst).name == "political.png":
+            os.unlink(src)
+            raise PermissionError(5, "Access is denied")
+        real(src, dst)
+
+    monkeypatch.setattr(mapmodes, "_replace", locked)
+    out = mapmodes.render_set(tmp_path / "tree", save_text(), "AAA", playset=game,
+                              modes=("control", "political", "factions"))
+    assert set(out) == {"control", "factions"}
+    index = (tmp_path / "tree" / "maps" / "INDEX.md").read_text(encoding="utf-8")
+    assert "political: not drawn: write failed" in index and "control.png" in index
+
+
+def test_a_small_theatre_is_widened_not_left_tiny():
+    assert mapmodes._span(1000, 1200, 560, 5000) == (820, 1380)
+    assert mapmodes._span(0, 50, 560, 5000) == (0, 560)                # shifted off the edge
+    assert mapmodes._span(4990, 5000, 560, 5000) == (4440, 5000)
+    assert mapmodes._span(0, 100, 560, 160) == (0, 160)                 # a map smaller than that
+    assert mapmodes._span(100, 900, 560, 5000) == (100, 900)            # big enough already
+    w, h = mapmodes.output_size(*mapmodes.MIN_CROP, header_h=60)
+    assert mapmodes.tokens_for(w, h + 60) >= 700
