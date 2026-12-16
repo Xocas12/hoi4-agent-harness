@@ -17,15 +17,17 @@
 on_actions = {
 	on_state_control_changed = {
 		effect = {
+			# Taken by a harness country (a retake by the side that lost it, or any other): the
+			# reflex for that state is over. This runs FIRST, so that when the loser is a harness
+			# country too (LLM against LLM) the block below marks the new loss after it.
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				FROM.FROM = { clr_state_flag = llmb_front_lost clr_state_flag = llmb_front_retake }
+			}
 			if = {
 				limit = { FROM = { llm_bridge_is_harness = yes has_war_with = ROOT } }
 				FROM.FROM = { set_state_flag = { flag = llmb_front_lost value = 1 days = 3 } }
 				FROM = { set_country_flag = llmb_front_pending }
-			}
-			# Taken back by a harness country: the reflex for that state is over.
-			if = {
-				limit = { llm_bridge_is_harness = yes }
-				FROM.FROM = { clr_state_flag = llmb_front_lost clr_state_flag = llmb_front_retake }
 			}
 		}
 	}

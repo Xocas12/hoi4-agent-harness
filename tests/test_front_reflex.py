@@ -105,3 +105,84 @@ def test_frefl_lines_are_read_with_their_game_hour():
     assert [(g["rule"], g["state"]) for g in got] == [("lost", 5), ("retake", 5)]
     assert FR.game_hours(got[0]["stamp"]) - FR.game_hours(FR.stamp_of(lines[0])) == 1
     assert FR.reflex_lines(lines, "GER") == []           # an unexpanded token is not a state
+
+
+# --- the on_action walked through, country by country ---------------------------------------------
+
+
+def _run_on_action(root: dict, frm: dict, state_flags: set[str]) -> tuple[set[str], set[str]]:
+    """Execute the generated on_state_control_changed effect for one flip: ROOT the new controller,
+    FROM the old one, FROM.FROM the state. A country is {"tag", "harness", "war": set of tags}.
+    Returns the state's flags and FROM's country flags afterwards. Only the tokens the reflex uses
+    are understood; anything else fails the test."""
+    scopes = {"ROOT": root, "FROM": frm}
+    country_flags: set[str] = set()
+    flags = set(state_flags)
+
+    def holds(scope, limit):
+        for key, _, value in limit:
+            if key in scopes:
+                if not holds(scopes[key], value):
+                    return False
+            elif key == "llm_bridge_is_harness":
+                if scope["harness"] != (value == "yes"):
+                    return False
+            elif key == "has_war_with":
+                if scopes[value]["tag"] not in scope["war"]:
+                    return False
+            else:
+                raise AssertionError(f"trigger not modelled: {key}")
+        return True
+
+    def run(target, body):
+        for key, _, value in body:
+            if target == "state" and key == "set_state_flag":
+                flags.add(dict((k, v) for k, _, v in value)["flag"] if isinstance(value, list) else value)
+            elif target == "state" and key == "clr_state_flag":
+                flags.discard(value)
+            elif target == "FROM" and key == "set_country_flag":
+                country_flags.add(value)
+            else:
+                raise AssertionError(f"effect not modelled: {target} {key}")
+
+    tree = parse(FR.on_actions())
+    ((_, _, on_actions),) = [n for n in tree if n[0] == "on_actions"]
+    ((_, _, event),) = on_actions
+    ((_, _, effect),) = event
+    for key, _, body in effect:
+        assert key == "if"
+        limit = next(v for k, _, v in body if k == "limit")
+        if not holds(root, limit):
+            continue
+        for k, _, v in body:
+            if k == "FROM.FROM":
+                run("state", v)
+            elif k == "FROM":
+                run("FROM", v)
+            elif k != "limit":
+                raise AssertionError(f"scope not modelled: {k}")
+    return flags, country_flags
+
+
+def test_a_loss_between_two_llm_countries_still_marks_the_state():
+    # SOV (harness) loses a state to GER (harness): the reflex must still see it.
+    sov = {"tag": "SOV", "harness": True, "war": {"GER"}}
+    ger = {"tag": "GER", "harness": True, "war": {"SOV"}}
+    flags, pending = _run_on_action(ger, sov, set())
+    assert FR.LOST_FLAG in flags and FR.PENDING_FLAG in pending
+
+
+def test_a_retake_ends_the_old_reflex_and_marks_the_new_loser():
+    sov = {"tag": "SOV", "harness": True, "war": {"GER"}}
+    ger = {"tag": "GER", "harness": True, "war": {"SOV"}}
+    ai_ger = {**ger, "harness": False}
+    # SOV takes back a state it lost to an AI GER: lost and retake are cleared, nothing new set.
+    flags, pending = _run_on_action(sov, ai_ger, {FR.LOST_FLAG, FR.RETAKE_FLAG})
+    assert flags == set() and pending == set()
+    # SOV takes it back from an LLM GER: SOV's retake is over, GER's loss is marked fresh.
+    flags, pending = _run_on_action(sov, ger, {FR.RETAKE_FLAG})
+    assert flags == {FR.LOST_FLAG} and pending == {FR.PENDING_FLAG}
+    # An AI country losing to an AI country, or to an ally's transfer: nothing.
+    ai_sov = {**sov, "harness": False}
+    assert _run_on_action(ai_ger, ai_sov, set()) == (set(), set())
+    assert _run_on_action({**sov, "war": set()}, {**sov, "tag": "UKR", "war": set()}, set()) == (set(), set())
