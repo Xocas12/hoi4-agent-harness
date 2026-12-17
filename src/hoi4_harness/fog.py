@@ -15,8 +15,11 @@ that read fails, every foreign number shows ``???`` and :func:`status` says why 
 Interface (shared by every track):
 
 * ``show(item, true_value, tag, intel, seed_date) -> str``: ``"???"``, ``"a-b"`` (or ``"~a"``) or
-  the exact value. The range is placed by a hash of ``(tag, item, seed_date)``, never centred on
-  the truth, so the same country prints the same range on every page of one save (F4).
+  the exact value. The range is placed, and its width scaled by a hidden factor, by a hash of
+  ``(tag, item, intel step)``, never centred on the truth and never a fixed function of the
+  truth, so the same country prints the same range on every page of one save (F4) and neither
+  the width nor many days' midpoints give the true value back. ``seed_date`` is kept in the
+  signature for callers; the placement no longer moves with it.
 * ``allowed(item, intel) -> bool``: whether a non-numeric item (or any of a numeric item) shows.
 * ``ledger(save_text_or_world, me) -> dict[tag, Intel]``: the save's intel ledger
   (``countries/<me>/intel/intel``), the source of truth for every gate (F1).
@@ -342,11 +345,29 @@ def show(item: str, true_value, tag: str, intel, seed_date: str) -> str:
         return _wrap(_fmt(true))
     span = max(found.high - found.low, 1e-9)
     half = found.widest * min(1.0, max(0.0, (found.high - value) / span))
-    width = 2 * half * max(abs(true), 1.0)
-    where = (zlib.crc32(f"{tag}|{item}|{day(seed_date)}".encode()) % 1000) / 1000.0
+    where, scale = _placement(tag, item, value)
+    # The width is the define's width times a hidden factor in [0.5, 1]: a fixed function of
+    # (true, intel) would hand the truth back as (high - low) / (2 * half), since the tree prints
+    # the intel level beside the range.
+    width = 2 * half * scale * max(abs(true), 1.0)
     low = max(0, round(true - where * width))
-    high = max(low, round(low + width))
+    high = max(low, round(true - where * width + width))
     return _wrap(f"{low}-{high}" if high > low else f"~{low}")
+
+
+#: Intel moves in steps of this size before a range is placed afresh.
+PLACEMENT_STEP = 0.05
+
+
+def _placement(tag: str, item: str, value: float) -> tuple[float, float]:
+    """Where the truth sits in the range (0-1) and the hidden width factor (0.5-1), from a hash
+    of (tag, item, the intel step). Not the date: a placement drawn afresh every day lets a reader
+    average the midpoints back to the truth. It moves only when intel crosses a 5% step."""
+    step = int((value + 1e-9) / PLACEMENT_STEP)
+    digest = zlib.crc32(f"{tag}|{item}|{step}".encode())
+    where = (digest % 1000) / 1000.0
+    scale = 0.5 + 0.5 * (((digest >> 10) % 1000) / 1000.0)
+    return where, scale
 
 
 def day(text) -> str:

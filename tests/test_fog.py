@@ -82,6 +82,39 @@ def test_one_seed_per_country_item_and_day_whatever_the_date_format():
     assert a == fog.show("divisions", 300, "GER", Intel(army=0.3), "1941-05-01")
 
 
+def _invert(shown: str, level: float) -> tuple[int, int, float]:
+    low, high = (int(x) for x in shown.split("-"))
+    half = WIDEST * (HIGH - level) / (HIGH - LOW)
+    return low, high, (high - low) / (2 * half)
+
+
+def test_the_true_value_cannot_be_read_back_from_the_width():
+    # review of prog/t1-fog-tree: width = 2 * half * true and the tree prints the intel level,
+    # so (high - low) / (2 * half) gave the truth back to 0.3%.
+    errors = []
+    for true in range(20, 400, 7):
+        for level in (0.25, 0.3, 0.4, 0.5):
+            for tag in ("SOV", "ENG", "USA", "JAP"):
+                low, high, guess = _invert(fog.show("factories", true, tag, {"civilian": level},
+                                                    "1941.6.1"), level)
+                assert low <= true <= high
+                half = WIDEST * (HIGH - level) / (HIGH - LOW)
+                errors.append(abs(guess - true) / true / half)
+    errors.sort()
+    # the error of the best inversion is a sizeable share of the define's own half-width
+    assert errors[len(errors) // 2] > 0.2
+
+
+def test_averaging_many_days_does_not_converge_on_the_truth():
+    # review: the offset was re-seeded each game day, so 336 daily midpoints averaged to the truth
+    days = [f"1941.{m}.{d}" for m in range(1, 13) for d in range(1, 29)]
+    seen = {fog.show("divisions", 237, "SOV", {"army": 0.3}, day) for day in days}
+    assert len(seen) == 1
+    # it moves when intel crosses a step, not with the date
+    assert len({fog.show("divisions", 237, "SOV", {"army": a}, "1941.1.1")
+                for a in (0.21, 0.26, 0.31, 0.36, 0.41, 0.46, 0.51)}) > 3
+
+
 def test_unreadable_defines_hide_every_foreign_number(tmp_path):
     fog.use(None)
     table = fog.load(tmp_path / "missing.lua", force=True)
@@ -216,3 +249,14 @@ def test_detectors_register_fail_alone_and_debounce():
     finally:
         A.unregister("test.boom")
         A.unregister("test.breakthrough")
+
+
+def test_the_intel_shim_keeps_what_frontodds_calls():
+    # review: intel.py lost WIDEST and half_width, frontodds.defender raised AttributeError for
+    # every enemy between MIN and MAX army intel and the odds vanished from the brief.
+    from hoi4_harness import intel as I
+
+    assert I.WIDEST == WIDEST
+    assert I.half_width(LOW, "army") == pytest.approx(WIDEST)
+    assert I.half_width((LOW + HIGH) / 2, "army") == pytest.approx(WIDEST / 2)
+    assert I.half_width(HIGH, "army") == 0.0

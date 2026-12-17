@@ -22,6 +22,28 @@ def item_for(kind: str) -> str:
     return HEADLINE.get(kind, kind)
 
 
+def __getattr__(name: str):
+    # WIDEST: the half-width of the divisions range at its lowest intel, from the defines
+    # (ARMY_ARMY_COUNT_INTEL_RANGE_AT_LOWEST_INTEL, 00_defines.lua NIntel); 1.0 (the cautious
+    # reading fog uses) when the table is not read. frontodds.defender's count-only band uses it.
+    if name == "WIDEST":
+        found = fog.rule("divisions")
+        return found.widest if found is not None else 1.0
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def half_width(value: float | None, kind: str = "army") -> float:
+    """Half-width of the kind's headline range at this intel, as a share of the true value:
+    ``widest`` at the item's MIN, falling linearly to 0 at its MAX (fog.show's interpolation)."""
+    found = fog.rule(item_for(kind))
+    if found is None or value is None:
+        return 1.0
+    if found.high is None or value >= found.high:
+        return 0.0
+    span = max(found.high - found.low, 1e-9)
+    return found.widest * min(1.0, max(0.0, (found.high - value) / span))
+
+
 def band(value: float | None, kind: str = "army") -> str:
     """exact, estimate or unknown, for the kind's headline item."""
     item = item_for(kind)
