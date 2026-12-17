@@ -19,6 +19,7 @@ Each step can be run on its own. Each prints JSON and exits 0 only on PASS.
 | `probe p1` ... `probe p7 [--variant V] [--cap S] [--min-idle S]` | one launch-option probe, launch to kill | `<rig>/launch-options.json` |
 | `teardown` | kills the recorded PIDs, re-hashes and restores, writes `report.md` | the rig; restores real files only if they changed |
 | `run [...]` | Phase 0, P, 1, 2-3, then teardown in `finally` | the rig |
+| `stack --tag T [--vs P \| --no-person] [--llm-tags A,B] [--live-channel] [--send-map] [--overlay] [--spectate] [--spend-cap-usd X]` | one LLM country's whole stack in the rig (below) | the rig only |
 
 The person's folder is found the way the harness finds it, ignoring `HOI4_USER_DIR`. Pass
 `--real-user-dir` to name it.
@@ -30,6 +31,44 @@ Each probe refuses to start unless all of these hold:
 - the person has been idle `--min-idle` seconds (600 by default).
 
 So the orchestrator runs `preflight`, then `build`, then the probes one at a time.
+
+## One country's stack (`stack`)
+
+One command per LLM country starts everything that country needs, in the rig's environment
+(`HOI4_USER_DIR`, `HOI4_HARNESS_HOME`, `HOI4_CHAT`, `HOI4_TREE_ROOT` all inside the rig), with
+its PID in `<rig>/pids.json` so `teardown` stops it:
+
+```
+python scripts/overnight.py stack --tag SOV --vs GER --llm-tags SOV,GER --live-channel --spend-cap-usd 10
+python scripts/overnight.py stack --tag GER --vs SOV --llm-tags SOV,GER --live-channel --spend-cap-usd 10 --overlay
+```
+
+For a night with no person, use `--no-person` instead of `--vs`. Each command starts
+`hoi4-harness baked --tag T --chat` (the responder, `src/hoi4_harness/responder.py`). That one
+process runs:
+
+- **The chat.** A haiku session answers direct and faction lines, with a typing indicator and a
+  holding line to the person when it is slow.
+- **The plan jobs.** Sonnet runs in the background, with the plan tools. Its follow-up line says
+  what was delivered live, what waits for the next launch, and what was refused.
+- **The wakes.** These are the world tree's alerts, the navy, air, spy and DLC line detectors,
+  and evt/ctl lines that touch the country, debounced 10 minutes.
+- **The world tree** in `<rig>/world/<TAG>_vs_<PLAYER>/`, rebuilt from the responder's own save
+  read, with `maps/*.png`.
+- **The live channel** (with `--live-channel`). It attaches only to a hoi4.exe recorded as `game`
+  in `<rig>/pids.json` and only on a text, non-ironman save. Until it is ready, every order goes
+  into the plan for the next launch, and `runs/<tag>/deliver.jsonl` says why.
+
+The stack does not launch the game: `run` does, or the person does. `--overlay` opens the chat
+overlay on Everyone, and `--spectate` also shows the LLM countries' private lines.
+
+For the live channel's S8 stage, run the game at a low speed (speed 1 or 2). An order then
+lands within the same game hour it was sent, and an ack that is late on wall time is not taken
+for a lost one.
+
+`--spend-cap-usd` sets `HOI4_SPEND_CAP_USD` for the responder. The harness enforces it. Every
+`claude` call adds its reported cost to `<rig>/harness-home/spend.jsonl`. Once the total reaches
+the cap, no further call is made, and the CLI also gets the remainder as `--max-budget-usd`.
 
 ## Isolation
 
@@ -150,11 +189,12 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
 - **Phase 0:**
   - no hoi4.exe, Paradox Launcher.exe or dowser.exe running;
   - idle for 600 s, waiting until `--idle-until` (01:00 by default);
-  - at least `--min-disk-gb` free (20 GB, PLAN's number, by default);
+  - at least `--min-disk-gb` free (12 GB by default; C: has about 19 GB. The game's 20 GB
+    private-memory cap is a separate limit and stays);
   - one `claude -p` JSON call (Haiku, no API key), with `--max-budget-usd` set to the cap;
   - `--spend-cap-usd` given (check `spend_cap_given`). The cap reaches every responder as
-    `HOI4_SPEND_CAP_USD`, but nothing in the harness enforces it yet: Track 3's claude client
-    must read it. The report says so; it is not a cap in force.
+    `HOI4_SPEND_CAP_USD`, and the harness's claude clients enforce it (`src/hoi4_harness/spend.py`:
+    one ledger, `spend.jsonl`, in the rig's harness home). The report gives the total spent.
   - the Phase 0 snapshot taken;
   - the real playset not modded.
 
@@ -170,9 +210,10 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
   - the private-memory slope;
   - the game's audio sessions.
 - **Phases 2 and 3**, until `--until` (06:30):
-  - **Responders:** each `--responder TAG:PLAYER` starts
-    `python -m hoi4_harness.cli baked --tag TAG --player PLAYER --chat --game-dir G --run-dir <rig>/runs/<tag>`
-    with no window, in the rig environment.
+  - **Responders:** each `--responder TAG:PLAYER` starts the same process `stack` does
+    (`baked --tag TAG --player PLAYER --llm-tags <all responders> --chat --game-dir G --run-dir
+    <rig>/runs/<tag> --mod-dir <rig mod> --pid-file <rig>/pids.json`, plus `--live-channel` with
+    `run --live-channel`), with no window, in the rig environment.
   - **Every 15 minutes:** a `[rig] status?` line from `person` to the first responder.
   - **Every hour:** a global line and a DM from the first responder to the second.
   - **Every 30 minutes:** a screenshot of a window owned by a recorded game PID (PrintWindow,
@@ -253,6 +294,10 @@ The free disk is under the gate. Free about 2 GB before the night, or pass `--mi
 a smaller number (the rig plus daily text autosaves of about 88 MB each needs far less than 20 GB).
 
 ## Not verified until the night
+
+- Phase 1b (`hourly_cost_ok`: the hourly rules cost at most 15% more seconds per game day and
+  0.5 GB/h more memory). It needs a second baseline without the hourly rules, which means one
+  more launch. The function is in place, but `run` does not call it yet.
 
 - Every launch option. That is what Phase P is for.
 - `continue_game.json`'s format. The game's own file is tab-indented and its title is the country

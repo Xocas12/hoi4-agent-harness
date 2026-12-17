@@ -831,15 +831,14 @@ def test_the_fallback_night_needs_a_p6_pass(tmp_path, real_user, no_keep_awake, 
 
 # --- review fixes: the spend cap is passed on and the check says what it proves; the disk gate is a flag --
 
-def test_the_spend_cap_reaches_the_claude_check_and_the_responders_and_is_not_called_enforced(tmp_path,
-                                                                                              real_user):
+def test_the_spend_cap_reaches_the_claude_check_and_the_responders_and_is_enforced(tmp_path, real_user):
     rig = ov.Rig(tmp_path / "rig")
     ops = FakeOps(real_user)
     checks = {c.name: c for c in ov.preflight(rig, ops, real_user=real_user, spend_cap_usd=7.5,
                                               log=lambda _: None)}
     assert ops.claude_kw == {"spend_cap_usd": 7.5}
     assert "spend_cap_set" not in checks
-    assert checks["spend_cap_given"].ok and "NOT enforced" in checks["spend_cap_given"].detail
+    assert checks["spend_cap_given"].ok and "enforced by the harness" in checks["spend_cap_given"].detail
     rig = ready_rig(tmp_path, real_user)
     envs: list[dict] = []
     ops.start_child = lambda argv, env, cwd, log: envs.append(env) or ops._spawn("python.exe")
@@ -847,15 +846,61 @@ def test_the_spend_cap_reaches_the_claude_check_and_the_responders_and_is_not_ca
                      log=lambda _: None)
     night.start_responders()
     assert envs and envs[0][ov.SPEND_CAP_ENV] == "5"
-    assert "not enforced" in ov.write_report(rig, night=night).read_text(encoding="utf-8")
+    assert "enforced by the harness's claude clients" in ov.write_report(rig, night=night).read_text(
+        encoding="utf-8")
 
 
-def test_the_disk_gate_is_a_flag_with_plans_20_gb_default(tmp_path, real_user):
+def test_the_disk_gate_is_a_flag_with_a_12_gb_default(tmp_path, real_user):
     rig = ov.Rig(tmp_path / "rig")
     ops = FakeOps(real_user)
-    ops.disk_free_gb = lambda path: 19.2
+    ops.disk_free_gb = lambda path: 11.2
     quiet = dict(real_user=real_user, check_claude=False, spend_cap_usd=1.0, log=lambda _: None)
     assert not {c.name: c for c in ov.preflight(rig, ops, **quiet)}["disk_free"].ok
     assert {c.name: c for c in ov.preflight(rig, ops, min_disk_gb=5, **quiet)}["disk_free"].ok
-    assert ov.build_parser().parse_args(["run"]).min_disk_gb == ov.DISK_NEEDED_GB == 20.0
+    assert ov.build_parser().parse_args(["run"]).min_disk_gb == ov.DISK_NEEDED_GB == 12.0
+    assert ov.MEMORY_CAP_GB == 20.0                     # the game's private-memory cap stays
     assert ov.build_parser().parse_args(["preflight", "--min-disk-gb", "5"]).min_disk_gb == 5
+
+
+# --- Track 3: one country's stack in one command ------------------------------------------------
+
+
+def _stack(rig, ops, real_user, *extra):
+    out: list[str] = []
+    started: list[tuple[list, dict]] = []
+    ops.start_child = lambda argv, env, cwd, log: started.append((argv, env)) or ops._spawn("python.exe")
+    args = ov.build_parser().parse_args(["--rig", str(rig.root), "stack", *extra])
+    code = ov.run_stack(rig, ops, args, real_user=real_user, log=out.append)
+    return code, started, out
+
+
+@pytest.mark.parametrize("tag,vs", [("SOV", "GER"), ("GER", "SOV")])
+def test_stack_starts_one_countrys_whole_responder_in_the_rig(tmp_path, real_user, tag, vs):
+    rig = ready_rig(tmp_path, real_user)
+    ops = FakeOps(real_user)
+    code, started, out = _stack(rig, ops, real_user, "--tag", tag, "--vs", vs, "--llm-tags", "SOV,GER",
+                                "--live-channel", "--spend-cap-usd", "10", "--overlay", "--spectate")
+    assert code == 0
+    (argv, env), (overlay, overlay_env) = started
+    line = " ".join(argv)
+    assert f"baked --tag {tag} --player {vs} --llm-tags SOV,GER --chat" in line
+    assert "--live-channel" in argv and argv[argv.index("--pid-file") + 1] == str(rig.pids)
+    assert argv[argv.index("--mod-dir") + 1] == str(rig.user / "mod" / "llm_bridge")
+    assert env["HOI4_TREE_ROOT"] == str(rig.world) and env[ov.SPEND_CAP_ENV] == "10"
+    assert env["HOI4_USER_DIR"] == str(rig.user) and env["HOI4_CHAT"] == str(rig.chat)
+    assert "ANTHROPIC_API_KEY" not in env
+    assert "chat-overlay --to global" in " ".join(overlay) and overlay_env["HOI4_CHAT_SPECTATE"] == "1"
+    assert {r["role"] for r in ov.PidBook(rig.pids).live()} >= {"responder", "overlay"}
+
+
+def test_stack_refuses_without_a_rig_or_disk(tmp_path, real_user):
+    ops = FakeOps(real_user)
+    code, started, out = _stack(ov.Rig(tmp_path / "none"), ops, real_user, "--tag", "SOV", "--vs", "GER")
+    assert code == 2 and not started and "no rig" in out[0]
+    rig = ready_rig(tmp_path, real_user)
+    ops.disk_free_gb = lambda path: 11.0
+    code, started, out = _stack(rig, ops, real_user, "--tag", "SOV", "--no-person")
+    assert code == 2 and not started and "need 12" in out[0]
+    ops.disk_free_gb = lambda path: 13.0
+    code, started, _ = _stack(rig, ops, real_user, "--tag", "SOV", "--no-person")
+    assert code == 0 and "--no-person" in started[0][0]

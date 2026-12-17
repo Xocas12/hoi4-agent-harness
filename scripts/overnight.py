@@ -69,11 +69,13 @@ IDLE_NEEDED_S = 600.0
 RESUME_IDLE_S = 600.0
 PROBE_CAP_S = 600.0
 MEMORY_CAP_GB = 20.0
-#: PLAN's Phase 0 number; ``--min-disk-gb`` overrides it (the rig plus daily text autosaves of
-#: about 88 MB each is far below it).
-DISK_NEEDED_GB = 20.0
-#: The night's spend cap, in the environment of every responder the rig starts. Nothing under
-#: src/ reads it yet: Track 3's ClaudeCliClient is the call site that must enforce it.
+#: Phase 0's free-disk minimum; ``--min-disk-gb`` overrides it. C: has about 19 GB free, and the
+#: rig plus daily text autosaves of about 88 MB each needs far less (the 20 GB game private-memory
+#: cap, MEMORY_CAP_GB, is a separate limit and stays).
+DISK_NEEDED_GB = 12.0
+#: The night's spend cap, in the environment of every responder the rig starts. Enforced by the
+#: harness (src/hoi4_harness/spend.py): ClaudeCliClient and ClaudeSession add each call's cost to
+#: one ledger in the rig's harness home and refuse to call once it is spent.
 SPEND_CAP_ENV = "HOI4_SPEND_CAP_USD"
 LOG_STALL_S = 600.0
 WATCH_EVERY_S = 15.0
@@ -146,7 +148,13 @@ class Rig:
         env[paths.USER_DIR_ENV] = str(self.user)
         env["HOI4_HARNESS_HOME"] = str(self.home)
         env["HOI4_CHAT"] = str(self.chat)
+        env["HOI4_TREE_ROOT"] = str(self.world)
         return env
+
+    @property
+    def world(self) -> Path:
+        """The responders' world trees (world_file.TREE_ROOT): <rig>/world/<TAG>_vs_<PLAYER>."""
+        return self.root / "world"
 
     def read_state(self) -> dict:
         try:
@@ -865,12 +873,12 @@ def preflight(rig: Rig, ops, *, real_user: Path, need_idle_s: float = IDLE_NEEDE
         good, detail = ops.claude_check(spend_cap_usd=spend_cap_usd)
         checks.append(Check("claude_cli_json", good,
                             detail + (" with --max-budget-usd" if spend_cap_usd else "")))
-    # Named for what it proves: a cap was GIVEN. It reaches the responders as SPEND_CAP_ENV, but no
-    # harness code enforces it yet, so the check must not read as "a cap is in force".
+    # Named for what it proves: a cap was GIVEN. It reaches the responders as SPEND_CAP_ENV, and
+    # the harness's claude clients enforce it there (spend.py: one ledger in the rig's home).
     checks.append(Check("spend_cap_given", bool(spend_cap_usd and spend_cap_usd > 0),
-                        f"cap {spend_cap_usd} USD, passed to responders as {SPEND_CAP_ENV}; NOT enforced "
-                        "until the responders' claude client reads it" if spend_cap_usd
-                        else "no --spend-cap-usd given"))
+                        f"cap {spend_cap_usd} USD, passed to responders as {SPEND_CAP_ENV}; enforced "
+                        "by the harness's claude clients (spend.jsonl in the rig's harness home)"
+                        if spend_cap_usd else "no --spend-cap-usd given"))
     guard = RealFilesGuard(real_user, rig)
     state = rig.read_state()
     if guard.record.is_file() and state.get("launched_since_snapshot") and not state.get("clean_teardown"):
@@ -1339,6 +1347,93 @@ def baseline_verdict(metrics: dict, tags: Sequence[str], max_errors: int = 20) -
     return not why, why
 
 
+def responder_argv(rig: Rig, tag: str, player: str | None, *, llm_tags: Sequence[str],
+                   game_dir: Path, live_channel: bool = False, send_map: bool = False) -> list[str]:
+    """``baked --chat`` for one LLM country, as the rig runs it (Track 3's responder): the chat,
+    the plan jobs, the wakes, the world tree in the rig (HOI4_TREE_ROOT), and with
+    ``live_channel`` the live memory channel, attached only to a game in the rig's pids.json."""
+    tag = tag.upper()
+    argv = [sys.executable, "-m", "hoi4_harness.cli", "baked", "--tag", tag]
+    argv += ["--player", player.upper()] if player and player.lower() != "none" else ["--no-person"]
+    argv += ["--llm-tags", ",".join(t.upper() for t in llm_tags) or tag,
+             "--chat", "--game-dir", str(game_dir),
+             "--run-dir", str(rig.root / "runs" / tag.lower()),
+             "--mod-dir", str(rig.user / "mod" / "llm_bridge"),
+             "--pid-file", str(rig.pids)]
+    if live_channel:
+        argv.append("--live-channel")
+    if send_map:
+        argv.append("--send-map")
+    return argv
+
+
+def start_responder(rig: Rig, ops, book: PidBook, tag: str, player: str | None, *,
+                    llm_tags: Sequence[str], game_dir: Path, live_channel: bool = False,
+                    send_map: bool = False, spend_cap_usd: float | None = None) -> int:
+    """Start one responder in the rig's environment and book its PID (teardown kills it)."""
+    env = rig.env()
+    if spend_cap_usd:
+        env[SPEND_CAP_ENV] = f"{spend_cap_usd:g}"
+    argv = responder_argv(rig, tag, player, llm_tags=llm_tags, game_dir=game_dir,
+                          live_channel=live_channel, send_map=send_map)
+    rig.evidence.mkdir(parents=True, exist_ok=True)
+    pid = ops.start_child(argv, env, REPO, rig.evidence / f"baked-{tag.upper()}.out")
+    book.add(pid, "responder", Path(sys.executable).name)
+    return pid
+
+
+def start_overlay(rig: Rig, ops, book: PidBook, *, spectate: bool = False) -> int:
+    """The chat overlay on the rig's chat, opened on Everyone (global)."""
+    env = rig.env()
+    if spectate:
+        env["HOI4_CHAT_SPECTATE"] = "1"
+    argv = [sys.executable, "-m", "hoi4_harness.cli", "chat-overlay", "--to", "global",
+            "--chat", str(rig.chat)] + (["--spectate"] if spectate else [])
+    rig.evidence.mkdir(parents=True, exist_ok=True)
+    pid = ops.start_child(argv, env, REPO, rig.evidence / "overlay.out")
+    book.add(pid, "overlay", Path(sys.executable).name)
+    return pid
+
+
+def _spent(rig: Rig) -> float:
+    try:
+        from hoi4_harness.spend import LEDGER_FILE, Ledger
+
+        return Ledger(cap=0.0, path=rig.home / LEDGER_FILE).total()
+    except Exception:  # noqa: BLE001 - the report must still be written
+        return 0.0
+
+
+def run_stack(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None] = print) -> int:
+    """``stack --tag SOV --vs GER``: one LLM country's whole stack in the rig, in one command:
+    the free-disk check, the rig's mod present, the responder (chat, plan jobs, wakes, world
+    tree, maps, live channel when asked) and optionally the overlay. Run it once per country
+    (SOV, then GER); the night (``run``) or the person launches the game."""
+    free = ops.disk_free_gb(rig.root if rig.root.exists() else rig.root.parent)
+    if free < args.min_disk_gb:
+        log(f"stack: {free:.1f} GB free, need {args.min_disk_gb:g} (--min-disk-gb)")
+        return 2
+    if not (rig.user / "mod" / "llm_bridge").is_dir():
+        log(f"stack: no rig at {rig.root} (run `overnight.py build` first)")
+        return 2
+    if native._norm(rig.user) == native._norm(real_user):
+        log("stack: the rig folder is the person's own folder")
+        return 2
+    book = PidBook(rig.pids)
+    tags = [t.strip().upper() for t in (args.llm_tags or args.tag).split(",") if t.strip()]
+    if args.tag.upper() not in tags:
+        tags.insert(0, args.tag.upper())
+    player = None if args.no_person else (args.vs or "").upper() or None
+    pid = start_responder(rig, ops, book, args.tag, player, llm_tags=tags, game_dir=args.game_dir,
+                          live_channel=args.live_channel, send_map=args.send_map,
+                          spend_cap_usd=args.spend_cap_usd)
+    log(f"stack: responder {args.tag.upper()} (vs {player or 'no person'}) pid {pid}; log "
+        f"{rig.evidence / ('baked-' + args.tag.upper() + '.out')}; tree {rig.world}")
+    if args.overlay:
+        log(f"stack: overlay pid {start_overlay(rig, ops, book, spectate=args.spectate)}")
+    return 0
+
+
 def hourly_cost_ok(base: dict, hourly: dict, *, slack: float = 0.15,
                    mem_gb_per_hour: float = 0.5) -> tuple[bool, str]:
     """Phase 1b: hourly rules may cost at most +15% seconds per game day and +0.5 GB/h."""
@@ -1593,16 +1688,14 @@ class Night:
     # -- the responders (Track 3's baked --chat) ---------------------------------------------------
 
     def start_responders(self) -> None:
-        for spec in self.args.responder or []:
+        specs = self.args.responder or []
+        llm_tags = [s.partition(":")[0].upper() for s in specs]
+        for spec in specs:
             tag, _, player = spec.partition(":")
-            argv = [sys.executable, "-m", "hoi4_harness.cli", "baked", "--tag", tag, "--player", player,
-                    "--chat", "--game-dir", str(self.args.game_dir),
-                    "--run-dir", str(self.rig.root / "runs" / tag.lower())]
-            env = self.rig.env()
-            if getattr(self.args, "spend_cap_usd", None):
-                env[SPEND_CAP_ENV] = f"{self.args.spend_cap_usd:g}"
-            pid = self.ops.start_child(argv, env, REPO, self.rig.evidence / f"baked-{tag}.out")
-            self.book.add(pid, "responder", Path(sys.executable).name)
+            pid = start_responder(self.rig, self.ops, self.book, tag, player, llm_tags=llm_tags,
+                                  game_dir=self.args.game_dir,
+                                  live_channel=getattr(self.args, "live_channel", False),
+                                  spend_cap_usd=getattr(self.args, "spend_cap_usd", None))
             self.log(f"rig: responder {tag} (vs {player}) pid {pid}")
 
     # -- scenarios the rig drives itself --------------------------------------------------------------
@@ -1878,7 +1971,8 @@ def write_report(rig: Rig, *, checks: Sequence[Check] = (), probes: dict | None 
                   f"Watchdog: {len(night.watchdog_failures)} lost "
                   f"({'; '.join(night.watchdog_failures) or 'none'})", "",
                   f"Spend cap: {getattr(night.args, 'spend_cap_usd', None)} USD passed to the responders as "
-                  f"{SPEND_CAP_ENV}; not enforced by the harness (no code reads it yet).", "",
+                  f"{SPEND_CAP_ENV}; enforced by the harness's claude clients, spent so far "
+                  f"{_spent(night.rig):.2f} USD (spend.jsonl).", "",
                   f"Screenshots failed: {len(night.shot_failures)}"
                   + (f" (last: {night.shot_failures[-1]})" if night.shot_failures else ""),
                   ""]
@@ -2086,9 +2180,24 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--reflex-state")
     run.add_argument("--no-claude-check", action="store_true")
     run.add_argument("--spend-cap-usd", type=float,
-                     help=f"passed to the claude check and to responders as {SPEND_CAP_ENV}; "
-                          "not enforced by the harness yet (see the report)")
+                     help=f"passed to the claude check and to responders as {SPEND_CAP_ENV}, "
+                          "which the harness enforces (spend.py)")
     run.add_argument("--min-disk-gb", type=float, default=DISK_NEEDED_GB)
+    run.add_argument("--live-channel", action="store_true",
+                     help="the responders deliver through the live memory channel (Track 5)")
+
+    stack = sub.add_parser("stack", help="start one LLM country's whole stack in the rig "
+                                         "(responder + world tree + live channel; docs/overnight.md)")
+    stack.add_argument("--tag", required=True, help="the LLM's country, e.g. SOV")
+    stack.add_argument("--vs", help="the person's country, e.g. GER (the rig posts as the person)")
+    stack.add_argument("--no-person", action="store_true", help="LLM countries only")
+    stack.add_argument("--llm-tags", help="every LLM country of the night, e.g. SOV,GER")
+    stack.add_argument("--live-channel", action="store_true")
+    stack.add_argument("--send-map", action="store_true")
+    stack.add_argument("--overlay", action="store_true", help="also open the chat overlay (Everyone)")
+    stack.add_argument("--spectate", action="store_true", help="the overlay shows LLM-LLM lines")
+    stack.add_argument("--spend-cap-usd", type=float)
+    stack.add_argument("--min-disk-gb", type=float, default=DISK_NEEDED_GB)
     return parser
 
 
@@ -2134,6 +2243,8 @@ def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] 
         write_report(rig, down=down)
         out(json.dumps(down, indent=2, default=str))
         return 0 if down["real_files"].get("unchanged") is not False and down["hoi4_closed"] else 1
+    if args.command == "stack":
+        return run_stack(rig, ops, args, real_user=real_user, log=out)
     return run_night(rig, ops, args, real_user=real_user, log=out)
 
 
