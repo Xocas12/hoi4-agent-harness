@@ -16,6 +16,13 @@ What it never does, by construction:
   and copied at Phase 0 and re-hashed after every probe and at teardown; any change is a FAIL and
   is put back from the copies. The ``live_setup`` fallback (only when probe P1 fails) records the
   backup it makes and restores exactly that one, never "the newest".
+* **Leave the game install changed.** The one write to the install folder, approved by the owner
+  on 12-17 because HOI4 1.20.2.1 ignores ``-userdir``: with ``--isolation install-json`` (the
+  default) ``launcher-settings.json``'s ``gameDataPath`` names the rig's user folder for the night.
+  The original bytes are kept in ``<rig>/phase0`` and written back at teardown, on Ctrl+C,
+  SIGTERM, any exception and at interpreter exit; a run that died anyway is undone by the next
+  preflight (``C:/dev/hoi4-overnight/install-swap.json``). A failed restore is exit 3 and the
+  first line of report.md.
 * **Send input.** No key, click, focus change or window move, anywhere. Screenshots are taken by
   window handle (PrintWindow), only of a window owned by a recorded game PID, only while the
   person is idle.
@@ -33,6 +40,7 @@ What it never does, by construction:
 from __future__ import annotations
 
 import argparse
+import atexit
 import contextlib
 import datetime as dt
 import hashlib
@@ -41,6 +49,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -277,6 +286,284 @@ class RealFilesGuard:
             (restored if ok else failed).append(name)
         return {"unchanged": not changed, "changed": changed, "restored": restored, "failed": failed,
                 "hashes": {name: (h or "absent")[:12] for name, h in before.items()}}
+
+
+# --- install-json isolation: the install's launcher-settings.json, swapped for the night -------------
+#
+# HOI4 1.20.2.1 ignores -userdir (12-17, docs/overnight.md): the user folder comes from the
+# install's launcher-settings.json, field gameDataPath. The owner approved one exception to "never
+# write to the game install folder": for the night only, that one field names the rig's user
+# folder, and the original bytes go back at teardown.
+
+LAUNCHER_SETTINGS = "launcher-settings.json"
+#: The install's own gameDataPath, as the Steam install ships it (read 12-17).
+DEFAULT_GAME_DATA_PATH = "%USER_DOCUMENTS%/Paradox Interactive/Hearts of Iron IV"
+#: Beside the rig folders: names the swapped install while a night holds it, so a crashed run is
+#: found and put back by the next preflight.
+SWAP_POINTER = RIG_BASE / "install-swap.json"
+ISOLATIONS = ("install-json", "userdir")
+#: The exit code of a run, probe or teardown that could not put the install's file back.
+EXIT_INSTALL_NOT_RESTORED = 3
+_GAME_DATA_PATH = re.compile(rb'("gameDataPath"\s*:\s*")((?:[^"\\]|\\.)*)(")')
+
+
+class InstallSwapRefused(RuntimeError):
+    """The swap (or its undo) would not be safe; nothing was written to the install."""
+
+
+def _settings_json(data: bytes) -> dict:
+    try:
+        parsed = json.loads(data.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise InstallSwapRefused(f"{LAUNCHER_SETTINGS} is not JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise InstallSwapRefused(f"{LAUNCHER_SETTINGS} is not a JSON object")
+    return parsed
+
+
+def _sha_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def swap_game_data_path(data: bytes, value: str) -> bytes:
+    """``data`` with the top-level gameDataPath's string replaced by ``value`` and every other byte
+    as it was (BOM, tabs, CRLF, key order). Re-parsed to prove only that field differs."""
+    found = list(_GAME_DATA_PATH.finditer(data))
+    if len(found) != 1:
+        raise InstallSwapRefused(f"{LAUNCHER_SETTINGS} has {len(found)} gameDataPath fields, want exactly 1")
+    hit = found[0]
+    encoded = json.dumps(value, ensure_ascii=False)[1:-1].encode("utf-8")
+    new = data[:hit.start(2)] + encoded + data[hit.end(2):]
+    before, after = _settings_json(data), _settings_json(new)
+    def others(parsed: dict) -> dict:
+        return {k: v for k, v in parsed.items() if k != "gameDataPath"}
+
+    if after.get("gameDataPath") != value or others(after) != others(before):
+        raise InstallSwapRefused("the substitution changed more than gameDataPath: not writing it")
+    return new
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    """A temp file in the same folder, then ``os.replace``: the game never reads half a file."""
+    tmp = path.with_name(path.name + ".rig-tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+class InstallSwap:
+    """``--isolation install-json``: the install's launcher-settings.json names ``<rig>/hoi4user``
+    for the night. The original bytes and their SHA-256 are kept in ``<rig>/phase0``
+    (``launcher-settings.json.orig``), a marker (``<rig>/phase0/install-swap.json``) and a pointer
+    beside the rig folders (C:/dev/hoi4-overnight/install-swap.json for the real rigs) say a swap
+    is in force, so a run that died is found and undone by the next preflight."""
+
+    def __init__(self, install: Path, rig: Rig, *, pointer: Path | None = None,
+                 expected: str = DEFAULT_GAME_DATA_PATH):
+        self.install, self.rig, self.expected = Path(install), Rig(Path(rig.root)), expected
+        self.path = self.install / LAUNCHER_SETTINGS
+        self.pointer = Path(pointer) if pointer is not None else self.rig.root.parent / SWAP_POINTER.name
+        self.orig = self.rig.phase0 / (LAUNCHER_SETTINGS + ".orig")
+        self.marker = self.rig.phase0 / "install-swap.json"
+        self.record = self.rig.phase0 / "install-settings.json"
+
+    @property
+    def value(self) -> str:
+        return self.rig.user.as_posix()
+
+    def snapshot(self) -> str:
+        """Phase 0: the file's SHA-256, recorded; refused unless gameDataPath is the default."""
+        try:
+            data = self.path.read_bytes()
+        except OSError as exc:
+            raise InstallSwapRefused(f"cannot read {self.path}: {exc}") from exc
+        current = _settings_json(data).get("gameDataPath")
+        if current != self.expected:
+            raise InstallSwapRefused(f"gameDataPath is {current!r}, not the default {self.expected!r}: "
+                                     "a swap from another run, or the person's own change; not touching it")
+        sha = _sha_bytes(data)
+        _write_json(self.record, {"path": str(self.path), "sha": sha, "gameDataPath": current,
+                                  "taken": dt.datetime.now().isoformat(timespec="seconds")})
+        return sha
+
+    def active(self) -> bool:
+        return _load(self.marker).get("state") in ("swapping", "swapped")
+
+    def swap(self, ops, *, log: Callable[[str], None] = print) -> dict:
+        """Point gameDataPath at the rig. Refused while a hoi4.exe runs, when the file is not the
+        one preflight hashed, or when gameDataPath is not the default."""
+        marker = _load(self.marker)
+        if marker.get("state") == "swapped" and sha256(self.path) == marker.get("swapped_sha"):
+            return marker
+        if ops.running_images((GAME_IMAGE,)):
+            raise InstallSwapRefused("a hoi4.exe is running: it read the old file, and the swap waits")
+        snap = _load(self.record)
+        if not snap.get("sha"):
+            raise InstallSwapRefused("no Phase 0 hash of launcher-settings.json: run preflight first")
+        data = self.path.read_bytes()
+        if _sha_bytes(data) != snap["sha"]:
+            raise InstallSwapRefused(f"{self.path} changed since preflight hashed it "
+                                     f"({snap['sha'][:12]}): run preflight again")
+        if _settings_json(data).get("gameDataPath") != self.expected:
+            raise InstallSwapRefused(f"gameDataPath is not the default {self.expected!r}")
+        new = swap_game_data_path(data, self.value)
+        self.orig.parent.mkdir(parents=True, exist_ok=True)
+        self.orig.write_bytes(data)
+        if sha256(self.orig) != snap["sha"]:
+            raise InstallSwapRefused(f"the copy {self.orig} does not match the original")
+        marker = {"install": str(self.path), "original_sha": snap["sha"], "swapped_sha": _sha_bytes(new),
+                  "original_value": self.expected, "value": self.value, "orig": str(self.orig),
+                  "rig": str(self.rig.root), "state": "swapping",
+                  "swapped_at": dt.datetime.now().isoformat(timespec="seconds")}
+        # Marker and pointer first: a crash between here and the write leaves a trail, not a mystery.
+        _write_json(self.marker, marker)
+        _write_json(self.pointer, marker)
+        try:
+            _write_atomic(self.path, new)
+        except OSError as exc:
+            marker["state"] = "not-swapped"
+            _write_json(self.marker, marker)
+            with contextlib.suppress(OSError):
+                self.pointer.unlink()
+            raise InstallSwapRefused(f"could not write {self.path}: {exc}") from exc
+        if sha256(self.path) != marker["swapped_sha"]:
+            raise InstallSwapRefused(f"{self.path} does not hold what was written; teardown restores it")
+        marker["state"] = "swapped"
+        _write_json(self.marker, marker)
+        _write_json(self.pointer, marker)
+        log(f"rig: {self.path} gameDataPath -> {self.value} for the night (original kept at {self.orig}); "
+            "a game the person starts before teardown also lands in the rig folder")
+        return marker
+
+    def problem(self) -> str | None:
+        """Why a launch now would not land in the rig, or None. Only asked while a swap is in force."""
+        marker = _load(self.marker)
+        if marker.get("state") != "swapped":
+            return None
+        try:
+            current = _settings_json(Path(marker["install"]).read_bytes()).get("gameDataPath")
+        except (OSError, InstallSwapRefused) as exc:
+            return f"cannot read the swapped {LAUNCHER_SETTINGS}: {exc}"
+        if current != marker["value"]:
+            return (f"the install's gameDataPath is {current!r}, not the rig ({marker['value']}): "
+                    "something put it back; a launch would run in the person's folder")
+        return None
+
+
+def swap_problem(rig: Rig) -> str | None:
+    """Why a launch in ``rig`` would not land in its user folder now, if this rig swapped the
+    install's file (install-json): None otherwise, and None under -userdir isolation."""
+    return InstallSwap(Path("."), rig).problem()
+
+
+def _undo_swap(marker: dict, marker_path: Path | None, pointer: Path | None) -> dict:
+    """Write the recorded original bytes back and prove it by SHA-256. Never writes a file that
+    is neither the swapped one nor the original (someone else changed it: reported instead)."""
+    path, orig = Path(marker["install"]), Path(marker["orig"])
+    out = {"swapped": True, "restored": False, "ok": False, "equals_original": False,
+           "path": str(path), "orig": str(orig), "detail": ""}
+    current = sha256(path)
+    if current == marker["original_sha"]:
+        out.update(ok=True, equals_original=True, detail="already the original bytes")
+    elif current is not None and current != marker.get("swapped_sha"):
+        out["detail"] = (f"{path} is neither the original nor the rig's swap (sha {current[:12]}): "
+                         f"left as it is; compare it with {orig} and copy that back by hand")
+        return out
+    else:
+        try:
+            data = orig.read_bytes()
+        except OSError as exc:
+            out["detail"] = f"the original copy {orig} is unreadable: {exc}"
+            return out
+        if _sha_bytes(data) != marker["original_sha"]:
+            out["detail"] = f"the original copy {orig} does not match its recorded SHA-256"
+            return out
+        try:
+            _write_atomic(path, data)
+        except OSError as exc:
+            out["detail"] = f"could not write {path}: {exc}"
+            return out
+        ok = sha256(path) == marker["original_sha"]
+        out.update(restored=ok, ok=ok, equals_original=ok,
+                   detail="original bytes written back, SHA-256 verified" if ok else
+                   "written back but the SHA-256 does not match the original")
+    if out["ok"]:
+        done = {**marker, "state": "restored", "restored_at": dt.datetime.now().isoformat(timespec="seconds")}
+        if marker_path is not None:
+            _write_json(marker_path, done)
+        if pointer is not None and _load(pointer).get("install") == marker["install"]:
+            with contextlib.suppress(OSError):
+                pointer.unlink()
+    return out
+
+
+def restore_install(rig: Rig, ops, *, book: PidBook | None = None,
+                    log: Callable[[str], None] = print) -> dict:
+    """Put the install's launcher-settings.json back, if this rig swapped it. The rig's own
+    hoi4.exe processes are killed first (by recorded PID); while one still runs, nothing is
+    written and the result says so. Safe to call any number of times."""
+    swap = InstallSwap(Path("."), rig)
+    marker = _load(swap.marker)
+    snap = _load(swap.record)
+    if marker.get("state") not in ("swapping", "swapped"):
+        out = {"swapped": False, "restored": False, "ok": True, "equals_original": None,
+               "detail": "no swap in force" if not marker else f"swap {marker.get('state')}"}
+        if snap.get("sha"):
+            out["equals_original"] = sha256(Path(snap["path"])) == snap["sha"]
+            if not out["equals_original"]:
+                out["detail"] += "; the file differs from its Phase 0 hash (not the rig's change: left alone)"
+        return out
+    book = book or PidBook(rig.pids)
+    book.kill_all(ops, roles=["game"])
+    # Rows a kill already left "still-running" (the teardown's own pass) count as much as live ones.
+    running = [r["pid"] for r in book.entries() if r["role"] == "game"
+               and r["status"] in ("live", "still-running") and ops.image_of(r["pid"]) is not None]
+    if running:
+        return {"swapped": True, "restored": False, "ok": False, "equals_original": False,
+                "path": marker["install"], "orig": marker["orig"],
+                "detail": f"the rig's hoi4.exe {running} is still running: not restored; "
+                          "run `overnight.py teardown` again once it has exited"}
+    out = _undo_swap(marker, swap.marker, swap.pointer)
+    log(f"rig: install {LAUNCHER_SETTINGS}: {out['detail']}")
+    return out
+
+
+def recover_stale_swap(install: Path, rig: Rig, ops, *,
+                       log: Callable[[str], None] = print) -> tuple[bool, str]:
+    """Preflight: a run that died with the install swapped is undone before anything else. Found
+    by the pointer beside the rig folders, or by the marker of the rig the file's gameDataPath
+    names. Returns (ok, what happened)."""
+    path = Path(install) / LAUNCHER_SETTINGS
+    pointer = rig.root.parent / SWAP_POINTER.name
+    candidates: list[tuple[dict, Path | None]] = []
+    if pointer.is_file():
+        candidates.append((_load(pointer), None))
+    with contextlib.suppress(OSError, InstallSwapRefused):
+        named = _settings_json(path.read_bytes()).get("gameDataPath")
+        if named and named != DEFAULT_GAME_DATA_PATH:
+            marker_path = Path(named).parent / "phase0" / "install-swap.json"
+            if marker_path.is_file():
+                candidates.append((_load(marker_path), marker_path))
+    for marker, marker_path in candidates:
+        if not marker.get("install") or native._norm(Path(marker["install"])) != native._norm(path):
+            continue
+        if marker_path is None and marker.get("rig"):
+            marker_path = Path(marker["rig"]) / "phase0" / "install-swap.json"
+        if sha256(path) == marker.get("original_sha"):
+            _undo_swap(marker, marker_path if marker_path and marker_path.is_file() else None, pointer)
+            return True, f"a stale pointer from {marker.get('rig')}; the install already holds the original"
+        if ops.running_images((GAME_IMAGE,)):
+            return False, f"{path} still names the rig {marker.get('rig')} and a hoi4.exe runs: not restoring"
+        undone = _undo_swap(marker, marker_path, pointer)
+        if not undone["ok"]:
+            return False, (f"a crashed run left {path} swapped and it could not be put back: "
+                           f"{undone['detail']}")
+        log(f"rig: restored {path} left swapped by the run in {marker.get('rig')} ({undone['detail']})")
+        return True, f"restored the swap left by {marker.get('rig')}"
+    return True, "no stale swap"
 
 
 # --- redaction ---------------------------------------------------------------------------------------
@@ -962,8 +1249,10 @@ def wait_for_idle(ops, need_s: float, until: dt.datetime | None, poll_s: float =
 def preflight(rig: Rig, ops, *, real_user: Path, need_idle_s: float = IDLE_NEEDED_S,
               idle_until: dt.datetime | None = None, check_claude: bool = True,
               spend_cap_usd: float | None = None, min_disk_gb: float = DISK_NEEDED_GB,
+              game_dir: Path | None = None, isolation: str = "userdir",
               log: Callable[[str], None] = print) -> list[Check]:
-    """Phase 0. Writes only inside the rig (the hash record and copies)."""
+    """Phase 0. Writes only inside the rig (the hash record and copies), except to undo a swap of
+    the install's launcher-settings.json that a crashed run left behind."""
     checks: list[Check] = []
     try:
         running = ops.running_images((GAME_IMAGE, *LAUNCHER_IMAGES))
@@ -971,6 +1260,24 @@ def preflight(rig: Rig, ops, *, real_user: Path, need_idle_s: float = IDLE_NEEDE
                             f"running: {sorted(running)}" if running else "none running"))
     except RuntimeError as exc:
         checks.append(Check("no_game_or_launcher", False, str(exc)))
+    if game_dir is not None:
+        try:
+            ok, detail = recover_stale_swap(game_dir, rig, ops, log=log)
+        except (OSError, RuntimeError) as exc:
+            ok, detail = False, f"{type(exc).__name__}: {exc}"
+        checks.append(Check("install_swap_stale", ok, detail))
+    if isolation == "install-json":
+        if game_dir is None:
+            checks.append(Check("install_settings_snapshot", False,
+                                "no game folder known: install-json isolation has nothing to swap"))
+        else:
+            try:
+                sha = InstallSwap(game_dir, rig).snapshot()
+                checks.append(Check("install_settings_snapshot", True,
+                                    f"{LAUNCHER_SETTINGS}={sha[:12]}, gameDataPath the default; swapped "
+                                    "for the night, must equal this after teardown"))
+            except (OSError, InstallSwapRefused) as exc:
+                checks.append(Check("install_settings_snapshot", False, str(exc)))
     ok, idle = wait_for_idle(ops, need_idle_s, idle_until, log=log)
     checks.append(Check("person_idle", ok, f"idle {idle} s, need {need_idle_s:.0f}"))
     free = ops.disk_free_gb(rig.root)
@@ -1033,7 +1340,7 @@ class ProbeResult:
 
 
 PROBES = {
-    "p1": ("-userdir isolates the user folder", []),
+    "p1": ("the rig's user folder isolates (install-json swap or -userdir)", []),
     "p2": ("-continuelastsave loads the save with no input", ["-continuelastsave"]),
     "p3": ("-hands_off (or -human_ai) makes the player country AI", ["-continuelastsave", "-hands_off"]),
     "p4": ("-start_speed= (or -auto_run=) runs the clock with no input",
@@ -1129,6 +1436,9 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
             return result
     if not (rig.user / "dlc_load.json").is_file():
         result.reason = "no rig folder: run `overnight.py build` first"
+        return result
+    if not rig.fallback and swap_problem(rig):
+        result.reason = swap_problem(rig)
         return result
     if name == "p7" and not (p7_script or REPO / "scripts" / "probe_gui_reload.py").is_file():
         result.result, result.reason = "SKIP", "Track 4's scripts/probe_gui_reload.py is not in this tree"
@@ -1272,7 +1582,7 @@ def _p1(rig, ops, game, cap_s, poll_s, real_log, real_mtime, **_):
         return "PASS", "the rig's game.log appeared and the real one was not touched", evidence
     if not appeared:
         return "FAIL", f"no fresh game.log under the rig within {cap_s:.0f} s", evidence
-    return "FAIL", "the real game.log changed: -userdir was not honoured", evidence
+    return "FAIL", "the real game.log changed: the rig's user folder was not used", evidence
 
 
 def _boot_lines(rig: Rig, game: _GameRun) -> list[LogLine]:
@@ -1782,6 +2092,9 @@ class Night:
         if not self._silent():
             self.volume_ok = False
             raise RuntimeError("master_volume is not 0 and -nosound is not on: not launching")
+        problem = None if self.real else swap_problem(self.rig)
+        if problem:
+            raise RuntimeError(f"not launching: {problem}")
         self.crash_watch = CrashWatch(self.rig.user)
         self.game = _GameRun(self.rig, self.ops, self.book, self.launch_args, real=self.real)
         self.rig.write_state(launched_since_snapshot=True)
@@ -2134,6 +2447,13 @@ def teardown(rig: Rig, ops, *, real_user: Path, tags: Sequence[str] = (), log: C
     out["kill"] = book.kill_all(ops)
     out["hoi4_closed"] = not any(ops.image_of(r["pid"]) for r in book.entries()
                                  if r["role"] == "game" and r["status"] in ("live", "still-running"))
+    # install-json: the install's launcher-settings.json goes back as soon as no rig game runs.
+    try:
+        out["install_settings"] = restore_install(rig, ops, book=book, log=log)
+    except Exception as exc:  # noqa: BLE001 - reported loudly; the rest of the teardown still runs
+        out["install_settings"] = {"swapped": True, "restored": False, "ok": False, "equals_original": False,
+                                   "detail": f"{type(exc).__name__}: {exc}",
+                                   "orig": str(rig.phase0 / (LAUNCHER_SETTINGS + ".orig"))}
     state = rig.read_state()
     fallback = state.get("fallback_backup")
     if fallback:
@@ -2171,7 +2491,7 @@ def teardown(rig: Rig, ops, *, real_user: Path, tags: Sequence[str] = (), log: C
     out["typing_cleared"] = True
     real = out["real_files"]
     clean = (real.get("unchanged") is not None and not real.get("failed")
-             and not out["kill"]["still_running"] and out["hoi4_closed"])
+             and not out["kill"]["still_running"] and out["hoi4_closed"] and out["install_settings"]["ok"])
     rig.write_state(teardown=dt.datetime.now().isoformat(timespec="seconds"), clean_teardown=clean,
                     **({"launched_since_snapshot": False} if clean else {}))
     return out
@@ -2187,6 +2507,11 @@ def _live_setup():
 def write_report(rig: Rig, *, checks: Sequence[Check] = (), probes: dict | None = None,
                  night: Night | None = None, down: dict | None = None, stopped: str | None = None) -> Path:
     lines = [f"# Overnight rig report, {rig.root.name}", ""]
+    install = (down or {}).get("install_settings") or {}
+    if install and not install.get("ok"):
+        lines += [f"**THE GAME INSTALL'S {LAUNCHER_SETTINGS} WAS NOT PUT BACK:** {install.get('detail')}. "
+                  f"Until it is, every HOI4 start uses the rig's folder. By hand, with HOI4 closed: copy "
+                  f"`{install.get('orig')}` over `{install.get('path', LAUNCHER_SETTINGS)}`.", ""]
     if stopped:
         lines += [f"**Stopped:** {stopped}", ""]
     if checks:
@@ -2233,6 +2558,11 @@ def write_report(rig: Rig, *, checks: Sequence[Check] = (), probes: dict | None 
                   f"- HOI4 {'closed' if down.get('hoi4_closed') else 'NOT closed'}"
                   f" (killed {down['kill']['killed']}, still running {down['kill']['still_running']})",
                   f"- volume 0 {'verified' if night is not None and night.volume_ok else 'not verified'}"]
+        if install.get("swapped"):
+            lines.append(f"- install {LAUNCHER_SETTINGS}: "
+                         f"{'put back' if install.get('ok') else 'NOT PUT BACK'} ({install.get('detail')})")
+        elif install.get("equals_original") is False:
+            lines.append(f"- install {LAUNCHER_SETTINGS}: {install.get('detail')}")
         if down.get("fallback_restore"):
             lines.append(f"- live_setup restore --backup {down['fallback_restore']['backup']}: "
                          f"exit {down['fallback_restore']['exit']}")
@@ -2253,8 +2583,64 @@ def _load(path: Path) -> dict:
 # --- the whole night ---------------------------------------------------------------------------------
 
 
+def _stop_on_signals() -> dict:
+    """SIGTERM (and SIGBREAK, Ctrl+Break on Windows) end the run the way Ctrl+C does, so the
+    ``finally`` teardown runs. Returns the previous handlers for ``_restore_signals``."""
+
+    def stop(signum, _frame):
+        raise KeyboardInterrupt(f"signal {signum}")
+
+    previous = {}
+    for name in ("SIGTERM", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            with contextlib.suppress(ValueError, OSError):        # not the main thread: no handlers
+                previous[sig] = signal.signal(sig, stop)
+    return previous
+
+
+def _restore_signals(previous: dict) -> None:
+    for sig, handler in previous.items():
+        with contextlib.suppress(ValueError, OSError, TypeError):
+            signal.signal(sig, handler)
+
+
+def _last_chance_restore(rig: Rig, ops) -> None:
+    """atexit: an interpreter leaving with the install still swapped puts it back on the way out."""
+    if not InstallSwap(Path("."), rig).active():
+        return
+    out = restore_install(rig, ops, log=lambda m: print(m, file=sys.stderr))
+    if not out["ok"]:
+        print(f"overnight: THE GAME INSTALL'S {LAUNCHER_SETTINGS} WAS NOT PUT BACK: {out['detail']}; "
+              f"copy {out.get('orig')} over {out.get('path')}", file=sys.stderr)
+
+
+def _install_dir(ops) -> Path | None:
+    """The game install to swap: the one the machine's ops launch (SystemOps.game_dir). A fake
+    machine without one has no install, so tests can never reach the real one by default."""
+    found = getattr(ops, "game_dir", None)
+    return Path(found) if found is not None else None
+
+
 def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None] = print) -> int:
-    """Phase 0, P, 1, 2-3; teardown in ``finally`` whatever happens (Ctrl+C included)."""
+    """Phase 0, P, 1, 2-3; teardown in ``finally`` whatever happens (Ctrl+C, SIGTERM included).
+    Exit EXIT_INSTALL_NOT_RESTORED when the install's launcher-settings.json could not be put back."""
+    box: dict = {}
+    previous = _stop_on_signals()
+    atexit.register(_last_chance_restore, rig, ops)
+    try:
+        code = _run_night(rig, ops, args, real_user=real_user, log=log, box=box)
+    finally:
+        _restore_signals(previous)
+    install = (box.get("down") or {}).get("install_settings") or {}
+    if install.get("ok", True):
+        atexit.unregister(_last_chance_restore)
+        return code
+    log(f"rig: THE GAME INSTALL'S {LAUNCHER_SETTINGS} WAS NOT PUT BACK: {install.get('detail')}")
+    return EXIT_INSTALL_NOT_RESTORED
+
+
+def _run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None], box: dict) -> int:
     from hoi4_harness.keepawake import KeepAwake
 
     checks: list[Check] = []
@@ -2265,9 +2651,12 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
         with KeepAwake(log=log):
             rig.root.mkdir(parents=True, exist_ok=True)
             idle_until = _clock_time(ops.now(), args.idle_until) if args.idle_until else None
+            isolation = getattr(args, "isolation", "install-json")
+            install = _install_dir(ops)
             checks = preflight(rig, ops, real_user=real_user, idle_until=idle_until,
                                check_claude=not args.no_claude_check,
-                               spend_cap_usd=args.spend_cap_usd, min_disk_gb=args.min_disk_gb, log=log)
+                               spend_cap_usd=args.spend_cap_usd, min_disk_gb=args.min_disk_gb,
+                               game_dir=install, isolation=isolation, log=log)
             if not all(c.ok for c in checks):
                 stopped = "Phase 0: " + "; ".join(f"{c.name}: {c.detail}" for c in checks if not c.ok)
                 return 2
@@ -2276,6 +2665,9 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
             if mod_matches(REPO / "mod", rig.user / "mod" / "llm_bridge"):
                 stopped = "the rig's mod copy differs from the repo"
                 return 2
+            if isolation == "install-json":
+                # Before the first launch (P1 included); undone by the teardown in ``finally``.
+                InstallSwap(install, rig).swap(ops, log=log)
             if not args.skip_probes:
                 for probe in args.probes:
                     result = run_probe(probe, rig, ops, real_user=real_user, log=log)
@@ -2289,6 +2681,11 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
             if p1 != "PASS":
                 stopped = fallback_refusal(p1, allowed=args.allow_fallback)
                 if stopped:
+                    return 2
+                # The fallback runs in the person's folder: a swapped install would send it to the rig.
+                undone = restore_install(rig, ops, log=log)
+                if not undone["ok"]:
+                    stopped = f"the install's {LAUNCHER_SETTINGS} could not be put back before the fallback"
                     return 2
                 backup = fallback_prepare(rig, real_user, log=log)
                 rig.write_state(fallback_backup=backup)
@@ -2330,14 +2727,15 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
             night.score_reflex()
             night.score_live()
             return 0
-    except KeyboardInterrupt:
-        stopped = "Ctrl+C"
+    except KeyboardInterrupt as exc:
+        stopped = str(exc.args[0]) if exc.args else "Ctrl+C"
         return 130
     except Exception as exc:  # noqa: BLE001 - reported, and the teardown below still runs
         stopped = f"{type(exc).__name__}: {exc}"
         return 1
     finally:
         down = teardown(rig, ops, real_user=real_user, tags=tags, log=log)
+        box["down"] = down
         report = write_report(rig, checks=checks, night=night, down=down, stopped=stopped)
         log(f"rig: report at {report}")
 
@@ -2397,8 +2795,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "ignoring HOI4_USER_DIR)")
     parser.add_argument("--game-dir", type=Path, default=DEFAULT_GAME_DIR)
     sub = parser.add_subparsers(dest="command", required=True)
+    isolation = argparse.ArgumentParser(add_help=False)
+    isolation.add_argument("--isolation", choices=ISOLATIONS, default="install-json",
+                           help="install-json (default on this machine): the install's "
+                                "launcher-settings.json names the rig's user folder for the night and is "
+                                "put back at teardown (owner's approval 12-17; HOI4 1.20.2.1 ignores "
+                                "-userdir). userdir: -userdir alone. -userdir is passed either way")
 
-    pre = sub.add_parser("preflight", help="Phase 0 checks; JSON out; exit 0 only if all pass")
+    pre = sub.add_parser("preflight", help="Phase 0 checks; JSON out; exit 0 only if all pass",
+                         parents=[isolation])
     pre.add_argument("--min-idle", type=float, default=IDLE_NEEDED_S)
     pre.add_argument("--idle-until", metavar="HH:MM", help="wait for idle until this time, then fail")
     pre.add_argument("--no-claude-check", action="store_true")
@@ -2411,7 +2816,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help="MONTHLY (default): a daily 88 MB save at speed 5 never settles for S9, "
                             "and each one is a full read for every responder")
 
-    probe = sub.add_parser("probe", help="one launch-option probe (p1-p7); PASS/FAIL JSON")
+    probe = sub.add_parser("probe", help="one launch-option probe (p1-p7); PASS/FAIL JSON; with "
+                                         "install-json the swap is made and put back around it",
+                           parents=[isolation])
     probe.add_argument("name", choices=sorted(PROBES))
     probe.add_argument("--variant", help="p3: hands_off|human_ai; p4: start_speed|auto_run; "
                                          "p5: hands_off; p6: setting|arg")
@@ -2421,7 +2828,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("hashes", help="SHA-256 of the real playset files, read-only")
     sub.add_parser("teardown", help="kill the rig's PIDs, re-hash and restore, write report.md")
 
-    run = sub.add_parser("run", help="the whole night")
+    run = sub.add_parser("run", help="the whole night", parents=[isolation])
     run.add_argument("--save", type=Path, action="append")
     run.add_argument("--autosave", choices=AUTOSAVE_CHOICES, default="MONTHLY")
     run.add_argument("--probes", nargs="*", default=["p1", "p2", "p3", "p4", "p5", "p6"])
@@ -2472,6 +2879,46 @@ def real_user_dir(explicit: Path | None) -> Path:
     raise SystemExit("overnight: the person's HOI4 user folder was not found; pass --real-user-dir")
 
 
+def _cli_probe(rig: Rig, ops, args, *, real_user: Path, out: Callable[[str], None]) -> int:
+    """One probe. With install-json the install's file is swapped first and put back after it,
+    whatever happens (the rig's game is killed by PID first)."""
+    swapped = args.isolation == "install-json"
+    previous = _stop_on_signals() if swapped else {}
+    if swapped:
+        atexit.register(_last_chance_restore, rig, ops)
+    undone: dict = {"ok": True}
+    code = 2
+    try:
+        refused = None
+        if swapped:
+            install = _install_dir(ops)
+            if install is None:
+                refused = "no game folder known: install-json isolation has nothing to swap"
+            elif not _load(InstallSwap(install, rig).record).get("sha"):
+                refused = "no Phase 0 hash of launcher-settings.json: run `overnight.py preflight` first"
+            else:
+                try:
+                    InstallSwap(install, rig).swap(ops, log=out)
+                except (OSError, InstallSwapRefused) as exc:
+                    refused = f"install-json swap refused: {exc}"
+        if refused:
+            out(f"probe: {refused}")
+        else:
+            result = run_probe(args.name, rig, ops, real_user=real_user, cap_s=args.cap,
+                               need_idle_s=args.min_idle, variant=args.variant, log=out)
+            out(json.dumps(result.to_json(), indent=2, default=str))
+            code = 0 if result.result == "PASS" else 1
+    finally:
+        if swapped:
+            undone = restore_install(rig, ops, log=out)
+        _restore_signals(previous)
+    if not undone["ok"]:
+        out(f"probe: THE GAME INSTALL'S {LAUNCHER_SETTINGS} WAS NOT PUT BACK: {undone['detail']}")
+        return EXIT_INSTALL_NOT_RESTORED
+    atexit.unregister(_last_chance_restore)
+    return code
+
+
 def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] = print) -> int:
     args = build_parser().parse_args(argv)
     rig = Rig(args.rig) if args.rig else default_rig()
@@ -2487,7 +2934,8 @@ def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] 
         until = _clock_time(ops.now(), args.idle_until) if args.idle_until else None
         checks = preflight(rig, ops, real_user=real_user, need_idle_s=args.min_idle, idle_until=until,
                            check_claude=not args.no_claude_check, spend_cap_usd=args.spend_cap_usd,
-                           min_disk_gb=args.min_disk_gb, log=out)
+                           min_disk_gb=args.min_disk_gb, game_dir=_install_dir(ops),
+                           isolation=args.isolation, log=out)
         out(json.dumps([asdict(c) for c in checks], indent=2))
         return 0 if all(c.ok for c in checks) else 2
     if args.command in ("build", "run", "stack"):
@@ -2498,12 +2946,10 @@ def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] 
         out(json.dumps(manifest, indent=2, default=str))
         return 0
     if args.command == "probe":
-        result = run_probe(args.name, rig, ops, real_user=real_user, cap_s=args.cap,
-                           need_idle_s=args.min_idle, variant=args.variant, log=out)
-        out(json.dumps(result.to_json(), indent=2, default=str))
-        return 0 if result.result == "PASS" else 1
+        return _cli_probe(rig, ops, args, real_user=real_user, out=out)
     if args.command == "teardown":
-        if not rig.pids.is_file() and not RealFilesGuard(real_user, rig).record.is_file():
+        if (not rig.pids.is_file() and not RealFilesGuard(real_user, rig).record.is_file()
+                and not InstallSwap(Path("."), rig).active()):
             # Nothing of a night here: a teardown that killed nothing must not read as clean
             # (after midnight the dated default named an empty folder, 12-17 review).
             out(f"teardown: {rig.root} has no pids.json and no Phase 0 snapshot: not the night's "
@@ -2512,6 +2958,8 @@ def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] 
         down = teardown(rig, ops, real_user=real_user, log=out)
         write_report(rig, down=down)
         out(json.dumps(down, indent=2, default=str))
+        if not down["install_settings"]["ok"]:
+            return EXIT_INSTALL_NOT_RESTORED
         return 0 if down["real_files"].get("unchanged") is not False and down["hoi4_closed"] else 1
     if args.command == "stack":
         return run_stack(rig, ops, args, real_user=real_user, log=out)

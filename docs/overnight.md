@@ -17,11 +17,11 @@ Each step can be run on its own. Each prints JSON and exits 0 only on PASS.
 | command | what it does | writes |
 |---|---|---|
 | `hashes` | SHA-256 of the real `dlc_load.json`, `settings.txt`, `pdx_settings.txt`, `launcher-v2.sqlite` | nothing |
-| `preflight [--min-idle S] [--idle-until HH:MM] [--spend-cap-usd X] [--min-disk-gb G] [--no-claude-check]` | Phase 0 | `<rig>/phase0/` (hashes and copies of the real files) |
+| `preflight [--isolation install-json\|userdir] [--min-idle S] [--idle-until HH:MM] [--spend-cap-usd X] [--min-disk-gb G] [--no-claude-check]` | Phase 0 | `<rig>/phase0/` (hashes and copies of the real files); undoes a swap a crashed run left in the install |
 | `build [--save PATH ...] [--autosave MONTHLY]` | makes `<rig>/hoi4user` | the rig only |
-| `probe p1` ... `probe p7 [--variant V] [--cap S] [--min-idle S]` | one launch-option probe, launch to kill | `<rig>/launch-options.json` |
-| `teardown` | kills the recorded PIDs, re-hashes and restores, writes `report.md` | the rig; restores real files only if they changed |
-| `run [...]` | Phase 0, P, 1, 2-3, then teardown in `finally` | the rig |
+| `probe p1` ... `probe p7 [--isolation ...] [--variant V] [--cap S] [--min-idle S]` | one launch-option probe, launch to kill; with install-json the swap is made before it and put back after | `<rig>/launch-options.json` |
+| `teardown` | kills the recorded PIDs, puts the install's `launcher-settings.json` back, re-hashes and restores, writes `report.md` | the rig; restores real files only if they changed |
+| `run [--isolation install-json\|userdir] [...]` | Phase 0, P, 1, 2-3, then teardown in `finally` | the rig; the install's `launcher-settings.json` for the night |
 | `stack --tag T [--vs P \| --no-person] [--llm-tags A,B] [--live-channel] [--send-map] [--overlay] [--spectate] [--spend-cap-usd X]` | one LLM country's whole stack in the rig (below) | the rig only |
 
 The person's folder is found the way the harness finds it, ignoring `HOI4_USER_DIR`. Pass
@@ -85,6 +85,11 @@ responders' `deliver.jsonl` (an order acked live), not from a latency target.
 the cap, no further call is made, and the CLI also gets the remainder as `--max-budget-usd`.
 
 ## Isolation
+
+`--isolation install-json` (the default on this machine) points the install's
+`launcher-settings.json` at the rig for the night; `--isolation userdir` relies on `-userdir` alone,
+which HOI4 1.20.2.1 ignores (12-17, below). `-userdir` is passed either way. The swap is described
+in the 12-17 section.
 
 The game starts as
 `hoi4.exe -gdpr-compliant -debug_mode -userdir=<rig>/hoi4user ...`, through `native.launch_isolated`.
@@ -355,3 +360,57 @@ approve. Either the real install's `launcher-settings.json` points at the rig fo
 is put back afterwards, or the night runs in the person's own folder (`--allow-fallback`).
 Since this night the rig refuses every probe after P1 unless P1 passed; before, P2-P4 went on
 launching in the person's folder.
+
+### The owner's decision: swap `launcher-settings.json` for the night (`--isolation install-json`)
+
+The owner approved the first option, as the only exception to "never write to the game install
+folder": for the night only, the install's `launcher-settings.json` names the rig's user folder,
+and it is put back at teardown. It is the default (`--isolation install-json`); `--isolation
+userdir` is the old behaviour. P1 still runs first and must PASS (the rig's `game.log` appears,
+the real one is unchanged) before any other probe launches; the gate from ea5bb5b stays.
+
+How the swap works:
+- **Preflight** reads the install's file, refuses unless `gameDataPath` is the default
+  `%USER_DOCUMENTS%/Paradox Interactive/Hearts of Iron IV`, and records its SHA-256 in
+  `<rig>/phase0/install-settings.json` (check `install_settings_snapshot`). That file belongs to
+  the real-files guard as "expected to be swapped during the night, must equal the original after
+  teardown".
+- **Before the first launch** (P1 included), `run` swaps. It refuses while any hoi4.exe runs, when
+  the file's SHA-256 differs from the preflight one, or when `gameDataPath` is not the default.
+  It copies the original bytes to `<rig>/phase0/launcher-settings.json.orig`, writes a marker
+  (`<rig>/phase0/install-swap.json`) and a pointer (`C:/dev/hoi4-overnight/install-swap.json`:
+  install path, original SHA-256, rig) first, then replaces only the characters of the
+  `gameDataPath` string with `<rig>/hoi4user` (forward slashes). The BOM, tabs, CRLF and every
+  other byte stay as they were; the result is re-parsed to prove that only `gameDataPath`
+  differs, then written to a temp file in the install folder and moved over the original
+  (`os.replace`).
+- **Every launch** (probe or night) first checks that the swap is still in force. If something
+  put the file back (a Steam "verify files", say), the launch is refused, because it would run in
+  the person's folder.
+- **Restore** kills the rig's own hoi4.exe by recorded PID first, then writes the original bytes
+  back the same atomic way and checks the SHA-256. While a rig hoi4.exe still runs it writes
+  nothing and says so. It never overwrites a file that is neither the original nor the rig's
+  swap (Steam rewrote it mid-night): it reports that instead. It runs from the teardown, so it
+  happens at the normal end of the night, on Ctrl+C, on SIGTERM and Ctrl+Break (both raised as
+  Ctrl+C), on any exception, after the watchdog gives up, and before the `--allow-fallback` path
+  (which must run in the person's folder). An `atexit` hook catches an interpreter that leaves
+  any other way. `probe` on its own swaps before the probe and restores after it.
+- **A run that died** without any of that (power cut, `taskkill /F`) leaves the pointer. The next
+  `preflight` finds it, or finds the crashed rig's marker from the path the file names, and puts
+  the original back before anything else (check `install_swap_stale`, logged). It will not while
+  a hoi4.exe runs.
+- **A failed restore is loud**: the first line of `report.md` says the install was not put back
+  and how to do it by hand, the run, `probe` or `teardown` exits 3, and the teardown is not clean.
+
+Restore by hand, with HOI4 closed: copy `<rig>/phase0/launcher-settings.json.orig` over
+`C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV/launcher-settings.json`, check
+its SHA-256 against `original_sha` in `C:/dev/hoi4-overnight/install-swap.json`, then delete
+that pointer. `overnight.py teardown --rig <rig>` does the same and verifies it.
+
+The person: while the file is swapped, a game the person starts (from Steam or the launcher)
+reads the same `launcher-settings.json` and lands in the rig's user folder, with the rig's
+playset and muted settings, not theirs. The rig shows nothing about this (no window, no
+notification). When the person becomes active the schedule pauses as before (nothing killed,
+nothing sent); the swap stays until teardown. A rig hoi4.exe is told from theirs by the rig's
+`-userdir` on its command line, so their game is never killed. If the person wants their own
+game during the night, run `overnight.py teardown` first.
