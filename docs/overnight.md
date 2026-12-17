@@ -333,3 +333,25 @@ text autosaves of about 88 MB each needs far less.
   name; the rig writes plain JSON with the save's stem as title.
 - `nosound` as a settings key.
 - PrintWindow on the DirectX 11 game window. The unit tests use a fake window API.
+
+## 12-17: `-userdir` does not isolate on this install
+
+The first real night stopped at P1. HOI4 1.20.2.1 (Steam) wrote its logs to the person's own
+folder under every launch tried:
+
+- `-userdir=C:/dev/hoi4-overnight/<date>/hoi4user` (forward slashes, as the rig passes it);
+- backslashes with a trailing slash, forward slashes with a trailing slash, the whole argument quoted;
+- a hard-linked copy of the install (`C:/dev/hoi4-game-mirror`, no extra disk) whose own
+  `launcher-settings.json` pointed `gameDataPath` at the rig, or had no `gameDataPath`;
+- the same copy with an old-style `userdir.txt`.
+
+The binary has the strings `userdir=` and "Overridden by the gameDataPath field in
+launcher-settings.json", so the most likely reading is that the game finds its install
+through Steam and always reads the real install's `launcher-settings.json`, whose
+`gameDataPath` is the person's Documents folder. That is unproven.
+
+What it means: there is no isolated folder on this machine without a change the owner has to
+approve. Either the real install's `launcher-settings.json` points at the rig for the night and
+is put back afterwards, or the night runs in the person's own folder (`--allow-fallback`).
+Since this night the rig refuses every probe after P1 unless P1 passed; before, P2-P4 went on
+launching in the person's folder.

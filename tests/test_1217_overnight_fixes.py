@@ -10,6 +10,8 @@ import datetime as dt
 import json
 import sys
 
+import pytest
+
 import test_overnight
 from test_overnight import FakeGame, FakeOps, night_args, ov, passing_options, ready_rig
 
@@ -222,3 +224,15 @@ def test_every_harness_process_writes_its_world_file_inside_the_rig(tmp_path):
     env = ov.Rig(tmp_path / "rig").env({})
     assert env["HOI4_WORLD_FILE_DIR"].startswith(str(tmp_path / "rig"))
     assert sys.executable
+
+
+@pytest.mark.parametrize("p1", [None, "FAIL", "INCONCLUSIVE"])
+def test_no_probe_launches_in_the_rig_without_a_p1_pass(tmp_path, real_user, p1):
+    # 12-17: HOI4 1.20 ignored -userdir, P1 FAILED, and P2-P4 still launched the game three
+    # times in the person's own folder. Without a P1 PASS nothing after P1 may launch.
+    rig = ready_rig(tmp_path, real_user, p1=p1)
+    ops = FakeOps(real_user, FakeGame(start=(1941, 5, 1, 13)))
+    for name in ("p2", "p3", "p4", "p5", "p6", "p7"):
+        result = ov.run_probe(name, rig, ops, real_user=real_user, cap_s=60, log=lambda _: None)
+        assert result.result == "SKIP" and "P1" in result.reason
+    assert ops.launches == []

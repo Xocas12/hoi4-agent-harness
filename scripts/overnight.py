@@ -1118,6 +1118,15 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
     if rig.fallback and name == "p1":
         result.result, result.reason = "SKIP", "P1 is the -userdir probe; the fallback has no -userdir"
         return result
+    if not rig.fallback and name != "p1":
+        p1 = (_load(rig.options).get("P1") or {}).get("result")
+        if p1 != "PASS":
+            # Without a P1 PASS, -userdir is not known to isolate: a launch "in the rig" runs in
+            # the person's own folder, loads their last save and can autosave over it (12-17).
+            result.result = "SKIP"
+            result.reason = (f"P1 has no PASS in this rig (recorded: {p1 or 'nothing'}): a launch "
+                             "would run in the person's own user folder")
+            return result
     if not (rig.user / "dlc_load.json").is_file():
         result.reason = "no rig folder: run `overnight.py build` first"
         return result
@@ -2271,6 +2280,9 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
                 for probe in args.probes:
                     result = run_probe(probe, rig, ops, real_user=real_user, log=log)
                     log(json.dumps(result.to_json(), default=str))
+                    if result.probe == "P1" and result.result != "PASS":
+                        log("rig: P1 did not pass, so no further probe launches in the rig")
+                        break
             options = _load(rig.options)
             game_rig = rig
             p1 = (options.get("P1") or {}).get("result")

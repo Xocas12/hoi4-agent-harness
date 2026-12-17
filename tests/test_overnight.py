@@ -176,11 +176,15 @@ def snapshot(root: Path) -> dict:
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-def ready_rig(tmp_path, real_user) -> "ov.Rig":
+def ready_rig(tmp_path, real_user, *, p1: str | None = "PASS") -> "ov.Rig":
+    """A built rig. ``p1`` is the recorded P1 verdict: every probe after P1 refuses to launch
+    without a P1 PASS, so the default records one; None records nothing."""
     rig = ov.Rig(tmp_path / "rig")
     ov.RealFilesGuard(real_user, rig).snapshot()
     ov.build_rig(rig, real_user=real_user, repo_mod=REPO_MOD,
                  saves=[real_user / "save games" / "autosave.hoi4"])
+    if p1 is not None:
+        ov.record_probe(rig, ov.ProbeResult("P1", p1, "recorded by the test"))
     return rig
 
 
