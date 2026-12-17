@@ -392,3 +392,19 @@ def test_the_cli_client_passes_the_remaining_budget_and_records_the_cost(tmp_pat
     client._usage({"total_cost_usd": 1.0})
     with pytest.raises(ClaudeCliError, match="spend cap"):
         client._call(tmp_path / "s.md", "again")
+
+
+def test_a_standing_tree_alert_wakes_once_not_every_debounce(tmp_path, monkeypatch):
+    from hoi4_harness.alerts import Alert
+
+    w = World(tmp_path, monkeypatch)
+    clock = [0.0]
+    stale = Alert("stale_log", 2, "SOV", "your country has been silent for 3 days", "1939-09-01")
+    sight = SimpleNamespace(on_log_lines=lambda lines: [stale], watch=SimpleNamespace(news=list),
+                            tree=None, lookup=None)
+    sov = w.responder("SOV", news=News(), sight=sight, clock=lambda: clock[0])
+    assert [a.kind for a in sov.tick()["woke"]] == ["stale_log"]
+    clock[0] += 3600                                  # long past the debounce: still standing
+    assert sov.tick()["woke"] == []
+    sight.on_log_lines = lambda lines: [Alert("stale_log", 3, "SOV", "silent 9 days", "1939-09-08")]
+    assert [a.severity for a in sov.tick()["woke"]] == [3]    # it got worse: wakes again

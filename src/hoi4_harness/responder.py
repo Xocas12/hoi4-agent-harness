@@ -153,6 +153,7 @@ class Responder:
         self._log = log or (lambda message: None)
         self.clock = clock
         self.debounce = alerts_mod.Debounce(debounce_s, clock=clock)
+        self._standing: dict[str, int] = {}
         self._plan_lock = threading.RLock()
         self._job_lock = threading.Lock()
         self._job: Job | None = None
@@ -643,6 +644,15 @@ class Responder:
                         + (" (yours)" if lost else ""), date, f"ctl|{m['frm']}|{m['to']}"))
         return out
 
+    def _new_standing(self, tree_alerts: list) -> list:
+        """The tree's alerts hold while their condition holds (a silent log, a pocket): one wakes
+        the model when it appears or its severity rises, not again every DEBOUNCE_SECONDS while
+        it stands."""
+        now = {a.ident: a.severity for a in tree_alerts}
+        fresh = [a for a in tree_alerts if a.severity > self._standing.get(a.ident, 0)]
+        self._standing = now
+        return fresh
+
     def tick(self) -> dict:
         """One pass: the log tail (tree, detectors, wakes), the chat, the monthly offer."""
         out: dict = {"chat": None, "woke": [], "speak": None}
@@ -660,7 +670,7 @@ class Responder:
                         pass
         if self.sight is not None:
             self.notes += self.sight.watch.news() if hasattr(self.sight, "watch") else []
-        found = list(self.sight.on_log_lines(lines)) if self.sight is not None else []
+        found = self._new_standing(list(self.sight.on_log_lines(lines))) if self.sight is not None else []
         found += self.line_alerts(lines)
         woke = self.debounce.wake(found, alerts_mod.WAKE)
         out["woke"] = woke
