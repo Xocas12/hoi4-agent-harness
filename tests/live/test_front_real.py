@@ -190,5 +190,5 @@ def test_the_evaluation_reads_real_casualties_and_states(env):
     assert (own, theirs) == (138537.0, 1253471.0)       # the war screen's numbers in the save
     assert len(facts.controlled) > 150
     same = FE.RunFacts("a", "GER", ["SOV"], start=facts, end=facts, saves=[facts])
-    result = FE.compare(same, same)
+    result = FE.compare(same, same, skip=("encircled", "reaction"))
     assert result["checks"]["states"]["pass"] and result["verdict"] == "PASS"

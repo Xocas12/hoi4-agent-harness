@@ -58,7 +58,12 @@ PYTHONPATH=src python scripts/front_eval.py --tag SOV --enemy GER \
   --staged <id> <id> --pockets --game-dir "<Hearts of Iron IV>" --out <evidence>/s11.md
 ```
 
-Exit 0 PASS, 1 FAIL, 2 nothing measurable. One run per arm is one sample: the report says so,
+A criterion that was not measured is not a pass: the verdict is then INCOMPLETE (exit 2), unless
+it is named with `--skip <criterion>` (states, casualties, encircled, reaction), which the report
+lists as skipped by choice. A run where the staged breakthrough left no reaction row is
+INCOMPLETE, never PASS.
+
+Exit 0 PASS, 1 FAIL, 2 INCOMPLETE. One run per arm is one sample: the report says so,
 and the 12-15 bench (#304) asks for three before a claim about strength.
 
 ## What is not measured

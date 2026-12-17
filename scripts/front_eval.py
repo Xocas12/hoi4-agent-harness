@@ -7,7 +7,8 @@
 
 Reads only: the saves and logs given, and with --pockets the game's map files. Prints the
 comparison as Markdown (and writes it with --out); exit code 0 on PASS, 1 on FAIL, 2 when a
-check could not be measured at all.
+required criterion could not be measured (INCOMPLETE). ``--skip casualties`` (repeatable) names a
+criterion this comparison leaves out on purpose; the report lists it.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ def main(argv=None) -> int:
     ap.add_argument("--pockets", action="store_true", help="count divisions cut off (slow)")
     ap.add_argument("--game-dir", type=Path)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--skip", action="append", default=[], choices=FE.CRITERIA,
+                    help="a criterion left out on purpose (it then does not block a PASS)")
     args = ap.parse_args(argv)
     layer = None
     if args.pockets or args.game_dir:
@@ -46,14 +49,12 @@ def main(argv=None) -> int:
                        pockets=args.pockets, staged=staged)
     base = FE.run_facts("base", args.tag, args.enemy, args.base_saves, args.base_log, layer=layer,
                         pockets=args.pockets)
-    result = FE.compare(llm, base)
+    result = FE.compare(llm, base, skip=args.skip)
     text = FE.report_md(result)
     print(text)
     if args.out:
         args.out.write_text(text + "\n", encoding="utf-8")
-    if not result["checks"]:
-        return 2
-    return 0 if result["verdict"] == "PASS" else 1
+    return {"PASS": 0, "FAIL": 1}.get(result["verdict"], 2)
 
 
 if __name__ == "__main__":

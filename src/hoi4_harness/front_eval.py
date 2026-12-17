@@ -19,7 +19,9 @@ saves and its game.log) and computes, per run and as a comparison:
 ``compare(llm, base)`` returns the numbers and a verdict per criterion; PASS needs every one:
 states held not worse than the baseline by more than STATES_SLACK, casualty ratio not worse by
 more than CASUALTY_SLACK, own divisions cut off not more than the baseline, and the staged
-breakthrough answered within REACT_HOURS game hours.
+breakthrough answered within REACT_HOURS game hours. A criterion that could not be measured is
+not a pass: the verdict is INCOMPLETE (FAIL if a measured one failed), unless the caller names it
+in ``skip`` (``--skip`` on the script), which the report then lists as skipped by choice.
 
 The staged breakthrough is set up by the rig, never by the LLM: ``staged_effect`` is the inbox
 line that hands the chosen front states to the enemy (set_state_controller, COUNTRY scope,
@@ -251,7 +253,17 @@ def run_facts(name: str, tag: str, enemies, saves, log: Path | None = None, *, l
 # --- the comparison -------------------------------------------------------------------------------
 
 
-def compare(llm: RunFacts, base: RunFacts) -> dict:
+#: The S11 criteria, all required for a PASS unless skipped by name.
+CRITERIA = ("states", "casualties", "encircled", "reaction")
+
+
+def compare(llm: RunFacts, base: RunFacts, skip=()) -> dict:
+    """``verdict`` is PASS only when every criterion not in ``skip`` was measured and passed;
+    FAIL when a measured one failed; INCOMPLETE when none failed but one was not measured."""
+    skip = tuple(skip or ())
+    unknown = [k for k in skip if k not in CRITERIA]
+    if unknown:
+        raise ValueError(f"not an S11 criterion: {unknown}; one of {', '.join(CRITERIA)}")
     a, b = llm.summary(), base.summary()
     checks = {}
     if a["states_end"] is not None and b["states_end"] is not None:
@@ -270,9 +282,16 @@ def compare(llm: RunFacts, base: RunFacts) -> dict:
         checks["reaction"] = {"state": first["state"], "reflex_hours": first["reflex_hours"],
                               "model_hours": first["model_hours"],
                               "pass": bool(answered) and min(answered) <= REACT_HOURS}
-    verdict = "PASS" if checks and all(c["pass"] for c in checks.values()) else "FAIL"
-    missing = [k for k in ("states", "casualties", "encircled", "reaction") if k not in checks]
-    return {"verdict": verdict, "checks": checks, "missing": missing, "llm": a, "base": b}
+    missing = [k for k in CRITERIA if k not in checks and k not in skip]
+    if any(not c["pass"] for c in checks.values()):
+        verdict = "FAIL"
+    elif missing or not checks:
+        verdict = "INCOMPLETE"
+    else:
+        verdict = "PASS"
+    return {"verdict": verdict, "checks": checks, "missing": missing,
+            "skipped": [k for k in CRITERIA if k in skip and k not in checks],
+            "llm": a, "base": b}
 
 
 def report_md(result: dict) -> str:
@@ -285,7 +304,9 @@ def report_md(result: dict) -> str:
             rows.append(f"| {name} | {c['llm']} | {c['base']} | {'yes' if c['pass'] else 'NO'} |")
     out = [f"S11 front evaluation: **{result['verdict']}**", "", *rows]
     if result["missing"]:
-        out += ["", "Not measured: " + ", ".join(result["missing"])]
+        out += ["", "Not measured (required for a PASS): " + ", ".join(result["missing"])]
+    if result.get("skipped"):
+        out += ["", "Skipped by choice: " + ", ".join(result["skipped"])]
     out += ["", "```json", json.dumps({"llm": result["llm"], "base": result["base"]}, indent=1), "```"]
     return "\n".join(out)
 

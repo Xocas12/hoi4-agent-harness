@@ -6,6 +6,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 from front_fakes import GridLayer
 from hoi4_harness import front_eval as FE
 from hoi4_harness import front_model as FM
@@ -48,9 +50,13 @@ def test_states_casualties_and_reaction_decide_the_verdict(tmp_path):
     assert llm.summary()["casualty_ratio"] == 0.9 and base.summary()["casualty_ratio"] == 1.2
     (row,) = llm.reactions
     assert (row["state"], row["reflex_hours"], row["model_hours"]) == (2, 1, 22)   # 30.5 -> 1.7.3
-    result = FE.compare(llm, base)
-    assert result["verdict"] == "PASS" and result["missing"] == ["encircled"]
+    # encircled needs --pockets: unmeasured, so no PASS until it is skipped by name
+    unskipped = FE.compare(llm, base)
+    assert unskipped["verdict"] == "INCOMPLETE" and unskipped["missing"] == ["encircled"]
+    result = FE.compare(llm, base, skip=["encircled"])
+    assert result["verdict"] == "PASS" and result["missing"] == [] and result["skipped"] == ["encircled"]
     assert "S11 front evaluation: **PASS**" in FE.report_md(result)
+    assert "Skipped by choice: encircled" in FE.report_md(result)
     # the baseline as "llm": more states lost, worse ratio, and no reaction at all
     flipped = FE.compare(base, llm)
     assert flipped["verdict"] == "FAIL"
@@ -89,7 +95,38 @@ def test_the_cli_prints_the_comparison_and_exits_by_verdict(tmp_path, capsys):
         sys.path.pop(0)
     code = cli.main(["--tag", "SOV", "--enemy", "GER", "--llm-saves", *map(str, saves), "--llm-log", str(log),
                      "--base-saves", *map(str, base), "--base-log", str(base_log),
-                     "--out", str(tmp_path / "r.md")])
+                     "--out", str(tmp_path / "r.md"), "--skip", "encircled", "--skip", "reaction"])
     assert code == 0                                   # equal runs: not worse; no loss to react to
     assert "| states | 4 | 4 | yes |" in capsys.readouterr().out
     assert (tmp_path / "r.md").read_text(encoding="utf-8").startswith("S11 front evaluation: **PASS**")
+
+
+def test_an_unanswered_or_unmeasured_criterion_never_passes(tmp_path, capsys):
+    # States held equal, no casualties read, no reaction row (the reflex never fired): the
+    # states check alone must not PASS the S11 gate, and the script exits 2.
+    facts = FE.SaveFacts("1941-06-22", set(range(100)), {})
+    end = FE.SaveFacts("1941-08-01", set(range(95)), {})
+    llm = FE.RunFacts("llm", "SOV", ["GER"], start=facts, end=end, saves=[facts, end])
+    base = FE.RunFacts("base", "SOV", ["GER"], start=facts, end=end, saves=[facts, end])
+    result = FE.compare(llm, base)
+    assert result["checks"]["states"]["pass"]
+    assert result["verdict"] == "INCOMPLETE"
+    assert result["missing"] == ["casualties", "encircled", "reaction"]
+    assert "Not measured (required for a PASS): casualties, encircled, reaction" in FE.report_md(result)
+    # a measured failure is a FAIL whatever else is missing
+    worse = FE.RunFacts("llm", "SOV", ["GER"], start=facts, end=FE.SaveFacts("x", set(range(80)), {}))
+    assert FE.compare(worse, base)["verdict"] == "FAIL"
+    with pytest.raises(ValueError, match="not an S11 criterion"):
+        FE.compare(llm, base, skip=["vibes"])
+    # the script: the same equal runs with no staged loss answered exit 2, not 0
+    saves, log = _run(tmp_path, "a", {1: "SOV", 2: "SOV", 3: "SOV", 4: "SOV"}, 100, 100)
+    base_saves, base_log = _run(tmp_path, "b", {1: "SOV", 2: "SOV", 3: "SOV", 4: "SOV"}, 100, 100)
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import front_eval as cli
+    finally:
+        sys.path.pop(0)
+    code = cli.main(["--tag", "SOV", "--enemy", "GER", "--llm-saves", *map(str, saves), "--llm-log", str(log),
+                     "--base-saves", *map(str, base_saves), "--base-log", str(base_log), "--staged", "2"])
+    assert code == 2
+    assert "**INCOMPLETE**" in capsys.readouterr().out
