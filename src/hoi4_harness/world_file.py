@@ -1435,7 +1435,9 @@ def TREE_ROOT(tag: str, player: str) -> Path:  # noqa: N802 - the name the progr
 #: Builders that read the live log: re-rendered on every pass. Every other builder reads only the
 #: save (and the ledger), so its section is reused until the next save (WorldFile's cache).
 LOG_BUILDERS = frozenset({"now_section", "events_section", "wars_section", "tension_section",
-                          "intel_section", "army_section", "fronts_section", "occupation_section"})
+                          "intel_section", "army_section", "fronts_section", "occupation_section",
+                          # own views that add live numbers (observation.mechanics.view_extras)
+                          "brief_section", "politics_section", "research_section", "economy_section"})
 
 
 def sections(c: Sources, cache: dict | None = None, signature: object = None) -> list[Section]:
