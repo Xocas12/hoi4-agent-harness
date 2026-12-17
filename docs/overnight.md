@@ -5,7 +5,10 @@ does against it, and always leaves the machine as it found it. It is one supervi
 process it starts goes into `<rig>/pids.json`, and that file is the only thing it kills from.
 
 The rig folder is `C:/dev/hoi4-overnight/<YYYYMMDD>/`, outside OneDrive. Pass `--rig PATH` to
-use another.
+use another. `build`, `run` and `stack` write the folder they used to
+`C:/dev/hoi4-overnight/current`, and every later command without `--rig` uses that folder, so a
+`teardown` after midnight still finds the night's `pids.json`. `teardown` exits 2, and kills
+nothing, in a folder with no `pids.json` and no Phase 0 snapshot: that is not a night's rig.
 
 ## Commands
 
@@ -15,7 +18,7 @@ Each step can be run on its own. Each prints JSON and exits 0 only on PASS.
 |---|---|---|
 | `hashes` | SHA-256 of the real `dlc_load.json`, `settings.txt`, `pdx_settings.txt`, `launcher-v2.sqlite` | nothing |
 | `preflight [--min-idle S] [--idle-until HH:MM] [--spend-cap-usd X] [--min-disk-gb G] [--no-claude-check]` | Phase 0 | `<rig>/phase0/` (hashes and copies of the real files) |
-| `build [--save PATH ...] [--autosave DAILY]` | makes `<rig>/hoi4user` | the rig only |
+| `build [--save PATH ...] [--autosave MONTHLY]` | makes `<rig>/hoi4user` | the rig only |
 | `probe p1` ... `probe p7 [--variant V] [--cap S] [--min-idle S]` | one launch-option probe, launch to kill | `<rig>/launch-options.json` |
 | `teardown` | kills the recorded PIDs, re-hashes and restores, writes `report.md` | the rig; restores real files only if they changed |
 | `run [...]` | Phase 0, P, 1, 2-3, then teardown in `finally` | the rig |
@@ -35,15 +38,24 @@ So the orchestrator runs `preflight`, then `build`, then the probes one at a tim
 ## One country's stack (`stack`)
 
 One command per LLM country starts everything that country needs, in the rig's environment
-(`HOI4_USER_DIR`, `HOI4_HARNESS_HOME`, `HOI4_CHAT`, `HOI4_TREE_ROOT` all inside the rig), with
-its PID in `<rig>/pids.json` so `teardown` stops it:
+(`HOI4_USER_DIR`, `HOI4_HARNESS_HOME`, `HOI4_CHAT`, `HOI4_TREE_ROOT`, `HOI4_WORLD_FILE_DIR` all
+inside the rig), with its PID in `<rig>/pids.json` so `teardown` stops it. With a person playing
+GER and one LLM country:
 
 ```
-python scripts/overnight.py stack --tag SOV --vs GER --llm-tags SOV,GER --live-channel --spend-cap-usd 10
-python scripts/overnight.py stack --tag GER --vs SOV --llm-tags SOV,GER --live-channel --spend-cap-usd 10 --overlay
+python scripts/overnight.py stack --tag SOV --vs GER --llm-tags SOV --live-channel --spend-cap-usd 10 --overlay
 ```
 
-For a night with no person, use `--no-person` instead of `--vs`. Each command starts
+With two LLM countries and no person (`--vs` names the PERSON's country, so never name the other
+LLM there):
+
+```
+python scripts/overnight.py stack --tag SOV --no-person --llm-tags SOV,GER --live-channel --spend-cap-usd 10
+python scripts/overnight.py stack --tag GER --no-person --llm-tags SOV,GER --live-channel --spend-cap-usd 10 --overlay --spectate
+```
+
+`stack` is for a game the person launches. Do not run it before `run`: `run` rebuilds the rig's
+mod (which deletes what a stack installed) and starts its own responders. Each command starts
 `hoi4-harness baked --tag T --chat` (the responder, `src/hoi4_harness/responder.py`). That one
 process runs:
 
@@ -59,12 +71,14 @@ process runs:
   in `<rig>/pids.json` and only on a text, non-ironman save. Until it is ready, every order goes
   into the plan for the next launch, and `runs/<tag>/deliver.jsonl` says why.
 
-The stack does not launch the game: `run` does, or the person does. `--overlay` opens the chat
-overlay on Everyone, and `--spectate` also shows the LLM countries' private lines.
+The stack does not launch the game: `run` does, or the person does. The game reads its mod at
+launch only, so start the stacks and wait for each `chat open:` line in
+`<rig>/evidence/baked-<TAG>.out` (the plan, the op tables and the mailbox switch are written
+then) BEFORE the game is launched. `--overlay` opens the chat overlay on Everyone, and
+`--spectate` also shows the LLM countries' private lines.
 
-For the live channel's S8 stage, run the game at a low speed (speed 1 or 2). An order then
-lands within the same game hour it was sent, and an ack that is late on wall time is not taken
-for a lost one.
+`run` launches at the P4 speed (`-start_speed=5`); it has no slower option. S8 is scored from the
+responders' `deliver.jsonl` (an order acked live), not from a latency target.
 
 `--spend-cap-usd` sets `HOI4_SPEND_CAP_USD` for the responder. The harness enforces it. Every
 `claude` call adds its reported cost to `<rig>/harness-home/spend.jsonl`. Once the total reaches
@@ -86,7 +100,9 @@ The launch goes through WMI, so the game is outside the rig's process tree.
 - `dlc_load.json` with llm_bridge only;
 - a copy of the repo's `mod/llm_bridge`;
 - `settings.txt`: the person's own file (for their graphics and keybinds) plus `master_volume=0`,
-  `save_as_binary=no`, `autosave="DAILY"` and `fullScreen=no`;
+  `save_as_binary=no`, `autosave` (MONTHLY by default: at speed 5 a daily 88 MB save never
+  holds still for S9's 30 s, and each save is a full read for every responder),
+  `dev_master_volume=0` (the -debug_mode volume) and `fullScreen=no`;
 - `pdx_settings.txt` with `dx11` and `windowed`;
 - the start saves;
 - a `continue_game.json` naming the first save.
@@ -99,6 +115,7 @@ Every harness process the rig starts gets this environment:
   that folder, and a missing one is a miss, never a fall-back to the person's folder;
 - `HOI4_HARNESS_HOME=<rig>/harness-home`;
 - `HOI4_CHAT=<rig>/harness-home/chat.jsonl`;
+- `HOI4_TREE_ROOT=<rig>/world` and `HOI4_WORLD_FILE_DIR=<rig>/world-file`;
 - `ANTHROPIC_API_KEY` removed.
 
 ## The real files
@@ -167,12 +184,12 @@ The result goes to `launch-options.json` under `P<n>[-<args>]`:
 | probe | default args | PASS when |
 |---|---|---|
 | p1 | (userdir only) | the rig's `logs/game.log` appears after launch, and the real `game.log`'s mtime is unchanged |
-| p2 | `-continuelastsave` | an `LLMB\|v5\|boot` line stamped at the save's date within 300 s, with no input |
+| p2 | `-continuelastsave` | within 300 s and with no input, an `LLMB\|v5\|boot` line, or (a loaded save prints none: on_startup has not been seen to fire on a load) the first `state` line, stamped on the save's day or the next |
 | p3 | `-continuelastsave -hands_off` (variant `human_ai`) | the save's player country's `state` line reads `ai=1`. No line at all is INCONCLUSIVE: the mod is silent for an AI country without the `llmb_harness` flag. |
 | p4 | `-continuelastsave -start_speed=5` (variant `auto_run`: `-auto_run=1`) | the stamped date advances at least 24 game hours. The run continues for up to a week of game time to measure game hours per second. |
 | p5 | `-start_tag=SOV` (variant `hands_off`) | a boot line for SOV at 1936.1.1 |
 | p6 | `-continuelastsave -nosound`, plus `nosound=yes` in the rig's settings (variants `setting`, `arg`) | the game booted and holds no Windows audio session. An unreadable audio API is INCONCLUSIVE. |
-| p7 | `-continuelastsave` | runs Track 4's `scripts/probe_gui_reload.py --user-dir U --log L --json` and takes its last JSON line `{result, reason}`. SKIP while the script is missing. |
+| p7 | `-continuelastsave` | `probe_gui_reload.py prepare --mod-dir <rig mod>` before the launch, `poke --mod-dir ... --log-dir <rig>/hoi4user/logs --out <evidence>/p7.json --shots <evidence>/p7` after the boot, `clean` after the kill. PASS: a reload line for the GUI or the loc route; INCONCLUSIVE: no reload line (judge the screenshots); FAIL: errors on both. Not in the default `--probes`. |
 
 The save's player tag is read to check P3, but it is never printed or written.
 
@@ -201,19 +218,27 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
   KeepAwake is held for the whole run. The rig is then built, and its mod copy must equal the
   repo's.
 - **Phase P:** `--probes` (p1 to p6 by default), or `--skip-probes` to use the existing
-  `launch-options.json`.
-- **Phase 1:** `--baseline-minutes` (30) of the game alone. It measures:
-  - boot lines and the worst gap between daily `state` lines for `--baseline-tag` (default: the
+  `launch-options.json`. Each probe runs with `autosave="NEVER"` (put back after), and after the
+  probes the start save is copied back from `<rig>/start-saves/`: a probe is killed at any
+  moment and must not leave the night a save it rewrote.
+- **Responders, before the launch:** each `--responder TAG:PLAYER` starts the same process
+  `stack` does (`baked --tag TAG --player PLAYER --llm-tags <all responders> --chat --game-dir G
+  --run-dir <rig>/runs/<tag> --mod-dir <rig mod> --pid-file <rig>/pids.json`, plus
+  `--live-channel` with `run --live-channel`), with no window, in the rig environment. The night
+  waits (at most 30 minutes) for each `chat open:` line, then checks the rig's mod holds each
+  plan file and, with `--live-channel`, each op table and `llmb_mb_on = 1`. The report's Phase 1
+  block lists `responders_not_ready` and `install_problems`. The game reads the mod at launch
+  only, so this is what makes the first launch carry the plans and the live switch.
+- **Phase 1:** `--baseline-minutes` (30) of the game with the responders running. It measures:
+  - boot lines (or, for a loaded save, each country's first state line) and the worst gap between daily `state` lines for `--baseline-tag` (default: the
     responders' tags);
   - wall seconds per game day;
   - new llm_bridge lines in `error.log` (must be fewer than 20);
   - the private-memory slope;
-  - the game's audio sessions.
-- **Phases 2 and 3**, until `--until` (06:30):
-  - **Responders:** each `--responder TAG:PLAYER` starts the same process `stack` does
-    (`baked --tag TAG --player PLAYER --llm-tags <all responders> --chat --game-dir G --run-dir
-    <rig>/runs/<tag> --mod-dir <rig mod> --pid-file <rig>/pids.json`, plus `--live-channel` with
-    `run --live-channel`), with no window, in the rig environment.
+  - the game's audio sessions: any session of the game not muted and above volume 0 kills the
+    game by PID and stops the night.
+- **Phases 2 and 3**, until `--until` (06:30). Nothing is posted until every responder has
+  printed `chat open:` (a line posted before that is old news to it and never answered):
   - **Every 15 minutes:** a `[rig] status?` line from `person` to the first responder.
   - **Every hour:** a global line and a DM from the first responder to the second.
   - **Every 30 minutes:** a screenshot of a window owned by a recorded game PID (PrintWindow,
@@ -227,7 +252,8 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
     5. with `--s9-rule`, wait for that rule's plan line.
 - **Watchdog every 15 s:**
   - the process is alive;
-  - `game.log` grew within 10 minutes;
+  - `game.log` grew within 10 minutes (not checked while the person is active: a paused game
+    writes nothing, and nothing is killed for that);
   - no new `crashes/` folder;
   - private memory under 20 GB.
 
@@ -241,7 +267,9 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
 - **The person:** if they are active (idle under 60 s), the schedule pauses. Nothing is killed
   and nothing is sent. It resumes after 10 idle minutes.
 - **Teardown:** runs in `finally`, so on any exception, abort or Ctrl+C. It:
-  1. kills the `pids.json` entries, but only those whose image still matches, and waits 60 s;
+  1. kills the `pids.json` entries, but only those whose image still matches and whose process
+     was not created after it was booked (a reused PID), and waits 60 s. A responder or the
+     overlay is killed with its process tree (`taskkill /T`), so its `claude` sessions end too;
   2. runs the fallback restore;
   3. re-hashes and restores the real files;
   4. marks the players-registry rows `ended`;
@@ -259,19 +287,20 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
 | S5 | median under 20 s, p95 under 45 s, no misses or empty replies |
 | S6 | the DM is answered within 60 s; at most 3 LLM-to-LLM lines per pair per game date; 0 replies to a `[rig]` global line. A reply that follows a direct line is credited to that line. |
 | S7 | `--reflex-rule` and `--reflex-state`: on at least 10 samples, the plan line comes within 1 game hour of the `ctl` line |
+| S8 | `--live-channel`: at least one order in the responders' `deliver.jsonl` was delivered live and acked. SKIP without `--live-channel` or when no order was sent. |
 | S9 | see the night above |
 | Phase 1 | the verdict described above |
 
-**Reported SKIP, with what they need:**
+**Not scored tonight (reported SKIP).** The code they test is integrated; the rig has no scorer
+for them yet, so read their evidence by hand:
 
-| scenario | needs |
+| scenario | evidence to read |
 |---|---|
-| S1 | the tree INDEX date and front stamp: Tracks 1 and 3 |
-| S2 | `WorldFile.on_new_save` and a `world_full` sampler: Track 1 |
-| S3 | fog sentinel mode: Track 1 |
-| S4 | `mapmodes.render_set`: Track 6 |
-| S8 | memchannel: Track 5 |
-| S10 | say rules: Tracks 3 and 4 |
+| S1 | `<rig>/world/*/INDEX.md`: its date against the log's |
+| S2 | the tree's rebuild after each autosave (`changes.md`) |
+| S3 | fog: the tree's country pages show bands, never exact numbers |
+| S4 | `<rig>/world/*/maps/*.png` |
+| S10 | `LLMB\|v5\|say` lines in the rig's `game.log` |
 
 The hourly-rule cost check (Phase 1b, `hourly_cost_ok`: at most +15% seconds per game day and
 +0.5 GB/h) is written, but nothing calls it yet. Installing the hourly rules is Track 3's
@@ -282,7 +311,7 @@ The hourly-rule cost check (Phase 1b, `hourly_cost_ok`: at most +15% seconds per
 | check | result |
 |---|---|
 | `preflight` against a scratch rig, claude check included | 10.4 s; `claude -p` JSON took 3.0 s |
-| free disk | 20.1 GB on C: at build time; 19.2 GB at review and 19.9 GB on 2026-12-17, under the 20 GB gate |
+| free disk | 20.1 GB on C: at build time; 17 to 19.9 GB on 2026-12-17, over the 12 GB gate |
 | `build` from the real 1941 autosave | 0.9 s; 26 mod files; start date 1941.5.1.1 |
 | Windows audio session read | 0.024 s for 4 sessions |
 | hoi4.exe command-line query (CIM) | 2.1 s |
@@ -290,8 +319,8 @@ The hourly-rule cost check (Phase 1b, `hourly_cost_ok`: at most +15% seconds per
 | private bytes of one PID | 0.9 s |
 | parsing the real `game.log` | 0.78 s for 92,734 stamped lines, 3,699 `state` lines, worst state gap 1.0 day for both SOV and GER |
 
-The free disk is under the gate. Free about 2 GB before the night, or pass `--min-disk-gb` with
-a smaller number (the rig plus daily text autosaves of about 88 MB each needs far less than 20 GB).
+The default gate is 12 GB (`--min-disk-gb`), which the free disk passes. The rig plus monthly
+text autosaves of about 88 MB each needs far less.
 
 ## Not verified until the night
 

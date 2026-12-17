@@ -46,6 +46,9 @@ llm_bridge_hour_fire = {
 
 # on_daily, harness countries only: a day without a firing means the event was lost.
 llm_bridge_hour_watchdog = {
+	# The mailbox switch as the mod says now, every day: on_startup has not been seen to
+	# fire on a loaded save, and a save keeps the switch of the launch that wrote it.
+	llm_bridge_mb_config = yes
 	if = {
 		limit = { check_variable = { llmb_hour_alive < 1 } }
 		set_variable = { llmb_hour_inflight = 0 }

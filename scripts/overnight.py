@@ -66,6 +66,9 @@ DEFAULT_GAME_DIR = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of
 RIG_BASE = Path("C:/dev/hoi4-overnight")
 MOD_ENTRY = "mod/llm_bridge.mod"
 IDLE_NEEDED_S = 600.0
+#: How long the night waits for the responders to install their plans and open their chats
+#: before the launch (a first Sonnet plan plus the first read of an 88 MB save).
+RESPONDER_READY_S = 1800.0
 RESUME_IDLE_S = 600.0
 PROBE_CAP_S = 600.0
 MEMORY_CAP_GB = 20.0
@@ -149,6 +152,9 @@ class Rig:
         env["HOI4_HARNESS_HOME"] = str(self.home)
         env["HOI4_CHAT"] = str(self.chat)
         env["HOI4_TREE_ROOT"] = str(self.world)
+        # The ``world`` view's own builder (world_file_view.default_out_dir) also writes inside
+        # the rig, never under %LOCALAPPDATA% (12-17 review).
+        env["HOI4_WORLD_FILE_DIR"] = str(self.root / "world-file")
         return env
 
     @property
@@ -169,8 +175,28 @@ class Rig:
         return data
 
 
-def default_rig(now: dt.datetime | None = None) -> Rig:
+#: The rig folder the last ``build``, ``run`` or ``stack`` used: the default of every later command,
+#: so a ``teardown`` after midnight still finds the night's pids.json (12-17 review).
+CURRENT_POINTER = RIG_BASE / "current"
+
+
+def default_rig(now: dt.datetime | None = None, *, pointer: Path | None = None) -> Rig:
+    """The rig named in the ``current`` pointer file, else C:/dev/hoi4-overnight/<today>."""
+    pointer = CURRENT_POINTER if pointer is None else pointer
+    with contextlib.suppress(OSError):
+        named = pointer.read_text(encoding="utf-8").strip()
+        if named and Path(named).is_dir():
+            return Rig(Path(named))
     return Rig(RIG_BASE / (now or dt.datetime.now()).strftime("%Y%m%d"))
+
+
+def remember_rig(rig: Rig, *, pointer: Path | None = None) -> None:
+    """Point ``current`` beside the rig folder at ``rig``: under C:/dev/hoi4-overnight that is the
+    default of the commands that follow; a rig elsewhere (a test's) leaves the real one alone."""
+    pointer = rig.root.parent / CURRENT_POINTER.name if pointer is None else pointer
+    with contextlib.suppress(OSError):
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        pointer.write_text(str(rig.root) + "\n", encoding="utf-8")
 
 
 def _write_json(path: Path, data) -> None:
@@ -338,11 +364,18 @@ class PidBook:
             if image is None:
                 self.mark(row["pid"], "gone")
                 gone_already.append(row["pid"])
-            elif image.lower() != row["image"].lower():
+            elif image.lower() != row["image"].lower() or _started_after(ops, row):
+                # The same image is weak evidence for python.exe (other sessions run pytest
+                # here): a process created after the row was booked is another one.
                 self.mark(row["pid"], "reused-not-killed")
                 reused.append(row["pid"])
             else:
-                ops.kill(row["pid"])
+                if row["role"] in TREE_ROLES:
+                    # The responder's children (its claude stream-json sessions, plan jobs)
+                    # are in no pids.json: end them with it.
+                    ops.kill(row["pid"], tree=True)
+                else:
+                    ops.kill(row["pid"])
                 killed.append(row["pid"])
         deadline = ops.clock() + wait_s
         left = list(killed)
@@ -354,6 +387,24 @@ class PidBook:
             self.mark(pid, "still-running" if pid in left else "killed")
         return {"killed": killed, "still_running": left, "reused_not_killed": reused,
                 "gone_already": gone_already}
+
+
+#: Roles killed with their process tree (taskkill /T).
+TREE_ROLES = ("responder", "overlay")
+
+
+def _started_after(ops, row: dict, slack_s: float = 5.0) -> bool:
+    """True when the process now behind ``row["pid"]`` was created after the row was booked
+    (``started``): the PID was reused. False when either time is unknown."""
+    created = getattr(ops, "created_at", None)
+    if created is None or not row.get("started"):
+        return False
+    try:
+        when = created(row["pid"])
+        booked = dt.datetime.fromisoformat(row["started"])
+    except (ValueError, TypeError, OSError):
+        return False
+    return when is not None and (when - booked).total_seconds() > slack_s
 
 
 def adopt_game_pids(book: PidBook, ops, user_dir: Path) -> list[int]:
@@ -420,10 +471,24 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
                     return cells[0].strip('"')
         return None
 
-    def kill(self, pid: int) -> bool:
+    def kill(self, pid: int, tree: bool = False) -> bool:
         from hoi4_harness.campaign.restart import kill_pid
 
+        if tree:
+            out = _quiet(["taskkill", "/PID", str(int(pid)), "/T", "/F"], timeout=30)
+            return out is not None and out.returncode == 0
         return kill_pid(pid)
+
+    def created_at(self, pid: int) -> dt.datetime | None:
+        """The process's creation time (local), or None."""
+        out = _quiet(["powershell", "-NoProfile", "-Command",
+                      f"(Get-Process -Id {int(pid)}).StartTime.ToString('yyyy-MM-ddTHH:mm:ss')"], timeout=30)
+        if out is None or out.returncode != 0:
+            return None
+        try:
+            return dt.datetime.fromisoformat(out.stdout.strip())
+        except ValueError:
+            return None
 
     def game_processes(self) -> list[tuple[int, str]]:
         script = ("Get-CimInstance Win32_Process -Filter \"name='hoi4.exe'\" | "
@@ -718,6 +783,8 @@ def rig_settings(real_text: str | None, *, autosave: str = "DAILY", nosound: boo
         raise ValueError(f"autosave must be one of {AUTOSAVE_CHOICES}")
     text = real_text or ""
     text = set_key(text, "master_volume", "0.000000")
+    # Which of the two the game applies under -debug_mode is not measured: both go to 0.
+    text = set_key(text, "dev_master_volume", "0.000000")
     text = set_key(text, "save_as_binary", "no")
     text = set_key(text, "autosave", f'"{autosave}"')
     if get_key(text, "fullScreen") is not None:
@@ -741,10 +808,27 @@ def rig_pdx_settings(real_text: str | None) -> str:
 
 
 def volume_is_zero(settings_text: str | None) -> bool:
+    """master_volume is 0, and dev_master_volume (the -debug_mode one, when present) too."""
     try:
-        return float(get_key(settings_text or "", "master_volume") or "nan") == 0.0
+        if float(get_key(settings_text or "", "master_volume") or "nan") != 0.0:
+            return False
+        dev = get_key(settings_text or "", "dev_master_volume")
+        return dev is None or float(dev) == 0.0
     except ValueError:
         return False
+
+
+def loud_sessions(sessions: Sequence[dict] | None) -> list[dict]:
+    """The game's audio sessions that could make a sound: not muted and volume above 0."""
+    out = []
+    for x in sessions or []:
+        try:
+            volume = float(x.get("volume", 1.0))
+        except (TypeError, ValueError):
+            volume = 1.0
+        if not x.get("muted") and volume > 0:
+            out.append(x)
+    return out
 
 
 def build_rig(rig: Rig, *, real_user: Path, repo_mod: Path, saves: Sequence[Path],
@@ -784,9 +868,12 @@ def build_rig(rig: Rig, *, real_user: Path, repo_mod: Path, saves: Sequence[Path
     (user / "settings.txt").write_bytes(settings.encode("utf-8"))
     (user / "pdx_settings.txt").write_bytes(rig_pdx_settings(read("pdx_settings.txt")).encode("utf-8"))
     copied = []
+    pristine = rig.root / START_SAVES
+    pristine.mkdir(parents=True, exist_ok=True)
     for save in saves:
         target = user / "save games" / Path(save).name
         shutil.copyfile(save, target)
+        shutil.copyfile(save, pristine / target.name)       # restore_start_save's source
         copied.append(target.name)
     write_continue(user, copied[0])
     manifest = {"built": dt.datetime.now().isoformat(timespec="seconds"), "saves": copied,
@@ -796,6 +883,26 @@ def build_rig(rig: Rig, *, real_user: Path, repo_mod: Path, saves: Sequence[Path
                 "mod_files": sum(1 for p in installed.rglob("*") if p.is_file())}
     _write_json(rig.root / "rig.json", manifest)
     return manifest
+
+
+#: ``<rig>/start-saves``: the start saves as built, untouched by any launch.
+START_SAVES = "start-saves"
+
+
+def restore_start_save(rig: Rig) -> str | None:
+    """Put the start save back as it was built, and point continue_game.json at it. The probes
+    run the game (P4 a week at speed 5) and are killed at any moment, and the start save is the
+    autosave the game rewrites: the night must not load what a probe left (12-17 review).
+    Returns the save's name, or None when the rig has no pristine copy."""
+    manifest = _load(rig.root / "rig.json")
+    name = manifest.get("start_save")
+    source = rig.root / START_SAVES / str(name or "")
+    if not name or not source.is_file():
+        return None
+    target = rig.user / "save games" / name
+    shutil.copyfile(source, target)
+    write_continue(rig.user, name)
+    return name
 
 
 def write_continue(user: Path, save_name: str) -> None:
@@ -1036,6 +1143,20 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
         return result
     real_log = Path(real_user) / "logs" / "game.log"
     real_log_mtime = _mtime(real_log)
+    autosave_was = None
+    if not rig.fallback:
+        # A probe's game must not rewrite the start save (it is killed at any moment).
+        autosave_was = get_key(_read_text(rig.user / "settings.txt") or "", "autosave")
+        _set_rig_setting(rig, "autosave", '"NEVER"')
+    p7_mod = rig.user / "mod" / "llm_bridge"
+    if name == "p7":
+        prepared = _quiet([sys.executable, str(p7_script or REPO / "scripts" / "probe_gui_reload.py"),
+                           "prepare", "--mod-dir", str(p7_mod)], timeout=120)
+        if prepared is None or prepared.returncode != 0:
+            result.reason = "probe_gui_reload.py prepare failed"
+            if autosave_was is not None:
+                _set_rig_setting(rig, "autosave", f'"{autosave_was}"')
+            return result
     if name == "p6" and not rig.fallback:
         _set_rig_setting(rig, "nosound", "yes" if variant != "arg" else None)
     if name == "p6" and rig.fallback:
@@ -1059,6 +1180,11 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
         result.evidence["volume_zero_after"] = volume_is_zero(settings)
         if name == "p6" and not rig.fallback:
             _set_rig_setting(rig, "nosound", None)
+        if autosave_was is not None:
+            _set_rig_setting(rig, "autosave", f'"{autosave_was}"')
+        if name == "p7":
+            _quiet([sys.executable, str(p7_script or REPO / "scripts" / "probe_gui_reload.py"),
+                    "clean", "--mod-dir", str(p7_mod)], timeout=120)
         guarded = guard.verify_and_restore()
         result.evidence["real_files"] = guarded
         if not rig.fallback:
@@ -1143,7 +1269,21 @@ def _p1(rig, ops, game, cap_s, poll_s, real_log, real_mtime, **_):
 def _boot_lines(rig: Rig, game: _GameRun) -> list[LogLine]:
     if not _rig_log_ready(rig, game):
         return []
-    return [line for line in read_lines(rig.game_log) if line.body.startswith("LLMB|v5|boot|")]
+    return boot_marks(read_lines(rig.game_log))
+
+
+def boot_marks(lines: Sequence[LogLine]) -> list[LogLine]:
+    """The lines that say a game is running: the LLMB boot lines, and where a country has none,
+    its first state line. on_startup prints the boot line on a new game only: the 12-16 game.log
+    (one session from a 1936 save, 4 reloads) holds none, so a save loaded by -continuelastsave
+    or a relaunch is told by its first daily state line (12-17 review)."""
+    boots = [line for line in lines if line.body.startswith("LLMB|v5|boot|")]
+    have = {line.field("tag") for line in boots}
+    for line in lines:
+        if line.body.startswith("LLMB|v5|state|") and line.field("tag") not in have:
+            have.add(line.field("tag"))
+            boots.append(line)
+    return sorted(boots, key=lambda line: line.game_hours)
 
 
 def _start_save(rig: Rig) -> Path | None:
@@ -1162,9 +1302,12 @@ def _p2(rig, ops, game, cap_s, poll_s, *_a, **_k):
     evidence = {"save_date": ".".join(map(str, want[:3])), "boot_lines": len(boots or []),
                 "boot_dates": sorted({".".join(map(str, b.game[:3])) for b in boots or []})}
     if not boots:
-        return "FAIL", "no LLMB boot line within 300 s: the save did not load by itself", evidence
-    if any(b.game[:3] == want[:3] for b in boots):
-        return "PASS", "the boot line carries the save's date, with no input sent", evidence
+        return "FAIL", "no LLMB boot or state line within 300 s: the save did not load by itself", evidence
+    # A boot line carries the save's day; a first state line (a load prints no boot line) the
+    # save's day or the next.
+    want_h = game_hours(*want[:3])
+    if any(0 <= game_hours(*b.game[:3]) - want_h <= 24 for b in boots):
+        return "PASS", "the first line after the load carries the save's date, with no input sent", evidence
     return "FAIL", "a game booted, but not at the save's date", evidence
 
 
@@ -1268,17 +1411,32 @@ def _p7(rig, ops, game, cap_s, poll_s, *_a, p7_script=None, **_k):
     booted = _wait(ops, min(cap_s, 300.0), poll_s, lambda: (game.adopt() or True) and _boot_lines(rig, game))
     if not booted:
         return "FAIL", "the game did not boot, so hot reload could not be probed", {}
-    out = _quiet([sys.executable, str(script), "--user-dir", str(rig.user), "--log", str(rig.game_log),
-                  "--json"], timeout=cap_s)
+    report = rig.evidence / "p7.json"
+    rig.evidence.mkdir(parents=True, exist_ok=True)
+    out = _quiet([sys.executable, str(script), "poke", "--mod-dir", str(rig.user / "mod" / "llm_bridge"),
+                  "--log-dir", str(rig.user / "logs"), "--out", str(report),
+                  "--shots", str(rig.evidence / "p7")], timeout=cap_s)
     evidence = {"exit": None if out is None else out.returncode,
-                "stdout_tail": redact((out.stdout if out else "")[-2000:])}
+                "stdout_tail": redact((out.stdout if out else "")[-2000:]), "report": str(report)}
     if out is None:
         return "ERROR", "the probe script did not finish", evidence
-    with contextlib.suppress(ValueError):
-        verdict = json.loads(out.stdout.strip().splitlines()[-1])
-        evidence["script"] = verdict
-        return str(verdict.get("result", "FAIL")).upper(), str(verdict.get("reason", "")), evidence
-    return ("PASS" if out.returncode == 0 else "FAIL"), "script exit code", evidence
+    return p7_verdict(_load(report), evidence)
+
+
+def p7_verdict(record: dict, evidence: dict) -> tuple[str, str, dict]:
+    """The probe script's per-route verdicts (``reload seen`` / ``no reload line`` / ``error``)
+    as a probe result: a reload line for either route is a PASS; no line is INCONCLUSIVE (the
+    screenshots decide); errors on both routes are a FAIL."""
+    routes = {"B_gui": record.get("B_gui"), "C_loc": record.get("C_loc")}
+    evidence["routes"] = routes
+    if not record:
+        return "ERROR", "the probe script wrote no report", evidence
+    seen = [k for k, v in routes.items() if v == "reload seen"]
+    if seen:
+        return "PASS", f"a reload line after a poke for {', '.join(seen)}", evidence
+    if all(v == "error" for v in routes.values()):
+        return "FAIL", "the game logged an error on both probe files", evidence
+    return "INCONCLUSIVE", "no reload line in the log: judge the screenshots in evidence/p7", evidence
 
 
 _PROBE_CHECKS = {"p1": _p1, "p2": _p2, "p3": _p3, "p4": _p4, "p5": _p5, "p6": _p6, "p7": _p7}
@@ -1313,7 +1471,7 @@ def baseline_metrics(lines: Sequence[LogLine], error_new: str = "") -> dict:
     """Phase 1: boot tags, the worst gap between daily state lines per tag, wall seconds per game
     day (measured from the boot line on, never from the main menu's 1936 lines), and new llmb
     errors."""
-    boots = sorted({line.field("tag") for line in lines if line.body.startswith("LLMB|v5|boot|")})
+    boots = sorted({line.field("tag") for line in boot_marks(lines)})
     by_tag: dict[str, list[int]] = {}
     for line in lines:
         if line.body.startswith("LLMB|v5|state|"):
@@ -1338,7 +1496,7 @@ def baseline_verdict(metrics: dict, tags: Sequence[str], max_errors: int = 20) -
     why = []
     for tag in tags:
         if tag not in metrics["boot_tags"]:
-            why.append(f"no boot line for {tag}")
+            why.append(f"no boot or state line for {tag}")
         gap = metrics["state_gap_days"].get(tag)
         if gap is None or gap > 1.0:
             why.append(f"{tag} state lines: worst gap {gap} days (need <= 1)")
@@ -1561,13 +1719,14 @@ class Scenario:
     note: str = ""
 
 
+#: Scenarios the night does not score yet: the code they test is in, but the rig's scoring of
+#: them is not (S8 is scored from deliver.jsonl, score_live). Read their evidence by hand.
 SCENARIO_NEEDS = {
-    "S1": "Track 1/3: the tree INDEX date and front-view stamp (world_file, tiers)",
-    "S2": "Track 1: WorldFile.on_new_save and the independent world_full sampler",
-    "S3": "Track 1: fog.py sentinel mode for the leak scan and the per-field table",
-    "S4": "Track 6: mapmodes.render_set and the sidecars",
-    "S8": "Track 5: memchannel (and --live-channel)",
-    "S10": "Track 3/4: say rules installed by baked",
+    "S1": "a scorer for the tree INDEX date and front-view stamp: read <rig>/world/*/INDEX.md by hand",
+    "S2": "a scorer for WorldFile.on_new_save against the world_full sampler",
+    "S3": "a scorer for fog.py's sentinel leak scan",
+    "S4": "a scorer for mapmodes.render_set: look at <rig>/world/*/maps/*.png by hand",
+    "S10": "a scorer for say rules: grep game.log for LLMB|v5|say lines by hand",
 }
 
 
@@ -1582,7 +1741,7 @@ class Night:
         self.game: _GameRun | None = None
         self.scenarios: dict[str, Scenario] = {f"S{i}": Scenario(f"S{i}") for i in range(1, 11)}
         for sid, need in SCENARIO_NEEDS.items():
-            self.scenarios[sid].result, self.scenarios[sid].note = "SKIP", f"needs {need}"
+            self.scenarios[sid].result, self.scenarios[sid].note = "SKIP", f"not scored tonight: {need}"
         self.crashes = 0
         self.memory: list[tuple[float, float]] = []
         self.paused_since: float | None = None
@@ -1627,8 +1786,10 @@ class Night:
             raise RuntimeError("master_volume read non-zero after the launch and -nosound is not on: "
                                "the game was killed by PID")
 
-    def watchdog(self) -> str | None:
-        """One watchdog pass: None when healthy, else why the game is lost."""
+    def watchdog(self, *, stall: bool = True) -> str | None:
+        """One watchdog pass: None when healthy, else why the game is lost. ``stall=False`` while
+        the person is active: a paused game writes nothing, and nothing is killed for that; only a
+        dead process, a crash or the memory cap count then (12-17 review)."""
         self.game.adopt()
         if not self.game.alive():
             return "the game process is gone"
@@ -1636,7 +1797,7 @@ class Night:
         if new:
             return f"new crash folder {new[-1].name}"
         size = _size(self.rig.game_log)
-        if size != self.log_size:
+        if size != self.log_size or not stall:
             self.log_size, self.log_grew_at = size, self.ops.clock()
         elif self.ops.clock() - self.log_grew_at >= LOG_STALL_S:
             return f"game.log has not grown in {LOG_STALL_S / 60:.0f} minutes"
@@ -1669,6 +1830,10 @@ class Night:
 
     # -- the person -------------------------------------------------------------------------------
 
+    def _person_active(self) -> bool:
+        idle = self.ops.idle_seconds()
+        return idle is not None and idle < 60
+
     def person_gate(self) -> bool:
         """True when the schedule may act. Active person: pause (no kill, no input) until 10 idle
         minutes."""
@@ -1687,9 +1852,12 @@ class Night:
 
     # -- the responders (Track 3's baked --chat) ---------------------------------------------------
 
+    def responder_tags(self) -> list[str]:
+        return [s.partition(":")[0].upper() for s in self.args.responder or []]
+
     def start_responders(self) -> None:
         specs = self.args.responder or []
-        llm_tags = [s.partition(":")[0].upper() for s in specs]
+        llm_tags = self.responder_tags()
         for spec in specs:
             tag, _, player = spec.partition(":")
             pid = start_responder(self.rig, self.ops, self.book, tag, player, llm_tags=llm_tags,
@@ -1697,6 +1865,37 @@ class Night:
                                   live_channel=getattr(self.args, "live_channel", False),
                                   spend_cap_usd=getattr(self.args, "spend_cap_usd", None))
             self.log(f"rig: responder {tag} (vs {player}) pid {pid}")
+
+    def responders_ready(self) -> list[str]:
+        """The responders that have installed their plan (and live tables) and opened their chat:
+        ``baked --chat`` prints its "chat open:" line after both (cli._baked_chat)."""
+        return [tag for tag in self.responder_tags()
+                if "chat open:" in (_read_text(self.rig.evidence / f"baked-{tag}.out") or "")]
+
+    def wait_responders(self, cap_s: float = RESPONDER_READY_S) -> list[str]:
+        """Wait (at most ``cap_s``) until every responder is ready; the tags that are not."""
+        want = set(self.responder_tags())
+        _wait(self.ops, cap_s, WATCH_EVERY_S, lambda: want <= set(self.responders_ready()))
+        return sorted(want - set(self.responders_ready()))
+
+    def install_problems(self) -> list[str]:
+        """What the game would miss at launch: each responder's plan file and, with
+        ``--live-channel``, its op table and the mailbox switch on (the mod is read at launch)."""
+        from hoi4_harness import baked, modgen
+
+        mod = self.rig.user / "mod" / "llm_bridge"
+        live = bool(getattr(self.args, "live_channel", False))
+        why = []
+        for tag in self.responder_tags():
+            if not (mod / baked.effects_file(tag)).is_file():
+                why.append(f"{tag}: no plan file {baked.effects_file(tag)}")
+            if live and not (mod / "common" / "scripted_effects" / f"llm_bridge_mb_ops_{tag}.txt").is_file():
+                why.append(f"{tag}: no live op table")
+        if live and self.responder_tags():
+            config = _read_text(mod / modgen.MAILBOX_CONFIG_PATH) or ""
+            if "llmb_mb_on = 1" not in config:
+                why.append("the mailbox switch is off in the rig's mod (llmb_mb_on = 0)")
+        return why
 
     # -- scenarios the rig drives itself --------------------------------------------------------------
 
@@ -1743,6 +1942,31 @@ class Night:
             self.scenarios["S6"].result = "PASS" if ok6 else "FAIL"
             self.scenarios["S6"].numbers = {"dm": dm, "pair_max": pair, "global_wakes": wakes}
             self.scenarios["S6"].note = "spectate/overlay checks need Track 4"
+
+    def score_live(self) -> None:
+        """S8 from the responders' deliver.jsonl: with --live-channel, PASS when at least one order
+        was delivered live and acknowledged; FAIL when orders were sent and none went live."""
+        s8 = self.scenarios["S8"]
+        if not getattr(self.args, "live_channel", False):
+            s8.result, s8.note = "SKIP", "no --live-channel"
+            return
+        rows = []
+        for tag in self.responder_tags():
+            log = self.rig.root / "runs" / tag.lower() / "deliver.jsonl"
+            for line in (_read_text(log) or "").splitlines():
+                with contextlib.suppress(ValueError):
+                    rows.append(json.loads(line))
+        live = [r for r in rows if r.get("channel") == "live" and r.get("ok") and not r.get("pending")]
+        pending = [r for r in rows if r.get("pending")]
+        falls = [r for r in rows if r.get("channel") == "plan"]
+        s8.numbers = {"orders": len(rows), "live_acked": len(live), "pending": len(pending),
+                      "fallbacks": len(falls),
+                      "fallback_reasons": sorted({str(r.get("why"))[:80] for r in falls})[:5]}
+        if not rows:
+            s8.result, s8.note = "SKIP", "no order was delivered tonight (deliver.jsonl empty)"
+        else:
+            s8.result = "PASS" if live else "FAIL"
+            s8.note = f"{len(live)} of {len(rows)} orders acked live"
 
     def score_reflex(self) -> None:
         rule, state = self.args.reflex_rule, self.args.reflex_state
@@ -1812,7 +2036,7 @@ class Night:
         lines: list[LogLine] = []
         end = self.ops.clock() + minutes * 60
         while self.ops.clock() < end:
-            why = self.watchdog()
+            why = self.watchdog(stall=not self._person_active())
             if why and not self.on_lost(why):
                 raise RuntimeError(f"phase 1: {why}")
             lines.extend(tail.read())
@@ -1825,19 +2049,29 @@ class Night:
         pids = set(self.game.pids())
         metrics["game_audio_sessions"] = (None if sessions is None
                                           else [x for x in sessions if x["pid"] in pids])
+        loud = loud_sessions(metrics["game_audio_sessions"])
+        if loud:
+            self.volume_ok = False
+            self.game.close()
+            raise RuntimeError(f"the game holds {len(loud)} audio session(s) not muted and above "
+                               "volume 0: killed by PID, the night stops")
         return metrics
 
     def loop(self, until: dt.datetime) -> None:
         self.until = until
         next_ask = next_seed = next_shot = self.ops.clock()
         while self.ops.now() < until:
-            why = self.watchdog()
+            free = self.person_gate()
+            why = self.watchdog(stall=free)
             if why and not self.on_lost(why):
                 raise RuntimeError(f"gave up after 3 relaunches: {why}")
-            free = self.person_gate()
             if free:
                 now = self.ops.clock()
                 tags = [s.partition(":")[0] for s in self.args.responder or []]
+                if tags and set(t.upper() for t in tags) - set(self.responders_ready()):
+                    # A line posted before a responder opens its chat is old news to it: it
+                    # starts after what is already there (chat.ChatChannel._load_seen).
+                    tags = []
                 if tags and now >= next_ask:
                     self.post("person", tags[0], "status?")
                     next_ask = now + 15 * 60
@@ -2062,15 +2296,27 @@ def run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
             if not game_rig.fallback and any(k.startswith("P6") and v["result"] == "PASS"
                                              and "-nosound" not in v["args"] for k, v in options.items()):
                 _set_rig_setting(rig, "nosound", "yes")
+            if not game_rig.fallback:
+                restored = restore_start_save(rig)
+                log(f"rig: start save {restored or '(no pristine copy)'} put back after the probes")
             night = Night(game_rig, ops, args, launch_args, log=log, real=game_rig.fallback)
+            # The responders install the plans, the op tables and the mailbox switch into the
+            # mod BEFORE the launch: the game reads its mod at launch only (12-17 review).
+            night.start_responders()
+            not_ready = night.wait_responders()
+            problems = night.install_problems()
+            night.metrics["responders_not_ready"] = not_ready
+            night.metrics["install_problems"] = problems
+            if not_ready or problems:
+                log(f"rig: launching without everything installed: not ready {not_ready}; {problems}")
             night.launch()
-            night.metrics = night.phase1(args.baseline_minutes)
+            night.metrics.update(night.phase1(args.baseline_minutes))
             ok, why_not = baseline_verdict(night.metrics, args.baseline_tag or tags)
             night.metrics["verdict"] = "PASS" if ok else "FAIL: " + "; ".join(why_not)
-            night.start_responders()
             night.loop(_clock_time(ops.now(), args.until))
             night.score_chat()
             night.score_reflex()
+            night.score_live()
             return 0
     except KeyboardInterrupt:
         stopped = "Ctrl+C"
@@ -2131,7 +2377,9 @@ def _clock_time(now: dt.datetime, hhmm: str) -> dt.datetime:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--rig", type=Path, help="rig folder (default C:/dev/hoi4-overnight/<today>)")
+    parser.add_argument("--rig", type=Path, help="rig folder (default: the one the last build/run/stack "
+                                                 "used, named in C:/dev/hoi4-overnight/current; else "
+                                                 "C:/dev/hoi4-overnight/<today>)")
     parser.add_argument("--real-user-dir", type=Path,
                         help="the person's HOI4 folder (default: found like the harness finds it, "
                              "ignoring HOI4_USER_DIR)")
@@ -2147,7 +2395,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     build = sub.add_parser("build", help="make the rig folder")
     build.add_argument("--save", type=Path, action="append", help="start save(s); the first is loaded")
-    build.add_argument("--autosave", choices=AUTOSAVE_CHOICES, default="DAILY")
+    build.add_argument("--autosave", choices=AUTOSAVE_CHOICES, default="MONTHLY",
+                       help="MONTHLY (default): a daily 88 MB save at speed 5 never settles for S9, "
+                            "and each one is a full read for every responder")
 
     probe = sub.add_parser("probe", help="one launch-option probe (p1-p7); PASS/FAIL JSON")
     probe.add_argument("name", choices=sorted(PROBES))
@@ -2161,7 +2411,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="the whole night")
     run.add_argument("--save", type=Path, action="append")
-    run.add_argument("--autosave", choices=AUTOSAVE_CHOICES, default="DAILY")
+    run.add_argument("--autosave", choices=AUTOSAVE_CHOICES, default="MONTHLY")
     run.add_argument("--probes", nargs="*", default=["p1", "p2", "p3", "p4", "p5", "p6"])
     run.add_argument("--skip-probes", action="store_true", help="use the existing launch-options.json")
     run.add_argument("--allow-fallback", action="store_true",
@@ -2228,6 +2478,8 @@ def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] 
                            min_disk_gb=args.min_disk_gb, log=out)
         out(json.dumps([asdict(c) for c in checks], indent=2))
         return 0 if all(c.ok for c in checks) else 2
+    if args.command in ("build", "run", "stack"):
+        remember_rig(rig)
     if args.command == "build":
         manifest = build_rig(rig, real_user=real_user, repo_mod=REPO / "mod",
                              saves=args.save or _default_saves(real_user), autosave=args.autosave)
@@ -2239,6 +2491,12 @@ def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] 
         out(json.dumps(result.to_json(), indent=2, default=str))
         return 0 if result.result == "PASS" else 1
     if args.command == "teardown":
+        if not rig.pids.is_file() and not RealFilesGuard(real_user, rig).record.is_file():
+            # Nothing of a night here: a teardown that killed nothing must not read as clean
+            # (after midnight the dated default named an empty folder, 12-17 review).
+            out(f"teardown: {rig.root} has no pids.json and no Phase 0 snapshot: not the night's "
+                "rig. Pass --rig <the night's folder>")
+            return 2
         down = teardown(rig, ops, real_user=real_user, log=out)
         write_report(rig, down=down)
         out(json.dumps(down, indent=2, default=str))

@@ -535,7 +535,9 @@ class LogTailAdapter(GameAdapter):
                     kind=event_kind,
                     text=_event_text(event_kind, fields.get("detail", ""), fields),
                     severity=severity,
-                    date=state.date,
+                    # The line's own day: the kept country's clock stops when its lines do,
+                    # and a war of 05-15 was filed under 05-02 (12-17 review).
+                    date=fields.get("_engine_date") or state.date,
                 )
             )
 

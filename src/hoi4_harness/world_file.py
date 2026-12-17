@@ -2105,7 +2105,10 @@ class WorldFile:
                 continue
             changed, kept = diff_facts(before, sec.facts, sec.tol)
             state["facts"][sec.path] = kept
-            day = src.log_date if sec.source == "log" else src.save_date or src.date
+            # A log fact is dated by the log's newest day (any country's line), not only the own
+            # country's clock, which stops when its lines do.
+            day = (max(src.log_date or "", src.log_date_any or "") or src.log_date
+                   if sec.source == "log" else src.save_date or src.date)
             source = "log" if sec.source == "log" else "save"
             if len(changed) > FOLD_OVER:
                 changed = changed[:FOLD_OVER] + [f"(+{len(changed) - FOLD_OVER} more changes in {sec.path})"]

@@ -200,6 +200,11 @@ class Intel:
     assumed: bool = False
 
 
+def _save_text(path) -> str:
+    """The save's text from the read every reader of this save shares (savegame.read_text)."""
+    return sg.read_text(Path(path))
+
+
 def band(value: float | None, kind: str = "army") -> str:
     from . import intel as I
 
@@ -2291,7 +2296,7 @@ class WorldObserver:
             self._defenders = cache
         if tag in cache[1]:
             return cache[1][tag]
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        text = _save_text(path)
         # The save keeps a guarantee only in the guarantor's block (FRA={ ... ROM={ guarantee={
         # first="FRA" second="ROM" } } }), never in the guaranteed country's.
         guarantors = sorted(set(re.findall(
@@ -2431,7 +2436,7 @@ class WorldObserver:
         from . import save_events as SE
 
         try:
-            text = Path(path).read_text(encoding="utf-8", errors="replace")
+            text = _save_text(path)
         except OSError:
             return []
         now = SE.fired(text)
@@ -2474,7 +2479,7 @@ class WorldObserver:
 
         lines: list[str] = []
         try:
-            text = Path(path).read_text(encoding="utf-8", errors="replace")
+            text = _save_text(path)
             version = AI.save_version(text)
             types = AI.load_types(version) if version else {}
             if types:

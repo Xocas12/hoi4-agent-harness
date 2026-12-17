@@ -200,12 +200,14 @@ def _block(data: bytes, name: bytes, start: int = 0) -> tuple[int, int]:
 def _load_bytes(source: Any) -> bytes:
     if isinstance(source, bytes):
         return source
+    from .adapters.savegame import save_bytes
+
     if isinstance(source, Path):
-        return source.read_bytes()
+        return save_bytes(source)       # shared with the other readers of this save
     if isinstance(source, str):
         if source.startswith("HOI4txt") or "\n" in source:
             return source.encode("utf-8", errors="replace")
-        return Path(source).read_bytes()
+        return save_bytes(Path(source))
     raise TypeError(f"not a save: {type(source).__name__}")
 
 

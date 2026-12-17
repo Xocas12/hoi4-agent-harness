@@ -115,7 +115,7 @@ class ProcessTable:
     def image_of(self, pid):
         return self.procs.get(pid)
 
-    def kill(self, pid):
+    def kill(self, pid, tree=False):
         self.killed.append(pid)
         self.procs.pop(pid, None)
         return True

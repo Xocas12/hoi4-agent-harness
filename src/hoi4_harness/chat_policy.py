@@ -104,6 +104,9 @@ class Policy:
         self.daily_credits = daily_credits
         self.window_days = window_days
         self.window_seconds = window_seconds
+        #: Ids of lines the harness sent for its own country that spend no credit: a plan job's
+        #: follow-up to whoever asked (the facts of what happened, not the model's chatter).
+        self.exempt: set[int] = set()
 
     @property
     def acts_path(self) -> Path:
@@ -168,7 +171,8 @@ class Policy:
         since, now = self._last_act({a, b}), self.clock()
         msgs = self.log.messages() if history is None else history
         return sum(1 for m in msgs
-                   if {m.frm, m.to} == {a, b} and m.ts > since and self.in_window(m, game_date, now))
+                   if {m.frm, m.to} == {a, b} and m.ts > since and m.id not in self.exempt
+                   and self.in_window(m, game_date, now))
 
     def day_count(self, sender: str, game_date: str | None, history=None) -> int:
         """``sender``'s lines in the window that spend credits (every line but replies to the
@@ -177,7 +181,7 @@ class Policy:
         msgs = self.log.messages() if history is None else history
         replies, _ = self.replies_to_person(sender, msgs)
         return sum(1 for m in msgs if m.frm == sender and m.id not in replies
-                   and self.in_window(m, game_date, now))
+                   and m.id not in self.exempt and self.in_window(m, game_date, now))
 
     def check(self, sender: str, to: str, text: str, game_date: str | None = None,
               history=None) -> tuple[bool, str]:

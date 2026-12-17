@@ -52,6 +52,8 @@ PLAN_DEADLINE_S = 600.0
 PLAN_MAX_TURNS = 40
 #: The same alert (kind and subject) wakes the model at most once in this many real seconds.
 DEBOUNCE_SECONDS = 600.0
+#: Debounced alert texts kept for the next plan job's reasons.
+HELD_BACK_KEPT = 20
 #: The chat lines a prompt carries (newest last).
 HISTORY_LINES = 20
 #: Loop guard: at most this many speak-first turns per real hour.
@@ -154,6 +156,8 @@ class Responder:
         self.clock = clock
         self.debounce = alerts_mod.Debounce(debounce_s, clock=clock)
         self._standing: dict[str, int] = {}
+        #: Texts of alerts the debounce held back since the last plan job (oldest first).
+        self.held_back: list[str] = []
         self._plan_lock = threading.RLock()
         self._job_lock = threading.Lock()
         self._job: Job | None = None
@@ -274,15 +278,16 @@ class Responder:
         with self._plan_lock:
             rules: list[dict] = []
             for rule in changes["rules"]:
-                if baked.live_eligible(rule) and self.delivery.live_ready():
+                if baked.live_eligible(rule) and rule.get("do"):
+                    # Through Delivery even when the channel is not ready: its fallback to the
+                    # plan is then logged (deliver.jsonl and the console) like any other.
                     kept, results = baked.deliver_rule(self.delivery, rule)
                     report += [f"rule {rule['id']}: {r.text}" for r in results]
                     rules.append(kept)
                 else:
-                    why_not = self.delivery.why_not_live() if baked.live_eligible(rule) else (
-                        "it has a condition or repeats, so the game checks it every hour")
                     report.append(f"rule {rule['id']}: goes into the plan; it takes effect at the "
-                                  f"next launch ({why_not})")
+                                  "next launch (it has a condition or repeats, so the game checks "
+                                  "it every hour)")
                     rules.append(rule)
             for rid in changes["drop"]:
                 report.append(f"rule {rid}: dropped from the plan (from the next launch)")
@@ -544,6 +549,10 @@ class Responder:
 
     def plan_job(self, job: Job) -> TurnResult:
         result = TurnResult()
+        held, self.held_back = list(self.held_back), []
+        if held:
+            job.reasons.append("also seen since the last wake (not woken for again): "
+                               + "; ".join(held))
         rules = json.dumps(self.plan.get("rules") or [], ensure_ascii=False)
         prompt = (
             f"Planning turn for {self.tag} ({self._date() or 'date unknown'}). Why now:\n- "
@@ -588,10 +597,17 @@ class Responder:
         text = "Update on my orders: " + "; ".join(facts)
         if len(text) > MAX_CHARS:
             text = text[:MAX_CHARS - 1] + "…"
+        exempt = getattr(self.policy, "exempt", None)
         for party in job.reply_to:
-            sent, refused = self._send([{"to": party, "text": text}])
-            for r in refused:
-                self.feedback.append(f"to {r.to}: {r.reason}")
+            # Not through the line allowance: the asker is owed what really happened, and a
+            # country that answered one DM had already spent its day's lines (12-17 GER run).
+            results = self.chat.send_many(self.tag, [{"to": party, "text": text}], None,
+                                          self._date(), self._faction_members())
+            for r in results:
+                if not r.ok:
+                    self.feedback.append(f"to {r.to}: {r.reason}")
+                elif exempt is not None:
+                    exempt.add(r.message.id)
 
     # --- wakes from the game ---------------------------------------------------------------------
 
@@ -641,8 +657,21 @@ class Responder:
                     out.append(alerts_mod.Alert(
                         "control", alerts_mod.WAKE, self.tag,
                         f"state {m['state']} went from {m['frm']} to {m['to']}"
-                        + (" (yours)" if lost else ""), date, f"ctl|{m['frm']}|{m['to']}"))
+                        + (" (yours)" if lost else ""), date,
+                        # Per state: a second state lost to the same enemy minutes later is
+                        # news of its own, not a repeat of the first (12-17 review).
+                        f"ctl|{m['state']}|{m['frm']}|{m['to']}"))
         return out
+
+    def _hold_back(self, held: list) -> None:
+        """Alerts the debounce held back (their key woke the model lately): not a wake of their
+        own, but the next plan job reads their text, so nothing seen is lost."""
+        known = set(self.held_back)
+        for a in held:
+            if a.text not in known:
+                self.held_back.append(a.text)
+                known.add(a.text)
+        del self.held_back[:-HELD_BACK_KEPT]
 
     def _new_standing(self, tree_alerts: list) -> list:
         """The tree's alerts hold while their condition holds (a silent log, a pocket): one wakes
@@ -674,6 +703,8 @@ class Responder:
         found += self.line_alerts(lines)
         woke = self.debounce.wake(found, alerts_mod.WAKE)
         out["woke"] = woke
+        self._hold_back([a for a in found if a.severity >= alerts_mod.WAKE
+                         and not any(a is w for w in woke)])
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,

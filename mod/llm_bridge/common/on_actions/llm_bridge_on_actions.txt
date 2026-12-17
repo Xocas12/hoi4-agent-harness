@@ -230,11 +230,11 @@ on_actions = {
 		effect = {
 			if = {
 				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
-				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=30|detail=[THIS.GetName]"
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=30|detail=[THIS.GetName]"
 			}
 			else_if = {
 				limit = { ROOT = { llm_bridge_is_harness = yes } }
-				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=31|detail=[THIS.GetName]"
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=31|detail=[THIS.GetName]"
 			}
 		}
 	}
@@ -242,11 +242,11 @@ on_actions = {
 		effect = {
 			if = {
 				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
-				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=32|detail=[THIS.GetName]"
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=32|detail=[THIS.GetName]"
 			}
 			else_if = {
 				limit = { ROOT = { llm_bridge_is_harness = yes } }
-				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=33|detail=[THIS.GetName]"
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=33|detail=[THIS.GetName]"
 			}
 		}
 	}

@@ -22,8 +22,12 @@ How the cells are found (a differential value search, as a memory scanner's "nex
 * run: the beacon moves each hour and is logged (``mb|b``). Before every post the beacon is read
   and compared with the log; a mismatch (the variable map rehashed, the game was reloaded)
   starts a new search: find the beacon alone, write ``MB_REDISCOVER`` into it, and discover
-  again. A ``disc`` line while ready (the game was loaded: on_startup restarted discovery) does
-  the same without the beacon step.
+  again. A ``disc`` line while ready (llm_bridge_mb_startup ran: a new game's on_startup, or the
+  daily watchdog of a country with no mailbox yet; it set seq = ack) does the same without the
+  beacon step. A loaded save prints no ``disc`` line: on_startup has not been seen to fire on a
+  load (the 12-16 game.log of 4 reloads has no boot line), so the beacon check before the next
+  post finds the load instead. An op pending in that save is not dropped: it runs once at the
+  first hourly tick after the load (the load rewound whatever it did the first time).
 
 Safety, every write:
 
@@ -44,6 +48,7 @@ from __future__ import annotations
 import json
 import re
 import struct
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -906,7 +911,8 @@ class MemChannel:
         if line is not None:
             return self._acked(line, seq, started, start_hour)
         if self.state != "ready":
-            # a load (disc line): on_startup set seq = ack, dropping the op unrun
+            # a disc line: llm_bridge_mb_startup (a new game's on_startup, or the daily watchdog)
+            # set seq = ack, dropping the op unrun
             self._note("timeout", seq=seq, op=op, retracted=True, why="game loaded")
             return Timeout(seq, op, wall, "the game was loaded: the op was dropped", retracted=True)
         got = self._read_cell(self.cells[OP], self.encoding, OP)
@@ -1011,6 +1017,10 @@ class Session:
     def __init__(self, mem: ProcessMemory, tags: Sequence[str], log: Callable[[], list[str]],
                  mod_dir: Path | None, run_dir: Path | None, **kw):
         self.mem = mem
+        #: One caller at a time: LiveLink's thread polls every 50 ms while the responder posts;
+        #: the channels, the shared log follower and its fan-out queues are not thread-safe
+        #: (a line read by one between the other's copy and clear was lost, 12-17 review).
+        self.lock = threading.RLock()
         self.fanout = _Fanout(log, tags)
         self.channels = {t.upper(): MemChannel(mem, t, self.fanout.reader(t), run_dir, **kw) for t in tags}
         self.tables = self.op_table = None
@@ -1027,7 +1037,8 @@ class Session:
         return cls(mem, tags, LogFollower(game_log), mod_dir, run_dir, **kw)
 
     def poll(self) -> dict[str, str]:
-        return {tag: ch.poll() for tag, ch in self.channels.items()}
+        with self.lock:
+            return {tag: ch.poll() for tag, ch in self.channels.items()}
 
     def ready(self, tag: str | None = None) -> bool:
         if tag is None:
@@ -1047,7 +1058,8 @@ class Session:
             op, numbers = encode_installed(op_name, args, self.tables, self.op_table)
         except OpError as exc:
             return NotReady(str(exc))
-        return ch.post(op, numbers, timeout_s=timeout_s)
+        with self.lock:
+            return ch.post(op, numbers, timeout_s=timeout_s)
 
     def deliver_order(self, tag: str, order: dict, timeout_s: float = 30.0):
         """A baked order through the mailbox: Ack (ok=1 the order's own guard passed and it was

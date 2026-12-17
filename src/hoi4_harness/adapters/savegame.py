@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 from pathlib import Path
 
 from ..paths import find_in_game_dir
@@ -48,15 +49,62 @@ def _unquote(token: str) -> str:
     return token
 
 
+#: The newest save read in this process, as (key, bytes) and (key, text): every reader of one
+#: save (world_public, world, fog, save_events, ai_intent, mapmodes, the world file) shares one
+#: read from disk. 12-17 review: one new save was read whole from disk 7 times per responder.
+_SAVE_BYTES: tuple | None = None
+_SAVE_TEXT: tuple | None = None
+_SAVE_LOCK = threading.Lock()
+#: Disk reads made through save_bytes (the test counts them).
+DISK_READS = 0
+
+
+def _save_key(path: Path) -> tuple:
+    """Which version of the file: name, mtime, size, and its first and last 4 kB (a rewrite of
+    the same size inside one mtime tick still differs in its header date)."""
+    path = Path(path)
+    stat = path.stat()
+    with path.open("rb") as handle:
+        head = handle.read(4096)
+        if stat.st_size > 8192:
+            handle.seek(-4096, 2)
+        tail = handle.read(4096)
+    return (str(path.resolve()), stat.st_mtime_ns, stat.st_size, head, tail)
+
+
+def save_bytes(path: Path) -> bytes:
+    """A save file's bytes, read from disk once per version of the file (name, mtime, size)."""
+    global _SAVE_BYTES, DISK_READS
+    key = _save_key(path)
+    with _SAVE_LOCK:
+        held = _SAVE_BYTES
+        if held is not None and held[0] == key:
+            return held[1]
+        data = Path(path).read_bytes()
+        DISK_READS += 1
+        if len(data) == key[2]:          # a file still being written is not kept
+            _SAVE_BYTES = (key, data)
+        return data
+
+
 def read_text(path: Path) -> str:
     """A save's text. 1.20 writes some names in a single-byte code page (a live Spanish save had
-    "Divisi\xf3n"), so UTF-8 is tried strictly first and Windows-1252 is the fallback."""
-    data = Path(path).read_bytes()
+    "Divisi\xf3n"), so UTF-8 is tried strictly first and Windows-1252 is the fallback. Decoded
+    once per version of the file (save_bytes)."""
+    global _SAVE_TEXT
+    key = _save_key(path)
+    held = _SAVE_TEXT
+    if held is not None and held[0] == key:
+        return held[1]
+    data = save_bytes(path)
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         text = data.decode("cp1252", errors="replace")
-    return text.replace("\r\n", "\n")        # as read_text's newline translation did
+    text = text.replace("\r\n", "\n")        # as read_text's newline translation did
+    with _SAVE_LOCK:
+        _SAVE_TEXT = (key, text)
+    return text
 
 
 def find_save_dir(explicit: Path | None = None) -> Path | None:

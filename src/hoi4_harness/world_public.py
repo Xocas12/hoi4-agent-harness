@@ -116,7 +116,9 @@ class PublicWorld:
 
 
 def _raw(path: Path) -> bytes:
-    data = Path(path).read_bytes()
+    from .adapters.savegame import save_bytes
+
+    data = save_bytes(Path(path))       # the read the other readers of this save share
     if data[:2] == b"PK":
         with zipfile.ZipFile(Path(path)) as archive:
             inner = [n for n in archive.namelist() if n != "meta"] or archive.namelist()

@@ -38,6 +38,7 @@ import json
 import re
 import threading
 import time
+import types
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -646,6 +647,12 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
         "\non_actions = {\n"
         "\ton_startup = {\n\t\teffect = {\n"
         f"\t\t\tif = {{ limit = {{ country_exists = {tag} }} {tag} = {{ llm_bridge_mark_harness = yes }} }}\n"
+        "\t\t}\n\t}\n"
+        # on_startup has not been seen to fire on a loaded save (the 12-16 game.log has no
+        # kind=16 line), so a country loaded from a save is also marked on its first day.
+        "\ton_daily = {\n\t\teffect = {\n"
+        f"\t\t\tif = {{ limit = {{ tag = {tag} NOT = {{ has_country_flag = llmb_harness }} }} "
+        "llm_bridge_mark_harness = yes }\n"
         "\t\t}\n\t}\n"
         # The rules run hourly (llm_bridge_hourly_plan.txt, written by install); only the
         # volunteer watch stays weekly (GameNews closes a week on its volbegin line).
@@ -1891,6 +1898,12 @@ class GameSight:
         listeners = getattr(self.watch, "listeners", None)
         if listeners is not None and self._after_save not in listeners:
             listeners.append(self._after_save)
+        # Claim the ``world`` view's builder slot now, before the first watch.check runs the
+        # government hooks: world_line would otherwise make a second WorldFile and start its
+        # thread (it read the save itself and rebuilt on every log change, 12-17 review).
+        me = (getattr(self.watch, "me", None) or "").upper()
+        if me:
+            self._share_tree_view(me, getattr(self.watch, "other", "") or "")
         return self
 
     def _make_tree(self):
@@ -1936,9 +1949,18 @@ class GameSight:
             def step(self) -> bool:      # GameSight drives the builds
                 return False
 
+            def start(self):             # and runs no thread of its own
+                return self
+
+        # Before the tree exists (wire_tree) a stand-in that is not ready: the view says the
+        # first build is under way and nothing else builds one.
+        world = self.tree if self.tree is not None else types.SimpleNamespace(last=None)
         key = (me.upper(), other.upper(), str(Path(save_dir)))
         with V._GUARD:
-            V._BUILDERS[key] = _Driven(self.tree, Path(save_dir), self._tree_args.get("log_path"))
+            old = V._BUILDERS.get(key)
+            V._BUILDERS[key] = _Driven(world, Path(save_dir), self._tree_args.get("log_path"))
+        if old is not None and type(old).__name__ != "_Driven":
+            old.stop()                   # a builder made before this one: its thread ends
 
     def _after_save(self, path: Path) -> None:
         """WorldWatch read a new save (its thread): the tree from that read, the factions file,
@@ -1982,7 +2004,13 @@ class GameSight:
 
     def on_log_lines(self, lines: list[str]) -> list:
         """New game.log lines (the responder's tail): the tree's log pass, and the maps again
-        when control moved (at most every MAP_REDRAW_SECONDS). Returns the tree's alerts."""
+        when control moved (at most every MAP_REDRAW_SECONDS). Returns the tree's alerts.
+
+        The live front is polled first (seeded from the save, then game.log read on), so the
+        pass and its detectors (ctx.live) see the ctl lines in ``lines``: nothing else polls it
+        in a responder, and its fronts and map pages stayed 'live none' (12-17 review)."""
+        if lines and self.front is not None:
+            self.poll_front()
         tree = self.tree
         if tree is None or not lines:
             return list(self.tree_alerts)
