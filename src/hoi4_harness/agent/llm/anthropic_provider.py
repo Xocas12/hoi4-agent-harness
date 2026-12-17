@@ -9,7 +9,12 @@ Notes that matter for cost on a long campaign:
 * adaptive thinking with an ``effort`` setting replaces the old fixed thinking
   budget; ``low`` is usually right for routine turns and ``high`` for war;
 * streaming is used unconditionally so a large ``max_tokens`` cannot trip an
-  HTTP timeout.
+  HTTP timeout;
+* model, effort and thinking can be set per call (``complete(..., model=, effort=,
+  thinking=)``, or ``settings(...)`` around calls made by code that does not pass them): a chat
+  reply wants a small model at low effort, a plan revision a large one, on one client;
+* a tool result may be a list of blocks (text and images), passed through as the
+  ``tool_result`` content: an SDK tool can hand the model a map picture.
 """
 
 from __future__ import annotations
@@ -82,7 +87,9 @@ def wire_messages(messages: list[Msg]) -> list[dict]:
                 {
                     "type": "tool_result",
                     "tool_use_id": result.call_id,
-                    "content": result.content,
+                    # text, or a list of text/image blocks (an SDK tool returning a picture)
+                    "content": (result.content if isinstance(result.content, str)
+                                else [dict(block) for block in result.content]),
                     **({"is_error": True} if result.is_error else {}),
                 }
                 for result in msg.tool_results
@@ -99,6 +106,8 @@ class AnthropicClient(LLMClient):
     web_search_support = True
     #: Uses of the server-side web search a call may make; 0 is off (see ``prose``).
     web_search_uses = 0
+    #: Adaptive thinking on (the default) or off, for calls that do not say (see ``settings``).
+    thinking = True
 
     def __init__(
         self,
@@ -136,6 +145,19 @@ class AnthropicClient(LLMClient):
         finally:
             self.web_search_uses = before
 
+    @contextmanager
+    def settings(self, model: str | None = None, effort: str | None = None,
+                 thinking: bool | None = None) -> Iterator[None]:
+        """Inside the block: calls use this model, effort and thinking; restored after."""
+        before = (self.model, self.effort, self.thinking)
+        self.model = model or self.model
+        self.effort = effort or self.effort
+        self.thinking = self.thinking if thinking is None else thinking
+        try:
+            yield
+        finally:
+            self.model, self.effort, self.thinking = before
+
     def _tools(self, tools: list[ToolSpec] | None) -> list[dict]:
         wire = wire_tools(tools, self.cache_prefix)
         if self.web_search_uses:
@@ -146,20 +168,29 @@ class AnthropicClient(LLMClient):
     def _messages(self, messages: list[Msg]) -> list[dict]:
         return wire_messages(messages)
 
-    def complete(self, system, messages, tools=None, max_tokens=None) -> LLMResponse:
+    def request(self, system, messages, tools=None, max_tokens=None, *, model: str | None = None,
+                effort: str | None = None, thinking: bool | None = None) -> dict:
+        """The keyword arguments of one ``messages.stream`` call (also what the tests check)."""
         system_blocks = [{"type": "text", "text": system}]
         if self.cache_prefix:
             system_blocks[0]["cache_control"] = {"type": "ephemeral"}
-
-        with self.client.messages.stream(
-            model=self.model,
+        kwargs = dict(
+            model=model or self.model,
             max_tokens=max_tokens or self.max_tokens,
             system=system_blocks,
             messages=self._messages(messages),
             tools=self._tools(tools),
-            thinking={"type": "adaptive"},
-            output_config={"effort": self.effort},
-        ) as stream:
+            output_config={"effort": effort or self.effort},
+        )
+        if (self.thinking if thinking is None else thinking):
+            kwargs["thinking"] = {"type": "adaptive"}
+        return kwargs
+
+    def complete(self, system, messages, tools=None, max_tokens=None, *, model: str | None = None,
+                 effort: str | None = None, thinking: bool | None = None) -> LLMResponse:
+        kwargs = self.request(system, messages, tools, max_tokens, model=model, effort=effort,
+                              thinking=thinking)
+        with self.client.messages.stream(**kwargs) as stream:
             message = stream.get_final_message()
 
         text = "".join(b.text for b in message.content if b.type == "text")
@@ -175,7 +206,7 @@ class AnthropicClient(LLMClient):
             tool_calls=calls,
             stop_reason=normalise_stop(message.stop_reason),
             usage=usage,
-            model=self.model,
+            model=kwargs["model"],
             raw=message,
         )
 

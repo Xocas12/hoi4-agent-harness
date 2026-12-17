@@ -407,7 +407,8 @@ def prefer_mio_trait(args, tag, index):
 
 @hooks.order("unlock_mio_trait",
              "Refused: unlocking a trait outright has no faithful effect (use prefer_mio_trait).",
-             {"type": "object", "properties": {"mio": {"type": "string"}, "trait": {"type": "string"}}})
+             {"type": "object", "properties": {"mio": {"type": "string"}, "trait": {"type": "string"}},
+              "required": ["mio", "trait"]})
 def unlock_mio_trait(args, tag, index):
     raise hooks.OrderError(
         "no effect unlocks a trait at a player's price: complete_mio_trait adds the trait and one "
@@ -417,7 +418,8 @@ def unlock_mio_trait(args, tag, index):
 
 @hooks.order("attach_mio_policy",
              "Refused: no effect attaches a MIO policy (the AI attaches policies itself).",
-             {"type": "object", "properties": {"mio": {"type": "string"}, "policy": {"type": "string"}}})
+             {"type": "object", "properties": {"mio": {"type": "string"}, "policy": {"type": "string"}},
+              "required": ["mio", "policy"]})
 def attach_mio_policy(args, tag, index):
     raise hooks.OrderError(
         "no effect attaches a policy: a player pays its political power (25 by default) and waits "

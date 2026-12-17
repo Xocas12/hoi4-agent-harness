@@ -92,8 +92,56 @@ def process_pids(name: str) -> list[int] | None:
     return pids
 
 
+def pid_private_bytes(pid: int, *, run=subprocess.run) -> int | None:
+    """The private bytes of exactly one process id (the rig measures only what it started);
+    None where that cannot be told. Windows only."""
+    if sys.platform != "win32":
+        return None
+    script = (f"$p = Get-Process -Id {int(pid)} -ErrorAction SilentlyContinue; "
+              "if ($p) { $p.PrivateMemorySize64 }")
+    try:
+        out = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                  capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    try:
+        return int(out.stdout.strip())
+    except (ValueError, AttributeError):
+        return None
+
+
+class CrashWatch:
+    """New ``crashes/<name>`` folders under the game's user folder since the baseline.
+
+    HOI4 writes ``crashes/hoi4_<date>_<time>/`` when it dies; a folder that was not there when
+    the game was launched means this game crashed, even if a relaunch hid it from the process
+    check. The baseline is taken at construction and again at ``rebaseline`` (each launch).
+    """
+
+    def __init__(self, user_dir: Path | None):
+        self.root = Path(user_dir) / "crashes" if user_dir else None
+        self.baseline = self._names()
+
+    def _names(self) -> set[str]:
+        if self.root is None:
+            return set()
+        try:
+            return {p.name for p in self.root.iterdir() if p.is_dir()}
+        except OSError:
+            return set()
+
+    def rebaseline(self) -> None:
+        self.baseline = self._names()
+
+    def new(self) -> list[Path]:
+        if self.root is None:
+            return []
+        return [self.root / name for name in sorted(self._names() - self.baseline)]
+
+
 class Watchdog:
-    """Raises ``GameLost`` when the process is gone or the log stops growing."""
+    """Raises ``GameLost`` when the process is gone, the log stops growing, a new crash folder
+    appears (``crashes``) or private memory passes ``memory_cap_gb`` (``private_gb``)."""
 
     def __init__(
         self,
@@ -103,7 +151,13 @@ class Watchdog:
         process_alive: Callable[[], bool | None] | None = None,
         now: Callable[[], float] = time.monotonic,
         check_every: float = CHECK_EVERY_SECONDS,
+        crashes: CrashWatch | None = None,
+        private_gb: Callable[[], float | None] | None = None,
+        memory_cap_gb: float | None = None,
     ):
+        self.crashes = crashes
+        self.private_gb = private_gb
+        self.memory_cap_gb = memory_cap_gb
         self.log_path = Path(log_path) if log_path else None
         self.silence_seconds = silence_seconds
         self.process_alive = process_alive
@@ -125,6 +179,8 @@ class Watchdog:
         self._signature = self._log_signature()
         self._grew_at = self.now()
         self._checked_at = float("-inf")
+        if self.crashes is not None:
+            self.crashes.rebaseline()
 
     def check(self) -> None:
         now = self.now()
@@ -132,6 +188,8 @@ class Watchdog:
             return
         self._checked_at = now
         self.check_process()
+        self.check_crash()
+        self.check_memory()
         signature = self._log_signature()
         if signature != self._signature:
             self._signature, self._grew_at = signature, now
@@ -145,6 +203,19 @@ class Watchdog:
     def check_process(self) -> None:
         if self.process_alive is not None and self.process_alive() is False:
             raise GameLost("the game process is gone")
+
+    def check_crash(self) -> None:
+        found = self.crashes.new() if self.crashes is not None else []
+        if found:
+            raise GameLost(f"the game crashed: new crash folder {found[-1].name}")
+
+    def check_memory(self) -> None:
+        if self.private_gb is None or not self.memory_cap_gb:
+            return
+        used = self.private_gb()
+        if used is not None and used >= self.memory_cap_gb:
+            raise GameLost(f"the game holds {used:.1f} GB private memory, over the "
+                           f"{self.memory_cap_gb:.0f} GB cap")
 
 
 class PatientFocus:

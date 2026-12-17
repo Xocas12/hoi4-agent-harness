@@ -1,40 +1,69 @@
 """The chat window: talk to the LLM countries, and read what they say to you.
 
-``ChatModel`` is everything the window knows, with no widget in it (so tests run headless):
-which channels exist (Global, one per LLM country, and the human's own country, shown but not
-messageable), what each conversation holds, what is unread, and how a line is sent. It reads and
-writes only through ``chat.ChatLog``, the same file ``hoi4-harness chat`` and the countries use,
+``ChatModel`` is everything the window and the overlay know, with no widget in it (so tests run
+headless): which channels exist (Everyone, one per country with its map colour, game name and an
+``AI · <model>`` badge, the person's faction, and Overheard when spectating), what each
+conversation holds, what is unread (kept in ``overlay_seen.json`` when a path is given, so it
+survives a restart), who is typing (``typing.json``), the alerts feed, and how a line is sent. It
+reads and writes only through chat.py, the same files ``hoi4-harness chat`` and the countries use,
 and takes the countries from the players registry (players.py) plus anyone seen in the chat.
-``ChatWindow`` is the Tk shell: a channel list, the conversation, an entry. It polls the file once
-a second, so what a country says shows up while it is open.
+``ChatWindow`` is the plain Tk shell; chat_overlay.py is the HOI4-styled one on the game window.
 """
 
 from __future__ import annotations
 
+import colorsys
+import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .chat import ChatLog, Message
+from .chat import (
+    FACTION,
+    AlertFeed,
+    ChatLog,
+    Factions,
+    Message,
+    Typing,
+    _atomic_write,
+    _read_json,
+    can_read,
+)
 from .players import PlayersRegistry
 
 GLOBAL = "global"
+OVERHEARD = "overheard"
 POLL_MS = 1000
+#: A message longer than this many wrapped lines folds under "more".
+FOLD_LINES = 6
+FOLD_WIDTH = 64
 
 
 @dataclass(frozen=True)
 class Channel:
-    id: str                 # "global" or a country tag
+    id: str                 # "global", a country tag, "faction:<id>" or "overheard"
     label: str
-    kind: str               # "global", "llm" or "human"
+    kind: str               # "global", "llm", "human", "faction" or "overheard"
     status: str = ""        # an LLM country's run status (running, waiting, stopped, ...)
     unread: int = 0
+    badge: str = ""         # "AI · haiku" for an LLM country
+    colour: str = ""        # the country's map colour, "#rrggbb"
+    typing: bool = False    # someone in this channel is drafting a line to the person
 
     @property
     def can_send(self) -> bool:
-        return self.kind != "human"
+        return self.kind not in ("human", "overheard")
+
+    @property
+    def style(self) -> str:
+        """How the overlay draws the channel's lines: overheard lines are italic and dimmed,
+        faction lines in their own ink, so the person always knows the kind of channel."""
+        return {"overheard": "overheard", "faction": "faction"}.get(self.kind, "normal")
 
     def title(self) -> str:
         text = self.label
+        if self.badge:
+            text += f"  {self.badge}"
         if self.kind == "llm" and self.status:
             text += f"  ({self.status})"
         elif self.kind == "human":
@@ -44,14 +73,78 @@ class Channel:
         return text
 
 
+def fold(text: str, lines: int = FOLD_LINES, width: int = FOLD_WIDTH) -> tuple[str, str]:
+    """``(shown, more)``: the first ``lines`` wrapped lines of ``text`` and the rest ("" when it
+    fits). The overlay shows ``more`` behind a click instead of cutting the message."""
+    import textwrap
+
+    wrapped = textwrap.wrap(text, width) or [""]
+    if len(wrapped) <= lines:
+        return text, ""
+    head = " ".join(wrapped[:lines])
+    return head, text[len(head):].lstrip()
+
+
+_COLOUR = re.compile(r"^\s*([A-Z0-9]{3})\s*=\s*\{[^}]*?\bcolor\s*=\s*(rgb|hsv)\s*\{\s*"
+                     r"([\d.]+)\s+([\d.]+)\s+([\d.]+)", re.I | re.M | re.S)
+
+
+def country_colours(game_dir: Path | None) -> dict[str, str]:
+    """``{tag: "#rrggbb"}``: each country's map colour from ``common/countries/colors.txt``."""
+    if game_dir is None:
+        return {}
+    try:
+        text = (Path(game_dir) / "common" / "countries" / "colors.txt").read_text(
+            encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return {}
+    text = re.sub(r"#[^\n]*", "", text)
+    out: dict[str, str] = {}
+    for tag, kind, a, b, c in _COLOUR.findall(text):
+        x, y, z = float(a), float(b), float(c)
+        if kind.lower() == "hsv":
+            r, g, bl = colorsys.hsv_to_rgb(min(x, 1.0), min(y, 1.0), min(z, 1.0))
+            x, y, z = r * 255, g * 255, bl * 255
+        r, g, bl = (max(0, min(255, round(v))) for v in (x, y, z))
+        out.setdefault(tag.upper(), f"#{r:02x}{g:02x}{bl:02x}")
+    return out
+
+
 class ChatModel:
     def __init__(self, log: ChatLog | None = None, registry: PlayersRegistry | None = None,
-                 human_tags=(), names: dict[str, str] | None = None):
+                 human_tags=(), names: dict[str, str] | None = None, spectate: bool = False,
+                 seen_path: Path | None = None, typing: Typing | None = None,
+                 factions: Factions | None = None, alerts: AlertFeed | None = None,
+                 colours: dict[str, str] | None = None):
         self.log = log or ChatLog()
         self.registry = registry or PlayersRegistry()
         self.human_tags = [t.strip().upper() for t in human_tags if t and t.strip()]
         self.names = dict(names or {})
-        self._read: dict[str, int] = {}
+        self.spectate = spectate
+        self.seen_path = Path(seen_path) if seen_path else None
+        base = self.log.path.parent
+        self.typing_file = typing or Typing(base / "typing.json")
+        self.factions = factions or Factions(base / "factions.json")
+        self.alert_feed = alerts or AlertFeed(base / "alerts.jsonl")
+        self.colours = dict(colours or {})
+        self._read: dict[str, int] = self._load_seen()
+
+    # --- the read markers ----------------------------------------------------------------
+
+    def _load_seen(self) -> dict[str, int]:
+        if not self.seen_path:
+            return {}
+        data = _read_json(self.seen_path, {})
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): int(v) for k, v in data.items() if isinstance(v, (int, float))}
+
+    def _save_seen(self) -> None:
+        if self.seen_path:
+            try:
+                _atomic_write(self.seen_path, json.dumps(self._read))
+            except OSError:
+                pass                      # a marker is a convenience, never a reason to fail
 
     # --- channels -----------------------------------------------------------
 
@@ -59,24 +152,48 @@ class ChatModel:
         name = self.names.get(tag)
         return f"{tag} {name}" if name and name != tag else tag
 
+    def name(self, tag: str) -> str:
+        """The country's game name ("Soviet Union"), or its tag."""
+        return self.names.get(tag, tag)
+
     def llm_tags(self) -> list[str]:
-        """Every LLM country: the registry's, and anyone who wrote to the person or was written
-        to by the person (a run that has since cleared its registry row still has a thread)."""
+        """Every LLM country: the registry's, and anyone who wrote or was written to in the chat
+        (a run that has since cleared its registry row still has a thread)."""
         tags = {p.tag for p in self.registry.players()}
         for m in self.log.messages():
-            if m.frm == "person" and m.to not in ("global", "person"):
+            if m.frm == "person" and m.to not in ("global", "person") and not m.is_faction:
                 tags.add(m.to)
             elif m.frm != "person":
                 tags.add(m.frm)
         return sorted(tags - set(self.human_tags))
 
-    def channels(self) -> list[Channel]:
-        status = {p.tag: p.status for p in self.registry.players()}
-        out = [Channel(GLOBAL, "Everyone (global)", "global", unread=self.unread(GLOBAL))]
-        for tag in self.llm_tags():
-            out.append(Channel(tag, self._label(tag), "llm", status.get(tag, ""), self.unread(tag)))
+    def person_factions(self) -> list[str]:
+        out: set[str] = set()
         for tag in self.human_tags:
-            out.append(Channel(tag, self._label(tag), "human"))
+            out.update(self.factions.of(tag))
+        for m in self.log.messages():        # a faction the person was in when a line was sent
+            if m.is_faction and any(t in m.members for t in self.human_tags):
+                out.add(m.to)
+        return sorted(out)
+
+    def channels(self) -> list[Channel]:
+        players = {p.tag: p for p in self.registry.players()}
+        typing_to_person = {r.get("tag") for r in self.typing_file.typing("person")}
+        out = [Channel(GLOBAL, "Everyone (global)", "global", unread=self.unread(GLOBAL),
+                       typing=bool({r.get("tag") for r in self.typing_file.typing("global")}))]
+        for tag in self.llm_tags():
+            p = players.get(tag)
+            out.append(Channel(tag, self._label(tag), "llm", p.status if p else "", self.unread(tag),
+                               p.badge() if p else "AI", self.colours.get(tag, ""),
+                               tag in typing_to_person))
+        for tag in self.human_tags:
+            out.append(Channel(tag, self._label(tag), "human", colour=self.colours.get(tag, "")))
+        for fid in self.person_factions():
+            out.append(Channel(fid, f"Faction: {self.factions.name(fid)}", "faction",
+                               unread=self.unread(fid)))
+        if self.spectate:
+            out.append(Channel(OVERHEARD, "Overheard (spectating)", "overheard",
+                               unread=self.unread(OVERHEARD)))
         return out
 
     def channel(self, channel_id: str) -> Channel:
@@ -89,22 +206,55 @@ class ChatModel:
 
     def conversation(self, channel_id: str) -> list[Message]:
         """Global: everything said to everyone. A country: the person's lines to it and its lines
-        to the person (what two countries say to each other stays between them)."""
+        to the person (what two countries say to each other stays between them). A faction: its
+        lines, if the person's country was a member when each was sent. Overheard (spectate
+        only): the private lines between countries and the factions the person is not in."""
+        msgs = self.log.messages()
         if channel_id == GLOBAL:
-            return [m for m in self.log.messages() if m.to == GLOBAL]
+            return [m for m in msgs if m.to == GLOBAL]
+        if channel_id == OVERHEARD:
+            if not self.spectate:
+                return []
+            return [m for m in msgs if m.is_direct or (
+                m.is_faction and not can_read(m, "person", False, self.human_tags))]
+        if channel_id.startswith(FACTION):
+            return [m for m in msgs if m.to == channel_id
+                    and can_read(m, "person", False, self.human_tags)]
         tag = channel_id.upper()
-        return [m for m in self.log.messages()
+        return [m for m in msgs
                 if (m.frm == "person" and m.to == tag) or (m.frm == tag and m.to == "person")]
 
     def render(self, message: Message, channel_id: str) -> str:
         who = "You" if message.frm == "person" else self._label(message.frm)
         if channel_id == GLOBAL and message.frm == "person":
             who = "You (to everyone)"
+        elif channel_id == OVERHEARD:
+            who = f"{self._label(message.frm)} to {self._label(message.to)}" if not message.is_faction \
+                else f"{self._label(message.frm)} to {self.factions.name(message.to)}"
         when = f"{message.date}  " if message.date else ""
         return f"{when}{who}: {message.text}"
 
     def lines(self, channel_id: str) -> list[str]:
         return [self.render(m, channel_id) for m in self.conversation(channel_id)]
+
+    def typing_line(self, channel_id: str) -> str:
+        """"SOV is typing..." when a responder is drafting a line this channel will show:
+        to the person in a country channel, to everyone in Everyone, between two countries in
+        Overheard (spectating only). Read from typing.json, written by the responders."""
+        rows = self.typing_file.now()
+        if channel_id == GLOBAL:
+            who = [r["tag"] for r in rows if r.get("to") == "global"]
+        elif channel_id == OVERHEARD:
+            who = [r["tag"] for r in rows if self.spectate and r.get("to") not in ("person", "global")]
+        elif channel_id.startswith(FACTION):
+            who = [r["tag"] for r in rows if r.get("to") == channel_id]
+        else:
+            who = [r["tag"] for r in rows if r.get("tag") == channel_id.upper()
+                   and r.get("to") == "person"]
+        if not who:
+            return ""
+        names = ", ".join(self.name(t) for t in sorted(set(who)))
+        return f"{names} {'is' if len(set(who)) == 1 else 'are'} typing..."
 
     # --- unread -------------------------------------------------------------
 
@@ -114,17 +264,45 @@ class ChatModel:
 
     def mark_read(self, channel_id: str) -> None:
         convo = self.conversation(channel_id)
-        if convo:
-            self._read[channel_id] = max(self._read.get(channel_id, 0), convo[-1].id)
+        if convo and convo[-1].id > self._read.get(channel_id, 0):
+            self._read[channel_id] = convo[-1].id
+            self._save_seen()
+
+    def total_unread(self) -> int:
+        return sum(c.unread for c in self.channels())
+
+    # --- alerts -------------------------------------------------------------
+
+    def alerts(self, limit: int = 20):
+        """The newest alerts the person may see (spectate adds the debug ones), newest last."""
+        return self.alert_feed.visible(self.spectate)[-limit:]
+
+    def unread_alerts(self) -> int:
+        seen = self._read.get("alerts", 0)
+        return sum(1 for a in self.alert_feed.visible(self.spectate) if a.id > seen)
+
+    def mark_alerts_read(self) -> None:
+        shown = self.alert_feed.visible(self.spectate)
+        if shown and shown[-1].id > self._read.get("alerts", 0):
+            self._read["alerts"] = shown[-1].id
+            self._save_seen()
 
     # --- sending ------------------------------------------------------------
 
     def send(self, channel_id: str, text: str) -> Message:
-        """Post the person's line to Global or to one country. Raises ValueError for an empty
-        message or for the human's own country."""
+        """Post the person's line to the channel: Everyone, one country, or a faction. Raises
+        ValueError for an empty message, the human's own country, or Overheard."""
+        if channel_id == OVERHEARD:
+            raise ValueError("Overheard is read-only: those lines are between other countries")
         if channel_id != GLOBAL and channel_id.upper() in self.human_tags:
             raise ValueError(f"{channel_id} is the country you play; there is no one to message")
-        message = self.log.post("person", GLOBAL if channel_id == GLOBAL else channel_id, text)
+        members = None
+        if channel_id.startswith(FACTION):
+            members = self.factions.members(channel_id) or None
+            if members and not any(t in members for t in self.human_tags):
+                raise ValueError(f"your country is no longer in {self.factions.name(channel_id)}")
+        message = self.log.post("person", GLOBAL if channel_id == GLOBAL else channel_id, text,
+                                members=members)
         self.mark_read(channel_id)
         return message
 
@@ -140,9 +318,21 @@ def human_tags_from_log() -> list[str]:
         return []
 
 
-def default_model(chat_path: Path | None = None) -> ChatModel:
+def spectate_from_env(environ=None) -> bool:
+    """``HOI4_CHAT_SPECTATE=1``: the debug view that shows LLM-to-LLM private lines (off by
+    default: it breaks the fake human's fog). play_session passes ``--spectate`` through it."""
+    import os
+
+    value = (environ if environ is not None else os.environ).get("HOI4_CHAT_SPECTATE", "")
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def default_model(chat_path: Path | None = None, spectate: bool | None = None,
+                  seen_name: str | None = None) -> ChatModel:
     """The model the real window uses: the shared chat file, the registry, the human country from
-    the saved setup (or the game log), and country names when a game folder is found."""
+    the saved setup (or the game log), and country names and colours when a game folder is found.
+    ``seen_name``: the read-marker file in the harness home (``overlay_seen.json`` for the
+    overlay), so unread counts survive a restart; None keeps them in memory."""
     from . import setup_model
 
     human: list[str] = []
@@ -161,7 +351,11 @@ def default_model(chat_path: Path | None = None) -> ChatModel:
         names = dict(setup_model.load_countries(game_dir))
     except OSError:
         pass
-    return ChatModel(ChatLog(chat_path), PlayersRegistry(), human, names)
+    log = ChatLog(chat_path)
+    seen = log.path.parent / seen_name if seen_name else None
+    return ChatModel(log, PlayersRegistry(), human, names,
+                     spectate=spectate_from_env() if spectate is None else spectate,
+                     seen_path=seen, colours=country_colours(game_dir))
 
 
 class ChatWindow:                                               # pragma: no cover - needs a display
@@ -242,19 +436,21 @@ class ChatWindow:                                               # pragma: no cov
             for line in self.model.lines(self.current):
                 self.text.insert("end", line + "\n")
             if not convo:
-                self.text.insert("end", "No messages yet." if channel.can_send
+                self.text.insert("end", "No messages yet." if channel.kind != "human"
                                  else "This is the country you play.")
             self.text.configure(state="disabled")
             self.text.see("end")
+        self.note.configure(text=self.model.typing_line(self.current) or getattr(self, "_error", ""))
         self.model.mark_read(self.current)
 
     def send(self) -> None:
         try:
             self.model.send(self.current, self.entry.get())
         except ValueError as exc:
-            self.note.configure(text=str(exc))
+            self._error = str(exc)
+            self.note.configure(text=self._error)
             return
-        self.note.configure(text="")
+        self._error = ""
         self.entry.delete(0, "end")
         self.refresh()
 
