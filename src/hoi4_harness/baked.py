@@ -1220,8 +1220,12 @@ class LiveView:
 
     @property
     def intel(self) -> dict:
-        """The intel lines as last read (no new read): tag -> {civ, army, navy, air}."""
-        return dict(getattr(self.adapter._state, "intel", None) or {})
+        """Intel by tag as the player's ledger has it (fog.intel_for): tag -> {civilian, army,
+        navy, air}. Not the mod's raw ``intel`` lines, which carry one set of four numbers for
+        every target (fog audit F1); with no save read yet, nothing (every number ???)."""
+        from . import fog
+
+        return fog.intel_for(self.tag)
 
     def text(self, front: bool = True) -> str | None:
         """The live brief; ``front=False`` without the front lines (tier A has its own)."""

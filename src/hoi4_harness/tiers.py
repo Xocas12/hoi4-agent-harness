@@ -119,12 +119,16 @@ def live_lines(live_text: str | None, drop_wars: bool) -> list[str]:
     return [line for line in lines if not (drop_wars and _is_war_line(line))]
 
 
-def war_lines(enemies: Iterable, intel: Mapping | None, date: str | None) -> list[str]:
+def war_lines(enemies: Iterable, intel: Mapping | None, date: str | None,
+              me: str | None = None) -> list[str]:
     """One line per enemy, border first: surrender progress and divisions through the same intel
-    band render.war_lines uses (exact only at the intel a player would need for it)."""
+    band render.war_lines uses (exact only at the intel a player would need for it). With ``me``
+    the intel is ``me``'s published save ledger (fog.intel_for) whatever ``intel`` holds: the
+    mod's raw per-target line carries the same four numbers for every target (fog audit F1)."""
+    from . import fog
     from .intel import shown as by_intel
 
-    intel = intel or {}
+    intel = fog.intel_for(me) if me else (intel or {})
     rows = sorted(enemies, key=lambda e: (not e.border, -(e.surr or 0), e.tag))
     out = []
     for e in rows:
@@ -336,7 +340,8 @@ def build_tier_a(front, live_text: str | None, watch, cursor: int, notes: list[s
                                     if _is_war_line(line)], BUDGET["wars"], "public")
     if front is not None:
         if has_wars:
-            parts += _section("Wars:", war_lines(front.enemies, intel, live_date), BUDGET["wars"],
+            parts += _section("Wars:", war_lines(front.enemies, intel, live_date,
+                                                getattr(front, "tag", None)), BUDGET["wars"],
                               "public")
         parts += _section("Front:", front_lines(front, labels), BUDGET["front"], "fronts")
         net = net_changes(map_changes(front, cursor))

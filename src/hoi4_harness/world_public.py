@@ -691,7 +691,7 @@ def brief_sections(world: PublicWorld, names: dict[str, str], other: str,
         parts["other_player"].append(f"About {other_name}, the other player:")
         parts["other_player"] += [f"- {mark(f)}" for f in theirs]
         parts["other_player"] += _focus_lines(world.countries.get(other.upper(), Country(other)),
-                                              other_name)
+                                              other_name, intel=_ledger_row(me, other, world))
     fallen = capitulations(world, names, labels)
     if fallen:
         parts["capitulated"].append("Capitulated (the flag stays after the peace):")
@@ -770,14 +770,35 @@ def public_summary(world: PublicWorld, names: dict[str, str], known: list[str],
     return out
 
 
-def _focus_lines(country: Country, who: str, recent: int = 12, you: bool = False) -> list[str]:
+def _ledger_row(me: str | None, tag: str, world: PublicWorld | None = None):
+    """``me``'s intel on ``tag`` from the save ledger the last save read published (fog.publish);
+    None (everything gated reads ???) without one."""
+    from . import fog
+
+    got = fog.published(me) if me else None
+    return got[0].get(tag.upper()) if got else None
+
+
+def _focus_lines(country: Country, who: str, recent: int = 12, you: bool = False,
+                 intel=None) -> list[str]:
+    """The focus lines; another country's only as far as civilian intel shows them: taken
+    focuses from 50%, the current one from 70% (CIVILIAN_INTEL_NEEDED_TO_SHOW_FOCUS_TREE /
+    _CURRENT_FOCUS, 00_defines.lua:4048-4049; fog audit F3)."""
+    from . import fog
+
     is_, has = ("are", "have") if you else ("is", "has")
     lines = []
     if country.focus:
-        lines.append(f"- {who} {is_} working on the national focus {country.focus}")
+        if you or fog.allowed("current_focus", intel):
+            lines.append(f"- {who} {is_} working on the national focus {country.focus}")
+        else:
+            lines.append(f"- {who} {is_} working on a national focus: ??? (civilian intel under 70%)")
     if country.completed:
-        lines.append(f"- {who} {has} completed {len(country.completed)} focuses; the latest, oldest "
-                     "first: " + ", ".join(country.completed[-recent:]))
+        if you or fog.allowed("focus_tree", intel):
+            lines.append(f"- {who} {has} completed {len(country.completed)} focuses; the latest, oldest "
+                         "first: " + ", ".join(country.completed[-recent:]))
+        else:
+            lines.append(f"- {who}'s completed focuses: ??? (civilian intel under 50%)")
     return lines
 
 
@@ -812,8 +833,13 @@ def government(world: PublicWorld, names: dict[str, str], me: str, politics: dic
     lines += _focus_lines(country, "you", you=True)
     for tag, other in sorted(world.countries.items()):
         if other.original_tag == me and tag != me and world.alive(tag) and world.at_war(tag, me):
+            from . import fog
+
+            # Its size as the ledger shows it (fog audit row 11): the breakaway is another country.
+            size = fog.show("divisions", other.divisions, tag, _ledger_row(me, tag),
+                            fog.seed_date(me, world.date))
             lines.append(f"- CIVIL WAR: {name(world, names, tag)} broke away from you "
-                         f"({other.divisions} divisions); the two of you are at war")
+                         f"(divisions {size} by your intel); the two of you are at war")
         elif (tag == me and other.original_tag and other.original_tag != me
               and world.alive(other.civil_war_target) and world.at_war(me, other.civil_war_target)):
             lines.append(f"- CIVIL WAR: you are the side that broke away from "

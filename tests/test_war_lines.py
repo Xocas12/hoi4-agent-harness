@@ -22,10 +22,14 @@ def test_in_a_world_war_the_far_ones_share_a_line():
     wars = [_w("FRA", 135, True), _w("NOR", 17, True, 0.22), _w("POL", 0, False, 1.0),
             _w("ENG", 131, False), _w("RAJ", 25, False), _w("CAN", 14, False),
             _w("JOR", 0, False), _w("KUW", 0, False)]
-    lines = war_lines(wars)
+    # No intel ledger: every enemy's size is unknown (fog audit F5), never the mod's count.
+    assert war_lines(wars)[2] == ("AT WAR also with 5 more, no shared border, none surrendering: "
+                                  "CAN, ENG, JOR, KUW, RAJ unknown to your intel")
+    full = {t: {"army": 0.9} for t in ("ENG", "RAJ", "CAN", "JOR", "KUW")}
+    lines = war_lines(wars, full)
     assert [line.split(" since")[0] for line in lines[:2]] == ["AT WAR with FRA", "AT WAR with NOR"]
     assert lines[2] == ("AT WAR also with 5 more, no shared border, none surrendering: "
-                        "divisions ENG 131, RAJ 25, CAN 14; JOR, KUW with none")
+                        "divisions CAN 14, ENG 131, RAJ 25; JOR, KUW unknown to your intel")
     # Live 11-29: a country at 100% surrender read as a live war; it goes to the end instead.
     assert lines[3] == "Capitulated, still formally at war (nothing to fight): POL"
     assert len(lines) == 4

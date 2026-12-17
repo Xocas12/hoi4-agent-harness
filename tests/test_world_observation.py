@@ -125,19 +125,24 @@ def test_intel_decides_how_much_of_a_foreign_country_shows(save, grid):
         return W.picture(world, "SWE", {"GER": W.Intel(**intel)}, grid).foreign["GER"]
 
     exact = ger(civilian=0.9, army=0.9)
-    assert exact["divisions"] == "5" and exact["templates"] == {"Infanterie": 3, "Panzer": 2}
-    assert exact["factories"] == {"civ": 23, "mil": 17, "dock": 0}
-    assert exact["production"][0] == {"equipment": "infantry_equipment_1", "factories": 10}
-    # Fair play (#246): at 50% the game shows a range, not the number rounded (it was "~5").
-    estimate = ger(civilian=0.5, army=0.5)
+    assert exact["divisions"] == "5" and exact["templates"] == {"Infanterie": "3", "Panzer": "2"}
+    assert exact["factories"] == {"civ": "23", "mil": "17", "dock": "0"}
+    # Another country's production lines are in no ledger row (fog audit row 14).
+    assert exact["production"] == "???"
+    # Per-item rules (fog.py, 00_defines.lua NIntel): divisions a range at 50% army (exact from
+    # 70%), factories exact from 50% civilian, a range at 30%.
+    estimate = ger(civilian=0.3, army=0.5)
     low, high = (int(x) for x in estimate["divisions"].split("-"))
     assert low <= 5 <= high and high > low
     low, high = (int(x) for x in estimate["factories"]["civ"].split("-"))
     assert low <= 23 <= high and high > low
-    assert estimate["production"] == ["artillery_equipment_1", "infantry_equipment_1"]
+    assert ger(civilian=0.5, army=0.5)["factories"]["civ"] == "23"
+    # template names from 30% army, counts from 50%
+    assert ger(civilian=0.3, army=0.4)["templates"] == ["Infanterie", "Panzer"]
+    assert "templates" not in ger(civilian=0.3, army=0.2)
     blind = ger(civilian=0.02, army=0.02)        # below the game's 5% floor
-    assert blind["divisions"] == "at least 3 seen" and blind["factories"] == "unknown"
-    assert blind["production"] == "unknown"
+    assert blind["divisions"] == "at least 3 seen" and blind["factories"] == "???"
+    assert blind["production"] == "???"
     # no reading at all: unknown, never an assumed band (it was 40%), and it says so
     assumed = W.picture(world, "SWE", {}, grid).foreign["GER"]
     assert assumed["intel"]["assumed"] is True and assumed["divisions"] == "at least 3 seen"
@@ -205,7 +210,12 @@ def test_the_mod_logs_intel_weekly_and_the_reader_keeps_it(tmp_path):
         encoding="utf-8")
     state = LogTailAdapter(log).read_state()
     assert state.intel == {"GER": {"civilian": 0.725, "army": 0.4, "air": 0.1}}
-    assert W.intel_from(state)["GER"].navy is None
+    # The raw line is kept on the state but no gate reads it (fog audit F1): the gates use the
+    # save's ledger, published by the last save read.
+    from hoi4_harness import fog
+
+    fog.forget()
+    assert W.intel_from(state) == {}
 
 
 # --- in a run ----------------------------------------------------------------------------------------

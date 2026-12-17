@@ -431,12 +431,14 @@ def test_politics_laws_spirits_advisors_and_leaders(save, grid):
 def test_politics_of_another_country_follows_civilian_intel(save, grid):
     world = world_of(save, grid)
     exact = ask(world, grid, "politics", "GER", EXACT)
-    assert exact["parties"]["fascism"] == 62.0 and exact["laws"] == ["war_economy"]
+    assert exact["parties"]["fascism"] == "62" and exact["laws"] == ["war_economy"]
     assert exact["spirits"] == ["GER_four_year_plan"]
-    estimate = ask(world, grid, "politics", "GER", MIDDLE)
-    assert estimate["parties"] == {"fascism": 60, "democratic": 25} and "spirits" not in estimate
-    blind = ask(world, grid, "politics", "GER", BLIND)
-    assert blind["ruling_party"] == "fascism" and "parties" not in blind and "laws" not in blind
+    # Ideas show at any intel: INTEL_TO_SHOW_IDEAS = 0.0 (00_defines.lua NIntel, fog.py); the
+    # 70% gate on spirits was stricter than the game (fog audit row 26).
+    low = ask(world, grid, "politics", "GER", BLIND)
+    assert low["spirits"] == ["GER_four_year_plan"] and low["laws"] == ["war_economy"]
+    unread = ask(world, grid, "politics", "GER", {})
+    assert unread["ruling_party"] == "fascism" and "parties" not in unread and "laws" not in unread
 
 
 # --- intelligence agency, projects -----------------------------------------------------------------
@@ -513,21 +515,24 @@ def test_own_fleets_by_type_location_and_mission(save, grid):
 def test_foreign_fleet_and_wings_show_as_the_matching_intel_allows(save, grid):
     world = world_of(save, grid)
     exact = ask(world, grid, "navy", "GER", EXACT)
-    assert exact["ships"] == 8 and exact["by_type"] == {"destroyer": 7, "battleship": 1}
-    assert exact["task_forces"][0]["state"] is None or exact["task_forces"][0]["location"] == 5
+    assert exact["ships"] == "8" and exact["by_type"] == {"destroyer": "7", "battleship": "1"}
+    # Where a foreign task force is and what it does is never in the ledger (fog audit row 19).
+    assert exact["task_forces"] == "1" and "location" not in json.dumps(exact)
     estimate = ask(world, grid, "navy", "GER", MIDDLE)
-    low, high = (int(x) for x in estimate["ships"].split("-"))     # a range at 50%, not "~8"
+    low, high = (int(x) for x in estimate["ships"].split("-"))     # NAVY_SHIP_COUNT 0.1/0.8
     assert low <= 8 <= high and high > low
-    assert set(estimate["by_type"]) == {"destroyer", "battleship"}
-    assert "task_forces" not in estimate
-    assert ask(world, grid, "navy", "GER", BLIND)["ships"] == "unknown"
-    # each branch has its own intel: army intel high, air low shows the army but not the wings
+    assert set(estimate["by_type"]) == {"destroyer", "battleship"}   # ship types from 30%
+    assert ask(world, grid, "navy", "GER", BLIND)["ships"] == "???"
+    # each branch has its own intel: army intel high, navy low shows the wings but not the ships
     split = {"GER": W.Intel(civilian=0.9, army=0.9, navy=0.02, air=0.9)}
-    assert ask(world, grid, "navy", "GER", split)["ships"] == "unknown"
-    assert ask(world, grid, "air", "GER", split)["planes"] == 130
-    assert ask(world, grid, "air", "GER", BLIND)["planes"] == "unknown"
-    low, high = (int(x) for x in ask(world, grid, "air", "GER", MIDDLE)["planes"].split("-"))
-    assert low <= 130 <= high and high > low
+    assert ask(world, grid, "navy", "GER", split)["ships"] == "???"
+    air = ask(world, grid, "air", "GER", split)
+    assert air["planes_by_type"] == {"fighter": "130"}
+    assert "wings" not in air and "mission" not in json.dumps(air)      # fog audit row 22
+    # AIR_AIRWING_COUNT_INTEL_MIN is 0.0: the wing count shows as a range at any reading.
+    blind = ask(world, grid, "air", "GER", BLIND)
+    assert "-" in blind["air_wings"] and "planes_by_type" not in blind
+    assert ask(world, grid, "air", "GER", {})["air_wings"] == "???"
 
 
 def test_own_air_wings_by_type_base_and_mission(save, grid):
@@ -557,11 +562,14 @@ def test_economy_stockpile_what_divisions_hold_and_trade(save, grid):
 
 def test_a_foreign_stockpile_follows_army_intel(save, grid):
     world = world_of(save, grid)
-    assert ask(world, grid, "economy", "GER", EXACT)["stockpile"] == {"infantry_equipment_1": 1234}
+    assert ask(world, grid, "economy", "GER", EXACT)["stockpile"] == {"infantry_equipment_1": "1234"}
     middle = ask(world, grid, "economy", "GER", MIDDLE)["stockpile"]["infantry_equipment_1"]
-    low, high = (int(x) for x in middle.split("-"))        # a range at 50%, not "~1230"
+    low, high = (int(x) for x in middle.split("-"))        # ARMY_STOCKPILE_COUNT 0.3/0.7
     assert low <= 1234 <= high and high > low
-    assert ask(world, grid, "economy", "GER", BLIND)["stockpile"] == "unknown"
+    # Below 30% army the stockpile is ??? (it showed a range from 5%: fog audit row 15).
+    low_army = {"GER": W.Intel(civilian=0.2, army=0.2, navy=0.2, air=0.2)}
+    assert ask(world, grid, "economy", "GER", low_army)["stockpile"] == "???"
+    assert ask(world, grid, "economy", "GER", BLIND)["stockpile"] == "???"
 
 
 def test_supply_hubs_railways_trucks_and_divisions_short_of_supply(save, grid):

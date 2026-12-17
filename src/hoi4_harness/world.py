@@ -883,6 +883,25 @@ class Picture:
     engaged: set[str] = field(default_factory=set)
     #: Unit keys of the country's own divisions in a battle.
     fighting: set[str] = field(default_factory=set)
+    #: Faction partners, subjects and the overlord: their divisions are on the player's map.
+    allies: set[str] = field(default_factory=set)
+    allied: dict[str, list[Division]] = field(default_factory=dict)
+
+
+def allies_of(world: World, me: str) -> set[str]:
+    """Faction partners, subjects and overlord of ``me`` in the save (world_full), else none."""
+    full = getattr(world, "full", None)
+    if full is None:
+        return set()
+    out: set[str] = set()
+    faction = full.faction_of(me) if hasattr(full, "faction_of") else None
+    out |= set((faction or {}).get("members") or [])
+    own = full.countries.get(me) if getattr(full, "countries", None) else None
+    for other, rel in (own.relations if own is not None else {}).items():
+        if "puppet" in rel:
+            out.add(other)
+    out.discard(me)
+    return out
 
 
 def _held(world: World, me: str, layer) -> set[int]:
@@ -923,6 +942,11 @@ def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
             DEFAULT_INTEL, DEFAULT_INTEL, DEFAULT_INTEL, DEFAULT_INTEL, assumed=True))
     pic = Picture(me, world.date, list(mine.divisions), contact, foreign, borders,
                   world.factories(me), list(mine.production), world, dict(intel), seen)
+    # A player sees every allied division on the map (its faction partners, its subjects and its
+    # overlord): fog audit row 4, the vision the LLM lacked.
+    pic.allies = allies_of(world, me)
+    pic.allied = {tag: list(world.countries[tag].divisions) for tag in sorted(pic.allies)
+                  if tag in world.countries and world.countries[tag].divisions}
     from . import battles as B
     from . import condition as C
 
@@ -946,35 +970,38 @@ def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
 
 
 def _foreign(world: World, country: CountryPicture, near: list[Division], intel: Intel) -> dict:
-    from . import intel as I
+    """Another country as its ledger row shows it (fog.py: the per-item NIntel thresholds of
+    00_defines.lua). Divisions: a range from 5% army, exact from 70%; template names from 30%,
+    template counts from 50% (exact 70%); factories from 10% civilian, exact from 50%. Its
+    production lines are never in the ledger (fog.NEVER)."""
+    from . import fog
 
-    out: dict = {"tag": country.tag, "intel": {
-        "army": band(intel.army), "civilian": band(intel.civilian),
+    seed = world.date or ""
+    tag = country.tag
+    out: dict = {"tag": tag, "intel": {
+        "army": band(intel.army), "civilian": band(intel.civilian, "civilian"),
         **({"assumed": True} if intel.assumed else {})}}
     total = len(country.divisions)
-    army = band(intel.army)
-    if army == "exact":
-        out["divisions"] = str(total)
-        out["templates"] = _templates(country.divisions)
-    elif army == "estimate":
-        out["divisions"] = at_least(I.shown(total, intel.army, f"{country.tag}|army|{world.date}"),
-                                    len(near))
+    shown = fog.show("divisions", total, tag, intel, seed)
+    if fog.untag(shown) == fog.HIDDEN:
+        out["divisions"] = f"at least {len(near)} seen" if near else fog.HIDDEN
     else:
-        out["divisions"] = f"at least {len(near)} seen" if near else "unknown"
-    factories = world.factories(country.tag)
-    civ = band(intel.civilian, "civilian")
-    if civ == "exact":
-        out["factories"] = factories
-        out["production"] = [{"equipment": line.equipment, "factories": line.factories}
-                             for line in sorted(country.production, key=lambda x: -x.factories)]
-    elif civ == "estimate":
-        out["factories"] = {k: I.shown(v, intel.civilian, f"{country.tag}|{k}|{world.date}",
-                                       "civilian") for k, v in factories.items()}
-        out["production"] = sorted({line.equipment for line in sorted(
-            country.production, key=lambda x: -x.factories)[:4]})
+        out["divisions"] = at_least(shown, len(near))
+    if fog.allowed("template_basic", intel):
+        counts = _templates(country.divisions)
+        if fog.allowed("template_units", intel):
+            # By name, not by count: an order by the true count would rank them (a leak).
+            out["templates"] = {name: fog.show("template_units", n, tag, intel, f"{seed}|{name}")
+                                for name, n in sorted(counts.items())}
+        else:
+            out["templates"] = sorted(counts)
+    factories = world.factories(tag)
+    if fog.allowed("factories", intel):
+        out["factories"] = {k: fog.show(f"factories.{k}", v, tag, intel, seed)
+                            for k, v in factories.items()}
     else:
-        out["factories"] = "unknown"
-        out["production"] = "unknown"
+        out["factories"] = fog.HIDDEN
+    out["production"] = fog.HIDDEN
     return out
 
 
@@ -983,13 +1010,17 @@ def at_least(shown: str, seen: int) -> str:
     "PER 0-32 (11 at the border)", a low end the screen itself contradicts."""
     if seen <= 0:
         return shown
-    m = re.fullmatch(r"(\d+)-(\d+)|~(\d+)", shown or "")
+    from . import fog
+
+    tagged = (shown or "").startswith(fog.OPEN)
+    m = re.fullmatch(r"(\d+)-(\d+)|~(\d+)", fog.untag(shown or ""))
     if not m:
         return shown
     low = int(m.group(1) or m.group(3))
     high = int(m.group(2) or m.group(3))
     low, high = max(low, seen), max(high, seen)
-    return f"{low}-{high}" if high > low else f"~{low}"
+    text = f"{low}-{high}" if high > low else f"~{low}"
+    return f"{fog.OPEN}{text}{fog.CLOSE}" if tagged else text
 
 
 def _templates(divisions: list[Division]) -> dict[str, int]:
@@ -1463,7 +1494,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     for s in order[:states]:
         lines.append("  " + _group_line(index, s, by_state[s], foe_by_neighbour.get(s)))
     if len(order) > states:
-        lines.append(f"  (+{len(order) - states} more states: inspect_world view=divisions)")
+        lines.append(f"  (+{len(order) - states} more states: look view=divisions)")
     for tag, info in _country_rows(pic, layer, countries, always):
         seen = len(pic.contact.get(tag, []))
         intel = info["intel"]
@@ -1810,12 +1841,22 @@ def _fit(data: dict, most: int) -> dict:
 BASE_TECH_COST, YEAR_AHEAD = 110.0, 2.0
 
 
+_TECH_COSTS: dict[int, tuple[object, dict]] = {}
+
+
 def _tech_costs(index) -> dict:
+    # Kept per index: the context re-parsed 26 technology files on every call (0.1 s each,
+    # twice per world-tree log pass).
+    held = _TECH_COSTS.get(id(index))
+    if held is not None and held[0] is index:
+        return held[1]
     try:
         ctx = index.mod_context()
-        return ctx._technologies(index.playset)  # noqa: SLF001 - the parsed tech list it memoises
+        found = ctx._technologies(index.playset)  # noqa: SLF001 - the parsed tech list
     except Exception:  # noqa: BLE001 - without the files no estimate
         return {}
+    _TECH_COSTS[id(index)] = (index, found)
+    return found
 
 
 def _research(data: dict, pic: Picture, index) -> dict:
@@ -1865,7 +1906,14 @@ def _foreign_division(d: Division, index, pic: Picture) -> dict:
     """A foreign division in contact, as a player sees it: where it stands and what it is. Its
     organisation and strength bars only when it is in a battle with one of the country's own (the
     battle window lists them); never its supply, entrenchment, experience or equipment."""
-    out = {"id": d.id, "country": d.country, "template": d.template,
+    from . import fog
+
+    # The template of a seen division shows from 30% army intel (ARMY_MIN_INTEL_TO_SHOW_BASIC_
+    # TEMPLATE_INFO, 00_defines.lua:4082); below it the counter is a division of unknown kind.
+    # An allied division is the player's to see in full.
+    allied = d.country in getattr(pic, "allies", ())
+    visible = allied or fog.allowed("template_basic", (pic.intel or {}).get(d.country))
+    out = {"id": d.id, "country": d.country, "template": d.template if visible else fog.HIDDEN,
            "state": _state_name(index, d.state), "province": d.province, "terrain": d.terrain}
     if d.key in pic.engaged and pic.world is not None:
         from . import battles as B
@@ -2030,6 +2078,8 @@ class WorldObserver:
         self._key: tuple | None = None
         self.world: World | None = None
         self.error: str | None = None
+        #: The newest save's intel ledger of ``me`` (fog.ledger), published to fog on each read.
+        self.ledger: dict[str, Intel] = {}
         self._names = None
         self._history = None
         self._rules = None
@@ -2068,10 +2118,23 @@ class WorldObserver:
                     self.faction_changes = faction_changes(before, faction_members(self.world))
                 self.error = None
                 self._record_fronts(self.world)
+                self._publish_ledger(self.world)
             except (OSError, ValueError) as exc:
                 self.error = str(exc)
             self._key = key
         return self.world
+
+    def _publish_ledger(self, world: World) -> None:
+        """Read the save's intel ledger of this country and publish it (fog.publish): every gate
+        in the process uses it until the next save (fog audit F1)."""
+        from . import fog
+
+        try:
+            self.ledger = fog.ledger(world, self.me)
+        except Exception as exc:  # noqa: BLE001 - without a ledger every foreign number is ???
+            self.ledger = {}
+            world.full_error = world.full_error or f"intel ledger: {type(exc).__name__}: {exc}"
+        fog.publish(self.me, self.ledger, world.date or "")
 
     def names(self):
         """The playset's division name lists (division_names.py), read once; None without one."""
@@ -2258,7 +2321,18 @@ class WorldObserver:
         world = self.refresh(state)
         if world is None:
             return None
-        return picture(world, self.me, intel_from(state), self.layer)
+        # One picture per save and ledger: the world tree asks a dozen views per pass, and each
+        # rebuilt the picture (20 ms on a 1941 save).
+        from . import fog
+
+        got = fog.published(self.me)
+        key = (self._key, id(world), id(got[0]) if got else None, id(self.layer))
+        memo = getattr(self, "_pic_memo", None)
+        if memo is not None and memo[0] == key:
+            return memo[1]
+        pic = picture(world, self.me, intel_from(state, self.me), self.layer)
+        self._pic_memo = (key, pic)
+        return pic
 
     def brief_lines(self, state: GameState) -> list[str]:
         from .front_orders import Standing
@@ -2478,7 +2552,12 @@ def real_gap(line: dict) -> bool | None:
     return not (short <= line.get("stock", 0) or (need and short < 0.01 * need))
 
 
-def intel_from(state: GameState) -> dict[str, Intel]:
-    raw = getattr(state, "intel", None) or {}
-    return {tag: Intel(**{k: v for k, v in values.items() if k in ("civilian", "army", "navy", "air")})
-            for tag, values in raw.items()}
+def intel_from(state: GameState, me: str | None = None) -> dict[str, Intel]:
+    """The intel every gate uses: the save's ledger as the last save read published it
+    (fog.publish). The mod's raw ``intel`` line is never used: it logs the same four numbers for
+    every target (fog audit F1). No ledger yet: nobody is known (every foreign number ???)."""
+    from . import fog
+
+    who = me or getattr(state, "country", None)
+    got = fog.published(who) if who else None
+    return dict(got[0]) if got else {}
