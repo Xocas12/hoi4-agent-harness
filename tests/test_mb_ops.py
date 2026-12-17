@@ -98,6 +98,58 @@ def test_every_leaf_is_the_compiled_order_body():
                      r'"state": "219"\}"', text)
 
 
+def test_domain_ops_with_a_json_schema_are_translated_not_crashed_on(monkeypatch, tmp_path):
+    """Tracks 8/9 give LIVE_OPS a JSON schema (a dict). The install used to splat each key into
+    Arg(*key) and die with a TypeError, so --live-channel lost the core ops too."""
+    import sys
+    import types
+
+    mod = types.ModuleType("hoi4_harness._t5_json")
+    mod.LIVE_OPS = [
+        mb_ops.LiveOp(name="posture", args_schema={
+            "type": "object", "required": ["state", "order"],
+            "properties": {"state": {"type": "integer"},
+                           "order": {"type": "string", "enum": ["hold", "push"]}}},
+            effect_body=lambda tag, a: f'log = "{a["state"]}-{a["order"]}"'),
+        mb_ops.LiveOp(name="recruit", args_schema={"count": {"type": "integer", "minimum": 0,
+                                                             "maximum": 3}},
+                      effect_body=lambda tag, a: f'log = "n{a["count"]}"'),
+        mb_ops.LiveOp(name="say", args_schema={"text": {"type": "string"}},
+                      effect_body=lambda tag, a: "log = \"x\""),
+    ]
+    monkeypatch.setitem(sys.modules, "hoi4_harness._t5_json", mod)
+    got = {o.name: o for o in mb_ops.collect_domain_ops(("_t5_json",))}
+    assert set(got) == {"_t5_json.posture", "_t5_json.recruit"}       # free text stays plan-only
+    posture = got["_t5_json.posture"]
+    assert [(a.name, a.table) for a in posture.args_schema] == [
+        ("state", "state"), ("order", "_t5_json.posture.order")]
+    assert got["_t5_json.recruit"].args_schema == (mb_ops.Arg("count", "count", 3),)
+    t = tables()
+    t.states = (5, 6)
+    ops = mb_ops.all_ops(fake_body, modules=("_t5_json",))
+    written = mb_ops.install(tmp_path, ["SOV"], t, ops)
+    text = (tmp_path / mb_ops.ops_file("SOV")).read_text(encoding="utf-8")
+    assert 'log = "6-push"' in text and 'log = "n3"' in text
+    installed, op_table = mb_ops.load_installed(tmp_path)
+    assert installed.extra["_t5_json.posture.order"] == ("hold", "push")
+    op, numbers = mb_ops.encode_installed("_t5_json.posture", {"state": 6, "order": "push"},
+                                          installed, op_table)
+    assert op == posture.op and numbers[:2] == [6, 2]
+    assert written
+
+
+def test_the_real_domain_modules_install_without_raising(tmp_path):
+    ops = mb_ops.all_ops(fake_body)
+    names = {o.name for o in ops}
+    assert "espionage.agency_branch" in names and "air_navy.an_naval_mission_priority" in names
+    # set_front_order again: core op 13 carries it (both doubled the script to 24 MB a country)
+    assert "front_orders.front_order" not in names and "front_order" in names
+    t = tables()
+    t.states = (5,)
+    mb_ops.install(tmp_path, ["SOV"], t, ops)
+    assert (tmp_path / mb_ops.ops_file("SOV")).exists()
+
+
 def test_dispatch_text_is_documented_script():
     ops = mb_ops.core_ops(fake_body)
     sov = mb_ops.dispatch_text("SOV", ops, tables())

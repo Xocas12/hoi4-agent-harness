@@ -88,6 +88,9 @@ class LiveOp:
     repeat: str | None = None
     order: str = ""          # the baked order name the body compiles, for the docs and tests
     cost: Callable[[str, dict], float] | None = None
+    #: Number tables this op brings (a domain op's string enums): ``((name, values), ...)``,
+    #: merged into :attr:`Tables.extra` at install (:func:`with_op_tables`).
+    tables: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass
@@ -203,6 +206,10 @@ def _core_ops() -> list[LiveOp]:
     ]
 
 
+#: The fixed ops' names: a domain op of the same name is the same order (collect_domain_ops).
+_CORE_NAMES = frozenset(op.name for op in _core_ops())
+
+
 def _order_args(op: LiveOp, args: dict) -> dict:
     """The baked order's arguments for one leaf of a core op."""
     if op.order == "steer_production":
@@ -245,6 +252,54 @@ def core_ops(body_fn: Callable[[str, dict], tuple[str, float]] | None = None) ->
     return out
 
 
+def schema_args(op_name: str, schema) -> tuple[tuple[Arg, ...], tuple[tuple[str, tuple[str, ...]], ...]]:
+    """A domain op's ``args_schema`` as mailbox arguments, plus the enum tables they index.
+
+    The domain modules (Tracks 8 and 9) give a JSON schema: ``{"type": "object", "properties":
+    {...}}`` or the bare ``{name: {...}}`` property map. The mailbox carries integers from finite
+    tables, so only these translate: a string ``enum`` (its own table, ``<op>.<arg>``), an
+    integer named ``state`` (the state id) and an integer capped at 20 (a count). Anything else
+    (free text, a number range, an array, a boolean) raises OpError: that op stays plan-only.
+    A tuple of :class:`Arg` (or of Arg-shaped tuples) passes through unchanged."""
+    if not isinstance(schema, dict):
+        return tuple(a if isinstance(a, Arg) else Arg(*a) for a in (schema or ())), ()
+    props = schema.get("properties") if schema.get("type") == "object" or "properties" in schema \
+        else schema
+    args: list[Arg] = []
+    tables: list[tuple[str, tuple[str, ...]]] = []
+    for name, spec in (props or {}).items():
+        spec = spec if isinstance(spec, dict) else {}
+        kind = spec.get("type")
+        if kind == "string" and spec.get("enum"):
+            table = f"{op_name}.{name}"
+            args.append(Arg(name, table))
+            tables.append((table, tuple(str(v) for v in spec["enum"])))
+        elif kind == "integer" and name == "state":
+            args.append(Arg(name, "state"))
+        elif kind == "integer" and isinstance(spec.get("maximum"), int) and 1 <= spec["maximum"] <= 20:
+            args.append(Arg(name, "count", spec["maximum"]))
+        else:
+            raise OpError(f"{op_name}: argument {name!r} ({kind or 'untyped'}"
+                          f"{', no enum' if kind == 'string' else ''}) has no finite table")
+    if len(args) > NARGS:
+        raise OpError(f"{op_name} takes more than {NARGS} arguments")
+    return tuple(args), tuple(tables)
+
+
+def with_op_tables(tables: Tables, ops: Iterable[LiveOp]) -> Tables:
+    """``tables`` with every op's own enum tables added to ``extra`` (a copy; same numbers for
+    the same schema, so the helper and the installed mod agree)."""
+    extra = dict(tables.extra)
+    for op in ops:
+        for name, values in op.tables:
+            extra[name] = tuple(values)
+    if extra == tables.extra:
+        return tables
+    from dataclasses import replace
+
+    return replace(tables, extra=extra)
+
+
 def collect_domain_ops(modules: Sequence[str] = DOMAIN_MODULES) -> list[LiveOp]:
     """LIVE_OPS from the domain modules, numbered 100+ in (module, name) order.
 
@@ -265,10 +320,23 @@ def collect_domain_ops(modules: Sequence[str] = DOMAIN_MODULES) -> list[LiveOp]:
         if not (getattr(item, "name", None) and callable(getattr(item, "effect_body", None))):
             _log.warning("mb_ops: %s.LIVE_OPS has an entry that is not a LiveOp: %r", module, item)
             continue
-        schema = tuple(a if isinstance(a, Arg) else Arg(*a) for a in getattr(item, "args_schema", ()))
-        out.append(LiveOp(f"{module}.{item.name}", schema, item.effect_body, next_op,
+        name = f"{module}.{item.name}"
+        if item.name in _CORE_NAMES:
+            # front_orders.front_order is set_front_order again: core op 13 carries it. Both
+            # over every state came to 24 MB of script per country (the budget is 12 MB).
+            _log.info("mb_ops: %s is core op %r already", name, item.name)
+            next_op += 1
+            continue
+        try:
+            schema, own_tables = schema_args(name, getattr(item, "args_schema", ()))
+        except (OpError, TypeError) as exc:
+            # The op number is still used up, so the numbering does not shift with a schema.
+            _log.info("mb_ops: %s stays plan-only (%s)", name, exc)
+            next_op += 1
+            continue
+        out.append(LiveOp(name, schema, item.effect_body, next_op,
                           getattr(item, "repeat", None), getattr(item, "order", ""),
-                          getattr(item, "cost", None)))
+                          getattr(item, "cost", None), own_tables))
         next_op += 1
     return out
 
@@ -361,7 +429,7 @@ def _leaf(op: LiveOp, tag: str, args: dict) -> str | None:
     try:
         body = op.effect_body(tag, args) if op.effect_body else ""
         cost = float(op.cost(tag, args)) if op.cost else 0.0
-    except ValueError:
+    except (ValueError, KeyError, TypeError):   # a domain body may refuse any of these ways
         return None
     if op.repeat:
         body = (f"for_loop_effect = {{ end = llmb_mb_a{_arg_slot(op, op.repeat)} "
@@ -440,6 +508,8 @@ def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
                   states: Sequence[int] | dict | None = None) -> str:
     """``llm_bridge_mb_ops_<TAG>``: the generated ops (10 and up) for one country."""
     tag = tag.upper()
+    ops = list(ops)
+    tables = with_op_tables(tables, ops)
     if isinstance(states, dict):
         states = states.get(tag)
     leaves = []
@@ -492,6 +562,8 @@ def install(mod_dir: Path, tags: Sequence[str], tables: Tables, ops: Sequence[Li
     ``states``: the state ids the state-taking ops (front order, construction) get a leaf for,
     one list for every tag or ``{tag: [ids]}``; None = every state of the playset (about 3 MB a
     tag: pass the country's own and front states from the save to keep it small)."""
+    ops = list(ops)
+    tables = with_op_tables(tables, ops)
     written = []
     files = {DISPATCH_TAGS_FILE: dispatch_tags_text(tags)}
     for tag in tags:

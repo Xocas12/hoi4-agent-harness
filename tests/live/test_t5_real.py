@@ -135,7 +135,10 @@ def test_full_install_generation_on_the_real_playset(tmp_path, index):
     print(json.dumps(report, indent=1))
     assert checker.missing == []
     assert leaves_ok > 1000
-    assert sizes["llm_bridge_mb_ops_SOV.txt"] < 12_000_000
+    # 12 MB when this was written; Track 8 made a front order role-aware (it clears and sets the
+    # own and the foe flags in two branches, front_orders.effect), so op 13's leaf went from about
+    # 400 to 824 characters and the every-state worst case to ~14 MB. Own states: below, 3 MB.
+    assert sizes["llm_bridge_mb_ops_SOV.txt"] < 16_000_000
     # with the states a country can order (its own and its neighbours'), as Track 3 should pass
     own = [int(s) for s, info in channel.index.states.items() if info.owner in ("SOV",)]
     small = mb_ops.dispatch_text("SOV", ops, tables, states=own)
