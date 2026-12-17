@@ -990,8 +990,9 @@ def _foreign(world: World, country: CountryPicture, near: list[Division], intel:
     if fog.allowed("template_basic", intel):
         counts = _templates(country.divisions)
         if fog.allowed("template_units", intel):
+            # By name, not by count: an order by the true count would rank them (a leak).
             out["templates"] = {name: fog.show("template_units", n, tag, intel, f"{seed}|{name}")
-                                for name, n in counts.items()}
+                                for name, n in sorted(counts.items())}
         else:
             out["templates"] = sorted(counts)
     factories = world.factories(tag)
@@ -1840,12 +1841,22 @@ def _fit(data: dict, most: int) -> dict:
 BASE_TECH_COST, YEAR_AHEAD = 110.0, 2.0
 
 
+_TECH_COSTS: dict[int, tuple[object, dict]] = {}
+
+
 def _tech_costs(index) -> dict:
+    # Kept per index: the context re-parsed 26 technology files on every call (0.1 s each,
+    # twice per world-tree log pass).
+    held = _TECH_COSTS.get(id(index))
+    if held is not None and held[0] is index:
+        return held[1]
     try:
         ctx = index.mod_context()
-        return ctx._technologies(index.playset)  # noqa: SLF001 - the parsed tech list it memoises
+        found = ctx._technologies(index.playset)  # noqa: SLF001 - the parsed tech list
     except Exception:  # noqa: BLE001 - without the files no estimate
         return {}
+    _TECH_COSTS[id(index)] = (index, found)
+    return found
 
 
 def _research(data: dict, pic: Picture, index) -> dict:
@@ -2310,7 +2321,18 @@ class WorldObserver:
         world = self.refresh(state)
         if world is None:
             return None
-        return picture(world, self.me, intel_from(state, self.me), self.layer)
+        # One picture per save and ledger: the world tree asks a dozen views per pass, and each
+        # rebuilt the picture (20 ms on a 1941 save).
+        from . import fog
+
+        got = fog.published(self.me)
+        key = (self._key, id(world), id(got[0]) if got else None, id(self.layer))
+        memo = getattr(self, "_pic_memo", None)
+        if memo is not None and memo[0] == key:
+            return memo[1]
+        pic = picture(world, self.me, intel_from(state, self.me), self.layer)
+        self._pic_memo = (key, pic)
+        return pic
 
     def brief_lines(self, state: GameState) -> list[str]:
         from .front_orders import Standing

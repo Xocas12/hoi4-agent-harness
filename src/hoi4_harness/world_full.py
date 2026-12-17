@@ -809,6 +809,11 @@ def view_diplomacy(full: FullWorld, me: str, tag: str | None, intel, limit: int)
         return {"view": "diplomacy", "tag": tag, "known": False,
                 "note": "not a neighbour, an enemy, a faction partner or the person's country in this save"}
     wars = {other: rel["war"] for other, rel in country.relations.items() if "war" in rel}
+    if tag != me:
+        # Another country's wars: whom and since when are public; casualties and war score of
+        # a war the reader is not in are not (the war screen shows the reader's own wars).
+        wars = {other: (war if other == me else {k: v for k, v in war.items() if k == "since"})
+                if isinstance(war, dict) else war for other, war in wars.items()}
     treaties = {other: {k: v for k, v in rel.items() if k not in ("opinion", "attitude", "war")}
                 for other, rel in country.relations.items()
                 if set(rel) - {"opinion", "attitude", "war"}}
@@ -841,9 +846,11 @@ def view_politics(full: FullWorld, me: str, tag: str | None, intel) -> dict:
            "intel": _note(intel, tag, "civilian")}
     # Ideas (laws, spirits, advisors) show at any intel: INTEL_TO_SHOW_IDEAS = 0.0
     # (00_defines.lua:4069); party support is on the diplomacy screen for anyone.
-    if fog.allowed("ideas", intel.get(tag)):
-        out.update(parties=pol["parties"], leaders=pol["leaders"], laws=ideas["laws"],
-                   spirits=ideas["spirits"], advisors=ideas["advisors"])
+    got = intel.get(tag)
+    if fog.allowed("ideas", got):
+        parties = {k: fog.show("ideas", v, tag, got, _SEED["date"]) for k, v in pol["parties"].items()}
+        out.update(parties=parties, leaders=pol["leaders"], laws=ideas["laws"], spirits=ideas["spirits"],
+                   advisors=ideas["advisors"])
     return out
 
 
@@ -876,7 +883,8 @@ def view_navy(full: FullWorld, me: str, tag: str | None, intel, limit: int) -> d
            "ships": _shown(intel, tag, "ships", total),
            "task_forces": _shown(intel, tag, "task_forces", len(fleets))}
     if fog.allowed("ship_types", got):
-        out["by_type"] = {k: _shown(intel, tag, "ship_types", v, k) for k, v in ships.items()}
+        # By name: the own view's order by count would rank another country's ships (a leak).
+        out["by_type"] = {k: _shown(intel, tag, "ship_types", v, k) for k, v in sorted(ships.items())}
     elif fog.allowed("ship_categories", got) and ships:
         out["types_seen"] = sorted(ships)
     return out
@@ -899,7 +907,8 @@ def view_air(full: FullWorld, me: str, tag: str | None, intel, limit: int) -> di
     out = {"view": "air", "tag": tag, "intel": _note(intel, tag, "air"),
            "air_wings": _shown(intel, tag, "air_wings", len(wings))}
     if fog.allowed("wing_types", got):
-        out["planes_by_type"] = {k: _shown(intel, tag, "wing_types", v, k) for k, v in by_type.items()}
+        out["planes_by_type"] = {k: _shown(intel, tag, "wing_types", v, k)
+                                 for k, v in sorted(by_type.items())}
     elif fog.allowed("wing_classes", got) and by_type:
         out["types_seen"] = sorted(by_type)
     return out
@@ -924,8 +933,9 @@ def view_economy(full: FullWorld, me: str, tag: str | None, intel, production) -
            + _note(intel, tag, "civilian")}
     # The ledger's own rows: stockpile (army), manpower, fuel, convoys (civilian).
     if fog.allowed("stockpile", got):
+        # By name (the reader keeps them by amount: the top six by the true amount would rank them).
         out["stockpile"] = {k: _shown(intel, tag, "stockpile", v, k)
-                            for k, v in list(country.stockpile.items())[:6]}
+                            for k, v in sorted(country.stockpile.items())[:15]}
     else:
         out["stockpile"] = fog.show("stockpile", 0, tag, got, _SEED["date"])
     manpower = (econ.get("manpower") or {}).get("available")
@@ -974,8 +984,8 @@ def view_research_of(full: FullWorld, me: str, tag: str, intel) -> dict:
     got = intel.get(tag)
     research = country.research
     out: dict = {"view": "research", "tag": tag, "intel": _note(intel, tag, "civilian")}
-    out["technologies_researched"] = (str(research.get("researched", 0))
-                                      if fog.allowed("tech_count", got) else fog.HIDDEN)
+    out["technologies_researched"] = fog.show("tech_count", research.get("researched", 0), tag, got,
+                                              _SEED["date"])
     if fog.allowed("researched", got):
         out["latest_researched"] = list(research.get("latest") or [])
     if fog.allowed("researching", got):

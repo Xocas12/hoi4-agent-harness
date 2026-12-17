@@ -300,6 +300,14 @@ class Sources:
 
     def alive(self) -> list[str]:
         """Every country on the map: it has an army or owns a state."""
+        held = self.__dict__.get("_alive")
+        if held is not None:
+            return list(held)
+        found = self._alive_of()
+        self.__dict__["_alive"] = found
+        return list(found)
+
+    def _alive_of(self) -> list[str]:
         tags = set()
         if self.public is not None:
             tags |= {t for t in self.public.countries if self.public.alive(t)}
@@ -641,16 +649,27 @@ def occupation_section(c: Sources) -> Section:
         rows = data.pop(key, None) or []
         lines.append(f"{key}: {len(rows)}")
         calm: list[str] = []
+        groups: dict[str, list[str]] = {}
         for row in rows:
             if not isinstance(row, dict):
                 calm.append(str(row))
                 continue
             label = c.state_name(row.get("state"))
             if (row.get("resistance") or 0) or (row.get("compliance") or 0) or row.get("active"):
-                rest = {k: v for k, v in row.items() if k != "state"}
-                lines.append(f"- {label}: {_inline(rest)}")
+                # One short entry per state, grouped by who holds it (the long form was 20k
+                # characters for SOV in 1941): resistance now/target, its speed, compliance.
+                cell = (f"{label} r{_s(row.get('resistance'))}/{_s(row.get('target'))}"
+                        + (f" ({_s(row.get('speed'))}/day)" if row.get("speed") else "")
+                        + f" c{_s(row.get('compliance'))}")
+                holder = row.get("held_by") or row.get("owner") or "?"
+                groups.setdefault(str(holder), []).append(cell)
             else:
                 calm.append(label + (f" ({row['owner']})" if row.get("owner") else ""))
+        for holder, cells in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+            lines.append(f"- held by {holder} ({len(cells)}): " + ", ".join(cells))
+        if groups:
+            lines.insert(len(lines) - len(groups), "  (state r<resistance>/<target> (<change a day>) "
+                         "c<compliance>)")
         if calm:
             lines.append("- no resistance or compliance yet: " + ", ".join(calm[:80])
                          + (f" (+{len(calm) - 80} more)" if len(calm) > 80 else ""))
@@ -885,21 +904,37 @@ def _facts_about(c: Sources) -> dict[str, dict]:
     world = c.public
     out: dict[str, dict] = {}
     pairs = _war_pairs(c)
+    # One pass over the states and the pairs (it was one pass per country: 0.13 s a log pass).
+    owned_by: dict[str, int] = {}
+    held_by: dict[str, int] = {}
+    for state in (c.world.states.values() if c.world is not None else ()):
+        owned_by[state.owner] = owned_by.get(state.owner, 0) + 1
+        holder = state.controller or state.owner
+        held_by[holder] = held_by.get(holder, 0) + 1
+    enemies: dict[str, set[str]] = {}
+    for a, b in pairs:
+        enemies.setdefault(a, set()).add(b)
+        enemies.setdefault(b, set()).add(a)
+    overlords = {second: first for (kind, first, second) in (world.relations if world else {})
+                 if kind == "puppet"}
     for tag in c.alive():
         country = world.countries.get(tag) if world is not None else None
         faction = next((name for name, _, members in (world.factions if world else []) if tag in members), "")
-        overlord = next((first for (kind, first, second) in (world.relations if world else {})
-                         if kind == "puppet" and second == tag), "")
-        wars = sorted({b if a == tag else a for a, b in pairs if tag in (a, b)})
-        owned = controlled = 0
-        if c.world is not None:
-            for state in c.world.states.values():
-                owned += state.owner == tag
-                controlled += (state.controller or state.owner) == tag
+        overlord = overlords.get(tag, "")
+        wars = sorted(enemies.get(tag, ()))
+        owned, controlled = owned_by.get(tag, 0), held_by.get(tag, 0)
         out[tag] = {"country": country, "faction": faction, "overlord": overlord, "wars": wars,
                     "owned": owned, "controlled": controlled,
                     "divisions": getattr(country, "divisions", 0) if country else 0}
     return out
+
+
+def _few(tags: list[str], most: int = 5) -> str:
+    """A tag list for one table cell: the first ``most`` and how many more (world/wars.md has
+    every war in full)."""
+    if not tags:
+        return "-"
+    return ", ".join(tags[:most]) + (f" +{len(tags) - most} more" if len(tags) > most else "")
 
 
 def countries_section(c: Sources, about: dict[str, dict]) -> Section:
@@ -927,7 +962,7 @@ def countries_section(c: Sources, about: dict[str, dict]) -> Section:
             f"{tag} {c.plain(tag)}"
             + (" (YOU)" if tag == c.me else " (the person)" if tag == c.player else ""),
             ideology, info["faction"] or "-", info["overlord"] or "-",
-            ", ".join(info["wars"]) or "-", divisions, factories, states,
+            _few(info["wars"]), divisions, factories, states,
             (_focus_shown(c, tag, country)[0] or ("-" if tag == c.me else "???"))]))
         sec.facts[f"{c.name(tag)} exists"] = True
         if ideology != "?":
@@ -938,6 +973,37 @@ def countries_section(c: Sources, about: dict[str, dict]) -> Section:
             sec.facts[f"{c.name(tag)} is a subject of {c.name(info['overlord'])}"] = True
         if tag in watched and _focus_shown(c, tag, country)[0]:
             sec.facts[f"focus of {c.name(tag)}"] = _focus_shown(c, tag, country)[0]
+    return sec
+
+
+def strength_section(c: Sources, about: dict[str, dict]) -> Section:
+    """world/strength.md: the military balance the ledger screen gives, one row per country that
+    matters, every foreign number through fog.show (the same seeds as the country pages)."""
+    what = ("army, industry, navy, air, manpower and fuel of the countries that matter, as your "
+            "intel shows them")
+    if c.pic is None:
+        return _missing("world/strength.md", "Strength", what, "save", NO_SAVE)
+    lines = ["Columns: country | divisions | factories civ/mil/dock | ships | air wings | manpower | "
+             "fuel. Others are what your intel ledger shows (a range or ???); yours are exact.", ""]
+    sec = Section("world/strength.md", "Strength", what, "save", c.save_date, lines)
+    for tag in [c.me] + [t for t in c.watched() if t in about][:24]:
+        if tag == c.me:
+            navy = c.view("navy") or {}
+            air = c.view("air") or {}
+            econ = c.view("economy") or {}
+            row = [str(len(c.pic.own)),
+                   "/".join(str(c.pic.industry.get(k, "?")) for k in ("civ", "mil", "dock")),
+                   str(navy.get("ships", "?")), str(len(air.get("wings") or [])),
+                   str((econ.get("manpower") or {}).get("available", "?")),
+                   str((econ.get("fuel") or {}).get("stock", "?"))]
+        else:
+            navy = c.foreign_view("navy", tag) or {}
+            air = c.foreign_view("air", tag) or {}
+            econ = c.foreign_view("economy", tag) or {}
+            row = [_shown_army(c, tag, about[tag]["divisions"]), _shown_factories(c, tag),
+                   str(navy.get("ships", "???")), str(air.get("air_wings", "???")),
+                   str(econ.get("manpower", "???")), str(econ.get("fuel", "???"))]
+        lines.append(" | ".join([f"{tag} {c.plain(tag)}" + (" (YOU)" if tag == c.me else "")] + row))
     return sec
 
 
@@ -965,7 +1031,54 @@ def map_section(c: Sources, about: dict[str, dict]) -> Section:
     return sec
 
 
+#: Country page budgets (PLAN Track 1 item 6): Tier A pages (the countries that matter now) at
+#: most 6,000 characters, every other page 1,500.
+TIER_A_CHARS, TIER_B_CHARS = 6000, 1500
+#: At most this many Tier A pages.
+TIER_A_MOST = 16
+
+
+def tier_a(c: Sources) -> list[str]:
+    """The countries whose pages are in full: the person, the countries in contact or across a
+    border, faction partners, then the majors; at most TIER_A_MOST. (tiers.py decides what goes
+    in the prompt; this decides how long a page on disk is.)"""
+    held = c.__dict__.get("_tier_a")
+    if held is not None:
+        return held
+    out = [c.player]
+    if c.pic is not None:
+        out += sorted(c.pic.contact, key=lambda t: -len(c.pic.contact[t]))
+        out += sorted({holder for holder, _ in c.pic.borders.values()})
+        out += sorted(getattr(c.pic, "allies", ()) or ())
+    alive = set(c.alive())
+    out += [t for t in MAJORS if not alive or t in alive]
+    found = [t for t in dict.fromkeys(out) if t and t != c.me][:TIER_A_MOST]
+    c.__dict__["_tier_a"] = found
+    return found
+
+
+def _fit(lines: list[str], budget: int, tag: str) -> list[str]:
+    """``lines`` cut to ``budget`` characters, saying where the rest is."""
+    out, used = [], 0
+    for line in lines:
+        if used + len(line) + 1 > budget - 120:
+            out.append(f"(page cut at {budget:,} characters: look view=public id={tag} for every "
+                       f"public fact, look view=country id={tag} for its army)")
+            break
+        out.append(line)
+        used += len(line) + 1
+    return out
+
+
 def country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> Section:
+    sec = _country_page(c, tag, info, public_facts)
+    if tag != c.me:
+        budget = TIER_A_CHARS if tag in tier_a(c) else TIER_B_CHARS
+        sec.lines[:] = _fit(sec.lines, budget - len(sec.title) - 80, tag)
+    return sec
+
+
+def _country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> Section:
     country = info["country"]
     title = c.name(tag) + (" (YOU)" if tag == c.me else " (the other player, a person)"
                            if tag == c.player else "")
@@ -975,7 +1088,9 @@ def country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> S
     ideology = getattr(country, "ruling_party", "") or "?"
     lines.append(f"ruling ideology: {ideology} | faction: {info['faction'] or 'none'}"
                  + (f" | subject of {c.name(info['overlord'])}" if info["overlord"] else ""))
-    lines.append("at war with: " + (", ".join(c.name(t) for t in info["wars"]) or "nobody"))
+    wars = info["wars"]
+    lines.append("at war with: " + (", ".join(c.name(t) for t in wars[:8]) or "nobody")
+                 + (f" and {len(wars) - 8} more (world/wars.md)" if len(wars) > 8 else ""))
     if tag == c.me:
         lines.append("This is your country: the you/ files have it in full.")
     else:
@@ -993,7 +1108,7 @@ def country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> S
                                          ("navy", "navy", got.navy), ("air", "air", got.air))))
         lines.append(f"divisions: {_shown_army(c, tag, info['divisions'])} | factories civ/mil/dock: "
                      f"{_shown_factories(c, tag)}")
-        detailed = (c.pic is not None and tag in c.pic.foreign)
+        detailed = (c.pic is not None and tag in c.pic.foreign and tag in tier_a(c))
         if detailed:
             seen = c.foreign_view("country", tag, limit=20) or {}
             for key in ("templates", "production"):
@@ -1001,9 +1116,20 @@ def country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> S
                     lines.append(f"{key}: {_inline(seen[key])}")
             contact = seen.get("in_contact") or []
             if contact:
-                lines += [f"divisions in contact with you ({len(c.pic.contact.get(tag, []))}):"]
-                keys = ("template", "state", "terrain", "org", "strength")
-                lines += ["- " + _inline({k: d.get(k) for k in keys if k in d}) for d in contact]
+                # Aggregated by template and state (PLAN Track 1 item 6): 26 lines of the same
+                # "Paratroopers; Chelyabinsk" became one.
+                lines += [f"divisions in contact with you ({len(c.pic.contact.get(tag, []))}), "
+                          "by template and state:"]
+                counted: dict[tuple, int] = {}
+                for d in contact:
+                    key = (d.get("template"), d.get("state"))
+                    counted[key] = counted.get(key, 0) + 1
+                lines += [f"- {n} x {tpl} in {state}" for (tpl, state), n in
+                          sorted(counted.items(), key=lambda kv: -kv[1])]
+                fighting = [d for d in contact if d.get("in_battle_with_yours")]
+                keys = ("template", "state", "org_pct", "strength_pct")
+                lines += ["- in battle with yours: " + _inline({k: d.get(k) for k in keys if k in d})
+                          for d in fighting[:8]]
             for view, heading in (("politics", "Politics"),
                                   ("economy", "Stockpile, manpower, fuel, convoys"),
                                   ("research", "Research and doctrines"), ("navy", "Navy"),
@@ -1019,9 +1145,8 @@ def country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> S
                 if body:
                     lines += ["", f"## {heading} (as your intel shows it)"] + body
         else:
-            lines.append("not read in detail: the save reader parses your country, the other player, "
-                         "your enemies, neighbours and faction partners (16 countries). Its navy, air "
-                         "force, laws and stockpile are not in this file.")
+            lines.append(f"short page: look view=navy|air|economy|politics|research id={tag} for what "
+                         "your intel shows of it (the save reader parses 16 countries in detail).")
     current, completed = _focus_shown(c, tag, country) if country is not None else ("", [])
     if country is not None and (country.focus or country.completed):
         lines += ["", "## National focus (the tree is the game's; what is taken shows from 50% "
@@ -1074,6 +1199,15 @@ def _events(c: Sources) -> list[tuple[str, str, str, str]]:
     thing on one day (146 states changing hands in a peace) folded into one entry."""
     if c.state is None:
         return []
+    held = c.__dict__.get("_events_memo")
+    if held is not None:
+        return held
+    out = _events_of(c)
+    c.__dict__["_events_memo"] = out
+    return out
+
+
+def _events_of(c: Sources) -> list[tuple[str, str, str, str]]:
     groups: dict[tuple[str, str, str], list[str]] = {}
     severity: dict[tuple[str, str, str], str] = {}
     for event in getattr(c.state, "events", []) or []:
@@ -1132,6 +1266,15 @@ _BRIEF_ALERTS = ("Army condition:", "YOUR divisions cut off", "Economy check", "
 
 def alerts(c: Sources) -> list[str]:
     """What the game's alert strip would show, from what the readers already know."""
+    held = c.__dict__.get("_alerts_memo")
+    if held is not None:
+        return list(held)
+    out = _alerts_of(c)
+    c.__dict__["_alerts_memo"] = list(out)
+    return out
+
+
+def _alerts_of(c: Sources) -> list[str]:
     out: list[str] = []
     st = c.state
     age = days_between(c.save_date, c.log_date) if c.save_date and c.log_date else None
@@ -1331,6 +1474,7 @@ def sections(c: Sources, cache: dict | None = None, signature: object = None) ->
         about = {}
         c.notes.append(f"countries: {type(exc).__name__}: {exc}")
     add(countries_section, about)
+    add(strength_section, about)
     add(map_section, about)
     add(events_section)
     if c.public is not None:
@@ -1350,7 +1494,36 @@ def sections(c: Sources, cache: dict | None = None, signature: object = None) ->
                 continue
             mine = [f for f in known if f"({tag})" in f or f"({tag}," in f]
             add(country_page, tag, info, mine)
-    return built
+    return [part for sec in built for part in split_long(sec)]
+
+
+def split_long(sec: Section, size: int = PAGE_CHARS) -> list[Section]:
+    """A section over ``size`` characters as ``path`` plus ``<stem>-2.md``, ``-3`` ...: no file
+    of the tree is over PAGE_CHARS (12,000), so a Read of any file is one look."""
+    if len(sec.text()) <= size:
+        return [sec]
+    parts: list[list[str]] = [[]]
+    used = 0
+    budget = size - 600
+    for line in sec.lines:
+        if used + len(line) + 1 > budget and parts[-1]:
+            parts.append([])
+            used = 0
+        if len(line) > budget:
+            line = line[:budget - 20] + " ... (cut)"
+        parts[-1].append(line)
+        used += len(line) + 1
+    stem = sec.path[:-3] if sec.path.endswith(".md") else sec.path
+    names = [sec.path] + [f"{stem}-{i}.md" for i in range(2, len(parts) + 1)]
+    out = []
+    for i, (name, lines) in enumerate(zip(names, parts, strict=True)):
+        tail = [f"(continued in {names[i + 1]})"] if i + 1 < len(names) else []
+        part = Section(name, sec.title + (f" (part {i + 1})" if i else ""), sec.what, sec.source,
+                       sec.asof, lines + tail, ok=sec.ok)
+        if i == 0:
+            part.facts, part.tol = sec.facts, sec.tol
+        out.append(part)
+    return out
 
 
 # --- changes ------------------------------------------------------------------------------------
@@ -1654,7 +1827,6 @@ class WorldFile:
 
                         fog.publish(self.me, self._ledger, getattr(world, "date", "") or "")
                     self._save_key = key
-                    self.save_reads += 1
             except Exception as exc:  # noqa: BLE001
                 src.notes.append(f"public world: {type(exc).__name__}: {exc}")
         src.public = self._public
@@ -1895,7 +2067,7 @@ class WorldFile:
             total = sum(len(texts[s.path]) for s in pages)
             lines += ["", f"## Countries ({len(pages)} pages, countries/<TAG>.md, ~{tokens(total):,} tokens "
                       "in all; every country is one line in world/countries.md)"]
-            by_tag = {s.path[len("countries/"):-3]: s for s in pages}
+            by_tag = {s.path[len("countries/"):-3]: s for s in pages if "-" not in s.path[len("countries/"):]}
             watched = [t for t in src.watched() if t in by_tag]
             for tag in watched[:24]:
                 sec = by_tag[tag]
@@ -1913,7 +2085,8 @@ class WorldFile:
                   "(divisions, odds, state id=..., public id=TAG, ...) still answer from the save."]
         text = "\n".join(lines) + "\n"
         if len(text) > INDEX_CHARS:
-            text = text[:INDEX_CHARS].rsplit("\n", 1)[0] + f"\n(index cut at {INDEX_CHARS:,} characters)\n"
+            note = f"\n(index cut at {INDEX_CHARS:,} characters)\n"
+            text = text[:INDEX_CHARS - len(note)].rsplit("\n", 1)[0] + note
         return text
 
     # -- reading it back -------------------------------------------------------------------

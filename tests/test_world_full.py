@@ -431,7 +431,7 @@ def test_politics_laws_spirits_advisors_and_leaders(save, grid):
 def test_politics_of_another_country_follows_civilian_intel(save, grid):
     world = world_of(save, grid)
     exact = ask(world, grid, "politics", "GER", EXACT)
-    assert exact["parties"]["fascism"] == 62.0 and exact["laws"] == ["war_economy"]
+    assert exact["parties"]["fascism"] == "62" and exact["laws"] == ["war_economy"]
     assert exact["spirits"] == ["GER_four_year_plan"]
     # Ideas show at any intel: INTEL_TO_SHOW_IDEAS = 0.0 (00_defines.lua NIntel, fog.py); the
     # 70% gate on spirits was stricter than the game (fog audit row 26).
