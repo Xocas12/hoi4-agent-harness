@@ -164,6 +164,13 @@ class Rig:
         # The ``world`` view's own builder (world_file_view.default_out_dir) also writes inside
         # the rig, never under %LOCALAPPDATA% (12-17 review).
         env["HOI4_WORLD_FILE_DIR"] = str(self.root / "world-file")
+        # The children run ``python -m hoi4_harness.cli``: put this checkout's src first, so they
+        # run the code that launched them and not whatever copy is installed (an editable install
+        # of an older checkout had no ``baked`` command on 12-17, #321).
+        src = REPO / "src"
+        rest = [p for p in env.get("PYTHONPATH", "").split(os.pathsep)
+                if p and Path(p).resolve() != src.resolve()]
+        env["PYTHONPATH"] = os.pathsep.join([str(src), *rest])
         return env
 
     @property
@@ -1547,6 +1554,12 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+def _tail(path: Path, n: int) -> str:
+    """The last ``n`` non-blank lines of a text file ("" when it cannot be read)."""
+    lines = [line for line in (_read_text(path) or "").splitlines() if line.strip()]
+    return "\n".join(lines[-n:])
+
+
 def _set_rig_setting(rig: Rig, key: str, value: str | None) -> None:
     """Set (or, with None, drop) a top-level key in the RIG's settings.txt only."""
     path = rig.user / "settings.txt"
@@ -2069,6 +2082,8 @@ class Night:
         self.relaunches: list[dict] = []
         self.watchdog_failures: list[str] = []
         self.shot_failures: list[str] = []
+        #: Each responder's PID by tag (start_responders), so a wait can tell a dead one.
+        self.responder_pids: dict[str, int] = {}
         #: No launch after this time: every launch (relaunches included) first waits for
         #: IDLE_NEEDED_S of no input, and gives up when the night ends.
         self.until: dt.datetime | None = (_clock_time(ops.now(), args.until)
@@ -2186,6 +2201,7 @@ class Night:
                                   game_dir=self.args.game_dir,
                                   live_channel=getattr(self.args, "live_channel", False),
                                   spend_cap_usd=getattr(self.args, "spend_cap_usd", None))
+            self.responder_pids[tag.upper()] = pid
             self.log(f"rig: responder {tag} (vs {player}) pid {pid}")
 
     def responders_ready(self) -> list[str]:
@@ -2194,11 +2210,35 @@ class Night:
         return [tag for tag in self.responder_tags()
                 if "chat open:" in (_read_text(self.rig.evidence / f"baked-{tag}.out") or "")]
 
+    def responders_gone(self) -> list[str]:
+        """The started responders whose process has exited."""
+        return [tag for tag, pid in self.responder_pids.items() if self.ops.image_of(pid) is None]
+
     def wait_responders(self, cap_s: float = RESPONDER_READY_S) -> list[str]:
-        """Wait (at most ``cap_s``) until every responder is ready; the tags that are not."""
+        """Wait (at most ``cap_s``) until every responder is ready; the tags that are not.
+        A responder that exited before it was ready never will be: once every responder is
+        either ready or gone, the wait ends and each dead one's output tail is logged (#321)."""
         want = set(self.responder_tags())
-        _wait(self.ops, cap_s, WATCH_EVERY_S, lambda: want <= set(self.responders_ready()))
-        return sorted(want - set(self.responders_ready()))
+
+        def settled() -> bool:
+            ready = set(self.responders_ready())
+            if want <= ready:
+                return True
+            return bool(self.responder_pids) and want - ready <= set(self.responders_gone())
+
+        _wait(self.ops, cap_s, WATCH_EVERY_S, settled)
+        not_ready = sorted(want - set(self.responders_ready()))
+        gone = set(self.responders_gone())
+        for tag in not_ready:
+            if tag not in gone:
+                continue
+            pid = self.responder_pids[tag]
+            self.book.mark(pid, "exited")
+            out = self.rig.evidence / f"baked-{tag}.out"
+            tail = _tail(out, 15) or "(no output)"
+            self.log(f"rig: responder {tag} (pid {pid}) exited before its chat opened; "
+                     f"last lines of {out}:\n{tail}")
+        return not_ready
 
     def install_problems(self) -> list[str]:
         """What the game would miss at launch: each responder's plan file and, with
