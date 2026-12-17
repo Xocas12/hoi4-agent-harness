@@ -91,9 +91,13 @@ def test_tier_a_stays_under_6000_with_a_world_war(tmp_path):
     notes = [f"war: E{n:02d} declared war on GER" for n in range(10)] + [f"note {n}" * 20 for n in range(40)]
     live = "## Germany (GER) -- 1941-05-13\nPP 152 (net +2.1/day over 7 days)\n" + "\n".join(
         f"Production: line {n} " + "x" * 80 for n in range(30))
-    intel = {f"E{n:02d}": {"army": 0.9} for n in range(33)}
+    from hoi4_harness import fog
+    from hoi4_harness.world import Intel
+
+    # The ledger the save published (fog.intel_for), not an intel mapping passed in (F1).
+    fog.publish(ME, {f"E{n:02d}": Intel(army=0.9) for n in range(33)}, "1941-05-01")
     text, cursor = tiers.build_tier_a(reader.poll(), live, Watch(public_world()), 0, notes,
-                                      {"GER": "Germany"}, intel=intel)
+                                      {"GER": "Germany"}, intel=None)
     assert len(text) <= tiers.TIER_A_CHARS
     assert cursor == reader.snapshot().seq and len(reader.snapshot().changes_since(0)) == 200
     assert text.startswith("NOW, live from the game (1941-05-13). The save is from 1941-05-01 "
@@ -272,3 +276,35 @@ def test_without_the_live_reader_the_live_brief_gives_the_date_and_the_wars():
     assert "Wars:\nAT WAR with SOV since 1941-06-22 (enemy divisions 150-260" in text
     assert "Your country (live):\nPP 960 | stability 100%\nResearch: aa_cannon_2" in text
     assert cursor == 0
+
+
+def test_tier_a_war_lines_gate_by_the_ledger_not_the_mods_raw_intel_line(tmp_path):
+    """Review of prog/t1-fog-tree: tier A read the mod's raw intel line, which carries one set
+    of four numbers for every target. Only the published save ledger gates the divisions."""
+    from hoi4_harness import fog
+    from hoi4_harness.world import Intel
+
+    raw = {f"E{n:02d}": {"army": 0.9} for n in range(33)}       # what the mod line would say
+    text, _ = tiers.build_tier_a(big_reader(tmp_path).poll(), None, Watch(public_world()), 0, [],
+                                 {}, intel=raw)
+    wars = text.split("Wars:\n", 1)[1].split("\nFront:", 1)[0].splitlines()
+    assert wars[0] == "E02 (border): 2% to surrender; divisions unknown"
+    fog.publish(ME, {"E02": Intel(army=0.9)}, "1941-05-01")
+    text, _ = tiers.build_tier_a(big_reader(tmp_path).poll(), None, Watch(public_world()), 0, [],
+                                 {}, intel={})
+    assert "E02 (border): 2% to surrender; divisions 12" in text
+
+
+def test_the_live_view_hands_out_the_ledger_not_the_raw_intel_line(tmp_path):
+    from hoi4_harness import fog
+    from hoi4_harness.baked import LiveView
+    from hoi4_harness.world import Intel
+
+    log = tmp_path / "game.log"
+    log.write_text("[10:00:00][1941.05.12.12]: LLMB|v5|intel|tag=GER|of=ROM|civ=37.4|army=21.6"
+                   "|navy=18.75|air=24.3\n", encoding="utf-8")
+    view = LiveView(log, "GER")
+    view.state()
+    assert view.intel == {}                                     # no save ledger: nothing known
+    fog.publish("GER", {"SOV": Intel(army=0.59)}, "1941-05-01")
+    assert view.intel == {"SOV": {"civilian": None, "army": 0.59, "navy": None, "air": None}}
