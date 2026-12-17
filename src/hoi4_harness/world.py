@@ -1665,7 +1665,8 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
             {"state": s, "name": _state_name(index, s), "held_by": h, "terrain": t}
             for s, (h, t) in sorted(pic.borders.items(), key=lambda kv: (kv[1][0], kv[0]))][:limit]}
     return {"error": f"unknown view {view!r}: divisions, battles, fronts, state, country, borders, "
-                     + ", ".join(world_full.NEW_VIEWS)}
+                     + ", ".join(world_full.NEW_VIEWS)
+                     + ". The world tree's files (INDEX.md names them): Read them"}
 
 
 def _state_controllers(world: World, sid: int, layer) -> dict[str, int]:

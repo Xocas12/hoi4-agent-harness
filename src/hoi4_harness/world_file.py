@@ -2464,7 +2464,12 @@ class WorldFile:
         if view == "find":
             return self.find(ident)
         if self.fallback is not None:
-            return self.fallback(view, ident)
+            out = self.fallback(view, ident)
+            if isinstance(out, dict) and str(out.get("error", "")).startswith("unknown view"):
+                # Name this tree's own views too, so a guess ("regions", "wars") is steered here.
+                return {"error": f"unknown view {view!r}. The tree: file id=<path>, find id=<word>, "
+                                 f"changes, events, index. The game: {out['error']}"}
+            return out
         return {"error": f"unknown view {view!r}: file, find, changes, events, index"}
 
     # -- keeping it current ----------------------------------------------------------------

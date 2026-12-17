@@ -439,10 +439,14 @@ def _meta_specs(tag: str) -> list[ToolSpec]:
         ToolSpec("plan", f"{tag}'s plan: the rules in force, the ones staged or dropped this turn, "
                          "what was refused, and when changes take effect.",
                  {"type": "object", "properties": {}, "required": [], "additionalProperties": False}),
-        ToolSpec("look", "Open a game screen that is not a file in the tree (odds, focus <id>, "
-                         "event <id>, and the plugin views). Most screens are files: Read them.",
-                 {"type": "object", "properties": {"view": {"type": "string"},
-                                                   "id": {"type": "string"}},
+        ToolSpec("look", "Open a file of the tree or a game screen: view=file id=<path> (a page: "
+                         "you/army.md#2; a country: GER), find id=<word> (searches every file), "
+                         "changes, events, or a screen (divisions, battles, fronts, state id=<state "
+                         "number>, country id=<TAG>, odds, focus <id>, event <id>, the plugin views). "
+                         "The tree's files can also be Read directly.",
+                 {"type": "object", "properties": {
+                     "view": {"type": "string", "description": "file, find, changes, events, or a screen"},
+                     "id": {"type": "string", "description": "the path, word, state number or tag"}},
                   "required": ["view"], "additionalProperties": False}),
         ToolSpec("say", "Have a message reach a country by a game event when a condition holds "
                         "(a promise kept at the right hour, a warning). Staged like a rule.",

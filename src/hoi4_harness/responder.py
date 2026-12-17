@@ -180,7 +180,15 @@ class Responder:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         compile_fn = self._compile
         live_fn = self.delivery.live_ready
-        look = sight.lookup if sight is not None else None
+        look = None
+        if sight is not None:
+            def look(view, ident):
+                # The tree first: INDEX.md, which every turn reads, says to open its files with
+                # view=file / find / changes, and only WorldFile.lookup knows those (its fallback
+                # is this sight's lookup for the game screens). The tree is made at the first
+                # save, after this responder: looked up at each call, not bound now (#321).
+                tree = getattr(sight, "tree", None)
+                return (tree.lookup if tree is not None else sight.lookup)(view, ident)
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
                                         say_fn=self._check_say, live=live_fn, log=self._log)
         self.plan_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
