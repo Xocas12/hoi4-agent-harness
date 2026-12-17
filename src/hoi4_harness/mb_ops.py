@@ -215,23 +215,16 @@ def _order_args(op: LiveOp, args: dict) -> dict:
 
 
 def baked_body_fn(channel) -> Callable[[str, dict], tuple[str, float]]:
-    """``(tag, order) -> (script, political power)`` from Track 3's compiler.
-
-    Uses ``baked.effect_body(tag, order)`` once Track 3 has added it (its interface: the script
-    of one order in the country's scope; PLAN.md Track 3 "Interface given"), else the same
-    compile through ``baked._order(channel, tag, order)`` that the plan install runs."""
+    """``(tag, order) -> (script, political power)`` from Track 3's compiler,
+    ``baked.compile_order(tag, order, channel)``: the same compile the plan install runs (one
+    compile per leaf; the script is ``baked.effect_body``'s, its lines joined)."""
     from . import baked
 
-    effect_body = getattr(baked, "effect_body", None)
-
     def body(tag: str, order: dict) -> tuple[str, float]:
-        try:
-            lines, cost = baked._order(channel, tag, order)
-        except baked.PlanError as exc:
-            raise ValueError(str(exc)) from None
-        if effect_body is not None:
-            return effect_body(tag, order), cost
-        return "\n".join(lines), cost
+        result = baked.compile_order(tag, order, channel)
+        if not result.get("accepted"):
+            raise ValueError(str(result.get("reason") or "refused"))
+        return "\n".join(result.get("lines") or []), float(result.get("pp_cost") or 0.0)
 
     return body
 

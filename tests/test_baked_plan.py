@@ -90,8 +90,9 @@ def test_compile_rules_cost_and_refusals():
     assert "each used once" in refused
     hooks = compiled.files[baked.on_actions_file('SOV')]
     assert "SOV = { llm_bridge_mark_harness = yes }" in hooks
-    assert ("if = { limit = { tag = SOV } llm_bridge_plan_rules_SOV = yes "
-            "llm_bridge_plan_watch_SOV = yes }") in hooks
+    # The rules run hourly from the hourly plan hook (install), not weekly from on_actions.
+    assert "if = { limit = { tag = SOV } llm_bridge_plan_watch_SOV = yes }" in hooks
+    assert "llm_bridge_plan_rules_SOV = yes" not in hooks
     assert text.count("{") == text.count("}") and hooks.count("{") == hooks.count("}")
 
 
@@ -107,9 +108,14 @@ def no_plugin_files(monkeypatch):
 def test_install_and_uninstall(tmp_path, no_plugin_files):
     compiled = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "SOV", FakeChannel())
     written = baked.install(compiled, tmp_path)
-    assert {p.relative_to(tmp_path).as_posix() for p in written} == {baked.effects_file('SOV'),
-                                                                    baked.on_actions_file('SOV')}
+    from hoi4_harness import modgen
+
+    assert {p.relative_to(tmp_path).as_posix() for p in written} == {
+        baked.effects_file('SOV'), baked.on_actions_file('SOV'), modgen.HOURLY_PLAN_PATH}
+    hourly = (tmp_path / modgen.HOURLY_PLAN_PATH).read_text(encoding="utf-8")
+    assert "if = { limit = { tag = SOV } llm_bridge_plan_rules_SOV = yes }" in hourly
     assert len(baked.uninstall(tmp_path)) == 2 and not (tmp_path / baked.effects_file('SOV')).exists()
+    assert (tmp_path / modgen.HOURLY_PLAN_PATH).read_text(encoding="utf-8") == modgen.hourly_plan_stub()
 
 
 ALLY_FIN = {"name": "set_ai_directive", "arguments": {"directive": "ally", "target": "FIN"}}
@@ -285,8 +291,10 @@ def test_two_ai_countries_have_their_own_files(tmp_path, no_plugin_files):
     assert not legacy.exists()
     for tag in ("SOV", "POL"):
         assert f"llm_bridge_plan_rules_{tag} = {{" in (tmp_path / baked.effects_file(tag)).read_text()
+        from hoi4_harness import modgen
+
         assert f"tag = {tag} }} llm_bridge_plan_rules_{tag} = yes" in \
-            (tmp_path / baked.on_actions_file(tag)).read_text()
+            (tmp_path / modgen.HOURLY_PLAN_PATH).read_text()
     # A focus tree one AI steers is not taken over by another.
     tree = tmp_path / "common" / "national_focus" / "generic.txt"
     tree.parent.mkdir(parents=True)
@@ -344,7 +352,8 @@ def test_compiled_plan_runs_the_volunteer_watch_weekly_and_prompts_as_a_player()
     compiled = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "SOV", FakeChannel(),
                                   ("GER",))
     on_actions = compiled.files[baked.on_actions_file("SOV")]
-    assert "llm_bridge_plan_rules_SOV = yes llm_bridge_plan_watch_SOV = yes" in on_actions
+    assert "tag = SOV } llm_bridge_plan_watch_SOV = yes" in on_actions
+    assert "on_weekly" in on_actions and "llm_bridge_plan_rules_SOV" not in on_actions
     effects = compiled.files[baked.effects_file("SOV")]
     assert "llm_bridge_plan_watch_SOV = {" in effects and "tag = GER count > 0" in effects
     prompt = baked.system_prompt("SOV", "GER")

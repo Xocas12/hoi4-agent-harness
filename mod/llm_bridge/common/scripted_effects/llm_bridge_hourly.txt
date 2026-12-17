@@ -5,11 +5,16 @@
 #   llm_bridge_hourly_plan   the baked plan's rules (Track 3 overwrites the empty stub)
 #   llm_bridge_mb_tick       the live mailbox (memchannel.py)
 #   llm_bridge_<x>_hourly    each domain's reflexes, called only when a file defines it
-# Domain hooks found when this was generated: none.
+# Domain hooks found when this was generated: front, navy, air, spy, dlc.
 
 llm_bridge_hour_tick = {
 	llm_bridge_hourly_plan = yes
 	llm_bridge_mb_tick = yes
+	llm_bridge_front_hourly = yes
+	llm_bridge_navy_hourly = yes
+	llm_bridge_air_hourly = yes
+	llm_bridge_spy_hourly = yes
+	llm_bridge_dlc_hourly = yes
 }
 
 llm_bridge_hour_schedule = {

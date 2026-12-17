@@ -344,6 +344,12 @@ class ScriptVM:
 
 def mod_texts(mod_dir: Path = MOD, extra: Iterable[str] = ()) -> list[str]:
     out = [(Path(mod_dir) / rel).read_text(encoding="utf-8-sig") for rel in FILES]
+    # The hourly chain also calls the domain hooks (front, navy, air, spy, dlc: modgen.HOURLY_HOOKS)
+    # the mod defines; their bodies are game effects this VM does not model, so each is an empty
+    # effect here, and the mailbox's own effects stay checked for unknowns.
+    from .modgen import defined_hooks
+
+    out.append("\n".join(f"llm_bridge_{hook}_hourly = {{ }}" for hook in defined_hooks(mod_dir)))
     return out + list(extra)
 
 
