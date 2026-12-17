@@ -224,11 +224,12 @@ class Responder:
             "an always-rule may run within a game hour through the live channel, otherwise it "
             "takes effect at the next launch; the harness tells you which happened. Never claim an "
             "order is done before you are told it ran.\n\n"
-            f"Chat: a message goes to person, global (everyone reads it), a country tag (a private "
-            f"line) or faction:<id> (your faction's members), at most {MAX_CHARS} characters. Talk "
-            "binds nothing, what you do counts; others may bluff as you may. Two LLM countries get "
-            "only a few lines each before one of them has to act, and every country has a small "
-            "daily allowance of lines (replies to the person are free): say what matters.")
+            f"Chat: a message goes to {'person, ' if self.person else ''}global (everyone reads it), "
+            f"a country tag (a private line) or faction:<id> (your faction's members), at most "
+            f"{MAX_CHARS} characters. Talk binds nothing, what you do counts; others may bluff as you "
+            "may. Two LLM countries get only a few lines each before one of them has to act, and "
+            "every country has a small daily allowance of lines"
+            f"{' (replies to the person are free)' if self.person else ''}: say what matters.")
         if role == "chat":
             body = (
                 "\n\nYou are woken when someone writes to you directly or to your faction, or when "
@@ -409,8 +410,8 @@ class Responder:
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}"
             + ("\n\n" + self._tree_text("chat") if self._tree_text("chat") else "")
-            + "\n\nAnswer the messages (to the sender's tag, person, or the faction channel they "
-              "used), or stay quiet. Reply with the JSON object.")
+            + f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
+              "the faction channel they used), or stay quiet. Reply with the JSON object.")
         return self._turn(prompt, senders, kind="reply")
 
     def speak_turn(self, reasons: list[str]) -> TurnResult | None:
