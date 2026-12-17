@@ -1234,13 +1234,20 @@ _LIVE_INDEX: list = [None]
 
 def bind_index(index) -> None:
     """Give the live ops the playset index, so they check sea against land regions as the plan
-    path does (without it a live op only checks that a region is a number)."""
+    path does. Until one is bound (or while its map cannot be read) a live op that names a region
+    is refused rather than sent unchecked."""
     _LIVE_INDEX[0] = index
 
 
 def _live_body(name: str):
     def body(tag: str, args: dict) -> str:
-        return " ".join(compile_order(name, args, tag, _LIVE_INDEX[0]))
+        index = _LIVE_INDEX[0]
+        if args and args.get("region") not in (None, "") and (index is None
+                                                              or not region_map(index)[2]):
+            raise hooks.OrderError(f"{name}: no playset map is bound to the live channel "
+                                   "(air_navy.bind_index), so region "
+                                   f"{args.get('region')!r} cannot be checked as sea or land")
+        return " ".join(compile_order(name, args, tag, index))
     return body
 
 

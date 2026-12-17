@@ -554,7 +554,11 @@ def test_live_ops_use_the_plan_bodies():
                      "an_invasion_sea_control", "an_coast_defense", "an_air_mission", "an_navy_reflex"}
     op = next(o for o in AN.LIVE_OPS if o.name == "an_air_mission")
     args = {"mission": "cas", "region": "33", "level": "more"}
-    assert op.effect_body("SOV", args) == " ".join(AN.compile_order("air_mission", args, "SOV"))
+    try:
+        AN.bind_index(object())
+        assert op.effect_body("SOV", args) == " ".join(AN.compile_order("air_mission", args, "SOV"))
+    finally:
+        AN.bind_index(None)
     assert op.args_schema["properties"]["mission"]["enum"] == list(AN.AIR_ORDER_MISSIONS)
     for o in AN.LIVE_OPS:
         assert o.args_schema["type"] == "object"
@@ -689,8 +693,9 @@ def test_fog_items_cite_real_define_lines():
 ])
 def test_a_live_op_body_parses_and_switches_only_blocks_the_mod_has(monkeypatch, name, args):
     """What Track 5's dispatch runs for one mailbox op: valid script whose flags all exist."""
-    monkeypatch.setattr(AN, "region_map", lambda index: ({}, {}, set()))   # the live path has no index
+    monkeypatch.setattr(AN, "region_map", lambda index: ({}, {}, {9, 16}))
     op = next(o for o in AN.LIVE_OPS if o.name == name)
+    monkeypatch.setattr(AN, "_LIVE_INDEX", [object()])
     body = op.effect_body("SOV", args)
     assert script.parse(body) and body.count("{") == body.count("}")
     shipped = (_committed(AN.NAVY_STATIC) + _committed(AN.AIR_STATIC)
@@ -699,6 +704,21 @@ def test_a_live_op_body_parses_and_switches_only_blocks_the_mod_has(monkeypatch,
     for flag in re.findall(r"set_country_flag = (\w+)", body):
         assert re.search(rf"\b{flag}\b", shipped), f"{name}: {flag} switches nothing in the mod"
     assert '|an|order|tag=[THIS.GetTag]|name=' in body
+
+
+def test_a_live_op_naming_a_region_is_refused_without_a_bound_map(monkeypatch):
+    """Review of Track 9a: with no index bound, a live air_mission cas over the Gulf of Finland
+    (a sea region) was accepted unchecked. Now it is refused until the map is bound."""
+    op = next(o for o in AN.LIVE_OPS if o.name == "an_air_mission")
+    with pytest.raises(hooks.OrderError, match="bind_index"):
+        op.effect_body("SOV", {"mission": "cas", "region": "9"})
+    monkeypatch.setattr(AN, "region_map", lambda index: ({}, {}, set()))   # bound, map unreadable
+    monkeypatch.setattr(AN, "_LIVE_INDEX", [object()])
+    with pytest.raises(hooks.OrderError, match="bind_index"):
+        op.effect_body("SOV", {"mission": "cas", "region": "9"})
+    # an op without a region needs no map
+    sea = next(o for o in AN.LIVE_OPS if o.name == "an_invasion_sea_control")
+    assert "llmb_navy_invsea_all_more" in sea.effect_body("SOV", {"level": "more"})
 
 
 def test_bound_index_makes_live_ops_check_the_region_kind(monkeypatch):
