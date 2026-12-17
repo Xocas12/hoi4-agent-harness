@@ -88,6 +88,12 @@ llmb_navy_mission_naval_invasion_support_less = {
 	ai_strategy = { type = naval_mission_threshold id = MISSION_NAVAL_INVASION_SUPPORT value = 150 }
 }
 
+llmb_navy_reflex_escort_up = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_escort_up }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_escort_up } } }
+	ai_strategy = { type = naval_mission_threshold id = MISSION_CONVOY_ESCORT value = -100 }
+}
+
 llmb_navy_invfocus_all_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invfocus_all_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invfocus_all_more } } }
@@ -124,6 +130,12 @@ llmb_navy_coast_9_more = {
 	ai_strategy = { type = coast_defense id = 9 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_9 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_9 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_9 } } }
+	ai_strategy = { type = naval_dominance id = 9 value = 100 }
+}
+
 llmb_navy_invregion_16_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_16_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_16_more } } }
@@ -140,6 +152,12 @@ llmb_navy_coast_16_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_16_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_16_more } } }
 	ai_strategy = { type = coast_defense id = 16 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_16 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_16 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_16 } } }
+	ai_strategy = { type = naval_dominance id = 16 value = 100 }
 }
 
 llmb_navy_invregion_18_more = {
@@ -160,6 +178,12 @@ llmb_navy_coast_18_more = {
 	ai_strategy = { type = coast_defense id = 18 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_18 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_18 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_18 } } }
+	ai_strategy = { type = naval_dominance id = 18 value = 100 }
+}
+
 llmb_navy_invregion_32_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_32_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_32_more } } }
@@ -176,6 +200,12 @@ llmb_navy_coast_32_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_32_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_32_more } } }
 	ai_strategy = { type = coast_defense id = 32 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_32 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_32 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_32 } } }
+	ai_strategy = { type = naval_dominance id = 32 value = 100 }
 }
 
 llmb_navy_invregion_47_more = {
@@ -196,6 +226,12 @@ llmb_navy_coast_47_more = {
 	ai_strategy = { type = coast_defense id = 47 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_47 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_47 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_47 } } }
+	ai_strategy = { type = naval_dominance id = 47 value = 100 }
+}
+
 llmb_navy_invregion_49_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_49_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_49_more } } }
@@ -212,6 +248,12 @@ llmb_navy_coast_49_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_49_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_49_more } } }
 	ai_strategy = { type = coast_defense id = 49 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_49 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_49 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_49 } } }
+	ai_strategy = { type = naval_dominance id = 49 value = 100 }
 }
 
 llmb_navy_invregion_50_more = {
@@ -232,6 +274,12 @@ llmb_navy_coast_50_more = {
 	ai_strategy = { type = coast_defense id = 50 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_50 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_50 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_50 } } }
+	ai_strategy = { type = naval_dominance id = 50 value = 100 }
+}
+
 llmb_navy_invregion_51_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_51_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_51_more } } }
@@ -248,6 +296,12 @@ llmb_navy_coast_51_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_51_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_51_more } } }
 	ai_strategy = { type = coast_defense id = 51 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_51 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_51 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_51 } } }
+	ai_strategy = { type = naval_dominance id = 51 value = 100 }
 }
 
 llmb_navy_invregion_53_more = {
@@ -268,6 +322,12 @@ llmb_navy_coast_53_more = {
 	ai_strategy = { type = coast_defense id = 53 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_53 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_53 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_53 } } }
+	ai_strategy = { type = naval_dominance id = 53 value = 100 }
+}
+
 llmb_navy_invregion_54_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_54_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_54_more } } }
@@ -284,6 +344,12 @@ llmb_navy_coast_54_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_54_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_54_more } } }
 	ai_strategy = { type = coast_defense id = 54 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_54 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_54 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_54 } } }
+	ai_strategy = { type = naval_dominance id = 54 value = 100 }
 }
 
 llmb_navy_invregion_55_more = {
@@ -304,6 +370,12 @@ llmb_navy_coast_55_more = {
 	ai_strategy = { type = coast_defense id = 55 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_55 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_55 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_55 } } }
+	ai_strategy = { type = naval_dominance id = 55 value = 100 }
+}
+
 llmb_navy_invregion_56_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_56_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_56_more } } }
@@ -320,6 +392,12 @@ llmb_navy_coast_56_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_56_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_56_more } } }
 	ai_strategy = { type = coast_defense id = 56 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_56 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_56 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_56 } } }
+	ai_strategy = { type = naval_dominance id = 56 value = 100 }
 }
 
 llmb_navy_invregion_57_more = {
@@ -340,6 +418,12 @@ llmb_navy_coast_57_more = {
 	ai_strategy = { type = coast_defense id = 57 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_57 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_57 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_57 } } }
+	ai_strategy = { type = naval_dominance id = 57 value = 100 }
+}
+
 llmb_navy_invregion_58_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_58_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_58_more } } }
@@ -356,6 +440,12 @@ llmb_navy_coast_58_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_58_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_58_more } } }
 	ai_strategy = { type = coast_defense id = 58 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_58 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_58 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_58 } } }
+	ai_strategy = { type = naval_dominance id = 58 value = 100 }
 }
 
 llmb_navy_invregion_59_more = {
@@ -376,6 +466,12 @@ llmb_navy_coast_59_more = {
 	ai_strategy = { type = coast_defense id = 59 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_59 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_59 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_59 } } }
+	ai_strategy = { type = naval_dominance id = 59 value = 100 }
+}
+
 llmb_navy_invregion_60_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_60_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_60_more } } }
@@ -392,6 +488,12 @@ llmb_navy_coast_60_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_60_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_60_more } } }
 	ai_strategy = { type = coast_defense id = 60 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_60 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_60 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_60 } } }
+	ai_strategy = { type = naval_dominance id = 60 value = 100 }
 }
 
 llmb_navy_invregion_61_more = {
@@ -412,6 +514,12 @@ llmb_navy_coast_61_more = {
 	ai_strategy = { type = coast_defense id = 61 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_61 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_61 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_61 } } }
+	ai_strategy = { type = naval_dominance id = 61 value = 100 }
+}
+
 llmb_navy_invregion_62_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_62_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_62_more } } }
@@ -428,6 +536,12 @@ llmb_navy_coast_62_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_62_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_62_more } } }
 	ai_strategy = { type = coast_defense id = 62 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_62 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_62 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_62 } } }
+	ai_strategy = { type = naval_dominance id = 62 value = 100 }
 }
 
 llmb_navy_invregion_64_more = {
@@ -448,6 +562,12 @@ llmb_navy_coast_64_more = {
 	ai_strategy = { type = coast_defense id = 64 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_64 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_64 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_64 } } }
+	ai_strategy = { type = naval_dominance id = 64 value = 100 }
+}
+
 llmb_navy_invregion_66_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_66_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_66_more } } }
@@ -464,6 +584,12 @@ llmb_navy_coast_66_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_66_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_66_more } } }
 	ai_strategy = { type = coast_defense id = 66 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_66 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_66 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_66 } } }
+	ai_strategy = { type = naval_dominance id = 66 value = 100 }
 }
 
 llmb_navy_invregion_67_more = {
@@ -484,6 +610,12 @@ llmb_navy_coast_67_more = {
 	ai_strategy = { type = coast_defense id = 67 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_67 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_67 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_67 } } }
+	ai_strategy = { type = naval_dominance id = 67 value = 100 }
+}
+
 llmb_navy_invregion_71_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_71_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_71_more } } }
@@ -500,6 +632,12 @@ llmb_navy_coast_71_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_71_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_71_more } } }
 	ai_strategy = { type = coast_defense id = 71 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_71 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_71 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_71 } } }
+	ai_strategy = { type = naval_dominance id = 71 value = 100 }
 }
 
 llmb_navy_invregion_72_more = {
@@ -520,6 +658,12 @@ llmb_navy_coast_72_more = {
 	ai_strategy = { type = coast_defense id = 72 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_72 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_72 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_72 } } }
+	ai_strategy = { type = naval_dominance id = 72 value = 100 }
+}
+
 llmb_navy_invregion_73_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_73_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_73_more } } }
@@ -536,6 +680,12 @@ llmb_navy_coast_73_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_73_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_73_more } } }
 	ai_strategy = { type = coast_defense id = 73 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_73 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_73 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_73 } } }
+	ai_strategy = { type = naval_dominance id = 73 value = 100 }
 }
 
 llmb_navy_invregion_74_more = {
@@ -556,6 +706,12 @@ llmb_navy_coast_74_more = {
 	ai_strategy = { type = coast_defense id = 74 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_74 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_74 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_74 } } }
+	ai_strategy = { type = naval_dominance id = 74 value = 100 }
+}
+
 llmb_navy_invregion_76_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_76_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_76_more } } }
@@ -572,6 +728,12 @@ llmb_navy_coast_76_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_76_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_76_more } } }
 	ai_strategy = { type = coast_defense id = 76 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_76 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_76 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_76 } } }
+	ai_strategy = { type = naval_dominance id = 76 value = 100 }
 }
 
 llmb_navy_invregion_77_more = {
@@ -592,6 +754,12 @@ llmb_navy_coast_77_more = {
 	ai_strategy = { type = coast_defense id = 77 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_77 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_77 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_77 } } }
+	ai_strategy = { type = naval_dominance id = 77 value = 100 }
+}
+
 llmb_navy_invregion_78_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_78_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_78_more } } }
@@ -608,6 +776,12 @@ llmb_navy_coast_78_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_78_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_78_more } } }
 	ai_strategy = { type = coast_defense id = 78 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_78 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_78 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_78 } } }
+	ai_strategy = { type = naval_dominance id = 78 value = 100 }
 }
 
 llmb_navy_invregion_80_more = {
@@ -628,6 +802,12 @@ llmb_navy_coast_80_more = {
 	ai_strategy = { type = coast_defense id = 80 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_80 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_80 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_80 } } }
+	ai_strategy = { type = naval_dominance id = 80 value = 100 }
+}
+
 llmb_navy_invregion_82_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_82_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_82_more } } }
@@ -644,6 +824,12 @@ llmb_navy_coast_82_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_82_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_82_more } } }
 	ai_strategy = { type = coast_defense id = 82 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_82 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_82 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_82 } } }
+	ai_strategy = { type = naval_dominance id = 82 value = 100 }
 }
 
 llmb_navy_invregion_83_more = {
@@ -664,6 +850,12 @@ llmb_navy_coast_83_more = {
 	ai_strategy = { type = coast_defense id = 83 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_83 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_83 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_83 } } }
+	ai_strategy = { type = naval_dominance id = 83 value = 100 }
+}
+
 llmb_navy_invregion_84_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_84_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_84_more } } }
@@ -680,6 +872,12 @@ llmb_navy_coast_84_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_84_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_84_more } } }
 	ai_strategy = { type = coast_defense id = 84 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_84 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_84 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_84 } } }
+	ai_strategy = { type = naval_dominance id = 84 value = 100 }
 }
 
 llmb_navy_invregion_85_more = {
@@ -700,6 +898,12 @@ llmb_navy_coast_85_more = {
 	ai_strategy = { type = coast_defense id = 85 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_85 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_85 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_85 } } }
+	ai_strategy = { type = naval_dominance id = 85 value = 100 }
+}
+
 llmb_navy_invregion_91_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_91_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_91_more } } }
@@ -716,6 +920,12 @@ llmb_navy_coast_91_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_91_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_91_more } } }
 	ai_strategy = { type = coast_defense id = 91 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_91 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_91 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_91 } } }
+	ai_strategy = { type = naval_dominance id = 91 value = 100 }
 }
 
 llmb_navy_invregion_93_more = {
@@ -736,6 +946,12 @@ llmb_navy_coast_93_more = {
 	ai_strategy = { type = coast_defense id = 93 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_93 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_93 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_93 } } }
+	ai_strategy = { type = naval_dominance id = 93 value = 100 }
+}
+
 llmb_navy_invregion_94_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_94_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_94_more } } }
@@ -752,6 +968,12 @@ llmb_navy_coast_94_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_94_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_94_more } } }
 	ai_strategy = { type = coast_defense id = 94 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_94 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_94 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_94 } } }
+	ai_strategy = { type = naval_dominance id = 94 value = 100 }
 }
 
 llmb_navy_invregion_95_more = {
@@ -772,6 +994,12 @@ llmb_navy_coast_95_more = {
 	ai_strategy = { type = coast_defense id = 95 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_95 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_95 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_95 } } }
+	ai_strategy = { type = naval_dominance id = 95 value = 100 }
+}
+
 llmb_navy_invregion_96_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_96_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_96_more } } }
@@ -788,6 +1016,12 @@ llmb_navy_coast_96_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_96_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_96_more } } }
 	ai_strategy = { type = coast_defense id = 96 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_96 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_96 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_96 } } }
+	ai_strategy = { type = naval_dominance id = 96 value = 100 }
 }
 
 llmb_navy_invregion_97_more = {
@@ -808,6 +1042,12 @@ llmb_navy_coast_97_more = {
 	ai_strategy = { type = coast_defense id = 97 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_97 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_97 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_97 } } }
+	ai_strategy = { type = naval_dominance id = 97 value = 100 }
+}
+
 llmb_navy_invregion_99_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_99_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_99_more } } }
@@ -824,6 +1064,12 @@ llmb_navy_coast_99_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_99_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_99_more } } }
 	ai_strategy = { type = coast_defense id = 99 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_99 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_99 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_99 } } }
+	ai_strategy = { type = naval_dominance id = 99 value = 100 }
 }
 
 llmb_navy_invregion_105_more = {
@@ -844,6 +1090,12 @@ llmb_navy_coast_105_more = {
 	ai_strategy = { type = coast_defense id = 105 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_105 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_105 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_105 } } }
+	ai_strategy = { type = naval_dominance id = 105 value = 100 }
+}
+
 llmb_navy_invregion_110_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_110_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_110_more } } }
@@ -860,6 +1112,12 @@ llmb_navy_coast_110_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_110_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_110_more } } }
 	ai_strategy = { type = coast_defense id = 110 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_110 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_110 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_110 } } }
+	ai_strategy = { type = naval_dominance id = 110 value = 100 }
 }
 
 llmb_navy_invregion_111_more = {
@@ -880,6 +1138,12 @@ llmb_navy_coast_111_more = {
 	ai_strategy = { type = coast_defense id = 111 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_111 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_111 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_111 } } }
+	ai_strategy = { type = naval_dominance id = 111 value = 100 }
+}
+
 llmb_navy_invregion_112_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_112_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_112_more } } }
@@ -896,6 +1160,12 @@ llmb_navy_coast_112_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_112_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_112_more } } }
 	ai_strategy = { type = coast_defense id = 112 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_112 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_112 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_112 } } }
+	ai_strategy = { type = naval_dominance id = 112 value = 100 }
 }
 
 llmb_navy_invregion_113_more = {
@@ -916,6 +1186,12 @@ llmb_navy_coast_113_more = {
 	ai_strategy = { type = coast_defense id = 113 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_113 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_113 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_113 } } }
+	ai_strategy = { type = naval_dominance id = 113 value = 100 }
+}
+
 llmb_navy_invregion_114_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_114_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_114_more } } }
@@ -932,6 +1208,12 @@ llmb_navy_coast_114_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_114_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_114_more } } }
 	ai_strategy = { type = coast_defense id = 114 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_114 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_114 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_114 } } }
+	ai_strategy = { type = naval_dominance id = 114 value = 100 }
 }
 
 llmb_navy_invregion_115_more = {
@@ -952,6 +1234,12 @@ llmb_navy_coast_115_more = {
 	ai_strategy = { type = coast_defense id = 115 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_115 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_115 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_115 } } }
+	ai_strategy = { type = naval_dominance id = 115 value = 100 }
+}
+
 llmb_navy_invregion_168_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_168_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_168_more } } }
@@ -968,6 +1256,12 @@ llmb_navy_coast_168_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_168_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_168_more } } }
 	ai_strategy = { type = coast_defense id = 168 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_168 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_168 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_168 } } }
+	ai_strategy = { type = naval_dominance id = 168 value = 100 }
 }
 
 llmb_navy_invregion_170_more = {
@@ -988,6 +1282,12 @@ llmb_navy_coast_170_more = {
 	ai_strategy = { type = coast_defense id = 170 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_170 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_170 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_170 } } }
+	ai_strategy = { type = naval_dominance id = 170 value = 100 }
+}
+
 llmb_navy_invregion_171_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_171_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_171_more } } }
@@ -1004,6 +1304,12 @@ llmb_navy_coast_171_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_171_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_171_more } } }
 	ai_strategy = { type = coast_defense id = 171 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_171 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_171 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_171 } } }
+	ai_strategy = { type = naval_dominance id = 171 value = 100 }
 }
 
 llmb_navy_invregion_172_more = {
@@ -1024,6 +1330,12 @@ llmb_navy_coast_172_more = {
 	ai_strategy = { type = coast_defense id = 172 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_172 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_172 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_172 } } }
+	ai_strategy = { type = naval_dominance id = 172 value = 100 }
+}
+
 llmb_navy_invregion_173_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_173_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_173_more } } }
@@ -1040,6 +1352,12 @@ llmb_navy_coast_173_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_173_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_173_more } } }
 	ai_strategy = { type = coast_defense id = 173 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_173 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_173 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_173 } } }
+	ai_strategy = { type = naval_dominance id = 173 value = 100 }
 }
 
 llmb_navy_invregion_174_more = {
@@ -1060,6 +1378,12 @@ llmb_navy_coast_174_more = {
 	ai_strategy = { type = coast_defense id = 174 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_174 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_174 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_174 } } }
+	ai_strategy = { type = naval_dominance id = 174 value = 100 }
+}
+
 llmb_navy_invregion_175_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_175_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_175_more } } }
@@ -1076,6 +1400,12 @@ llmb_navy_coast_175_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_175_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_175_more } } }
 	ai_strategy = { type = coast_defense id = 175 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_175 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_175 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_175 } } }
+	ai_strategy = { type = naval_dominance id = 175 value = 100 }
 }
 
 llmb_navy_invregion_176_more = {
@@ -1096,6 +1426,12 @@ llmb_navy_coast_176_more = {
 	ai_strategy = { type = coast_defense id = 176 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_176 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_176 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_176 } } }
+	ai_strategy = { type = naval_dominance id = 176 value = 100 }
+}
+
 llmb_navy_invregion_177_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_177_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_177_more } } }
@@ -1112,6 +1448,12 @@ llmb_navy_coast_177_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_177_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_177_more } } }
 	ai_strategy = { type = coast_defense id = 177 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_177 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_177 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_177 } } }
+	ai_strategy = { type = naval_dominance id = 177 value = 100 }
 }
 
 llmb_navy_invregion_179_more = {
@@ -1132,6 +1474,12 @@ llmb_navy_coast_179_more = {
 	ai_strategy = { type = coast_defense id = 179 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_179 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_179 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_179 } } }
+	ai_strategy = { type = naval_dominance id = 179 value = 100 }
+}
+
 llmb_navy_invregion_180_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_180_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_180_more } } }
@@ -1148,6 +1496,12 @@ llmb_navy_coast_180_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_180_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_180_more } } }
 	ai_strategy = { type = coast_defense id = 180 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_180 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_180 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_180 } } }
+	ai_strategy = { type = naval_dominance id = 180 value = 100 }
 }
 
 llmb_navy_invregion_202_more = {
@@ -1168,6 +1522,12 @@ llmb_navy_coast_202_more = {
 	ai_strategy = { type = coast_defense id = 202 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_202 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_202 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_202 } } }
+	ai_strategy = { type = naval_dominance id = 202 value = 100 }
+}
+
 llmb_navy_invregion_203_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_203_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_203_more } } }
@@ -1184,6 +1544,12 @@ llmb_navy_coast_203_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_203_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_203_more } } }
 	ai_strategy = { type = coast_defense id = 203 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_203 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_203 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_203 } } }
+	ai_strategy = { type = naval_dominance id = 203 value = 100 }
 }
 
 llmb_navy_invregion_206_more = {
@@ -1204,6 +1570,12 @@ llmb_navy_coast_206_more = {
 	ai_strategy = { type = coast_defense id = 206 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_206 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_206 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_206 } } }
+	ai_strategy = { type = naval_dominance id = 206 value = 100 }
+}
+
 llmb_navy_invregion_207_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_207_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_207_more } } }
@@ -1222,6 +1594,12 @@ llmb_navy_coast_207_more = {
 	ai_strategy = { type = coast_defense id = 207 value = 100 }
 }
 
+llmb_navy_reflex_contest_up_207 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_207 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_207 } } }
+	ai_strategy = { type = naval_dominance id = 207 value = 100 }
+}
+
 llmb_navy_invregion_279_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_invregion_279_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_invregion_279_more } } }
@@ -1238,4 +1616,10 @@ llmb_navy_coast_279_more = {
 	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_coast_279_more }
 	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_coast_279_more } } }
 	ai_strategy = { type = coast_defense id = 279 value = 100 }
+}
+
+llmb_navy_reflex_contest_up_279 = {
+	enable = { llm_bridge_is_harness = yes has_country_flag = llmb_navy_reflex_contest_up_279 }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { has_country_flag = llmb_navy_reflex_contest_up_279 } } }
+	ai_strategy = { type = naval_dominance id = 279 value = 100 }
 }

@@ -511,6 +511,42 @@ def test_coast_defense_reflexes_and_blockade_compile():
         _order("naval_blockade", target="SOV", region="9", level="more")
 
 
+def _flags(effect: str, verb: str) -> set[str]:
+    return set(re.findall(rf"{verb}_country_flag = (\w+)", effect))
+
+
+def test_disarming_a_reflex_clears_what_it_raised():
+    """Review of Track 9a: disarming navy_reflex left escort_up and the convoy escort 'more' (or
+    contest's dominance 'much_more') on with nothing left to clear them."""
+    off = AN.reflex_effect({"kind": "convoy_escort", "on": False}, None)
+    assert _flags(off, "clr") == {"llmb_navy_reflex_convoy_escort", AN.ESCORT_UP}
+    off = AN.reflex_effect({"kind": "contest", "region": "9", "on": False}, None)
+    assert _flags(off, "clr") >= {"llmb_navy_reflex_contest_9", AN.contest_up_flag("9")}
+    off = AN.reflex_effect({"kind": "watch", "region": "9", "on": False}, None)
+    assert AN.contest_up_flag("9") in _flags(off, "clr")          # contest runs only under a watch
+    assert "llmb_navy_enemy_ctl_9" in _flags(off, "clr")
+
+
+def test_reflexes_never_touch_the_models_order_flags():
+    """The reflexes raise their own blocks; the model's convoy_escort and steer_navy flags are its
+    own (a reflex firing used to clear a model-issued 'less' and its 'off' a model-issued 'more')."""
+    from hoi4_harness import steering
+
+    hourly = navy_page.hourly_effect(["9", "16"])
+    touched = _flags(hourly, "set") | _flags(hourly, "clr")
+    model = {AN.flag("mission", "convoy_escort", lv) for lv in AN.THRESHOLD}
+    model |= {steering.flag("navy", "dominance", r, lv) for r in ("9", "16")
+              for lv in ("less", "more", "much_more")}
+    assert not touched & model
+    assert AN.ESCORT_UP in touched and AN.contest_up_flag("9") in touched
+    # the raise has a block of its own, and contest clears when the enemy loses the region
+    static = AN.navy_static(["9", "16"])
+    assert re.search(rf"(?m)^{AN.ESCORT_UP} = \{{", static)
+    assert "type = naval_dominance id = 9 value = 100" in static
+    assert re.search(r"has_country_flag = llmb_navy_reflex_contest_up_9 NOT = \{ has_enemy_naval_control = 9 \}"
+                     r" \}\n\t\t\tclr_country_flag = llmb_navy_reflex_contest_up_9", hourly)
+
+
 def test_live_ops_use_the_plan_bodies():
     names = {op.name for op in AN.LIVE_OPS}
     assert names == {"an_naval_mission_priority", "an_naval_invasion_priority",
@@ -615,6 +651,7 @@ def test_every_effect_and_trigger_is_documented():
             assert f"### {var}" in dyn, f"{rel}: {var} is not a documented variable"
     strategy_docs = (GAME / "common/ai_strategy/_documentation.md").read_text(encoding="utf-8")
     for token in ("naval_mission_threshold", "naval_invasion_focus", "naval_invasion_dominance_weight",
+                  "naval_dominance",
                   "naval_invasion_support_priority", "coast_defense", "naval_blockade",
                   "strategic_air_importance"):
         assert token in strategy_docs or (GAME / "common/ai_strategy/ENG.txt").read_text(

@@ -1067,6 +1067,30 @@ def reflex_flag(kind: str, region: str | None = None) -> str:
     return f"llmb_navy_reflex_{kind}" + (f"_{region}" if region else "")
 
 
+#: What a reflex raises when it fires, on flags of its own that switch blocks of its own (in
+#: llm_bridge_navy_steer.txt), so a reflex never sets or clears the flags of the model's orders:
+#: the escort reflex's convoy escort threshold, and the contest reflex's naval dominance per region.
+ESCORT_UP = "llmb_navy_reflex_escort_up"
+#: naval_dominance value of a fired contest: steering's ``much_more`` for steer_navy dominance.
+CONTEST_VALUE = 100
+
+
+def contest_up_flag(region: str) -> str:
+    return f"llmb_navy_reflex_contest_up_{region}"
+
+
+def reflex_state(kind: str, region: str | None = None) -> list[str]:
+    """The flags an armed reflex sets as it runs (its raise and the state it reads); disarming
+    clears them, so nothing it turned on outlives it."""
+    if kind == "convoy_escort":
+        return [ESCORT_UP]
+    if kind == "contest":
+        return [contest_up_flag(region)]
+    # watch: the control state it read, and the contest that only runs under a watch
+    return [f"llmb_navy_enemy_ctl_{region}", f"llmb_navy_our_ctl_{region}",
+            reflex_flag("contest", region), contest_up_flag(region)]
+
+
 def reflex_effect(args: dict, index) -> str:
     """Arm or disarm one hourly reflex: ``convoy_escort`` (raise convoy escort while convoy_threat
     is over 25%), ``contest`` (seek naval dominance in a sea region the enemy takes control of),
@@ -1081,6 +1105,8 @@ def reflex_effect(args: dict, index) -> str:
         rid = _region_id("navy_reflex", args.get("region"), index, sea_only=True)
     name = reflex_flag(kind, rid)
     body = [f"set_country_flag = {name}" if on else f"clr_country_flag = {name}"]
+    if not on:
+        body += [f"clr_country_flag = {f}" for f in reflex_state(kind, rid)]
     if kind == "contest":
         # contest needs the watch on the same region (that is where control is read)
         body.append(f"set_country_flag = {reflex_flag('watch', rid)}" if on else "")
@@ -1251,6 +1277,10 @@ def navy_static(sea: list[str]) -> str:
         for level, value in THRESHOLD.items():
             out += _static_block(flag("mission", mission, level),
                                  f"type = naval_mission_threshold id = {ident} value = {value}")
+    # The reflexes' own blocks (navy_reflex): on while the hourly rule has fired, apart from the
+    # model's order flags. naval_dominance: common/ai_strategy/_documentation.md:686-690.
+    out += _static_block(ESCORT_UP, f"type = naval_mission_threshold id = "
+                                    f"{NAVAL_THRESHOLD_IDS['convoy_escort']} value = {THRESHOLD['more']}")
     for level, value in INVASION_FOCUS.items():
         out += _static_block(flag("invfocus", "all", level), f"type = naval_invasion_focus value = {value}")
     for level, value in SEA_CONTROL.items():
@@ -1263,6 +1293,8 @@ def navy_static(sea: list[str]) -> str:
         for level, value in COAST_DEFENSE.items():
             out += _static_block(flag("coast", rid, level),
                                  f"type = coast_defense id = {rid} value = {value}")
+        out += _static_block(contest_up_flag(rid),
+                             f"type = naval_dominance id = {rid} value = {CONTEST_VALUE}")
     return "\n".join(out)
 
 

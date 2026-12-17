@@ -24,13 +24,10 @@ llm_bridge_navy_hourly = {
 	if = { limit = { has_country_flag = llmb_navy_reflex_convoy_escort }
 		if = { limit = { NOT = { has_country_flag = llmb_navy_reflex_escort_up } convoy_threat > 0.25 }
 			set_country_flag = llmb_navy_reflex_escort_up
-			clr_country_flag = llmb_navy_mission_convoy_escort_less
-			set_country_flag = llmb_navy_mission_convoy_escort_more
 			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=convoy_escort|on=yes"
 		}
 		if = { limit = { has_country_flag = llmb_navy_reflex_escort_up convoy_threat < 0.1 }
 			clr_country_flag = llmb_navy_reflex_escort_up
-			clr_country_flag = llmb_navy_mission_convoy_escort_more
 			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=convoy_escort|on=no"
 		}
 	}
@@ -40,11 +37,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 9 NOT = { has_country_flag = llmb_navy_enemy_ctl_9 } }
 			set_country_flag = llmb_navy_enemy_ctl_9
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=9|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_9 } clr_country_flag = llmb_steer_navy_dominance_9_less clr_country_flag = llmb_steer_navy_dominance_9_more set_country_flag = llmb_steer_navy_dominance_9_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=9|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 9 } has_country_flag = llmb_navy_enemy_ctl_9 }
 			clr_country_flag = llmb_navy_enemy_ctl_9
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=9|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_9 has_enemy_naval_control = 9 NOT = { has_country_flag = llmb_navy_reflex_contest_up_9 } }
+			set_country_flag = llmb_navy_reflex_contest_up_9
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=9|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_9 NOT = { has_enemy_naval_control = 9 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_9
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=9|on=no"
 		}
 		if = { limit = { has_naval_control = 9 NOT = { has_country_flag = llmb_navy_our_ctl_9 } }
 			set_country_flag = llmb_navy_our_ctl_9
@@ -59,11 +63,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 16 NOT = { has_country_flag = llmb_navy_enemy_ctl_16 } }
 			set_country_flag = llmb_navy_enemy_ctl_16
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=16|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_16 } clr_country_flag = llmb_steer_navy_dominance_16_less clr_country_flag = llmb_steer_navy_dominance_16_more set_country_flag = llmb_steer_navy_dominance_16_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=16|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 16 } has_country_flag = llmb_navy_enemy_ctl_16 }
 			clr_country_flag = llmb_navy_enemy_ctl_16
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=16|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_16 has_enemy_naval_control = 16 NOT = { has_country_flag = llmb_navy_reflex_contest_up_16 } }
+			set_country_flag = llmb_navy_reflex_contest_up_16
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=16|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_16 NOT = { has_enemy_naval_control = 16 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_16
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=16|on=no"
 		}
 		if = { limit = { has_naval_control = 16 NOT = { has_country_flag = llmb_navy_our_ctl_16 } }
 			set_country_flag = llmb_navy_our_ctl_16
@@ -78,11 +89,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 18 NOT = { has_country_flag = llmb_navy_enemy_ctl_18 } }
 			set_country_flag = llmb_navy_enemy_ctl_18
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=18|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_18 } clr_country_flag = llmb_steer_navy_dominance_18_less clr_country_flag = llmb_steer_navy_dominance_18_more set_country_flag = llmb_steer_navy_dominance_18_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=18|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 18 } has_country_flag = llmb_navy_enemy_ctl_18 }
 			clr_country_flag = llmb_navy_enemy_ctl_18
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=18|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_18 has_enemy_naval_control = 18 NOT = { has_country_flag = llmb_navy_reflex_contest_up_18 } }
+			set_country_flag = llmb_navy_reflex_contest_up_18
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=18|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_18 NOT = { has_enemy_naval_control = 18 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_18
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=18|on=no"
 		}
 		if = { limit = { has_naval_control = 18 NOT = { has_country_flag = llmb_navy_our_ctl_18 } }
 			set_country_flag = llmb_navy_our_ctl_18
@@ -97,11 +115,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 32 NOT = { has_country_flag = llmb_navy_enemy_ctl_32 } }
 			set_country_flag = llmb_navy_enemy_ctl_32
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=32|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_32 } clr_country_flag = llmb_steer_navy_dominance_32_less clr_country_flag = llmb_steer_navy_dominance_32_more set_country_flag = llmb_steer_navy_dominance_32_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=32|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 32 } has_country_flag = llmb_navy_enemy_ctl_32 }
 			clr_country_flag = llmb_navy_enemy_ctl_32
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=32|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_32 has_enemy_naval_control = 32 NOT = { has_country_flag = llmb_navy_reflex_contest_up_32 } }
+			set_country_flag = llmb_navy_reflex_contest_up_32
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=32|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_32 NOT = { has_enemy_naval_control = 32 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_32
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=32|on=no"
 		}
 		if = { limit = { has_naval_control = 32 NOT = { has_country_flag = llmb_navy_our_ctl_32 } }
 			set_country_flag = llmb_navy_our_ctl_32
@@ -116,11 +141,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 47 NOT = { has_country_flag = llmb_navy_enemy_ctl_47 } }
 			set_country_flag = llmb_navy_enemy_ctl_47
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=47|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_47 } clr_country_flag = llmb_steer_navy_dominance_47_less clr_country_flag = llmb_steer_navy_dominance_47_more set_country_flag = llmb_steer_navy_dominance_47_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=47|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 47 } has_country_flag = llmb_navy_enemy_ctl_47 }
 			clr_country_flag = llmb_navy_enemy_ctl_47
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=47|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_47 has_enemy_naval_control = 47 NOT = { has_country_flag = llmb_navy_reflex_contest_up_47 } }
+			set_country_flag = llmb_navy_reflex_contest_up_47
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=47|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_47 NOT = { has_enemy_naval_control = 47 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_47
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=47|on=no"
 		}
 		if = { limit = { has_naval_control = 47 NOT = { has_country_flag = llmb_navy_our_ctl_47 } }
 			set_country_flag = llmb_navy_our_ctl_47
@@ -135,11 +167,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 49 NOT = { has_country_flag = llmb_navy_enemy_ctl_49 } }
 			set_country_flag = llmb_navy_enemy_ctl_49
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=49|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_49 } clr_country_flag = llmb_steer_navy_dominance_49_less clr_country_flag = llmb_steer_navy_dominance_49_more set_country_flag = llmb_steer_navy_dominance_49_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=49|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 49 } has_country_flag = llmb_navy_enemy_ctl_49 }
 			clr_country_flag = llmb_navy_enemy_ctl_49
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=49|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_49 has_enemy_naval_control = 49 NOT = { has_country_flag = llmb_navy_reflex_contest_up_49 } }
+			set_country_flag = llmb_navy_reflex_contest_up_49
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=49|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_49 NOT = { has_enemy_naval_control = 49 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_49
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=49|on=no"
 		}
 		if = { limit = { has_naval_control = 49 NOT = { has_country_flag = llmb_navy_our_ctl_49 } }
 			set_country_flag = llmb_navy_our_ctl_49
@@ -154,11 +193,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 50 NOT = { has_country_flag = llmb_navy_enemy_ctl_50 } }
 			set_country_flag = llmb_navy_enemy_ctl_50
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=50|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_50 } clr_country_flag = llmb_steer_navy_dominance_50_less clr_country_flag = llmb_steer_navy_dominance_50_more set_country_flag = llmb_steer_navy_dominance_50_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=50|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 50 } has_country_flag = llmb_navy_enemy_ctl_50 }
 			clr_country_flag = llmb_navy_enemy_ctl_50
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=50|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_50 has_enemy_naval_control = 50 NOT = { has_country_flag = llmb_navy_reflex_contest_up_50 } }
+			set_country_flag = llmb_navy_reflex_contest_up_50
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=50|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_50 NOT = { has_enemy_naval_control = 50 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_50
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=50|on=no"
 		}
 		if = { limit = { has_naval_control = 50 NOT = { has_country_flag = llmb_navy_our_ctl_50 } }
 			set_country_flag = llmb_navy_our_ctl_50
@@ -173,11 +219,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 51 NOT = { has_country_flag = llmb_navy_enemy_ctl_51 } }
 			set_country_flag = llmb_navy_enemy_ctl_51
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=51|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_51 } clr_country_flag = llmb_steer_navy_dominance_51_less clr_country_flag = llmb_steer_navy_dominance_51_more set_country_flag = llmb_steer_navy_dominance_51_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=51|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 51 } has_country_flag = llmb_navy_enemy_ctl_51 }
 			clr_country_flag = llmb_navy_enemy_ctl_51
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=51|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_51 has_enemy_naval_control = 51 NOT = { has_country_flag = llmb_navy_reflex_contest_up_51 } }
+			set_country_flag = llmb_navy_reflex_contest_up_51
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=51|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_51 NOT = { has_enemy_naval_control = 51 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_51
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=51|on=no"
 		}
 		if = { limit = { has_naval_control = 51 NOT = { has_country_flag = llmb_navy_our_ctl_51 } }
 			set_country_flag = llmb_navy_our_ctl_51
@@ -192,11 +245,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 53 NOT = { has_country_flag = llmb_navy_enemy_ctl_53 } }
 			set_country_flag = llmb_navy_enemy_ctl_53
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=53|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_53 } clr_country_flag = llmb_steer_navy_dominance_53_less clr_country_flag = llmb_steer_navy_dominance_53_more set_country_flag = llmb_steer_navy_dominance_53_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=53|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 53 } has_country_flag = llmb_navy_enemy_ctl_53 }
 			clr_country_flag = llmb_navy_enemy_ctl_53
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=53|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_53 has_enemy_naval_control = 53 NOT = { has_country_flag = llmb_navy_reflex_contest_up_53 } }
+			set_country_flag = llmb_navy_reflex_contest_up_53
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=53|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_53 NOT = { has_enemy_naval_control = 53 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_53
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=53|on=no"
 		}
 		if = { limit = { has_naval_control = 53 NOT = { has_country_flag = llmb_navy_our_ctl_53 } }
 			set_country_flag = llmb_navy_our_ctl_53
@@ -211,11 +271,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 54 NOT = { has_country_flag = llmb_navy_enemy_ctl_54 } }
 			set_country_flag = llmb_navy_enemy_ctl_54
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=54|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_54 } clr_country_flag = llmb_steer_navy_dominance_54_less clr_country_flag = llmb_steer_navy_dominance_54_more set_country_flag = llmb_steer_navy_dominance_54_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=54|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 54 } has_country_flag = llmb_navy_enemy_ctl_54 }
 			clr_country_flag = llmb_navy_enemy_ctl_54
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=54|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_54 has_enemy_naval_control = 54 NOT = { has_country_flag = llmb_navy_reflex_contest_up_54 } }
+			set_country_flag = llmb_navy_reflex_contest_up_54
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=54|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_54 NOT = { has_enemy_naval_control = 54 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_54
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=54|on=no"
 		}
 		if = { limit = { has_naval_control = 54 NOT = { has_country_flag = llmb_navy_our_ctl_54 } }
 			set_country_flag = llmb_navy_our_ctl_54
@@ -230,11 +297,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 55 NOT = { has_country_flag = llmb_navy_enemy_ctl_55 } }
 			set_country_flag = llmb_navy_enemy_ctl_55
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=55|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_55 } clr_country_flag = llmb_steer_navy_dominance_55_less clr_country_flag = llmb_steer_navy_dominance_55_more set_country_flag = llmb_steer_navy_dominance_55_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=55|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 55 } has_country_flag = llmb_navy_enemy_ctl_55 }
 			clr_country_flag = llmb_navy_enemy_ctl_55
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=55|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_55 has_enemy_naval_control = 55 NOT = { has_country_flag = llmb_navy_reflex_contest_up_55 } }
+			set_country_flag = llmb_navy_reflex_contest_up_55
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=55|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_55 NOT = { has_enemy_naval_control = 55 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_55
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=55|on=no"
 		}
 		if = { limit = { has_naval_control = 55 NOT = { has_country_flag = llmb_navy_our_ctl_55 } }
 			set_country_flag = llmb_navy_our_ctl_55
@@ -249,11 +323,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 56 NOT = { has_country_flag = llmb_navy_enemy_ctl_56 } }
 			set_country_flag = llmb_navy_enemy_ctl_56
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=56|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_56 } clr_country_flag = llmb_steer_navy_dominance_56_less clr_country_flag = llmb_steer_navy_dominance_56_more set_country_flag = llmb_steer_navy_dominance_56_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=56|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 56 } has_country_flag = llmb_navy_enemy_ctl_56 }
 			clr_country_flag = llmb_navy_enemy_ctl_56
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=56|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_56 has_enemy_naval_control = 56 NOT = { has_country_flag = llmb_navy_reflex_contest_up_56 } }
+			set_country_flag = llmb_navy_reflex_contest_up_56
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=56|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_56 NOT = { has_enemy_naval_control = 56 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_56
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=56|on=no"
 		}
 		if = { limit = { has_naval_control = 56 NOT = { has_country_flag = llmb_navy_our_ctl_56 } }
 			set_country_flag = llmb_navy_our_ctl_56
@@ -268,11 +349,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 57 NOT = { has_country_flag = llmb_navy_enemy_ctl_57 } }
 			set_country_flag = llmb_navy_enemy_ctl_57
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=57|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_57 } clr_country_flag = llmb_steer_navy_dominance_57_less clr_country_flag = llmb_steer_navy_dominance_57_more set_country_flag = llmb_steer_navy_dominance_57_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=57|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 57 } has_country_flag = llmb_navy_enemy_ctl_57 }
 			clr_country_flag = llmb_navy_enemy_ctl_57
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=57|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_57 has_enemy_naval_control = 57 NOT = { has_country_flag = llmb_navy_reflex_contest_up_57 } }
+			set_country_flag = llmb_navy_reflex_contest_up_57
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=57|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_57 NOT = { has_enemy_naval_control = 57 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_57
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=57|on=no"
 		}
 		if = { limit = { has_naval_control = 57 NOT = { has_country_flag = llmb_navy_our_ctl_57 } }
 			set_country_flag = llmb_navy_our_ctl_57
@@ -287,11 +375,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 58 NOT = { has_country_flag = llmb_navy_enemy_ctl_58 } }
 			set_country_flag = llmb_navy_enemy_ctl_58
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=58|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_58 } clr_country_flag = llmb_steer_navy_dominance_58_less clr_country_flag = llmb_steer_navy_dominance_58_more set_country_flag = llmb_steer_navy_dominance_58_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=58|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 58 } has_country_flag = llmb_navy_enemy_ctl_58 }
 			clr_country_flag = llmb_navy_enemy_ctl_58
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=58|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_58 has_enemy_naval_control = 58 NOT = { has_country_flag = llmb_navy_reflex_contest_up_58 } }
+			set_country_flag = llmb_navy_reflex_contest_up_58
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=58|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_58 NOT = { has_enemy_naval_control = 58 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_58
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=58|on=no"
 		}
 		if = { limit = { has_naval_control = 58 NOT = { has_country_flag = llmb_navy_our_ctl_58 } }
 			set_country_flag = llmb_navy_our_ctl_58
@@ -306,11 +401,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 59 NOT = { has_country_flag = llmb_navy_enemy_ctl_59 } }
 			set_country_flag = llmb_navy_enemy_ctl_59
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=59|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_59 } clr_country_flag = llmb_steer_navy_dominance_59_less clr_country_flag = llmb_steer_navy_dominance_59_more set_country_flag = llmb_steer_navy_dominance_59_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=59|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 59 } has_country_flag = llmb_navy_enemy_ctl_59 }
 			clr_country_flag = llmb_navy_enemy_ctl_59
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=59|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_59 has_enemy_naval_control = 59 NOT = { has_country_flag = llmb_navy_reflex_contest_up_59 } }
+			set_country_flag = llmb_navy_reflex_contest_up_59
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=59|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_59 NOT = { has_enemy_naval_control = 59 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_59
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=59|on=no"
 		}
 		if = { limit = { has_naval_control = 59 NOT = { has_country_flag = llmb_navy_our_ctl_59 } }
 			set_country_flag = llmb_navy_our_ctl_59
@@ -325,11 +427,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 60 NOT = { has_country_flag = llmb_navy_enemy_ctl_60 } }
 			set_country_flag = llmb_navy_enemy_ctl_60
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=60|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_60 } clr_country_flag = llmb_steer_navy_dominance_60_less clr_country_flag = llmb_steer_navy_dominance_60_more set_country_flag = llmb_steer_navy_dominance_60_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=60|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 60 } has_country_flag = llmb_navy_enemy_ctl_60 }
 			clr_country_flag = llmb_navy_enemy_ctl_60
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=60|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_60 has_enemy_naval_control = 60 NOT = { has_country_flag = llmb_navy_reflex_contest_up_60 } }
+			set_country_flag = llmb_navy_reflex_contest_up_60
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=60|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_60 NOT = { has_enemy_naval_control = 60 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_60
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=60|on=no"
 		}
 		if = { limit = { has_naval_control = 60 NOT = { has_country_flag = llmb_navy_our_ctl_60 } }
 			set_country_flag = llmb_navy_our_ctl_60
@@ -344,11 +453,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 61 NOT = { has_country_flag = llmb_navy_enemy_ctl_61 } }
 			set_country_flag = llmb_navy_enemy_ctl_61
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=61|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_61 } clr_country_flag = llmb_steer_navy_dominance_61_less clr_country_flag = llmb_steer_navy_dominance_61_more set_country_flag = llmb_steer_navy_dominance_61_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=61|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 61 } has_country_flag = llmb_navy_enemy_ctl_61 }
 			clr_country_flag = llmb_navy_enemy_ctl_61
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=61|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_61 has_enemy_naval_control = 61 NOT = { has_country_flag = llmb_navy_reflex_contest_up_61 } }
+			set_country_flag = llmb_navy_reflex_contest_up_61
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=61|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_61 NOT = { has_enemy_naval_control = 61 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_61
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=61|on=no"
 		}
 		if = { limit = { has_naval_control = 61 NOT = { has_country_flag = llmb_navy_our_ctl_61 } }
 			set_country_flag = llmb_navy_our_ctl_61
@@ -363,11 +479,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 62 NOT = { has_country_flag = llmb_navy_enemy_ctl_62 } }
 			set_country_flag = llmb_navy_enemy_ctl_62
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=62|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_62 } clr_country_flag = llmb_steer_navy_dominance_62_less clr_country_flag = llmb_steer_navy_dominance_62_more set_country_flag = llmb_steer_navy_dominance_62_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=62|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 62 } has_country_flag = llmb_navy_enemy_ctl_62 }
 			clr_country_flag = llmb_navy_enemy_ctl_62
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=62|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_62 has_enemy_naval_control = 62 NOT = { has_country_flag = llmb_navy_reflex_contest_up_62 } }
+			set_country_flag = llmb_navy_reflex_contest_up_62
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=62|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_62 NOT = { has_enemy_naval_control = 62 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_62
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=62|on=no"
 		}
 		if = { limit = { has_naval_control = 62 NOT = { has_country_flag = llmb_navy_our_ctl_62 } }
 			set_country_flag = llmb_navy_our_ctl_62
@@ -382,11 +505,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 64 NOT = { has_country_flag = llmb_navy_enemy_ctl_64 } }
 			set_country_flag = llmb_navy_enemy_ctl_64
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=64|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_64 } clr_country_flag = llmb_steer_navy_dominance_64_less clr_country_flag = llmb_steer_navy_dominance_64_more set_country_flag = llmb_steer_navy_dominance_64_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=64|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 64 } has_country_flag = llmb_navy_enemy_ctl_64 }
 			clr_country_flag = llmb_navy_enemy_ctl_64
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=64|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_64 has_enemy_naval_control = 64 NOT = { has_country_flag = llmb_navy_reflex_contest_up_64 } }
+			set_country_flag = llmb_navy_reflex_contest_up_64
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=64|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_64 NOT = { has_enemy_naval_control = 64 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_64
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=64|on=no"
 		}
 		if = { limit = { has_naval_control = 64 NOT = { has_country_flag = llmb_navy_our_ctl_64 } }
 			set_country_flag = llmb_navy_our_ctl_64
@@ -401,11 +531,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 66 NOT = { has_country_flag = llmb_navy_enemy_ctl_66 } }
 			set_country_flag = llmb_navy_enemy_ctl_66
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=66|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_66 } clr_country_flag = llmb_steer_navy_dominance_66_less clr_country_flag = llmb_steer_navy_dominance_66_more set_country_flag = llmb_steer_navy_dominance_66_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=66|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 66 } has_country_flag = llmb_navy_enemy_ctl_66 }
 			clr_country_flag = llmb_navy_enemy_ctl_66
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=66|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_66 has_enemy_naval_control = 66 NOT = { has_country_flag = llmb_navy_reflex_contest_up_66 } }
+			set_country_flag = llmb_navy_reflex_contest_up_66
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=66|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_66 NOT = { has_enemy_naval_control = 66 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_66
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=66|on=no"
 		}
 		if = { limit = { has_naval_control = 66 NOT = { has_country_flag = llmb_navy_our_ctl_66 } }
 			set_country_flag = llmb_navy_our_ctl_66
@@ -420,11 +557,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 67 NOT = { has_country_flag = llmb_navy_enemy_ctl_67 } }
 			set_country_flag = llmb_navy_enemy_ctl_67
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=67|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_67 } clr_country_flag = llmb_steer_navy_dominance_67_less clr_country_flag = llmb_steer_navy_dominance_67_more set_country_flag = llmb_steer_navy_dominance_67_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=67|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 67 } has_country_flag = llmb_navy_enemy_ctl_67 }
 			clr_country_flag = llmb_navy_enemy_ctl_67
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=67|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_67 has_enemy_naval_control = 67 NOT = { has_country_flag = llmb_navy_reflex_contest_up_67 } }
+			set_country_flag = llmb_navy_reflex_contest_up_67
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=67|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_67 NOT = { has_enemy_naval_control = 67 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_67
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=67|on=no"
 		}
 		if = { limit = { has_naval_control = 67 NOT = { has_country_flag = llmb_navy_our_ctl_67 } }
 			set_country_flag = llmb_navy_our_ctl_67
@@ -439,11 +583,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 71 NOT = { has_country_flag = llmb_navy_enemy_ctl_71 } }
 			set_country_flag = llmb_navy_enemy_ctl_71
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=71|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_71 } clr_country_flag = llmb_steer_navy_dominance_71_less clr_country_flag = llmb_steer_navy_dominance_71_more set_country_flag = llmb_steer_navy_dominance_71_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=71|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 71 } has_country_flag = llmb_navy_enemy_ctl_71 }
 			clr_country_flag = llmb_navy_enemy_ctl_71
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=71|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_71 has_enemy_naval_control = 71 NOT = { has_country_flag = llmb_navy_reflex_contest_up_71 } }
+			set_country_flag = llmb_navy_reflex_contest_up_71
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=71|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_71 NOT = { has_enemy_naval_control = 71 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_71
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=71|on=no"
 		}
 		if = { limit = { has_naval_control = 71 NOT = { has_country_flag = llmb_navy_our_ctl_71 } }
 			set_country_flag = llmb_navy_our_ctl_71
@@ -458,11 +609,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 72 NOT = { has_country_flag = llmb_navy_enemy_ctl_72 } }
 			set_country_flag = llmb_navy_enemy_ctl_72
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=72|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_72 } clr_country_flag = llmb_steer_navy_dominance_72_less clr_country_flag = llmb_steer_navy_dominance_72_more set_country_flag = llmb_steer_navy_dominance_72_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=72|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 72 } has_country_flag = llmb_navy_enemy_ctl_72 }
 			clr_country_flag = llmb_navy_enemy_ctl_72
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=72|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_72 has_enemy_naval_control = 72 NOT = { has_country_flag = llmb_navy_reflex_contest_up_72 } }
+			set_country_flag = llmb_navy_reflex_contest_up_72
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=72|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_72 NOT = { has_enemy_naval_control = 72 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_72
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=72|on=no"
 		}
 		if = { limit = { has_naval_control = 72 NOT = { has_country_flag = llmb_navy_our_ctl_72 } }
 			set_country_flag = llmb_navy_our_ctl_72
@@ -477,11 +635,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 73 NOT = { has_country_flag = llmb_navy_enemy_ctl_73 } }
 			set_country_flag = llmb_navy_enemy_ctl_73
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=73|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_73 } clr_country_flag = llmb_steer_navy_dominance_73_less clr_country_flag = llmb_steer_navy_dominance_73_more set_country_flag = llmb_steer_navy_dominance_73_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=73|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 73 } has_country_flag = llmb_navy_enemy_ctl_73 }
 			clr_country_flag = llmb_navy_enemy_ctl_73
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=73|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_73 has_enemy_naval_control = 73 NOT = { has_country_flag = llmb_navy_reflex_contest_up_73 } }
+			set_country_flag = llmb_navy_reflex_contest_up_73
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=73|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_73 NOT = { has_enemy_naval_control = 73 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_73
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=73|on=no"
 		}
 		if = { limit = { has_naval_control = 73 NOT = { has_country_flag = llmb_navy_our_ctl_73 } }
 			set_country_flag = llmb_navy_our_ctl_73
@@ -496,11 +661,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 74 NOT = { has_country_flag = llmb_navy_enemy_ctl_74 } }
 			set_country_flag = llmb_navy_enemy_ctl_74
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=74|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_74 } clr_country_flag = llmb_steer_navy_dominance_74_less clr_country_flag = llmb_steer_navy_dominance_74_more set_country_flag = llmb_steer_navy_dominance_74_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=74|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 74 } has_country_flag = llmb_navy_enemy_ctl_74 }
 			clr_country_flag = llmb_navy_enemy_ctl_74
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=74|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_74 has_enemy_naval_control = 74 NOT = { has_country_flag = llmb_navy_reflex_contest_up_74 } }
+			set_country_flag = llmb_navy_reflex_contest_up_74
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=74|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_74 NOT = { has_enemy_naval_control = 74 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_74
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=74|on=no"
 		}
 		if = { limit = { has_naval_control = 74 NOT = { has_country_flag = llmb_navy_our_ctl_74 } }
 			set_country_flag = llmb_navy_our_ctl_74
@@ -515,11 +687,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 76 NOT = { has_country_flag = llmb_navy_enemy_ctl_76 } }
 			set_country_flag = llmb_navy_enemy_ctl_76
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=76|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_76 } clr_country_flag = llmb_steer_navy_dominance_76_less clr_country_flag = llmb_steer_navy_dominance_76_more set_country_flag = llmb_steer_navy_dominance_76_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=76|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 76 } has_country_flag = llmb_navy_enemy_ctl_76 }
 			clr_country_flag = llmb_navy_enemy_ctl_76
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=76|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_76 has_enemy_naval_control = 76 NOT = { has_country_flag = llmb_navy_reflex_contest_up_76 } }
+			set_country_flag = llmb_navy_reflex_contest_up_76
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=76|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_76 NOT = { has_enemy_naval_control = 76 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_76
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=76|on=no"
 		}
 		if = { limit = { has_naval_control = 76 NOT = { has_country_flag = llmb_navy_our_ctl_76 } }
 			set_country_flag = llmb_navy_our_ctl_76
@@ -534,11 +713,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 77 NOT = { has_country_flag = llmb_navy_enemy_ctl_77 } }
 			set_country_flag = llmb_navy_enemy_ctl_77
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=77|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_77 } clr_country_flag = llmb_steer_navy_dominance_77_less clr_country_flag = llmb_steer_navy_dominance_77_more set_country_flag = llmb_steer_navy_dominance_77_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=77|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 77 } has_country_flag = llmb_navy_enemy_ctl_77 }
 			clr_country_flag = llmb_navy_enemy_ctl_77
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=77|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_77 has_enemy_naval_control = 77 NOT = { has_country_flag = llmb_navy_reflex_contest_up_77 } }
+			set_country_flag = llmb_navy_reflex_contest_up_77
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=77|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_77 NOT = { has_enemy_naval_control = 77 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_77
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=77|on=no"
 		}
 		if = { limit = { has_naval_control = 77 NOT = { has_country_flag = llmb_navy_our_ctl_77 } }
 			set_country_flag = llmb_navy_our_ctl_77
@@ -553,11 +739,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 78 NOT = { has_country_flag = llmb_navy_enemy_ctl_78 } }
 			set_country_flag = llmb_navy_enemy_ctl_78
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=78|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_78 } clr_country_flag = llmb_steer_navy_dominance_78_less clr_country_flag = llmb_steer_navy_dominance_78_more set_country_flag = llmb_steer_navy_dominance_78_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=78|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 78 } has_country_flag = llmb_navy_enemy_ctl_78 }
 			clr_country_flag = llmb_navy_enemy_ctl_78
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=78|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_78 has_enemy_naval_control = 78 NOT = { has_country_flag = llmb_navy_reflex_contest_up_78 } }
+			set_country_flag = llmb_navy_reflex_contest_up_78
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=78|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_78 NOT = { has_enemy_naval_control = 78 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_78
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=78|on=no"
 		}
 		if = { limit = { has_naval_control = 78 NOT = { has_country_flag = llmb_navy_our_ctl_78 } }
 			set_country_flag = llmb_navy_our_ctl_78
@@ -572,11 +765,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 80 NOT = { has_country_flag = llmb_navy_enemy_ctl_80 } }
 			set_country_flag = llmb_navy_enemy_ctl_80
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=80|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_80 } clr_country_flag = llmb_steer_navy_dominance_80_less clr_country_flag = llmb_steer_navy_dominance_80_more set_country_flag = llmb_steer_navy_dominance_80_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=80|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 80 } has_country_flag = llmb_navy_enemy_ctl_80 }
 			clr_country_flag = llmb_navy_enemy_ctl_80
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=80|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_80 has_enemy_naval_control = 80 NOT = { has_country_flag = llmb_navy_reflex_contest_up_80 } }
+			set_country_flag = llmb_navy_reflex_contest_up_80
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=80|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_80 NOT = { has_enemy_naval_control = 80 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_80
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=80|on=no"
 		}
 		if = { limit = { has_naval_control = 80 NOT = { has_country_flag = llmb_navy_our_ctl_80 } }
 			set_country_flag = llmb_navy_our_ctl_80
@@ -591,11 +791,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 82 NOT = { has_country_flag = llmb_navy_enemy_ctl_82 } }
 			set_country_flag = llmb_navy_enemy_ctl_82
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=82|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_82 } clr_country_flag = llmb_steer_navy_dominance_82_less clr_country_flag = llmb_steer_navy_dominance_82_more set_country_flag = llmb_steer_navy_dominance_82_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=82|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 82 } has_country_flag = llmb_navy_enemy_ctl_82 }
 			clr_country_flag = llmb_navy_enemy_ctl_82
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=82|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_82 has_enemy_naval_control = 82 NOT = { has_country_flag = llmb_navy_reflex_contest_up_82 } }
+			set_country_flag = llmb_navy_reflex_contest_up_82
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=82|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_82 NOT = { has_enemy_naval_control = 82 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_82
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=82|on=no"
 		}
 		if = { limit = { has_naval_control = 82 NOT = { has_country_flag = llmb_navy_our_ctl_82 } }
 			set_country_flag = llmb_navy_our_ctl_82
@@ -610,11 +817,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 83 NOT = { has_country_flag = llmb_navy_enemy_ctl_83 } }
 			set_country_flag = llmb_navy_enemy_ctl_83
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=83|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_83 } clr_country_flag = llmb_steer_navy_dominance_83_less clr_country_flag = llmb_steer_navy_dominance_83_more set_country_flag = llmb_steer_navy_dominance_83_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=83|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 83 } has_country_flag = llmb_navy_enemy_ctl_83 }
 			clr_country_flag = llmb_navy_enemy_ctl_83
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=83|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_83 has_enemy_naval_control = 83 NOT = { has_country_flag = llmb_navy_reflex_contest_up_83 } }
+			set_country_flag = llmb_navy_reflex_contest_up_83
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=83|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_83 NOT = { has_enemy_naval_control = 83 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_83
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=83|on=no"
 		}
 		if = { limit = { has_naval_control = 83 NOT = { has_country_flag = llmb_navy_our_ctl_83 } }
 			set_country_flag = llmb_navy_our_ctl_83
@@ -629,11 +843,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 84 NOT = { has_country_flag = llmb_navy_enemy_ctl_84 } }
 			set_country_flag = llmb_navy_enemy_ctl_84
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=84|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_84 } clr_country_flag = llmb_steer_navy_dominance_84_less clr_country_flag = llmb_steer_navy_dominance_84_more set_country_flag = llmb_steer_navy_dominance_84_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=84|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 84 } has_country_flag = llmb_navy_enemy_ctl_84 }
 			clr_country_flag = llmb_navy_enemy_ctl_84
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=84|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_84 has_enemy_naval_control = 84 NOT = { has_country_flag = llmb_navy_reflex_contest_up_84 } }
+			set_country_flag = llmb_navy_reflex_contest_up_84
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=84|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_84 NOT = { has_enemy_naval_control = 84 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_84
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=84|on=no"
 		}
 		if = { limit = { has_naval_control = 84 NOT = { has_country_flag = llmb_navy_our_ctl_84 } }
 			set_country_flag = llmb_navy_our_ctl_84
@@ -648,11 +869,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 85 NOT = { has_country_flag = llmb_navy_enemy_ctl_85 } }
 			set_country_flag = llmb_navy_enemy_ctl_85
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=85|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_85 } clr_country_flag = llmb_steer_navy_dominance_85_less clr_country_flag = llmb_steer_navy_dominance_85_more set_country_flag = llmb_steer_navy_dominance_85_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=85|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 85 } has_country_flag = llmb_navy_enemy_ctl_85 }
 			clr_country_flag = llmb_navy_enemy_ctl_85
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=85|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_85 has_enemy_naval_control = 85 NOT = { has_country_flag = llmb_navy_reflex_contest_up_85 } }
+			set_country_flag = llmb_navy_reflex_contest_up_85
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=85|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_85 NOT = { has_enemy_naval_control = 85 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_85
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=85|on=no"
 		}
 		if = { limit = { has_naval_control = 85 NOT = { has_country_flag = llmb_navy_our_ctl_85 } }
 			set_country_flag = llmb_navy_our_ctl_85
@@ -667,11 +895,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 91 NOT = { has_country_flag = llmb_navy_enemy_ctl_91 } }
 			set_country_flag = llmb_navy_enemy_ctl_91
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=91|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_91 } clr_country_flag = llmb_steer_navy_dominance_91_less clr_country_flag = llmb_steer_navy_dominance_91_more set_country_flag = llmb_steer_navy_dominance_91_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=91|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 91 } has_country_flag = llmb_navy_enemy_ctl_91 }
 			clr_country_flag = llmb_navy_enemy_ctl_91
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=91|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_91 has_enemy_naval_control = 91 NOT = { has_country_flag = llmb_navy_reflex_contest_up_91 } }
+			set_country_flag = llmb_navy_reflex_contest_up_91
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=91|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_91 NOT = { has_enemy_naval_control = 91 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_91
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=91|on=no"
 		}
 		if = { limit = { has_naval_control = 91 NOT = { has_country_flag = llmb_navy_our_ctl_91 } }
 			set_country_flag = llmb_navy_our_ctl_91
@@ -686,11 +921,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 93 NOT = { has_country_flag = llmb_navy_enemy_ctl_93 } }
 			set_country_flag = llmb_navy_enemy_ctl_93
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=93|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_93 } clr_country_flag = llmb_steer_navy_dominance_93_less clr_country_flag = llmb_steer_navy_dominance_93_more set_country_flag = llmb_steer_navy_dominance_93_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=93|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 93 } has_country_flag = llmb_navy_enemy_ctl_93 }
 			clr_country_flag = llmb_navy_enemy_ctl_93
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=93|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_93 has_enemy_naval_control = 93 NOT = { has_country_flag = llmb_navy_reflex_contest_up_93 } }
+			set_country_flag = llmb_navy_reflex_contest_up_93
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=93|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_93 NOT = { has_enemy_naval_control = 93 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_93
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=93|on=no"
 		}
 		if = { limit = { has_naval_control = 93 NOT = { has_country_flag = llmb_navy_our_ctl_93 } }
 			set_country_flag = llmb_navy_our_ctl_93
@@ -705,11 +947,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 94 NOT = { has_country_flag = llmb_navy_enemy_ctl_94 } }
 			set_country_flag = llmb_navy_enemy_ctl_94
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=94|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_94 } clr_country_flag = llmb_steer_navy_dominance_94_less clr_country_flag = llmb_steer_navy_dominance_94_more set_country_flag = llmb_steer_navy_dominance_94_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=94|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 94 } has_country_flag = llmb_navy_enemy_ctl_94 }
 			clr_country_flag = llmb_navy_enemy_ctl_94
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=94|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_94 has_enemy_naval_control = 94 NOT = { has_country_flag = llmb_navy_reflex_contest_up_94 } }
+			set_country_flag = llmb_navy_reflex_contest_up_94
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=94|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_94 NOT = { has_enemy_naval_control = 94 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_94
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=94|on=no"
 		}
 		if = { limit = { has_naval_control = 94 NOT = { has_country_flag = llmb_navy_our_ctl_94 } }
 			set_country_flag = llmb_navy_our_ctl_94
@@ -724,11 +973,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 95 NOT = { has_country_flag = llmb_navy_enemy_ctl_95 } }
 			set_country_flag = llmb_navy_enemy_ctl_95
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=95|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_95 } clr_country_flag = llmb_steer_navy_dominance_95_less clr_country_flag = llmb_steer_navy_dominance_95_more set_country_flag = llmb_steer_navy_dominance_95_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=95|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 95 } has_country_flag = llmb_navy_enemy_ctl_95 }
 			clr_country_flag = llmb_navy_enemy_ctl_95
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=95|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_95 has_enemy_naval_control = 95 NOT = { has_country_flag = llmb_navy_reflex_contest_up_95 } }
+			set_country_flag = llmb_navy_reflex_contest_up_95
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=95|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_95 NOT = { has_enemy_naval_control = 95 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_95
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=95|on=no"
 		}
 		if = { limit = { has_naval_control = 95 NOT = { has_country_flag = llmb_navy_our_ctl_95 } }
 			set_country_flag = llmb_navy_our_ctl_95
@@ -743,11 +999,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 96 NOT = { has_country_flag = llmb_navy_enemy_ctl_96 } }
 			set_country_flag = llmb_navy_enemy_ctl_96
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=96|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_96 } clr_country_flag = llmb_steer_navy_dominance_96_less clr_country_flag = llmb_steer_navy_dominance_96_more set_country_flag = llmb_steer_navy_dominance_96_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=96|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 96 } has_country_flag = llmb_navy_enemy_ctl_96 }
 			clr_country_flag = llmb_navy_enemy_ctl_96
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=96|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_96 has_enemy_naval_control = 96 NOT = { has_country_flag = llmb_navy_reflex_contest_up_96 } }
+			set_country_flag = llmb_navy_reflex_contest_up_96
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=96|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_96 NOT = { has_enemy_naval_control = 96 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_96
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=96|on=no"
 		}
 		if = { limit = { has_naval_control = 96 NOT = { has_country_flag = llmb_navy_our_ctl_96 } }
 			set_country_flag = llmb_navy_our_ctl_96
@@ -762,11 +1025,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 97 NOT = { has_country_flag = llmb_navy_enemy_ctl_97 } }
 			set_country_flag = llmb_navy_enemy_ctl_97
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=97|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_97 } clr_country_flag = llmb_steer_navy_dominance_97_less clr_country_flag = llmb_steer_navy_dominance_97_more set_country_flag = llmb_steer_navy_dominance_97_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=97|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 97 } has_country_flag = llmb_navy_enemy_ctl_97 }
 			clr_country_flag = llmb_navy_enemy_ctl_97
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=97|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_97 has_enemy_naval_control = 97 NOT = { has_country_flag = llmb_navy_reflex_contest_up_97 } }
+			set_country_flag = llmb_navy_reflex_contest_up_97
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=97|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_97 NOT = { has_enemy_naval_control = 97 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_97
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=97|on=no"
 		}
 		if = { limit = { has_naval_control = 97 NOT = { has_country_flag = llmb_navy_our_ctl_97 } }
 			set_country_flag = llmb_navy_our_ctl_97
@@ -781,11 +1051,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 99 NOT = { has_country_flag = llmb_navy_enemy_ctl_99 } }
 			set_country_flag = llmb_navy_enemy_ctl_99
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=99|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_99 } clr_country_flag = llmb_steer_navy_dominance_99_less clr_country_flag = llmb_steer_navy_dominance_99_more set_country_flag = llmb_steer_navy_dominance_99_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=99|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 99 } has_country_flag = llmb_navy_enemy_ctl_99 }
 			clr_country_flag = llmb_navy_enemy_ctl_99
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=99|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_99 has_enemy_naval_control = 99 NOT = { has_country_flag = llmb_navy_reflex_contest_up_99 } }
+			set_country_flag = llmb_navy_reflex_contest_up_99
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=99|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_99 NOT = { has_enemy_naval_control = 99 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_99
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=99|on=no"
 		}
 		if = { limit = { has_naval_control = 99 NOT = { has_country_flag = llmb_navy_our_ctl_99 } }
 			set_country_flag = llmb_navy_our_ctl_99
@@ -800,11 +1077,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 105 NOT = { has_country_flag = llmb_navy_enemy_ctl_105 } }
 			set_country_flag = llmb_navy_enemy_ctl_105
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=105|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_105 } clr_country_flag = llmb_steer_navy_dominance_105_less clr_country_flag = llmb_steer_navy_dominance_105_more set_country_flag = llmb_steer_navy_dominance_105_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=105|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 105 } has_country_flag = llmb_navy_enemy_ctl_105 }
 			clr_country_flag = llmb_navy_enemy_ctl_105
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=105|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_105 has_enemy_naval_control = 105 NOT = { has_country_flag = llmb_navy_reflex_contest_up_105 } }
+			set_country_flag = llmb_navy_reflex_contest_up_105
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=105|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_105 NOT = { has_enemy_naval_control = 105 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_105
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=105|on=no"
 		}
 		if = { limit = { has_naval_control = 105 NOT = { has_country_flag = llmb_navy_our_ctl_105 } }
 			set_country_flag = llmb_navy_our_ctl_105
@@ -819,11 +1103,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 110 NOT = { has_country_flag = llmb_navy_enemy_ctl_110 } }
 			set_country_flag = llmb_navy_enemy_ctl_110
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=110|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_110 } clr_country_flag = llmb_steer_navy_dominance_110_less clr_country_flag = llmb_steer_navy_dominance_110_more set_country_flag = llmb_steer_navy_dominance_110_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=110|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 110 } has_country_flag = llmb_navy_enemy_ctl_110 }
 			clr_country_flag = llmb_navy_enemy_ctl_110
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=110|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_110 has_enemy_naval_control = 110 NOT = { has_country_flag = llmb_navy_reflex_contest_up_110 } }
+			set_country_flag = llmb_navy_reflex_contest_up_110
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=110|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_110 NOT = { has_enemy_naval_control = 110 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_110
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=110|on=no"
 		}
 		if = { limit = { has_naval_control = 110 NOT = { has_country_flag = llmb_navy_our_ctl_110 } }
 			set_country_flag = llmb_navy_our_ctl_110
@@ -838,11 +1129,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 111 NOT = { has_country_flag = llmb_navy_enemy_ctl_111 } }
 			set_country_flag = llmb_navy_enemy_ctl_111
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=111|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_111 } clr_country_flag = llmb_steer_navy_dominance_111_less clr_country_flag = llmb_steer_navy_dominance_111_more set_country_flag = llmb_steer_navy_dominance_111_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=111|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 111 } has_country_flag = llmb_navy_enemy_ctl_111 }
 			clr_country_flag = llmb_navy_enemy_ctl_111
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=111|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_111 has_enemy_naval_control = 111 NOT = { has_country_flag = llmb_navy_reflex_contest_up_111 } }
+			set_country_flag = llmb_navy_reflex_contest_up_111
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=111|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_111 NOT = { has_enemy_naval_control = 111 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_111
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=111|on=no"
 		}
 		if = { limit = { has_naval_control = 111 NOT = { has_country_flag = llmb_navy_our_ctl_111 } }
 			set_country_flag = llmb_navy_our_ctl_111
@@ -857,11 +1155,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 112 NOT = { has_country_flag = llmb_navy_enemy_ctl_112 } }
 			set_country_flag = llmb_navy_enemy_ctl_112
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=112|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_112 } clr_country_flag = llmb_steer_navy_dominance_112_less clr_country_flag = llmb_steer_navy_dominance_112_more set_country_flag = llmb_steer_navy_dominance_112_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=112|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 112 } has_country_flag = llmb_navy_enemy_ctl_112 }
 			clr_country_flag = llmb_navy_enemy_ctl_112
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=112|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_112 has_enemy_naval_control = 112 NOT = { has_country_flag = llmb_navy_reflex_contest_up_112 } }
+			set_country_flag = llmb_navy_reflex_contest_up_112
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=112|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_112 NOT = { has_enemy_naval_control = 112 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_112
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=112|on=no"
 		}
 		if = { limit = { has_naval_control = 112 NOT = { has_country_flag = llmb_navy_our_ctl_112 } }
 			set_country_flag = llmb_navy_our_ctl_112
@@ -876,11 +1181,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 113 NOT = { has_country_flag = llmb_navy_enemy_ctl_113 } }
 			set_country_flag = llmb_navy_enemy_ctl_113
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=113|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_113 } clr_country_flag = llmb_steer_navy_dominance_113_less clr_country_flag = llmb_steer_navy_dominance_113_more set_country_flag = llmb_steer_navy_dominance_113_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=113|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 113 } has_country_flag = llmb_navy_enemy_ctl_113 }
 			clr_country_flag = llmb_navy_enemy_ctl_113
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=113|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_113 has_enemy_naval_control = 113 NOT = { has_country_flag = llmb_navy_reflex_contest_up_113 } }
+			set_country_flag = llmb_navy_reflex_contest_up_113
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=113|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_113 NOT = { has_enemy_naval_control = 113 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_113
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=113|on=no"
 		}
 		if = { limit = { has_naval_control = 113 NOT = { has_country_flag = llmb_navy_our_ctl_113 } }
 			set_country_flag = llmb_navy_our_ctl_113
@@ -895,11 +1207,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 114 NOT = { has_country_flag = llmb_navy_enemy_ctl_114 } }
 			set_country_flag = llmb_navy_enemy_ctl_114
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=114|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_114 } clr_country_flag = llmb_steer_navy_dominance_114_less clr_country_flag = llmb_steer_navy_dominance_114_more set_country_flag = llmb_steer_navy_dominance_114_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=114|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 114 } has_country_flag = llmb_navy_enemy_ctl_114 }
 			clr_country_flag = llmb_navy_enemy_ctl_114
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=114|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_114 has_enemy_naval_control = 114 NOT = { has_country_flag = llmb_navy_reflex_contest_up_114 } }
+			set_country_flag = llmb_navy_reflex_contest_up_114
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=114|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_114 NOT = { has_enemy_naval_control = 114 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_114
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=114|on=no"
 		}
 		if = { limit = { has_naval_control = 114 NOT = { has_country_flag = llmb_navy_our_ctl_114 } }
 			set_country_flag = llmb_navy_our_ctl_114
@@ -914,11 +1233,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 115 NOT = { has_country_flag = llmb_navy_enemy_ctl_115 } }
 			set_country_flag = llmb_navy_enemy_ctl_115
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=115|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_115 } clr_country_flag = llmb_steer_navy_dominance_115_less clr_country_flag = llmb_steer_navy_dominance_115_more set_country_flag = llmb_steer_navy_dominance_115_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=115|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 115 } has_country_flag = llmb_navy_enemy_ctl_115 }
 			clr_country_flag = llmb_navy_enemy_ctl_115
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=115|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_115 has_enemy_naval_control = 115 NOT = { has_country_flag = llmb_navy_reflex_contest_up_115 } }
+			set_country_flag = llmb_navy_reflex_contest_up_115
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=115|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_115 NOT = { has_enemy_naval_control = 115 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_115
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=115|on=no"
 		}
 		if = { limit = { has_naval_control = 115 NOT = { has_country_flag = llmb_navy_our_ctl_115 } }
 			set_country_flag = llmb_navy_our_ctl_115
@@ -933,11 +1259,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 168 NOT = { has_country_flag = llmb_navy_enemy_ctl_168 } }
 			set_country_flag = llmb_navy_enemy_ctl_168
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=168|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_168 } clr_country_flag = llmb_steer_navy_dominance_168_less clr_country_flag = llmb_steer_navy_dominance_168_more set_country_flag = llmb_steer_navy_dominance_168_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=168|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 168 } has_country_flag = llmb_navy_enemy_ctl_168 }
 			clr_country_flag = llmb_navy_enemy_ctl_168
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=168|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_168 has_enemy_naval_control = 168 NOT = { has_country_flag = llmb_navy_reflex_contest_up_168 } }
+			set_country_flag = llmb_navy_reflex_contest_up_168
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=168|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_168 NOT = { has_enemy_naval_control = 168 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_168
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=168|on=no"
 		}
 		if = { limit = { has_naval_control = 168 NOT = { has_country_flag = llmb_navy_our_ctl_168 } }
 			set_country_flag = llmb_navy_our_ctl_168
@@ -952,11 +1285,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 170 NOT = { has_country_flag = llmb_navy_enemy_ctl_170 } }
 			set_country_flag = llmb_navy_enemy_ctl_170
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=170|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_170 } clr_country_flag = llmb_steer_navy_dominance_170_less clr_country_flag = llmb_steer_navy_dominance_170_more set_country_flag = llmb_steer_navy_dominance_170_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=170|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 170 } has_country_flag = llmb_navy_enemy_ctl_170 }
 			clr_country_flag = llmb_navy_enemy_ctl_170
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=170|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_170 has_enemy_naval_control = 170 NOT = { has_country_flag = llmb_navy_reflex_contest_up_170 } }
+			set_country_flag = llmb_navy_reflex_contest_up_170
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=170|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_170 NOT = { has_enemy_naval_control = 170 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_170
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=170|on=no"
 		}
 		if = { limit = { has_naval_control = 170 NOT = { has_country_flag = llmb_navy_our_ctl_170 } }
 			set_country_flag = llmb_navy_our_ctl_170
@@ -971,11 +1311,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 171 NOT = { has_country_flag = llmb_navy_enemy_ctl_171 } }
 			set_country_flag = llmb_navy_enemy_ctl_171
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=171|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_171 } clr_country_flag = llmb_steer_navy_dominance_171_less clr_country_flag = llmb_steer_navy_dominance_171_more set_country_flag = llmb_steer_navy_dominance_171_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=171|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 171 } has_country_flag = llmb_navy_enemy_ctl_171 }
 			clr_country_flag = llmb_navy_enemy_ctl_171
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=171|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_171 has_enemy_naval_control = 171 NOT = { has_country_flag = llmb_navy_reflex_contest_up_171 } }
+			set_country_flag = llmb_navy_reflex_contest_up_171
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=171|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_171 NOT = { has_enemy_naval_control = 171 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_171
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=171|on=no"
 		}
 		if = { limit = { has_naval_control = 171 NOT = { has_country_flag = llmb_navy_our_ctl_171 } }
 			set_country_flag = llmb_navy_our_ctl_171
@@ -990,11 +1337,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 172 NOT = { has_country_flag = llmb_navy_enemy_ctl_172 } }
 			set_country_flag = llmb_navy_enemy_ctl_172
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=172|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_172 } clr_country_flag = llmb_steer_navy_dominance_172_less clr_country_flag = llmb_steer_navy_dominance_172_more set_country_flag = llmb_steer_navy_dominance_172_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=172|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 172 } has_country_flag = llmb_navy_enemy_ctl_172 }
 			clr_country_flag = llmb_navy_enemy_ctl_172
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=172|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_172 has_enemy_naval_control = 172 NOT = { has_country_flag = llmb_navy_reflex_contest_up_172 } }
+			set_country_flag = llmb_navy_reflex_contest_up_172
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=172|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_172 NOT = { has_enemy_naval_control = 172 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_172
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=172|on=no"
 		}
 		if = { limit = { has_naval_control = 172 NOT = { has_country_flag = llmb_navy_our_ctl_172 } }
 			set_country_flag = llmb_navy_our_ctl_172
@@ -1009,11 +1363,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 173 NOT = { has_country_flag = llmb_navy_enemy_ctl_173 } }
 			set_country_flag = llmb_navy_enemy_ctl_173
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=173|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_173 } clr_country_flag = llmb_steer_navy_dominance_173_less clr_country_flag = llmb_steer_navy_dominance_173_more set_country_flag = llmb_steer_navy_dominance_173_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=173|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 173 } has_country_flag = llmb_navy_enemy_ctl_173 }
 			clr_country_flag = llmb_navy_enemy_ctl_173
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=173|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_173 has_enemy_naval_control = 173 NOT = { has_country_flag = llmb_navy_reflex_contest_up_173 } }
+			set_country_flag = llmb_navy_reflex_contest_up_173
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=173|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_173 NOT = { has_enemy_naval_control = 173 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_173
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=173|on=no"
 		}
 		if = { limit = { has_naval_control = 173 NOT = { has_country_flag = llmb_navy_our_ctl_173 } }
 			set_country_flag = llmb_navy_our_ctl_173
@@ -1028,11 +1389,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 174 NOT = { has_country_flag = llmb_navy_enemy_ctl_174 } }
 			set_country_flag = llmb_navy_enemy_ctl_174
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=174|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_174 } clr_country_flag = llmb_steer_navy_dominance_174_less clr_country_flag = llmb_steer_navy_dominance_174_more set_country_flag = llmb_steer_navy_dominance_174_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=174|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 174 } has_country_flag = llmb_navy_enemy_ctl_174 }
 			clr_country_flag = llmb_navy_enemy_ctl_174
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=174|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_174 has_enemy_naval_control = 174 NOT = { has_country_flag = llmb_navy_reflex_contest_up_174 } }
+			set_country_flag = llmb_navy_reflex_contest_up_174
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=174|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_174 NOT = { has_enemy_naval_control = 174 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_174
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=174|on=no"
 		}
 		if = { limit = { has_naval_control = 174 NOT = { has_country_flag = llmb_navy_our_ctl_174 } }
 			set_country_flag = llmb_navy_our_ctl_174
@@ -1047,11 +1415,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 175 NOT = { has_country_flag = llmb_navy_enemy_ctl_175 } }
 			set_country_flag = llmb_navy_enemy_ctl_175
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=175|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_175 } clr_country_flag = llmb_steer_navy_dominance_175_less clr_country_flag = llmb_steer_navy_dominance_175_more set_country_flag = llmb_steer_navy_dominance_175_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=175|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 175 } has_country_flag = llmb_navy_enemy_ctl_175 }
 			clr_country_flag = llmb_navy_enemy_ctl_175
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=175|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_175 has_enemy_naval_control = 175 NOT = { has_country_flag = llmb_navy_reflex_contest_up_175 } }
+			set_country_flag = llmb_navy_reflex_contest_up_175
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=175|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_175 NOT = { has_enemy_naval_control = 175 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_175
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=175|on=no"
 		}
 		if = { limit = { has_naval_control = 175 NOT = { has_country_flag = llmb_navy_our_ctl_175 } }
 			set_country_flag = llmb_navy_our_ctl_175
@@ -1066,11 +1441,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 176 NOT = { has_country_flag = llmb_navy_enemy_ctl_176 } }
 			set_country_flag = llmb_navy_enemy_ctl_176
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=176|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_176 } clr_country_flag = llmb_steer_navy_dominance_176_less clr_country_flag = llmb_steer_navy_dominance_176_more set_country_flag = llmb_steer_navy_dominance_176_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=176|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 176 } has_country_flag = llmb_navy_enemy_ctl_176 }
 			clr_country_flag = llmb_navy_enemy_ctl_176
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=176|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_176 has_enemy_naval_control = 176 NOT = { has_country_flag = llmb_navy_reflex_contest_up_176 } }
+			set_country_flag = llmb_navy_reflex_contest_up_176
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=176|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_176 NOT = { has_enemy_naval_control = 176 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_176
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=176|on=no"
 		}
 		if = { limit = { has_naval_control = 176 NOT = { has_country_flag = llmb_navy_our_ctl_176 } }
 			set_country_flag = llmb_navy_our_ctl_176
@@ -1085,11 +1467,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 177 NOT = { has_country_flag = llmb_navy_enemy_ctl_177 } }
 			set_country_flag = llmb_navy_enemy_ctl_177
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=177|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_177 } clr_country_flag = llmb_steer_navy_dominance_177_less clr_country_flag = llmb_steer_navy_dominance_177_more set_country_flag = llmb_steer_navy_dominance_177_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=177|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 177 } has_country_flag = llmb_navy_enemy_ctl_177 }
 			clr_country_flag = llmb_navy_enemy_ctl_177
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=177|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_177 has_enemy_naval_control = 177 NOT = { has_country_flag = llmb_navy_reflex_contest_up_177 } }
+			set_country_flag = llmb_navy_reflex_contest_up_177
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=177|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_177 NOT = { has_enemy_naval_control = 177 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_177
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=177|on=no"
 		}
 		if = { limit = { has_naval_control = 177 NOT = { has_country_flag = llmb_navy_our_ctl_177 } }
 			set_country_flag = llmb_navy_our_ctl_177
@@ -1104,11 +1493,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 179 NOT = { has_country_flag = llmb_navy_enemy_ctl_179 } }
 			set_country_flag = llmb_navy_enemy_ctl_179
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=179|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_179 } clr_country_flag = llmb_steer_navy_dominance_179_less clr_country_flag = llmb_steer_navy_dominance_179_more set_country_flag = llmb_steer_navy_dominance_179_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=179|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 179 } has_country_flag = llmb_navy_enemy_ctl_179 }
 			clr_country_flag = llmb_navy_enemy_ctl_179
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=179|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_179 has_enemy_naval_control = 179 NOT = { has_country_flag = llmb_navy_reflex_contest_up_179 } }
+			set_country_flag = llmb_navy_reflex_contest_up_179
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=179|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_179 NOT = { has_enemy_naval_control = 179 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_179
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=179|on=no"
 		}
 		if = { limit = { has_naval_control = 179 NOT = { has_country_flag = llmb_navy_our_ctl_179 } }
 			set_country_flag = llmb_navy_our_ctl_179
@@ -1123,11 +1519,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 180 NOT = { has_country_flag = llmb_navy_enemy_ctl_180 } }
 			set_country_flag = llmb_navy_enemy_ctl_180
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=180|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_180 } clr_country_flag = llmb_steer_navy_dominance_180_less clr_country_flag = llmb_steer_navy_dominance_180_more set_country_flag = llmb_steer_navy_dominance_180_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=180|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 180 } has_country_flag = llmb_navy_enemy_ctl_180 }
 			clr_country_flag = llmb_navy_enemy_ctl_180
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=180|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_180 has_enemy_naval_control = 180 NOT = { has_country_flag = llmb_navy_reflex_contest_up_180 } }
+			set_country_flag = llmb_navy_reflex_contest_up_180
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=180|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_180 NOT = { has_enemy_naval_control = 180 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_180
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=180|on=no"
 		}
 		if = { limit = { has_naval_control = 180 NOT = { has_country_flag = llmb_navy_our_ctl_180 } }
 			set_country_flag = llmb_navy_our_ctl_180
@@ -1142,11 +1545,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 202 NOT = { has_country_flag = llmb_navy_enemy_ctl_202 } }
 			set_country_flag = llmb_navy_enemy_ctl_202
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=202|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_202 } clr_country_flag = llmb_steer_navy_dominance_202_less clr_country_flag = llmb_steer_navy_dominance_202_more set_country_flag = llmb_steer_navy_dominance_202_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=202|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 202 } has_country_flag = llmb_navy_enemy_ctl_202 }
 			clr_country_flag = llmb_navy_enemy_ctl_202
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=202|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_202 has_enemy_naval_control = 202 NOT = { has_country_flag = llmb_navy_reflex_contest_up_202 } }
+			set_country_flag = llmb_navy_reflex_contest_up_202
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=202|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_202 NOT = { has_enemy_naval_control = 202 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_202
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=202|on=no"
 		}
 		if = { limit = { has_naval_control = 202 NOT = { has_country_flag = llmb_navy_our_ctl_202 } }
 			set_country_flag = llmb_navy_our_ctl_202
@@ -1161,11 +1571,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 203 NOT = { has_country_flag = llmb_navy_enemy_ctl_203 } }
 			set_country_flag = llmb_navy_enemy_ctl_203
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=203|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_203 } clr_country_flag = llmb_steer_navy_dominance_203_less clr_country_flag = llmb_steer_navy_dominance_203_more set_country_flag = llmb_steer_navy_dominance_203_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=203|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 203 } has_country_flag = llmb_navy_enemy_ctl_203 }
 			clr_country_flag = llmb_navy_enemy_ctl_203
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=203|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_203 has_enemy_naval_control = 203 NOT = { has_country_flag = llmb_navy_reflex_contest_up_203 } }
+			set_country_flag = llmb_navy_reflex_contest_up_203
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=203|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_203 NOT = { has_enemy_naval_control = 203 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_203
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=203|on=no"
 		}
 		if = { limit = { has_naval_control = 203 NOT = { has_country_flag = llmb_navy_our_ctl_203 } }
 			set_country_flag = llmb_navy_our_ctl_203
@@ -1180,11 +1597,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 206 NOT = { has_country_flag = llmb_navy_enemy_ctl_206 } }
 			set_country_flag = llmb_navy_enemy_ctl_206
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=206|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_206 } clr_country_flag = llmb_steer_navy_dominance_206_less clr_country_flag = llmb_steer_navy_dominance_206_more set_country_flag = llmb_steer_navy_dominance_206_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=206|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 206 } has_country_flag = llmb_navy_enemy_ctl_206 }
 			clr_country_flag = llmb_navy_enemy_ctl_206
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=206|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_206 has_enemy_naval_control = 206 NOT = { has_country_flag = llmb_navy_reflex_contest_up_206 } }
+			set_country_flag = llmb_navy_reflex_contest_up_206
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=206|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_206 NOT = { has_enemy_naval_control = 206 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_206
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=206|on=no"
 		}
 		if = { limit = { has_naval_control = 206 NOT = { has_country_flag = llmb_navy_our_ctl_206 } }
 			set_country_flag = llmb_navy_our_ctl_206
@@ -1199,11 +1623,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 207 NOT = { has_country_flag = llmb_navy_enemy_ctl_207 } }
 			set_country_flag = llmb_navy_enemy_ctl_207
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=207|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_207 } clr_country_flag = llmb_steer_navy_dominance_207_less clr_country_flag = llmb_steer_navy_dominance_207_more set_country_flag = llmb_steer_navy_dominance_207_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=207|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 207 } has_country_flag = llmb_navy_enemy_ctl_207 }
 			clr_country_flag = llmb_navy_enemy_ctl_207
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=207|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_207 has_enemy_naval_control = 207 NOT = { has_country_flag = llmb_navy_reflex_contest_up_207 } }
+			set_country_flag = llmb_navy_reflex_contest_up_207
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=207|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_207 NOT = { has_enemy_naval_control = 207 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_207
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=207|on=no"
 		}
 		if = { limit = { has_naval_control = 207 NOT = { has_country_flag = llmb_navy_our_ctl_207 } }
 			set_country_flag = llmb_navy_our_ctl_207
@@ -1218,11 +1649,18 @@ llm_bridge_navy_hourly = {
 		if = { limit = { has_enemy_naval_control = 279 NOT = { has_country_flag = llmb_navy_enemy_ctl_279 } }
 			set_country_flag = llmb_navy_enemy_ctl_279
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=279|enemy=yes"
-			if = { limit = { has_country_flag = llmb_navy_reflex_contest_279 } clr_country_flag = llmb_steer_navy_dominance_279_less clr_country_flag = llmb_steer_navy_dominance_279_more set_country_flag = llmb_steer_navy_dominance_279_much_more log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=279|on=yes" }
 		}
 		if = { limit = { NOT = { has_enemy_naval_control = 279 } has_country_flag = llmb_navy_enemy_ctl_279 }
 			clr_country_flag = llmb_navy_enemy_ctl_279
 			log = "LLMB|v5|an|navy|ctl|tag=[THIS.GetTag]|region=279|enemy=no"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_279 has_enemy_naval_control = 279 NOT = { has_country_flag = llmb_navy_reflex_contest_up_279 } }
+			set_country_flag = llmb_navy_reflex_contest_up_279
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=279|on=yes"
+		}
+		if = { limit = { has_country_flag = llmb_navy_reflex_contest_up_279 NOT = { has_enemy_naval_control = 279 } }
+			clr_country_flag = llmb_navy_reflex_contest_up_279
+			log = "LLMB|v5|an|navy|reflex|tag=[THIS.GetTag]|kind=contest|region=279|on=no"
 		}
 		if = { limit = { has_naval_control = 279 NOT = { has_country_flag = llmb_navy_our_ctl_279 } }
 			set_country_flag = llmb_navy_our_ctl_279
