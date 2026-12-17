@@ -13,7 +13,7 @@ the same loop:
   either result as text the model can act on;
 * ``add_rule`` checks every order of a rule and stages the rule only when all of them compile:
   the turn engine reads what was staged with ``ToolHost.changes()``;
-* the four kinds that always refuse (``CANNOT_DO``) are not tools; their reasons are one
+* the kinds that always refuse (``CANNOT_DO``) are not tools; their reasons are one
   reference file (``cannot_do_text()``), and ``declare_war`` is gone from ``diplomacy_act``.
 
 A result never says an order ran. It says when it can: within about a game hour on the live
@@ -50,7 +50,11 @@ __all__ = [
 ]
 
 #: Kinds that exist only to be refused: not offered as tools, explained in reference/cannot_do.md.
-CANNOT_DO = ("unlock_mio_trait", "attach_mio_policy", "air_mission", "recruit_operative")
+# Empty since integration: Track 9b made unlock_mio_trait, attach_mio_policy and
+# recruit_operative real orders (mio.py, espionage.py) and Track 9a made air_mission one
+# (air_navy.py, the region's strategic_air_importance). The mechanism stays for any kind that
+# has to be withdrawn again; the levers no effect reaches are listed in cannot_do.md below.
+CANNOT_DO: tuple[str, ...] = ()
 #: Values taken out of an order's enum because the order always refuses them, with the reason.
 REMOVED_VALUES: dict[str, dict[str, dict[str, str]]] = {
     "diplomacy_act": {"action": {"declare_war": (
@@ -909,7 +913,27 @@ def cannot_do_text() -> str:
                 lines += [f"## {kind} {arg}={value}", reason, ""]
     lines += ["## dismantle_faction without confirm",
               "Dismantling your faction is permanent: the order needs confirm: true.", ""]
+    lines += _domain_cannot_do()
     return "\n".join(lines)
+
+
+def _domain_cannot_do() -> list[str]:
+    """The levers each domain module says no effect reaches (fronts: Track 8; navy and air:
+    Track 9a), so the model reads one file for everything it cannot order."""
+    out: list[str] = []
+    try:
+        from . import front_orders
+
+        out += [front_orders.cannot_do_text(), ""]
+    except Exception:          # noqa: BLE001 - a broken domain module must not hide the rest
+        pass
+    out += ["## Navy and air", "",
+            "- A single air wing's mission or base: no effect sets it, and the game's AI re-plans "
+            "air every 4 days. Order the region's air_mission instead; the AI then picks the "
+            "wings.",
+            "- Creating, splitting or merging task forces, refit and repair: not reachable by "
+            "script. Steer naval missions and priorities with the navy orders.", ""]
+    return out
 
 
 def orders_text(tag: str) -> str:

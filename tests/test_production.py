@@ -484,10 +484,15 @@ def test_prefer_mio_trait_and_the_refusals(game):
         mio.prefer_mio_trait({"mio": "SOV_tank_org", "trait": "t_gone"}, "SOV", game.index)
     with pytest.raises(hooks.OrderError, match="no MIO"):
         mio.prefer_mio_trait({"mio": "GER_x", "trait": "t_deep"}, "SOV", game.index)
-    with pytest.raises(hooks.OrderError, match="complete_mio_trait adds the trait and one size"):
-        mio.unlock_mio_trait({"mio": "SOV_tank_org", "trait": "t_deep"}, "SOV", game.index)
-    with pytest.raises(hooks.OrderError, match="political power"):
-        mio.attach_mio_policy({"mio": "SOV_tank_org", "policy": "mio_policy_a"}, "SOV", game.index)
+    # unlock_mio_trait spends the MIO's own next point: the same flag as prefer, never a free trait.
+    assert mio.unlock_mio_trait({"mio": "SOV_tank_org", "trait": "t_deep"}, "SOV", game.index) == \
+        ["mio:SOV_tank_org = { set_mio_flag = { flag = llmb_pref_t_deep value = 1 } }"]
+    with pytest.raises(hooks.OrderError, match="has no trait t_gone"):
+        mio.unlock_mio_trait({"mio": "SOV_tank_org", "trait": "t_gone"}, "SOV", game.index)
+    assert mio.attach_mio_policy({"mio": "SOV_tank_org", "policy": "mio_policy_a"}, "SOV",
+                                 game.index) == \
+        ["mio:SOV_tank_org = { set_mio_flag = { flag = llmb_pol value = "
+         f"{mio.flag_value('mio_policy_a')} }} }}"]
 
 
 def test_the_patched_organisation_file_weights_every_trait(game):
@@ -525,7 +530,7 @@ def test_the_plan_compiles_with_the_plugins(game):
     assert "mio:SOV_tank_org = { set_mio_flag = { flag = llmb_pref_t_deep value = 1 } }" in effects
     assert "common/ai_strategy/llmb_SOV_production.txt" in compiled.files
     assert "common/military_industrial_organization/organizations/SOV_organization.txt" in compiled.files
-    with pytest.raises(baked.PlanError, match="no effect unlocks a trait"):
+    with pytest.raises(baked.PlanError, match="is not a MIO token"):
         baked._order(channel, "SOV", {"name": "unlock_mio_trait", "arguments": {}})
 
 

@@ -36,9 +36,12 @@ WRONG = [
 ]
 
 
-def test_there_are_56_kinds_and_4_are_not_tools():
-    # 53 + Track 9a's coast_defense, naval_blockade, navy_reflex
-    assert len(tools.kinds(include_refused=True)) == 56
+def test_there_are_57_kinds_and_every_one_is_a_tool():
+    # 53 + Track 9a's coast_defense, naval_blockade, navy_reflex + Track 9b's
+    # prefer_special_project. air_mission (9a) and recruit_operative, unlock_mio_trait,
+    # attach_mio_policy (9b) left CANNOT_DO when they became real orders.
+    assert len(tools.kinds(include_refused=True)) == 57
+    assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:
         assert kind not in offered
@@ -52,7 +55,7 @@ def test_empty_arguments_get_a_reason_with_the_shape(kind):
     errors = tools.validate(kind, {})
     text = " ".join(errors)
     assert "KeyError" not in text and "bad arguments" not in text
-    if kind == "clear_ai_directives":
+    if kind in ("clear_ai_directives", "recruit_operative"):     # every argument has a default
         assert errors == []
     elif kind in tools.CANNOT_DO:
         assert "cannot be ordered" in text
@@ -218,9 +221,23 @@ def test_drop_rule_and_plan():
     assert h.changes() == {"rules": [], "drop": [], "say": []}
 
 
-def test_cannot_do_kinds_refuse_with_the_reference():
+def test_cannot_do_kinds_refuse_with_the_reference(monkeypatch):
+    # No kind is left in CANNOT_DO after Tracks 9a/9b; the mechanism still has to hold for one.
+    monkeypatch.setattr(tools, "CANNOT_DO", ("air_mission",))
     out = host().call("air_mission", {"mission": "cas"})
     assert out.is_error and "cannot be ordered" in out.text and "cannot_do.md" in out.text
+
+
+def test_air_mission_is_an_order_tool_now():
+    assert "air_mission" in {s.name for s in tools.order_specs("SOV")}
+    assert not any("cannot be ordered" in m for m in tools.validate("air_mission", {}))
+
+
+def test_cannot_do_lists_the_front_levers_no_effect_reaches():
+    from hoi4_harness import front_orders
+
+    text = tools.cannot_do_text()
+    assert front_orders.cannot_do_text().strip().splitlines()[0] in text
 
 
 def test_a_crashing_compiler_is_a_refusal():
@@ -247,7 +264,7 @@ def test_reference_and_view_files(tmp_path):
     paths = tools.write_reference(tmp_path, "sov")
     assert {p.name for p in paths} == {"cannot_do.md", "orders.md", "conditions.md"}
     orders = (tmp_path / "reference" / "orders.md").read_text(encoding="utf-8")
-    assert "## change_law" in orders and "## air_mission" not in orders
+    assert "## change_law" in orders and "## air_mission" in orders
     views = tools.write_views(tmp_path, lambda v, i: {"view": v} if v != "bad" else 1 / 0,
                               [("odds", None), ("focus", "SOV_five_year_plan"), ("bad", None)])
     assert (tmp_path / "views" / "odds.md").exists()

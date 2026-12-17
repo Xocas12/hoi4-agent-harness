@@ -240,3 +240,23 @@ def faction_initiative_priority(args: dict, tag: str, index) -> list[str]:
     mark = _marker("faction_initiative_priority", {"spend_on": spend_on, "value": value})
     return [f"if = {{ limit = {{ is_in_faction = yes }} add_ai_strategy = {{ type = "
             f"spent_faction_initiative_priority id = {spend_on} value = {value} }} {mark} }}"]
+
+
+# --- the live channel (Track 5's mb_ops collects LIVE_OPS) ----------------------------------------
+
+
+def _live_initiative(tag: str, args: dict) -> str:
+    return " ".join(faction_initiative_priority(args, tag, None))
+
+
+def _live_ops():
+    from .domain_glue import LiveOp
+
+    return [LiveOp("faction_initiative_priority",
+                   {"spend_on": {"type": "string", "enum": list(INITIATIVE_IDS)},
+                    "value": {"type": "number", "minimum": -100, "maximum": 100}},
+                   _live_initiative, "weight what the AI spends faction initiative on "
+                                     "(add_ai_strategy, spent_faction_initiative_priority)")]
+
+
+LIVE_OPS = _live_ops()

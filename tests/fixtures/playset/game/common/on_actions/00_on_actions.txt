@@ -27,4 +27,20 @@ on_actions = {
 	on_civil_war_end = { }
 	on_release_as_free = { }
 	on_release_as_puppet = { }
+	# Track 9b's spy and dlc lines (llm_bridge_spy_on_actions.txt, llm_bridge_dlc_on_actions.txt);
+	# vanilla 1.20 defines each (05_lar, 09_aat, 04_mtg, 06_bftb, 01_tfv, 00_on_actions).
+	on_operative_on_mission_spotted = { }
+	on_operative_detected_during_operation = { }
+	on_operative_death = { }
+	on_operation_completed = { }
+	on_fully_decrypted_cipher = { }
+	on_activated_active_decryption_bonuses = { }
+	on_mio_size_increased = { }
+	on_government_exiled = { }
+	on_exile_government_reinstated = { }
+	on_send_volunteers = { }
+	on_subject_autonomy_level_change = { }
+	on_assume_faction_leadership = { }
+	on_leave_faction = { }
+	on_coup_succeeded = { }
 }
