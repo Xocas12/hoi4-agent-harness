@@ -166,9 +166,25 @@ def _install() -> Path | None:
 
 def parse_defines(text: str, origin: str = "00_defines.lua") -> Table:
     """The NIntel block's numbers and arrays, with the line each is on."""
+    values = nintel_values(text)
+    if values is None:
+        return Table({}, origin, "no NIntel block in the defines")
+    return _build(values, origin)
+
+
+def from_values(values: dict, origin: str = "00_defines.lua") -> Table:
+    """A table from :func:`nintel_values` output (``{name: (number or list, line)}``), e.g. a
+    copy of the 1.20 defines kept beside the tests so they read the same table without the game."""
+    return _build({k: ([float(x) for x in v] if isinstance(v, list) else float(v), int(line))
+                   for k, (v, line) in values.items()}, origin)
+
+
+def nintel_values(text: str) -> dict[str, tuple[object, int]] | None:
+    """Every ``NAME = number`` / ``NAME = { ... }`` of the NIntel block with its file line, or
+    None when the text has no NIntel block."""
     start = re.search(r"^NIntel\s*=\s*\{", text, re.M)
     if not start:
-        return Table({}, origin, "no NIntel block in the defines")
+        return None
     base_line = text.count("\n", 0, start.start()) + 1
     body = text[start.end():]
     end = re.search(r"^N[A-Z][A-Za-z]*\s*=\s*\{", body, re.M)
@@ -183,7 +199,7 @@ def parse_defines(text: str, origin: str = "00_defines.lua") -> Table:
             values[m.group(1)] = (nums, line)
         else:
             values[m.group(1)] = (float(raw), line)
-    return _build(values, origin)
+    return values
 
 
 def _first(values: dict, names: list[str]) -> tuple[float | None, int]:
