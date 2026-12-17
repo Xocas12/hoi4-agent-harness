@@ -151,14 +151,16 @@ def test_the_three_former_refusals_now_compile_into_a_plan(tmp_path):
     effects = compiled.files[baked.effects_file("SOV")]
     assert "llm_bridge_spy_recruit_tick = yes" in effects
     assert "set_mio_flag = { flag = llmb_pref_t_deep value = 1 }" in effects
-    assert ("mio:SOV_tank_org = { clr_mio_flag = llmb_pol_mio_policy_a set_mio_flag = llmb_pol_any "
-            "set_mio_flag = llmb_pol_mio_policy_b }") in effects
+    b = mio.flag_value("mio_policy_b")
+    assert f"mio:SOV_tank_org = {{ set_mio_flag = {{ flag = llmb_pol value = {b} }} }}" in effects
     policy_rel = "common/military_industrial_organization/policies/_general_policies.txt"
     text = compiled.files[policy_rel]
     assert text.startswith(hooks.patched_header("mio", "SOV"))
-    assert ("modifier = { add = 100 has_mio_flag = llmb_pol_mio_policy_b }" in text
-            and "modifier = { factor = 0 has_mio_flag = llmb_pol_any NOT = { has_mio_flag = "
-                "llmb_pol_mio_policy_b } }" in text)
+    is_b = (f"has_mio_flag = {{ flag = llmb_pol value < {b + 1} }} NOT = {{ has_mio_flag = "
+            f"{{ flag = llmb_pol value < {b} }} }}")
+    assert (f"modifier = {{ add = 100 {is_b} }}" in text
+            and f"modifier = {{ factor = 0 has_mio_flag = llmb_pol NOT = {{ AND = {{ {is_b} }} }} }}"
+            in text)
     # The policy that had an ai_will_do keeps it, with the weights added inside.
     assert "ai_will_do = { base = 3  modifier = { factor = 0" in text
     # The organisation file is patched for the trait (prefer and unlock share the flag).
@@ -171,9 +173,12 @@ def test_policy_orders_check_the_playset_and_clear(tmp_path):
         mio.attach_mio_policy({"mio": "SOV_tank_org", "policy": "mio_policy_zz"}, "SOV", index)
     with pytest.raises(hooks.OrderError, match="no MIO GER_x"):
         mio.attach_mio_policy({"mio": "GER_x", "policy": "mio_policy_a"}, "SOV", index)
+    a = mio.flag_value("mio_policy_a")
+    # clear drops the flag only while it still names this policy.
     assert mio.attach_mio_policy({"mio": "SOV_tank_org", "policy": "mio_policy_a", "clear": True},
                                  "SOV", index) == \
-        ["mio:SOV_tank_org = { clr_mio_flag = llmb_pol_mio_policy_a clr_mio_flag = llmb_pol_any }"]
+        [f"mio:SOV_tank_org = {{ if = {{ limit = {{ has_mio_flag = {{ flag = llmb_pol value < {a + 1} }} "
+         f"NOT = {{ has_mio_flag = {{ flag = llmb_pol value < {a} }} }} }} clr_mio_flag = llmb_pol }} }}"]
     # Without the order in the plan no policy file is overridden.
     assert not any("policies" in k for k in mio.organisation_files(index, "SOV", {"rules": []}, []))
 
@@ -183,13 +188,67 @@ def test_live_mod_files_weight_every_trait_and_policy(tmp_path):
     files = mio.live_mod_files(index, "SOV")
     org = files["common/military_industrial_organization/organizations/SOV_organization.txt"]
     # t_root and t_left lead to t_deep: boosted on its live flag; t_right does not.
-    deep = ("modifier = { factor = 1000 has_mio_flag = llmb_live_t_deep NOT = { "
+    deep = (f"modifier = {{ factor = 1000 {mio.flag_is('llmb_live', 't_deep')} NOT = {{ "
             "is_mio_trait_completed = t_deep } }")
     assert org.count(deep) == 3
-    assert "has_mio_flag = llmb_live_t_right" in org
+    assert mio.flag_is("llmb_live", "t_right") in org
     assert mio.LIVE_OPS[0].effect_body("SOV", {"mio": "SOV_tank_org", "trait": "t_deep"}) == \
-        "mio:SOV_tank_org = { set_mio_flag = llmb_live_t_deep }"
+        f"mio:SOV_tank_org = {{ set_mio_flag = {{ flag = llmb_live value = {mio.flag_value('t_deep')} }} }}"
     assert "common/military_industrial_organization/policies/_general_policies.txt" in files
+
+
+def test_a_second_live_mio_order_replaces_the_first():
+    """The live ops have no index, yet a second policy (or trait) order must leave the first
+    unweighted: one flag per MIO, its value naming the policy, so setting it again replaces it."""
+    op = {o.name: o for o in mio.LIVE_OPS}
+    first = op["attach_mio_policy"].effect_body("GER", {"mio": "GER_krupp", "policy": "pol_a"})
+    second = op["attach_mio_policy"].effect_body("GER", {"mio": "GER_krupp", "policy": "pol_b"})
+    flags = [re.findall(r"set_mio_flag = \{ flag = (\w+) value = (\d+) \}", b) for b in (first, second)]
+    assert flags[0][0][0] == flags[1][0][0] == "llmb_pol"          # the same flag, overwritten
+    assert flags[0][0][1] != flags[1][0][1]
+    assert "llmb_pol_" not in first + second                       # no per-policy flag to pile up
+    # The patched policy weighs exactly the one the flag names: pol_a's modifier needs pol_a's
+    # value, which the second order replaced.
+    text = mio.policy_patch("pol_a = {\n\tallowed = { always = yes }\n}\npol_b = {\n}\n")
+    a, b = mio.flag_value("pol_a"), mio.flag_value("pol_b")
+    assert f"value < {a + 1} }} NOT = {{ has_mio_flag = {{ flag = llmb_pol value < {a} }}" in text
+    assert f"value < {b + 1} }} NOT = {{ has_mio_flag = {{ flag = llmb_pol value < {b} }}" in text
+    t1 = op["unlock_mio_trait"].effect_body("GER", {"mio": "GER_krupp", "trait": "t_one"})
+    t2 = op["unlock_mio_trait"].effect_body("GER", {"mio": "GER_krupp", "trait": "t_two"})
+    assert re.findall(r"flag = (\w+) value", t1) == re.findall(r"flag = (\w+) value", t2) == ["llmb_live"]
+    assert t1 != t2 and "llmb_live_" not in t1 + t2
+    assert mio.collisions(["pol_a", "pol_b", "t_one", "t_two"]) == []
+
+
+def test_plan_and_live_organisation_files_agree(tmp_path):
+    """Both channels write the same organisation file paths: the plan's copy keeps the live
+    weights, and the live copy built with the plan keeps the plan's, so neither install order
+    drops the other's modifiers."""
+    index = _mio_index(tmp_path)
+    plan = {"rules": [{"do": [{"name": "prefer_mio_trait",
+                               "arguments": {"mio": "SOV_tank_org", "trait": "t_deep"}}]}]}
+    rel = "common/military_industrial_organization/organizations/SOV_organization.txt"
+    planned = mio.organisation_files(index, "SOV", plan, [])[rel]
+    assert "has_mio_flag = llmb_pref_t_deep" in planned            # the plan's weights
+    assert mio.flag_is("llmb_live", "t_deep") in planned           # and the live ones
+    assert mio.live_mod_files(index, "SOV", plan)[rel] == planned
+    live_only = mio.live_mod_files(index, "SOV")[rel]
+    assert "llmb_pref_" not in live_only and mio.flag_is("llmb_live", "t_deep") in live_only
+
+
+def test_scope_errors_find_mio_flag_checks_in_the_wrong_scope():
+    log = "\n".join([
+        "[01:02:03][1939.01.01.12]: common/military_industrial_organization/policies/"
+        "_general_policies.txt:12: has_mio_flag: Invalid Scope, supported: Military Industrial "
+        "Organisation, provided: Country",
+        "[01:02:03][1939.01.01.12]: common/scripted_effects/TUR_scripted_effects.txt:595: has_idea: "
+        "Invalid Scope, supported: Country, provided: State",
+        "[01:02:04][1939.01.01.12]: common/military_industrial_organization/organizations/"
+        "GER_organization.txt:40: is_mio_trait_completed: Invalid Scope, supported: Military "
+        "Industrial Organisation, provided: Country"])
+    found = mio.scope_errors(log)
+    assert len(found) == 2 and "_general_policies.txt:12: has_mio_flag" in found[0]
+    assert mio.scope_errors("") == []
 
 
 def test_every_live_op_compiles_to_the_plan_orders_lines():

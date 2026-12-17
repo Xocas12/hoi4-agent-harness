@@ -10,9 +10,10 @@ Two checks, each a report rather than a verdict:
 
 * **tokens** -- against the install: every ``on_action`` the mod hooks must be
   defined somewhere in ``common/on_actions`` or listed in its ``_documentation.md``
-  (the authority: the engine fires a documented on_action that no vanilla file
-  happens to define, e.g. ``on_recall_volunteers``; those are reported apart); every ``ai_strategy`` type the mod
-  raises should appear in the game's own ``common/ai_strategy`` files; every
+  (the authority: the engine fires a documented on_action that no vanilla
+  file happens to define, e.g. ``on_recall_volunteers``; those are reported
+  apart); every ``ai_strategy`` type the mod raises should appear in the
+  game's own ``common/ai_strategy`` files; every
   trigger the telemetry reads should appear in the install's documentation.
   A token the install never uses is *suspect*, not proven wrong -- the report
   says which. It also lists the install's own on_actions whose names look like

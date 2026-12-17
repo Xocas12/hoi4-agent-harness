@@ -491,7 +491,8 @@ def test_prefer_mio_trait_and_the_refusals(game):
         mio.unlock_mio_trait({"mio": "SOV_tank_org", "trait": "t_gone"}, "SOV", game.index)
     assert mio.attach_mio_policy({"mio": "SOV_tank_org", "policy": "mio_policy_a"}, "SOV",
                                  game.index) == \
-        ["mio:SOV_tank_org = { set_mio_flag = llmb_pol_any set_mio_flag = llmb_pol_mio_policy_a }"]
+        ["mio:SOV_tank_org = { set_mio_flag = { flag = llmb_pol value = "
+         f"{mio.flag_value('mio_policy_a')} }} }}"]
 
 
 def test_the_patched_organisation_file_weights_every_trait(game):

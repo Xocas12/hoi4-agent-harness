@@ -27,14 +27,25 @@ from the MIO's own size-up.
 Order ``attach_mio_policy``: no effect attaches a policy, but a policy may carry an ``ai_will_do``
 ("this affects how likely AI is to spend PP on this policy",
 common/military_industrial_organization/policies/_documentation.md), and the AI running the
-country attaches policies itself. The order sets the MIO flags ``llmb_pol_any`` and
-``llmb_pol_<policy>``; the mod overrides the four policy files with copies in which every policy
-has ``ai_will_do = { base = 1 modifier = { factor = 0 has_mio_flag = llmb_pol_any NOT = {
-has_mio_flag = llmb_pol_<it> } } modifier = { add = 100 has_mio_flag = llmb_pol_<it> } }``: the
-flagged MIO's AI picks that policy (paying its political power and waiting its cooldown, as a
-player does) and no other while the flag is set. ``clear: true`` drops it. The flags are per MIO,
-so no other country's MIOs change. The patch is the same whatever the plan says, so the live
-channel can set the flags with no new file (``LIVE_OPS``).
+country attaches policies itself. The order sets ONE MIO flag, ``llmb_pol``, whose value names
+the policy (``set_mio_flag = { flag = llmb_pol value = <n> }``, n = ``flag_value(policy)``, a
+stable number from the token: effects_documentation.md:7212); a new order overwrites the value,
+so an earlier policy stops weighing without knowing the list. The mod overrides the four policy
+files with copies in which every policy has ``ai_will_do = { base = 1 modifier = { factor = 0
+has_mio_flag = llmb_pol NOT = { <llmb_pol is n> } } modifier = { add = 100 <llmb_pol is n> } }``
+("is n" written with the documented ``value <`` form of has_mio_flag, triggers_documentation.md
+:4311-4325): the flagged MIO's AI picks that policy (paying its political power and waiting its
+cooldown, as a player does) and no other while the flag is set. ``clear: true`` drops it. The
+flags are per MIO, so no other country's MIOs change. The patch is the same whatever the plan
+says, so the live channel can set the flag with no new file (``LIVE_OPS``).
+
+UNVERIFIED: policies/_documentation.md:83-89 gives the scope of a policy's allowed/visible/
+available/on_add/on_remove ("MIO scope") but not of its ``ai_will_do``. has_mio_flag is
+INDUSTRIAL_ORG only (triggers_documentation.md:4313). If the game evaluates the policy's
+``ai_will_do`` in country scope the weights never apply and error.log fills with "has_mio_flag:
+Invalid Scope" lines from the policy files: ``scope_errors(error_log_text)`` finds them, and the
+overnight run must show it empty (and the policy attached in the save) before this order counts
+as working. A trait's ``ai_will_do`` has the same open question (docs/features/production.md).
 
 Assigning a MIO to an existing production line has no effect either (mouse only); the AI assigns
 manufacturers itself.
@@ -43,6 +54,7 @@ manufacturers itself.
 from __future__ import annotations
 
 import re
+import zlib
 from dataclasses import dataclass, field
 
 from . import hooks
@@ -431,8 +443,47 @@ def unlock_mio_trait(args, tag, index):
 
 
 POLICY_FOLDER = "common/military_industrial_organization/policies"
-POLICY_FLAG = "llmb_pol_"
-POLICY_ANY = "llmb_pol_any"
+#: One flag per MIO; its value names the policy (``flag_value``).
+POLICY_FLAG = "llmb_pol"
+_FLAG_MOD = 999_983
+
+
+def flag_value(token: str) -> int:
+    """A stable number in 1..999983 for a policy or trait token, the value of a MIO flag that names
+    it. Stable across processes (crc32), so the live channel needs no index to write it."""
+    return zlib.crc32(token.encode("utf-8")) % _FLAG_MOD + 1
+
+
+def flag_is(flag: str, token: str) -> str:
+    """Triggers (MIO scope): ``flag`` is set with ``token``'s value, written with the documented
+    ``value <`` comparison of has_mio_flag (triggers_documentation.md:4311-4325)."""
+    n = flag_value(token)
+    return (f"has_mio_flag = {{ flag = {flag} value < {n + 1} }} "
+            f"NOT = {{ has_mio_flag = {{ flag = {flag} value < {n} }} }}")
+
+
+def collisions(tokens) -> list[tuple[str, str]]:
+    """Pairs of tokens sharing a flag value (a patch would weigh both on one order)."""
+    seen: dict[int, str] = {}
+    out = []
+    for token in sorted(set(tokens)):
+        n = flag_value(token)
+        if n in seen:
+            out.append((seen[n], token))
+        else:
+            seen[n] = token
+    return out
+
+
+_SCOPE_ERROR = re.compile(r"military_industrial_organization/(?:policies|organizations)/[^:\n]*:\d+: "
+                          r"(?:has_mio_flag|is_mio_trait_completed): Invalid Scope[^\n]*")
+
+
+def scope_errors(error_log_text: str) -> list[str]:
+    """error.log lines saying a MIO flag check in a policy or organisation file ran in the wrong
+    scope (the game's shape: ``<file>:<line>: <trigger>: Invalid Scope, supported: ..., provided:
+    ...``). Empty is the overnight run's pass for attach_mio_policy / the MIO trait orders."""
+    return _SCOPE_ERROR.findall(error_log_text or "")
 
 
 def policies(index) -> dict[str, str]:
@@ -459,13 +510,18 @@ def policies(index) -> dict[str, str]:
     return out
 
 
-def policy_lines(token: str, policy: str, known, clear: bool = False) -> list[str]:
-    """Effect lines: flag ``policy`` on the MIO (and clear the other policies' flags)."""
+def value_lines(token: str, flag: str, wanted: str, clear: bool = False) -> list[str]:
+    """Effect lines: set the MIO's ``flag`` to ``wanted``'s value (replacing whatever it named
+    before), or with ``clear`` drop it if it still names ``wanted``."""
     if clear:
-        return [f"mio:{token} = {{ clr_mio_flag = {POLICY_FLAG}{policy} clr_mio_flag = {POLICY_ANY} }}"]
-    others = " ".join(f"clr_mio_flag = {POLICY_FLAG}{p}" for p in sorted(known) if p != policy)
-    return [f"mio:{token} = {{ {others + ' ' if others else ''}set_mio_flag = {POLICY_ANY} "
-            f"set_mio_flag = {POLICY_FLAG}{policy} }}"]
+        return [f"mio:{token} = {{ if = {{ limit = {{ {flag_is(flag, wanted)} }} "
+                f"clr_mio_flag = {flag} }} }}"]
+    return [f"mio:{token} = {{ set_mio_flag = {{ flag = {flag} value = {flag_value(wanted)} }} }}"]
+
+
+def policy_lines(token: str, policy: str, clear: bool = False) -> list[str]:
+    """Effect lines: the MIO's policy flag names ``policy`` (any earlier one stops weighing)."""
+    return value_lines(token, POLICY_FLAG, policy, clear)
 
 
 @hooks.order("attach_mio_policy",
@@ -490,7 +546,7 @@ def attach_mio_policy(args, tag, index):
         if known and policy not in known:
             raise hooks.OrderError(f"there is no MIO policy {policy}; the ids are in the mio view "
                                    f"(id={token})")
-    return policy_lines(token, policy, known, bool(args.get("clear")))
+    return policy_lines(token, policy, bool(args.get("clear")))
 
 
 def policy_patch(text: str) -> str:
@@ -500,8 +556,9 @@ def policy_patch(text: str) -> str:
     for token, a, b in _children(doc, -1, len(text)):
         if not _ID.match(token):
             continue
-        mods = (f"modifier = {{ factor = 0 has_mio_flag = {POLICY_ANY} NOT = {{ has_mio_flag = "
-                f"{POLICY_FLAG}{token} }} }} modifier = {{ add = 100 has_mio_flag = {POLICY_FLAG}{token} }}")
+        mine = flag_is(POLICY_FLAG, token)
+        mods = (f"modifier = {{ factor = 0 has_mio_flag = {POLICY_FLAG} NOT = {{ AND = {{ {mine} }} }} }} "
+                f"modifier = {{ add = 100 {mine} }}")
         ai = doc.blocks(a + 1, b, "ai_will_do")
         if ai:
             edits.append((ai[0][1], f" {mods} "))
@@ -602,16 +659,21 @@ def modifiers(token: str, prefs: list[str], tree: dict[str, Trait]) -> str:
 
 
 def patch(lib: Library, rel: str, prefs: dict[str, list[str]]) -> str:
-    """The text of one organisation file with every preferred MIO's traits weighted."""
+    """The text of one organisation file: every MIO's traits weighted on the live flag
+    (``live_modifiers``) and every preferred MIO's also on the plan's preferences. One patch for
+    both channels, so the plan's copy of a file is a superset of the live copy and installing one
+    after the other never drops the other's weights (``live_mod_files(index, tag, plan)`` gives
+    the same text as ``organisation_files`` for the plan's files)."""
     text, doc = lib.texts[rel], lib.docs[rel]
     edits: list[tuple[int, str]] = []
-    for token, wanted in prefs.items():
-        mio = lib.mios.get(token)
-        if mio is None or mio.rel != rel:
+    for mio in lib.mios.values():
+        if mio.rel != rel:
             continue
+        token, wanted = mio.token, prefs.get(mio.token) or []
         tree = lib.tree(token)
         for trait in tree.values():
-            mods = modifiers(trait.token, wanted, tree)
+            mods = " ".join(m for m in (modifiers(trait.token, wanted, tree),
+                                        live_modifiers(trait.token, tree)) if m)
             if not mods:
                 continue
             spans = mio.own.get(trait.token) or mio.overrides.get(trait.token)
@@ -647,63 +709,42 @@ def organisation_files(index, tag, plan, refused):
     return out
 
 
-LIVE_FLAG = "llmb_live_"
+#: One flag per MIO; its value names the trait the live channel wants next (``flag_value``).
+LIVE_FLAG = "llmb_live"
 
 
 def live_modifiers(token: str, tree: dict[str, Trait]) -> str:
-    """For one trait: a boost while the MIO holds the live flag of any trait it leads to (and that
-    trait is not done). Linear in the tree's paths, unlike the plan's per-preference patch."""
+    """For one trait: a boost while the MIO's live flag names a trait it leads to (and that trait
+    is not done). One flag per MIO, so a new live order replaces the last one. Linear in the
+    tree's paths, unlike the plan's per-preference patch."""
     parts = []
     for target in sorted(tree):
         if token in path_to(target, tree):
-            parts.append(f"modifier = {{ factor = 1000 has_mio_flag = {LIVE_FLAG}{target} NOT = {{ "
+            parts.append(f"modifier = {{ factor = 1000 {flag_is(LIVE_FLAG, target)} NOT = {{ "
                          f"is_mio_trait_completed = {target} }} }}")
     return " ".join(parts)
 
 
 def live_patch(lib: Library, rel: str) -> str:
-    """One organisation file with every MIO's traits weighted on the live flags."""
-    text, doc = lib.texts[rel], lib.docs[rel]
-    edits: list[tuple[int, str]] = []
-    for mio in lib.mios.values():
-        if mio.rel != rel:
-            continue
-        tree = lib.tree(mio.token)
-        for trait in tree.values():
-            mods = live_modifiers(trait.token, tree)
-            if not mods:
-                continue
-            spans = mio.own.get(trait.token) or mio.overrides.get(trait.token)
-            if not spans:
-                edits.append((mio.span[1], f"\toverride_trait = {{ token = {trait.token} "
-                                           f"ai_will_do = {{ {trait.ai or 'base = 1'} {mods} }} }}\n"))
-                continue
-            for x, y in spans:
-                ai = doc.blocks(x + 1, y, "ai_will_do")
-                if ai:
-                    edits.append((ai[0][1], f" {mods} "))
-                else:
-                    edits.append((y, f"\tai_will_do = {{ {trait.ai or 'base = 1'} {mods} }}\n\t"))
-    for pos, insert in sorted(edits, key=lambda e: -e[0]):
-        text = text[:pos] + insert + text[pos:]
-    return text
+    """One organisation file with every MIO's traits weighted on the live flag (no plan prefs)."""
+    return patch(lib, rel, {})
 
 
 def live_trait_lines(args: dict, index=None) -> list[str]:
     token, trait = _check(args, index)
-    if args.get("clear"):
-        return [f"mio:{token} = {{ clr_mio_flag = {LIVE_FLAG}{trait} }}"]
-    return [f"mio:{token} = {{ set_mio_flag = {LIVE_FLAG}{trait} }}"]
+    return value_lines(token, LIVE_FLAG, trait, bool(args.get("clear")))
 
 
-def live_mod_files(index, tag: str) -> dict[str, str]:
+def live_mod_files(index, tag: str, plan: dict | None = None) -> dict[str, str]:
     """The files the live channel's MIO ops need in place before launch: every policy file, and
-    every organisation file with each trait boosted while the MIO holds the live flag
-    (``llmb_live_<trait>``) of a trait it leads to. Plan orders keep their own flags and patch."""
+    every organisation file with each trait boosted while the MIO's live flag (``llmb_live``)
+    names a trait it leads to. With the baked ``plan``, the plan's preferred MIOs' files carry its
+    weights too: the same text ``organisation_files`` writes for them."""
     out = policy_files(index, tag)
     if index is None or not hasattr(index, "playset"):
         return out
     lib = library(index)
+    prefs = preferences(plan or {})
     for rel in sorted({m.rel for m in lib.mios.values()}):
-        out[rel] = hooks.patched_header("mio", tag) + live_patch(lib, rel)
+        out[rel] = hooks.patched_header("mio", tag) + patch(lib, rel, prefs)
     return out

@@ -107,12 +107,18 @@ def test_the_real_mio_files_patch_and_parse():
         body = text.split("\n", 1)[1]
         assert body.count("{") == body.count("}"), rel
     policies = [t for r, t in files.items() if "/policies/" in r]
-    assert policies and all("llmb_pol_any" in t for t in policies)
+    assert policies and all("has_mio_flag = llmb_pol " in t for t in policies)
     known = mio.policies(index)
     assert "mio_policy_general_ruthless_contracts" in known
     line, = mio.attach_mio_policy({"mio": "GER_henschel_organization",
                                    "policy": "mio_policy_general_ruthless_contracts"}, "GER", index)
-    assert line.endswith("set_mio_flag = llmb_pol_mio_policy_general_ruthless_contracts }")
+    n = mio.flag_value("mio_policy_general_ruthless_contracts")
+    assert line.endswith(f"set_mio_flag = {{ flag = llmb_pol value = {n} }} }}")
+    # No two policies, and no two traits of one MIO's tree, share a flag value.
+    assert mio.collisions(known) == []
+    lib = mio.library(index)
+    clashes = {t: c for t in lib.mios if (c := mio.collisions(lib.tree(t)))}
+    assert not clashes, clashes
 
 
 def test_no_mod_line_of_this_track_in_the_real_log_is_misread(tmp_path):

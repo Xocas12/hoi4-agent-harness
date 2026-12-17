@@ -863,7 +863,8 @@ class DlcState:
 # has_any_power_balance (triggers_documentation.md:3217), has_power_balance (:4592),
 # is_power_balance_in_range (:6193), has_country_flag, llm_bridge_is_harness (the mod's own
 # scripted trigger); effects set_country_flag, clr_country_flag, log; on_actions
-# (common/on_actions/_documentation.md) on_government_exiled (:64, ROOT the exile, FROM the host, 09_aat:219-220),
+# (common/on_actions/_documentation.md) on_government_exiled (:64, ROOT the exile, FROM the host,
+# 09_aat:219-220),
 # on_exile_government_reinstated (:66, ROOT the exile, FROM the old host, 04_mtg:23-24),
 # on_send_volunteers (:31, ROOT sender, FROM receiver, 06_bftb:521-522), on_recall_volunteers
 # (:32, scopes assumed as on_send_volunteers), on_subject_autonomy_level_change (:61, ROOT
