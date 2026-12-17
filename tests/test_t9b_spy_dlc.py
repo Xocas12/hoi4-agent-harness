@@ -554,6 +554,42 @@ def test_the_dlc_lines_become_alerts():
     assert dlc_page.news(lines[0], "TST") == "balance of power TST_balance entered TST_left_weak"
 
 
+def test_every_dlc_on_action_line_is_stamped_with_the_harness_tag():
+    """A line fires only when the harness is in it, and its tag= is the harness's scope, so
+    detect_lines(lines, harness) keeps it (autonomy as overlord, faction_lead as an ally, coup in
+    a neighbour were stamped with the other country's tag)."""
+    text = dlc_page._on_actions_text()
+    lines = text.splitlines()
+    checked = 0
+    for n, line in enumerate(lines):
+        if "limit = {" not in line or "llm_bridge_is_harness" not in line:
+            continue
+        found = re.fullmatch(r"\s*limit = \{ (?:(ROOT|FROM) = \{ )?llm_bridge_is_harness = yes(?: \})? \}",
+                             line)
+        assert found, line                      # no OR, no OWNER, no any_<x> = { harness }
+        scope = found.group(1) or ("THIS" if "every_" in lines[n - 1] else "ROOT")
+        log = lines[n + 1]
+        assert f"|tag=[{scope}.GetTag]|" in log, (line, log)
+        checked += 1
+    assert checked == text.count("log = ")
+    assert "OWNER" not in text and "on_mio_size_increased" not in text
+    assert "every_allied_country = {" in text and "every_neighbor_country = {" in text
+    # The lines the three cases now write for GER reach GER.
+    ger = ["LLMB|v5|dlc|date=1941.5.2|tag=GER|k=faction_lead|new=ITA|other=GER",
+           "LLMB|v5|dlc|date=1941.5.2|tag=GER|k=autonomy|other=SLO",
+           "LLMB|v5|dlc|date=1941.5.2|tag=GER|k=coup|who=YUG",
+           "LLMB|v5|dlc|date=1941.5.2|tag=GER|k=volunteers_out|other=ITA"]
+    assert [a.kind for a in dlc_page.detect_lines(ger, "GER")] == \
+        ["dlc_faction_lead", "dlc_autonomy", "dlc_coup", "dlc_volunteers_out"]
+
+
+def test_volunteer_recall_is_hooked_as_the_documentation_lists_it():
+    text = dlc_page._on_actions_text()
+    assert text.count("on_recall_volunteers = {") == 2
+    assert "|tag=[ROOT.GetTag]|k=volunteers_recalled|other=[FROM.GetTag]" in text
+    assert "|tag=[FROM.GetTag]|k=volunteers_out|other=[ROOT.GetTag]" in text
+
+
 def test_the_pages_render_without_an_index_or_a_save():
     for path, fn in dlc_page.PAGES.items():
         out = fn(_ctx(""))

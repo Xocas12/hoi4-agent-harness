@@ -2,14 +2,6 @@
 # change the generator and run `python -m hoi4_harness.dlc_page --write mod/llm_bridge <game dir>`.
 
 on_actions = {
-	on_mio_size_increased = {
-		effect = {
-			if = {
-				limit = { OWNER = { llm_bridge_is_harness = yes } }
-				log = "LLMB|v5|dlc|date=[GetDateText]|tag=[OWNER.GetTag]|k=mio_size"
-			}
-		}
-	}
 	on_government_exiled = {
 		effect = {
 			if = {
@@ -51,19 +43,49 @@ on_actions = {
 			}
 		}
 	}
+	on_recall_volunteers = {
+		effect = {
+			if = {
+				limit = { ROOT = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|dlc|date=[GetDateText]|tag=[ROOT.GetTag]|k=volunteers_recalled|other=[FROM.GetTag]"
+			}
+		}
+	}
+	on_recall_volunteers = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|dlc|date=[GetDateText]|tag=[FROM.GetTag]|k=volunteers_out|other=[ROOT.GetTag]"
+			}
+		}
+	}
 	on_subject_autonomy_level_change = {
 		effect = {
 			if = {
-				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				limit = { ROOT = { llm_bridge_is_harness = yes } }
 				log = "LLMB|v5|dlc|date=[GetDateText]|tag=[ROOT.GetTag]|k=autonomy|other=[FROM.GetTag]"
+			}
+		}
+	}
+	on_subject_autonomy_level_change = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|dlc|date=[GetDateText]|tag=[FROM.GetTag]|k=autonomy|other=[ROOT.GetTag]"
 			}
 		}
 	}
 	on_assume_faction_leadership = {
 		effect = {
 			if = {
-				limit = { OR = { llm_bridge_is_harness = yes any_allied_country = { llm_bridge_is_harness = yes } } }
+				limit = { llm_bridge_is_harness = yes }
 				log = "LLMB|v5|dlc|date=[GetDateText]|tag=[ROOT.GetTag]|k=faction_lead|new=[ROOT.GetTag]|other=[FROM.GetTag]"
+			}
+			else = {
+				every_allied_country = {
+					limit = { llm_bridge_is_harness = yes }
+					log = "LLMB|v5|dlc|date=[GetDateText]|tag=[THIS.GetTag]|k=faction_lead|new=[ROOT.GetTag]|other=[FROM.GetTag]"
+				}
 			}
 		}
 	}
@@ -78,8 +100,14 @@ on_actions = {
 	on_coup_succeeded = {
 		effect = {
 			if = {
-				limit = { OR = { llm_bridge_is_harness = yes any_neighbor_country = { llm_bridge_is_harness = yes } } }
+				limit = { llm_bridge_is_harness = yes }
 				log = "LLMB|v5|dlc|date=[GetDateText]|tag=[ROOT.GetTag]|k=coup|who=[ROOT.GetTag]"
+			}
+			else = {
+				every_neighbor_country = {
+					limit = { llm_bridge_is_harness = yes }
+					log = "LLMB|v5|dlc|date=[GetDateText]|tag=[THIS.GetTag]|k=coup|who=[ROOT.GetTag]"
+				}
 			}
 		}
 	}

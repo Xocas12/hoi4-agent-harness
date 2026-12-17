@@ -14,7 +14,7 @@ def test_on_actions_the_mod_hooks_are_found_in_the_install():
     # llm_bridge_dlc_on_actions.txt) add their hooks to the list.
     track_9b = ["on_activated_active_decryption_bonuses", "on_assume_faction_leadership",
                 "on_coup_succeeded", "on_exile_government_reinstated", "on_fully_decrypted_cipher",
-                "on_government_exiled", "on_leave_faction", "on_mio_size_increased",
+                "on_government_exiled", "on_leave_faction",
                 "on_operation_completed", "on_operative_death",
                 "on_operative_detected_during_operation", "on_operative_on_mission_spotted",
                 "on_send_volunteers", "on_subject_autonomy_level_change"]
@@ -26,6 +26,10 @@ def test_on_actions_the_mod_hooks_are_found_in_the_install():
         "on_state_control_changed", "on_war_relation_added",
         "on_weekly", *track_9b])
     assert report.on_actions_missing == []
+    # Listed in common/on_actions/_documentation.md though no vanilla file defines it: accepted,
+    # and reported apart.
+    assert report.on_actions_documented == ["on_recall_volunteers"]
+    assert "documented only" in report.render() and "on_recall_volunteers" in report.render()
     assert report.ok
 
 
