@@ -104,7 +104,11 @@ class ClaudeCliClient(LLMClient):
     def __init__(self, model: str = "haiku", *, cli: str | None = None,
                  timeout_seconds: float = 300.0, workdir: str | Path | None = None,
                  run: Callable[..., subprocess.CompletedProcess] | None = None,
-                 retries: int = 1, **_ignored):
+                 retries: int = 1, spend=None, **_ignored):
+        from ...spend import Ledger
+
+        #: The run's shared spend cap (spend.py; HOI4_SPEND_CAP_USD): uncapped without the variable.
+        self.spend = spend if spend is not None else Ledger()
         self.model = model or "haiku"
         self.cli = cli
         self.timeout_seconds = timeout_seconds
@@ -146,11 +150,20 @@ class ClaudeCliClient(LLMClient):
         command = [find_cli(self.cli), "-p", "--model", self.model, "--output-format", "json",
                    "--tools", tools, "--setting-sources", "", "--strict-mcp-config",
                    "--no-session-persistence", "--system-prompt-file", str(system_file)]
+        left = self.spend.remaining()
+        if left is not None:
+            command += ["--max-budget-usd", f"{left:.4f}"]
         if self.json_schema is not None:
             command += ["--json-schema", json.dumps(self.json_schema, separators=(",", ":"))]
         return command
 
     def _call(self, system_file: Path, prompt: str) -> tuple[str, dict]:
+        from ...spend import SpendCapReached
+
+        try:
+            self.spend.check()
+        except SpendCapReached as exc:
+            raise ClaudeCliError(str(exc)) from exc
         kwargs = dict(input=prompt, capture_output=True, text=True, encoding="utf-8",
                       timeout=self.timeout_seconds, cwd=str(self.workdir))
         if sys.platform == "win32":
@@ -220,6 +233,7 @@ class ClaudeCliClient(LLMClient):
         cost = float(envelope.get("total_cost_usd") or 0.0)
         self.last_cost_usd = cost
         self.total_cost_usd += cost
+        self.spend.add(cost, f"cli:{self.model}")
         uncached = int(raw.get("input_tokens") or 0)
         read = int(raw.get("cache_read_input_tokens") or 0)
         write = int(raw.get("cache_creation_input_tokens") or 0)

@@ -123,7 +123,12 @@ class ClaudeSession:
                  cli: str | Sequence[str] | None = None, allowed_tools: Sequence[str] | None = None,
                  max_context_tokens: int = MAX_CONTEXT_TOKENS, interrupt_grace_s: float = 3.0,
                  popen: Callable[..., subprocess.Popen] | None = None,
-                 log: Callable[[str], None] | None = None):
+                 log: Callable[[str], None] | None = None, spend=None):
+        from ...spend import Ledger
+
+        #: The run's shared spend cap (spend.py; HOI4_SPEND_CAP_USD): a spent cap answers every
+        #: ask with an error reply instead of starting a turn.
+        self.spend = spend if spend is not None else Ledger()
         self.model = model or "haiku"
         self.system_file = Path(system_file) if system_file else None
         self.cwd = Path(cwd) if cwd else None
@@ -334,6 +339,13 @@ class ClaudeSession:
     def ask(self, text: str, images: Sequence[Path] = (), deadline_s: float = 25.0, *,
             hold_s: float | None = None, on_hold: Callable[[], None] | None = None) -> Reply:
         """Send one user message; wait for the answer up to ``deadline_s``."""
+        from ...spend import SpendCapReached
+
+        try:
+            self.spend.check()
+        except SpendCapReached as exc:
+            self._log(f"claude session: {exc}")
+            return Reply(is_error=True, error=str(exc))
         with self._lock:
             if self.alive and self.needs_rebuild():
                 self._log(f"claude session rebuilt: context {self.context_tokens} tokens")
@@ -409,6 +421,7 @@ class ClaudeSession:
         if reply.timed_out:
             reply.structured = None
         self.total_cost_usd += reply.cost_usd
+        self.spend.add(reply.cost_usd, f"session:{self.model}")
         return reply
 
     def _take_assistant(self, event: dict, reply: Reply) -> None:
