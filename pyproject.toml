@@ -30,6 +30,9 @@ all = ["anthropic>=0.40", "openai>=1.40", "google-genai>=0.3", "pyautogui>=0.9.5
 # The boosted micro model (docs/micro-controller.md). Needed to TRAIN it only; a saved model runs without.
 ml = ["numpy>=1.24", "scikit-learn>=1.3"]
 dev = ["pytest>=8.0", "ruff>=0.6"]
+# The world tree's map images (mapmodes.render_set, docs/world-file.md): without it the tree has
+# no maps/*.png and says so.
+maps = ["numpy>=1.24", "pillow>=10"]
 
 [project.scripts]
 hoi4-harness = "hoi4_harness.cli:main"

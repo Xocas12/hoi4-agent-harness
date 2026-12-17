@@ -20,6 +20,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+def _front_order_enum() -> list[str]:
+    """front_orders.ORDER_ENUM: the orders the front compiler takes (one list, not two)."""
+    from ..front_orders import ORDER_ENUM
+
+    return list(ORDER_ENUM)
+
+
+def _chat_max_chars() -> int:
+    from ..chat import MAX_CHARS
+
+    return MAX_CHARS
+
+
 @dataclass(frozen=True)
 class ActionSpec:
     name: str
@@ -380,6 +393,8 @@ ACTIONS += [
         description=(
             "Tell your armies what to do on the stretch of front at one state, and the game's AI "
             "carries it out: push (all-out attack, more divisions), attack (a steady offensive), "
+            "exploit (rush the weak points of the line, for a breakthrough or an encirclement), "
+            "careful (a slow offensive with no manual pokes), "
             "probe (careful, small attacks), hold (no attacks, more defenders: it switches the "
             "attack off on that stretch above the AI's own plans, so use it to stop a losing "
             "attack, not as a default), reserve (keep a tenth of the army stationed in that state, "
@@ -393,8 +408,7 @@ ACTIONS += [
         ),
         parameters=_schema(
             {"state": {"type": "string", "description": "State id (or name)."},
-             "order": {"type": "string",
-                       "enum": ["push", "attack", "probe", "hold", "reserve", "invade", "clear"]}},
+             "order": {"type": "string", "enum": _front_order_enum()}},
             ["state", "order"],
         ),
     ),
@@ -587,8 +601,9 @@ ACTIONS += [
             "including your intentions; others may do the same, so judge them by their acts."
         ),
         parameters=_schema(
-            {"to": {"type": "string", "description": "person, global, or a country tag."},
-             "text": {"type": "string", "maxLength": 800}},
+            {"to": {"type": "string", "description": "person, global, a country tag, or "
+                                                     "faction:<id> (your faction's members)."},
+             "text": {"type": "string", "maxLength": _chat_max_chars()}},
             ["to", "text"],
         ),
     ),
