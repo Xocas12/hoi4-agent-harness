@@ -58,7 +58,7 @@ def _dying_children(rig, ops, *, alive=()):
     def start_child(argv, env, cwd, log):
         tag = argv[argv.index("--tag") + 1]
         log.parent.mkdir(parents=True, exist_ok=True)
-        pid = ops._spawn("python.exe")
+        pid = ops._spawn(Path(sys.executable).name)                # the image the rig books
         if tag in alive:
             log.write_text("asking sonnet for the plan...\n", encoding="utf-8")
         else:
