@@ -1783,7 +1783,7 @@ class WorldFile:
     def _shared_save_text(self, key) -> str | None:
         """The save's text from the session's reader (``public``, a WorldWatch) when it holds the
         bytes of exactly this save version, else None."""
-        src = self._public_src
+        src = getattr(self, "_public_src", None)
         data = getattr(src, "_data", None)
         if data is None or not hasattr(src, "save_text") or data[0] != key or data[1] is None:
             return None
@@ -1805,7 +1805,7 @@ class WorldFile:
         with self._lock:
             if self._save_text is not None and self._save_text[0] == key:
                 return self._save_text[1]
-            shared = self._shared_save_text(key)
+            shared = WorldFile._shared_save_text(self, key)
             if shared is not None:
                 # the session's watch read these very bytes (WorldWatch._data): no second read
                 self._save_text = (key, shared)
