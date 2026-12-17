@@ -110,10 +110,14 @@ class Ack:
 
 @dataclass(frozen=True)
 class Timeout:
+    """No ack line in time. ``retracted``: the helper took the op back before the game ran it
+    (op zeroed, seq set back to ack), so it will never run and the plan fallback is safe.
+    Not retracted: the game may have run it, or may still: do NOT fall back to the plan."""
     seq: int
     op: int
     wall_s: float
     reason: str = "no ack line"
+    retracted: bool = False
 
 
 @dataclass(frozen=True)
@@ -433,6 +437,8 @@ class MemChannel:
         self._done_tries = 0
         self._seen_since_scan = 0
         self._last_seq = 0
+        #: Register candidates kept while the discovery window is reopened (see _hold).
+        self._held: dict[str, list[Cand]] = {}
 
     # --- the log ---------------------------------------------------------------------------
 
@@ -561,17 +567,25 @@ class MemChannel:
             return False
         return (int(value) - newest) % modgen.BEACON_SLOT <= AHEAD
 
-    def refine(self) -> dict[str, int]:
+    def refine(self, feed: bool = True) -> dict[str, int]:
         """Re-read every candidate; keep those that move with the log, drop the rest.
 
         Runs only after the log moved. A candidate is kept while its value is the log's newest
         step (or just ahead, see ``_k_ok``); ``moves`` counts the passes where its value changed.
-        A static decoy is dropped as soon as the log moves past its value."""
+        A static decoy is dropped as soon as the log moves past its value.
+
+        The log is read BEFORE the cells: the game sets a variable before it logs it, so a cell
+        read after the log is never behind it, even when a game hour ticks between two cell
+        reads (it is then up to one step ahead, which ``_k_ok`` accepts). Read the other way
+        round, a tick between the cells and the log made every real register look one step
+        behind and dropped it (review finding: one tick inside a refine failed the search).
+        ``feed=False``: the caller has just read the log itself."""
+        if feed:
+            self._feed()
         reads = []
         for register, cands in self.cands.items():
             for cand in cands:
                 reads.append((cand, self._read_cell(cand.address, cand.encoding, register)))
-        self._feed()
         kept: dict[str, list[Cand]] = {}
         for cand, value in reads:
             if value is None or value != int(value):
@@ -611,12 +625,34 @@ class MemChannel:
             return
         self.phase = "wait"
         self.cands = {}
+        self._held = {}
         self.reason = why
+
+    def _hold(self) -> bool:
+        """The mod left discovery (its MB_DISC_MAX_HOURS window ran out, logged ``mb|timeout``)
+        while the helper was still scanning or refining. The cells have not moved (the
+        variables are never cleared, only zeroed), so the scan's candidates are still good:
+        keep the register candidates aside, find the beacon among the scan's beacon candidates,
+        ask for a new discovery (which reopens the window), and refine the kept candidates
+        then, with no second full scan. A scan slower than the window (review finding: 800
+        game hours per scan at high speed) therefore still converges. False: nothing to hold."""
+        if self._held or not self.cands.get(BEACON):
+            return False
+        self._held = {r: c for r, c in self.cands.items() if r != BEACON and c}
+        if not self._held:
+            return False
+        self.cands = {BEACON: self.cands[BEACON]}
+        self.phase = "beacon_refine"
+        self._seen_since_scan = 0
+        self._note("hold", why="discovery window ended during the search",
+                   held={r: len(c) for r, c in self._held.items()})
+        return True
 
     def _restart(self, why: str) -> None:
         self.state = "searching"
         self.phase = "wait"
         self.cells, self.cands, self.encoding = {}, {}, None
+        self._held = {}
         self.reason = why
         self._note("restart", why=why)
 
@@ -645,10 +681,12 @@ class MemChannel:
         if self.phase in ("refine", "beacon_refine"):
             if not any(line.kind in ("disc", "b", "run", "redisc") for line in new):
                 return self.state                     # nothing moved since the last pass
+            self._feed()                               # the log before the cells (refine)
             if self.phase == "refine" and self.mode != "disc":
-                self._fail_search("discovery ended before the registers were found")
+                if not self._hold():
+                    self._fail_search("discovery ended before the registers were found")
                 return self.state
-            counts = self.refine()
+            counts = self.refine(feed=False)
             wanted = (BEACON,) if self.phase == "beacon_refine" else REGISTERS
             if any(counts[r] == 0 for r in wanted):
                 missing = [r for r in wanted if counts[r] == 0]
@@ -668,7 +706,17 @@ class MemChannel:
         if self.phase == "redisc":
             if any(line.kind in ("redisc", "disc") for line in new):
                 self.phase = "wait"
-                self.cells, self.cands = {}, {}
+                if self._held:
+                    # the window is open again: refine the scan's candidates, no new scan
+                    beacon = self.cands.get(BEACON, [])
+                    self.cands = {**self._held, BEACON: beacon}
+                    self._held = {}
+                    self.phase = "refine"
+                    self.encoding = None
+                    self._seen_since_scan = 0
+                    self._note("resume", candidates={r: len(c) for r, c in self.cands.items()})
+                else:
+                    self.cells, self.cands = {}, {}
             elif self._seen_since_scan > 6:
                 self._fail_search("the mod did not restart discovery")
             else:
@@ -761,17 +809,28 @@ class MemChannel:
         return False
 
     def post(self, op: int, args: Sequence[int] = (), *, timeout_s: float = 30.0,
-             step_s: float = 0.05) -> Ack | Timeout | NotReady:
-        """Write one op and wait for its ack line. Compare before every write."""
+             step_s: float = 0.05, grace_s: float = 2.0) -> Ack | Timeout | NotReady:
+        """Write one op and wait for its ack line. Compare before every write.
+
+        Nothing may be pending when the op is written (seq == ack, in the helper's books and in
+        the cells): the mod dispatches only while seq != ack, so the args and op written first
+        can never be read with another post's op or args; seq, written last, is the only
+        trigger. On timeout the op is taken back (:meth:`_retract`); a Timeout that is not
+        ``retracted`` means the order may still run."""
         if self.state != "ready":
             return NotReady(self.reason)
         args = [int(a) for a in args] + [0] * (8 - len(args))
         if len(args) != 8:
             return NotReady("at most 8 arguments")
-        if not 0 <= int(op) <= MAX_CELL or any(not 0 <= a <= MAX_CELL for a in args):
-            return NotReady(f"op and arguments must be 0..{MAX_CELL} (a 4-byte write)")
+        # op 0 is what a retraction leaves in the op cell: never a real op
+        if not 1 <= int(op) <= MAX_CELL or any(not 0 <= a <= MAX_CELL for a in args):
+            return NotReady(f"op must be 1..{MAX_CELL} and arguments 0..{MAX_CELL} (a 4-byte write)")
         if not self.check_beacon():
             return NotReady("beacon mismatch: searching again")
+        if self.expect.get(SEQ) != self.expect.get(ACK):
+            self._note("refuse_write", why="pending", seq=self.expect.get(SEQ), ack=self.expect.get(ACK))
+            return NotReady(f"op seq={self.expect.get(SEQ)} is still pending (no ack line yet): "
+                            "wait for it before posting another")
         stale = []
         for register in (OP, *ARGS, SEQ, ACK):
             got = self._read_cell(self.cells[register], self.encoding, register)
@@ -782,35 +841,112 @@ class MemChannel:
             self._note("refuse_write", stale=[list(s) for s in stale])
             self._restart(f"stale cell {stale[0][0]}: {stale[0][1]} != {stale[0][2]}")
             return NotReady("a cell did not hold the expected value: searching again")
-        seq = int(self.expect[SEQ]) % (SEQ_WRAP - 1) + 1
+        prev = int(self.expect[SEQ])
+        seq = prev % (SEQ_WRAP - 1) + 1
         for register, value in zip(ARGS, args, strict=True):
             self._write_cell(register, value)
             self.expect[register] = value
         self._write_cell(OP, op)
         self.expect[OP] = op
+        mark = len(self.lines)
         self._write_cell(SEQ, seq)
         self.expect[SEQ] = seq
         self.stats.posts += 1
         started = self.clock()
         start_hour = self._newest_hour()
         while self.clock() - started < timeout_s:
-            for line in self._feed():
-                if line.kind == "ack" and line.int("seq") == seq:
-                    self.expect[ACK] = seq
-                    self.stats.acks += 1
-                    end_hour = _hour_number(line)
-                    hours = end_hour - start_hour if end_hour is not None and start_hour is not None else None
-                    ack = Ack(seq, line.int("op"), tuple(line.int(f"a{i}") for i in range(8)),
-                              line.int("ok"), self.clock() - started, hours)
-                    self._note("ack", seq=seq, op=ack.op, ok=ack.ok, wall_s=round(ack.wall_s, 3),
-                               game_hours=hours)
-                    return ack
+            self._feed()
+            line = self._ack_line(seq, mark)
+            if line is not None:
+                return self._acked(line, seq, started, start_hour)
             if self.state != "ready":
                 break
             self.sleep(step_s)
         self.stats.timeouts += 1
-        self._note("timeout", seq=seq, op=op)
-        return Timeout(seq, op, self.clock() - started)
+        return self._retract(op, seq, prev, mark, started, start_hour, step_s, grace_s)
+
+    def _ack_line(self, seq: int, mark: int) -> MbLine | None:
+        for line in self.lines[mark:]:
+            if line.kind == "ack" and line.int("seq") == seq:
+                return line
+        return None
+
+    def _acked(self, line: MbLine, seq: int, started: float, start_hour: int | None) -> Ack:
+        self.expect[ACK] = seq
+        self.stats.acks += 1
+        end_hour = _hour_number(line)
+        hours = end_hour - start_hour if end_hour is not None and start_hour is not None else None
+        ack = Ack(seq, line.int("op"), tuple(line.int(f"a{i}") for i in range(8)),
+                  line.int("ok"), self.clock() - started, hours)
+        self._note("ack", seq=seq, op=ack.op, ok=ack.ok, wall_s=round(ack.wall_s, 3),
+                   game_hours=hours)
+        return ack
+
+    def _retract(self, op: int, seq: int, prev: int, mark: int, started: float,
+                 start_hour: int | None, step_s: float, grace_s: float) -> Ack | Timeout:
+        """Take a timed-out op back so it can never run late (the plan fallback would run it
+        twice) nor run later with another post's arguments.
+
+        1. zero the op cell (compare first): from here a dispatch runs op 0, i.e. nothing;
+        2. read the ack cell: if it reached ``seq`` the game dispatched in the meantime; the
+           ack line says which op ran (the real one: an Ack; op 0: retracted). No line within
+           ``grace_s``: unknown, not retracted;
+        3. else write seq back to ack (compare first) and read ack again: a dispatch between
+           2 and 3 ran op 0; seq is then set to ``seq`` again so nothing stays pending.
+        The window where the game could read the op before step 1 and log after it is inside
+        one script evaluation (microseconds); the line's op tells it apart in every other case."""
+        wall = self.clock() - started
+        self._feed()
+        line = self._ack_line(seq, mark)
+        if line is not None:
+            return self._acked(line, seq, started, start_hour)
+        if self.state != "ready":
+            # a load (disc line): on_startup set seq = ack, dropping the op unrun
+            self._note("timeout", seq=seq, op=op, retracted=True, why="game loaded")
+            return Timeout(seq, op, wall, "the game was loaded: the op was dropped", retracted=True)
+        got = self._read_cell(self.cells[OP], self.encoding, OP)
+        if got != op:
+            self._note("timeout", seq=seq, op=op, retracted=False, why=f"op cell holds {got}")
+            self._restart(f"stale cell {OP} while retracting: {got} != {op}")
+            return Timeout(seq, op, wall, "the op cell changed under the helper", retracted=False)
+        self._write_cell(OP, 0)
+        self.expect[OP] = 0
+        ack = self._read_cell(self.cells[ACK], self.encoding, ACK)
+        if ack == seq:
+            deadline = self.clock() + grace_s
+            while True:
+                self._feed()
+                line = self._ack_line(seq, mark)
+                if line is not None:
+                    if line.int("op") == op:
+                        return self._acked(line, seq, started, start_hour)
+                    self.expect[ACK] = seq
+                    self._note("timeout", seq=seq, op=op, retracted=True, why="dispatched as op 0")
+                    return Timeout(seq, op, wall, "retracted: the game ran op 0", retracted=True)
+                if self.clock() >= deadline:
+                    break
+                self.sleep(step_s)
+            self.expect[ACK] = seq
+            self._note("timeout", seq=seq, op=op, retracted=False, why="ack cell moved, no line")
+            return Timeout(seq, op, wall, "the game dispatched but its ack line did not arrive: "
+                           "the op may have run", retracted=False)
+        if ack != prev:
+            self._note("timeout", seq=seq, op=op, retracted=False, why=f"ack cell holds {ack}")
+            self._restart(f"stale cell {ACK} while retracting: {ack} != {prev}")
+            return Timeout(seq, op, wall, "the ack cell changed under the helper", retracted=False)
+        got = self._read_cell(self.cells[SEQ], self.encoding, SEQ)
+        if got != seq:
+            self._note("timeout", seq=seq, op=op, retracted=True, why=f"seq cell holds {got}; op is 0")
+            self._restart(f"stale cell {SEQ} while retracting: {got} != {seq}")
+            return Timeout(seq, op, wall, "retracted (op zeroed); the seq cell changed", retracted=True)
+        self._write_cell(SEQ, prev)
+        self.expect[SEQ] = prev
+        again = self._read_cell(self.cells[ACK], self.encoding, ACK)
+        if again == seq:                       # dispatched (op 0) between the read and the write
+            self._write_cell(SEQ, seq)
+            self.expect[SEQ] = self.expect[ACK] = seq
+        self._note("timeout", seq=seq, op=op, retracted=True)
+        return Timeout(seq, op, wall, "no ack line; retracted (it will not run)", retracted=True)
 
     def _newest_hour(self) -> int | None:
         for line in reversed(self.lines):
@@ -862,8 +998,10 @@ class Session:
 
     Track 3: ``Session.start(...)`` once the game is up and ``--live-channel`` is set; keep
     calling ``poll()`` (a background thread, every ~50 ms) until ``ready(tag)``; then
-    ``deliver_order(tag, order)`` for each order. Anything but an Ack means: compile the order
-    into the plan instead (the fallback), and log why."""
+    ``deliver_order(tag, order)`` for each order. NotReady, or a Timeout with ``retracted``,
+    means: compile the order into the plan instead (the fallback), and log why. A Timeout that
+    is not retracted means the order may have run or may still run: do not fall back (it would
+    run twice); the ack line, if it comes, is in the channel's ``lines``."""
 
     def __init__(self, mem: ProcessMemory, tags: Sequence[str], log: Callable[[], list[str]],
                  mod_dir: Path | None, run_dir: Path | None, **kw):
@@ -907,8 +1045,10 @@ class Session:
         return ch.post(op, numbers, timeout_s=timeout_s)
 
     def deliver_order(self, tag: str, order: dict, timeout_s: float = 30.0):
-        """A baked order through the mailbox: Ack (ok=1 ran, 2 guard said no, 0 unknown), or
-        Timeout / NotReady, after which the caller compiles it into the plan."""
+        """A baked order through the mailbox: Ack (ok=1 the order's own guard passed and it was
+        given, 2 a guard said no, 0 unknown op/index), NotReady or a retracted Timeout (the
+        caller compiles it into the plan), or a Timeout that is not retracted (may still run:
+        no fallback)."""
         from .mb_ops import OpError, order_to_op
 
         try:
