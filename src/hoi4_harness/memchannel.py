@@ -431,6 +431,9 @@ class MemChannel:
         self.encoding: str | None = None
         self.expect: dict[str, float] = {}
         self.lines: list[MbLine] = []          # every mb line of this tag, in order
+        #: Every click-marker line (``LLMB|v5|click|<nonce>``: an order passed its own guard).
+        #: Untagged, so with several countries it holds theirs too.
+        self.clicks: list[str] = []
         self.mode: str | None = None           # the mod's mode as the log last said: disc | run
         self._recent_k: list[int] = []
         self._recent_b: list[int] = []
@@ -446,6 +449,8 @@ class MemChannel:
         new = []
         for raw in self._log():
             got = parse_mb(raw)
+            if got is None and "LLMB|v5|click|" in raw:
+                self.clicks.append(raw)
             if got is None or got.tag != self.tag:
                 continue
             new.append(got)
@@ -1083,7 +1088,9 @@ def run_stage(session: Session, stage: str, *, tag: str, hours: int = 500, posts
       PASS: 0 beacon mismatches outside re-searches that found the cells again.
     * ``echo``: discover, then ``posts`` op-1 posts with a random a0. PASS: every ack echoes a0
       and seq, p99 <= 2 game hours.
-    * ``order``: one baked order through ``deliver_order``. PASS: ok=1 in the ack line.
+    * ``order``: one baked order through ``deliver_order``. PASS: ok=1 in the ack line AND the
+      order's click marker in game.log (the marker is logged inside the order's own guard;
+      ok=1 alone was set before the guard until the review fix in mb_ops.ran_body).
     """
     import random
 
@@ -1146,9 +1153,12 @@ def run_stage(session: Session, stage: str, *, tag: str, hours: int = 500, posts
         p99 = report["p99_hours"]
         report["passed"] = not bad and p99 is not None and p99 <= 2
     elif stage == "order":
+        before = len(ch.clicks)
         got = session.deliver_order(tag, order or {})
+        clicks = ch.clicks[before:]
         report["result"] = repr(got)
-        report["passed"] = isinstance(got, Ack) and got.ok == 1
+        report["click_lines"] = len(clicks)
+        report["passed"] = isinstance(got, Ack) and got.ok == 1 and bool(clicks)
     else:
         raise ValueError(f"unknown stage {stage!r}")
     return report

@@ -188,3 +188,54 @@ def test_a_scan_slower_than_the_discovery_window_still_finds_the_registers(tmp_p
     assert ch.stats.failed_searches == 0
     assert game.vm.hour > modgen.MB_DISC_MAX_HOURS
     assert ch.cells == {r: game.vm.countries["SOV"].vars[r] for r in memchannel.REGISTERS}
+
+
+def test_an_order_its_own_guard_refuses_acks_ok_2_not_ok_1(tmp_path):
+    """#F4: ok=1 is set inside the order's own guard (next to its click marker), so an order
+    the game refuses acks ok=2, and the S8 'order' stage needs the marker in game.log."""
+    from hoi4_harness import mb_ops
+
+    tables = mb_ops.Tables(laws=("law_x", "law_y"))
+
+    def body(tag, a):
+        # a baked body's shape: its own guard, the order and the click marker inside it
+        flag = "llmb_allowed" if a["law"] == "law_x" else "llmb_never"
+        return (f"if = {{ limit = {{ has_country_flag = {flag} }}\nllmb_test_op = 7\n"
+                'log = "LLMB|v5|click|e0123456789"\n}')
+    ops = [mb_ops.LiveOp("law", (mb_ops.Arg("law", "laws"),), op=10, effect_body=body)]
+    text = mb_ops.dispatch_text("SOV", ops, tables)
+    assert text.count("llmb_mb_ok = 1 } log = \"LLMB|v5|click|") == 2
+    extra = [text, mb_ops.dispatch_tags_text(["SOV"])]
+    game = FakeGame(("SOV",), seed=97, extra_texts=extra)
+    game.vm.countries["SOV"].flags.add("llmb_allowed")
+    game.advance(2)
+    session = memchannel.Session(game.mem, ["SOV"], game.new_lines, None, tmp_path,
+                                 clock=game.clock(), sleep=game.sleeper(1))
+    for _ in range(80):
+        if session.poll()["SOV"] == "ready":
+            break
+        game.advance(1)
+    ch = session.channels["SOV"]
+    assert ch.ready()
+    refused = ch.post(*mb_ops.encode("law", {"law": "law_y"}, ops, tables))
+    assert isinstance(refused, Ack) and refused.ok == mb_ops.OK_GUARD and game.vm.ops_run == []
+    given = ch.post(*mb_ops.encode("law", {"law": "law_x"}, ops, tables))
+    assert isinstance(given, Ack) and given.ok == mb_ops.OK_RAN and game.vm.ops_run == [("SOV", 7)]
+    assert len(ch.clicks) == 1
+    assert game.vm.unknown == []
+
+
+def test_stage_order_needs_the_click_marker_not_only_ok_1(tmp_path, monkeypatch):
+    """A body without a marker acks ok=1; the 'order' stage still fails without the marker."""
+    import random
+
+    game = FakeGame(("SOV",), seed=101)
+    game.advance(2)
+    session = memchannel.Session(game.mem, ["SOV"], game.new_lines, None, tmp_path,
+                                 clock=game.clock(), sleep=game.sleeper(1))
+    monkeypatch.setattr(session, "deliver_order",
+                        lambda tag, order, timeout_s=30.0: session.channels["SOV"].post(1, [5]))
+    report = memchannel.run_stage(session, "order", tag="SOV", order={}, clock=game.clock(),
+                                  sleep=game.sleeper(1), rng=random.Random(3))
+    assert "ok=1" in report["result"] and report["click_lines"] == 0
+    assert report["passed"] is False

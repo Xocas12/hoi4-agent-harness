@@ -27,6 +27,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,8 +50,8 @@ MAX_VALUE = 2_000_000
 
 #: Values the ``ok=`` field of the ack line takes.
 OK_UNKNOWN = 0     # no such op, or an argument outside its table
-OK_RAN = 1         # the body ran
-OK_GUARD = 2       # the body's guard (political power) said no
+OK_RAN = 1         # the body ran: past its own guard (the click marker's branch), if it has one
+OK_GUARD = 2       # a guard said no: political power, or the order's own (ran_body)
 
 STEER_LEVELS_RESEARCH = ("first", "clear")
 STEER_LEVELS = ("less", "more", "much_more", "clear")
@@ -372,12 +373,30 @@ def _leaf(op: LiveOp, tag: str, args: dict) -> str | None:
     if op.repeat:
         body = (f"for_loop_effect = {{ end = llmb_mb_a{_arg_slot(op, op.repeat)} "
                 f"value = llmb_mb_i\n{body}\n}}")
-    ran = f"set_variable = {{ llmb_mb_ok = {OK_RAN} }}\n{body}"
+    ran = ran_body(body)
     if cost > 0:
         # has_political_power: triggers_documentation.md:4583
         return (f"if = {{ limit = {{ has_political_power > {cost:g} }}\n{ran}\n}}\n"
                 f"else = {{ set_variable = {{ llmb_mb_ok = {OK_GUARD} }} }}")
     return ran
+
+
+#: The baked compiler's "the order was given" marker (baked._MARKER, baked_effects._marker):
+#: logged inside the order's own guard (law allowed, free slot, not yet guaranteed, ...).
+CLICK_MARKER = re.compile(r'log = "LLMB\|v5\|click\|[A-Za-z0-9]+"')
+
+
+def ran_body(body: str) -> str:
+    """``body`` with ``llmb_mb_ok`` set to OK_RAN where the order is known to have been given.
+
+    A baked body carries its own guard and logs its click marker inside it: ok is OK_GUARD
+    until the marker's branch runs, and OK_RAN is set right before each marker, so an order
+    the game refuses (law not allowed, no free slot, already guaranteed) acks ok=2, not ok=1.
+    A body without a marker has no guard the helper can see: ok=1 means it ran."""
+    if not CLICK_MARKER.search(body):
+        return f"set_variable = {{ llmb_mb_ok = {OK_RAN} }}\n{body}"
+    marked = CLICK_MARKER.sub(lambda m: f"set_variable = {{ llmb_mb_ok = {OK_RAN} }} {m.group(0)}", body)
+    return f"set_variable = {{ llmb_mb_ok = {OK_GUARD} }}\n{marked}"
 
 
 def _arg_slot(op: LiveOp, name: str) -> int:

@@ -17,6 +17,8 @@ MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
 
 
 def nonce(text: str) -> str:
+    # ran_body sets ok=1 right before each click marker (inside the order's own guard)
+    text = text.replace(f"set_variable = {{ llmb_mb_ok = {mb_ops.OK_RAN} }} log", "log")
     return re.sub(r"\|click\|\w+", "|click|N", text)
 
 
@@ -186,6 +188,10 @@ def test_real_install_leaf_bodies_equal_the_baked_compile():
         for row in script.splitlines():
             # the click marker's nonce is drawn per compile; everything else is identical
             assert nonce(row.strip()) in nonce(text), (order["name"], row[:80])
+    # every click marker of the real bodies sits inside the order's own guard, with ok=1 set
+    # right before it; the leaf starts at ok=2 (#F4: refused orders acked ok=1 before)
+    markers = len(re.findall(r'log = "LLMB\|v5\|click\|', text))
+    assert markers and text.count('llmb_mb_ok = 1 } log = "LLMB|v5|click|') == markers
     checker = mod_docs.check(MOD, extra=[("common/scripted_effects/llm_bridge_mb_ops_SOV.txt", text)],
                              also_defined=mod_docs.playset_defined(INSTALL))
     assert checker.missing == [], checker.missing[:5]
