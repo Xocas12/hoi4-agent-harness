@@ -746,9 +746,10 @@ class LogTailAdapter(GameAdapter):
                     # A small enemy far away (no border, under 10 divisions) is news, not an
                     # emergency: 11-28 Liberia joining the war against Germany woke the planner
                     # as a critical event. An unread border stays critical. The size is what
-                    # the player's intel ledger shows (fog.show), never the mod's exact count:
-                    # a far enemy whose size is ??? is news, a far one shown at 10 or more
-                    # is critical (fog audit row 10).
+                    # the player's intel ledger shows (fog.show), never the mod's exact count
+                    # (fog audit row 10). Only a range wholly under 10 is small: a size shown
+                    # as ??? (no reading, or before the first save) or a range reaching 10
+                    # stays critical, since a big far enemy downgraded is the worse mistake.
                     from .. import fog
 
                     found = self._war(enemy, fields)
@@ -757,7 +758,8 @@ class LogTailAdapter(GameAdapter):
                                       fog.seed_date(self._state.country, self._state.date))
                              if found.enemy_divisions is not None else fog.HIDDEN)
                     numbers = [int(x) for x in re.findall(r"\d+", fog.untag(shown))]
-                    minor = found.borders is False and (not numbers or numbers[0] < MINOR_ENEMY_DIVISIONS)
+                    minor = (found.borders is False and bool(numbers)
+                             and numbers[-1] < MINOR_ENEMY_DIVISIONS)
                     self._pending.append(GameEvent(
                         kind="war_declared", text=f"at war with {enemy}"
                         + (f" (no border, divisions {shown} by your intel)" if minor else ""),
