@@ -68,17 +68,34 @@ faithful effect for them), and the exact research queue (steered by weights, not
 
 ## The chat on the game
 
-`hoi4-harness chat-overlay --to SOV` draws the chat over the game window: HOI4-styled, owned by the
+`hoi4-harness chat-overlay` (it opens on Everyone; `--to SOV` opens on one country, `--spectate`
+also shows the LLM countries' private lines) draws the chat over the game window: HOI4-styled, owned by the
 game window (above it only, no taskbar or Alt+Tab entry), shown while the game is in front;
 Ctrl+Enter to write, Enter to send, Esc back to the game. Borderless or windowed mode only.
 
 ## Talking to it
 
 With `--chat`, the command stays and answers the chat (docs/chat.md): `hoi4-harness chat-gui`, or
-`hoi4-harness chat --to SOV "..."`. The model sees its plan, its latest state line and the
-conversation, answers as a player, and decides for itself what to say, promise and keep, and whether
-to rewrite its plan. **A rewritten plan takes effect the
-next time the game is launched** (the game reads mod files only at launch).
+`hoi4-harness chat --to SOV "..."`. The process is the responder (`src/hoi4_harness/responder.py`):
+
+- **Chat:** a persistent haiku session (`--chat-model`) whose working folder is the country's world
+  tree (`world_file.TREE_ROOT`, `HOI4_TREE_ROOT`). It has the chat tools over MCP and answers with
+  the chat schema. Only lines addressed to the country or to its faction wake it. The prompt names
+  the sender: the person, or which LLM country.
+- **Plan jobs:** when the chat asks for one (`wants_plan_change`), when an answer is too slow (a
+  holding line goes to the person), or when something happens, a sonnet session (`--plan-model`)
+  runs in the background with the plan tools. Its follow-up line to whoever asked says what was
+  delivered, what waits for the next launch, and what was refused, taken from the tool results.
+- **Wakes:** the world tree's alerts, the navy, air, spy and DLC line detectors, and evt/ctl lines
+  that touch the country or the other players. Each is debounced for 10 minutes.
+- **Delivery:** a rule with no condition goes through the live memory channel when
+  `--live-channel` is set and the channel is ready. Every other rule, and every order the channel
+  could not carry, waits for the next launch. Each case is logged in
+  `runs/<tag>/deliver.jsonl`.
+
+The rules themselves run every game hour (`llm_bridge_hourly_plan`, written from the plans
+installed). A rule delivered live is kept in the plan but not compiled again, so a relaunch does
+not run it twice. `--no-person --llm-tags SOV,GER` runs a country in a game with no person.
 
 ## Notes
 

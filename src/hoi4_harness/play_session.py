@@ -85,17 +85,25 @@ def ask_countries(countries: list[tuple[str, str]], ask: Callable[[str], str] = 
 
 
 class Session:
-    def __init__(self, me: str, ais: list[str], *, game_dir: Path, user_dir: Path, run_root: Path,
-                 model: str = "sonnet", instructions: dict[str, str] | None = None,
+    """``me``: the person's country, or None when only LLM countries play (``ais`` all of them).
+    One responder process per AI country (``baked --chat``), each told every LLM tag; the
+    overlay opens on Everyone (global). ``spectate``: the person also sees the LLM countries'
+    private lines (the overlay's Overheard, HOI4_CHAT_SPECTATE)."""
+
+    def __init__(self, me: str | None, ais: list[str], *, game_dir: Path, user_dir: Path,
+                 run_root: Path, model: str = "sonnet", instructions: dict[str, str] | None = None,
                  new: bool = False, out: Callable[[str], None] = print,
                  running: Callable[[], bool] | None = None, spawn=subprocess.Popen,
-                 launch_game: bool = True):
-        self.me, self.ais = me.upper(), [t.upper() for t in ais]
+                 launch_game: bool = True, spectate: bool = False, chat_model: str = "haiku",
+                 live_channel: bool = False):
+        self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
+        self.spectate, self.chat_model, self.live_channel = spectate, chat_model, live_channel
         self.game_dir, self.user_dir = Path(game_dir), Path(user_dir)
         self.model, self.instructions, self.new = model, instructions or {}, new
         self.out, self.spawn, self.launch_game = out, spawn, launch_game
         self.running = running or game_running
-        self.dir = Path(run_root) / f"play-{self.me.lower()}-vs-{'-'.join(t.lower() for t in self.ais)}"
+        mine = self.me.lower() if self.me else "none"
+        self.dir = Path(run_root) / f"play-{mine}-vs-{'-'.join(t.lower() for t in self.ais)}"
         self.mod_dir = self.user_dir / "mod" / "llm_bridge"
         self.children: list[subprocess.Popen] = []
         self.backup: str | None = None
@@ -129,7 +137,8 @@ class Session:
                        encoding="utf-8")
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / "session.json").write_text(json.dumps(
-            {"me": self.me, "ais": self.ais, "backup": self.backup, "started": time.time()}, indent=2),
+            {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
+             "started": time.time()}, indent=2),
             encoding="utf-8")
         self.out(f"Your game settings are backed up ({self.backup}); the playset is now vanilla "
                  "plus the AI mod.")
@@ -137,7 +146,10 @@ class Session:
     def plans(self) -> None:
         from . import baked
 
+        watch = (self.me,) if self.me else ()
+
         def one(tag: str) -> str:
+            other = self.me or next((t for t in self.ais if t != tag), "NONE")
             run_dir = self.dir / tag.lower()
             channel = baked.offline_channel(self.game_dir, tag)
             told = self.instructions.get(tag)
@@ -155,13 +167,13 @@ class Session:
                 world = lookup = None
                 if request:                       # a game in progress: look at it first
                     world, lookup = baked.game_context(self.user_dir, self.game_dir, channel.index,
-                                                       tag, self.me,
+                                                       tag, other,
                                                        self.user_dir / "logs" / "game.log")
-                plan, compiled = baked.make_plan(client, channel, tag, self.me, request=request,
+                plan, compiled = baked.make_plan(client, channel, tag, other, request=request,
                                                  instructions=told, world=world, lookup=lookup)
                 verb = "wrote its plan"
             else:
-                compiled = baked.compile_plan(plan, tag, channel, (self.me,))
+                compiled = baked.compile_plan(plan, tag, channel, watch)
                 verb = "kept its plan from last time"
             baked.install(compiled, self.mod_dir, tag)
             baked.save(run_dir, plan, compiled)
@@ -178,17 +190,25 @@ class Session:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(
             [str(REPO / "src"), os.environ.get("PYTHONPATH", "")]).strip(os.pathsep))
-        for tag in self.ais:
+        if self.spectate:
+            env["HOI4_CHAT_SPECTATE"] = "1"
+        for tag in self.ais:                       # one responder per AI country
             run_dir = self.dir / tag.lower()
+            run_dir.mkdir(parents=True, exist_ok=True)
             log = (run_dir / "chat.out").open("a", encoding="utf-8")
             self.children.append(self.spawn(
-                [python, "-m", "hoi4_harness.cli", "baked", "--tag", tag, "--player", self.me,
-                 "--game-dir", str(self.game_dir), "--model", self.model, "--run-dir", str(run_dir),
-                 "--chat"], stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags))
+                [python, "-m", "hoi4_harness.cli", "baked", "--tag", tag]
+                + (["--player", self.me] if self.me else ["--no-person"])
+                + ["--llm-tags", ",".join(self.ais),
+                   "--game-dir", str(self.game_dir), "--model", self.model,
+                   "--chat-model", self.chat_model, "--run-dir", str(run_dir), "--chat"]
+                + (["--live-channel"] if self.live_channel else []),
+                stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags))
         overlay = windowless if windowless.exists() else Path(python)
         err = (self.dir / "overlay.err").open("a", encoding="utf-8")
         self.children.append(self.spawn(
-            [str(overlay), "-m", "hoi4_harness.cli", "chat-overlay", "--to", self.ais[0]],
+            [str(overlay), "-m", "hoi4_harness.cli", "chat-overlay", "--to", "global"]
+            + (["--spectate"] if self.spectate else []),
             stdout=err, stderr=subprocess.STDOUT, env=env, creationflags=flags))
 
     def launch(self) -> None:
@@ -197,8 +217,9 @@ class Session:
         names = ", ".join(self.ais)
         self.out(
             "\nHearts of Iron IV is starting.\n"
-            f"  New game: Single Player -> 1936 -> {self.me}.   A saved game: Continue (or Load).\n"
-            f"  Chat with {names}: the panel at the lower left of the game, or press Ctrl+Enter.\n"
+            + (f"  New game: Single Player -> 1936 -> {self.me}.   A saved game: Continue (or Load).\n"
+               if self.me else "  Only LLM countries play: start or load a game as an observer.\n")
+            + f"  Chat with {names}: the panel at the lower left of the game, or press Ctrl+Enter.\n"
             "  Click the panel's title to switch country. They may write to you first.\n"
             "  When you are done, save and quit the game: this window then tidies up.\n")
 
