@@ -414,8 +414,13 @@ def _fill_own(sec: Sector, own_by_state, cond_by_state, live_front, pic) -> None
     sec.own_cut_off = sum(1 for c in conds if (c.out_of_supply_days or 0) > 0)
     digs = [c.dig_in for c in conds if c.dig_in is not None]
     sec.dig_in = round(sum(digs) / len(digs), 1) if digs else None
-    seen_live = [live_front[st] for st in sec.own_states if st in live_front]
-    if seen_live:
+    # ``live_front`` is passed only when the live sweep is newer than the save, and it holds only
+    # complete runs (live_front.FrontState: the divend's n matched). The sweep covers every own
+    # state next to an enemy-held one and prints a line only where a division stands
+    # (llm_bridge_divisions.txt), so an own line state with no line has none left: 0, not the
+    # save's stale count. The worst case, a sector emptied, would otherwise hide itself.
+    if live_front:
+        seen_live = [live_front[st] for st in sec.own_states if st in live_front]
         sec.own_divs = sum(fs.own for fs in seen_live)
         sec.own_weak = sum(fs.own_weak for fs in seen_live)
         sec.source = "save+live" if pic is not None else "live"

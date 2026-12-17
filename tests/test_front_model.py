@@ -193,3 +193,18 @@ def test_a_reserve_posture_buffers_behind_the_line_not_on_it():
                   live=live(ctl=control({sid(0, 0): "GER", sid(1, 0): "GER", sid(2, 0): "GER"})))
     for s in thin.sectors():
         assert s.reserve_state in s.own_states
+
+
+def test_an_own_state_the_newer_live_sweep_shows_empty_counts_zero_not_the_stale_save():
+    # The sweep prints a div line only for a state holding a division, and it covers every own
+    # state next to an enemy-held one: an own line state missing from a complete, newer sweep
+    # has no division left. The save's 10 must not stand in for it.
+    pic = picture(own={sid(1, 1): 10}, foe={sid(1, 2): 3})
+    lv = live(front=[fs(sid(1, 2), "GER", foe=8)])
+    sec = _model(pic=pic, live=lv).sector("GER:R2")
+    assert (sec.own_divs, sec.own_weak) == (0, 0)
+    assert sec.source == "save+live"
+    # with no live sweep, or an older one, the save's count stands
+    assert _model(pic=pic).sector("GER:R2").own_divs == 10
+    old = live(date="1941-06-01", front=[fs(sid(1, 2), "GER", foe=8)])
+    assert _model(pic=pic, live=old).sector("GER:R2").own_divs == 10
