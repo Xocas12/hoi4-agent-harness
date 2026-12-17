@@ -1339,7 +1339,8 @@ class PageContext:
     most pages never need it; ``fog`` is the fog module (``fog.show`` / ``fog.allowed``): every
     foreign number a page prints must come out of ``fog.show``."""
 
-    def __init__(self, src: Sources, live=None, alerts_seen: list | None = None):
+    def __init__(self, src: Sources, live=None, alerts_seen: list | None = None,
+                 text_source=None):
         from . import fog as _fog
 
         self.src = src
@@ -1358,16 +1359,29 @@ class PageContext:
         self.contradictions: list[str] = []
         self.alerts = alerts_seen or []
         self._text: str | None = None
+        #: WorldFile's per-save cache (counted in save_reads); None: read once for this context.
+        self._text_source = text_source
 
     @property
     def save_text(self) -> str:
         if self._text is None:
-            path = getattr(self.world, "path", None)
-            try:
-                self._text = Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
-            except OSError:
-                self._text = ""
+            if self._text_source is not None:
+                self._text = self._text_source(getattr(self.world, "path", None))
+            else:
+                self._text = _read_save_text(getattr(self.world, "path", None))
         return self._text
+
+
+def _read_save_text(path) -> str:
+    """The save's text through savegame.read_text (UTF-8, then cp1252), '' when unreadable."""
+    from .adapters import savegame as sg
+
+    if not path:
+        return ""
+    try:
+        return sg.read_text(Path(path))
+    except OSError:
+        return ""
 
     def name(self, tag: str) -> str:
         return self.src.name(tag)
@@ -1398,18 +1412,26 @@ def load_pages() -> dict[str, str]:
         import importlib
 
         for name in PAGE_MODULES:
+            full = f"{__package__}.{name}"
             try:
-                importlib.import_module(f"{__package__}.{name}")
-            except ImportError as exc:
-                _PAGES_LOADED["errors"][name] = f"not installed ({exc.name or exc})"
+                importlib.import_module(full)
+            except ModuleNotFoundError as exc:
+                # Only the page module itself missing is "not installed"; a missing import
+                # inside it is a bug in that module and says so.
+                _PAGES_LOADED["errors"][name] = (f"not installed ({name})" if exc.name == full
+                                                 else f"ModuleNotFoundError: {exc}")
             except Exception as exc:  # noqa: BLE001 - a broken page module must not cost the tree
                 _PAGES_LOADED["errors"][name] = f"{type(exc).__name__}: {exc}"
         _PAGES_LOADED["done"] = True
     return dict(_PAGES_LOADED["errors"])
 
 
-def page_sections(ctx: PageContext) -> list[Section]:
+def page_sections(ctx: PageContext, reserved=()) -> list[Section]:
+    """Every registered page's sections. A page may write only its own path, or files under its
+    own folder, never a built-in section's path (``reserved``): a page registered as
+    ``navy.md`` returning ``{"INDEX.md": ...}`` is dropped and named in an error file."""
     load_pages()
+    reserved = set(reserved) | {INDEX, EVENTS}
     out: list[Section] = []
     for path, render in list(_PAGES.items()):
         try:
@@ -1421,14 +1443,24 @@ def page_sections(ctx: PageContext) -> list[Section]:
             continue
         pages = got if isinstance(got, dict) else {path: got} if got else {}
         folder = path.rsplit("/", 1)[0] + "/" if "/" in path else ""
+        refused = []
         for rel, text in pages.items():
-            if not isinstance(text, str) or (folder and not rel.startswith(folder)):
+            if not isinstance(text, str):
+                continue
+            inside = rel.startswith(folder) if folder else rel == path
+            if not inside or rel in reserved or ".." in rel.split("/"):
+                refused.append(rel)
                 continue
             body = text.splitlines()
             title = body[0][2:].strip() if body and body[0].startswith("# ") else rel
             what = next((ln for ln in body[1:6] if ln.strip() and not ln.startswith("#")), "")[:120]
             out.append(Section(rel, title, what or title, "page", ctx.date,
                                body[1:] if body and body[0].startswith("# ") else body))
+        if refused:
+            out.append(Section(f"errors/page-{path.replace('/', '_')}", f"page {path} refused files",
+                               "wrote outside its own path", "page", ctx.date,
+                               [f"refused: {', '.join(sorted(refused))} (a page writes only "
+                                f"{folder + '*' if folder else path})"], ok=False))
     return out
 
 
@@ -1687,6 +1719,8 @@ class WorldFile:
         self._public = None
         self._ledger: dict = {}
         self._texts: dict[str, str] = {}
+        #: (path, mtime, size) -> the save's text, for PageContext.save_text: one read per save.
+        self._save_text: tuple[tuple, str] | None = None
         self._last: tuple | None = None
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -1741,6 +1775,24 @@ class WorldFile:
                 return got
         self.save_reads += 1
         return WP.read(Path(path))
+
+    def _save_text_for(self, path) -> str:
+        """The save's text for the pages, read once per save version and counted in
+        ``save_reads`` (a page that needs it costs one read per save, not one per build)."""
+        if not path:
+            return ""
+        try:
+            stat = Path(path).stat()
+        except OSError:
+            return ""
+        key = (str(path), stat.st_mtime, stat.st_size)
+        with self._lock:
+            if self._save_text is not None and self._save_text[0] == key:
+                return self._save_text[1]
+            self.save_reads += 1
+            text = _read_save_text(path)
+            self._save_text = (key, text)
+            return text
 
     def _newest_log_date(self) -> str:
         """The newest game date of any LLMB line in the last 256 kB of game.log (any country): a
@@ -1881,7 +1933,7 @@ class WorldFile:
                 live = self._front.snapshot() if hasattr(self._front, "snapshot") else self._front
             except Exception:  # noqa: BLE001 - the overlay is extra
                 live = None
-        ctx = PageContext(src, live)
+        ctx = PageContext(src, live, text_source=self._save_text_for)
         ctx.contradictions = [a for a in alerts(src) if "still shows a war" in a or "NEW WAR" in a]
         return ctx
 
@@ -1890,7 +1942,7 @@ class WorldFile:
         started = time.time()
         built = sections(src, self._section_cache, self._signature(src))
         ctx = self._context(src)
-        built += page_sections(ctx)
+        built += page_sections(ctx, {s.path for s in built})
         from . import alerts as A
 
         self.alerts = A.run(self._prev_ctx, ctx)
