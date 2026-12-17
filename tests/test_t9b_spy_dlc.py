@@ -756,3 +756,32 @@ def test_prefer_special_project_weights_the_ai_with_a_plan_independent_patch(tmp
     assert projects_raids.live_mod_files(index, "GER") == files
     op = {o.name: o for o in projects_raids.LIVE_OPS}["prefer_special_project"]
     assert op.effect_body("GER", {"project": "sp_test_tank"}) == "set_country_flag = llmb_sp_sp_test_tank"
+
+
+def test_the_dlc_save_readers_scan_a_save_once_not_once_per_log_pass(monkeypatch):
+    """Every log pass renders the pages again and alerts.run takes a snapshot: the market and
+    exile scans of the 88 MB save were ~0.2 s of a 0.5 s log-pass budget. Same save text: one
+    scan; a new save: a new scan."""
+    from hoi4_harness import dlc_page
+
+    calls = []
+    real = dlc_page.read_exile.__wrapped__
+
+    def counting(text, tag):
+        calls.append(tag)
+        return real(text, tag)
+
+    monkeypatch.setattr(dlc_page, "_PER_SAVE", {"key": None, "v": {}})
+    wrapped = dlc_page._per_save(counting)
+    text = '\ncountries={\n\tFRA={\n\t\tdiplomacy={\n\t\t\thosting_our_government_in_exile="ENG"\n'
+    first = wrapped(text, "FRA")
+    assert wrapped(text, "fra") is first and calls == ["FRA"]
+    assert wrapped(text + "\n", "FRA") == first and calls == ["FRA", "FRA"]
+
+
+def test_a_sellers_offers_of_one_equipment_are_one_entry():
+    from hoi4_harness import dlc_page
+
+    assert dlc_page._merged(["infantry_equipment_0 x2203", "convoy_1 x20", "infantry_equipment_0 x672",
+                             "odd entry"]) == [
+        "infantry_equipment_0 x2875 (2 offers)", "convoy_1 x20", "odd entry"]

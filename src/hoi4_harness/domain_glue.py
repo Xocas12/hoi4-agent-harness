@@ -197,8 +197,19 @@ def save_date(text: str) -> str:
 _BLOCKS: dict[tuple, dict] = {}
 
 
+#: (the text object, its key) of the last save keyed: every page asks again for the same string,
+#: and the checksum of its first 256 kB cost 0.4 ms a call, ~900 calls a log pass (dlc market).
+_LAST_KEY: tuple | None = None
+
+
 def _key(text: str) -> tuple:
-    return (zlib.crc32(text[:262144].encode("utf-8", "replace")), len(text))
+    global _LAST_KEY
+    last = _LAST_KEY                  # read once: another thread may swap it, never half of it
+    if last is not None and last[0] is text:
+        return last[1]
+    key = (zlib.crc32(text[:262144].encode("utf-8", "replace")), len(text))
+    _LAST_KEY = (text, key)
+    return key
 
 
 def own_block(text: str, tag: str) -> dict:

@@ -1067,17 +1067,67 @@ def tier_a(c: Sources) -> list[str]:
     return found
 
 
+#: What _fit counts a number as, whatever its width (a range like ``18-25/11-16`` is one).
+NUMBER_WIDTH = 8
+#: A number as fog prints it (``9-35``, ``~2``, ``18-25/11-16``, ``1,253,471``, ``43%``).
+_NUMBERS = re.compile(r"[0-9~?][0-9~?,./%-]*")
+
+
 def _fit(lines: list[str], budget: int, tag: str) -> list[str]:
-    """``lines`` cut to ``budget`` characters, saying where the rest is."""
+    """``lines`` cut to ``budget`` characters, saying where the rest is. A number counts as a
+    fixed NUMBER_WIDTH characters: where the cut falls must not depend on how wide a fogged range
+    came out, or a line's presence tells something of the true value (the leak scan caught SIK's
+    last line coming and going as its ranges moved)."""
     out, used = [], 0
     for line in lines:
-        if used + len(line) + 1 > budget - 120:
+        size = len(_NUMBERS.sub("#" * NUMBER_WIDTH, line))
+        if used + size + 1 > budget - 120:
             out.append(f"(page cut at {budget:,} characters: look view=public id={tag} for every "
                        f"public fact, look view=country id={tag} for its army)")
             break
         out.append(line)
-        used += len(line) + 1
+        used += size + 1
     return out
+
+
+_WAR_FACT = re.compile(r"^(?P<a>.+) at war with (?P<b>.+) \(since (?P<since>[0-9.]+)\)$")
+_FACTION_FACT = re.compile(r"^(?P<head>faction .+?, led by [^:]+\)): (?P<members>.+)$")
+_TAG_IN = re.compile(r"\(([A-Z][A-Z0-9]{2})[,)]")
+
+
+def _war_days(tag: str, facts: list[str]) -> tuple[dict[str, str], list[str]]:
+    """``tag``'s "X at war with Y (since D)" facts as ``{other: D}``, and the other facts. The
+    page's header names each enemy with its day instead (MEX's 36 wars were 2,500 characters of
+    sentences; the 108 country pages carried 46k of them, and named every enemy twice)."""
+    days: dict[str, str] = {}
+    rest: list[str] = []
+    for fact in facts:
+        m = _WAR_FACT.match(fact)
+        sides = [_TAG_IN.search(m.group("a")), _TAG_IN.search(m.group("b"))] if m else []
+        tags = [x.group(1) if x else None for x in sides]
+        if m and tag in tags and None not in tags:
+            days[tags[1] if tags[0] == tag else tags[0]] = m.group("since")
+            continue
+        f = _FACTION_FACT.match(fact)
+        if f:
+            # every member's page carried the whole member list (fourth international: 15 pages
+            # of 600 characters); world/factions.md lists the members once
+            members = f.group("members").count("(")
+            fact = f"{f.group('head')}, {members} members (world/factions.md lists them)"
+        rest.append(fact)
+    return days, rest
+
+
+def _war_list(c, wars: list[str], days: dict[str, str], named: int = 8) -> str:
+    """The header's enemies: the first ``named`` by name, the rest by tag, each with the day its
+    war began when the save says."""
+    def since(t: str) -> str:
+        return f" since {days[t]}" if t in days else ""
+
+    out = [c.name(t) + since(t) for t in wars[:named]]
+    if len(wars) > named:
+        out.append(f"and {len(wars) - named} more: " + ", ".join(t + since(t) for t in wars[named:]))
+    return ", ".join(out) or "nobody"
 
 
 def country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> Section:
@@ -1099,8 +1149,9 @@ def _country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> 
     lines.append(f"ruling ideology: {ideology} | faction: {info['faction'] or 'none'}"
                  + (f" | subject of {c.name(info['overlord'])}" if info["overlord"] else ""))
     wars = info["wars"]
-    lines.append("at war with: " + (", ".join(c.name(t) for t in wars[:8]) or "nobody")
-                 + (f" and {len(wars) - 8} more (world/wars.md)" if len(wars) > 8 else ""))
+    days, public_facts = _war_days(tag, public_facts)
+    lines.append("at war with: " + _war_list(c, [*wars, *sorted(t for t in days if t not in wars)],
+                                             days))
     if tag == c.me:
         lines.append("This is your country: the you/ files have it in full.")
     else:
@@ -1155,10 +1206,14 @@ def _country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> 
                 if body:
                     lines += ["", f"## {heading} (as your intel shows it)"] + body
         else:
-            lines.append(f"short page: look view=navy|air|economy|politics|research id={tag} for what "
-                         "your intel shows of it (the save reader parses 16 countries in detail).")
+            lines.append(f"short page: view=navy|air|economy|politics|research id={tag} shows more.")
     current, completed = _focus_shown(c, tag, country) if country is not None else ("", [])
-    if country is not None and (country.focus or country.completed):
+    hidden = (country is not None and tag != c.me and not current and not completed)
+    if hidden and (country.focus or country.completed):
+        # one line, not three: ~95 of the 108 country pages say only this (the tree size budget)
+        lines += ["", "## National focus: ??? (what is taken shows from 50% civilian intel, the "
+                  "current focus from 70%)"]
+    elif country is not None and (country.focus or country.completed):
         lines += ["", "## National focus (the tree is the game's; what is taken shows from 50% "
                   "civilian intel, the current focus from 70%)"]
         if current:
@@ -1456,8 +1511,10 @@ def page_sections(ctx: PageContext, reserved=()) -> list[Section]:
             body = text.splitlines()
             title = body[0][2:].strip() if body and body[0].startswith("# ") else rel
             what = next((ln for ln in body[1:6] if ln.strip() and not ln.startswith("#")), "")[:120]
-            out.append(Section(rel, title, what or title, "page", ctx.date,
-                               body[1:] if body and body[0].startswith("# ") else body))
+            # a registered page obeys the same page size as the built-in ones (dlc/peace.md
+            # ran to 15,500 characters on the 1941 save): one Read is still one look
+            out += split_long(Section(rel, title, what or title, "page", ctx.date,
+                                      body[1:] if body and body[0].startswith("# ") else body))
         if refused:
             out.append(Section(f"errors/page-{path.replace('/', '_')}", f"page {path} refused files",
                                "wrote outside its own path", "page", ctx.date,

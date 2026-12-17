@@ -1,10 +1,10 @@
 """Track 1 on the real 1941 autosave (SOV capitulated to GER) and its game.log. Opt-in:
 HOI4_REAL_SAVE=1. Inputs are copied into tmp_path; nothing in the user folder is written.
 
-One full read of the save (the session's own readers, as baked.GameSight has them), then every
-check renders the tree again from those readers: the extra work, the budgets, the log pass, and
-the leak scan (fog.tagging + fog_audit.perturb: every foreign value moved, the tree rendered
-again, nothing outside fog.show may move) at four ledgers.
+One full read of the save (the session's own readers, as baked.GameSight has them: the own
+observer and the WorldWatch), then every check renders the tree again from those readers: the
+extra work, the budgets, the log pass, and the leak scan (fog.tagging + fog_audit.perturb: every
+foreign value moved, the tree rendered again, nothing outside fog.show may move) at four ledgers.
 """
 
 from __future__ import annotations
@@ -45,8 +45,15 @@ def session(tmp_path_factory):
                          game_dir=GAME, index=index)
     started = time.perf_counter()
     report = first.refresh()
+    cold = time.perf_counter() - started
+    # The session's save reader, as baked.GameSight hands it to the tree (public=watch): its one
+    # read of the save also serves the pages that need the save's text (PageContext.save_text).
+    from hoi4_harness.world_public import WorldWatch
+
+    watch = WorldWatch(saves, GAME, PLAYER, me=ME, index=index)
+    assert watch.check(settle_seconds=0), watch.error
     return {"root": root, "saves": saves, "index": index, "first": first, "report": report,
-            "cold_seconds": time.perf_counter() - started}
+            "watch": watch, "cold_seconds": cold}
 
 
 def tree(session, name, **kwargs):
@@ -55,7 +62,8 @@ def tree(session, name, **kwargs):
     first = session["first"]
     return WF.WorldFile(session["root"] / name, ME, PLAYER, save_dir=session["saves"],
                         log_path=session["root"] / "game.log", game_dir=GAME, index=session["index"],
-                        observer=first._observer, public=first._public, adapter=first._adapter, **kwargs)
+                        observer=first._observer, public=session["watch"], adapter=first._adapter,
+                        **kwargs)
 
 
 def render(world_file):

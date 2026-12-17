@@ -86,6 +86,31 @@ def _f(value, default: float = 0.0) -> float:
         return default
 
 
+#: Per save: (save key, {(reader, tag): result}). The readers below are pure in (save, tag) and
+#: every log pass renders the pages again (and alerts.run takes a snapshot): without this the
+#: market and exile scans of an 88 MB save cost ~0.2 s a pass (the log-pass budget is 0.5 s).
+_PER_SAVE: dict = {"key": None, "v": {}}
+
+
+def _per_save(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(text: str, tag: str):
+        key = _key(text)
+        memo = _PER_SAVE
+        if memo["key"] != key:
+            memo = {"key": key, "v": {}}
+            _PER_SAVE.update(memo)
+        slot = (fn.__name__, str(tag).upper())
+        got = memo["v"].get(slot)
+        if got is None:
+            got = memo["v"][slot] = fn(text, tag)
+        return got
+
+    return wrapper
+
+
 # Literal-prefixed patterns (no re.M): the engine skips to each "\n" fast on an 88 MB save.
 _COUNTRY = re.compile(r"\n\t([A-Z][A-Z0-9]{2})=\{\n")
 _TOP_KEY = re.compile(r"\n[a-z_]+=")
@@ -215,6 +240,7 @@ def bop_defs(index=None, game_dir: Path | None = None) -> dict[str, BopDef]:
     return out
 
 
+@_per_save
 def read_bop(text: str, tag: str) -> list[dict]:
     """The country's balances of power from the save's top-level ``power_balance`` (a balance
     without a ``countries`` list is taken as its template's tag's, as ITA's in the 1941 save)."""
@@ -285,6 +311,7 @@ def bop_page(ctx) -> str:
 # --- market ---------------------------------------------------------------------------------------
 
 
+@_per_save
 def read_market(text: str, tag: str) -> dict:
     """Own offers, own contracts, and every country's offers (the market screen lists them)."""
     tag = tag.upper()
@@ -346,6 +373,7 @@ def market_page(ctx) -> str:
         lines.append("- none")
     lines += ["", "## Offers on the market (every seller, as the market screen lists them)"]
     for owner, items in sorted(m["others"].items()):
+        items = _merged(items)
         lines.append(f"- {owner}: {', '.join(items[:8])}" + (" ..." if len(items) > 8 else ""))
     if not m["others"]:
         lines.append("- none")
@@ -354,9 +382,29 @@ def market_page(ctx) -> str:
     return "\n".join(lines)
 
 
+def _merged(items: list[str]) -> list[str]:
+    """``["rifle x10", "rifle x5", "gun x1"]`` -> ``["rifle x15 (2 offers)", "gun x1"]``: one seller's
+    offers of the same equipment as one entry (ARG listed infantry_equipment_0 four times)."""
+    total: dict[str, float] = {}
+    count: dict[str, int] = {}
+    for item in items:
+        name, sep, amount = item.rpartition(" x")
+        try:
+            value = float(amount) if sep else None
+        except ValueError:
+            value = None
+        if value is None:
+            name, value = item, 0.0
+        total[name] = total.get(name, 0.0) + value
+        count[name] = count.get(name, 0) + 1
+    return [f"{n} x{total[n]:g}" + (f" ({count[n]} offers)" if count[n] > 1 else "") if total[n]
+            else n for n in total]
+
+
 # --- occupation, collaboration ----------------------------------------------------------------------
 
 
+@_per_save
 def read_occupation(text: str, tag: str) -> dict:
     own = own_block(text, tag)
     occ = own.get("occupation_status") if isinstance(own.get("occupation_status"), dict) else {}
@@ -408,6 +456,7 @@ def occupation_page(ctx) -> str:
 # --- governments in exile ------------------------------------------------------------------------
 
 
+@_per_save
 def read_exile(text: str, tag: str) -> dict:
     """``countries.<X>.diplomacy.hosting_our_government_in_exile`` (the host) and ``legitimacy``,
     read on a 1943 save (7 exiles, ENG hosting)."""
