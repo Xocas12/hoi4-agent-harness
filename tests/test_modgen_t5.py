@@ -146,14 +146,15 @@ def test_intel_bands_are_monotonic_and_floors_never_exceed_the_level():
         assert low <= level <= high
         assert modlines.floor(band) <= level
     with pytest.raises(ValueError):
-        modlines.band_bounds(8)
+        modlines.band_bounds(len(modlines.INTELB_THRESHOLDS) + 1)
 
 
 def test_parse_intelb_reads_bands_and_drops_unexpanded_tokens():
     line = "[16:29:28][1941.05.14.01]: LLMB|v5|intelb|tag=GER|of=SOV|civ=3|army=4|navy=1|air=0"
     got = modlines.parse_intelb(line)
     assert got.tag == "GER" and got.of == "SOV" and got.bands == {"civ": 3, "army": 4, "navy": 1, "air": 0}
-    assert got.floors() == {"civilian_intel": 0.3, "army_intel": 0.5, "navy_intel": 0.05,
+    # band 4 is (0.4, 0.5] since 0.4 became an edge (the rail status gate)
+    assert got.floors() == {"civilian_intel": 0.3, "army_intel": 0.4, "navy_intel": 0.05,
                             "airforce_intel": 0.0}
     assert modlines.parse_intelb(line.replace("army=4", "army=[?llmb_ib_army]")) is None
     assert modlines.parse_intelb(line.replace("army=4", "army=9")) is None
@@ -269,3 +270,23 @@ def test_no_condition_counts_enemy_divisions_in_enemy_land():
             assert "is_controlled_by = ROOT" in out, key
     enemy_units = body(text, "llmb_cond_enemy_in_own_territory")
     assert enemy_units[0][0] == "any_controlled_state"
+
+
+def test_every_intel_gate_level_is_a_band_edge():
+    """A gate level between two band edges is hidden by floor() although the game shows it
+    (0.4, CIVILIAN_MIN_INTEL_TO_SHOW_RAIL_STAUS, was). Range widths are not gates."""
+    defines = "\n".join([
+        "NIntel = {",
+        "\tCIVILIAN_MIN_INTEL_TO_SHOW_RAIL_STAUS = 0.4, -- rail",
+        "\tNAVAL_DOMINANCE_INTEL_LOW = 0.4,",
+        "\tINTEL_TO_SHOW_TECH_COUNT = { 0.5, 0.3, 0.3, 0.3 },",
+        "\tCIVILIAN_PRODUCTION_RANGE_INTEL_MIN = 0.1,",
+        "\tCIVILIAN_PRODUCTION_INTEL_RANGE_AT_LOWEST_INTEL = 0.65,",
+        "\tDYNAMIC_INTEL_SOURCE_EVENT_MULT_DECAY = 0.985,",
+        "}",
+    ])
+    gates = modlines.intel_gate_values(defines)
+    assert set(gates) == {0.4, 0.5, 0.3, 0.1}
+    assert all(level in modlines.INTELB_THRESHOLDS for level in gates)
+    level = 0.45                                       # the game shows the rail status here
+    assert modlines.floor(modlines.band_of(level)) >= 0.4

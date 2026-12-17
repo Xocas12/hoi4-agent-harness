@@ -135,9 +135,10 @@ llm_bridge_emit_state = {
 # THIS ROOT PREV FROM ...; fields civilian_intel, army_intel, navy_intel, airforce_intel, 0-1).
 # Here ROOT is the harness country and PREV the country looked at (every_country,
 # effects_documentation.md:3841). A band b is how many of the NIntel thresholds
-# 0.05 0.1 0.3 0.5 0.7 0.8 0.9 the level is above (> each), so 0 = at most 5% and
-# 7 = above 90%; hoi4_harness.modlines.INTELB_THRESHOLDS reads it back. The thresholds are the ones
-# the 1.20 defines (common/defines/00_defines.lua, NIntel) gate items at.
+# 0.05 0.1 0.3 0.4 0.5 0.7 0.8 0.9 the level is above (> each), so 0 = at most 5% and
+# 8 = above 90%; hoi4_harness.modlines.INTELB_THRESHOLDS reads it back. The thresholds are every
+# level the 1.20 defines (common/defines/00_defines.lua, NIntel) gate items at, 0.4 included
+# (CIVILIAN_MIN_INTEL_TO_SHOW_RAIL_STAUS :4058, NAVAL_DOMINANCE_INTEL_LOW :4104).
 # set_temp_variable effects_documentation.md:7822; add_to_temp_variable :2328.
 # VERIFY LIVE: bands differ between targets on one date (they did not with the old line).
 llm_bridge_emit_intel = {
@@ -154,6 +155,7 @@ llm_bridge_emit_intel = {
 		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.05 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.1 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.3 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.4 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.5 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.7 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.8 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
@@ -162,6 +164,7 @@ llm_bridge_emit_intel = {
 		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.05 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.1 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.3 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.4 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.5 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.7 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.8 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
@@ -170,6 +173,7 @@ llm_bridge_emit_intel = {
 		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.05 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.1 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.3 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.4 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.5 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.7 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.8 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
@@ -178,6 +182,7 @@ llm_bridge_emit_intel = {
 		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.05 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.1 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.3 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.4 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.5 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.7 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
 		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.8 } } } add_to_temp_variable = { llmb_ib_air = 1 } }

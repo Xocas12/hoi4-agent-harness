@@ -18,9 +18,22 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-#: The NIntel levels the bands split at (00_defines.lua NIntel: 0.05 is the lowest MIN, 0.1, 0.3,
-#: 0.5, 0.7 and 0.8 the common MIN/MAX values, 0.9 the fake-division cut-off).
-INTELB_THRESHOLDS = (0.05, 0.1, 0.3, 0.5, 0.7, 0.8, 0.9)
+#: The NIntel levels the bands split at: every display gate value of the 1.20 defines
+#: (common/defines/00_defines.lua NIntel, :4010-:4262; :func:`intel_gate_values`). 0.05 is the
+#: lowest MIN (:4071), 0.1/0.3/0.5/0.7/0.8 the common MIN/MAX/TO_SHOW values, 0.4 the rail
+#: status gate (CIVILIAN_MIN_INTEL_TO_SHOW_RAIL_STAUS, :4058) and NAVAL_DOMINANCE_INTEL_LOW
+#: (:4104), 0.9 the fake-division cut-off (:4094). A gate between two edges would be hidden by
+#: floor() even though the game shows it, so every gate value must be an edge. The fuzzy
+#: MIN..MAX ranges interpolate inside a band, which a band cannot reproduce: fog shows the
+#: range's widest (lowest-intel) form there, or uses the save ledger's exact level.
+INTELB_THRESHOLDS = (0.05, 0.1, 0.3, 0.4, 0.5, 0.7, 0.8, 0.9)
+
+#: NIntel names that gate what a country is shown of another (a level, 0-1): MIN/MAX of the
+#: fuzzy ranges, *_TO_SHOW_*, *_NEEDED_*, *_MIN_INTEL_*, *_LOW, *_THRESHOLD, SHOW_*. Not the
+#: range widths (*_RANGE_AT_LOWEST_INTEL), decays, factors, per-unit gains or bonus sizes.
+_GATE_NAME = re.compile(r"(INTEL_MIN|INTEL_MAX|_TO_SHOW|_NEEDED_|MIN_INTEL|INTEL_LOW$|THRESHOLD$"
+                        r"|_SHOW_)")
+_NOT_GATE = re.compile(r"(RANGE_AT_LOWEST|DECAY|FACTOR|_PER_|BONUS|PENALTY)")
 INTEL_KINDS = ("civ", "army", "navy", "air")
 #: The save ledger's names for the same kinds (countries/<me>/intel/intel).
 LEDGER_NAMES = {"civ": "civilian_intel", "army": "army_intel", "navy": "navy_intel",
@@ -28,6 +41,24 @@ LEDGER_NAMES = {"civ": "civilian_intel", "army": "army_intel", "navy": "navy_int
 
 _PREFIX = re.compile(r"^\[[^\]]*\]\[(?P<date>\d+\.\d+\.\d+)(?:\.(?P<hour>\d+))?\]")
 _LINE = re.compile(r"LLMB\|v(?P<v>\d+)\|(?P<kind>[a-z_]+)\|(?P<rest>[^\r\n\"]*)")
+
+
+def intel_gate_values(defines_text: str) -> dict[float, list[str]]:
+    """Every NIntel display gate level (0 < v < 1) of a 00_defines.lua text -> the define names
+    that use it. Arrays (INTEL_TO_SHOW_TECH_COUNT = { 0.5, 0.3, ... }) give each element."""
+    start = defines_text.index("NIntel = {")
+    end = defines_text.index("\n}", start)
+    out: dict[float, list[str]] = {}
+    for raw in defines_text[start:end].splitlines():
+        code = raw.split("--", 1)[0]
+        m = re.match(r"\s*([A-Z_]+)\s*=\s*(\{[^}]*\}|-?[\d.]+)", code)
+        if not m or not _GATE_NAME.search(m.group(1)) or _NOT_GATE.search(m.group(1)):
+            continue
+        for value in re.findall(r"-?\d+(?:\.\d+)?", m.group(2)):
+            v = float(value)
+            if 0 < v < 1:
+                out.setdefault(v, []).append(m.group(1))
+    return out
 
 
 def band_bounds(band: int) -> tuple[float, float]:

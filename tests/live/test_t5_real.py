@@ -46,12 +46,17 @@ def index():
 
 
 def test_intel_thresholds_are_values_the_defines_gate_items_at():
+    """Both directions: every band edge is a gate level of the 1.20 defines, and every gate
+    level is a band edge (else floor(band) hides an item the game shows: 0.4 was missing)."""
     text = (GAME / "common" / "defines" / "00_defines.lua").read_text(encoding="utf-8", errors="replace")
-    start = text.index("NIntel = {")
-    block = text[start:text.index("\n}", start)]
-    values = {float(v) for v in re.findall(r"=\s*(0\.\d+)", block)}
+    gates = modlines.intel_gate_values(text)
+    assert "CIVILIAN_MIN_INTEL_TO_SHOW_RAIL_STAUS" in gates[0.4]
+    assert "NAVAL_DOMINANCE_INTEL_LOW" in gates[0.4]
+    assert all("RANGE_AT_LOWEST" not in name for names in gates.values() for name in names)
     for threshold in modlines.INTELB_THRESHOLDS:
-        assert threshold in values, threshold
+        assert threshold in gates, threshold
+    for level, names in gates.items():
+        assert level in modlines.INTELB_THRESHOLDS, (level, names)
 
 
 def test_real_ledger_gives_per_target_bands_where_the_old_line_gave_one_value(tmp_path):
