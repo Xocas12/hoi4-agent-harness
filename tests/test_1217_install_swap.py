@@ -58,7 +58,8 @@ class SwapOps(FakeOps):
 
 
 def install_args(*extra):
-    return ov.build_parser().parse_args(["run", "--skip-probes", "--no-claude-check", "--spend-cap-usd", "5",
+    return ov.build_parser().parse_args(["run", "--isolation", "install-json",
+                                         "--skip-probes", "--no-claude-check", "--spend-cap-usd", "5",
                                          "--baseline-minutes", "1", *extra])
 
 
@@ -160,7 +161,8 @@ def test_1217_p1_passes_only_with_the_swap_and_the_install_goes_back(tmp_path, r
                                                                      no_keep_awake):
     rig = ov.Rig(tmp_path / "rig")
     ops = SwapOps(real_user, install, FakeGame())
-    args = ov.build_parser().parse_args(["run", "--no-claude-check", "--spend-cap-usd", "5", "--probes", "p1",
+    args = ov.build_parser().parse_args(["run", "--isolation", "install-json",
+                                         "--no-claude-check", "--spend-cap-usd", "5", "--probes", "p1",
                                          "--baseline-minutes", "1"])
     assert ov.run_night(rig, ops, args, real_user=real_user, log=lambda _: None) == 2    # no P2: stops
     assert json.loads(rig.options.read_text())["P1"]["result"] == "PASS"
@@ -172,7 +174,8 @@ def test_1217_p1_passes_only_with_the_swap_and_the_install_goes_back(tmp_path, r
 
     plain = ov.Rig(tmp_path / "plain")                                       # the same fake, -userdir only
     ops = SwapOps(real_user, install, FakeGame())
-    args = ov.build_parser().parse_args(["run", "--no-claude-check", "--spend-cap-usd", "5", "--probes", "p1",
+    args = ov.build_parser().parse_args(["run", "--isolation", "install-json",
+                                         "--no-claude-check", "--spend-cap-usd", "5", "--probes", "p1",
                                          "--baseline-minutes", "1", "--isolation", "userdir"])
     assert ov.run_night(plain, ops, args, real_user=real_user, log=lambda _: None) == 2
     assert json.loads(plain.options.read_text())["P1"]["result"] == "FAIL" and ops.seen == [DEFAULT]
@@ -262,7 +265,8 @@ def test_1217_the_cli_probe_swaps_around_one_probe(tmp_path, real_user, install)
     rig, _ = preflighted(tmp_path, real_user, install)
     ops = SwapOps(real_user, install, FakeGame())
     lines: list[str] = []
-    code = ov.main(["--rig", str(rig.root), "--real-user-dir", str(real_user), "probe", "p1", "--cap", "60"],
+    code = ov.main(["--rig", str(rig.root), "--real-user-dir", str(real_user), "probe", "p1", "--cap", "60",
+                    "--isolation", "install-json"],
                    ops=ops, out=lines.append)
     assert code == 0 and ops.seen == [rig.user.as_posix()]
     assert settings(install).read_bytes() == ORIGINAL
