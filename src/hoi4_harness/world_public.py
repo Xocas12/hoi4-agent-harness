@@ -1002,6 +1002,10 @@ class WorldWatch:
         self.prewarm_seconds: float | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        #: ``fn(path)`` called after each new save is read, in the reading thread (baked.GameSight
+        #: hangs the world tree's on_new_save here: the tree is built from this read, no parse).
+        self.listeners: list = []
+        self.listener_error: str | None = None
 
     def start(self) -> WorldWatch:
         threading.Thread(target=self._run, name="world-watch", daemon=True).start()
@@ -1294,6 +1298,11 @@ class WorldWatch:
                               if c.ideas or c.dynamic}
         # The old save's screens served every look until now; from here they are this save's.
         self.cache.clear_except(mark)
+        for listener in list(self.listeners):
+            try:
+                listener(path)
+            except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
+                self.listener_error = f"{type(exc).__name__}: {exc}"
         return True
 
     def _failed(self, error: str) -> None:

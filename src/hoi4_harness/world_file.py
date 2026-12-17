@@ -1331,7 +1331,9 @@ def _alerts_of(c: Sources) -> list[str]:
 
 #: Modules that register pages when imported (world_file.register_page). Each is optional: a module
 #: that is not there yet (ImportError) is skipped. Track 1 owns this list.
-PAGE_MODULES = ("front_page", "navy_page", "air_page", "spy_page", "dlc_page")
+PAGE_MODULES = ("front_page", "front_alerts", "navy_page", "air_page", "spy_page", "dlc_page")
+#: LLMB lines kept for the pages' ``log_lines`` (spy_page / dlc_page "since the save").
+LOG_KEPT = 2000
 
 
 class PageContext:
@@ -1371,6 +1373,12 @@ class PageContext:
                 self._text = _read_save_text(getattr(self.world, "path", None))
         return self._text
 
+    def name(self, tag: str) -> str:
+        return self.src.name(tag)
+
+    def state_name(self, sid) -> str:
+        return self.src.state_name(sid)
+
 
 def _read_save_text(path) -> str:
     """The save's text through savegame.read_text (UTF-8, then cp1252), '' when unreadable."""
@@ -1382,12 +1390,6 @@ def _read_save_text(path) -> str:
         return sg.read_text(Path(path))
     except OSError:
         return ""
-
-    def name(self, tag: str) -> str:
-        return self.src.name(tag)
-
-    def state_name(self, sid) -> str:
-        return self.src.state_name(sid)
 
 
 PageRender = "Callable[[PageContext], str | dict[str, str]]"
@@ -1708,6 +1710,8 @@ class WorldFile:
         self.save_reads = 0
         #: of-tag -> the newest ``intelb`` line (on_log_lines).
         self._intelb: dict[str, str] = {}
+        #: The newest LLMB lines handed to on_log_lines (the pages' ``log_lines``), at most LOG_KEPT.
+        self._log_lines: list[str] = []
         #: The newest game date of any LLMB line (any country): the staleness alert's clock.
         self.log_date_any = ""
         self._section_cache: dict = {}
@@ -1776,6 +1780,18 @@ class WorldFile:
         self.save_reads += 1
         return WP.read(Path(path))
 
+    def _shared_save_text(self, key) -> str | None:
+        """The save's text from the session's reader (``public``, a WorldWatch) when it holds the
+        bytes of exactly this save version, else None."""
+        src = self._public_src
+        data = getattr(src, "_data", None)
+        if data is None or not hasattr(src, "save_text") or data[0] != key or data[1] is None:
+            return None
+        try:
+            return src.save_text()
+        except Exception:  # noqa: BLE001 - then the tree reads the file itself
+            return None
+
     def _save_text_for(self, path) -> str:
         """The save's text for the pages, read once per save version and counted in
         ``save_reads`` (a page that needs it costs one read per save, not one per build)."""
@@ -1789,6 +1805,11 @@ class WorldFile:
         with self._lock:
             if self._save_text is not None and self._save_text[0] == key:
                 return self._save_text[1]
+            shared = self._shared_save_text(key)
+            if shared is not None:
+                # the session's watch read these very bytes (WorldWatch._data): no second read
+                self._save_text = (key, shared)
+                return shared
             self.save_reads += 1
             text = _read_save_text(path)
             self._save_text = (key, text)
@@ -1935,6 +1956,16 @@ class WorldFile:
                 live = None
         ctx = PageContext(src, live, text_source=self._save_text_for)
         ctx.contradictions = [a for a in alerts(src) if "still shows a war" in a or "NEW WAR" in a]
+        # What the domain pages and detectors of Tracks 8/9 read besides the shared fields
+        # (front_model.from_context, domain_glue's ViewContext, dlc_page, spy_page).
+        ctx.observer = src.observer
+        ctx.pic = src.pic
+        ctx.index, ctx.layer = self.index, src.layer
+        ctx.game_dir, ctx.run_dir = self.game_dir, self.run_dir
+        ctx.save_path = getattr(src.world, "path", None)
+        ctx.game_date = src.date
+        ctx.log_lines = list(self._log_lines)
+        ctx.name_of = src.name
         return ctx
 
     def build(self, src: Sources, seconds: dict[str, float] | None = None) -> Report:
@@ -2116,20 +2147,39 @@ class WorldFile:
             if len(new) > len(ranked):
                 lines.append(f"- (+{len(new) - len(ranked)} more in {CHANGES})")
         seen_hashes = cursor.get("hashes") or {}
-        lines += ["", "## Files (open one with look view=file id=<path>; * = changed since you last looked)",
-                  "path | what is in it | source, as of | ~tokens"]
-        for sec in built:
-            if sec.path.startswith("countries/"):
-                continue
-            mark = "*" if seen_hashes and seen_hashes.get(sec.path) != hashes.get(sec.path) else ""
-            lines.append(f"{sec.path}{mark} | {sec.what} | {sec.source} {sec.asof or 'not yet'} | "
-                         f"{tokens(len(texts[sec.path])):,}")
-        lines.append(f"{CHANGES} | every change between builds, newest first | build | "
-                     f"{tokens(len(texts[CHANGES])):,}")
+        head = lines
+
+        def compose(level: int) -> str:
+            """The index with the Files rows at compaction ``level``: 0 full; 1 the domain pages'
+            descriptions cut short; 2 the domain pages without one; 3 every description cut. With
+            every track's pages registered the full table alone ran past INDEX_CHARS and cut the
+            countries and "how to look" off the end."""
+            out = list(head)
+            out += ["", "## Files (open one with look view=file id=<path>; * = changed since you "
+                    "last looked)", "path | what is in it | source, as of | ~tokens"]
+            for sec in built:
+                if sec.path.startswith("countries/"):
+                    continue
+                mark = "*" if seen_hashes and seen_hashes.get(sec.path) != hashes.get(sec.path) else ""
+                what, page = sec.what, sec.path in _PAGES
+                if (level >= 1 and page) or level >= 3:
+                    what = what if len(what) <= 40 else what[:37] + "..."
+                if level >= 2 and page:
+                    out.append(f"{sec.path}{mark} | {sec.source} {sec.asof or 'not yet'} | "
+                               f"{tokens(len(texts[sec.path])):,}")
+                    continue
+                out.append(f"{sec.path}{mark} | {what} | {sec.source} {sec.asof or 'not yet'} | "
+                           f"{tokens(len(texts[sec.path])):,}")
+            out.append(f"{CHANGES} | every change between builds, newest first | build | "
+                       f"{tokens(len(texts[CHANGES])):,}")
+            out += tail
+            return "\n".join(out) + "\n"
+
+        tail: list[str] = []
         pages = [s for s in built if s.path.startswith("countries/")]
         if pages:
             total = sum(len(texts[s.path]) for s in pages)
-            lines += ["", f"## Countries ({len(pages)} pages, countries/<TAG>.md, ~{tokens(total):,} tokens "
+            tail += ["", f"## Countries ({len(pages)} pages, countries/<TAG>.md, ~{tokens(total):,} tokens "
                       "in all; every country is one line in world/countries.md)"]
             by_tag = {s.path[len("countries/"):-3]: s for s in pages if "-" not in s.path[len("countries/"):]}
             watched = [t for t in src.watched() if t in by_tag]
@@ -2137,17 +2187,20 @@ class WorldFile:
                 sec = by_tag[tag]
                 mark = "*" if seen_hashes and seen_hashes.get(sec.path) != hashes.get(sec.path) else ""
                 note = " (the person)" if tag == self.player else ""
-                lines.append(f"- {tag}{mark} {src.plain(tag)}{note}: {sec.what}")
+                tail.append(f"- {tag}{mark} {src.plain(tag)}{note}: {sec.what}")
             rest = [t for t in by_tag if t not in watched[:24] and t != self.me]
             if rest:
-                lines.append("- others: " + " ".join(rest))
-        lines += ["", "## How to look",
+                tail.append("- others: " + " ".join(rest))
+        tail += ["", "## How to look",
                   'Answer {"look": [{"view": "file", "id": "you/economy.md"}]} to open a file (a long '
                   'file comes in pages: id "you/army.md#2"); {"view": "file", "id": "GER"} opens a '
                   'country page; {"view": "find", "id": "Sudetenland"} searches every file for a word '
                   'and returns the lines; {"view": "changes"} is the change log. The older views '
                   "(divisions, odds, state id=..., public id=TAG, ...) still answer from the save."]
-        text = "\n".join(lines) + "\n"
+        for level in range(4):
+            text = compose(level)
+            if len(text) <= INDEX_CHARS:
+                break
         if len(text) > INDEX_CHARS:
             note = f"\n(index cut at {INDEX_CHARS:,} characters)\n"
             text = text[:INDEX_CHARS - len(note)].rsplit("\n", 1)[0] + note
@@ -2226,6 +2279,7 @@ class WorldFile:
             if "LLMB|" not in line:
                 continue
             seen = True
+            self._log_lines.append(line)
             parsed = fog.parse_intelb(line)
             if parsed is not None and parsed[0] == self.me:
                 self._intelb[parsed[1]] = line
@@ -2233,6 +2287,7 @@ class WorldFile:
             if m:
                 stamp = f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
                 self.log_date_any = max(self.log_date_any, stamp)
+        del self._log_lines[:-LOG_KEPT]
         return self.refresh() if seen else None
 
     def _draw_maps(self) -> None:
@@ -2252,8 +2307,16 @@ class WorldFile:
         try:
             control = getattr(live, "control", None) or {}
             live_ctl = {k: v.controller for k, v in control.items() if getattr(v, "source", "") != "save"}
+            ring = None
+            if self.run_dir is not None:
+                from .map_snapshots import Ring
+
+                ring = Ring(Path(self.run_dir))          # momentum's day-by-day control
+            pc = mapmodes.parse_pc_lines([ln for ln in self._log_lines if "|pc|" in ln], tag=self.me)
             mapmodes.render_set(self.out, Path(path), self.me, layer=self.layer,
-                                live_ctl=live_ctl or None, live_date=getattr(live, "date", None))
+                                playset=getattr(self.index, "playset", None), ring=ring,
+                                live_ctl=live_ctl or None, live_pc=pc or None,
+                                live_date=getattr(live, "date", None))
         except Exception as exc:  # noqa: BLE001 - maps are extra; the index says why they are missing
             self.error = (self.error + "; " if self.error else "") + f"maps: {type(exc).__name__}: {exc}"
 

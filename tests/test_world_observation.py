@@ -198,7 +198,9 @@ def test_the_newest_text_save_of_this_moment_is_used(tmp_path):
 def test_the_mod_logs_intel_weekly_and_the_reader_keeps_it(tmp_path):
     telemetry = (MOD / "common" / "scripted_effects" / "llm_bridge_telemetry.txt").read_text(encoding="utf-8")
     assert "llm_bridge_emit_intel = {" in telemetry
-    assert "set_temp_variable = { llmb_ia = ROOT.army_intel@THIS }" in telemetry
+    # the intel line reports bands (intel_level_over at each NIntel gate edge, Track 1)
+    # rather than the raw ROOT.army_intel@THIS value
+    assert "intel_level_over = { target = PREV army_intel > 0.05 }" in telemetry
     hooks = (MOD / "common" / "on_actions" / "llm_bridge_on_actions.txt").read_text(encoding="utf-8")
     weekly = hooks[hooks.index("on_weekly"):]
     assert "llm_bridge_emit_intel = yes" in weekly[:400]
