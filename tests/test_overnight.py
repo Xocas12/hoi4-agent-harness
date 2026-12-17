@@ -455,8 +455,10 @@ def no_keep_awake(monkeypatch):
 
 
 def night_args(*extra):
+    """A ``run`` under -userdir isolation: the fake machine has no game install to swap (the
+    install-json swap has its own tests, against a fake install, in test_overnight_install_swap.py)."""
     return ov.build_parser().parse_args(["run", "--skip-probes", "--no-claude-check", "--spend-cap-usd", "5",
-                                         "--baseline-minutes", "1", *extra])
+                                         "--baseline-minutes", "1", "--isolation", "userdir", *extra])
 
 
 def passing_options(rig):
@@ -531,7 +533,8 @@ def test_cli_probe_prints_json_and_hashes_is_read_only(tmp_path, real_user, caps
     assert ov.main([*base, "hashes"], out=lines.append) == 0
     assert set(json.loads(lines[-1])) == set(ov.REAL_TRACKED)
     lines.clear()
-    code = ov.main(["--rig", str(rig.root), "--real-user-dir", str(real_user), "probe", "p1", "--cap", "60"],
+    code = ov.main(["--rig", str(rig.root), "--real-user-dir", str(real_user), "probe", "p1", "--cap", "60",
+                    "--isolation", "userdir"],
                    ops=FakeOps(real_user, FakeGame()), out=lines.append)
     assert code == 0 and json.loads(lines[-1])["result"] == "PASS"
     assert snapshot(real_user) == before
@@ -637,8 +640,9 @@ def test_a_refused_p1_stops_the_night_instead_of_using_the_persons_folder(tmp_pa
     ops = FakeOps(real_user, FakeGame())
     seq = iter([10_000.0] + [30.0] * 1000)              # idle at preflight, then the mouse moves
     ops.idle_seconds = lambda: next(seq)
-    args = ov.build_parser().parse_args(["run", "--no-claude-check", "--spend-cap-usd", "5",
-                                         "--probes", "p1", "--baseline-minutes", "1", "--allow-fallback"])
+    args = ov.build_parser().parse_args(["run", "--no-claude-check", "--spend-cap-usd", "5", "--isolation",
+                                         "userdir", "--probes", "p1", "--baseline-minutes", "1",
+                                         "--allow-fallback"])
     assert ov.run_night(rig, ops, args, real_user=real_user, log=lambda _: None) == 2
     assert calls == [] and not any(a[0] == "REAL" for a in ops.launches)
     assert "no PASS and no FAIL" in (rig.root / "report.md").read_text()
