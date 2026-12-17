@@ -33,7 +33,8 @@ def test_hook_js_rewrites_only_csidl_personal_and_logs_every_call():
 
 def test_docs_path_is_absolute_short_and_never_the_persons_documents(tmp_path):
     real = tmp_path / "OneDrive" / "Documents"
-    assert docs_hook.check_docs_path(tmp_path / "rig" / "docs", [real]) == str(tmp_path / "rig" / "docs")
+    want = str(tmp_path / "rig" / "docs").replace("/", "\\")                  # Windows separators
+    assert docs_hook.check_docs_path(tmp_path / "rig" / "docs", [real]) == want
     for bad in (real, real / "x", tmp_path / "OneDrive"):
         with pytest.raises(docs_hook.HookError, match="overlaps"):
             docs_hook.check_docs_path(bad, [real])
@@ -275,7 +276,7 @@ def test_p1_under_the_hook_passes_books_the_helper_and_kills_the_game_first(tmp_
     assert result.evidence["isolation"] == "hook" and result.evidence["hook"]["rewrites"] == 1
     assert ops.kill_order == ["hoi4.exe", "pythonw.exe"]                    # the game, then the hook
     roles = {r["role"]: r["image"] for r in ov.PidBook(rig.pids).entries()}
-    assert roles["game"] == "hoi4.exe" and roles["hook"] == docs_hook.helper_python(sys.executable).name
+    assert roles["game"] == "hoi4.exe" and roles["hook"] == "pythonw.exe"           # as Windows reports it
     assert result.evidence["real_system_log_mtime_unchanged"]
     assert result.evidence["real_game_log_mtime_unchanged"]
     assert json.loads(rig.options.read_text())["P1"]["evidence"]["isolation"] == "hook"
@@ -472,7 +473,8 @@ def test_speed_metrics_chain_the_five_legs(lc):
     assert legs["3_wake_to_decision"]["wall_s"]["p50"] == 10.0
     assert legs["4_decision_to_ack"]["wall_s"]["p50"] == 4.0
     assert legs["4_probe_request_to_ack"]["wall_s"]["p50"] == 5.0
-    assert legs["5_ack_to_state_line"]["wall_s"]["p50"] == 5.0
+    assert legs["5_probe_ack_to_state_line"]["wall_s"]["p50"] == 5.0
+    assert legs["5_ack_to_state_line"]["wall_s"]["p50"] == 15.0
     assert legs["loop_line_to_ack"]["game_hours"]["p50"] == 0 and m["loop_within_1_game_hour"] is True
 
 

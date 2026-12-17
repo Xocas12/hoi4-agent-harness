@@ -1,21 +1,27 @@
-"""Live check: two LLM countries (SOV and GER, no person) in a hooked rig game, and two tests of
-what they see and how fast they act (docs/overnight.md, "live check").
+"""Live check: LLM countries (GER and POL by default, no person) in a hooked rig game, and two
+tests of what they see and how fast they act (docs/overnight.md, "live check").
 
-    python scripts/live_check.py all  --speeds 1,2,3 --spend-cap-usd 30   # everything, teardown last
-    python scripts/live_check.py start --speed 2 --spend-cap-usd 30       # rig, plans, launch, responders
-    python scripts/live_check.py see                                      # the visibility test
-    python scripts/live_check.py speed --minutes 10                       # the reaction-time test
-    python scripts/live_check.py stop                                     # teardown (kill by PID, verify)
+    python scripts/live_check.py --rig R use-save NAME          # (a) a rig save becomes the start save
+    python scripts/live_check.py --rig R install                # (b) mod, plans, live tables, responders
+    python scripts/live_check.py --rig R launch --speed 2       # (c) hooked launch, -continuelastsave
+    python scripts/live_check.py --rig R see                    # (d) the visibility test
+    python scripts/live_check.py --rig R speed --speeds 2,3,4   # (d) the reaction-time test per speed
+    python scripts/live_check.py --rig R stop                   # teardown (kill by PID, verify)
+    python scripts/live_check.py --rig R all --speeds 1,2,3     # (b)-(d), teardown last
 
-``start`` (a) builds or refreshes the rig (scripts/overnight.py ``build_rig``), (b) starts one
-``baked --chat --live-channel`` responder per LLM country (Haiku chat, Sonnet plan) with the spend
-cap and waits until each has installed its plan and live op table into the rig's mod (the game
-reads its mod at launch only), (c) launches the game through the Frida Documents hook
-(``--isolation hook``, docs_hook.py) with ``-continuelastsave`` and the chosen ``-start_speed``,
-and needs a recorded P1 PASS under the hook first. ``see`` and ``speed`` write JSON and Markdown
-evidence under ``<rig>/live-check/``. ``stop`` is overnight.py's teardown: the game first, the
-hook helper after it, then the real files re-hashed against the rig's Phase 0 copies and the
-real ``logs/system.log`` and ``logs/game.log`` mtimes compared with the ones recorded at start.
+``use-save`` takes a save the owner made in the rig's game (``<rig>/hoi4user/save games``) as the
+start save: a pristine copy in ``<rig>/start-saves``, rig.json and ``continue_game.json`` (what
+``-continuelastsave`` loads). ``install`` refreshes the rig's mod, puts the start save back and
+starts one ``baked --chat --live-channel`` responder per LLM country under the spend cap; each
+installs its baked plan and live op table into the mod BEFORE any launch (the game reads its mod
+at launch only). ``launch`` needs a recorded P1 PASS under the hook (P1 is the gate), runs the
+install first when its responders are not running, runs Phase 0 preflight with ``--isolation
+hook`` and starts the game through the Frida Documents hook (docs_hook.py) with
+``-continuelastsave`` and ``-start_speed=N``: refused, the game killed at once, without a
+Documents rewrite within 30 s. ``see`` and ``speed`` write JSON and Markdown evidence under
+``<rig>/live-check/``. ``stop`` is overnight.py's teardown: the game first, the hook helper after
+it, the responders, then the real files re-hashed against the rig's Phase 0 copies and the real
+``logs/system.log`` and ``logs/game.log`` mtimes compared with the ones taken at launch.
 
 see: once the game has run 2 game days past the start, for each LLM country: the tree's freshness
 (INDEX.md date against game.log's newest date, in game hours), every registered page present and
@@ -28,13 +34,15 @@ fog.show gives the reader's intel, so a correct answer is the band, not the true
 speed: wall seconds and game hours for (1) a game line -> the tree and the responder's alerts,
 (2) alert -> wake, (3) wake -> the model's decision, (4) decision -> the order acked by the game
 through the live channel (the mod's ``mb|ack`` line), (5) ack -> the next state line that can show
-the effect. Events are the 1941 save's own (wars, control changes) plus harmless ``echo`` ops the
-rig asks each responder to post (responder.PROBE_OPS_FILE): those time (4) and (5) without a model.
-Chat: a DM to SOV from GER's channel and one to GER from the rig, reply latency. p50/p90, and
-whether event -> ack fits inside one game hour at that speed.
+the effect. Events are the save's own (wars, control changes) plus harmless ``echo`` ops the rig
+asks each responder to post (responder.PROBE_OPS_FILE): those time (4) and (5) without a model.
+Chat: a DM to the first country from the second's channel and one to the second from the rig,
+reply latency. p50/p90, and whether event -> ack fits inside one game hour at that speed. Each
+speed in ``--speeds`` other than the running game's relaunches it from the start save.
 
 Nothing here types, clicks or takes a screenshot; the rig's ``master_volume`` is 0 and the game
-gets ``-nosound``. Only PIDs in the rig's pids.json are ever killed.
+gets ``-nosound``. Only PIDs in the rig's pids.json are ever killed, and nothing starts while any
+hoi4.exe runs.
 """
 
 from __future__ import annotations
@@ -43,7 +51,9 @@ import argparse
 import contextlib
 import datetime as dt
 import json
+import os
 import re
+import shutil
 import sys
 import time
 import uuid
@@ -57,7 +67,7 @@ sys.path.insert(0, str(HERE.parent / "src"))
 
 import overnight as ov  # noqa: E402
 
-DEFAULT_TAGS = ("SOV", "GER")
+DEFAULT_TAGS = ("GER", "POL")
 OUT_DIR = "live-check"
 SESSION_FILE = "session.json"
 #: ``see`` waits for this many game days past the start date.
@@ -113,8 +123,13 @@ def other_tag(tag: str, tags: Sequence[str]) -> str:
     return others[0] if others else "NONE"
 
 
-def tree_dir(rig: ov.Rig, tag: str, tags: Sequence[str]) -> Path:
-    return rig.world / f"{tag}_vs_{other_tag(tag, tags)}"
+def partner(tag: str, tags: Sequence[str], person: str | None = None) -> str:
+    """The country a tree is named after: the person's, else the first other LLM country."""
+    return person.upper() if person else other_tag(tag, tags)
+
+
+def tree_dir(rig: ov.Rig, tag: str, tags: Sequence[str], person: str | None = None) -> Path:
+    return rig.world / f"{tag}_vs_{partner(tag, tags, person)}"
 
 
 _DATE = re.compile(r"(\d{4})[.-](\d{1,2})[.-](\d{1,2})(?:[.-](\d{1,2}))?")
@@ -381,9 +396,10 @@ class Check:
 
 
 def see_tag(rig: ov.Rig, tag: str, tags: Sequence[str], lines: Sequence[ov.LogLine], *, save: Path | None,
-            ask: Callable[[Path, str, list[Question]], dict] | None, log: Callable[[str], None]) -> dict:
-    tree = tree_dir(rig, tag, tags)
-    other = other_tag(tag, tags)
+            ask: Callable[[Path, str, list[Question]], dict] | None, log: Callable[[str], None],
+            person: str | None = None) -> dict:
+    tree = tree_dir(rig, tag, tags, person)
+    other = partner(tag, tags, person)
     checks: list[Check] = []
     index = _read(tree / "INDEX.md")
     log_hours = max((ln.game_hours for ln in lines), default=None)
@@ -511,7 +527,8 @@ def wait_game_days(rig: ov.Rig, start_hours: int | None, days: float, cap_s: flo
 
 
 def run_see(rig: ov.Rig, tags: Sequence[str], *, spend_cap: float | None, quiz: bool = True,
-            wait_cap_s: float = 1800.0, log: Callable[[str], None] = print) -> dict:
+            wait_cap_s: float = 1800.0, log: Callable[[str], None] = print,
+            person: str | None = None) -> dict:
     out = rig.root / OUT_DIR
     out.mkdir(parents=True, exist_ok=True)
     session = load_session(rig)
@@ -528,7 +545,7 @@ def run_see(rig: ov.Rig, tags: Sequence[str], *, spend_cap: float | None, quiz: 
         ask = ask_quiz(rig, out, spend_cap) if quiz else None
         for tag in tags:
             log(f"live-check: see {tag}")
-            result["tags"].append(see_tag(rig, tag, tags, lines, save=save, ask=ask, log=log))
+            result["tags"].append(see_tag(rig, tag, tags, lines, save=save, ask=ask, log=log, person=person))
         fails = [f"{t['tag']}:{c['name']}" for t in result["tags"] for c in t["checks"] if c["ok"] is False]
         unknown = [f"{t['tag']}:{c['name']}" for t in result["tags"] for c in t["checks"] if c["ok"] is None]
         result["verdict"] = ("PASS" if not fails and not unknown else
@@ -590,7 +607,8 @@ def speed_metrics(arrivals: Sequence[Arrival], index_changes: dict[str, list[flo
     arrivals = sorted(arrivals, key=lambda a: a.wall)
     legs: dict[str, dict[str, list[float]]] = {k: {"wall": [], "hours": []} for k in (
         "1_line_to_tree", "1_line_to_alert", "2_alert_to_wake", "3_wake_to_decision",
-        "4_decision_to_ack", "4_probe_request_to_ack", "5_ack_to_state_line", "loop_line_to_ack")}
+        "4_decision_to_ack", "4_probe_request_to_ack", "5_ack_to_state_line", "5_probe_ack_to_state_line",
+        "loop_line_to_ack")}
 
     def add(leg: str, start: float, end: float) -> None:
         if end < start:
@@ -601,6 +619,11 @@ def speed_metrics(arrivals: Sequence[Arrival], index_changes: dict[str, list[flo
             legs[leg]["hours"].append(h1 - h0)
 
     rows = sorted(timeline, key=lambda r: float(r.get("ts", 0)))
+
+    def next_state(tag: str, wall: float) -> Arrival | None:
+        return next((a for a in arrivals if a.wall >= wall and a.line.body.startswith("LLMB|v5|state|")
+                     and a.line.field("tag") == tag), None)
+
     for tag in tags:
         mine = [r for r in rows if r.get("tag") == tag]
         changes = sorted(index_changes.get(tag, []))
@@ -632,16 +655,18 @@ def speed_metrics(arrivals: Sequence[Arrival], index_changes: dict[str, list[flo
             if acked is not None:
                 add("4_decision_to_ack", float(decided["ts"]), float(acked["ts"]))
                 add("loop_line_to_ack", a.wall, float(acked["ts"]))
+                state = next_state(tag, float(acked["ts"]))
+                if state is not None:
+                    add("5_ack_to_state_line", float(acked["ts"]), state.wall)
         for p in probes:
             if p.get("tag") != tag or not p.get("ok"):
                 continue
             requested = float(p.get("requested") or p.get("sent") or p["ts"])
             ack_wall = float(p["ts"])
             add("4_probe_request_to_ack", requested, ack_wall)
-            state = next((a for a in arrivals if a.wall >= ack_wall
-                          and a.line.body.startswith("LLMB|v5|state|") and a.line.field("tag") == tag), None)
+            state = next_state(tag, ack_wall)
             if state is not None:
-                add("5_ack_to_state_line", ack_wall, state.wall)
+                add("5_probe_ack_to_state_line", ack_wall, state.wall)
     rate = None
     if len(arrivals) >= 2 and arrivals[-1].wall > arrivals[0].wall:
         hours = arrivals[-1].line.game_hours - arrivals[0].line.game_hours
@@ -670,9 +695,12 @@ def reply_times(rows: Sequence[dict], *, asker: str, to: str, window_s: float = 
     return {"asks": len(asks), "replies": len(waits), "misses": misses, **summary(waits)}
 
 
-def chat_metrics(rows: Sequence[dict], tags: Sequence[str]) -> dict:
+def chat_metrics(rows: Sequence[dict], tags: Sequence[str], person: str | None = None) -> dict:
     """A DM to the first tag from the second's channel, and one to the second from the rig (posted
-    under the first tag's name with the [rig] mark: with no person, there is no other sender)."""
+    under the first tag's name with the [rig] mark: with no person, there is no other sender).
+    With a person, the rig asks every LLM country as the person."""
+    if person:
+        return {f"rig(as {person})->{t}": reply_times(rows, asker=person, to=t) for t in tags}
     if len(tags) < 2:
         return {}
     a, b = tags[0], tags[1]
@@ -682,7 +710,7 @@ def chat_metrics(rows: Sequence[dict], tags: Sequence[str]) -> dict:
 
 def run_speed(rig: ov.Rig, tags: Sequence[str], *, minutes: float, probe_every_s: float = 60.0,
               chat_every_s: float = 240.0, poll_s: float = 0.25, log: Callable[[str], None] = print,
-              clock=time.time, sleep=time.sleep) -> dict:
+              clock=time.time, sleep=time.sleep, person: str | None = None) -> dict:
     from hoi4_harness.chat import ChatLog
     from hoi4_harness.responder import PROBE_OPS_FILE, TIMELINE_FILE
 
@@ -691,7 +719,7 @@ def run_speed(rig: ov.Rig, tags: Sequence[str], *, minutes: float, probe_every_s
     session = load_session(rig)
     tail = ov.LogTail(rig.game_log, from_end=True)
     arrivals: list[Arrival] = []
-    trees = {tag: tree_dir(rig, tag, tags) / "INDEX.md" for tag in tags}
+    trees = {tag: tree_dir(rig, tag, tags, person) / "INDEX.md" for tag in tags}
     last_mtime = {tag: ov._mtime(p) for tag, p in trees.items()}
     index_changes: dict[str, list[float]] = {tag: [] for tag in tags}
     requests: dict[str, float] = {}
@@ -715,13 +743,14 @@ def run_speed(rig: ov.Rig, tags: Sequence[str], *, minutes: float, probe_every_s
                 with path.open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps({"id": pid, "tag": tag, "op": "echo", "ts": now}) + "\n")
             next_probe = now + probe_every_s
-        if now >= next_chat and len(tags) >= 2:
+        if now >= next_chat and (person or len(tags) >= 2):
             n += 1
             chat = ChatLog(rig.chat)
-            chat.post(tags[1], tags[0], f"[rig] speed check {n}: one short line back, please: what is "
-                                        "your most urgent front right now?")
-            chat.post(tags[0], tags[1], f"[rig] speed check {n}: one short line back, please: what are "
-                                        "you building most right now?")
+            pairs = ([(person, t) for t in tags] if person else [(tags[1], tags[0]), (tags[0], tags[1])])
+            for i, (frm, to) in enumerate(pairs):
+                ask = ("what is your most urgent front right now?" if i % 2 == 0
+                       else "what are you building most right now?")
+                chat.post(frm, to, f"[rig] speed check {n}: one short line back, please: {ask}")
             chat_asks.append({"n": n, "ts": now})
             next_chat = now + chat_every_s
         sleep(poll_s)
@@ -732,7 +761,8 @@ def run_speed(rig: ov.Rig, tags: Sequence[str], *, minutes: float, probe_every_s
     probes = [r | {"requested": requests.get(str(r.get("id")))} for r in timeline
               if r.get("kind") == "probe_ack" and str(r.get("id")) in requests]
     metrics = speed_metrics(arrivals, index_changes, timeline, deliver, probes, tags)
-    chats = chat_metrics([r for r in ov.chat_rows(rig.chat) if float(r.get("ts", 0)) >= started - 1], tags)
+    chats = chat_metrics([r for r in ov.chat_rows(rig.chat) if float(r.get("ts", 0)) >= started - 1], tags,
+                         person)
     result = {"test": "speed", "at": dt.datetime.now().isoformat(timespec="seconds"),
               "speed": session.get("speed"), "minutes": minutes, "lines_seen": len(arrivals),
               "probe_requests": len(requests), "probe_acks": len(probes),
@@ -768,7 +798,7 @@ def write_evidence(out: Path, name: str, data: dict, markdown: str) -> None:
     (out / f"{name}.md").write_text(markdown, encoding="utf-8")
 
 
-# --- start / stop -----------------------------------------------------------------------------------
+# --- the session, the start save, the install ------------------------------------------------------
 
 
 def load_session(rig: ov.Rig) -> dict:
@@ -779,12 +809,18 @@ def save_session(rig: ov.Rig, data: dict) -> None:
     ov._write_json(rig.root / OUT_DIR / SESSION_FILE, data)
 
 
+def update_session(rig: ov.Rig, **changes) -> dict:
+    data = load_session(rig) | changes
+    save_session(rig, data)
+    return data
+
+
 def real_marks(real_user: Path) -> dict:
     return {name: ov._mtime(Path(real_user) / "logs" / name) for name in ("system.log", "game.log")}
 
 
 def p1_hook_pass(rig: ov.Rig) -> str | None:
-    """None when this rig has a P1 PASS under the hook; else why not."""
+    """None when this rig has a P1 PASS under the hook; else why not. P1 is the gate."""
     p1 = ov._load(rig.options).get("P1") or {}
     if p1.get("result") != "PASS":
         return f"no P1 PASS in {rig.options} (recorded: {p1.get('result') or 'nothing'})"
@@ -794,79 +830,253 @@ def p1_hook_pass(rig: ov.Rig) -> str | None:
     return None
 
 
-def _night(rig: ov.Rig, ops, tags: Sequence[str], args, log) -> ov.Night:
-    ns = argparse.Namespace(responder=[f"{t}:none" for t in tags], live_channel=True, until=None,
-                            game_dir=args.game_dir, spend_cap_usd=args.spend_cap_usd)
+def run_tags(args, rig: ov.Rig | None = None) -> tuple[list[str], str | None]:
+    """The LLM countries and the person's country (None: no person): the command line's, else
+    the session's, else GER,POL with no person."""
+    session = load_session(rig) if rig is not None else {}
+    text = getattr(args, "tags", None)
+    tags = ([t.strip().upper() for t in text.split(",") if t.strip()] if text
+            else list(session.get("tags") or DEFAULT_TAGS))
+    person = getattr(args, "person", None)
+    if person is None and not text:
+        person = session.get("person")
+    person = person.strip().upper() if person and not getattr(args, "no_person", False) else None
+    if person in tags:
+        raise SystemExit(f"live-check: {person} is both an LLM country and the person's")
+    return tags, person
+
+
+def resolve_save(rig: ov.Rig, name: str) -> Path | None:
+    """``<rig>/hoi4user/save games/<name>`` (``.hoi4`` optional). A bare name only: a path is
+    refused, so nothing outside the rig's save folder is ever taken."""
+    if not name or Path(name).name != name or name in (".", ".."):
+        raise ValueError(f"{name!r}: give the save's name as the game lists it, not a path")
+    folder = rig.user / "save games"
+    for candidate in (folder / name, folder / f"{name}.hoi4"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def use_save(rig: ov.Rig, name: str, *, log: Callable[[str], None] = print) -> int:
+    """(a) The named save in the rig's save games becomes the start save: a pristine copy in
+    ``<rig>/start-saves`` (what every launch puts back), rig.json's ``start_save`` and
+    ``continue_game.json`` (what ``-continuelastsave`` loads). Writes only inside the rig."""
+    try:
+        save = resolve_save(rig, name)
+    except ValueError as exc:
+        log(f"live-check: {exc}")
+        return 2
+    if save is None:
+        found = sorted((rig.user / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
+        log(f"live-check: no save {name!r} in {rig.user / 'save games'}; newest there: "
+            + (", ".join(p.stem for p in found[-8:][::-1]) or "none"))
+        return 2
+    head = ov.save_header(save)
+    if head.get("ironman"):
+        log(f"live-check: {save.name} is an ironman save: the rig refuses it")
+        return 2
+    if not head.get("text"):
+        log(f"live-check: {save.name} is a binary save; the truth, the fog scan and the live channel read "
+            "text saves (HOI4txt): save it again from the rig's game (its settings.txt saves as text)")
+        return 2
+    if not head.get("date"):
+        log(f"live-check: {save.name} has no date in its header: not a HOI4 save")
+        return 2
+    pristine = rig.root / ov.START_SAVES
+    pristine.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(save, pristine / save.name)
+    manifest = ov._load(rig.root / "rig.json")
+    manifest.update(start_save=save.name, start_date=list(head["date"]),
+                    saves=[save.name] + [s for s in manifest.get("saves") or [] if s != save.name],
+                    start_chosen=dt.datetime.now().isoformat(timespec="seconds"))
+    ov._write_json(rig.root / "rig.json", manifest)
+    ov.write_continue(rig.user, save.name)
+    update_session(rig, start_save=save.name, start_hours=ov.game_hours(*head["date"]))
+    log(f"live-check: start save {save.name} ({'{:04d}-{:02d}-{:02d}'.format(*head['date'][:3])}); "
+        f"copy in {pristine}; continue_game.json names it")
+    return 0
+
+
+def refresh_mod(rig: ov.Rig, repo_mod: Path | None = None) -> list[str]:
+    """The repo's llm_bridge in the rig, fresh: the responders then install their plans and live
+    op tables into it (the game reads its mod at launch only). The saves are never touched."""
+    repo_mod = Path(repo_mod or ov.REPO / "mod")
+    installed = rig.user / "mod" / "llm_bridge"
+    changed = ov.mod_matches(repo_mod, installed)
+    if installed.exists():
+        shutil.rmtree(installed)
+    installed.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(repo_mod / "llm_bridge", installed)
+    shutil.copyfile(repo_mod / "llm_bridge.mod", rig.user / "mod" / "llm_bridge.mod")
+    if not (rig.user / "dlc_load.json").is_file():
+        (rig.user / "dlc_load.json").write_text(
+            json.dumps({"enabled_mods": [ov.MOD_ENTRY], "disabled_dlcs": []}, indent=4) + "\n",
+            encoding="utf-8")
+    return changed
+
+
+def responders_alive(rig: ov.Rig, ops) -> list[int]:
+    return [r["pid"] for r in ov.PidBook(rig.pids).live("responder") if ops.image_of(r["pid"])]
+
+
+def _night(rig: ov.Rig, ops, tags: Sequence[str], person: str | None, args, log) -> ov.Night:
+    ns = argparse.Namespace(responder=[f"{t}:{person or 'none'}" for t in tags], live_channel=True,
+                            until=None, game_dir=args.game_dir, spend_cap_usd=args.spend_cap_usd)
     return ov.Night(rig, ops, ns, [], log=log)
 
 
-def start(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], None] = print) -> int:
-    tags = [t.strip().upper() for t in args.tags.split(",") if t.strip()]
-    rig.isolation = "hook"
+def _game_running(ops, log, what: str) -> bool:
     if ops.running_images((ov.GAME_IMAGE,)):
-        log("live-check: a hoi4.exe is already running: not starting a second")
+        log(f"live-check: a hoi4.exe is running: not {what} (close it first; nothing is killed here)")
+        return True
+    return False
+
+
+def install(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], None] = print) -> int:
+    """(b) Before any launch: the rig's mod fresh, the start save put back, and one ``baked --chat
+    --live-channel`` responder per LLM country (spend cap in its environment), each of which
+    installs its baked plan and live op table into the mod. Ready only when every plan file, op
+    table and the mailbox switch are in place; otherwise the responders are stopped again."""
+    tags, person = run_tags(args, rig)
+    rig.isolation = "hook"
+    if _game_running(ops, log, "installing (the mod is read at launch, and the responders would "
+                               "react to that game)"):
         return 2
-    why = p1_hook_pass(rig)
-    if why:
-        log(f"live-check: {why}")
+    if responders_alive(rig, ops):
+        log("live-check: responders of this rig are already running: `live_check.py stop` first")
         return 2
     state = rig.read_state()
     if state.get("launched_since_snapshot") and not state.get("clean_teardown"):
         # A probe or an earlier check left no verified teardown: verify (and restore) first.
         down = ov.teardown(rig, ops, real_user=real_user, log=log)
         if down["real_files"].get("unchanged") is False or not down["hoi4_closed"]:
-            log(f"live-check: the teardown before the start was not clean: {down['real_files']}")
+            log(f"live-check: the teardown before the install was not clean: {down['real_files']}")
             return 2
-    stale = ov.mod_matches(ov.REPO / "mod", rig.user / "mod" / "llm_bridge")
-    if not (rig.user / "dlc_load.json").is_file() or stale:
-        manifest = ov.build_rig(rig, real_user=real_user, repo_mod=ov.REPO / "mod",
-                                saves=args.save or ov._default_saves(real_user), autosave="MONTHLY")
-        log(f"live-check: rig built/refreshed: {manifest.get('start_save')} {manifest.get('start_date')}")
+    if not (rig.root / "rig.json").is_file():
+        if not getattr(args, "save", None):
+            log(f"live-check: no rig at {rig.root}: `overnight.py build`, or --save PATH")
+            return 2
+        manifest = ov.build_rig(rig, real_user=real_user, repo_mod=ov.REPO / "mod", saves=args.save,
+                                autosave="MONTHLY")
+        log(f"live-check: rig built: {manifest.get('start_save')} {manifest.get('start_date')}")
+    changed = refresh_mod(rig)
+    name = ov.restore_start_save(rig)
+    if name is None:
+        log("live-check: the rig has no start save: `live_check.py use-save NAME`")
+        return 2
+    log(f"live-check: mod refreshed ({len(changed)} file(s) differed); start save {name}")
+    night = _night(rig, ops, tags, person, args, log)
+    night.start_responders()
+    not_ready = night.wait_responders(args.ready_s)
+    problems = night.install_problems()
+    if not_ready or problems:
+        night.book.kill_all(ops, roles=["responder"])
+        log(f"live-check: responders not ready {not_ready}; install problems {problems}: responders "
+            "stopped, nothing launched")
+        return 2
+    update_session(rig, tags=tags, person=person, spend_cap_usd=args.spend_cap_usd, start_save=name,
+                   installed=dt.datetime.now().isoformat(timespec="seconds"),
+                   responders=responders_alive(rig, ops))
+    log(f"live-check: plans and live op tables installed for {', '.join(tags)} "
+        f"({'vs ' + person if person else 'no person'}); spend cap {args.spend_cap_usd:g} USD")
+    return 0
+
+
+# --- the launch -------------------------------------------------------------------------------------
+
+
+def launch_args_for(rig: ov.Rig, speed: int, person: str | None, extra: Sequence[str] = ()) -> list[str]:
+    """``-continuelastsave -start_speed=N``, the P3 hands-off argument when no person plays (the
+    save's player country is run by the game's AI, not left idle), and ``extra``."""
+    out = ["-continuelastsave", f"-start_speed={int(speed)}"]
+    if person is None:
+        hands = [v for k, v in ov._load(rig.options).items()
+                 if k.startswith("P3") and v.get("result") == "PASS"]
+        if hands and hands[0].get("args"):
+            out.append(hands[0]["args"][-1])
+    return out + [a for a in extra if a not in out]
+
+
+def launch_game(rig: ov.Rig, ops, args, *, speed: int, log: Callable[[str], None] = print) -> int:
+    """The game, under the hook, from the start save at ``speed``: refused unless the rig is muted,
+    the person idle and the hook reports a Documents rewrite within 30 s (the game is killed)."""
+    rig.isolation = "hook"
+    _tags, person = run_tags(args, rig)
+    name = ov.restore_start_save(rig)
+    if name is None:
+        log("live-check: the rig has no start save: `live_check.py use-save NAME`")
+        return 2
+    if not ov.volume_is_zero(ov._read_text(rig.user / "settings.txt")):
+        log("live-check: the rig's master_volume is not 0: not launching")
+        return 2
+    idle = ops.idle_seconds()
+    if idle is None or idle < args.min_idle:
+        log(f"live-check: the person is not idle ({idle} s, need {args.min_idle:g}): not launching")
+        return 2
+    head = ov.save_header(rig.user / "save games" / name)
+    start_hours = ov.game_hours(*head["date"]) if head.get("date") else None
+    game = ov._GameRun(rig, ops, ov.PidBook(rig.pids),
+                       launch_args_for(rig, speed, person, args.launch_arg or ()))
+    rig.write_state(launched_since_snapshot=True)
+    if not game.start():
+        log(f"live-check: launch refused: {game.refused or 'Windows did not start hoi4.exe'}")
+        return 2
+    update_session(rig, speed=speed, game_pid=game.pid, hook=game.hook,
+                   launch_args=getattr(game, "args_used", None), start_hours=start_hours, start_save=name,
+                   launched=dt.datetime.now().isoformat(timespec="seconds"))
+    log(f"live-check: game pid {game.pid} under the hook (helper pid {game.hook.get('helper_pid')}, "
+        f"{game.hook.get('rewrites')} rewrite(s)); speed {speed}; save {name}")
+    return 0
+
+
+def launch(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], None] = print) -> int:
+    """(c) P1 under the hook is the gate; the install (b) first unless its responders run; Phase 0
+    preflight with ``--isolation hook``; then launch_game at ``--speed``."""
+    tags, person = run_tags(args, rig)
+    rig.isolation = "hook"
+    if _game_running(ops, log, "launching a second"):
+        return 2
+    why = p1_hook_pass(rig)
+    if why:
+        log(f"live-check: {why}")
+        return 2
+    if not responders_alive(rig, ops):
+        code = install(rig, ops, args, real_user=real_user, log=log)
+        if code:
+            return code
     else:
-        log(f"live-check: start save put back: {ov.restore_start_save(rig)}")
+        problems = _night(rig, ops, tags, person, args, log).install_problems()
+        if problems:
+            log(f"live-check: install problems {problems}: `live_check.py stop`, then install again")
+            return 2
     checks = ov.preflight(rig, ops, real_user=real_user, need_idle_s=args.min_idle, check_claude=False,
                           spend_cap_usd=args.spend_cap_usd, game_dir=None, isolation="hook", log=log)
     bad = [c for c in checks if not c.ok]
     if bad:
         log("live-check: preflight: " + "; ".join(f"{c.name}: {c.detail}" for c in bad))
         return 2
-    if not ov.volume_is_zero(ov._read_text(rig.user / "settings.txt")):
-        log("live-check: the rig's master_volume is not 0: not launching")
-        return 2
-    night = _night(rig, ops, tags, args, log)
-    night.start_responders()
-    not_ready = night.wait_responders(args.ready_s)
-    problems = night.install_problems()
-    if not_ready or problems:
-        log(f"live-check: responders not ready {not_ready}; install problems {problems}: not launching")
-        return 2
-    marks = real_marks(real_user)
-    start_hours = None
-    head = ov.save_header(rig.user / "save games" / str(ov._load(rig.root / "rig.json").get("start_save")))
-    if head.get("date"):
-        start_hours = date_hours(str(head["date"]))
-    launch_args = ["-continuelastsave", f"-start_speed={args.speed}", *(args.launch_arg or [])]
-    game = ov._GameRun(rig, ops, ov.PidBook(rig.pids), launch_args)
-    idle = ops.idle_seconds()
-    if idle is None or idle < args.min_idle:
-        log(f"live-check: the person is not idle ({idle} s): not launching")
-        return 2
-    rig.write_state(launched_since_snapshot=True)
-    if not game.start():
-        log(f"live-check: launch refused: {game.refused or 'Windows did not start hoi4.exe'}")
-        return 2
-    save_session(rig, {"speed": args.speed, "tags": tags, "game_pid": game.pid, "hook": game.hook,
-                       "launch_args": getattr(game, "args_used", launch_args), "start_hours": start_hours,
-                       "launched": dt.datetime.now().isoformat(timespec="seconds"), "real_marks": marks,
-                       "spend_cap_usd": args.spend_cap_usd})
-    log(f"live-check: game pid {game.pid} under the hook ({game.hook.get('rewrites')} rewrite(s)); "
-        f"speed {args.speed}; responders {tags}")
-    return 0
+    update_session(rig, real_marks=real_marks(real_user), speeds_run=[])
+    return launch_game(rig, ops, args, speed=args.speed, log=log)
 
+
+def relaunch(rig: ov.Rig, ops, args, *, speed: int, log: Callable[[str], None] = print) -> int:
+    """The next speed: the game killed by PID (then its hook), launched again from the start save.
+    The responders keep running; the session's real-file marks stay the first launch's."""
+    down = ov.kill_in_order(ov.PidBook(rig.pids), ops, first=["game"])
+    if down["still_running"]:
+        log(f"live-check: the game did not close ({down['still_running']}): not relaunching")
+        return 2
+    return launch_game(rig, ops, args, speed=speed, log=log)
+
+
+# --- stop, all, the command line --------------------------------------------------------------------
 
 
 def stop(rig: ov.Rig, ops, *, real_user: Path, tags: Sequence[str] = (),
          log: Callable[[str], None] = print) -> dict:
+    """overnight.py's teardown (the game, then its hook, the responders), plus the real logs'
+    mtimes against the marks taken at launch."""
     session = load_session(rig)
     down = ov.teardown(rig, ops, real_user=real_user, tags=tags or session.get("tags") or (), log=log)
     marks = session.get("real_marks") or {}
@@ -882,31 +1092,53 @@ def stop(rig: ov.Rig, ops, *, real_user: Path, tags: Sequence[str] = (),
     return down
 
 
-def run_all(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], None] = print) -> int:
-    speeds = [int(s) for s in args.speeds.split(",") if s.strip()]
-    tags = [t.strip().upper() for t in args.tags.split(",") if t.strip()]
+def parse_speeds(text: str) -> list[int]:
+    speeds = [int(s) for s in str(text).split(",") if s.strip()]
+    if not speeds or any(s < 1 or s > 5 for s in speeds):
+        raise SystemExit(f"live-check: speeds are 1-5, got {text!r}")
+    return speeds
+
+
+def run_speeds(rig: ov.Rig, ops, args, speeds: Sequence[int], *,
+               log: Callable[[str], None] = print) -> list[dict]:
+    """The speed test at each speed: the running game is relaunched when its speed differs.
+    Stops early at 90% of the spend cap or when a relaunch is refused."""
+    tags, person = run_tags(args, rig)
     results = []
-    code = 0
-    for i, speed in enumerate(speeds):
-        args.speed = speed
-        try:
-            if start(rig, ops, args, real_user=real_user, log=log) != 0:
-                code = 2
+    for speed in speeds:
+        session = load_session(rig)
+        alive = bool(session.get("game_pid")) and ops.image_of(int(session["game_pid"])) is not None
+        if not alive or session.get("speed") != speed:
+            if relaunch(rig, ops, args, speed=speed, log=log) != 0:
                 break
-            if i == 0 and not args.skip_see:
-                results.append(run_see(rig, tags, spend_cap=args.spend_cap_usd, log=log))
-            results.append(run_speed(rig, tags, minutes=args.minutes, log=log))
-        finally:
-            down = stop(rig, ops, real_user=real_user, tags=tags, log=log)
-            if down["real_files"].get("unchanged") is False or not all(
-                    down["real_log_mtimes_unchanged"].values()):
-                log("live-check: THE REAL FOLDER CHANGED: stopping")
-                code = 3
-        if code:
-            break
-        if ov._spent(rig) >= (args.spend_cap_usd or 0) * 0.9:
+        results.append(run_speed(rig, tags, minutes=args.minutes, person=person, log=log))
+        update_session(rig, speeds_run=[*load_session(rig).get("speeds_run", []), speed])
+        if args.spend_cap_usd and ov._spent(rig) >= args.spend_cap_usd * 0.9:
             log("live-check: 90% of the spend cap is spent: no further speed")
             break
+    return results
+
+
+def run_all(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], None] = print) -> int:
+    """install, launch at the first speed, see, speed at every speed, stop (always)."""
+    speeds = parse_speeds(args.speeds)
+    tags, person = run_tags(args, rig)
+    args.speed = speeds[0]
+    results: list[dict] = []
+    code = 0
+    try:
+        if launch(rig, ops, args, real_user=real_user, log=log) != 0:
+            code = 2
+        else:
+            if not args.skip_see:
+                results.append(run_see(rig, tags, person=person, spend_cap=args.spend_cap_usd, log=log))
+            results += run_speeds(rig, ops, args, speeds, log=log)
+    finally:
+        down = stop(rig, ops, real_user=real_user, tags=tags, log=log)
+        if down["real_files"].get("unchanged") is False or not all(
+                down["real_log_mtimes_unchanged"].values()):
+            log("live-check: THE REAL FOLDER CHANGED")
+            code = 3
     log(json.dumps([{"test": r["test"], "speed": r.get("speed"), "verdict": r.get("verdict"),
                      "loop_within_1_game_hour": r.get("loop_within_1_game_hour")} for r in results],
                    default=str))
@@ -919,25 +1151,42 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rig", type=Path)
     parser.add_argument("--real-user-dir", type=Path)
     parser.add_argument("--game-dir", type=Path, default=ov.DEFAULT_GAME_DIR)
-    parser.add_argument("--tags", default=",".join(DEFAULT_TAGS), help="the LLM countries (no person)")
+    parser.add_argument("--tags", help=f"the LLM countries (default: the session's, else "
+                                       f"{','.join(DEFAULT_TAGS)})")
+    who = parser.add_mutually_exclusive_group()
+    who.add_argument("--no-person", action="store_true",
+                     help="LLM countries only (the default): the rig plays no one's side")
+    who.add_argument("--person", help="the person's country, if one plays (the rig posts as it)")
     parser.add_argument("--spend-cap-usd", type=float, default=30.0)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    def launch_opts(p):
-        p.add_argument("--speed", type=int, default=2)
-        p.add_argument("--launch-arg", action="append", help="another hoi4.exe argument")
-        p.add_argument("--save", type=Path, action="append")
-        p.add_argument("--min-idle", type=float, default=ov.IDLE_NEEDED_S)
+    def install_opts(p):
+        p.add_argument("--save", type=Path, action="append",
+                       help="only for a rig not built yet: its start save(s)")
         p.add_argument("--ready-s", type=float, default=ov.RESPONDER_READY_S)
 
-    launch_opts(sub.add_parser("start", help="rig, plans + live tables, hooked launch, responders"))
-    see = sub.add_parser("see", help="the visibility test")
+    def launch_opts(p):
+        install_opts(p)
+        p.add_argument("--speed", type=int, default=2, choices=range(1, 6))
+        p.add_argument("--launch-arg", action="append", help="another hoi4.exe argument")
+        p.add_argument("--min-idle", type=float, default=ov.IDLE_NEEDED_S)
+
+    use = sub.add_parser("use-save", help="(a) a save in the rig's save games becomes the start save")
+    use.add_argument("name", help="the save's name as the game lists it (.hoi4 optional)")
+    install_opts(sub.add_parser("install", help="(b) mod, plans and live op tables, responders; no launch"))
+    launch_opts(sub.add_parser("launch", help="(c) hooked launch at --speed (installs first if needed)"))
+    launch_opts(sub.add_parser("start", help="the same as launch"))
+    see = sub.add_parser("see", help="(d) the visibility test")
     see.add_argument("--no-quiz", action="store_true")
     see.add_argument("--wait-cap", type=float, default=1800.0)
-    speed = sub.add_parser("speed", help="the reaction-time test")
-    speed.add_argument("--minutes", type=float, default=10.0)
-    sub.add_parser("stop", help="teardown: kill by PID (game, then hook), verify the real folder")
-    every = sub.add_parser("all", help="start, see, speed per speed, stop")
+    speed = sub.add_parser("speed", help="(d) the reaction-time test, at each of --speeds")
+    speed.add_argument("--speeds", help="e.g. 1,2,3 (default: the running game's speed); a different "
+                                        "speed relaunches the game from the start save")
+    speed.add_argument("--minutes", type=float, default=10.0, help="per speed")
+    speed.add_argument("--launch-arg", action="append", help="another hoi4.exe argument (relaunches)")
+    speed.add_argument("--min-idle", type=float, default=ov.IDLE_NEEDED_S)
+    sub.add_parser("stop", help="teardown: kill by PID (game, then hook, responders), verify")
+    every = sub.add_parser("all", help="install, launch, see, speed at each speed, stop")
     launch_opts(every)
     every.add_argument("--speeds", default="1,2,3")
     every.add_argument("--minutes", type=float, default=10.0)
@@ -952,23 +1201,30 @@ def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] 
     real_user = ov.real_user_dir(args.real_user_dir)
     if ov.native._norm(rig.user) == ov.native._norm(real_user):
         raise SystemExit("live-check: the rig folder is the person's own folder")
-    tags = [t.strip().upper() for t in args.tags.split(",") if t.strip()]
-    import os
-
     os.environ.update({k: v for k, v in rig.env().items() if k.startswith("HOI4_")})
     os.environ[ov.SPEND_CAP_ENV] = f"{args.spend_cap_usd:g}"
+    if args.command == "use-save":
+        return use_save(rig, args.name, log=out)
+    tags, person = run_tags(args, rig)
     if args.command == "see":
-        result = run_see(rig, tags, spend_cap=args.spend_cap_usd, quiz=not args.no_quiz,
+        result = run_see(rig, tags, person=person, spend_cap=args.spend_cap_usd, quiz=not args.no_quiz,
                          wait_cap_s=args.wait_cap, log=out)
         out(result["verdict"])
         return 0 if result["verdict"] == "PASS" else 1
-    if args.command == "speed":
-        result = run_speed(rig, tags, minutes=args.minutes, log=out)
-        out(speed_markdown(result))
-        return 0
     ops = ops or ov.SystemOps(args.game_dir)
-    if args.command == "start":
-        return start(rig, ops, args, real_user=real_user, log=out)
+    if args.command == "speed":
+        speeds = parse_speeds(args.speeds) if args.speeds else [load_session(rig).get("speed")]
+        if speeds == [None]:
+            out("live-check: no running speed in the session: pass --speeds")
+            return 2
+        results = run_speeds(rig, ops, args, speeds, log=out)
+        for result in results:
+            out(speed_markdown(result))
+        return 0 if len(results) == len(speeds) else 1
+    if args.command == "install":
+        return install(rig, ops, args, real_user=real_user, log=out)
+    if args.command in ("launch", "start"):
+        return launch(rig, ops, args, real_user=real_user, log=out)
     if args.command == "stop":
         down = stop(rig, ops, real_user=real_user, tags=tags, log=out)
         return 0 if down["real_files"].get("unchanged") is not False and down["hoi4_closed"] else 1

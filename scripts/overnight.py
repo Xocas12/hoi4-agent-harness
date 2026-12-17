@@ -697,7 +697,9 @@ class PidBook:
 
 
 #: Roles killed with their process tree (taskkill /T).
-TREE_ROLES = ("responder", "overlay")
+#: The hook helper is one too: Frida's spawn makes the game its child, and the helper is only
+#: killed once its games are gone (kill_in_order).
+TREE_ROLES = ("responder", "overlay", "hook")
 #: The Frida helper of ``--isolation hook``: killed only after every game is gone (a game whose
 #: hook is gone would get the person's real Documents on its next call).
 HOOK_ROLE = "hook"
@@ -1465,7 +1467,8 @@ class _GameRun:
         if not helper:
             self.refused = "Windows did not start the hook helper"
             return None
-        self.book.add(helper, HOOK_ROLE, python.name)
+        # The image Windows reports (a venv's pythonw.exe redirector starts the base one).
+        self.book.add(helper, HOOK_ROLE, self.ops.image_of(helper) or python.name)
         got = docs_hook.wait_for_rewrite(status, clock=self.ops.clock, sleep=self.ops.sleep,
                                          timeout_s=HOOK_REWRITE_S)
         if got.game_pid:

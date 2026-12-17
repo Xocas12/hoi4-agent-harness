@@ -108,7 +108,7 @@ and the launcher's `gameDataPath`; it finds its user folder through shell32's
 - nothing is written to the install. `-userdir` is still passed, as the marker that tells a rig
   hoi4.exe from the person's, and `-nosound` always.
 
-P1 stays the gate: no other probe and no `live_check.py start` launches without a recorded P1
+P1 stays the gate: no other probe and no `live_check.py launch` launches without a recorded P1
 PASS, and `live_check.py` wants that PASS under the hook (`evidence.isolation == "hook"`). P1 now
 also fails when the real `logs/system.log` moves. Measured 12-17 11:07: `probe p1 --isolation
 hook` PASS in 6.3 s, one rewrite, the rig's logs written, the real `system.log`/`game.log`
@@ -123,31 +123,38 @@ swap is described in the 12-17 section.
 
 ## Live check (`scripts/live_check.py`)
 
-Two LLM countries (SOV and GER, no person) in a hooked rig game, and two tests:
+LLM countries (GER and POL by default, no person; `--tags`, `--person TAG`) in a hooked rig game,
+and two tests. From a save the owner made in the rig's own game:
 
-    python scripts/overnight.py --rig <rig> probe p1 --isolation hook     # the gate, once
-    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 all --speeds 1,2,3 --minutes 10
-
-or step by step (`start` leaves the game and the responders running; `stop` is the teardown):
-
-    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 start --speed 2
-    python scripts/live_check.py --rig <rig> see
-    python scripts/live_check.py --rig <rig> speed --minutes 10
+    python scripts/overnight.py --rig <rig> probe p1                         # the gate (hook is the default)
+    python scripts/live_check.py --rig <rig> use-save <NAME>                 # (a) the start save
+    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 install      # (b) plans + live tables
+    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 launch --speed 2   # (c)
+    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 see          # (d)
+    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 speed --speeds 2,3,4 --minutes 10
     python scripts/live_check.py --rig <rig> stop
 
-`start` builds or refreshes the rig, puts the start save back, takes a fresh Phase 0 snapshot,
-starts `baked --chat --live-channel --no-person` for each country (Haiku chat, Sonnet plan, the
-spend cap in `HOI4_SPEND_CAP_USD`), waits until both have installed their plans and live op
-tables into the rig's mod, then launches under the hook with `-continuelastsave
--start_speed=<n>`. `see` waits until the game has run 2 game days, then checks per country the
-tree's freshness, every registered page, the live fronts (no "live none"), a fog leak scan
-(`fog_audit.scan` against the save) and the maps, and asks a 12-question quiz through a real
-`ClaudeSession` that can read only the tree; the truth comes from game.log and the save, foreign
-numbers scored against the band `fog.show` gives the reader's intel. `speed` times event line ->
-tree and alert -> wake -> decision -> live ack -> next state line, plus harmless `echo` ops the rig
-asks each responder to post (`<run>/probe-ops.jsonl`, answered in `<run>/timeline.jsonl`), and the
-chat reply latency both ways; p50/p90 in wall seconds and game hours. Evidence:
-`<rig>/live-check/{see,speed-<n>,stop-*}.{json,md}`.
+or `all --speeds 1,2,3 --minutes 10` for install, launch, see, speed and stop in one go.
+
+`use-save` takes `<rig>/hoi4user/save games/<NAME>[.hoi4]` (a bare name only; text, not ironman)
+as the start save: a pristine copy in `<rig>/start-saves`, rig.json's `start_save` and
+`continue_game.json`. `install` refuses while any hoi4.exe runs, refreshes the rig's mod (the
+saves are not touched), puts the start save back and starts `baked --chat --live-channel
+--no-person` per country (Haiku chat, Sonnet plan, the spend cap in `HOI4_SPEND_CAP_USD`); it is
+ready only when every plan file, live op table and the mailbox switch are in the mod, otherwise
+the responders are stopped again. `launch` needs a P1 PASS recorded under the hook, runs the
+install first when its responders are not running, takes a fresh Phase 0 snapshot (preflight
+`--isolation hook`) and launches under the hook with `-continuelastsave -start_speed=<n>` (plus
+P3's hands-off argument with no person). `see` waits until the game has run 2 game days, then
+checks per country the tree's freshness, every registered page, the live fronts (no "live
+none"), a fog leak scan (`fog_audit.scan` against the save) and the maps, and asks a 12-question
+quiz through a real `ClaudeSession` that can read only the tree; the truth comes from game.log and
+the save, foreign numbers scored against the band `fog.show` gives the reader's intel. `speed`
+times event line -> tree and alert -> wake -> decision -> live ack -> next state line, plus
+harmless `echo` ops the rig asks each responder to post (`<run>/probe-ops.jsonl`, answered in
+`<run>/timeline.jsonl`), and the chat reply latency; p50/p90 in wall seconds and game hours. Each
+speed other than the running game's relaunches it from the start save (the responders keep
+running). Evidence: `<rig>/live-check/{see,speed-<n>,stop-*}.{json,md}`.
 
 The game starts as
 `hoi4.exe -gdpr-compliant -debug_mode -userdir=<rig>/hoi4user ...`, through `native.launch_isolated`.

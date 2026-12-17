@@ -142,10 +142,14 @@ def _junction_target(path: Path) -> str | None:
         return None
 
 
-def _make_junction(link: Path, target: Path) -> None:  # pragma: no cover - Windows only
-    import _winapi
+def _make_junction(link: Path, target: Path) -> None:
+    """A directory junction on Windows (no admin right needed); a symlink elsewhere (tests)."""
+    if sys.platform == "win32":  # pragma: no cover - Windows only
+        import _winapi
 
-    _winapi.CreateJunction(str(target), str(link))
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
 
 
 def ensure_docs(docs: Path, user: Path, *, make_junction: Callable[[Path, Path], None] | None = None) -> Path:
