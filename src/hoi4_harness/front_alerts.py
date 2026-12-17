@@ -10,7 +10,9 @@ Each detector takes the previous and the current world-tree context (Track 1's
 * ``sector_collapsing`` (3): own divisions on a sector fell by COLLAPSE_SHARE or more since the
   last look, at least COLLAPSE_MIN of them;
 * ``army_collapsing`` (3): the same over all fronts together (the 1941-04 SOV log: 43 front
-  states to 10 in days);
+  states to 10 in days), counting only fronts against a country still at war with us;
+* ``front_closed`` (1): a front is gone because its enemy capitulated or made peace (its
+  divisions did not vanish, the line did);
 * ``enemy_offensive`` (2): the enemy seen across a sector rose by OFFENSIVE_SHARE and at least
   OFFENSIVE_MIN divisions;
 * ``pocket_forming``: own divisions cut off (3), or a new salient (2);
@@ -95,8 +97,16 @@ def detect_collapse(prev_ctx, ctx) -> list:
                               f"Sector {_name(sec)} against {sec.enemy} is collapsing: own divisions "
                               f"{prev.own_divs} -> {sec.own_divs}. Suggest hold and reserves behind it.",
                               f"front:collapse:{sec.key}"))
+    # A front that is gone because the war with its enemy ended (capitulation, peace) took its
+    # sectors with it: that is not an army collapsing. Count only enemies still at war now.
+    closed = sorted(e for e in before.fronts if e not in now.fronts and e not in now.enemies)
+    for enemy in closed:
+        out.append(_alert("front_closed", 1, now,
+                          f"The {enemy} front has closed: {enemy} is no longer at war with us "
+                          f"({before.fronts[enemy].own_divs} own divisions were on it).",
+                          f"front:closed:{enemy}"))
     total_now = sum(s.own_divs for s in now.sectors())
-    total_before = sum(s.own_divs for s in before.sectors())
+    total_before = sum(s.own_divs for s in before.sectors() if s.enemy not in closed)
     drop = total_before - total_now
     if total_before and drop >= COLLAPSE_MIN and drop >= COLLAPSE_SHARE * total_before:
         out.append(_alert("army_collapsing", 3, now,

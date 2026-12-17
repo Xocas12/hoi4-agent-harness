@@ -161,6 +161,8 @@ class FrontModel:
     save_date: str | None
     live_date: str | None
     fronts: dict[str, Front] = field(default_factory=dict)
+    #: The countries at war with ``me`` at this look (capitulated ones dropped), front or not.
+    enemies: frozenset = frozenset()
     #: Own divisions not on any front state, and armies with no front (sovereign mode).
     reserves: int | None = None
     idle_armies: list[str] = field(default_factory=list)
@@ -296,6 +298,7 @@ def build(inp: FrontInputs) -> FrontModel:
         graph = {}
     side = {inp.me, *inp.friends}
     foes = enemies_of(inp)
+    model.enemies = frozenset(foes)
     if not foes:
         return model
     # Own front states: held by me, next to a state an enemy holds.

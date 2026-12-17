@@ -85,3 +85,20 @@ def test_alert_text_never_carries_the_live_whole_state_count():
                live=live(front=[fs(sid(1, 2), "GER", foe=77)], seq=2), fog=FC._FallbackFog)
     for alert in FA.detect_all(before, after):
         assert "77" not in alert.text and "41" not in alert.text
+
+
+def test_a_front_that_ends_in_victory_or_peace_is_not_an_army_collapse():
+    before = _m(pic=picture(own={sid(1, 1): 10, sid(0, 1): 2}, foe={}))
+    won = picture(own={sid(1, 1): 10, sid(0, 1): 2}, foe={})
+    won.world.countries["GER"].capitulated = True
+    got = FA.detect_collapse(before, _m(pic=won))
+    assert "army_collapsing" not in {a.kind for a in got}
+    assert _kinds(got) == [("front_closed", 1)]
+    assert "GER" in got[0].text and got[0].key == "front:closed:GER"
+    peace = picture(own={sid(1, 1): 10, sid(0, 1): 2}, foe={})
+    peace.world.enemies = set()
+    got = FA.detect_collapse(before, _m(pic=peace))
+    assert _kinds(got) == [("front_closed", 1)]
+    # a front still at war that lost its divisions is still a collapse
+    after = _m(pic=picture(own={sid(1, 1): 3, sid(0, 1): 2}, foe={}))
+    assert ("army_collapsing", 3) in _kinds(FA.detect_collapse(before, after))
