@@ -260,3 +260,25 @@ def test_the_intel_shim_keeps_what_frontodds_calls():
     assert I.half_width(LOW, "army") == pytest.approx(WIDEST)
     assert I.half_width((LOW + HIGH) / 2, "army") == pytest.approx(WIDEST / 2)
     assert I.half_width(HIGH, "army") == 0.0
+
+
+def test_a_country_that_never_logs_while_the_log_runs_is_stale():
+    # review: own date empty meant no alert, and the tree said there were no LLMB lines at all
+    found = A.run(None, Ctx(own_log_date="", log_date_any="1941-05-12", date="1941-05-12"))
+    stale = [a for a in found if a.kind == "stale_log"]
+    assert stale and stale[0].severity == A.WAKE and "no log line from your country" in stale[0].text
+    assert not [a for a in A.run(None, Ctx(date="1941-05-12")) if a.kind == "stale_log"]
+    from types import SimpleNamespace
+
+    from hoi4_harness import world_file as W
+
+    assert "1941-05-12" in W._no_log(SimpleNamespace(log_date_any="1941-05-12"))
+    assert W._no_log(SimpleNamespace(log_date_any="")) == W.NO_LOG
+
+
+def test_two_days_behind_already_fires():
+    # the overnight check reads "within 2 game days": 2 behind is the first stale gap
+    found = A.run(None, Ctx(own_log_date="1941-05-10", log_date_any="1941-05-12", date="1941-05-12"))
+    assert [a for a in found if a.kind == "stale_log"]
+    found = A.run(None, Ctx(own_log_date="1941-05-11", log_date_any="1941-05-12", date="1941-05-12"))
+    assert not [a for a in found if a.kind == "stale_log"]

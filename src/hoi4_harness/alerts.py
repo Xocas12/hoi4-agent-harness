@@ -106,7 +106,8 @@ class Debounce:
 
 # --- the tree's own detectors ------------------------------------------------------------------------
 
-#: The own tag silent this many game days while the log moves on (the real 05-02 vs 05-14 case).
+#: The own tag silent this many game days (or more) while the log moves on (the real 05-02 vs
+#: 05-14 case); the overnight check reads 'within 2 game days', so 2 behind already fires.
 SILENT_DAYS = 2
 #: A ledger (the save's) older than this many game days.
 LEDGER_DAYS = 31
@@ -131,7 +132,13 @@ def freshness(prev_ctx, ctx) -> list[Alert]:
     newest = getattr(ctx, "log_date_any", "") or ""
     today = getattr(ctx, "date", "") or newest
     gap = _days(own, newest) if own and newest else None
-    if gap is not None and gap > SILENT_DAYS:
+    if not own and newest:
+        # The log runs (other countries' lines) but this country has never logged: the worst
+        # silence, not the absence of one (review of prog/t1-fog-tree).
+        out.append(Alert("stale_log", WAKE, tag, f"no log line from your country at all while the "
+                         f"game log runs to {newest}: the mod is not writing for you, live "
+                         "sections are empty", newest, f"stale_log|{tag}|none"))
+    if gap is not None and gap >= SILENT_DAYS:
         out.append(Alert("stale_log", WAKE, tag, f"your country's own log lines stop at {own} while "
                          f"the game log runs to {newest} ({gap} days): live sections are that old",
                          newest, f"stale_log|{tag}|{own}"))

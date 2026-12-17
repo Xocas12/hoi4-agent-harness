@@ -368,6 +368,16 @@ NO_LOG = ("No LLM Bridge line in game.log yet. The mod writes them daily or week
           "runs; until then only the save sections exist.")
 
 
+def _no_log(c) -> str:
+    """NO_LOG, or, when the log has other countries' lines, that none are from this one."""
+    other = getattr(c, "log_date_any", "") or ""
+    if other:
+        return (f"No LLM Bridge line from your country in game.log, although the log has other "
+                f"countries' lines up to {other}: the mod is not writing for you (check that its "
+                "hourly/daily chain runs for this tag). Only the save sections exist.")
+    return NO_LOG
+
+
 def _view_section(c: Sources, path: str, title: str, what: str, views: list[tuple[str, str]],
                   cap: int = 40) -> tuple[Section, dict[str, dict]]:
     """A section that is one or more existing views, rendered; also returns the raw answers."""
@@ -388,7 +398,7 @@ def now_section(c: Sources) -> Section:
     what = "top bar, focus, research, resources, equipment gap, wars (the freshest numbers)"
     st = c.state
     if st is None:
-        return _missing("you/now.md", f"Now: {c.name(c.me)}", what, "log", NO_LOG)
+        return _missing("you/now.md", f"Now: {c.name(c.me)}", what, "log", _no_log(c))
     from .observation.render import render_full
 
     lines, skipping = [], False
@@ -1239,7 +1249,7 @@ def _events_of(c: Sources) -> list[tuple[str, str, str, str]]:
 def events_section(c: Sources) -> Section:
     what = "the message feed: states changing hands, wars, annexations, focuses, research, construction"
     if c.state is None and not c.save_events:
-        return _missing(EVENTS, "Events", what, "log+save", NO_LOG)
+        return _missing(EVENTS, "Events", what, "log+save", _no_log(c))
     lines: list[str] = []
     if c.save_events:
         lines += [f"## Event windows, from the save of {c.save_date} (the game's AI answered them)"]
