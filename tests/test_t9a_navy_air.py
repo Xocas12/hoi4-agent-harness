@@ -543,8 +543,9 @@ def test_reflexes_never_touch_the_models_order_flags():
     static = AN.navy_static(["9", "16"])
     assert re.search(rf"(?m)^{AN.ESCORT_UP} = \{{", static)
     assert "type = naval_dominance id = 9 value = 100" in static
-    assert re.search(r"has_country_flag = llmb_navy_reflex_contest_up_9 NOT = \{ has_enemy_naval_control = 9 \}"
-                     r" \}\n\t\t\tclr_country_flag = llmb_navy_reflex_contest_up_9", hourly)
+    assert re.search(r"has_country_flag = llmb_navy_reflex_contest_up_9 "
+                     r"NOT = \{ has_enemy_naval_control = 9 \} \}\n"
+                     r"\t\t\tclr_country_flag = llmb_navy_reflex_contest_up_9", hourly)
 
 
 def test_live_ops_use_the_plan_bodies():
