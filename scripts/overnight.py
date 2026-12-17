@@ -91,6 +91,9 @@ DISK_NEEDED_GB = 12.0
 SPEND_CAP_ENV = "HOI4_SPEND_CAP_USD"
 LOG_STALL_S = 600.0
 WATCH_EVERY_S = 15.0
+#: The responders' models (``baked --chat-model/--plan-model``), the same for every country:
+#: each responder runs its chat on the first and its plan jobs on the second (#321).
+CHAT_MODEL, PLAN_MODEL = "haiku", "sonnet"
 #: S9 kills the game only after the autosave's size and mtime have held still this long.
 SAVE_SETTLE_S = 30.0
 KILL_WAIT_S = 60.0
@@ -1838,7 +1841,8 @@ def baseline_verdict(metrics: dict, tags: Sequence[str], max_errors: int = 20) -
 
 
 def responder_argv(rig: Rig, tag: str, player: str | None, *, llm_tags: Sequence[str],
-                   game_dir: Path, live_channel: bool = False, send_map: bool = False) -> list[str]:
+                   game_dir: Path, live_channel: bool = False, send_map: bool = False,
+                   chat_model: str = CHAT_MODEL, plan_model: str = PLAN_MODEL) -> list[str]:
     """``baked --chat`` for one LLM country, as the rig runs it (Track 3's responder): the chat,
     the plan jobs, the wakes, the world tree in the rig (HOI4_TREE_ROOT), and with
     ``live_channel`` the live memory channel, attached only to a game in the rig's pids.json."""
@@ -1849,7 +1853,8 @@ def responder_argv(rig: Rig, tag: str, player: str | None, *, llm_tags: Sequence
              "--chat", "--game-dir", str(game_dir),
              "--run-dir", str(rig.root / "runs" / tag.lower()),
              "--mod-dir", str(rig.user / "mod" / "llm_bridge"),
-             "--pid-file", str(rig.pids)]
+             "--pid-file", str(rig.pids),
+             "--chat-model", chat_model, "--plan-model", plan_model]
     if live_channel:
         argv.append("--live-channel")
     if send_map:
@@ -1859,13 +1864,15 @@ def responder_argv(rig: Rig, tag: str, player: str | None, *, llm_tags: Sequence
 
 def start_responder(rig: Rig, ops, book: PidBook, tag: str, player: str | None, *,
                     llm_tags: Sequence[str], game_dir: Path, live_channel: bool = False,
-                    send_map: bool = False, spend_cap_usd: float | None = None) -> int:
+                    send_map: bool = False, spend_cap_usd: float | None = None,
+                    chat_model: str = CHAT_MODEL, plan_model: str = PLAN_MODEL) -> int:
     """Start one responder in the rig's environment and book its PID (teardown kills it)."""
     env = rig.env()
     if spend_cap_usd:
         env[SPEND_CAP_ENV] = f"{spend_cap_usd:g}"
     argv = responder_argv(rig, tag, player, llm_tags=llm_tags, game_dir=game_dir,
-                          live_channel=live_channel, send_map=send_map)
+                          live_channel=live_channel, send_map=send_map, chat_model=chat_model,
+                          plan_model=plan_model)
     rig.evidence.mkdir(parents=True, exist_ok=True)
     pid = ops.start_child(argv, env, REPO, rig.evidence / f"baked-{tag.upper()}.out")
     book.add(pid, "responder", Path(sys.executable).name)
@@ -1916,7 +1923,8 @@ def run_stack(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
     player = None if args.no_person else (args.vs or "").upper() or None
     pid = start_responder(rig, ops, book, args.tag, player, llm_tags=tags, game_dir=args.game_dir,
                           live_channel=args.live_channel, send_map=args.send_map,
-                          spend_cap_usd=args.spend_cap_usd)
+                          spend_cap_usd=args.spend_cap_usd, chat_model=args.chat_model,
+                          plan_model=args.plan_model)
     log(f"stack: responder {args.tag.upper()} (vs {player or 'no person'}) pid {pid}; log "
         f"{rig.evidence / ('baked-' + args.tag.upper() + '.out')}; tree {rig.world}")
     if args.overlay:
@@ -2200,7 +2208,9 @@ class Night:
             pid = start_responder(self.rig, self.ops, self.book, tag, player, llm_tags=llm_tags,
                                   game_dir=self.args.game_dir,
                                   live_channel=getattr(self.args, "live_channel", False),
-                                  spend_cap_usd=getattr(self.args, "spend_cap_usd", None))
+                                  spend_cap_usd=getattr(self.args, "spend_cap_usd", None),
+                                  chat_model=getattr(self.args, "chat_model", CHAT_MODEL),
+                                  plan_model=getattr(self.args, "plan_model", PLAN_MODEL))
             self.responder_pids[tag.upper()] = pid
             self.log(f"rig: responder {tag} (vs {player}) pid {pid}")
 
@@ -2894,6 +2904,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--min-disk-gb", type=float, default=DISK_NEEDED_GB)
     run.add_argument("--live-channel", action="store_true",
                      help="the responders deliver through the live memory channel (Track 5)")
+    _model_args(run)
 
     stack = sub.add_parser("stack", help="start one LLM country's whole stack in the rig "
                                          "(responder + world tree + live channel; docs/overnight.md)")
@@ -2907,7 +2918,15 @@ def build_parser() -> argparse.ArgumentParser:
     stack.add_argument("--spectate", action="store_true", help="the overlay shows LLM-LLM lines")
     stack.add_argument("--spend-cap-usd", type=float)
     stack.add_argument("--min-disk-gb", type=float, default=DISK_NEEDED_GB)
+    _model_args(stack)
     return parser
+
+
+def _model_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--chat-model", default=CHAT_MODEL,
+                   help="every responder's chat model (the same for each country)")
+    p.add_argument("--plan-model", default=PLAN_MODEL,
+                   help="every responder's plan-job model (the same for each country)")
 
 
 def real_user_dir(explicit: Path | None) -> Path:

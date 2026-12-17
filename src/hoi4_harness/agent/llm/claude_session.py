@@ -123,13 +123,17 @@ class ClaudeSession:
                  cli: str | Sequence[str] | None = None, allowed_tools: Sequence[str] | None = None,
                  max_context_tokens: int = MAX_CONTEXT_TOKENS, interrupt_grace_s: float = 3.0,
                  popen: Callable[..., subprocess.Popen] | None = None,
-                 log: Callable[[str], None] | None = None, spend=None):
+                 log: Callable[[str], None] | None = None, spend=None, label: str = ""):
         from ...spend import Ledger
 
         #: The run's shared spend cap (spend.py; HOI4_SPEND_CAP_USD): a spent cap answers every
         #: ask with an error reply instead of starting a turn.
         self.spend = spend if spend is not None else Ledger()
         self.model = model or "haiku"
+        #: Whose session this is in the log lines ("GER chat"): two responders each run a chat
+        #: and a plan session, on different models, and the bare model name read as a per-country
+        #: difference on 12-17 (#321).
+        self.label = label
         self.system_file = Path(system_file) if system_file else None
         self.cwd = Path(cwd) if cwd else None
         self.tools = list(tools)
@@ -216,7 +220,7 @@ class ClaudeSession:
         self._reader.start()
         threading.Thread(target=self._drain_stderr, args=(proc,), daemon=True,
                          name="claude-session-stderr").start()
-        self._log(f"claude session started ({self.model}, pid {getattr(proc, 'pid', '?')})")
+        self._log(f"claude session started ({self._who()}, pid {getattr(proc, 'pid', '?')})")
 
     def _read(self, proc, events: queue.Queue) -> None:
         for raw in iter(proc.stdout.readline, b""):
@@ -265,11 +269,15 @@ class ClaudeSession:
             except subprocess.TimeoutExpired:
                 pass
 
+    def _who(self) -> str:
+        return f"{self.label}, {self.model}" if self.label else self.model
+
     def new_month(self, month: str) -> bool:
         """Call with the game's year-month; a change rebuilds the process. True when it did."""
         before, self.month = self.month, month
         if before is not None and before != month and self.proc is not None:
-            self._log(f"claude session rebuilt: game month {before} -> {month}")
+            self._log(f"claude session rebuilt: game month {before} -> {month}"
+                      + (f" ({self.label})" if self.label else ""))
             self.close()
             return True
         return False

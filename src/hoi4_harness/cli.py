@@ -906,7 +906,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
-                          session_factory=default_session_factory(args.chat_model, args.plan_model, say),
+                          session_factory=default_session_factory(args.chat_model, args.plan_model, say,
+                                                                  tag=tag),
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say)
     to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"

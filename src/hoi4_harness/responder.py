@@ -106,8 +106,11 @@ def _parse_answer(reply) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet", log=None):
-    """``factory(role, system_file, cwd, schema, mcp_config)`` -> a ClaudeSession."""
+def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet", log=None,
+                            tag: str = ""):
+    """``factory(role, system_file, cwd, schema, mcp_config)`` -> a ClaudeSession. The models go
+    by role, never by country: every responder's chat runs on ``chat_model`` and its plan jobs
+    on ``plan_model``. ``tag`` names the session in its log lines ("GER chat")."""
 
     def make(role: str, system_file: Path, cwd: Path, schema: dict, mcp_config: Path | None):
         from .agent.llm.claude_session import READ_TOOLS, ClaudeSession
@@ -116,7 +119,8 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
         return ClaudeSession(chat_model if chat else plan_model, system_file, cwd,
                              tools=READ_TOOLS, json_schema=schema,
                              max_turns=CHAT_MAX_TURNS if chat else PLAN_MAX_TURNS,
-                             mcp_config=mcp_config, effort="low" if chat else "medium", log=log)
+                             mcp_config=mcp_config, effort="low" if chat else "medium", log=log,
+                             label=f"{tag} {role}".strip())
 
     return make
 
@@ -192,7 +196,7 @@ class Responder:
             tools.write_reference(self.tree_dir, self.tag)
         except Exception as exc:  # noqa: BLE001 - the reference is a help, never a blocker
             self._log(f"responder {self.tag}: reference files: {exc}")
-        factory = session_factory or default_session_factory(log=self._log)
+        factory = session_factory or default_session_factory(log=self._log, tag=self.tag)
         self.chat_session = factory("chat", self._write_system("chat"), self.tree_dir,
                                     tools.CHAT_SCHEMA, configs["chat"])
         self.plan_session = factory("plan", self._write_system("plan"), self.tree_dir,
