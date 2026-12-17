@@ -32,11 +32,16 @@ def test_321_a_month_change_during_a_turn_waits_for_the_turn(fake, tree):  # noq
         assert not out[0].is_error, out[0].error
         assert out[0].structured["reply"] == "echo:SLOW 4"
         assert s.starts == 1
+        assert not any("rebuilt" in line for line in said), said     # nothing rebuilt yet
+        assert any("1941-05 -> 1941-06 (GER plan); the rebuild waits for the running turn" in line
+                   for line in said), said
         assert s.ask("next", deadline_s=20).structured["reply"] == "echo:next"
         assert s.starts == 2                             # rebuilt before the next turn
     finally:
         s.close()
-    assert any("1941-05 -> 1941-06 (GER plan), once the running turn ends" in line for line in said), said
+    rebuilt = [line for line in said if "rebuilt" in line]
+    assert rebuilt == ["claude session rebuilt: game month 1941-05 -> 1941-06 (GER plan), "
+                       "after the turn that was running"], said
 
 
 def test_321_an_idle_session_still_rebuilds_at_once(fake, tree):  # noqa: F811

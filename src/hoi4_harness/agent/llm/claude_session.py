@@ -153,8 +153,9 @@ class ClaudeSession:
         self._reader: threading.Thread | None = None
         self._stderr: list[str] = []
         self.month: str | None = None
-        #: The month changed while a turn was running: rebuild before the next turn, not under it.
-        self._month_stale = False
+        #: The month changed while a turn was running ("1941-05 -> 1941-06"): rebuild before the
+        #: next turn, not under it. None when no rebuild is pending.
+        self._month_stale: str | None = None
         #: The CLI's ``system``/``init`` event of the current process: its tools and MCP servers.
         self.init: dict = {}
         self.context_tokens = 0
@@ -275,10 +276,11 @@ class ClaudeSession:
         return f"{self.label}, {self.model}" if self.label else self.model
 
     def new_month(self, month: str) -> bool:
-        """Call with the game's year-month; a change rebuilds the process. True when it did.
-        A turn running in another thread (a plan job) is never cut short: the rebuild then
-        waits for the next turn. On 12-17 a month change killed the plan session mid-turn about
-        every other job, losing what that turn had staged (#321)."""
+        """Call with the game's year-month; a change rebuilds the process. True when it rebuilt
+        or scheduled the rebuild. A turn running in another thread (a plan job) is never cut
+        short: the rebuild then happens, and is logged, at the start of the next turn. On 12-17
+        a month change killed the plan session mid-turn about every other job, losing what that
+        turn had staged (#321)."""
         before, self.month = self.month, month
         if before is None or before == month or self.proc is None:
             return False
@@ -290,9 +292,10 @@ class ClaudeSession:
             finally:
                 self._lock.release()
         else:                                         # a turn is running: rebuild after it
-            self._month_stale = True
-            self._log(f"claude session rebuilt: game month {before} -> {month}{who}, "
-                      "once the running turn ends")
+            first = (self._month_stale or f"{before} ->").partition(" ->")[0]
+            self._month_stale = f"{first} -> {month}"
+            self._log(f"claude session: game month {before} -> {month}{who}; "
+                      "the rebuild waits for the running turn")
         return True
 
     def mcp_status(self) -> dict[str, str]:
@@ -369,8 +372,12 @@ class ClaudeSession:
             return Reply(is_error=True, error=str(exc))
         with self._lock:
             if self._month_stale:
-                self._month_stale = False
-                self.close()
+                months, self._month_stale = self._month_stale, None
+                if self.proc is not None:
+                    who = f" ({self.label})" if self.label else ""
+                    self._log(f"claude session rebuilt: game month {months}{who}, "
+                              "after the turn that was running")
+                    self.close()
             if self.alive and self.needs_rebuild():
                 self._log(f"claude session rebuilt: context {self.context_tokens} tokens")
                 self.close()

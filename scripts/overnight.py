@@ -736,7 +736,7 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
 
     def __init__(self, game_dir: Path = DEFAULT_GAME_DIR):
         self.game_dir = Path(game_dir)
-        self._children: list[subprocess.Popen] = []
+        self._children: dict[int, subprocess.Popen] = {}
         from hoi4_harness.rival.safety import system_input_watch
 
         self._watch = system_input_watch()
@@ -757,16 +757,33 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
 
         return wmi_launch(self.game_dir, ["-gdpr-compliant", native.DEBUG_FLAG, *extra])
 
-    def image_of(self, pid: int) -> str | None:
+    @staticmethod
+    def _tasklist_row(pid: int) -> tuple[bool, str | None]:
+        """(whether tasklist ran, the image listed for ``pid`` or None)."""
         out = _quiet(["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV", "/NH"])
         if out is None or out.returncode != 0:
-            return None
+            return False, None
         for line in out.stdout.splitlines():
             if line.startswith('"'):
                 cells = line.split('","')
                 if len(cells) > 1 and cells[1].strip('"') == str(int(pid)):
-                    return cells[0].strip('"')
-        return None
+                    return True, cells[0].strip('"')
+        return True, None
+
+    def image_of(self, pid: int) -> str | None:
+        return self._tasklist_row(pid)[1]
+
+    def exited(self, pid: int) -> bool | None:
+        """True only when ``pid`` has certainly exited; None when that cannot be told.
+
+        A child this rig started is asked through its Popen handle. For any other PID a
+        tasklist that ran and listed no such process means exited; a tasklist that failed or
+        timed out (a loaded machine) says nothing, unlike ``image_of``'s None (#321)."""
+        proc = self._children.get(int(pid))
+        if proc is not None:
+            return proc.poll() is not None
+        ran, image = self._tasklist_row(pid)
+        return (image is None) if ran else None
 
     def kill(self, pid: int, tree: bool = False) -> bool:
         from hoi4_harness.campaign.restart import kill_pid
@@ -832,7 +849,7 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
         flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
         proc = subprocess.Popen(argv, env=env, cwd=str(cwd), stdout=handle, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, creationflags=flags)
-        self._children.append(proc)
+        self._children[proc.pid] = proc
         return proc.pid
 
     def windows_of(self, pid: int) -> list[int]:
@@ -2221,8 +2238,10 @@ class Night:
                 if "chat open:" in (_read_text(self.rig.evidence / f"baked-{tag}.out") or "")]
 
     def responders_gone(self) -> list[str]:
-        """The started responders whose process has exited."""
-        return [tag for tag, pid in self.responder_pids.items() if self.ops.image_of(pid) is None]
+        """The started responders whose process has certainly exited. A process list that
+        could not be read counts as still running: a responder booked 'exited' by mistake would
+        be skipped by teardown's kill_all and keep its claude sessions spending (#321)."""
+        return [tag for tag, pid in self.responder_pids.items() if self.ops.exited(pid) is True]
 
     def wait_responders(self, cap_s: float = RESPONDER_READY_S) -> list[str]:
         """Wait (at most ``cap_s``) until every responder is ready; the tags that are not.

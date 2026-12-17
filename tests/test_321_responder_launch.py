@@ -41,9 +41,12 @@ def test_321_responder_and_overlay_children_get_this_checkouts_src(tmp_path, rea
 
 def test_321_a_child_in_the_rig_env_imports_this_checkout(tmp_path):
     """A real interpreter, as the rig starts it: the package comes from this checkout's src even
-    when another copy is installed (on the 12-17 PC, an editable install of an old checkout)."""
+    when another copy is installed (on the 12-17 PC, an editable install of an old checkout).
+    The parent's PYTHONPATH is dropped first (the test command sets PYTHONPATH=src, which would
+    hide a missing fix) and the child runs outside the checkout, as a scheduled rig may."""
+    base = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     out = subprocess.run([sys.executable, "-c", "import hoi4_harness; print(hoi4_harness.__file__)"],
-                         env=ov.Rig(tmp_path / "rig").env(), cwd=str(ov.REPO), capture_output=True,
+                         env=ov.Rig(tmp_path / "rig").env(base), cwd=str(tmp_path), capture_output=True,
                          text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert Path(out.stdout.strip()).resolve().is_relative_to((ov.REPO / "src").resolve())
@@ -95,3 +98,45 @@ def test_321_one_dead_responder_does_not_end_the_wait_for_a_live_one(tmp_path, r
     assert ops.t >= 300                                             # POL was still starting
     said = "\n".join(logs)
     assert "responder GER" in said and "exited before" in said and "responder POL (pid" not in said
+
+
+def test_321_an_unreadable_process_list_is_not_an_exited_responder(tmp_path, real_user):
+    """tasklist failing or timing out under load is not proof the responder exited: it stays
+    'live' in pids.json, so teardown still kills it and its claude sessions."""
+    rig = ready_rig(tmp_path, real_user)
+    ops = FakeOps(real_user)
+    ops.start_child = _dying_children(rig, ops, alive=("POL",))
+    logs: list[str] = []
+    night = ov.Night(rig, ops, night_args("--responder", "GER:none", "--responder", "POL:none"),
+                     ["-continuelastsave"], log=logs.append)
+    night.start_responders()
+    pol = night.responder_pids["POL"]
+    ops.unreadable.add(pol)                                         # tasklist fails for POL
+    assert night.wait_responders(cap_s=300) == ["GER", "POL"]
+    assert ops.t >= 300                                             # the wait was not cut short
+    assert "responder POL (pid" not in "\n".join(logs)
+    book = ov.PidBook(rig.pids)
+    assert [r["pid"] for r in book.live("responder")] == [pol]
+    ops.unreadable.clear()                                          # the machine calms down
+    assert book.kill_all(ops, roles=["responder"])["killed"] == [pol]
+    assert pol not in ops.procs
+
+
+def test_321_system_ops_exited_reads_the_child_handle_and_trusts_only_a_tasklist_that_ran(
+        tmp_path, monkeypatch):
+    ops = ov.SystemOps.__new__(ov.SystemOps)                       # no input watch: not needed here
+    ops._children = {}
+    pid = ops.start_child([sys.executable, "-c", "import time; time.sleep(30)"], dict(os.environ),
+                          tmp_path, tmp_path / "child.out")
+    try:
+        monkeypatch.setattr(ov, "_quiet", lambda *a, **k: None)     # every tasklist fails
+        assert ops.image_of(pid) is None                            # what the old check read as gone
+        assert ops.exited(pid) is False                             # the handle knows better
+        assert ops.exited(999_999_999) is None                      # not ours, unreadable: unknown
+    finally:
+        ops._children[pid].kill()
+        ops._children[pid].wait(30)
+    assert ops.exited(pid) is True
+    monkeypatch.setattr(ov, "_quiet", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, stdout="INFO: No tasks are running which match the specified criteria.\n", stderr=""))
+    assert ops.exited(999_999_999) is True                          # tasklist ran, no such row
