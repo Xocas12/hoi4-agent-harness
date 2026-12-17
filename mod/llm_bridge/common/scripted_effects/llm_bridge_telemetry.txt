@@ -129,10 +129,19 @@ llm_bridge_emit_state = {
 }
 
 # What this country's intelligence knows of the countries that matter to it (#139): enemies,
-# neighbours and majors, weekly. civilian_intel, army_intel, navy_intel and air_intel are the
-# 1.20 country-scope dynamic variables (dynamic_variables_documentation.md: "GER.army_intel@ENG",
-# GER's army intel against ENG), x100. UNVERIFIED in the live game: the @THIS target form. A
-# token the game does not expand prints literally and the reader drops it, never reads 0.
+# neighbours and majors, weekly, as BANDS (schema v5 `intelb` line; the old `intel` line is gone).
+# The old line read ROOT.civilian_intel@THIS, and the @THIS target was ignored: 10,539 real lines
+# gave one value set per date for every target (fog audit, 12-16). intel_level_over compares the
+# scope country's intel over a target (triggers_documentation.md:5234; COUNTRY scope, targets
+# THIS ROOT PREV FROM ...; fields civilian_intel, army_intel, navy_intel, airforce_intel, 0-1).
+# Here ROOT is the harness country and PREV the country looked at (every_country,
+# effects_documentation.md:3841). A band b is how many of the NIntel thresholds
+# 0.05 0.1 0.3 0.4 0.5 0.7 0.8 0.9 the level is above (> each), so 0 = at most 5% and
+# 8 = above 90%; hoi4_harness.modlines.INTELB_THRESHOLDS reads it back. The thresholds are every
+# level the 1.20 defines (common/defines/00_defines.lua, NIntel) gate items at, 0.4 included
+# (CIVILIAN_MIN_INTEL_TO_SHOW_RAIL_STAUS :4058, NAVAL_DOMINANCE_INTEL_LOW :4104).
+# set_temp_variable effects_documentation.md:7822; add_to_temp_variable :2328.
+# VERIFY LIVE: bands differ between targets on one date (they did not with the old line).
 llm_bridge_emit_intel = {
 	every_country = {
 		limit = {
@@ -143,11 +152,43 @@ llm_bridge_emit_intel = {
 				is_major = yes
 			}
 		}
-		set_temp_variable = { llmb_ic = ROOT.civilian_intel@THIS }
-		set_temp_variable = { llmb_ia = ROOT.army_intel@THIS }
-		set_temp_variable = { llmb_in = ROOT.navy_intel@THIS }
-		set_temp_variable = { llmb_iair = ROOT.air_intel@THIS }
-		log = "LLMB|v5|intel|tag=[ROOT.GetTag]|of=[THIS.GetTag]|civ=[?llmb_ic]|army=[?llmb_ia]|navy=[?llmb_in]|air=[?llmb_iair]"
+		set_temp_variable = { llmb_ib_civ = 0 }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.05 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.1 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.3 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.4 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.5 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.7 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.8 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV civilian_intel > 0.9 } } } add_to_temp_variable = { llmb_ib_civ = 1 } }
+		set_temp_variable = { llmb_ib_army = 0 }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.05 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.1 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.3 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.4 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.5 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.7 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.8 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV army_intel > 0.9 } } } add_to_temp_variable = { llmb_ib_army = 1 } }
+		set_temp_variable = { llmb_ib_navy = 0 }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.05 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.1 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.3 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.4 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.5 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.7 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.8 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV navy_intel > 0.9 } } } add_to_temp_variable = { llmb_ib_navy = 1 } }
+		set_temp_variable = { llmb_ib_air = 0 }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.05 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.1 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.3 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.4 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.5 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.7 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.8 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
+		if = { limit = { ROOT = { intel_level_over = { target = PREV airforce_intel > 0.9 } } } add_to_temp_variable = { llmb_ib_air = 1 } }
+		log = "LLMB|v5|intelb|tag=[ROOT.GetTag]|of=[THIS.GetTag]|civ=[?llmb_ib_civ]|army=[?llmb_ib_army]|navy=[?llmb_ib_navy]|air=[?llmb_ib_air]"
 	}
 }
 

@@ -29,6 +29,11 @@ on_actions = {
 				set_variable = { llmb_ai_delegated_armies = 0 }
 				log = "LLMB|v5|boot|tag=[THIS.GetTag]|start=[GetDateText]"
 				llm_bridge_emit_state = yes
+				# The 1-hour reflex chain (plan rules, live mailbox, domain reflexes) and the
+				# mailbox registers (llm_bridge_hourly.txt, llm_bridge_mailbox.txt, both generated
+				# by modgen). on_startup: common/on_actions/_documentation.md:8.
+				llm_bridge_mb_startup = yes
+				llm_bridge_hour_start = yes
 			}
 		}
 	}
@@ -45,6 +50,9 @@ on_actions = {
 			if = {
 				limit = { llm_bridge_is_harness = yes }
 				llm_bridge_daily_tick = yes
+				# Restarts a lost 1-hour chain, and sets up the mailbox of a country marked after
+				# on_startup (llm_bridge_hourly.txt). on_daily: common/on_actions/_documentation.md:9.
+				llm_bridge_hour_watchdog = yes
 			}
 			# The inbox (docs/inbox.md): once a day run the orders the harness has written
 			# into llm_bridge_inbox_events.txt since the game last reloaded it. Fired by every
