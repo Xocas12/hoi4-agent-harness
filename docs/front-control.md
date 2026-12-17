@@ -34,7 +34,7 @@ What a rival (or any run without a mouse) has is the game's front AI, steered pe
 | `reserve` | a tenth of the army kept stationed in that state, behind the line (`put_unit_buffers`, one generated block per state) |
 | `clear` | drop the order |
 
-The mechanism: the inbox sets a state flag; fixed blocks in `llm_bridge_front_orders.txt` use `state_trigger = { has_state_flag = ... }` on `front_control`, `front_unit_request`, `force_concentration_target_weight` and `force_concentration_front_factor` (all documented to take a state trigger in 1.20's `common/ai_strategy/_documentation.md`); reserves are `llm_bridge_reserves.txt`, generated per playset by `hoi4-harness mod-probe`. | `invade` | the naval invasion planner aims at that coastal state: `front_control` with `ordertype = invasion`, attack on, rush, and +200 `invasion_unit_request` |
+The mechanism: the inbox sets a state flag; fixed blocks in `llm_bridge_front_orders.txt` use `state_trigger` on the state flag (one flag for a state the orderer's side holds, a `_foe` flag for an enemy-held one, each read only by the side that set it) on `front_control`, `front_unit_request`, `force_concentration_target_weight` and `force_concentration_front_factor` (all documented to take a state trigger in 1.20's `common/ai_strategy/_documentation.md`); reserves are `llm_bridge_reserves.txt`, generated per playset by `hoi4-harness mod-probe`. | `invade` | the naval invasion planner aims at that coastal state: `front_control` with `ordertype = invasion`, attack on, rush, and +200 `invasion_unit_request` |
 
 **Navy and air, by strategic region:** `set_region_order(region, order)`:
 
