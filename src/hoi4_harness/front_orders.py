@@ -346,7 +346,9 @@ class Standing:
 #: Postures the model gives per sector (front_page.POSTURES). Offensive postures flag the enemy
 #: states across the sector (an order on an enemy state facing the line works best, and the
 #: concentration weight aims there); hold and careful flag both sides; reserve flags the own
-#: state behind the sector with the fewest enemies next to it; clear drops every flag in it.
+#: state behind the sector (front_model.Sector.reserve_state: next to the line, no enemy next to
+#: it; failing that the line state with the fewest enemies next to it); clear drops every flag in
+#: it.
 OFFENSIVE = ("push", "exploit", "attack", "probe")
 SECTOR_POSTURES = (*OFFENSIVE, "careful", "hold", "reserve", "clear")
 #: A sector order flags at most this many states (the AI front is drawn by the game; a few
@@ -365,7 +367,8 @@ def sector_states(sector, posture: str) -> list[int]:
     if posture in ("hold", "careful"):
         return [*sector.own_states[:SECTOR_STATES // 2], *sector.foe_states[:SECTOR_STATES // 2]]
     if posture == "reserve":
-        return list(sector.own_states[:1])
+        rear = getattr(sector, "reserve_state", None)
+        return [rear] if rear is not None else list(sector.own_states[:1])
     if posture == "clear":
         return sector.all_states()
     raise ValueError(f"not a sector posture: {posture!r} (one of {', '.join(SECTOR_POSTURES)})")

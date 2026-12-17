@@ -94,6 +94,9 @@ class Sector:
     region: int | None
     own_states: list[int] = field(default_factory=list)
     foe_states: list[int] = field(default_factory=list)
+    #: Where a ``reserve`` posture buffers divisions: an own state behind the sector (next to its
+    #: line states, not next to an enemy), else the line state with the fewest enemies next to it.
+    reserve_state: int | None = None
     own_divs: int = 0
     own_weak: int = 0
     own_low_org: int = 0
@@ -346,6 +349,7 @@ def build(inp: FrontInputs) -> FrontModel:
             _fill_odds(sec, inp.odds)
             _fill_momentum(sec, changes, side, foes)
             _fill_risk(sec, inp.enc, graph, ctl, foes)
+            sec.reserve_state = _reserve_state(sec, graph, ctl, inp.me, foes)
             _fill_air(sec, inp.air_by_state)
             _fill_order(sec, standing, since, today)
             suggest(sec)
@@ -497,6 +501,24 @@ def _fill_risk(sec: Sector, enc, graph, ctl, foes) -> None:
         hostile = sum(1 for n in nbrs if ctl.get(n) in foes)
         if hostile / len(nbrs) >= SALIENT_SHARE:
             sec.risk.append(f"salient: state {st} has {hostile} of {len(nbrs)} neighbours enemy-held")
+
+
+def _reserve_state(sec: Sector, graph, ctl, me: str, foes) -> int | None:
+    """An own state behind the sector: held by ``me``, next to at least one of the sector's line
+    states, with no enemy-held neighbour; the one touching most line states first. Without one
+    (no map, or the line is one state deep), the line state with the fewest enemy neighbours."""
+    if not sec.own_states:
+        return None
+    line = set(sec.own_states)
+
+    def hostile(st):
+        return sum(1 for n in graph.get(st, ()) if ctl.get(n) in foes)
+
+    rear = {n for st in line for n in graph.get(st, ())
+            if n not in line and ctl.get(n) == me and hostile(n) == 0}
+    if rear:
+        return min(rear, key=lambda n: (-len(set(graph.get(n, ())) & line), n))
+    return min(sec.own_states, key=lambda st: (hostile(st), st))
 
 
 def _fill_air(sec: Sector, air_by_state) -> None:

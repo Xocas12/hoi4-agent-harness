@@ -177,3 +177,19 @@ def test_fog_item_names_resolve_in_track_1s_fog_module():
     assert fog.rule(FC.FOG_DIVISIONS) is not None
     assert fog.rule(FC.FOG_TEMPLATE) is not None
     assert fog.show(FC.FOG_DIVISIONS, 180, "GER", {"army": 1.0}, "1941-06-01") != FC.UNKNOWN
+
+
+def test_a_reserve_posture_buffers_behind_the_line_not_on_it():
+    from hoi4_harness import front_orders as FO
+
+    model = _model(pic=picture(own={sid(1, 1): 3}, foe={sid(1, 2): 2}))
+    sec = model.sector("GER:R2")
+    assert sec.own_states == [sid(1, 1)]
+    # column 0 is SOV's and touches no GER state: the state behind the line
+    assert sec.reserve_state == sid(1, 0)
+    assert FO.sector_states(sec, "reserve") == [sid(1, 0)]
+    # a line one state deep: the own line state with the fewest enemies next to it
+    thin = _model(pic=picture(own={sid(1, 1): 3}, foe={}),
+                  live=live(ctl=control({sid(0, 0): "GER", sid(1, 0): "GER", sid(2, 0): "GER"})))
+    for s in thin.sectors():
+        assert s.reserve_state in s.own_states
