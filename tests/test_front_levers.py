@@ -4,6 +4,7 @@ reached."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,9 @@ def test_reflex_blocks_sit_below_model_orders_and_only_steer_their_own_side():
 
 def test_an_order_with_a_tag_logs_a_forder_line_with_no_token_to_expand():
     body = FO.effect(42, "exploit", "SOV")
-    assert body.startswith("42 = { clr_state_flag = llmb_front_push")
+    assert body.startswith("42 = { if = { limit = { CONTROLLER = { has_war_with = SOV } } "
+                           "clr_state_flag = llmb_front_push_foe")
+    assert "set_state_flag = llmb_front_exploit_foe }" in body
     assert "set_state_flag = llmb_front_exploit }" in body
     assert body.endswith('log = "LLMB|v5|forder|tag=SOV|state=42|order=exploit"')
     assert "[" not in body
@@ -79,7 +82,8 @@ def test_one_call_sets_every_sector_and_names_valid_keys_on_a_typo():
     pairs = FO.sector_orders(model, {"GER:R1": "hold", "GER:R2": "exploit"})
     assert dict(pairs) == {1: "hold", 2: "hold", 10: "hold", 11: "hold", 12: "hold", 13: "exploit"}
     script = FO.sector_effects(model, {"GER:R2": "exploit"}, "SOV")
-    assert script.count("set_state_flag = llmb_front_exploit") == 1 and "forder|tag=SOV|state=13" in script
+    assert len(re.findall(r"set_state_flag = llmb_front_exploit\b(?!_)", script)) == 1
+    assert "forder|tag=SOV|state=13" in script
     with pytest.raises(ValueError, match="sectors: GER:R1, GER:R2"):
         FO.sector_orders(model, {"GER:R9": "push"})
 
@@ -89,7 +93,7 @@ def test_live_ops_carry_only_integers_and_emit_the_same_script_as_the_inbox():
     assert set(ops) == {"front_order", "sector_order"}
     assert ops["front_order"].effect_body("SOV", {"state": 7, "order": "hold"}) == FO.effect(7, "hold", "SOV")
     many = ops["sector_order"].effect_body("SOV", {"states": [1, 2, 3, 4, 5, 6, 7], "order": "push"})
-    assert many.count("set_state_flag = llmb_front_push") == FO.SECTOR_STATES
+    assert len(re.findall(r"set_state_flag = llmb_front_push\b(?!_)", many)) == FO.SECTOR_STATES
     with pytest.raises(ValueError):
         ops["front_order"].effect_body("SOV", {"state": 7, "order": "teleport"})
     schema = ops["front_order"].args_schema
@@ -126,7 +130,7 @@ def test_the_one_call_tool_compiles_or_refuses_with_the_valid_choices():
     model.fronts["GER"] = FM.Front("GER", [_sector("GER:R1")])
     ok = FO.compile_sector_postures("SOV", model, {"GER:R1": "careful"})
     assert ok["accepted"] and ok["pp_cost"] == 0 and ok["lines"] == ["GER:R1: careful"]
-    assert ok["effect"].count("set_state_flag = llmb_front_careful") == 5
+    assert len(re.findall(r"set_state_flag = llmb_front_careful\b(?!_)", ok["effect"])) == 5
     assert "forder|tag=SOV" in ok["effect"]
     assert FO.compile_sector_postures("SOV", model, {"GER:R1": "charge"})["refused"]
     assert "sectors: GER:R1" in FO.compile_sector_postures("SOV", model, {"X": "hold"})["reason"]
@@ -134,3 +138,107 @@ def test_the_one_call_tool_compiles_or_refuses_with_the_valid_choices():
     assert schema["enum"] == list(FO.SECTOR_POSTURES)
     assert FO.ORDER_ENUM == ["push", "exploit", "attack", "careful", "probe", "hold", "reserve",
                              "invade", "clear"]
+
+
+# --- two LLM countries on one front: each side's posture steers only its own AI -------------------
+
+
+class _Map:
+    """States -> controller, state flags, and who is at war with whom; runs the generated script."""
+
+    def __init__(self, control: dict[int, str], wars: set[frozenset]):
+        self.control, self.wars = dict(control), wars
+        self.flags: dict[int, set[str]] = {s: set() for s in control}
+
+    def at_war(self, a: str, b: str) -> bool:
+        return frozenset((a, b)) in self.wars
+
+    def holds(self, state: int, trigger, from_tag: str | None = None) -> bool:
+        for key, _, value in trigger:
+            if key == "OR":
+                ok = any(self.holds(state, [node], from_tag) for node in value)
+            elif key == "AND":
+                ok = self.holds(state, value, from_tag)
+            elif key == "NOT":
+                ok = not self.holds(state, value, from_tag)
+            elif key == "has_state_flag":
+                ok = value in self.flags[state]
+            elif key == "is_controlled_by":
+                ok = self.control[state] == (from_tag if value == "FROM" else value)
+            elif key == "CONTROLLER":
+                ((k, _, who),) = value
+                assert k == "has_war_with"
+                ok = self.at_war(self.control[state], from_tag if who == "FROM" else who)
+            else:
+                raise AssertionError(f"trigger not modelled: {key}")
+            if not ok:
+                return False
+        return True
+
+    def run(self, state: int, body) -> None:
+        for key, _, value in body:
+            if key == "if":
+                limit = next(v for k, _, v in value if k == "limit")
+                if self.holds(state, limit):
+                    self.run(state, [n for n in value if n[0] != "limit"])
+            elif key == "set_state_flag":
+                self.flags[state].add(value)
+            elif key == "clr_state_flag":
+                self.flags[state].discard(value)
+            else:
+                raise AssertionError(f"effect not modelled: {key}")
+
+    def order(self, state: int, order: str, tag: str) -> None:
+        ((sid, _, body),) = [n for n in parse(FO.effect(state, order, orderer=tag))]
+        assert int(sid) == state
+        self.run(state, body)
+
+    def steered(self, order: str, me: str, enemy: str) -> set[int]:
+        """The states where ``me``'s AI, on its front against ``enemy``, obeys ``order``."""
+        trig = parse(FO.state_trigger(order))
+        return {s for s in self.control if self.holds(s, trig, from_tag=enemy)}
+
+    def flip(self, state: int, to: str) -> None:
+        old, self.control[state] = self.control[state], to
+        if self.at_war(old, to):
+            self.run(state, parse(" ".join(FO.role_swap())))
+
+
+def test_two_llm_countries_on_one_front_each_obey_only_their_own_postures():
+    m = _Map({6: "SOV", 7: "GER", 8: "GER"}, {frozenset(("SOV", "GER"))})
+    for st in (6, 7):                               # SOV: hold on its state and across the line
+        m.order(st, "hold", "SOV")
+    m.order(7, "push", "GER")                       # GER: push out of state 7 ...
+    m.order(6, "push", "GER")                       # ... and into SOV's state 6
+    assert m.steered("hold", "SOV", "GER") == {6, 7}
+    assert m.steered("hold", "GER", "SOV") == set()            # SOV's hold does not stop GER
+    assert m.steered("push", "GER", "SOV") == {6, 7}
+    assert m.steered("push", "SOV", "GER") == set()            # GER's push does not drive SOV
+    # GER's orders on the shared states did not wipe SOV's, nor the other way round
+    m.order(7, "clear", "GER")
+    assert m.steered("hold", "SOV", "GER") == {6, 7}
+    assert m.steered("push", "GER", "SOV") == {6}
+
+
+def test_a_state_changing_hands_keeps_each_order_with_its_giver():
+    m = _Map({6: "SOV", 7: "GER"}, {frozenset(("SOV", "GER"))})
+    m.order(6, "hold", "SOV")
+    m.order(6, "exploit", "GER")
+    m.flip(6, "GER")                                # GER takes 6
+    assert m.steered("hold", "SOV", "GER") == {6}              # SOV still holds facing it
+    assert m.steered("hold", "GER", "SOV") == set()
+    assert m.steered("exploit", "GER", "SOV") == {6}           # GER's own order, now on its state
+    assert m.steered("exploit", "SOV", "GER") == set()
+    m.flip(6, "SOV")                                # and back
+    assert m.steered("hold", "SOV", "GER") == {6} and m.steered("exploit", "GER", "SOV") == {6}
+    assert m.steered("hold", "GER", "SOV") == set() and m.steered("exploit", "SOV", "GER") == set()
+
+
+def test_the_reflex_on_action_carries_the_role_swap_and_reserves_need_own_control():
+    from hoi4_harness import front_reflex as FR
+
+    text = FR.on_actions()
+    assert "limit = { FROM = { has_war_with = ROOT } }" in text
+    for line in FO.role_swap():
+        assert line in text
+    assert "is_controlled_by = ROOT" in FO.reserves([5])

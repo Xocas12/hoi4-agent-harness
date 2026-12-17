@@ -134,9 +134,24 @@ def _run_on_action(root: dict, frm: dict, state_flags: set[str]) -> tuple[set[st
                 raise AssertionError(f"trigger not modelled: {key}")
         return True
 
+    def state_holds(limit):
+        for key, _, value in limit:
+            if key == "NOT":
+                if state_holds(value):
+                    return False
+            elif key == "has_state_flag":
+                if value not in flags:
+                    return False
+            else:
+                raise AssertionError(f"state trigger not modelled: {key}")
+        return True
+
     def run(target, body):
         for key, _, value in body:
-            if target == "state" and key == "set_state_flag":
+            if target == "state" and key == "if":
+                if state_holds(next(v for k, _, v in value if k == "limit")):
+                    run("state", [n for n in value if n[0] != "limit"])
+            elif target == "state" and key == "set_state_flag":
                 flags.add(dict((k, v) for k, _, v in value)["flag"] if isinstance(value, list) else value)
             elif target == "state" and key == "clr_state_flag":
                 flags.discard(value)

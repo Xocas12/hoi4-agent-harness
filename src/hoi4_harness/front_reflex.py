@@ -29,7 +29,7 @@ tests/test_front_reflex.py checks each citation against the install.
 
 from __future__ import annotations
 
-from .front_orders import REFLEX_FLAG, RETAKE_FLAG
+from .front_orders import REFLEX_FLAG, RETAKE_FLAG, role_swap
 
 ON_ACTIONS_FILE = "common/on_actions/llm_bridge_front_reflex_on_actions.txt"
 #: Not llm_bridge_front_on_actions.txt: that name was the old daily front hook, and
@@ -63,10 +63,20 @@ def on_actions() -> str:
         "#   set_country_flag: COUNTRY scope, documentation/effects_documentation.md:6732",
         "#   clr_state_flag: STATE scope, documentation/effects_documentation.md:2833",
         "#   if: documentation/effects_documentation.md:4678",
+        "#   has_state_flag: STATE scope, documentation/triggers_documentation.md:4863",
+        "#   NOT: documentation/triggers_documentation.md:6648",
         "# VERIFY LIVE (overnight S7): a lost state shows a frefl line within one game hour.",
         "on_actions = {",
         "\ton_state_control_changed = {",
         "\t\teffect = {",
+        "\t\t\t# Passed between enemies: each front order flag on the state swaps role (own <-> foe,",
+        "\t\t\t# front_orders.role_swap), so a posture keeps steering only its giver's AI.",
+        "\t\t\tif = {",
+        "\t\t\t\tlimit = { FROM = { has_war_with = ROOT } }",
+        "\t\t\t\tFROM.FROM = {",
+        *[f"\t\t\t\t\t{line}" for line in role_swap()],
+        "\t\t\t\t}",
+        "\t\t\t}",
         "\t\t\t# Taken by a harness country (a retake by the side that lost it, or any other): the",
         "\t\t\t# reflex for that state is over. This runs FIRST, so that when the loser is a harness",
         "\t\t\t# country too (LLM against LLM) the block below marks the new loss after it.",

@@ -11,8 +11,24 @@ and the inbox sets the flags:
     POL = { 123 = { clr_state_flag = ...  set_state_flag = llmb_front_push } }
 
 A ``front_control`` applies to the front(s) the flagged state lies on, so an order on a state
-steers that stretch of the line. Only one LLM country should give front orders in a game: the
-flags sit on the states, so two LLM countries on the same front would read each other's.
+steers that stretch of the line.
+
+Two LLM countries on one front. The flags sit on the states, which both sides' AI reads, so each
+order flag comes in two roles, chosen in script when the order is given (``effect``):
+
+* ``llmb_front_<order>`` on a state the ordering country's side holds (its controller is not at
+  war with the orderer);
+* ``llmb_front_<order>_foe`` on a state its enemy holds.
+
+Each ai_strategy block reads the own-role flag only where the state's controller is at war with
+the front's enemy (FROM) and the foe-role flag only where FROM holds the state (``state_trigger``:
+"Scope is state. FROM scope is enemy country", common/ai_strategy/_documentation.md:291). The
+enemy evaluating the same states sees the roles the other way round and matches neither, so one
+LLM's posture never steers the other's AI, and ``effect`` clears only its own role, so one side's
+order no longer wipes the other's on a shared border state. A state that changes hands between
+enemies swaps its roles (front_reflex.on_actions, ``role_swap``), so an order keeps meaning what
+its giver meant. What is left: two LLM countries on the SAME side share their flags (both are at
+war with the same FROM), which for allies is what a joint order should do anyway.
 """
 
 from __future__ import annotations
@@ -48,6 +64,10 @@ RESERVE_RATIO = 0.1
 INVADE = ("ordertype = invasion execution_type = rush execute_order = yes", 200)
 ALL_ORDERS = (*ORDERS, "reserve", "invade")
 FLAG = "llmb_front_{order}"
+#: The same order set on a state the orderer's enemy holds (see the module docstring).
+FOE_FLAG = "llmb_front_{order}_foe"
+#: A temporary marker while ``role_swap`` turns one order's role round (cleared in the same effect).
+SWAP_MARK = "llmb_front_swapping"
 PRIORITY = 300
 #: The hourly reflex (front_reflex.py) marks the own states next to a state just lost with this
 #: timed flag; its block sits below the model's orders (priority REFLEX_PRIORITY < PRIORITY), so
@@ -73,32 +93,38 @@ def strategies() -> str:
         "# inbox; each block steers the front(s) a flagged state lies on. ai_strategy/_documentation.md",
         "# (1.20): front_control and front_unit_request take state_trigger. ratio = 0: any share of",
         "# the front being flagged is enough. Priority 300 sits above the game's own front plans.",
+        "#",
+        "# Each order has two flags (src/hoi4_harness/front_orders.py docstring): <flag> on a state",
+        "# the orderer's side holds, <flag>_foe on a state its enemy holds. state_trigger: scope state,",
+        "# FROM the enemy country (common/ai_strategy/_documentation.md:291), so",
+        "#   own role: CONTROLLER = { has_war_with = FROM } (triggers_documentation.md:5100)",
+        "#   foe role: is_controlled_by = FROM (triggers_documentation.md:5430)",
+        "# and an enemy LLM country reading the same states matches neither. OR / AND / NOT:",
+        "# triggers_documentation.md:7043 / 1227 / 6648.",
         "",
     ]
     for order, (control, request) in ORDERS.items():
-        flag = FLAG.format(order=order)
+        trig = state_trigger(order)
         out += [
             f"llmb_front_{order} = {{",
-            f"\tenable = {{ llm_bridge_is_harness = yes any_state = {{ has_state_flag = {flag} }} }}",
-            f"\tabort = {{ OR = {{ llm_bridge_is_harness = no "
-            f"NOT = {{ any_state = {{ has_state_flag = {flag} }} }} }} }}",
-            f"\tai_strategy = {{ type = front_control state_trigger = {{ has_state_flag = {flag} }} "
+            f"\tenable = {{ llm_bridge_is_harness = yes {_any_flagged(order)} }}",
+            f"\tabort = {{ OR = {{ llm_bridge_is_harness = no NOT = {{ {_any_flagged(order)} }} }} }}",
+            f"\tai_strategy = {{ type = front_control state_trigger = {{ {trig} }} "
             f"ratio = 0 priority = {PRIORITY} ordertype = front {control} }}",
-            f"\tai_strategy = {{ type = front_unit_request state_trigger = {{ has_state_flag = {flag} }} "
+            f"\tai_strategy = {{ type = front_unit_request state_trigger = {{ {trig} }} "
             f"value = {request} }}",
-            *_concentration(flag, *CONCENTRATION[order]),
+            *_concentration(trig, *CONCENTRATION[order]),
             "}",
             "",
         ]
-    flag = FLAG.format(order="invade")
+    trig = state_trigger("invade")
     out += [
         "llmb_front_invade = {",
-        f"\tenable = {{ llm_bridge_is_harness = yes any_state = {{ has_state_flag = {flag} }} }}",
-        f"\tabort = {{ OR = {{ llm_bridge_is_harness = no "
-        f"NOT = {{ any_state = {{ has_state_flag = {flag} }} }} }} }}",
-        f"\tai_strategy = {{ type = front_control state_trigger = {{ has_state_flag = {flag} }} "
+        f"\tenable = {{ llm_bridge_is_harness = yes {_any_flagged('invade')} }}",
+        f"\tabort = {{ OR = {{ llm_bridge_is_harness = no NOT = {{ {_any_flagged('invade')} }} }} }}",
+        f"\tai_strategy = {{ type = front_control state_trigger = {{ {trig} }} "
         f"ratio = 0 priority = {PRIORITY} {INVADE[0]} }}",
-        f"\tai_strategy = {{ type = invasion_unit_request state_trigger = {{ has_state_flag = {flag} }} "
+        f"\tai_strategy = {{ type = invasion_unit_request state_trigger = {{ {trig} }} "
         f"value = {INVADE[1]} }}",
         "}",
         "",
@@ -151,14 +177,28 @@ def _reflex_block() -> list[str]:
     ]
 
 
-def _concentration(flag: str, target: int, front: int) -> list[str]:
+def state_trigger(order: str) -> str:
+    """The state_trigger body that reads ``order``'s flags for the country whose order they are:
+    the own-role flag where the state's controller fights the front's enemy, the foe-role flag
+    where the front's enemy holds the state (see the module docstring)."""
+    own, foe = FLAG.format(order=order), FOE_FLAG.format(order=order)
+    return (f"OR = {{ AND = {{ has_state_flag = {own} CONTROLLER = {{ has_war_with = FROM }} }} "
+            f"AND = {{ has_state_flag = {foe} is_controlled_by = FROM }} }}")
+
+
+def _any_flagged(order: str) -> str:
+    own, foe = FLAG.format(order=order), FOE_FLAG.format(order=order)
+    return f"any_state = {{ OR = {{ has_state_flag = {own} has_state_flag = {foe} }} }}"
+
+
+def _concentration(trig: str, target: int, front: int) -> list[str]:
     out = []
     if target:
         out.append(f"\tai_strategy = {{ type = force_concentration_target_weight "
-                   f"state_trigger = {{ has_state_flag = {flag} }} value = {target} }}")
+                   f"state_trigger = {{ {trig} }} value = {target} }}")
     if front:
         out.append(f"\tai_strategy = {{ type = force_concentration_front_factor "
-                   f"state_trigger = {{ has_state_flag = {flag} }} ratio = 0 value = {front} }}")
+                   f"state_trigger = {{ {trig} }} ratio = 0 value = {front} }}")
     return out
 
 
@@ -169,14 +209,18 @@ def reserves(state_ids) -> str:
         "# GENERATED by src/hoi4_harness/front_orders.py from the playset's states (hoi4-harness",
         "# mod-probe). Do not edit by hand. set_front_order order=reserve: the AI keeps a share of",
         f"# the army ({RESERVE_RATIO:g}) buffered in the flagged state, for the orders around it.",
+        "# Only the own-role flag on a state the country itself holds (is_controlled_by = ROOT,",
+        "# triggers_documentation.md:5430; ROOT is the country in an enable block as in vanilla",
+        "# common/ai_strategy/CHI.txt:772), so an enemy LLM country never buffers there.",
         "",
     ]
     for sid in sorted({int(s) for s in state_ids}):
         out += [
             f"llmb_reserve_{sid} = {{",
-            f"\tenable = {{ llm_bridge_is_harness = yes {sid} = {{ has_state_flag = {flag} }} }}",
+            f"\tenable = {{ llm_bridge_is_harness = yes {sid} = {{ has_state_flag = {flag} "
+            "is_controlled_by = ROOT } }",
             f"\tabort = {{ OR = {{ llm_bridge_is_harness = no "
-            f"NOT = {{ {sid} = {{ has_state_flag = {flag} }} }} }} }}",
+            f"NOT = {{ {sid} = {{ has_state_flag = {flag} is_controlled_by = ROOT }} }} }} }}",
             f"\tai_strategy = {{ type = put_unit_buffers ratio = {RESERVE_RATIO:g} order_id = {sid} "
             f"states = {{ {sid} }} subtract_fronts_from_need = no }}",
             "}",
@@ -185,19 +229,50 @@ def reserves(state_ids) -> str:
     return "\n".join(out)
 
 
-def effect(state: int, order: str, tag: str | None = None) -> str:
-    """The script, in the ordering country's scope, that leaves ``state`` with ``order`` only.
+def effect(state: int, order: str, tag: str | None = None, orderer: str | None = None) -> str:
+    """The script, in the ordering country's scope, that leaves ``state`` with ``order`` only,
+    among the ordering country's own flags: the role (own or foe, module docstring) is chosen in
+    script from who holds the state when the order lands, and only that role's flags are cleared,
+    so an enemy LLM country's order on the same state stands.
+
+    ``orderer`` (default ``tag``, else ROOT) names the ordering country in the role test
+    (CONTROLLER = { has_war_with = <orderer> }: triggers_documentation.md:5100; if:
+    effects_documentation.md:4678; NOT: triggers_documentation.md:6648).
 
     With ``tag``, a ``forder`` line is logged as well (log: documentation/effects_documentation.md
     :4803, scope any), with the tag written literally so no token has to expand: the S11 reaction
     time and the overnight checks read when each order landed from it."""
-    clears = " ".join(f"clr_state_flag = {FLAG.format(order=o)}" for o in ALL_ORDERS)
-    body = clears
-    if order != "clear":
-        body += f" set_state_flag = {FLAG.format(order=order)}"
-    out = f"{state} = {{ {body} }}"
+    who = orderer or tag or "ROOT"
+    held = f"CONTROLLER = {{ has_war_with = {who} }}"
+    parts = []
+    for limit, pattern in ((held, FOE_FLAG), (f"NOT = {{ {held} }}", FLAG)):
+        body = " ".join(f"clr_state_flag = {pattern.format(order=o)}" for o in ALL_ORDERS)
+        if order != "clear":
+            body += f" set_state_flag = {pattern.format(order=order)}"
+        parts.append(f"if = {{ limit = {{ {limit} }} {body} }}")
+    out = f"{state} = {{ {' '.join(parts)} }}"
     if tag:
         out += f' log = "LLMB|v5|forder|tag={tag}|state={int(state)}|order={order}"'
+    return out
+
+
+def role_swap() -> list[str]:
+    """Effect lines, in the scope of a state that has just passed between enemies, that turn each
+    order's flag round: own role becomes foe role and back, so the order still means what its
+    giver meant (a hold on a state just lost is now a hold facing it). A state with both roles of
+    one order (both sides gave it) keeps both. SWAP_MARK stops the second ``if`` undoing the
+    first. has_state_flag: triggers_documentation.md:4863; set/clr_state_flag:
+    effects_documentation.md:7718 / 2833."""
+    out = []
+    for o in ALL_ORDERS:
+        own, foe = FLAG.format(order=o), FOE_FLAG.format(order=o)
+        out += [
+            f"if = {{ limit = {{ has_state_flag = {own} NOT = {{ has_state_flag = {foe} }} }} "
+            f"clr_state_flag = {own} set_state_flag = {foe} set_state_flag = {SWAP_MARK} }}",
+            f"if = {{ limit = {{ has_state_flag = {foe} NOT = {{ has_state_flag = {own} }} "
+            f"NOT = {{ has_state_flag = {SWAP_MARK} }} }} clr_state_flag = {foe} set_state_flag = {own} }}",
+            f"clr_state_flag = {SWAP_MARK}",
+        ]
     return out
 
 

@@ -64,7 +64,15 @@ Every front lever a human has, how it is reached, and what is known of whether t
 
 The model decides per sector, from the page, in one tool call: `set_sector_posture({sector:
 posture})`. A posture flags at most six states (enemy states for offensives, both sides for hold
-and careful, one own state for reserve). No division-level reasoning in the prompt.
+and careful, one own state behind the line for reserve). No division-level reasoning in the prompt.
+
+Two LLM countries on one front: every order flag has an own role (`llmb_front_<order>`, on a
+state the orderer's side holds) and a foe role (`llmb_front_<order>_foe`, on a state its enemy
+holds), chosen in script when the order lands. The ai_strategy blocks read the own role only
+where the state's controller fights the front's enemy (`CONTROLLER = { has_war_with = FROM }`)
+and the foe role only where that enemy holds it (`is_controlled_by = FROM`), so each side's AI
+obeys only its own side's postures, and an order clears only its own role. A state passing
+between enemies swaps the roles (`front_orders.role_swap`, in the reflex on_action).
 
 ## Measured offline
 

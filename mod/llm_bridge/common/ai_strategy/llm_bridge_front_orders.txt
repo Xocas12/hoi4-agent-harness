@@ -4,65 +4,73 @@
 # inbox; each block steers the front(s) a flagged state lies on. ai_strategy/_documentation.md
 # (1.20): front_control and front_unit_request take state_trigger. ratio = 0: any share of
 # the front being flagged is enough. Priority 300 sits above the game's own front plans.
+#
+# Each order has two flags (src/hoi4_harness/front_orders.py docstring): <flag> on a state
+# the orderer's side holds, <flag>_foe on a state its enemy holds. state_trigger: scope state,
+# FROM the enemy country (common/ai_strategy/_documentation.md:291), so
+#   own role: CONTROLLER = { has_war_with = FROM } (triggers_documentation.md:5100)
+#   foe role: is_controlled_by = FROM (triggers_documentation.md:5430)
+# and an enemy LLM country reading the same states matches neither. OR / AND / NOT:
+# triggers_documentation.md:7043 / 1227 / 6648.
 
 llmb_front_push = {
-	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_push } }
-	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_push } } } }
-	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_push } ratio = 0 priority = 300 ordertype = front execution_type = rush execute_order = yes manual_attack = yes }
-	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_push } value = 150 }
-	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_push } value = 300 }
-	ai_strategy = { type = force_concentration_front_factor state_trigger = { has_state_flag = llmb_front_push } ratio = 0 value = 150 }
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_push has_state_flag = llmb_front_push_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_push has_state_flag = llmb_front_push_foe } } } } }
+	ai_strategy = { type = front_control state_trigger = { OR = { AND = { has_state_flag = llmb_front_push CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_push_foe is_controlled_by = FROM } } } ratio = 0 priority = 300 ordertype = front execution_type = rush execute_order = yes manual_attack = yes }
+	ai_strategy = { type = front_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_push CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_push_foe is_controlled_by = FROM } } } value = 150 }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { OR = { AND = { has_state_flag = llmb_front_push CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_push_foe is_controlled_by = FROM } } } value = 300 }
+	ai_strategy = { type = force_concentration_front_factor state_trigger = { OR = { AND = { has_state_flag = llmb_front_push CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_push_foe is_controlled_by = FROM } } } ratio = 0 value = 150 }
 }
 
 llmb_front_exploit = {
-	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_exploit } }
-	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_exploit } } } }
-	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_exploit } ratio = 0 priority = 300 ordertype = front execution_type = rush_weak execute_order = yes manual_attack = yes }
-	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_exploit } value = 120 }
-	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_exploit } value = 400 }
-	ai_strategy = { type = force_concentration_front_factor state_trigger = { has_state_flag = llmb_front_exploit } ratio = 0 value = 200 }
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_exploit has_state_flag = llmb_front_exploit_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_exploit has_state_flag = llmb_front_exploit_foe } } } } }
+	ai_strategy = { type = front_control state_trigger = { OR = { AND = { has_state_flag = llmb_front_exploit CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_exploit_foe is_controlled_by = FROM } } } ratio = 0 priority = 300 ordertype = front execution_type = rush_weak execute_order = yes manual_attack = yes }
+	ai_strategy = { type = front_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_exploit CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_exploit_foe is_controlled_by = FROM } } } value = 120 }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { OR = { AND = { has_state_flag = llmb_front_exploit CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_exploit_foe is_controlled_by = FROM } } } value = 400 }
+	ai_strategy = { type = force_concentration_front_factor state_trigger = { OR = { AND = { has_state_flag = llmb_front_exploit CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_exploit_foe is_controlled_by = FROM } } } ratio = 0 value = 200 }
 }
 
 llmb_front_attack = {
-	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_attack } }
-	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_attack } } } }
-	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_attack } ratio = 0 priority = 300 ordertype = front execution_type = balanced execute_order = yes manual_attack = yes }
-	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_attack } value = 80 }
-	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_attack } value = 120 }
-	ai_strategy = { type = force_concentration_front_factor state_trigger = { has_state_flag = llmb_front_attack } ratio = 0 value = 60 }
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_attack has_state_flag = llmb_front_attack_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_attack has_state_flag = llmb_front_attack_foe } } } } }
+	ai_strategy = { type = front_control state_trigger = { OR = { AND = { has_state_flag = llmb_front_attack CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_attack_foe is_controlled_by = FROM } } } ratio = 0 priority = 300 ordertype = front execution_type = balanced execute_order = yes manual_attack = yes }
+	ai_strategy = { type = front_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_attack CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_attack_foe is_controlled_by = FROM } } } value = 80 }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { OR = { AND = { has_state_flag = llmb_front_attack CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_attack_foe is_controlled_by = FROM } } } value = 120 }
+	ai_strategy = { type = force_concentration_front_factor state_trigger = { OR = { AND = { has_state_flag = llmb_front_attack CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_attack_foe is_controlled_by = FROM } } } ratio = 0 value = 60 }
 }
 
 llmb_front_careful = {
-	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_careful } }
-	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_careful } } } }
-	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_careful } ratio = 0 priority = 300 ordertype = front execution_type = careful execute_order = yes manual_attack = no }
-	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_careful } value = 50 }
-	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_careful } value = 60 }
-	ai_strategy = { type = force_concentration_front_factor state_trigger = { has_state_flag = llmb_front_careful } ratio = 0 value = 20 }
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_careful has_state_flag = llmb_front_careful_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_careful has_state_flag = llmb_front_careful_foe } } } } }
+	ai_strategy = { type = front_control state_trigger = { OR = { AND = { has_state_flag = llmb_front_careful CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_careful_foe is_controlled_by = FROM } } } ratio = 0 priority = 300 ordertype = front execution_type = careful execute_order = yes manual_attack = no }
+	ai_strategy = { type = front_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_careful CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_careful_foe is_controlled_by = FROM } } } value = 50 }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { OR = { AND = { has_state_flag = llmb_front_careful CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_careful_foe is_controlled_by = FROM } } } value = 60 }
+	ai_strategy = { type = force_concentration_front_factor state_trigger = { OR = { AND = { has_state_flag = llmb_front_careful CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_careful_foe is_controlled_by = FROM } } } ratio = 0 value = 20 }
 }
 
 llmb_front_probe = {
-	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_probe } }
-	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_probe } } } }
-	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_probe } ratio = 0 priority = 300 ordertype = front execution_type = careful execute_order = yes manual_attack = yes }
-	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_probe } value = 30 }
-	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_probe } value = 40 }
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_probe has_state_flag = llmb_front_probe_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_probe has_state_flag = llmb_front_probe_foe } } } } }
+	ai_strategy = { type = front_control state_trigger = { OR = { AND = { has_state_flag = llmb_front_probe CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_probe_foe is_controlled_by = FROM } } } ratio = 0 priority = 300 ordertype = front execution_type = careful execute_order = yes manual_attack = yes }
+	ai_strategy = { type = front_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_probe CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_probe_foe is_controlled_by = FROM } } } value = 30 }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { OR = { AND = { has_state_flag = llmb_front_probe CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_probe_foe is_controlled_by = FROM } } } value = 40 }
 }
 
 llmb_front_hold = {
-	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_hold } }
-	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_hold } } } }
-	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_hold } ratio = 0 priority = 300 ordertype = front execution_type = careful execute_order = no manual_attack = no }
-	ai_strategy = { type = front_unit_request state_trigger = { has_state_flag = llmb_front_hold } value = 60 }
-	ai_strategy = { type = force_concentration_target_weight state_trigger = { has_state_flag = llmb_front_hold } value = -80 }
-	ai_strategy = { type = force_concentration_front_factor state_trigger = { has_state_flag = llmb_front_hold } ratio = 0 value = -60 }
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_hold has_state_flag = llmb_front_hold_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_hold has_state_flag = llmb_front_hold_foe } } } } }
+	ai_strategy = { type = front_control state_trigger = { OR = { AND = { has_state_flag = llmb_front_hold CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_hold_foe is_controlled_by = FROM } } } ratio = 0 priority = 300 ordertype = front execution_type = careful execute_order = no manual_attack = no }
+	ai_strategy = { type = front_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_hold CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_hold_foe is_controlled_by = FROM } } } value = 60 }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { OR = { AND = { has_state_flag = llmb_front_hold CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_hold_foe is_controlled_by = FROM } } } value = -80 }
+	ai_strategy = { type = force_concentration_front_factor state_trigger = { OR = { AND = { has_state_flag = llmb_front_hold CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_hold_foe is_controlled_by = FROM } } } ratio = 0 value = -60 }
 }
 
 llmb_front_invade = {
-	enable = { llm_bridge_is_harness = yes any_state = { has_state_flag = llmb_front_invade } }
-	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { has_state_flag = llmb_front_invade } } } }
-	ai_strategy = { type = front_control state_trigger = { has_state_flag = llmb_front_invade } ratio = 0 priority = 300 ordertype = invasion execution_type = rush execute_order = yes }
-	ai_strategy = { type = invasion_unit_request state_trigger = { has_state_flag = llmb_front_invade } value = 200 }
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_invade has_state_flag = llmb_front_invade_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_invade has_state_flag = llmb_front_invade_foe } } } } }
+	ai_strategy = { type = front_control state_trigger = { OR = { AND = { has_state_flag = llmb_front_invade CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_invade_foe is_controlled_by = FROM } } } ratio = 0 priority = 300 ordertype = invasion execution_type = rush execute_order = yes }
+	ai_strategy = { type = invasion_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_invade CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_invade_foe is_controlled_by = FROM } } } value = 200 }
 }
 
 # Reflex (front_reflex.py, llm_bridge_front_hourly): the own states next to a state just
