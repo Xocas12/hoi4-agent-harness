@@ -31,11 +31,18 @@ on_actions = {
 		}
 	}
 	# ROOT the country the operative worked in (the captor), FROM the one it worked for (05_lar:65-69).
+	# Both sides hear it: the captor ("caught") and the country whose operative is taken
+	# ("own_caught"; the operative stays in its agency, state=on_capture, so the hourly count of
+	# operatives does not drop).
 	on_operative_captured = {
 		effect = {
 			if = {
 				limit = { ROOT = { llm_bridge_is_harness = yes } }
 				log = "LLMB|v5|spy|date=[GetDateText]|tag=[ROOT.GetTag]|k=caught|other=[FROM.GetTag]"
+			}
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|spy|date=[GetDateText]|tag=[FROM.GetTag]|k=own_caught|other=[ROOT.GetTag]"
 			}
 		}
 	}

@@ -117,6 +117,25 @@ def test_the_spy_lines_become_alerts_and_news():
     assert spy_page.news(lines[2], "GER") is None   # severity 1 is not worth a chat note
 
 
+def test_an_own_operative_captured_alerts_from_the_save_and_the_mod_line():
+    # The save keeps a captured operative in its agency with state=on_capture ("on capture").
+    before = {"date": "1943.10.11", "operatives": {"Elizabeth Grenfell": "on mission"}}
+    after = {"date": "1943.10.12", "operatives": {"Elizabeth Grenfell": "on capture"}}
+    lost = spy_page.compare(before, after, "ENG")
+    assert [a.kind for a in lost] == ["operative_lost"] and "on capture" in lost[0].text
+    assert spy_page.compare(after, after, "ENG") == []
+    # The mod logs the harness's own operative taken (FROM = the harness on on_operative_captured).
+    on_actions = spy_page.mod_texts()["common/on_actions/llm_bridge_spy_on_actions.txt"]
+    block = on_actions.split("on_operative_captured = {", 1)[1].split("\n\t}\n", 1)[0]
+    assert ("limit = { FROM = { llm_bridge_is_harness = yes } }" in block
+            and "|tag=[FROM.GetTag]|k=own_caught|other=[ROOT.GetTag]" in block)
+    line = "LLMB|v5|spy|date=1943.10.12|tag=ENG|k=own_caught|other=GER"
+    alerts = spy_page.detect_lines([line], "ENG")
+    assert [(a.kind, a.severity) for a in alerts] == [("spy_own_caught", 3)]
+    assert alerts[0].text == "GER captured one of your operatives"
+    assert spy_page.detect_lines([line], "GER") == []
+
+
 # --- the levers that used to be refused -----------------------------------------------------
 
 

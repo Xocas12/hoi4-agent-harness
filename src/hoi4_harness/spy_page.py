@@ -195,8 +195,9 @@ register_page(PAGE, render)
 
 # --- alerts --------------------------------------------------------------------------------------
 
-#: Statuses of an operative that mean it is out of play.
-_LOST = ("captured", "killed", "dead", "harmed", "hiding")
+#: Statuses of an operative that mean it is out of play. "capture" covers the save's own
+#: ``state=on_capture`` (read as "on capture": a captured operative stays listed in its agency).
+_LOST = ("capture", "killed", "dead", "harmed", "hiding")
 
 
 def snapshot(ctx) -> dict:
@@ -302,6 +303,7 @@ LINE_KINDS = {
     "spotted": (2, "your operative was spotted on a mission in {other}"),
     "detected": (2, "your operative was detected during an operation against {other}"),
     "caught": (2, "you caught an operative of {other}"),
+    "own_caught": (3, "{other} captured one of your operatives"),
     "killed": (2, "an operative of yours was killed (by {other})"),
     "op_done": (2, "operation finished against {other}"),
     "decrypted": (2, "cipher of {other} fully decrypted"),
@@ -467,11 +469,18 @@ on_actions = {{
 		}}
 	}}
 	# ROOT the country the operative worked in (the captor), FROM the one it worked for (05_lar:65-69).
+	# Both sides hear it: the captor ("caught") and the country whose operative is taken
+	# ("own_caught"; the operative stays in its agency, state=on_capture, so the hourly count of
+	# operatives does not drop).
 	on_operative_captured = {{
 		effect = {{
 			if = {{
 				limit = {{ ROOT = {{ llm_bridge_is_harness = yes }} }}
 				log = "{_LOGP}|tag=[ROOT.GetTag]|k=caught|other=[FROM.GetTag]"
+			}}
+			if = {{
+				limit = {{ FROM = {{ llm_bridge_is_harness = yes }} }}
+				log = "{_LOGP}|tag=[FROM.GetTag]|k=own_caught|other=[ROOT.GetTag]"
 			}}
 		}}
 	}}
