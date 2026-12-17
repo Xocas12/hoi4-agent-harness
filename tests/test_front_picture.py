@@ -116,7 +116,9 @@ def test_the_mod_prints_what_the_reader_parses():
     text = (MOD / "common" / "scripted_effects" / "llm_bridge_divisions.txt").read_text(encoding="utf-8")
     div_log = re.search(r'log = "(LLMB\|v\d+\|div\|[^"]+)"', text).group(1)
     fields = re.findall(r"\|(\w+)=\[", div_log)
-    assert fields == ["tag", "state", "ctl", "own", "own_weak", "foe", "foe_weak"]
+    # owner, core and cont are the live front tier's additive fields (live_front.py); logtail
+    # reads the first seven and ignores the rest.
+    assert fields == ["tag", "state", "ctl", "own", "own_weak", "foe", "foe_weak", "owner", "core", "cont"]
     assert f"LLMB|v{SCHEMA_VERSION}|divend|tag=" in text
     # Nothing here may rely on a location the division scope does not have.
     code = " ".join(line.split("#", 1)[0] for line in text.splitlines())

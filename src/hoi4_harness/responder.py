@@ -1,0 +1,813 @@
+"""One LLM country in a running game: chat, plan jobs and wakes (Track 3, the integrator).
+
+``hoi4-harness baked --chat`` runs one ``Responder`` per AI country (play_session starts one
+process per tag, scripts/overnight.py ``stack`` does the same in the rig). It ties the tracks
+together:
+
+* **Chat** (Track 2 + 4): a persistent ``ClaudeSession`` (haiku) per country, ``cwd`` the
+  country's world tree (world_file.TREE_ROOT), answering with CHAT_SCHEMA, with the chat tools
+  (ToolHost toolset ``chat`` over MCP). Only direct and faction lines wake it
+  (``ChatChannel.wakes`` + chat_policy); the prompt names the real sender. The typing indicator is
+  set while it drafts; a holding line goes to the person when the answer is slow. Replies go
+  through ``ChatChannel.send_many`` with the policy; a refusal comes back to the model in the same
+  loop (one retry), and later ones in the next prompt.
+* **Plan jobs**: ``wants_plan_change`` (or a slow answer, or a wake) queues a background job, one
+  at a time with the reasons coalesced: a ``ClaudeSession`` (sonnet) with the plan tools
+  (toolset ``plan``) and PLAN_SCHEMA. What it staged is delivered (below) and installed; its
+  follow-up line to whoever asked says what really happened, from the tool results.
+* **Wakes**: the world tree's alerts (Track 1) and the line detectors of Tracks 8/9 (navy, air,
+  spy, DLC) at severity >= 2, debounced, and new ``evt``/``ctl`` lines touching this country,
+  the other players or its faction, wake the plan job (and a speak-first chat turn for an urgent
+  one or a war/relations change). The model is told what changed (``changes_since``) and may act,
+  speak or ignore it. The monthly offer to speak first (baked.time_to_speak) stays.
+* **Delivery** (Track 5): an always-rule staged by either job goes through ``baked.Delivery``:
+  the live channel when ``--live-channel`` is set and the channel is ready, otherwise the plan
+  for the next launch (logged, and the result text says which).
+
+Nothing here launches the game, and nothing touches the playset: the mod dir and the harness
+home are the rig's (``-userdir`` and HOI4_HARNESS_HOME).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import alerts as alerts_mod
+from . import baked, tools
+from .chat import FACTION, MAX_CHARS, AlertFeed, Factions, Typing
+
+#: A chat answer is due in this many seconds (the person is waiting); a holding line goes to
+#: the person after HOLD_SECONDS.
+CHAT_DEADLINE_S = 25.0
+HOLD_SECONDS = 12.0
+CHAT_MAX_TURNS = 6
+#: A plan job's deadline: it reads the tree and checks orders, which takes minutes.
+PLAN_DEADLINE_S = 600.0
+PLAN_MAX_TURNS = 40
+#: The same alert (kind and subject) wakes the model at most once in this many real seconds.
+DEBOUNCE_SECONDS = 600.0
+#: Debounced alert texts kept for the next plan job's reasons.
+HELD_BACK_KEPT = 20
+#: The chat lines a prompt carries (newest last).
+HISTORY_LINES = 20
+#: Loop guard: at most this many speak-first turns per real hour.
+SPEAKS_PER_HOUR = 4
+HOLDING_LINE = "Give me a moment, I'm looking into it and will answer properly shortly."
+
+_EVT = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|kind=(?P<k>\d+)")
+_CTL = re.compile(r"LLMB\|v\d+\|ctl\|state=(?P<state>\d+)\|to=(?P<to>[A-Z0-9]{3})\|from=(?P<frm>[A-Z0-9]{3})"
+                  r"(?:\|owner=(?P<owner>[A-Z0-9]{3}))?")
+#: evt kinds that are a war or a relations change (baked._WAR_KINDS): a speak-first turn too.
+_RELATION_KINDS = frozenset({"1", "2", "21", "23", "24", "25"})
+
+
+@dataclass
+class Job:
+    """What the plan job is asked to do: the reasons (coalesced) and who to tell after."""
+
+    reasons: list[str] = field(default_factory=list)
+    reply_to: list[str] = field(default_factory=list)
+    alerts: list = field(default_factory=list)
+
+
+@dataclass
+class TurnResult:
+    sent: list = field(default_factory=list)
+    refused: list = field(default_factory=list)
+    applied: list[str] = field(default_factory=list)
+    timed_out: bool = False
+    error: str = ""
+    queued_plan: bool = False
+
+
+def _is_tag(party: str) -> bool:
+    return bool(re.fullmatch(r"[A-Z][A-Z0-9]{2}", party or ""))
+
+
+def _parse_answer(reply) -> dict | None:
+    if reply is None:
+        return None
+    if isinstance(getattr(reply, "structured", None), dict):
+        return reply.structured
+    text = getattr(reply, "text", "") or ""
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet", log=None):
+    """``factory(role, system_file, cwd, schema, mcp_config)`` -> a ClaudeSession."""
+
+    def make(role: str, system_file: Path, cwd: Path, schema: dict, mcp_config: Path | None):
+        from .agent.llm.claude_session import READ_TOOLS, ClaudeSession
+
+        chat = role == "chat"
+        return ClaudeSession(chat_model if chat else plan_model, system_file, cwd,
+                             tools=READ_TOOLS, json_schema=schema,
+                             max_turns=CHAT_MAX_TURNS if chat else PLAN_MAX_TURNS,
+                             mcp_config=mcp_config, effort="low" if chat else "medium", log=log)
+
+    return make
+
+
+class Responder:
+    """One AI country's chat, plan jobs and wakes. ``tick()`` once every couple of seconds."""
+
+    def __init__(self, tag: str, *, chat, policy, run_dir: Path, tree_dir: Path, plan: dict,
+                 channel, mod_dir: Path | None = None, person: str | None = None,
+                 llm_tags=(), sight=None, news=None, delivery: baked.Delivery | None = None,
+                 session_factory: Callable | None = None, typing: Typing | None = None,
+                 feed: AlertFeed | None = None, factions: Factions | None = None,
+                 instructions: str | None = None, mcp: bool = True, send_map: bool = False,
+                 chat_deadline_s: float = CHAT_DEADLINE_S, hold_s: float = HOLD_SECONDS,
+                 plan_deadline_s: float = PLAN_DEADLINE_S, debounce_s: float = DEBOUNCE_SECONDS,
+                 threaded: bool = True, live: bool = False, log: Callable[[str], None] | None = None,
+                 clock: Callable[[], float] = time.time):
+        self.tag = tag.upper()
+        self.person = person.upper() if person else None
+        self.llm_tags = [t.upper() for t in llm_tags if t and t.upper() != self.tag]
+        self.chat, self.policy = chat, policy
+        self.run_dir, self.tree_dir = Path(run_dir), Path(tree_dir)
+        self.plan = plan or {"rules": []}
+        self.channel, self.mod_dir = channel, Path(mod_dir) if mod_dir else None
+        self.sight, self.news = sight, news
+        self.delivery = delivery or baked.Delivery(self.tag, run_dir=self.run_dir)
+        self.typing = typing or Typing()
+        self.feed = feed or AlertFeed()
+        self.factions = factions or Factions()
+        self.instructions = instructions
+        self.send_map = send_map
+        self.chat_deadline_s, self.hold_s = chat_deadline_s, hold_s
+        self.plan_deadline_s = plan_deadline_s
+        self.threaded = threaded
+        self.live = live
+        self._log = log or (lambda message: None)
+        self.clock = clock
+        self.debounce = alerts_mod.Debounce(debounce_s, clock=clock)
+        self._standing: dict[str, int] = {}
+        #: Texts of alerts the debounce held back since the last plan job (oldest first).
+        self.held_back: list[str] = []
+        self._plan_lock = threading.RLock()
+        self._job_lock = threading.Lock()
+        self._job: Job | None = None
+        self._job_thread: threading.Thread | None = None
+        #: Lines the policy refused or the harness could not send, for the next chat prompt.
+        self.feedback: list[str] = []
+        #: What the plan job did last (its follow-up), for the next chat prompt.
+        self.plan_news: list[str] = []
+        self.notes: list[str] = []
+        self.speaks: list[float] = []
+        self.asked_at = clock()
+        self.asked_month = getattr(news, "month", None)
+        self.month: tuple | None = None
+        self.turns: list[dict] = []          # a record of every model turn (tests, the log)
+        self.tree_dir.mkdir(parents=True, exist_ok=True)
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        compile_fn = self._compile
+        live_fn = self.delivery.live_ready
+        look = sight.lookup if sight is not None else None
+        self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
+                                        say_fn=self._check_say, live=live_fn, log=self._log)
+        self.plan_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
+                                        say_fn=self._check_say, live=live_fn, log=self._log)
+        self.servers: list = []
+        configs: dict[str, Path | None] = {"chat": None, "plan": None}
+        if mcp:
+            for role, host in (("chat", self.chat_host), ("plan", self.plan_host)):
+                server = tools.ToolServer(host, toolset=role)
+                self.servers.append(server)
+                configs[role] = tools.make_mcp_config(self.run_dir, self.tag, server, toolset=role)
+        try:
+            tools.write_reference(self.tree_dir, self.tag)
+        except Exception as exc:  # noqa: BLE001 - the reference is a help, never a blocker
+            self._log(f"responder {self.tag}: reference files: {exc}")
+        factory = session_factory or default_session_factory(log=self._log)
+        self.chat_session = factory("chat", self._write_system("chat"), self.tree_dir,
+                                    tools.CHAT_SCHEMA, configs["chat"])
+        self.plan_session = factory("plan", self._write_system("plan"), self.tree_dir,
+                                    tools.PLAN_SCHEMA, configs["plan"])
+
+    # --- the system prompts ------------------------------------------------------------------
+
+    def _parties(self) -> str:
+        who = []
+        if self.person:
+            who.append(f"a person plays {self.person} and reads the chat as \"person\"")
+        else:
+            who.append("no person plays in this game (only LLM countries)")
+        if self.llm_tags:
+            who.append("the other LLM-played countries are " + ", ".join(self.llm_tags))
+        return "; ".join(who)
+
+    def system_text(self, role: str) -> str:
+        common = (
+            f"You play {self.tag} in a game of Hearts of Iron IV, as a player would: {self._parties()}. "
+            "Your working folder is your country's view of the world, kept up to date by the "
+            "harness and limited to what your country can know: INDEX.md first, then the files it "
+            "names, the reference/ folder (orders.md, conditions.md, cannot_do.md), views/ and "
+            "maps/. Read them with paths relative to this folder (INDEX.md, reference/orders.md), "
+            "never with a leading slash or an absolute path.\n\n"
+            "You steer the country with rules: when a condition holds, orders run. Use the tools "
+            "(mcp__hoi4__*): check_order and the order tools check an order, add_rule stages a rule, "
+            "drop_rule takes one out, plan shows the plan in force. A staged rule is not done: "
+            "an always-rule may run within a game hour through the live channel, otherwise it "
+            "takes effect at the next launch; the harness tells you which happened. Never claim an "
+            "order is done before you are told it ran.\n\n"
+            f"Chat: a message goes to person, global (everyone reads it), a country tag (a private "
+            f"line) or faction:<id> (your faction's members), at most {MAX_CHARS} characters. Talk "
+            "binds nothing, what you do counts; others may bluff as you may. Two LLM countries get "
+            "only a few lines each before one of them has to act, and every country has a small "
+            "daily allowance of lines (replies to the person are free): say what matters.")
+        if role == "chat":
+            body = (
+                "\n\nYou are woken when someone writes to you directly or to your faction, or when "
+                "something happened in the game. Answer quickly; for anything that needs a real "
+                "look at the war or a bigger change of plan, set wants_plan_change and a planning "
+                "turn follows in the background. Reply with the JSON object the schema asks for: "
+                "messages ([] to stay quiet), wants_plan_change, and optionally rules/drop for a "
+                "small change you are sure of.")
+        else:
+            body = (
+                "\n\nThis is a planning turn: read what you need, check orders, and stage the rules "
+                "you want (add_rule) or put them in the answer's rules; drop what no longer serves. "
+                "Reply with the JSON object the schema asks for: rules (added or changed only), "
+                "drop, summary (your whole plan in a few sentences), and messages (optional; [] to "
+                "say nothing; whoever asked is told what happened by the harness).")
+        extra = f"\n\nBefore the game the player told you:\n{self.instructions}" if self.instructions else ""
+        return common + body + extra
+
+    def _write_system(self, role: str) -> Path:
+        path = self.run_dir / f"system_{self.tag}_{role}.md"
+        path.write_text(self.system_text(role), encoding="utf-8")
+        return path
+
+    # --- compiling -----------------------------------------------------------------------------
+
+    def _compile(self, tag: str, order: dict) -> dict:
+        return baked.compile_order(tag, order, self.channel)
+
+    def _watch(self) -> tuple[str, ...]:
+        return (self.person,) if self.person else ()
+
+    def _check_say(self, tag: str, say: dict) -> dict:
+        refused: list[str] = []
+        tags = getattr(getattr(self.channel, "index", None), "tags", None)
+        baked._compile_says({"says": [say]}, tag, tags, self._watch(), refused, [])
+        return {"refused": True, "reason": "; ".join(refused)} if refused else {"accepted": True}
+
+    # --- the plan: deliver, install, save ------------------------------------------------------
+
+    def apply(self, host: tools.ToolHost, why: str = "") -> list[str]:
+        """Deliver and install what ``host`` staged this turn. Returns one line per thing that
+        happened (delivered live, into the plan, refused), the follow-up's facts."""
+        changes = host.changes()
+        report = [f"refused: {r}" for r in host.refused]
+        if not (changes["rules"] or changes["drop"] or changes["say"]):
+            return report
+        with self._plan_lock:
+            rules: list[dict] = []
+            for rule in changes["rules"]:
+                if baked.live_eligible(rule) and rule.get("do"):
+                    # Through Delivery even when the channel is not ready: its fallback to the
+                    # plan is then logged (deliver.jsonl and the console) like any other.
+                    kept, results = baked.deliver_rule(self.delivery, rule)
+                    report += [f"rule {rule['id']}: {r.text}" for r in results]
+                    rules.append(kept)
+                else:
+                    report.append(f"rule {rule['id']}: goes into the plan; it takes effect at the "
+                                  "next launch (it has a condition or repeats, so the game checks "
+                                  "it every hour)")
+                    rules.append(rule)
+            for rid in changes["drop"]:
+                report.append(f"rule {rid}: dropped from the plan (from the next launch)")
+            says = {str(s.get("id")): s for s in self.plan.get("says") or [] if isinstance(s, dict)}
+            for say in changes["say"]:
+                says[str(say.get("id"))] = say
+                report.append(f"say {say.get('id')}: staged into the plan (next launch)")
+            plan = {**self.plan,
+                    "rules": baked.merge_rules(self.plan.get("rules") or [], rules, changes["drop"]),
+                    "says": list(says.values())}
+            compiled = baked.compile_plan(plan, self.tag, self.channel, self._watch())
+            report += [f"left out of the plan: {r}" for r in compiled.refused]
+            self.plan = plan
+            if self.mod_dir is not None:
+                baked.install(compiled, self.mod_dir, self.tag)
+                if self.live:
+                    baked.write_live_files(self.mod_dir, self.tag,
+                                           getattr(self.channel, "index", None), plan)
+            baked.save(self.run_dir, plan, compiled)
+        self.policy.record_act(self.tag, why or "plan revised", self._date())
+        self._push(f"{self.tag}: " + "; ".join(report)[:400], "plan", audience="spectate")
+        return report
+
+    # --- helpers -------------------------------------------------------------------------------
+
+    def _date(self) -> str | None:
+        return getattr(self.news, "date", None)
+
+    def _push(self, text: str, kind: str, severity: str = "info", audience: str = "spectate") -> None:
+        try:
+            self.feed.push(self.tag, kind, text, severity=severity, date=self._date(),
+                           audience=audience)
+        except (OSError, ValueError, TimeoutError):
+            pass
+
+    def _faction_members(self) -> dict[str, list[str]]:
+        return {c: list(row.get("members") or []) for c, row in self.factions.all().items()
+                if isinstance(row, dict)}
+
+    def _history(self) -> list[str]:
+        return [m.line() for m in self.chat.log.visible_to(self.tag)][-HISTORY_LINES:]
+
+    def _tree_text(self, role: str) -> str:
+        tree = getattr(self.sight, "tree", None) if self.sight is not None else None
+        parts = []
+        if tree is not None:
+            index = tree.index_text(role)
+            changed = tree.changes_since(role)
+            if changed:
+                parts.append("Changed since you last looked:\n" + changed)
+            if index:
+                parts.append(index)
+        else:
+            index = self.tree_dir / "INDEX.md"
+            if index.exists():
+                parts.append("Read INDEX.md first (it is in your working folder).")
+        return "\n\n".join(parts)
+
+    def _mark_read(self, role: str) -> None:
+        tree = getattr(self.sight, "tree", None) if self.sight is not None else None
+        if tree is not None:
+            try:
+                tree.mark_read(role)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _images(self) -> list[Path]:
+        if not self.send_map:
+            return []
+        maps = self.tree_dir / "maps"
+        out = []
+        for pattern in ("*control*.png", "*momentum*.png"):
+            out += sorted(maps.glob(pattern))[:1]
+        return out
+
+    def _label(self, party: str) -> str:
+        if party == "person":
+            return f"the person (playing {self.person})" if self.person else "the person"
+        if party in self.llm_tags:
+            return f"{party} (an LLM-played country)"
+        if party.startswith(FACTION):
+            return f"your faction channel {party}"
+        return party
+
+    def _feedback_text(self) -> str:
+        lines = []
+        if self.feedback:
+            lines.append("Not sent last time (fix or drop): " + "; ".join(self.feedback[-6:]))
+        if self.plan_news:
+            lines.append("Your planning turn reported: " + "; ".join(self.plan_news[-8:]))
+        return "\n".join(lines)
+
+    def _send(self, messages) -> tuple[list, list]:
+        results = self.chat.send_many(self.tag, messages or [], self.policy, self._date(),
+                                      self._faction_members())
+        sent = [r for r in results if r.ok]
+        refused = [r for r in results if not r.ok]
+        return sent, refused
+
+    # --- the chat turn ---------------------------------------------------------------------------
+
+    def chat_turn(self) -> TurnResult | None:
+        """Answer the lines that wake this country. None when nothing woke it."""
+        waking = self.chat.wakes(policy=self.policy)
+        if not waking:
+            return None
+        visible = self.chat.log.visible_to(self.tag)
+        self.chat.shown = visible[-1].id if visible else self.chat.seen
+        senders = []
+        for m in waking:
+            party = m.to if m.to.startswith(FACTION) else m.frm
+            if party not in senders:
+                senders.append(party)
+        lines = [f"- {self._label(m.frm)} wrote to "
+                 f"{'you' if m.to == self.tag else self._label(m.to)}: {m.text}" for m in waking]
+        prompt = (
+            f"New messages for {self.tag} ({self._date() or 'date unknown'}):\n" + "\n".join(lines)
+            + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
+            + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
+            + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}"
+            + ("\n\n" + self._tree_text("chat") if self._tree_text("chat") else "")
+            + "\n\nAnswer the messages (to the sender's tag, person, or the faction channel they "
+              "used), or stay quiet. Reply with the JSON object.")
+        return self._turn(prompt, senders, kind="reply")
+
+    def speak_turn(self, reasons: list[str]) -> TurnResult | None:
+        """Nobody wrote: something happened. The model may speak, act or ignore it."""
+        now = self.clock()
+        self.speaks = [t for t in self.speaks if now - t < 3600]
+        if len(self.speaks) >= SPEAKS_PER_HOUR:
+            return None
+        self.speaks.append(now)
+        visible = self.chat.log.visible_to(self.tag)
+        self.chat.shown = visible[-1].id if visible else self.chat.seen
+        prompt = (
+            f"Nobody wrote to you, but this happened ({self._date() or 'date unknown'}):\n- "
+            + "\n- ".join(reasons[:20])
+            + ("\n\nThe chat so far (newest last):\n" + "\n".join(self._history()) if visible
+               else "\n\nNobody has written in the chat yet.")
+            + ("\n\n" + self._tree_text("chat") if self._tree_text("chat") else "")
+            + "\n\nYou may write to someone, ask for a planning turn (wants_plan_change), or do "
+              "nothing (messages []). Most of the time a player stays quiet. Reply with the JSON "
+              "object.")
+        return self._turn(prompt, [], kind="speak")
+
+    def _turn(self, prompt: str, senders: list[str], kind: str) -> TurnResult:
+        result = TurnResult()
+        to = senders[0] if senders else "global"
+        if senders:
+            try:
+                self.typing.set(self.tag, to)
+            except (OSError, TimeoutError):
+                pass
+        held = {"sent": False}
+
+        def hold() -> None:
+            if "person" in senders and not held["sent"]:
+                held["sent"] = True
+                self._send([{"to": "person", "text": HOLDING_LINE}])
+
+        try:
+            reply = self.chat_session.ask(prompt, self._images(), deadline_s=self.chat_deadline_s,
+                                          hold_s=self.hold_s if "person" in senders else None,
+                                          on_hold=hold)
+        finally:
+            try:
+                self.typing.clear(self.tag)
+            except (OSError, TimeoutError):
+                pass
+        self.chat.mark_seen()
+        self.turns.append({"role": "chat", "kind": kind, "prompt": prompt, "senders": senders,
+                           "timed_out": getattr(reply, "timed_out", False)})
+        self.feedback = []
+        if getattr(reply, "timed_out", False):
+            result.timed_out = True
+            hold()
+            self.queue_plan(f"you were slow to answer {', '.join(senders) or 'a wake'}; "
+                            "answer them now", reply_to=senders)
+            result.queued_plan = True
+            self._log(f"responder {self.tag}: chat turn timed out; plan job queued")
+            return result
+        if getattr(reply, "is_error", False):
+            result.error = getattr(reply, "error", "") or "error"
+            self._log(f"responder {self.tag}: chat turn failed: {result.error}")
+            return result
+        answer = _parse_answer(reply) or {"messages": [], "wants_plan_change": False}
+        self.chat_host.stage(answer)
+        result.sent, result.refused = self._send(answer.get("messages"))
+        fixable = [r for r in result.refused if "limit" not in r.reason]
+        if fixable:
+            again = self.chat_session.ask(
+                "These messages were not sent:\n- " + "\n- ".join(
+                    f"to {r.to or '?'}: {r.reason}" for r in fixable)
+                + "\nReply with the JSON object again: the messages fixed, or [] to drop them.",
+                deadline_s=self.chat_deadline_s)
+            fixed = _parse_answer(again)
+            if fixed:
+                sent2, refused2 = self._send(fixed.get("messages"))
+                result.sent += sent2
+                result.refused = [r for r in result.refused if r not in fixable] + refused2
+        self.feedback = [f"to {r.to}: {r.reason}" for r in result.refused]
+        result.applied = self.apply(self.chat_host, f"chat {kind}")
+        self.chat_host.reset()
+        self.plan_news = []
+        self._mark_read("chat")
+        if answer.get("wants_plan_change"):
+            asked = "; ".join(f"{self._label(s)}" for s in senders) or "the game"
+            self.queue_plan(f"you asked for a planning turn after talking with {asked}",
+                            reply_to=senders)
+            result.queued_plan = True
+        for sent in result.sent:
+            self._log(f"{self.tag} -> {sent.message.to}: {sent.message.text}")
+        return result
+
+    # --- the plan job --------------------------------------------------------------------------
+
+    def queue_plan(self, reason: str, reply_to=(), alerts=()) -> None:
+        with self._job_lock:
+            if self._job is None:
+                self._job = Job()
+            if reason not in self._job.reasons:
+                self._job.reasons.append(reason)
+            for party in reply_to:
+                if party not in self._job.reply_to:
+                    self._job.reply_to.append(party)
+            self._job.alerts += list(alerts)
+            running = self._job_thread is not None and self._job_thread.is_alive()
+        if not self.threaded:
+            return
+        if not running:
+            self._job_thread = threading.Thread(target=self._run_jobs, daemon=True,
+                                                name=f"plan-job-{self.tag}")
+            self._job_thread.start()
+
+    def _take_job(self) -> Job | None:
+        with self._job_lock:
+            job, self._job = self._job, None
+            return job
+
+    def _run_jobs(self) -> None:
+        while True:
+            job = self._take_job()
+            if job is None:
+                return
+            try:
+                self.plan_job(job)
+            except Exception as exc:  # noqa: BLE001 - a failed job must not end the responder
+                self._log(f"responder {self.tag}: plan job failed: {type(exc).__name__}: {exc}")
+
+    def run_pending_job(self) -> TurnResult | None:
+        """Run the queued plan job in this thread (threaded=False, the tests)."""
+        job = self._take_job()
+        return self.plan_job(job) if job is not None else None
+
+    def wait_jobs(self, timeout: float = 30.0) -> None:
+        thread = self._job_thread
+        if thread is not None:
+            thread.join(timeout)
+
+    def plan_job(self, job: Job) -> TurnResult:
+        result = TurnResult()
+        held, self.held_back = list(self.held_back), []
+        if held:
+            job.reasons.append("also seen since the last wake (not woken for again): "
+                               + "; ".join(held))
+        rules = json.dumps(self.plan.get("rules") or [], ensure_ascii=False)
+        prompt = (
+            f"Planning turn for {self.tag} ({self._date() or 'date unknown'}). Why now:\n- "
+            + "\n- ".join(job.reasons)
+            + (("\n\nAlerts:\n- " + "\n- ".join(a.line() for a in job.alerts[:20])) if job.alerts else "")
+            + "\n\nThe chat (newest last):\n" + ("\n".join(self._history()) or "(empty)")
+            + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}"
+            + ("\n\n" + self._tree_text("plan") if self._tree_text("plan") else "")
+            + "\n\nRead what you need, check and stage your rules, and reply with the JSON object.")
+        reply = self.plan_session.ask(prompt, self._images(), deadline_s=self.plan_deadline_s)
+        self.turns.append({"role": "plan", "prompt": prompt, "reasons": list(job.reasons),
+                           "timed_out": getattr(reply, "timed_out", False)})
+        if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
+            result.timed_out = bool(getattr(reply, "timed_out", False))
+            result.error = getattr(reply, "error", "") or ("timed out" if result.timed_out else "error")
+            self.plan_host.reset()
+            self._log(f"responder {self.tag}: plan job: {result.error}")
+            if job.reply_to:
+                self._follow_up(job, ["my planning turn did not finish; nothing changed yet"])
+            return result
+        answer = _parse_answer(reply) or {"rules": [], "summary": ""}
+        self.plan_host.stage(answer)
+        calls = [f"{name}: {'refused' if out.is_error else 'ok'}" for name, _a, out in self.plan_host.calls
+                 if name not in ("plan", "look")]
+        result.applied = self.apply(self.plan_host, "plan job")
+        if answer.get("summary"):
+            with self._plan_lock:
+                self.plan = {**self.plan, "summary": str(answer["summary"])}
+        self.plan_host.reset()
+        self._mark_read("plan")
+        result.sent, result.refused = self._send(answer.get("messages"))
+        self.feedback += [f"to {r.to}: {r.reason}" for r in result.refused]
+        facts = result.applied or (["checked orders, changed nothing"] if calls else
+                                   ["no change to the plan"])
+        self.plan_news = facts
+        if job.reply_to:
+            self._follow_up(job, facts)
+        return result
+
+    def _follow_up(self, job: Job, facts: list[str]) -> None:
+        """One line to whoever asked, with what really happened (the tool and delivery results)."""
+        text = "Update on my orders: " + "; ".join(facts)
+        if len(text) > MAX_CHARS:
+            text = text[:MAX_CHARS - 1] + "…"
+        exempt = getattr(self.policy, "exempt", None)
+        for party in job.reply_to:
+            # Not through the line allowance: the asker is owed what really happened, and a
+            # country that answered one DM had already spent its day's lines (12-17 GER run).
+            results = self.chat.send_many(self.tag, [{"to": party, "text": text}], None,
+                                          self._date(), self._faction_members())
+            for r in results:
+                if not r.ok:
+                    self.feedback.append(f"to {r.to}: {r.reason}")
+                elif exempt is not None:
+                    exempt.add(r.message.id)
+
+    # --- wakes from the game ---------------------------------------------------------------------
+
+    def interest(self) -> set[str]:
+        tags = {self.tag, *self.llm_tags}
+        if self.person:
+            tags.add(self.person)
+        for channel in self.factions.of(self.tag):
+            tags |= set(self.factions.members(channel))
+        return tags
+
+    def line_alerts(self, lines: list[str]) -> list:
+        """The Tracks 8/9 line detectors, the say lines and the evt/ctl lines touching us."""
+        out = []
+        date = self._date() or ""
+        try:
+            from . import air_page, dlc_page, navy_page, spy_page
+
+            for line in lines:
+                out += navy_page.alerts_from_line(line, self.tag, date)
+                out += air_page.alerts_from_line(line, self.tag, date)
+            out += spy_page.detect_lines(lines, self.tag)
+            out += dlc_page.detect_lines(lines, self.tag)
+        except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
+            self._log(f"responder {self.tag}: line detectors: {exc}")
+        from . import say_rules
+
+        interest = self.interest()
+        for line in lines:
+            fired = say_rules.fired(line)
+            if fired and fired.get("tag") == self.tag:
+                self._push(f"{self.tag} said by event to {fired.get('to')}: rule {fired.get('id')}",
+                           "say", audience="person" if fired.get("to") == self.person else "spectate")
+            if m := _EVT.search(line):
+                if m["a"] in interest or m["b"] in interest:
+                    kind = m["k"]
+                    text = (baked._WAR_KINDS.get(kind, "{a} and {b}: event kind " + kind)
+                            .format(a=m["a"], b=m["b"]))
+                    sev = alerts_mod.URGENT if kind == "1" and self.tag in (m["a"], m["b"]) else (
+                        alerts_mod.WAKE if kind in _RELATION_KINDS else alerts_mod.NOTE)
+                    out.append(alerts_mod.Alert("evt" if kind not in _RELATION_KINDS else "relations",
+                                                sev, self.tag, text, date, f"evt|{kind}|{m['a']}|{m['b']}"))
+            elif m := _CTL.search(line):
+                touched = {m["to"], m["frm"], m["owner"] or ""} & interest
+                if touched:
+                    lost = m["frm"] == self.tag or m["owner"] == self.tag
+                    out.append(alerts_mod.Alert(
+                        "control", alerts_mod.WAKE, self.tag,
+                        f"state {m['state']} went from {m['frm']} to {m['to']}"
+                        + (" (yours)" if lost else ""), date,
+                        # Per state: a second state lost to the same enemy minutes later is
+                        # news of its own, not a repeat of the first (12-17 review).
+                        f"ctl|{m['state']}|{m['frm']}|{m['to']}"))
+        return out
+
+    def _hold_back(self, held: list) -> None:
+        """Alerts the debounce held back (their key woke the model lately): not a wake of their
+        own, but the next plan job reads their text, so nothing seen is lost."""
+        known = set(self.held_back)
+        for a in held:
+            if a.text not in known:
+                self.held_back.append(a.text)
+                known.add(a.text)
+        del self.held_back[:-HELD_BACK_KEPT]
+
+    def _new_standing(self, tree_alerts: list) -> list:
+        """The tree's alerts hold while their condition holds (a silent log, a pocket): one wakes
+        the model when it appears or its severity rises, not again every DEBOUNCE_SECONDS while
+        it stands."""
+        now = {a.ident: a.severity for a in tree_alerts}
+        fresh = [a for a in tree_alerts if a.severity > self._standing.get(a.ident, 0)]
+        self._standing = now
+        return fresh
+
+    def tick(self) -> dict:
+        """One pass: the log tail (tree, detectors, wakes), the chat, the monthly offer."""
+        out: dict = {"chat": None, "woke": [], "speak": None}
+        lines: list[str] = []
+        if self.news is not None:
+            self.notes += self.news.read()
+            lines = list(getattr(self.news, "lines", []) or [])
+            if self.news.month and self.news.month != self.month:
+                self.month = self.news.month
+                label = f"{self.month[0]}-{self.month[1]:02d}"
+                for session in (self.chat_session, self.plan_session):
+                    try:
+                        session.new_month(label)
+                    except Exception:  # noqa: BLE001
+                        pass
+        if self.sight is not None:
+            self.notes += self.sight.watch.news() if hasattr(self.sight, "watch") else []
+        found = self._new_standing(list(self.sight.on_log_lines(lines))) if self.sight is not None else []
+        found += self.line_alerts(lines)
+        woke = self.debounce.wake(found, alerts_mod.WAKE)
+        out["woke"] = woke
+        self._hold_back([a for a in found if a.severity >= alerts_mod.WAKE
+                         and not any(a is w for w in woke)])
+        if woke:
+            for a in woke:
+                self._push(f"{self.tag}: {a.text}", a.kind,
+                           "urgent" if a.severity >= alerts_mod.URGENT else "warn", "spectate")
+            self.queue_plan("something happened in the game: "
+                            + "; ".join(a.text for a in woke[:6]), alerts=woke)
+        out["chat"] = self.chat_turn()
+        if out["chat"] is not None:
+            self.notes, self.asked_at, self.asked_month = [], self.clock(), getattr(self.news, "month", None)
+        urgent = [a for a in woke if a.severity >= alerts_mod.URGENT or a.kind == "relations"]
+        month = getattr(self.news, "month", None)
+        if urgent:
+            out["speak"] = self.speak_turn([a.text for a in urgent])
+        elif month and baked.time_to_speak(self.notes, month, self.asked_month,
+                                          self.clock() - self.asked_at):
+            out["speak"] = self.speak_turn(self.notes[-20:] or ["nothing in particular for a while"])
+            self.notes, self.asked_at, self.asked_month = [], self.clock(), month
+        return out
+
+    def close(self) -> None:
+        for session in (self.chat_session, self.plan_session):
+            try:
+                session.close()
+            except Exception:  # noqa: BLE001
+                pass
+        for server in self.servers:
+            try:
+                server.close()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self.typing.clear(self.tag)
+        except (OSError, TimeoutError):
+            pass
+
+
+# --- the live channel, attached once the game runs --------------------------------------------
+
+
+class LiveLink:
+    """Attach memchannel.Session to the game the rig started (its ``game`` row in pids.json),
+    then keep polling it in a thread so ``ready()`` comes true. ``session`` is None until then."""
+
+    def __init__(self, tag: str, *, pid_files, save_dir: Path, game_log: Path, mod_dir: Path,
+                 run_dir: Path, save: Path | None = None, poll_s: float = 0.05,
+                 starter=None, log: Callable[[str], None] | None = None):
+        self.tag = tag.upper()
+        self.pid_files = [Path(p) for p in pid_files]
+        self.save_dir, self.game_log = Path(save_dir), Path(game_log)
+        self.mod_dir, self.run_dir = Path(mod_dir), Path(run_dir)
+        self.save = Path(save) if save else None
+        self.poll_s = poll_s
+        self._starter = starter
+        self._log = log or (lambda message: None)
+        self.session = None
+        self.error: str | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _save(self) -> Path | None:
+        if self.save is not None:
+            return self.save
+        saves = sorted(self.save_dir.glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
+        return saves[-1] if saves else None
+
+    def attach(self) -> bool:
+        from . import memchannel
+
+        pids = sorted(memchannel.allowed_pids(self.pid_files))
+        if not pids:
+            self.error = "no live game in the pid files yet"
+            return False
+        starter = self._starter or memchannel.Session.start
+        try:
+            self.session = starter(pid=pids[-1], pid_files=self.pid_files, save=self._save(),
+                                   game_log=self.game_log, tags=[self.tag], mod_dir=self.mod_dir,
+                                   run_dir=self.run_dir)
+        except Exception as exc:  # noqa: BLE001 - refused or failed: the plan path stays
+            self.error = f"{type(exc).__name__}: {exc}"
+            self._log(f"live channel {self.tag}: not attached: {self.error}")
+            return False
+        self.error = None
+        self._log(f"live channel {self.tag}: attached to PID {pids[-1]}")
+        return True
+
+    def run(self) -> None:
+        while not self._stop.is_set():
+            if self.session is None:
+                if not self.attach():
+                    self._stop.wait(5.0)
+                    continue
+            try:
+                self.session.poll()
+            except Exception as exc:  # noqa: BLE001 - a dead game: attach again
+                self.error = f"{type(exc).__name__}: {exc}"
+                self._log(f"live channel {self.tag}: poll failed, detaching: {self.error}")
+                self.session = None
+            self._stop.wait(self.poll_s)
+
+    def start(self) -> LiveLink:
+        self._thread = threading.Thread(target=self.run, daemon=True, name=f"live-link-{self.tag}")
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()

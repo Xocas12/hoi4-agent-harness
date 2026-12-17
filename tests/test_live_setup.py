@@ -35,8 +35,7 @@ def never_the_real_machine(monkeypatch):
                         lambda explicit=None: original(explicit) if explicit else boom())
 
 
-DLC = {"enabled_mods": ["mod/ugc_111.mod", "mod/llm_bridge.mod", "mod/ugc_222.mod"], "disabled_dlcs": [],
-       "extra": 1}
+DLC = {"enabled_mods": ["mod/ugc_111.mod", "mod/ugc_222.mod"], "disabled_dlcs": [], "extra": 1}
 SETTINGS = "\ufeffgraphics={\r\n\tsize={ x=1280 y=720 }\r\n}\r\nsave_as_binary=yes\r\nautosave=1\r\n"
 
 
@@ -72,6 +71,13 @@ def snapshot(root: Path) -> dict:
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
+def prepared(user) -> str:
+    """The name of the single prepare backup, as the overnight rig records it."""
+    (backup,) = [b for b in ls.list_backups(user)
+                 if json.loads((b / "manifest.json").read_text())["kind"] == "prepare"]
+    return backup.name
+
+
 def run(user, *args, lister=NOT_RUNNING, repo_mod=None):
     lines: list[str] = []
     code = ls.main([*args, "--user-dir", str(user)], lister=lister, repo_mod=repo_mod, out=lines.append)
@@ -96,7 +102,7 @@ def test_restore_is_a_dry_run_by_default_too(tmp_path, repo_mod):
     user = make_user(tmp_path)
     run(user, "prepare", "--apply", repo_mod=repo_mod)
     before = snapshot(tmp_path)
-    code, text = run(user, "restore")
+    code, text = run(user, "restore", "--backup", prepared(user))
     assert code == 0 and "dry run" in text
     assert snapshot(tmp_path) == before
 
@@ -189,10 +195,12 @@ def test_a_broken_dlc_load_is_not_touched(tmp_path, repo_mod):
 @pytest.mark.parametrize("command", ["prepare", "restore"])
 def test_both_commands_refuse_while_hoi4_runs_even_with_apply(tmp_path, repo_mod, command, capsys):
     user = make_user(tmp_path)
+    extra = []
     if command == "restore":
         run(user, "prepare", "--apply", repo_mod=repo_mod)
+        extra = ["--backup", prepared(user)]
     before = snapshot(tmp_path)
-    code, _ = run(user, command, "--apply", lister=RUNNING, repo_mod=repo_mod)
+    code, _ = run(user, command, "--apply", *extra, lister=RUNNING, repo_mod=repo_mod)
     assert code == 2 and "HOI4 is running" in capsys.readouterr().err
     assert snapshot(tmp_path) == before
 
@@ -217,7 +225,7 @@ def test_restore_puts_back_exactly_the_backed_up_files(tmp_path, repo_mod):
     user = make_user(tmp_path)
     original = snapshot(user)
     run(user, "prepare", "--expert-ai", "--apply", repo_mod=repo_mod)
-    code, text = run(user, "restore", "--apply")
+    code, text = run(user, "restore", "--apply", "--backup", prepared(user))
     assert code == 0, text
     now = snapshot(user)
     assert now["dlc_load.json"] == original["dlc_load.json"]
@@ -231,7 +239,7 @@ def test_restore_saves_what_it_replaces_and_no_backup_is_ever_deleted(tmp_path, 
     run(user, "prepare", "--apply", repo_mod=repo_mod)
     (user / "settings.txt").write_bytes(b"edited after prepare\n")
     before = {b.name: snapshot(b) for b in ls.list_backups(user)}
-    run(user, "restore", "--apply")
+    run(user, "restore", "--apply", "--backup", prepared(user))
     after = {b.name: snapshot(b) for b in ls.list_backups(user)}
     for name, files in before.items():
         assert after[name] == files                             # untouched
@@ -243,7 +251,7 @@ def test_restore_of_a_file_that_did_not_exist_sets_it_aside_instead_of_deleting(
     user = make_user(tmp_path, dlc=None)
     run(user, "prepare", "--apply", repo_mod=repo_mod)
     assert (user / "dlc_load.json").exists()
-    assert run(user, "restore", "--apply")[0] == 0
+    assert run(user, "restore", "--apply", "--backup", prepared(user))[0] == 0
     assert not (user / "dlc_load.json").exists()
     assert list(user.glob("dlc_load.json.removed-by-restore-*"))
 
@@ -254,7 +262,7 @@ def test_a_damaged_backup_is_refused(tmp_path, repo_mod, capsys):
     (backup,) = ls.list_backups(user)
     (backup / "settings.txt").write_bytes(b"tampered")
     live = snapshot(user / "mod"), (user / "settings.txt").read_bytes()
-    assert run(user, "restore", "--apply")[0] == 2
+    assert run(user, "restore", "--apply", "--backup", prepared(user))[0] == 2
     assert "damaged" in capsys.readouterr().err
     assert (snapshot(user / "mod"), (user / "settings.txt").read_bytes()) == live
 
@@ -262,7 +270,54 @@ def test_a_damaged_backup_is_refused(tmp_path, repo_mod, capsys):
 def test_restore_with_no_backup_says_so(tmp_path, capsys):
     user = make_user(tmp_path)
     assert run(user, "restore", "--apply")[0] == 2
-    assert "nothing to restore" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "needs --backup" in err and "nothing to restore" in err
+
+
+def test_restore_without_backup_exits_non_zero_and_writes_nothing(tmp_path, repo_mod, capsys):
+    """The newest prepare backup was the wrong one on 2026-12-15: there is no default."""
+    user = make_user(tmp_path)
+    run(user, "prepare", "--apply", repo_mod=repo_mod)
+    before = snapshot(tmp_path)
+    for args in (("restore",), ("restore", "--apply")):
+        assert run(user, *args)[0] != 0
+        err = capsys.readouterr().err
+        assert "needs --backup" in err and prepared(user) in err       # the choices are listed
+    assert snapshot(tmp_path) == before
+
+
+def test_prepare_refuses_a_playset_that_already_enables_the_mod(tmp_path, repo_mod, capsys):
+    user = make_user(tmp_path, dlc={"enabled_mods": ["mod/ugc_1.mod", "mod/llm_bridge.mod"]})
+    before = snapshot(tmp_path)
+    assert run(user, "prepare", "--apply", repo_mod=repo_mod)[0] == 2
+    assert "already enables llm_bridge" in capsys.readouterr().err
+    assert snapshot(tmp_path) == before                       # no backup of the modded file
+    assert run(user, "prepare", repo_mod=repo_mod)[0] == 2    # the dry run says so too
+
+
+def test_a_second_prepare_without_a_restore_is_refused(tmp_path, repo_mod):
+    """The 12-15 hazard: prepare twice and the second backup holds the modded playset."""
+    user = make_user(tmp_path)
+    assert run(user, "prepare", "--apply", repo_mod=repo_mod)[0] == 0
+    assert run(user, "prepare", "--apply", repo_mod=repo_mod)[0] == 2
+    assert len(ls.list_backups(user)) == 1
+
+
+def test_prepare_records_the_backup_name_for_the_rig(tmp_path, repo_mod):
+    user = make_user(tmp_path)
+    record = tmp_path / "rig" / "live_setup.json"
+    assert run(user, "prepare", "--apply", "--record", str(record), repo_mod=repo_mod)[0] == 0
+    assert json.loads(record.read_text())["backup"] == prepared(user)
+
+
+def test_backups_lists_kind_and_mods_read_only(tmp_path, repo_mod):
+    user = make_user(tmp_path)
+    run(user, "prepare", "--apply", repo_mod=repo_mod)
+    before = snapshot(tmp_path)
+    code, text = run(user, "backups")
+    assert code == 0 and prepared(user) in text and "mod/ugc_111.mod" in text
+    assert "llm_bridge" not in text.split(prepared(user))[1].split("\n")[0].split("mods:")[0]
+    assert snapshot(tmp_path) == before
 
 
 def test_a_named_backup_that_does_not_exist_is_refused(tmp_path, capsys):

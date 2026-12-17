@@ -2,8 +2,9 @@
 
     python scripts/live_setup.py prepare [--expert-ai]            # dry run: prints the diff
     python scripts/live_setup.py prepare [--expert-ai] --apply
-    python scripts/live_setup.py restore                          # dry run
-    python scripts/live_setup.py restore --apply
+    python scripts/live_setup.py backups                          # what each backup holds
+    python scripts/live_setup.py restore --backup NAME            # dry run
+    python scripts/live_setup.py restore --backup NAME --apply
 
 ``prepare`` changes three things in the Hearts of Iron IV user folder, after backing up
 what it is about to change:
@@ -19,15 +20,24 @@ what it is about to change:
   renderer line already means the game's default, DirectX 11, and is left alone.
 
 ``restore`` puts back exactly the ``dlc_load.json``, ``settings.txt`` and ``pdx_settings.txt`` of
-a backup (the
-newest one, or ``--backup NAME``). The mod files stay where ``prepare`` left them: the
-mod is inert unless the playset enables it.
+the backup named with ``--backup NAME``. There is no default: "the newest prepare backup" was
+the wrong one on 2026-12-15, when a second ``prepare`` seconds after the first had recorded the
+already-modded files, and a default restore would have "restored" a llm_bridge-only playset.
+``backups`` lists every backup with its kind and the mods its ``dlc_load.json`` enables, so the
+right name can be picked. The mod files stay where ``prepare`` left them: the mod is inert
+unless the playset enables it.
+
+``prepare`` refuses when ``dlc_load.json`` already enables llm_bridge: the last session was not
+restored, and a backup taken now would record the modded file as the person's original.
+``prepare --record FILE`` writes the backup's name to FILE (JSON) so a caller such as the
+overnight rig restores exactly that one.
 
 Safety rules, all tested against temp folders only (``tests/test_live_setup.py``):
 
 * Dry run unless ``--apply``. A dry run writes nothing, anywhere.
 * Refuses while HOI4 is running (a read-only look at the process list by image name), and
   when it cannot tell. The launcher and the game rewrite these files on exit.
+* ``restore`` needs ``--backup NAME``; ``prepare`` refuses an already-modded playset.
 * Every apply makes a new timestamped folder under ``<user dir>/live_setup_backups`` first.
   A backup is never deleted or overwritten; ``restore`` first saves the files it is about
   to replace into a backup of its own, so a restore can be undone too.
@@ -335,9 +345,36 @@ def regenerate_playset(user_dir: Path, installed_mod: Path, game_dir: Path | Non
         return f"playset files: NOT regenerated ({type(exc).__name__}: {exc}); the vanilla copy stays"
 
 
+def enabled_mods(dlc_text: str | None) -> list[str]:
+    """The ``enabled_mods`` of a dlc_load.json text; empty when absent or unreadable."""
+    if not dlc_text:
+        return []
+    try:
+        data = json.loads(dlc_text.lstrip("\ufeff"))
+    except ValueError:
+        return []
+    mods = data.get("enabled_mods") if isinstance(data, dict) else None
+    return [m for m in mods if isinstance(m, str)] if isinstance(mods, list) else []
+
+
+def describe_backups(user_dir: Path) -> list[dict]:
+    """Every backup: name, kind, created, and the mods its dlc_load.json enables. Read-only."""
+    rows = []
+    for backup in list_backups(user_dir):
+        try:
+            manifest = json.loads((backup / MANIFEST).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = {}
+        saved = backup / "dlc_load.json"
+        mods = enabled_mods(saved.read_text(encoding="utf-8", errors="replace")) if saved.is_file() else []
+        rows.append({"name": backup.name, "kind": manifest.get("kind"), "created": manifest.get("created"),
+                     "enabled_mods": mods, "has_llm_bridge": MOD_ENTRY in mods})
+    return rows
+
+
 def prepare(user_dir: Path, *, apply: bool, expert_ai: bool, repo_mod: Path,
             lister: Callable[[], list[str]], out=print, now: dt.datetime | None = None,
-            game_dir: Path | None = None, with_mod: bool = True) -> int:
+            game_dir: Path | None = None, with_mod: bool = True, record: Path | None = None) -> int:
     refuse_if_running(lister)
     mod_dir = user_dir / "mod"
     mods = ModPlan(repo_mod, mod_dir / MOD_NAME, mod_dir / f"{MOD_NAME}.mod")
@@ -345,6 +382,11 @@ def prepare(user_dir: Path, *, apply: bool, expert_ai: bool, repo_mod: Path,
         raise SetupError(f"{user_dir / EXPERT_AI_ENTRY} does not exist: subscribe to Expert AI on the "
                          f"Workshop (id {EXPERT_AI_ID}) and start the launcher once so it writes it")
     old_dlc, old_settings = _read(user_dir / "dlc_load.json"), _read(user_dir / "settings.txt")
+    if MOD_ENTRY in enabled_mods(old_dlc):
+        raise SetupError(f"dlc_load.json already enables {MOD_NAME}: the last session's playset was "
+                         "not restored, and a backup now would record the modded file as your "
+                         "original. Run `live_setup.py backups`, then `restore --apply --backup NAME` "
+                         "with the backup that holds your own playset, and prepare again")
     new_dlc, new_settings = edit_dlc_load(old_dlc, expert_ai, with_mod), edit_settings(old_settings)
     old_pdx = _read(user_dir / "pdx_settings.txt")
     new_pdx = edit_pdx_settings(old_pdx)
@@ -369,18 +411,28 @@ def prepare(user_dir: Path, *, apply: bool, expert_ai: bool, repo_mod: Path,
 
     backup = make_backup(user_dir, "prepare", (mod_dir / MOD_NAME, mod_dir / f"{MOD_NAME}.mod"), now)
     out(f"\nbacked up to {backup}")
+    if record is not None:
+        Path(record).parent.mkdir(parents=True, exist_ok=True)
+        Path(record).write_text(json.dumps({"backup": backup.name, "user_dir": str(user_dir)},
+                                           indent=2) + "\n", encoding="utf-8")
     mods.apply()
     for name, (before, after) in changes.items():
         if before != after:
             _write(user_dir / name, after)
     out(regenerate_playset(user_dir, mod_dir / MOD_NAME, game_dir))
     out("applied. Next: hoi4-harness campaign-check; afterwards: "
-        f"python scripts/live_setup.py restore --apply   (backup: {backup.name})")
+        f"python scripts/live_setup.py restore --apply --backup {backup.name}")
     return 0
 
 
 def restore(user_dir: Path, *, apply: bool, backup_name: str | None,
             lister: Callable[[], list[str]], out=print, now: dt.datetime | None = None) -> int:
+    if not backup_name:
+        names = [f"  {row['name']}  {row['kind']}  mods: {', '.join(row['enabled_mods']) or '(none)'}"
+                 for row in describe_backups(user_dir)]
+        raise SetupError("restore needs --backup NAME: there is no default, because the newest backup "
+                         "can hold an already-modded playset. Backups:\n"
+                         + ("\n".join(names) if names else "  (none: nothing to restore)"))
     refuse_if_running(lister)
     backup = pick_backup(user_dir, backup_name)
     manifest = json.loads((backup / MANIFEST).read_text(encoding="utf-8"))
@@ -437,9 +489,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name, text in (("prepare", "back up, then install the mod, enable it, set save_as_binary=no "
                                    "and the renderer to dx11"),
                        ("restore", "put back the backed-up dlc_load.json, settings.txt and "
-                                   "pdx_settings.txt")):
+                                   "pdx_settings.txt (needs --backup NAME)"),
+                       ("backups", "list the backups, their kind and the mods each one enables")):
         p = sub.add_parser(name, help=text)
-        p.add_argument("--apply", action="store_true", help="make the changes (default: dry run)")
+        if name != "backups":
+            p.add_argument("--apply", action="store_true", help="make the changes (default: dry run)")
         p.add_argument("--user-dir", metavar="PATH",
                        help="the Hearts of Iron IV folder (default: found like the harness finds it)")
         if name == "prepare":
@@ -451,9 +505,11 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--no-mod", action="store_true",
                            help="do NOT enable llm_bridge (a mod-less run for hoi4-harness memory-probe); "
                                 "restore puts the old list back")
-        else:
-            p.add_argument("--backup", metavar="NAME", help="a folder name under live_setup_backups "
-                                                            "(default: the newest prepare backup)")
+            p.add_argument("--record", metavar="FILE",
+                           help="write the new backup's name to FILE (JSON), for the overnight rig")
+        elif name == "restore":
+            p.add_argument("--backup", metavar="NAME",
+                           help="REQUIRED: a folder name under live_setup_backups (see `backups`)")
     return parser
 
 
@@ -465,7 +521,13 @@ def main(argv: list[str] | None = None, *, lister: Callable[[], list[str]] = lis
         if args.command == "prepare":
             return prepare(user_dir, apply=args.apply, expert_ai=args.expert_ai, repo_mod=repo_mod,
                            lister=lister, out=out, game_dir=default_game_dir(args.game_dir),
-                           with_mod=not args.no_mod)
+                           with_mod=not args.no_mod, record=Path(args.record) if args.record else None)
+        if args.command == "backups":
+            for row in describe_backups(user_dir):
+                out(f"{row['name']}  {row['kind'] or '?':<11} "
+                    f"{'llm_bridge ' if row['has_llm_bridge'] else ''}"
+                    f"mods: {', '.join(row['enabled_mods']) or '(none)'}")
+            return 0
         return restore(user_dir, apply=args.apply, backup_name=args.backup, lister=lister, out=out)
     except SetupError as exc:
         print(f"live_setup: {exc}", file=sys.stderr)

@@ -1,0 +1,2499 @@
+"""A baked plan: an LLM country steered with no input at all, by rules compiled into the mod.
+
+HOI4 1.20 runs no new orders while a game is running except through the console
+(docs/inbox.md: the inbox file is never reloaded), and the console is visible. A person who
+wants to see nothing gets this instead: before the game starts, the model writes a plan for
+its country, and the harness compiles it into the installed mod, which the game loads at launch:
+
+* ``common/scripted_effects/llm_bridge_plan_<TAG>.txt``: ``llm_bridge_plan_rules_<TAG>``, one guarded block
+  per rule. The first hour its condition holds a rule logs ``LLMB|v5|plan|tag=..|rule=<id>`` and
+  runs its orders. Each order has its own done-flag, set where the order is known to have run
+  (inside the game's guard for a law, a decision, an advisor), so an order the game refused that
+  hour is tried again the next hour while the condition holds. When every order is done the rule
+  is done (``rule=<id>|done``) and never runs again (``every_weeks`` rules: their flags expire).
+* ``common/scripted_effects/llm_bridge_hourly_plan.txt``: ``llm_bridge_hourly_plan``, which the
+  mod's hourly chain (modgen, Track 5) runs in every harness country's scope: one
+  ``if = { limit = { tag = X } llm_bridge_plan_rules_X = yes }`` per installed country, so a rule
+  answers its condition within a game hour (the reflex layer). Uninstall writes the empty stub.
+* ``common/on_actions/llm_bridge_plan_<TAG>.txt``: at startup the country is marked (it reports to
+  game.log, so the chat can see how its game goes); every week its volunteer watch logs.
+
+A rule's orders are the console channel's own (adapters/console.py ``plan``), converted line by
+line as the inbox does (inbox.py ``to_script``): AI directives and postures, steering, laws,
+advisors, decisions, construction. What it costs in political power becomes part of its
+condition, so a law waits until the country can pay for it.
+
+The conditions are a small vocabulary (``CONDITIONS``) compiled to HOI4 triggers, each checked
+against the playset (tags) so a typo is refused here, not silently false in the game.
+
+A running game picks up a revised plan only at the next launch, unless the live channel carries
+the order (``Delivery``, Track 5): the responder (responder.py) delivers what it can live, puts the
+rest in the plan, and says which happened.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import threading
+import time
+import types
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from . import hooks
+from .actions import catalog
+from .inbox import InboxError, to_script
+from .types import ActionCall, GameState
+
+PLAN_FILE = "baked_plan.json"
+#: Plan files from before one country had one each (removed by uninstall).
+LEGACY_FILES = ("common/scripted_effects/llm_bridge_plan.txt", "common/on_actions/llm_bridge_plan.txt")
+
+
+def effects_file(tag: str) -> str:
+    """Each AI country has its own plan files, so several can play in one game."""
+    return f"common/scripted_effects/llm_bridge_plan_{tag.upper()}.txt"
+
+
+def on_actions_file(tag: str) -> str:
+    return f"common/on_actions/llm_bridge_plan_{tag.upper()}.txt"
+FLAG_PREFIX = "llmb_plan_"
+
+#: The orders a plan may hold: the console channel's, minus those that need a live game.
+ACTIONS = (
+    "set_ai_directive", "clear_ai_directives", "set_ai_posture", "steer_research",
+    "steer_production", "steer_army", "steer_spending", "steer_navy", "steer_air",
+    "steer_intelligence", "steer_market", "set_region_order", "diplomacy_act", "take_decision",
+    "change_law", "hire_advisor", "queue_construction", "fire_advisor", "set_occupation_law",
+    "design_division_template", "set_production", "add_production_line", "queue_province_building",
+    "set_front_order",
+)
+#: Orders the plan adds itself (no console form): the national focus path (focus_steer.py).
+FOCUS_ORDER = "set_focus_path"
+#: Which option the game's AI takes in an event window, by event (event_steer.py).
+EVENT_ORDER = "answer_events"
+MAX_EVERY_WEEKS = 52
+#: Senders whose volunteers the AI country sees every week, besides the person and itself.
+VOLUNTEER_SENDERS = ("GER", "SOV", "ENG", "FRA", "ITA", "JAP", "USA")
+
+CONDITIONS = {
+    "always": "true: fires the first week of the game",
+    "after": "a date YYYY.M.D: the game date is past it",
+    "before": "a date YYYY.M.D: the game date is before it",
+    "at_war": "true or false: this country is at war",
+    "at_war_with": "TAG: this country is at war with TAG",
+    "war_between": "[TAG, TAG]: those two countries are at war",
+    "capitulated": "TAG: TAG has capitulated",
+    "exists": "TAG: TAG exists",
+    "faction_with": "TAG: this country is in a faction with TAG",
+    "surrender_over": "0..1: this country's surrender progress is above it",
+    "controls_state": "state id: this country controls that state",
+    "focus_done": "focus id: this country completed that national focus",
+    "pp_over": "number: this country has more political power than that",
+    "war_support_over": "percent 0..100: this country's war support is above it",
+    "stability_over": "percent 0..100: this country's stability is above it",
+    "all": "[conditions]: every one holds",
+    "any": "[conditions]: at least one holds",
+    "not": "condition: it does not hold",
+}
+
+_TAG = re.compile(r"^[A-Z0-9]{3}$")
+_DATE = re.compile(r"^\d{4}\.\d{1,2}\.\d{1,2}$")
+_ID = re.compile(r"^[A-Za-z0-9_]{1,40}$")
+_SYMBOL = re.compile(r"^[A-Za-z0-9_.]+$")
+_COST = re.compile(r"costs (?P<cost>[0-9.]+) political power")
+
+
+class PlanError(ValueError):
+    """A plan, a rule or a condition that cannot be compiled."""
+
+
+# --- conditions ------------------------------------------------------------------------
+
+
+def _tag(value, tags) -> str:
+    tag = str(value).strip().upper()
+    if not _TAG.match(tag) or (tags and tag not in tags):
+        raise PlanError(f"{value!r} is not a country tag in this playset")
+    return tag
+
+
+def trigger(cond, tags=None) -> str:
+    """One condition (a dict with one key, or a list meaning all of them) as HOI4 trigger text."""
+    if isinstance(cond, list):
+        return " ".join(trigger(c, tags) for c in cond) or "always = yes"
+    if not isinstance(cond, dict) or len(cond) != 1:
+        raise PlanError(f"a condition is an object with one key, got {cond!r}")
+    (key, value), = cond.items()
+    if key == "always":
+        return "always = yes"
+    if key in ("after", "before"):
+        if not _DATE.match(str(value)):
+            raise PlanError(f"{key}: {value!r} is not a date like 1938.6.1")
+        return f"date {'>' if key == 'after' else '<'} {value}"
+    if key == "at_war":
+        return f"has_war = {'yes' if value else 'no'}"
+    if key == "at_war_with":
+        return f"has_war_with = {_tag(value, tags)}"
+    if key == "war_between":
+        if not isinstance(value, list) or len(value) != 2:
+            raise PlanError("war_between takes two tags")
+        a, b = (_tag(v, tags) for v in value)
+        return f"{a} = {{ has_war_with = {b} }}"
+    if key == "capitulated":
+        tag = _tag(value, tags)
+        return f"country_exists = {tag} {tag} = {{ has_capitulated = yes }}"
+    if key == "exists":
+        return f"country_exists = {_tag(value, tags)}"
+    if key == "faction_with":
+        return f"is_in_faction_with = {_tag(value, tags)}"
+    if key in ("surrender_over", "pp_over"):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise PlanError(f"{key} takes a number, got {value!r}") from None
+        if key == "surrender_over" and not 0 <= number <= 1:
+            raise PlanError("surrender_over is between 0 and 1")
+        return (f"surrender_progress > {number:g}" if key == "surrender_over"
+                else f"has_political_power > {number:g}")
+    if key in ("war_support_over", "stability_over"):
+        try:
+            percent = float(value)
+        except (TypeError, ValueError):
+            raise PlanError(f"{key} takes a percent, got {value!r}") from None
+        if not 0 <= percent <= 100:
+            raise PlanError(f"{key} is a percent between 0 and 100")
+        word = "has_war_support" if key == "war_support_over" else "has_stability"
+        return f"{word} > {percent / 100:g}"
+    if key == "controls_state":
+        try:
+            return f"controls_state = {int(value)}"
+        except (TypeError, ValueError):
+            raise PlanError(f"controls_state takes a state id, got {value!r}") from None
+    if key == "focus_done":
+        if not _SYMBOL.match(str(value)):
+            raise PlanError(f"focus_done: {value!r} is not a focus id")
+        return f"has_completed_focus = {value}"
+    if key in ("all", "any"):
+        if not isinstance(value, list) or not value:
+            raise PlanError(f"{key} takes a list of conditions")
+        inner = " ".join(trigger(c, tags) for c in value)
+        return inner if key == "all" else f"OR = {{ {inner} }}"
+    if key == "not":
+        return f"NOT = {{ {trigger(value, tags)} }}"
+    raise PlanError(f"unknown condition {key!r}; known: {', '.join(CONDITIONS)}")
+
+
+# --- orders ----------------------------------------------------------------------------
+
+
+def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
+    """One order as effect script in the country's scope, and the political power it needs."""
+    if not isinstance(action, dict) or "name" not in action:
+        raise PlanError(f"an order is {{\"name\": ..., \"arguments\": {{...}}}}, got {action!r}")
+    name, args = action["name"], action.get("arguments") or {}
+    from . import baked_effects, hooks
+
+    hooks.load()
+    if name in hooks.ORDERS:
+        try:
+            lines = hooks.ORDERS[name].fn(dict(args), tag, getattr(channel, "index", None))
+        except ValueError as exc:      # hooks.OrderError, or a plugin's own check
+            raise PlanError(f"{name} {json.dumps(args)}: {exc}") from None
+        return list(lines), 0.0
+
+    if name in baked_effects.ORDERS:
+        try:
+            return baked_effects.compile_order(name, dict(args), tag,
+                                               getattr(channel, "index", None)), 0.0
+        except baked_effects.OrderError as exc:
+            raise PlanError(f"{name} {json.dumps(args)}: {exc}") from None
+    if name not in ACTIONS:
+        raise PlanError(f"{name!r} is not an order a plan can hold")
+    from .adapters.console import Refused
+
+    call = ActionCall(name=name, arguments=dict(args))
+    cost = 0.0
+    # The game checks a law's or decision's own conditions when the order runs (the console's
+    # effect carries them as its guard); offline only the price is known, and it goes into the
+    # rule's condition. War support and stability are set high so that check is left to the game.
+    probe = dict(country=tag, war_support=100.0, stability=100.0)
+    try:
+        planned = channel.plan(call, GameState(**probe))
+    except Refused as exc:
+        match = _COST.search(str(exc))
+        if not match:
+            raise PlanError(f"{name} {json.dumps(args)}: {exc}") from None
+        cost = float(match.group("cost"))
+        try:
+            planned = channel.plan(call, GameState(**probe, political_power=1e9))
+        except Refused as again:
+            raise PlanError(f"{name} {json.dumps(args)}: {again}") from None
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PlanError(f"{name} {json.dumps(args)}: bad arguments ({exc})") from None
+    except Exception as exc:  # noqa: BLE001 - one order must never lose the whole plan
+        raise PlanError(f"{name} {json.dumps(args)}: could not be compiled "
+                        f"({type(exc).__name__}: {exc})") from None
+    script = []
+    for line in planned.lines:
+        try:
+            line_tag, body = to_script(line, channel.config.effect_command)
+        except InboxError as exc:
+            raise PlanError(f"{name}: {exc}") from None
+        script.append(body if line_tag == tag else f"{line_tag} = {{ {body} }}")
+    return script, cost
+
+
+#: tag -> the compiler channel (offline_channel or the session's console channel) that
+#: compile_order / effect_body use when none is passed (use_channel; Track 5's dispatch calls
+#: effect_body(tag, order) with no channel).
+_CHANNELS: dict[str, object] = {}
+
+
+def use_channel(tag: str, channel) -> None:
+    """The channel ``compile_order(tag, ...)`` and ``effect_body(tag, ...)`` compile with."""
+    _CHANNELS[tag.upper()] = channel
+
+
+def compile_order(tag: str, order: dict, channel=None) -> dict:
+    """One order compiled for ``tag``: ``{accepted, pp_cost, lines}`` or ``{refused, reason}``.
+
+    The compile function Track 2's ToolHost is given (``compile_fn``): the same ``_order`` the
+    plan install runs, plus the plan's own focus-path and event-answer orders."""
+    from . import tools
+
+    channel = channel if channel is not None else _CHANNELS.get(tag.upper())
+    if channel is None:
+        return {"refused": True, "reason": f"no compiler for {tag} (baked.use_channel was not called)"}
+    return tools.compile_with_channel(channel)(tag.upper(), order)
+
+
+def effect_body(tag: str, order: dict, channel=None) -> str:
+    """The effect script of one order in ``tag``'s scope (Track 5's live dispatch body). Raises
+    PlanError when the order does not compile."""
+    result = compile_order(tag, order, channel)
+    if not result.get("accepted"):
+        raise PlanError(str(result.get("reason") or "refused"))
+    return "\n".join(result.get("lines") or [])
+
+
+
+# --- delivery: the live channel, or the plan for the next launch (Track 3 / Track 5) ------------
+
+DELIVER_LOG = "deliver.jsonl"
+DELIVER_TIMEOUT_S = 30.0
+
+
+@dataclass(frozen=True)
+class Delivered:
+    """How one order went. ``channel``: ``live`` (the mailbox carried it) or ``plan`` (it goes into
+    the plan the game reads at the next launch). ``pending``: sent live, no ack, not taken back:
+    it may still run, so it is NOT put in the plan (it would run twice). ``text`` is what the
+    model and the person are told."""
+
+    channel: str
+    ok: bool
+    pending: bool = False
+    text: str = ""
+
+    @property
+    def live(self) -> bool:
+        return self.channel == "live"
+
+
+class Delivery:
+    """``deliver(order)`` for one country: the live channel when ``--live-channel`` is set and the
+    memchannel session is ready() for the tag, otherwise the plan (the fallback), logged with
+    its reason in ``<run_dir>/deliver.jsonl``.
+
+    Fallback rules (memchannel.Session): NotReady, a retracted Timeout or an Ack with ok != 1
+    fall back to the plan; a Timeout that was not retracted never does (the game may still run
+    it). ``session`` is a memchannel.Session or a callable returning one (None while the game's
+    memory is not attached yet)."""
+
+    def __init__(self, tag: str, session=None, *, enabled: bool = False, run_dir: Path | None = None,
+                 timeout_s: float = DELIVER_TIMEOUT_S, log=None, clock=time.time):
+        self.tag = tag.upper()
+        self._session = session
+        self.enabled = enabled
+        self.run_dir = Path(run_dir) if run_dir else None
+        self.timeout_s = timeout_s
+        self._log = log or (lambda message: None)
+        self.clock = clock
+        self.history: list[dict] = []
+
+    @property
+    def session(self):
+        return self._session() if callable(self._session) else self._session
+
+    def why_not_live(self) -> str | None:
+        """None when an order can go live now, else the reason it cannot."""
+        if not self.enabled:
+            return "the live channel is off (no --live-channel)"
+        session = self.session
+        if session is None:
+            return "the live channel is not attached to the game yet"
+        try:
+            if not session.ready(self.tag):
+                return "the live channel is still finding its cells in the game's memory"
+        except Exception as exc:  # noqa: BLE001 - a broken channel is a fallback, not a crash
+            return f"the live channel failed ({type(exc).__name__}: {exc})"
+        return None
+
+    def live_ready(self) -> bool:
+        return self.why_not_live() is None
+
+    def deliver(self, order: dict) -> Delivered:
+        name = str((order or {}).get("name") or "?")
+        why = self.why_not_live()
+        if why is not None:
+            return self._done(order, self._plan(name, why), why)
+        from . import memchannel
+
+        try:
+            result = self.session.deliver_order(self.tag, order, timeout_s=self.timeout_s)
+        except Exception as exc:  # noqa: BLE001
+            result = memchannel.NotReady(f"{type(exc).__name__}: {exc}")
+        if isinstance(result, memchannel.Ack):
+            if result.ok == 1:
+                hours = f", {result.game_hours} game hour(s)" if result.game_hours is not None else ""
+                out = Delivered("live", True, text=f"{name} delivered live: the game ran it "
+                                f"(ack after {result.wall_s:.1f} s{hours})")
+                return self._done(order, out, "")
+            why = ("the game's guard said no (political power, or the order's own condition)"
+                   if result.ok == 2 else "the game did not know the op or one of its arguments")
+            return self._done(order, self._plan(name, why), why)
+        if isinstance(result, memchannel.Timeout):
+            if result.retracted:
+                why = f"no ack in {result.wall_s:.0f} s and the op was taken back"
+                return self._done(order, self._plan(name, why), why)
+            out = Delivered("live", False, pending=True,
+                            text=f"{name} was sent live but not acknowledged in {result.wall_s:.0f} s; "
+                                 "the game may still run it, so it was NOT put in the plan as well")
+            return self._done(order, out, result.reason)
+        why = getattr(result, "reason", None) or f"unexpected result {result!r}"
+        return self._done(order, self._plan(name, why), why)
+
+    @staticmethod
+    def _plan(name: str, why: str) -> Delivered:
+        return Delivered("plan", True, text=f"{name} goes into the plan: it takes effect at the "
+                                            f"next launch, not now ({why})")
+
+    def _done(self, order: dict, out: Delivered, why: str) -> Delivered:
+        row = {"ts": self.clock(), "tag": self.tag, "order": order, "channel": out.channel,
+               "ok": out.ok, "pending": out.pending, "why": why}
+        self.history.append(row)
+        if out.channel == "plan":
+            self._log(f"deliver {self.tag}: fallback to the plan: {why}")
+        if self.run_dir is not None:
+            try:
+                self.run_dir.mkdir(parents=True, exist_ok=True)
+                with (self.run_dir / DELIVER_LOG).open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(row, default=str) + "\n")
+            except OSError:
+                pass
+        return out
+
+
+def live_eligible(rule: dict) -> bool:
+    """A rule the live channel can carry now: no condition (always) and no repeat."""
+    when = rule.get("when", {"always": True})
+    return (not rule.get("every_weeks")) and when in ({"always": True}, {}, None, [])
+
+
+def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Delivered]]:
+    """Each order of an always-rule through ``delivery``. Returns the rule left for the plan (its
+    orders that fell back; marked ``"delivered": "live"`` when none did) and the results."""
+    results = [delivery.deliver(o) for o in rule.get("do") or []]
+    left = [o for o, r in zip(rule.get("do") or [], results, strict=True) if r.channel == "plan"]
+    if not left:
+        return {**rule, "delivered": "live"}, results
+    return {**rule, "do": left}, results
+
+
+def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=None,
+                     plan: dict | None = None) -> list[Path]:
+    """``mb_ops.install_live`` for one country, keeping every other country's op tables: the tag
+    dispatch is rewritten from the op files present (each responder installs only its own).
+    Then the domain files the live MIO and project ops need (written once: a file another
+    country's install patched first is left alone)."""
+    from . import mb_ops
+    from .chat import FileLock
+
+    mod_dir = Path(mod_dir)
+    with _INSTALL_LOCK, FileLock(mod_dir / ".llmb_install"):
+        written = mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states)
+        folder = mod_dir / "common" / "scripted_effects"
+        tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
+        stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
+        stub.write_text(mb_ops.dispatch_tags_text(tags), encoding="utf-8", newline="\n")
+        written += _write_live_files(mod_dir, tag, index if index is not None
+                                     else getattr(channel, "index", None), plan)
+    return written
+
+
+def write_live_files(mod_dir: Path, tag: str, index, plan: dict | None = None) -> list[Path]:
+    """The domain files the live MIO and project ops need (mio / projects_raids live_mod_files).
+    A plan install removes this country's hook files its plan does not name, so the responder
+    calls this again after each install while the live channel is on."""
+    from .chat import FileLock
+
+    with _INSTALL_LOCK, FileLock(Path(mod_dir) / ".llmb_install"):
+        return _write_live_files(Path(mod_dir), tag, index, plan)
+
+
+def _write_live_files(mod_dir: Path, tag: str, index, plan: dict | None) -> list[Path]:
+    from . import hooks as _hooks
+
+    written: list[Path] = []
+    files: dict[str, str] = {}
+    try:
+        from . import mio, projects_raids
+
+        files.update(mio.live_mod_files(index, tag, plan))
+        files.update(projects_raids.live_mod_files(index, tag))
+    except Exception:  # noqa: BLE001 - without them those two ops refuse in the game
+        files = {}
+    for rel, text in files.items():
+        path = mod_dir / rel
+        if path.exists():
+            head = path.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0]
+            if head.startswith(_hooks.PATCHED) and f"tag={tag.upper()}" not in head:
+                continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        written.append(path)
+    return written
+
+
+# --- the plan --------------------------------------------------------------------------
+
+
+_MARKER = re.compile(r'log = "LLMB\|v5\|click\|(?P<nonce>[A-Za-z0-9]+)"')
+
+
+def _set_flag(name: str, days: int | None) -> str:
+    # ``value = 1`` is not optional: without it the game stores value=0, which has_country_flag
+    # reads as unset, so a repeating rule ran every week (save of the 12-16 live run).
+    return (f"set_country_flag = {{ flag = {name} value = 1 days = {days} }}" if days
+            else f"set_country_flag = {name}")
+
+
+def _done_flag(body: str, done: str, days: int | None = None) -> tuple[str, str]:
+    """``body`` with the done-flag ``done`` set where the order is known to have run.
+
+    An order the console channel guards (a law's conditions, a decision's, an advisor's) logs
+    its marker inside the guard: the flag is set right there, so a week the guard fails leaves
+    it unset and the rule tries again the next week. An order with no marker is done once run.
+    The flag is named after the rule and the order's content (see ``_digest``), not the marker
+    (a new nonce each compile): a plan compiled again keeps a saved game's progress, and a revised
+    plan whose rule keeps its id but changes an order runs the changed order."""
+    match = _MARKER.search(body)
+    if match is None:
+        return f"{body} {_set_flag(done, days)}", done
+    return body[:match.start()] + f"{_set_flag(done, days)} " + body[match.start():], done
+
+
+def _digest(value) -> str:
+    """Six hex characters naming ``value``'s content, the same on every compile."""
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:6]
+
+
+@dataclass
+class Compiled:
+    files: dict[str, str]
+    rules: list[str] = field(default_factory=list)
+    refused: list[str] = field(default_factory=list)
+    #: The plan's event answers (event id -> option), and the index the event files come from:
+    #: install() writes the event files, which every AI country's plan shares.
+    answers: dict = field(default_factory=dict)
+    index: object = None
+    #: Say rules (say_rules.py, Track 4): {rel path: text} of the events and loc files, which
+    #: install() writes (the loc file with a BOM); their checks are in the rules effect.
+    say_files: dict = field(default_factory=dict)
+    says: list[str] = field(default_factory=list)
+    #: Rules the live channel already delivered (``"delivered": "live"``): kept in the plan,
+    #: not compiled, so a relaunch does not run them a second time.
+    live: list[str] = field(default_factory=list)
+
+
+def _focus_ids(plan: dict) -> list[str]:
+    """Every focus the plan names in a set_focus_path order, in order of first mention."""
+    out: list[str] = []
+    for rule in plan.get("rules") or []:
+        for action in (rule or {}).get("do") or []:
+            if isinstance(action, dict) and action.get("name") == FOCUS_ORDER:
+                for focus in (action.get("arguments") or {}).get("focuses") or []:
+                    if isinstance(focus, str) and focus not in out:
+                        out.append(focus)
+    return out
+
+
+def _focus_order(action: dict, known: dict | None, every: list[str]) -> list[str]:
+    """``set_focus_path``: the flags that make the AI take these focuses, in this order."""
+    from . import focus_steer
+
+    focuses = (action.get("arguments") or {}).get("focuses")
+    if not isinstance(focuses, list) or not focuses:
+        raise PlanError(f"{FOCUS_ORDER} takes {{\"focuses\": [focus ids, in order]}}")
+    for focus in focuses:
+        if not isinstance(focus, str) or not _SYMBOL.match(focus):
+            raise PlanError(f"{FOCUS_ORDER}: {focus!r} is not a focus id")
+        if known is not None and focus not in known:
+            raise PlanError(f"{FOCUS_ORDER}: there is no focus {focus!r} in this country's tree")
+    script = [f"clr_country_flag = {focus_steer.FLAG_PREFIX}{f}" for f in every if f not in focuses]
+    script += [f"set_country_flag = {focus_steer.FLAG_PREFIX}{f}" for f in focuses]
+    script.append(f"set_country_flag = {focus_steer.FLAG_PLAN}")
+    return script
+
+
+def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> Compiled:
+    """The mod files for ``plan``; a rule or order that cannot compile is left out and named."""
+    tag = tag.upper()
+    index = getattr(channel, "index", None)
+    tags = getattr(index, "tags", None)
+    known = None
+    if index is not None and hasattr(index, "focuses_for"):
+        known = index.focuses_for(tag)
+    every_focus = [f for f in _focus_ids(plan) if known is None or f in known]
+    blocks, names, refused, seen = [], [], [], set()
+    answers: dict[str, int] = {}
+    events: dict | None = None
+    delivered: list[str] = []
+    for number, rule in enumerate(plan.get("rules") or [], 1):
+        rid = str((rule or {}).get("id") or f"r{number}")
+        where = f"rule {rid}"
+        if isinstance(rule, dict) and rule.get("delivered") == "live":
+            delivered.append(rid)
+            seen.add(rid)
+            continue
+        try:
+            if not _ID.match(rid) or rid in seen:
+                raise PlanError("a rule id is letters, digits and _ (up to 40), each used once")
+            seen.add(rid)
+            limit = trigger(rule.get("when", {"always": True}), tags)
+            weeks = rule.get("every_weeks")
+            if weeks is not None:
+                if not isinstance(weeks, int) or not 1 <= weeks <= MAX_EVERY_WEEKS:
+                    raise PlanError(f"every_weeks is a whole number from 1 to {MAX_EVERY_WEEKS}")
+        except PlanError as exc:
+            refused.append(f"{where}: {exc}")
+            continue
+        # A repeating rule's flags expire, so it runs again every N weeks while its condition holds.
+        days = weeks * 7 if weeks else None
+        # Flags are named by content, not by position: a revised plan that keeps a rule's id but
+        # changes its orders must not inherit the old orders' progress from a saved game (it did:
+        # v2's opening rule never ran, because v1's opening was done in the save).
+        actions = list(rule.get("do") or [])
+        flag = f"{FLAG_PREFIX}{rid}_{_digest([actions, weeks])}"
+        orders, done_flags, used = [], [], set()
+        for action in actions:
+            try:
+                if isinstance(action, dict) and action.get("name") == FOCUS_ORDER:
+                    lines, need = _focus_order(action, known, every_focus), 0.0
+                elif isinstance(action, dict) and action.get("name") == EVENT_ORDER:
+                    if events is None:
+                        from . import event_steer
+
+                        events = event_steer.catalog(index) if hasattr(index, "playset") else {}
+                    lines, need = _event_order(action, events, answers), 0.0
+                else:
+                    lines, need = _order(channel, tag, action)
+            except PlanError as exc:
+                refused.append(f"{where}: {exc}")
+                continue
+            except Exception as exc:  # noqa: BLE001 - one order must never lose the whole plan
+                refused.append(f"{where}: {action.get('name') if isinstance(action, dict) else action}"
+                               f" could not be compiled ({type(exc).__name__}: {exc})")
+                continue
+            done = f"{FLAG_PREFIX}{rid}_o{_digest(action)}"
+            while done in used:  # the same order twice in one rule
+                done += "x"
+            used.add(done)
+            body, done = _done_flag(" ".join(lines), done,
+                                    days - 1 if days else None)
+            limit_order = f"NOT = {{ has_country_flag = {done} }}"
+            if need:
+                limit_order += f" has_political_power > {need - 0.01:g}"
+            orders.append(f"if = {{ limit = {{ {limit_order} }} {body} }}")
+            done_flags.append(done)
+        if not orders:
+            refused.append(f"{where}: no order in it could be compiled, so it was left out")
+            continue
+        note = " ".join(str(rule.get("why") or "").split())[:200]
+        all_done = " ".join(f"has_country_flag = {d}" for d in done_flags)
+        block = ([f"\t# {rid}: {note}"] if note else [f"\t# {rid}"]) + [
+            "\tif = {",
+            f"\t\tlimit = {{ NOT = {{ has_country_flag = {flag} }} {limit} }}",
+            f"\t\tif = {{ limit = {{ NOT = {{ has_country_flag = {flag}_on }} }} "
+            f"{_set_flag(flag + '_on', days - 1 if days else None)} "
+            f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}" }}',
+            *[f"\t\t{order}" for order in orders],
+            f"\t\tif = {{ limit = {{ {all_done} }} {_set_flag(flag, days)} "
+            f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}|done" }}',
+            "\t}",
+        ]
+        blocks += block
+        names.append(rid)
+    say_files, say_ids = _compile_says(plan, tag, tags, watch, refused, blocks)
+    header = ("# WRITTEN by hoi4-harness (src/hoi4_harness/baked.py): the baked plan for "
+              f"{tag}.\n# The game reads it at launch. Do not edit by hand. See docs/baked-plan.md.\n")
+    effects = (header + f"\nllm_bridge_plan_rules_{tag} = {{\n" + "\n".join(blocks) + "\n}\n"
+               + volunteer_watch(tag, watch))
+    on_actions = header + (
+        "\non_actions = {\n"
+        "\ton_startup = {\n\t\teffect = {\n"
+        f"\t\t\tif = {{ limit = {{ country_exists = {tag} }} {tag} = {{ llm_bridge_mark_harness = yes }} }}\n"
+        "\t\t}\n\t}\n"
+        # on_startup has not been seen to fire on a loaded save (the 12-16 game.log has no
+        # kind=16 line), so a country loaded from a save is also marked on its first day.
+        "\ton_daily = {\n\t\teffect = {\n"
+        f"\t\t\tif = {{ limit = {{ tag = {tag} NOT = {{ has_country_flag = llmb_harness }} }} "
+        "llm_bridge_mark_harness = yes }\n"
+        "\t\t}\n\t}\n"
+        # The rules run hourly (llm_bridge_hourly_plan.txt, written by install); only the
+        # volunteer watch stays weekly (GameNews closes a week on its volbegin line).
+        "\ton_weekly = {\n\t\teffect = {\n"
+        f"\t\t\tif = {{ limit = {{ tag = {tag} }} llm_bridge_plan_watch_{tag} = yes }}\n"
+        "\t\t}\n\t}\n}\n")
+    files = {effects_file(tag): effects, on_actions_file(tag): on_actions}
+    if every_focus and index is not None and hasattr(index, "playset"):
+        files.update(_focus_files(index, tag, every_focus, refused))
+    from . import hooks
+
+    hooks.load()
+    for extra in hooks.MOD_FILES:
+        try:
+            files.update(extra(index, tag, plan, refused))
+        except Exception as exc:  # noqa: BLE001 - one feature's files must never lose the plan
+            refused.append(f"{getattr(extra, '__module__', 'a feature')}: its files could not be "
+                           f"written ({type(exc).__name__}: {exc})")
+    # The event files are shared by every AI country, so install() writes them (event_steer).
+    return Compiled(files, names, refused, answers=answers,
+                    index=index if hasattr(index, "playset") else None,
+                    say_files=say_files, says=say_ids, live=delivered)
+
+
+def _compile_says(plan: dict, tag: str, tags, watch: tuple[str, ...], refused: list[str],
+                  blocks: list[str]) -> tuple[dict, list[str]]:
+    """The plan's say rules (``plan["says"]``: ``{id, to, title?, text, when?}``, staged by the
+    ``say`` tool): ``when`` compiled like a rule's condition, ``to: person`` resolved to the
+    person's country (the first of ``watch``), each rule's check put in the hourly rules effect
+    (``blocks``). Returns the say files for install() and the compiled ids."""
+    says = plan.get("says") or []
+    if not says:
+        return {}, []
+    from . import say_rules
+
+    person = watch[0].upper() if watch else ""
+    converted = []
+    for say in says:
+        if not isinstance(say, dict):
+            refused.append(f"say {say!r}: not an object")
+            continue
+        try:
+            when = trigger(say.get("when", {"always": True}), tags)
+            to = str(say.get("to") or "").strip()
+            to = person if to.lower() == "person" else to.upper()
+            if not to:
+                raise PlanError("to: the person has no country in this game")
+        except PlanError as exc:
+            refused.append(f"say {say.get('id')}: {exc}")
+            continue
+        converted.append({**say, "when": when, "to": to})
+    files, compiled, bad = say_rules.compile_says(tag, converted)
+    refused += bad
+    if compiled:
+        blocks.append("\t# say rules (say_rules.py): each fires its event once, when its condition holds")
+        blocks += [f"\t{item.on_action_snippet}" for item in compiled]
+    return files, [item.rule_id for item in compiled]
+
+
+def _event_order(action: dict, events: dict, answers: dict[str, int]) -> list[str]:
+    """``answer_events``: the flags that make the AI take the chosen option of each event."""
+    from . import event_steer
+
+    chosen = (action.get("arguments") or {}).get("events")
+    if not isinstance(chosen, dict) or not chosen:
+        raise PlanError(f'{EVENT_ORDER} takes {{"events": {{"event id": option number or name}}}}')
+    lines = []
+    for ident, choice in chosen.items():
+        event = events.get(str(ident))
+        if event is None:
+            raise PlanError(f"{EVENT_ORDER}: there is no country or news event {ident!r}")
+        n = event_steer.resolve(event, choice)
+        if n is None:
+            raise PlanError(f"{EVENT_ORDER}: {ident} has no option {choice!r} (it has "
+                            f"{len(event.options)}, numbered from 1)")
+        answers[event.id] = n
+        lines += event_steer.answer_script(event.id, n, len(event.options))
+    return lines
+
+
+def volunteer_watch(tag: str, watch: tuple[str, ...] = ()) -> str:
+    """``llm_bridge_plan_watch_<TAG>``: a weekly line per country holding volunteers from a
+    watched sender, so the AI player learns of volunteers within the week, not at the monthly save.
+
+    The mod's first volunteer lines (removed 11-22) compared every pair of countries through
+    nested ROOT/PREV scopes and the game crashed (deep recursion) right after them. This one has no
+    scope changes but the one every_country, a constant sender tag, and a guard that the sender
+    exists. Bands, not counts: the trigger only compares."""
+    senders = [t.upper() for t in dict.fromkeys([*watch, tag, *VOLUNTEER_SENDERS]) if _TAG.match(t.upper())]
+    from .event_steer import WATCH_FLAG
+
+    lines = [f"llm_bridge_plan_watch_{tag.upper()} = {{",
+             f"\tset_country_flag = {WATCH_FLAG}",
+             '\tlog = "LLMB|v5|volbegin|tag=[THIS.GetTag]"']
+    for sender in senders:
+        line = f'log = "LLMB|v5|vol|from={sender}|to=[THIS.GetTag]|n='
+        lines += [
+            f"\tif = {{ limit = {{ country_exists = {sender} }}",
+            "\t\tevery_country = {",
+            f"\t\t\tlimit = {{ has_volunteers_amount_from = {{ tag = {sender} count > 0 }} }}",
+            f"\t\t\tif = {{ limit = {{ has_volunteers_amount_from = {{ tag = {sender} count > 9 }} }} "
+            f'{line}10+" }}',
+            f"\t\t\telse_if = {{ limit = {{ has_volunteers_amount_from = {{ tag = {sender} count > 4 }} }} "
+            f'{line}5+" }}',
+            f'\t\t\telse = {{ {line}1+" }}',
+            "\t\t}",
+            "\t}",
+        ]
+    return "\n".join(lines) + "\n}\n"
+
+
+_TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
+
+
+FOCUS_HEADER = "# PATCHED by hoi4-harness (focus_steer.py): the AI takes the plan's focus path."
+
+
+def focus_header(tag: str) -> str:
+    return f"{FOCUS_HEADER} tag={tag.upper()}\n"
+
+
+def _focus_owner(path: Path) -> str | None:
+    """The AI country a patched focus file belongs to, or None when it is not ours."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            first = handle.readline()
+    except OSError:
+        return None
+    if not first.startswith(FOCUS_HEADER):
+        return None
+    match = re.search(r"tag=([A-Z0-9]{3})", first)
+    return match.group(1) if match else ""
+
+
+def _focus_files(index, tag: str, focuses: list[str], refused: list[str]) -> dict[str, str]:
+    from . import focus_steer
+
+    ranks = {focus: rank for rank, focus in enumerate(focuses)}
+    out = {}
+    for path in focus_steer.tree_files(index, tag):
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            patched, count = focus_steer.patch(text, ranks)
+        except (OSError, ValueError) as exc:
+            refused.append(f"focus path: {path.name} could not be patched ({exc})")
+            continue
+        if count:
+            out[f"common/national_focus/{path.name}"] = focus_header(tag) + patched
+    if not out:
+        refused.append(f"focus path: no focus tree file for {tag} was found, so the AI picks focuses")
+    return out
+
+
+def install(compiled: Compiled, mod_dir: Path, tag: str | None = None) -> list[Path]:
+    """Write the compiled files into the installed mod folder.
+
+    A focus tree another AI country's plan already patched is left alone (two AIs on one tree
+    cannot both steer it), and this country's patched trees that its new plan no longer needs
+    are removed. The event files are written for every AI country's answers at once
+    (event_steer.install); installs are serialised, since play sessions plan AIs in threads."""
+    from .chat import FileLock
+
+    with _INSTALL_LOCK, FileLock(Path(mod_dir) / ".llmb_install"):
+        return _install(compiled, mod_dir, tag)
+
+
+_INSTALL_LOCK = threading.Lock()
+
+
+def _install(compiled: Compiled, mod_dir: Path, tag: str | None) -> list[Path]:
+    tag = (tag or _tag_of(compiled)).upper()
+    focus_dir = Path(mod_dir) / "common" / "national_focus"
+    for old in sorted(focus_dir.glob("*.txt")) if focus_dir.exists() else []:
+        if _focus_owner(old) == tag and f"common/national_focus/{old.name}" not in compiled.files:
+            old.unlink()
+    from . import hooks
+
+    for old in hooks.owned_files(Path(mod_dir), tag):      # a feature's files this plan dropped
+        if old.relative_to(Path(mod_dir)).as_posix() not in compiled.files:
+            old.unlink(missing_ok=True)
+    for rel in LEGACY_FILES:                  # one shared plan file from before: never two plans
+        legacy = Path(mod_dir) / rel
+        if legacy.exists():
+            legacy.unlink()
+    out = []
+    for rel, text in compiled.files.items():
+        path = Path(mod_dir) / rel
+        if rel.startswith("common/national_focus/") and path.exists():
+            owner = _focus_owner(path)
+            if owner not in (tag, ""):
+                compiled.refused.append(f"focus path: {path.name} is steered by {owner or 'another mod'}'s "
+                                        "plan already, so the AI picks this country's focuses")
+                continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        out.append(path)
+    from . import say_rules
+
+    say_rules.uninstall(Path(mod_dir), tag)       # a plan without says leaves none
+    out += say_rules.write(Path(mod_dir), compiled.say_files)
+    out.append(write_hourly(Path(mod_dir)))
+    if compiled.index is not None:
+        from . import event_steer
+
+        # The plan files are written by now: an event-file failure is reported, never thrown,
+        # so the plan, its run dir and the reply already sent stay one story (review 12-16).
+        try:
+            out += event_steer.install(Path(mod_dir), compiled.index, tag, compiled.answers,
+                                       compiled.refused)
+        except (OSError, TimeoutError, event_steer.BookError) as exc:
+            compiled.refused.append(f"events: the event files were not updated ({exc}); the "
+                                    "answers in force are those of the last install")
+    return out
+
+
+def _tag_of(compiled: Compiled) -> str:
+    for rel in compiled.files:
+        match = re.search(r"llm_bridge_plan_([A-Z0-9]{3})\.txt$", rel)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def uninstall(mod_dir: Path, tag: str | None = None) -> list[Path]:
+    """Remove plan files: one country's, or every AI country's (the mod then plays no plan)."""
+    mod_dir = Path(mod_dir)
+    gone = []
+    if tag:
+        paths = [mod_dir / effects_file(tag), mod_dir / on_actions_file(tag)]
+    else:
+        paths = [mod_dir / rel for rel in LEGACY_FILES]
+        paths += sorted((mod_dir / "common" / "scripted_effects").glob("llm_bridge_plan_*.txt"))
+        paths += sorted((mod_dir / "common" / "on_actions").glob("llm_bridge_plan_*.txt"))
+    from . import event_steer
+
+    for path in sorted((mod_dir / "common" / "national_focus").glob("*.txt")):
+        owner = _focus_owner(path)
+        if owner is not None and (not tag or owner in (tag.upper(), "")):
+            paths.append(path)
+    from . import hooks
+
+    paths += hooks.owned_files(mod_dir, tag)
+    for path in paths:
+        if path.exists():
+            path.unlink()
+            gone.append(path)
+    from . import say_rules
+    from .chat import FileLock
+
+    with _INSTALL_LOCK, FileLock(mod_dir / ".llmb_install"):
+        gone += event_steer.uninstall(mod_dir, tag)
+        gone += say_rules.uninstall(mod_dir, tag)
+        if (mod_dir / "common").is_dir():
+            write_hourly(mod_dir)          # the countries left, or the empty stub
+    return gone
+
+
+_PLAN_EFFECTS = re.compile(r"^llm_bridge_plan_([A-Z0-9]{3})\.txt$")
+
+
+def installed_tags(mod_dir: Path) -> list[str]:
+    """The countries whose plan files are in the installed mod."""
+    folder = Path(mod_dir) / "common" / "scripted_effects"
+    if not folder.is_dir():
+        return []
+    return sorted(m.group(1) for p in folder.glob("llm_bridge_plan_*.txt")
+                  if (m := _PLAN_EFFECTS.match(p.name)))
+
+
+def hourly_plan_text(tags) -> str:
+    """``llm_bridge_hourly_plan``: one branch per installed country, which the mod's hourly
+    chain runs in each harness country's scope (modgen.HOURLY_PLAN_PATH; empty: the stub)."""
+    from . import modgen
+
+    tags = sorted({t.upper() for t in tags})
+    if not tags:
+        return modgen.hourly_plan_stub()
+    return "\n".join([
+        "# WRITTEN by hoi4-harness (src/hoi4_harness/baked.py install): the baked plans' rules,",
+        "# checked every game hour in the country's own scope (the reflex layer).",
+        "llm_bridge_hourly_plan = {",
+        *(f"\tif = {{ limit = {{ tag = {t} }} llm_bridge_plan_rules_{t} = yes }}" for t in tags),
+        "}",
+        ""])
+
+
+def write_hourly(mod_dir: Path) -> Path:
+    """Rewrite the installed hourly plan hook from the plan files present (call under
+    _INSTALL_LOCK): each responder installs only its own country, so the hook is derived from
+    what is installed, never from one process's memory."""
+    from . import modgen
+
+    path = Path(mod_dir) / modgen.HOURLY_PLAN_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = hourly_plan_text(installed_tags(mod_dir))
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    tmp.replace(path)
+    return path
+
+
+# --- the model -------------------------------------------------------------------------
+
+
+def reference(index, tag: str, limit: int = 400) -> str:
+    """What the plan can name, from the playset: ids the model would otherwise guess."""
+    if index is None:
+        return ""
+    parts = []
+    try:
+        from . import focus_info
+
+        focuses = index.focuses_for(tag)
+        texts = focus_info.raw(index)
+        lines = [focus_info.line(focus, index.focus_name(focus.id)
+                                 if hasattr(index, "focus_name") else None, texts.get(focus.id))
+                 for focus in focuses.values()]
+        parts.append(f"National focuses of {tag} (id (name) <- prerequisites; / = any of; "
+                     "[days]; x = taking it closes these; (if) = it has a condition of its own; "
+                     "open the focus view for what one "
+                     "gives):\n"
+                     + "\n".join(lines[:limit]))
+    except Exception:  # noqa: BLE001 - the sheet is a help, never a reason to fail
+        pass
+    try:
+        ctx = index.mod_context()
+        laws = ctx.ideas()["laws"]
+        parts.append("Laws (group: ids):\n" + "\n".join(
+            f"{group}: {', '.join(r['id'] for r in options)}" for group, options in sorted(laws.items())))
+        advisors = ctx.advisors(tag)
+        parts.append(f"Advisors {tag} can hire (character, slot, cost):\n" + "\n".join(
+            f"{a['character']}, {a['slot']}, {a['cost'] if a['cost'] is not None else '?'}"
+            for a in advisors[:limit]))
+        decisions = ctx.decision_for(tag)
+        parts.append(f"Decisions {tag} may get (id):\n" + ", ".join(d.id for d in decisions[:limit]))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        parts.append("Equipment for production lines:\n" + ", ".join(sorted(index.equipment_types())))
+        units = index.sub_units()
+        from .identifiers import BATTALION_GROUPS, SUPPORT_GROUPS
+
+        parts.append("Battalions for templates:\n" + ", ".join(
+            sorted(u for u, s in units.items() if s.group in BATTALION_GROUPS)))
+        parts.append("Support companies for templates:\n" + ", ".join(
+            sorted(u for u, s in units.items() if s.group in SUPPORT_GROUPS)))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        own = [st for st in index.states.values() if st.owner == tag]
+        parts.append(f"States {tag} owns at the start (id name):\n" + ", ".join(
+            f"{st.id} {st.name}" for st in sorted(own, key=lambda st: int(st.id))))
+        parts.append("Technologies:\n" + ", ".join(sorted(index.technologies)))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import baked_effects
+
+        parts += baked_effects.reference_lines(index)
+    except Exception:  # noqa: BLE001 - the sheet is a help; a part that fails is left out
+        pass
+    return "\n\n".join(parts)
+
+
+def system_prompt(tag: str, player: str, instructions: str | None = None, sheet: str = "") -> str:
+    specs = []
+    for name in ACTIONS:
+        spec = catalog.get(name)
+        if spec is not None:
+            specs.append(f"- {name}: {spec.description}\n  arguments: {json.dumps(spec.parameters)}")
+    from . import baked_effects
+
+    for name, order in baked_effects.ORDERS.items():
+        specs.append(f"- {name}: {order.description}\n  arguments: {json.dumps(order.parameters)}")
+    from . import hooks
+
+    hooks.load()
+    for name, order in hooks.ORDERS.items():
+        specs.append(f"- {name}: {order.description}\n  arguments: {json.dumps(order.parameters)}")
+    specs.append(f"- {FOCUS_ORDER}: the national focuses you want, in the order you want them; the game's "
+                 "AI then takes these over any other it could take (a later set_focus_path replaces "
+                 'the path).\n  arguments: {"focuses": ["focus ids, in order"]}')
+    specs.append(f"- {EVENT_ORDER}: how you answer event windows, decided ahead as a player who "
+                 "knows the event is coming: the option you pick in each (a number from 1, or the "
+                 "option's name), for country and news events; open the event view to read an "
+                 "event's options first. Events you leave out are answered by the game's AI. You "
+                 "hear of every event window the moment it is answered."
+                 '\n  arguments: {"events": {"event id": "option number or name"}}')
+    conditions = "\n".join(f"- {k}: {v}" for k, v in CONDITIONS.items())
+    told = (f"\n\nInstructions from the person, given before the game:\n{instructions.strip()}\n"
+            if instructions and instructions.strip() else "")
+    ref = f"\n\nReference (ids from this game's files):\n{sheet}" if sheet else ""
+    return f"""You are a player in a game of Hearts of Iron IV 1.20 (vanilla), starting 1936.
+You play {tag}; another player, a person, plays {player}. Play {tag} the way a good human
+player would: to win, by your own judgement. You are the person at the keyboard, not the country's
+leader: talk as a player talks about their game, never as a historical figure. The game as it stands
+decides who leads {tag} and which way it went (a coup, a civil war or another focus path changes
+history): play the country the game shows you, not the historical one, and look before you assume.
+Say only what the game shows: an order is done when the game shows it done (the save, the views, the
+news), not when you wrote it; a revised plan runs from the next launch. Live 12-16 you told the other
+player guarantees were "filed as of this message" while the save had none.{told}
+
+You write a plan, and the harness compiles it into the game: rules checked every game hour in {tag}'s
+scope. A rule runs its orders the first hour its condition holds. An order the game refuses that hour
+(a law short of war support, a decision not yet available) is retried hourly while the condition
+holds; once every order has run, the rule is done. A
+rule with "every_weeks": N runs again every N weeks while its condition holds (keep building, keep
+adjusting). Orders that cost political power wait until {tag} can pay. The game's AI carries out what
+you steer and runs what you leave alone (battle plans, division moves), so steer as much as you can:
+focus path, research, production lines, templates, construction, laws, advisors, diplomacy, fronts.
+A revised plan reaches the running game only when the harness says so (the live channel); otherwise
+it runs from the next launch.
+
+Orders (the arguments follow each schema):
+{chr(10).join(specs)}
+
+Conditions (an object with one key; a list means all of them):
+{conditions}
+
+Reply with one JSON object and nothing else:
+{{"rules": [{{"id": "short_id", "when": <condition>, "every_weeks": <optional N>,
+  "do": [{{"name": "<order>", "arguments": {{...}}}}], "why": "one line"}}],
+  "summary": "two or three sentences: the plan in plain words"}}
+A rule id that already fired in this game keeps its flag: reuse an id to keep a rule as done, use a new
+id to have it fire again.{ref}"""
+
+
+def ask(client, tag: str, player: str, request: str, instructions: str | None = None,
+        sheet: str = "") -> dict:
+    """One model call; the JSON object it answered."""
+    from .agent.llm.base import Msg
+    from .agent.llm.claude_cli import extract_json
+
+    system = system_prompt(tag, player, instructions, sheet)
+
+    def call(text: str):
+        prose = getattr(client, "prose", None)
+        if prose is not None:
+            with prose():
+                return client.complete(system, [Msg(role="user", text=text)])
+        return client.complete(system, [Msg(role="user", text=text)])
+
+    response = call(request)
+    try:
+        return extract_json(response.text)
+    except ValueError:
+        # Live 12-16 a chat answer came back as prose and the person waited a whole extra round:
+        # one immediate retry with the answer it gave, asking for the JSON form only.
+        again = call(request + "\n\nYour answer was:\n" + response.text[:6000]
+                     + "\n\nIt had no JSON object. Reply with only the JSON object asked for.")
+        return extract_json(again.text)
+
+
+#: The model's last plan, kept before compiling so a crash does not lose a paid-for answer.
+last_answer: dict = {}
+
+
+def make_plan(client, channel, tag: str, player: str, request: str = "",
+              retries: int = 1, instructions: str | None = None, world: str | None = None,
+              lookup=None) -> tuple[dict, Compiled]:
+    """Ask for a plan, compile it, and give the model one go at what was refused. With a game in
+    progress, ``world`` and ``lookup`` (game_context) let it see the game before it writes."""
+    ask_text = (request or f"Write {tag}'s plan for this game.") + (f"\n\n{world}" if world else "")
+    sheet = reference(getattr(channel, "index", None), tag)
+    plan = ask_looking(client, tag, player, ask_text, instructions, sheet, lookup)
+    last_answer["plan"] = plan
+    compiled = compile_plan(plan, tag, channel, (player,))
+    for _ in range(retries):
+        if not compiled.refused:
+            break
+        fix = (f"{ask_text}\n\nYour plan was:\n{json.dumps(plan)}\n\nThese parts could not be "
+               "compiled and were left out:\n- " + "\n- ".join(compiled.refused)
+               + "\n\nReply with the whole plan again, fixed.")
+        plan = ask(client, tag, player, fix, instructions, sheet)
+        last_answer["plan"] = plan
+        compiled = compile_plan(plan, tag, channel, (player,))
+    return plan, compiled
+
+
+def plan_request(game_log: Path | None, tag: str, run_dir: Path) -> str:
+    """What to ask for: a fresh game's plan, or, when this matchup has been played before (a plan
+    is saved), a plan for the game as it stands, keeping the earlier rule ids' meaning."""
+    before = load(run_dir)
+    current = latest_state(game_log, tag) if before else None
+    if not current:
+        return ""
+    return (f"Write {tag}'s plan. The game is already in progress: {tag}'s latest state line is "
+            f"{current}. Rule ids of the plan in force before (an order kept unchanged under the same "
+            "id stays done in the save; a changed or new order runs): "
+            f"{', '.join(r.get('id', '') for r in before.get('rules', []))}.")
+
+
+def game_context(user_dir: Path | None, game_dir: Path, index, tag: str, player: str,
+                 game_log: Path | None, sight: GameSight | None = None):
+    """``(text, lookup)`` for a plan written while a game is in progress: the live picture, the
+    world from the newest save, and the views to open; ``(None, None)`` without a save. Pass the
+    chat's ``sight`` to read the save once for both (a 74 MB save takes about two minutes)."""
+    if user_dir is None:
+        return None, None
+    if sight is None:
+        sight = GameSight.build(user_dir, game_dir, index, tag, player, game_log)
+    if not sight.ready.is_set():
+        sight.read_now()
+    if sight.watch.text is None:
+        return None, None
+    # Tier A, then the government and own-country parts of tier B (a plan needs the detail),
+    # and where the rest is.
+    return sight.plan_world(), sight.lookup
+
+
+def focus_view(index, tag: str):
+    """``(ident, completed, current) -> dict``: the focus screen for WorldWatch (focus_info.view)."""
+    from . import focus_info
+
+    return lambda ident, completed, current=None: focus_info.view(index, tag, ident, completed,
+                                                                  current)
+
+
+def offline_channel(game_dir: Path, tag: str):
+    """A console channel that only plans (no driver, nothing sent), for compiling."""
+    from .adapters.console import ConsoleChannel, ConsoleConfig
+    from .config import HarnessConfig
+
+    config = HarnessConfig(game_dir=Path(game_dir), country=tag)
+    from types import SimpleNamespace
+
+    # No driver sends anything; a few planners ask whether this is a dry run (it is).
+    driver = SimpleNamespace(dry_run=True, _sleep=lambda seconds: None)
+    return ConsoleChannel(driver, ConsoleConfig(country=tag), index=config.build_index(),
+                          sleep=lambda seconds: None)
+
+
+# --- the chat --------------------------------------------------------------------------
+
+
+def latest_state(log_path: Path | None, tag: str) -> str | None:
+    """The last state line the country logged (it is marked at startup), or None."""
+    if log_path is None:
+        return None
+    try:
+        with Path(log_path).open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - 262144))
+            tail = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    needle = "|state|"
+    lines = [ln for ln in tail.splitlines() if needle in ln and f"tag={tag}" in ln]
+    return lines[-1].split("LLMB|", 1)[-1] if lines else None
+
+
+def merge_rules(rules: list, changed: list, drop) -> list:
+    """The plan in force with ``changed`` rules put in (same id: in its place; new id: at the
+    end) and the ``drop`` ids taken out."""
+    gone = {str(d) for d in drop} if isinstance(drop, list) else set()
+    news = {str(r.get("id")): r for r in changed if isinstance(r, dict) and r.get("id")}
+    out = [news.pop(str(r.get("id")), r) for r in rules
+           if isinstance(r, dict) and str(r.get("id")) not in gone]
+    out += [r for r in changed if isinstance(r, dict)
+            and (not r.get("id") or str(r.get("id")) in news) and str(r.get("id")) not in gone]
+    return out
+
+
+def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir: Path | None,
+              log_path: Path | None = None, run_dir: Path | None = None,
+              instructions: str | None = None, sheet: str = "",
+              world: str | None = None, lookup=None, live=None, notes: list[str] | None = None,
+              sight: GameSight | None = None) -> tuple[dict, str | None]:
+    """Answer the person's new messages; rewrite the plan if the model chose to. ``notes`` is the
+    game news since the last prompt; ``sight`` (GameSight) gives the live lines, the save's world
+    and the views, and the first answer after a restart waits for the first read of the save.
+
+    Returns the plan in force and the reply sent (None when there was nothing new)."""
+    new = chat.new()
+    if not new:
+        return plan, None
+    history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-20:]
+    tiered = sight is not None and not PUSH_TIER_B_IN_CHAT
+    if tiered:
+        # Tier A: the live front, map and news, about a day old. The answer never waits for the
+        # save (at most LIVE_WAIT_SECONDS for the live reader); tier A says while it is unread.
+        lookup = sight.lookup
+        state = None
+        world = sight.chat_world(notes)
+    else:
+        if sight is not None:
+            # Live 12-16 the first answer after a restart came before the save was read, and the
+            # model told the person the game had no save: wait for the first read (~2 minutes).
+            sight.wait()
+            live, lookup = sight.live_text, sight.lookup
+        state = (live() if live else None) or latest_state(log_path, tag)
+        if sight is not None:
+            world = sight.world()      # after the live read: its age is against the live date
+    request = (
+        f"The other player ({player}) wrote to you in the game's chat. You play {tag}. Your plan in "
+        f"force:\n{json.dumps(plan)}\n\n"
+        + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
+        + (f"{world}\n\n" if world else "")
+        + (since_you_looked(notes) + "\n\n" if notes and not tiered else "")
+        + "The chat (newest last):\n" + "\n".join(history)
+        + "\n\nReply as yourself, a player in this game talking to another player. What you say, "
+        "what you promise, whether you keep it, and whether you change your plan is your call. "
+        "A revised plan takes effect the next time the game is launched, not now: until then the "
+        "game runs the plan in force, so never tell the other player a revised order is done or "
+        "filed (say you have ordered it, or will). To change your plan, send only the rules you add "
+        "or change (a rule with the id of one in force replaces it) and the ids of any you drop; "
+        "every other rule stays as it is. Reply with one JSON object: "
+        '{"reply": "your message", "rules": [...] (only rules you add or change), '
+        '"drop": ["rule ids"] (only rules you remove), "summary": "your whole plan in a few '
+        'sentences" (only when you change it)}')
+    data = ask_looking(client, tag, player, request, instructions, sheet, lookup,
+                       rounds=CHAT_LOOK_ROUNDS)
+    chat.mark_seen()
+    reply = " ".join(str(data.get("reply") or "").split())
+    if not reply:       # live 12-16 an answer without "reply" went out as "..."
+        again = ask(client, tag, player, request + '\n\nYour answer had no "reply". Reply with '
+                    'the same JSON object, with "reply" filled in.', instructions, sheet)
+        if isinstance(again, dict) and again.get("reply"):
+            data = {**data, **again}
+            reply = " ".join(str(again["reply"]).split())
+    # The reply goes before the revision is compiled and installed (seconds of event files):
+    # the person is waiting for an answer, and the plan only takes effect at the next launch.
+    if reply:
+        chat.send("person", reply)
+    if data.get("rules") or data.get("drop"):
+        # Live 12-16 a chat answer sent the 9 rules it changed and the other 22 of the plan
+        # were dropped without anyone deciding it: a revision now changes only what it names.
+        changed = data.get("rules") or []
+        data = {**data, "rules": merge_rules(plan.get("rules") or [], changed, data.get("drop"))}
+        compiled = compile_plan(data, tag, channel, (player,))
+        if compiled.refused:
+            # Live 12-16 a revision lost an order ("'sell' is not a market steer") and the model
+            # was never told. One go at the refused parts, as make_plan gives the first plan.
+            fix = (f"You changed your plan with these rules:\n{json.dumps(changed)}\n\nThese "
+                   "parts could not be compiled and were left out:\n- "
+                   + "\n- ".join(compiled.refused)
+                   + '\n\nReply with one JSON object: {"rules": [...the rules you changed, '
+                   'fixed...]}')
+            again = ask(client, tag, player, fix, instructions, sheet)
+            if isinstance(again, dict) and again.get("rules"):
+                fixed = {**data, "rules": merge_rules(data["rules"], again["rules"], None)}
+                retried = compile_plan(fixed, tag, channel, (player,))
+                if len(retried.refused) < len(compiled.refused) and retried.rules:
+                    data, compiled = fixed, retried
+        if compiled.rules:
+            plan = {"rules": data["rules"],
+                    "summary": data.get("summary") or plan.get("summary", "")}
+            if mod_dir is not None:
+                install(compiled, mod_dir)
+            if run_dir is not None:
+                save(run_dir, plan, compiled)
+    return plan, reply
+
+
+_STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{2})\.(?P<d>\d{2})")
+_FOCUS = re.compile(r"LLMB\|v\d+\|focus\|tag=(?P<tag>[A-Z0-9]{3})\|id=(?P<id>\S+)")
+_RULE = re.compile(r"LLMB\|v\d+\|plan\|tag=(?P<tag>[A-Z0-9]{3})\|rule=(?P<rule>[A-Za-z0-9_]+)$")
+#: Not kinds 34/35, the peace conference lines (the peace plugin reports them).
+_WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|kind=(?P<k>\d+)\|")
+#: The bridge's evt kinds (mod on_actions; ROOT is ``a``, FROM is ``b``) and how each reads.
+#: Live 12-16 every kind read "war: A and B", the daily justification pulse included, and
+#: annexations away from the two players were dropped: SOV missed the Baltics changing hands.
+#: Kinds not here (22 justifying, 34/35 peace conference, ...) go to the plugins' news parsers.
+_WAR_KINDS = {
+    "1": "war: {a} declared war on {b}",
+    "2": "war: {a} capitulated ({b} on the other side)",
+    "21": "war: {a} entered a war against {b}",
+    "23": "{a} annexed {b}",
+    "24": "{a} became a subject of {b}",
+    "25": "{a} joined {b}'s faction",
+}
+_VOL_BEGIN = re.compile(r"LLMB\|v\d+\|volbegin\|")
+_EVENT = re.compile(r"LLMB\|v\d+\|event\|id=(?P<id>[^|]+)\|opt=(?P<n>\d+)\|tag=(?P<tag>[A-Z0-9]{3})")
+_VOL = re.compile(r"LLMB\|v\d+\|vol\|from=(?P<a>[A-Z0-9]{3})\|to=(?P<b>[A-Z0-9]{3})\|n=(?P<n>\S+)")
+
+
+class GameNews:
+    """What happened in the game since the last look, for a player who may want to speak first.
+
+    Reads game.log from where it stopped: rules of the plan that started, the country's focus
+    changing, wars involving either player, and the in-game month (a quiet stretch of months is
+    news of its own: the player may want to say something anyway)."""
+
+    def __init__(self, log_path: Path | None, tag: str, player: str):
+        self.path, self.tag, self.player = log_path, tag.upper(), player.upper()
+        self.offset: int | None = None
+        self.focus: str | None = None
+        self.month: tuple[int, int] | None = None
+        self.date: str | None = None
+        #: (sender, receiver) -> band, from the weekly volunteer lines; None until the first week.
+        self.volunteers: dict[tuple[str, str], str] | None = None
+        self._week: dict[tuple[str, str], str] = {}
+        self._week_date: str | None = None
+        #: event_steer.Events, to name an event and the option taken; None: ids only.
+        self.events = None
+        #: The raw lines the last read() took (the responder's tail feeds them to the world
+        #: tree, the line detectors and the wakes: game.log is read once).
+        self.lines: list[str] = []
+
+    def _close_week(self, notes: list[str]) -> None:
+        """A week's volunteer lines are complete: report what changed against the week before."""
+        if self._week_date is None:
+            return
+        week, self._week, self._week_date = self._week, {}, None
+        if self.volunteers is not None:
+            for (a, b), band in week.items():
+                was = self.volunteers.get((a, b))
+                if was != band:
+                    notes.append(f"volunteers: {a} has {band} volunteer division(s) with {b}"
+                                 + (f" (was {was})" if was else " (new)"))
+            for (a, b) in sorted(self.volunteers.keys() - week.keys()):
+                notes.append(f"volunteers: {a} no longer has volunteers with {b}")
+        self.volunteers = week
+
+    def read(self) -> list[str]:
+        if self.path is None:
+            return []
+        try:
+            size = Path(self.path).stat().st_size
+            if self.offset is None or size < self.offset:      # first look, or a new game.log
+                self.offset = size if self.offset is None else 0
+            with Path(self.path).open("rb") as handle:
+                handle.seek(self.offset)
+                chunk = handle.read()
+            self.offset += len(chunk)
+        except OSError:
+            self.lines = []
+            return []
+        notes = []
+        self.lines = chunk.decode("utf-8", "replace").splitlines()
+        for line in self.lines:
+            stamp = _STAMP.match(line)
+            if stamp:
+                self.date = f"{stamp['y']}-{stamp['m']}-{stamp['d']}"
+                self.month = (int(stamp["y"]), int(stamp["m"]))
+            if m := _RULE.search(line):
+                if m["tag"] == self.tag:
+                    notes.append(f"your plan's rule '{m['rule']}' started")
+            elif m := _FOCUS.search(line):
+                if m["tag"] == self.tag and m["id"] != self.focus:
+                    if self.focus is not None:
+                        notes.append(f"your country moved on to the focus {m['id']}")
+                    self.focus = m["id"]
+            elif m := _EVENT.search(line):
+                hidden = (self.events is not None
+                          and getattr(self.events.catalog.get(m["id"]), "hidden", False))
+                if m["tag"] == self.tag and not hidden:   # a hidden event shows no window
+                    notes.append(self.events.line(m["id"], int(m["n"]), m["tag"])
+                                 if self.events is not None
+                                 else f"event {m['id']}: you took option {m['n']}")
+            elif _VOL_BEGIN.search(line):
+                self._close_week(notes)
+                self._week_date, self._week = self.date or "?", {}
+            elif m := _VOL.search(line):
+                if self._week_date is not None:
+                    self._week[(m["a"], m["b"])] = m["n"]
+            elif (m := _WAR.search(line)) and m["k"] in _WAR_KINDS:
+                notes.append(_WAR_KINDS[m["k"]].format(a=m["a"], b=m["b"]))
+            else:
+                notes += hooks.notes(line, self.tag)
+            if self._week_date is not None and stamp and self.date != self._week_date:
+                self._close_week(notes)
+        return notes
+
+
+#: Real seconds between two offers to speak first, and in-game months of quiet that are news.
+SPEAK_GAP_SECONDS = 120
+QUIET_MONTHS = 3
+
+
+def time_to_speak(notes: list[str], month: tuple[int, int], last_month: tuple[int, int] | None,
+                  seconds_since: float) -> bool:
+    """Whether to offer the player a chance to write first: something happened and it is a new
+    in-game month since the last offer (a war, at once), or a quiet stretch of months."""
+    if seconds_since < SPEAK_GAP_SECONDS:
+        return False
+    if last_month is None:
+        return bool(notes)
+    months = (month[0] - last_month[0]) * 12 + month[1] - last_month[1]
+    if any(n.startswith("war:") for n in notes):
+        return True
+    return (bool(notes) and months >= 1) or months >= QUIET_MONTHS
+
+
+#: News lines put in one prompt: the newest, wars first.
+NOTES_SHOWN = 30
+
+
+def since_you_looked(notes: list[str] | None) -> str:
+    """The news since the last prompt: wars first, then the rest, each newest first, up to
+    NOTES_SHOWN (live 12-16 the prompt kept the 30 oldest)."""
+    if not notes:
+        return ""
+    wars = [n for n in notes if n.startswith("war:")][::-1]
+    chosen = (wars + [n for n in notes if not n.startswith("war:")][::-1])[:NOTES_SHOWN]
+    more = len(notes) - len(chosen)
+    return ("Since you last looked (wars first, newest first): " + "; ".join(chosen)
+            + (f"; and {more} older" if more else "") + ".")
+
+
+def speak_up(client, chat, tag: str, player: str, plan: dict, notes: list[str], state: str | None,
+             date: str | None, instructions: str | None = None, sheet: str = "",
+             world: str | None = None, lookup=None) -> str | None:
+    """Offer the player the chance to write first. Returns what it sent, or None (it chose not)."""
+    history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-12:]
+    request = (
+        f"You play {tag}; the other player plays {player}. The game is at {date or 'an unknown date'}. "
+        + (since_you_looked(notes) + "\n\n" if notes
+           else "Nothing in particular happened for a while.\n\n")
+        + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
+        + (f"{world}\n\n" if world else "")
+        + f"Your plan's summary: {plan.get('summary', '')}\n\n"
+        + ("The chat so far (newest last):\n" + "\n".join(history) + "\n\n" if history
+           else "Nobody has written in the chat yet.\n\n")
+        + "Do you want to write to the other player now? Only if you have a reason; most of the time "
+        "a player stays quiet. Reply with one JSON object: {\"message\": \"...\"} to write, or "
+        "{\"message\": \"\"} to stay quiet.")
+    data = ask_looking(client, tag, player, request, instructions, sheet, lookup,
+                       rounds=CHAT_LOOK_ROUNDS)
+    text = " ".join(str(data.get("message") or "").split())
+    if not text:
+        return None
+    chat.send("person", text, date=date)
+    return text
+
+
+#: The engine's stamp on a mod line: ``[19:42:06][1940.01.01.01]``.
+_LINE_STAMP = re.compile(rb"^\[[^\]]*\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,2})\]")
+
+
+def reload_point(data: bytes, last: tuple | None) -> tuple[int | None, tuple | None]:
+    """Where in ``data`` (complete game.log lines) the game went back in time, and the newest
+    stamp seen. A mod line stamped before the newest one so far is a saved game being loaded:
+    live 12-16 the log ran to 1940-01-10, then went on from 1940-01-01 after a reload, and the
+    live lines kept the abandoned timeline's PP and focus. Returns the offset of the last such
+    line (None: no reload) and the newest stamp after it."""
+    at, pos = None, 0
+    for line in data.splitlines(keepends=True):
+        if b"LLMB|" in line and (m := _LINE_STAMP.match(line)):
+            stamp = tuple(int(x) for x in m.groups())
+            if last is not None and stamp < last:
+                at, last = pos, stamp
+            elif last is None or stamp > last:
+                last = stamp
+        pos += len(line)
+    return at, last
+
+
+class LiveView:
+    """The country's live state from the mod's lines in game.log (adapters/logtail.py: the same
+    reader the rival harness plays from), rendered as the rival model's brief: top bar, wars with
+    intel, equipment gaps, resources, fronts, and what changed. About a second to read.
+
+    A reload (the log going back in time) starts the reader again from the reload, so the live
+    lines are the timeline being played. "Since last turn" lists the newest events first, and an
+    event shown once is not shown again; what was in the log before the view opened is not news."""
+
+    def __init__(self, log_path: Path, tag: str):
+        self.path, self.tag = Path(log_path), tag.upper()
+        self.adapter = self._fresh(0)
+        self._lock = threading.Lock()
+        self._last: tuple | None = None
+        #: Reads that found a reload (the first read counts as one if the log already had any).
+        self.reloads = 0
+        first = self.state()
+        if first is not None:
+            self.adapter.acknowledge_events(first.events)
+
+    def _fresh(self, offset: int):
+        from .adapters.logtail import LogTailAdapter
+
+        adapter = LogTailAdapter(self.path, country=self.tag)
+        adapter._offset = offset
+        return adapter
+
+    def _check_reload(self) -> None:
+        """Before a poll: if the lines the reader has not read yet go back in time, start a new
+        reader at the reload. Lines before it belong to the abandoned timeline."""
+        try:
+            stat = self.path.stat()
+            offset = self.adapter._offset
+            if stat.st_size < offset or self.adapter._identity not in (None, (stat.st_dev, stat.st_ino)):
+                offset, self._last = 0, None             # a new game.log: the reader starts over
+            with self.path.open("rb") as handle:
+                handle.seek(offset)
+                data = handle.read()
+        except OSError:
+            return
+        data = data[:data.rfind(b"\n") + 1]           # a line still being written waits
+        at, self._last = reload_point(data, self._last)
+        if at is not None:
+            self.reloads += 1
+            self.adapter = self._fresh(offset + at)
+
+    def state(self):
+        with self._lock:
+            self._check_reload()
+            try:
+                self.adapter.poll()
+            except (OSError, FileNotFoundError):
+                pass
+            try:
+                return self.adapter.read_state()
+            except (OSError, RuntimeError):     # no log, or no line of this country yet
+                return None
+
+    @property
+    def date(self) -> str | None:
+        """The live in-game date as last read (no new read)."""
+        return getattr(self.adapter._state, "date", None) or None
+
+    @property
+    def intel(self) -> dict:
+        """Intel by tag as the player's ledger has it (fog.intel_for): tag -> {civilian, army,
+        navy, air}. Not the mod's raw ``intel`` lines, which carry one set of four numbers for
+        every target (fog audit F1); with no save read yet, nothing (every number ???)."""
+        from . import fog
+
+        return fog.intel_for(self.tag)
+
+    def text(self, front: bool = True) -> str | None:
+        """The live brief; ``front=False`` without the front lines (tier A has its own)."""
+        from .observation.render import render_full
+
+        try:
+            state = self.state()
+            if state is None:
+                return None
+            shown = list(state.events)
+            # Newest first: render_full lists the first few and counts the rest. On a copy: the
+            # state is the reader's own, and the watch thread's read resets its events.
+            text = render_full(replace(state, events=shown[::-1]), front=front)
+        except Exception:  # noqa: BLE001 - the chat must answer without the live picture
+            return None
+        with self._lock:
+            self.adapter.acknowledge_events(shown)
+        return text
+
+
+_FROZEN_AGE = re.compile(r", \d+ days old, so older than the live lines above;")
+
+
+class OwnView:
+    """The country's own picture from the newest save, through the rival harness's observer
+    (world.WorldObserver): army, fronts and their history, attack odds, pockets, economy, what its
+    intel shows of others, the game AI's intentions, and the events that fired since the last save
+    or are about to. ``query`` answers the drill-down views a player opens on screen."""
+
+    def __init__(self, index, tag: str, other: str, live: LiveView | None = None,
+                 run_dir: Path | None = None):
+        self.index, self.tag, self.other = index, tag.upper(), other.upper()
+        self.live, self.run_dir = live, run_dir
+        self.observer = None
+        self._layer: object = False
+
+    @property
+    def layer(self):
+        if self._layer is False:
+            from .mapdata import MapLayer
+
+            try:
+                self._layer = MapLayer.load(self.index.playset)
+            except Exception:  # noqa: BLE001 - without map files the picture has no states
+                self._layer = None
+        return self._layer
+
+    def _state(self):
+        from .types import GameState
+
+        state = self.live.state() if self.live is not None else None
+        if state is None or not getattr(state, "country", None):
+            # No live game: the date is not known (the default 1936-01-01 refused every real save).
+            state = GameState(country=self.tag, unknown_fields=["date"])
+        return state
+
+    def brief(self, path: Path) -> str:
+        from . import world as W
+
+        if self.observer is None:
+            self.observer = W.WorldObserver(self.tag, Path(path).parent, index=self.index,
+                                            layer=self.layer, others=(self.other,),
+                                            run_dir=self.run_dir)
+        lines = self.observer.brief_lines(self._state())
+        if self.observer.error:
+            lines.append(f"(the save could not be read in full: {self.observer.error})")
+        # The age world.py writes is the age at read time, and this text is reused for a month of
+        # prompts: GameSight.world() puts the age as of each prompt in front instead.
+        text = _FROZEN_AGE.sub(";", "\n".join(lines))
+        return "Your own country:\n" + text
+
+    @property
+    def events(self):
+        """The event screens (event_steer.Events), read from the game files on first use."""
+        if getattr(self, "_events", None) is None:
+            from .event_steer import Events
+
+            self._events = Events(self.index, self.tag)
+        return self._events
+
+    def query(self, view: str, ident: str | None) -> dict:
+        if (view or "").lower() == "event":
+            out = self.events.view(ident)
+            return out if ident else event_summary(out)
+        if self.observer is None:
+            return {"error": "no save of this campaign has been read yet (the game autosaves "
+                             "monthly)"}
+        return self.observer.query(self._state(), view, ident, 60)
+
+
+#: The event screen without an id stays under this.
+EVENT_SUMMARY_CHARS = 4000
+
+
+def event_summary(full: dict) -> dict:
+    """The event screen without an id: the id and title of the country's events that can fire
+    (hidden ones left out), under EVENT_SUMMARY_CHARS. An id gives the full screen as before."""
+    if "error" in full:
+        return full
+    listed = [re.sub(r" \(\d+ options\)$", "", e) for e in full.get("events") or []
+              if not e.endswith("(hidden)") and " (hidden) (" not in e]
+    shown, used = [], 0
+    for line in listed:
+        if used + len(line) + 4 > EVENT_SUMMARY_CHARS - 300:
+            break
+        shown.append(line)
+        used += len(line) + 4
+    out = {"view": "event", "id": None, "count": full.get("count", len(listed)), "events": shown,
+           "how": "open event with id=<event id> for its text and every option's script, id=TAG for "
+                  "another country's events, or other text to search ids and titles"}
+    if len(listed) > len(shown):
+        out["more"] = f"{len(listed) - len(shown)} more: open event with text from the id to search"
+    return out
+
+
+#: How long the first chat answer waits for the first read of the newest save (about two
+#: minutes for a 74 MB save on the person's PC).
+FIRST_READ_SECONDS = 180
+_HEAD_DATE = re.compile(rb'\bdate="?(\d+\.\d+\.\d+)')
+
+
+def _save_head_date(path: Path) -> str | None:
+    """The in-game date at the head of a plain-text save, without reading the rest."""
+    from .adapters import savegame as sg
+
+    try:
+        with Path(path).open("rb") as handle:
+            m = _HEAD_DATE.search(handle.read(4096))
+    except OSError:
+        return None
+    return sg.save_date(m.group(1).decode()) if m else None
+
+
+#: Rollback switch: True pushes the whole save picture (tier B) into every chat prompt, as
+#: before the tiers; False pushes tier A and a pointer to tier B.
+PUSH_TIER_B_IN_CHAT = False
+#: Seconds a chat answer waits for the live reader (never for the save).
+LIVE_WAIT_SECONDS = 2.0
+#: A "since your last look" diff is cut to this many characters.
+DIFF_CHARS = 1500
+
+
+def _flat_lines(value, prefix: str = "") -> list[str]:
+    """A view's result as lines, to compare two looks at it."""
+    if isinstance(value, dict):
+        out = []
+        for k, v in value.items():
+            if k in ("since_your_last_look",):
+                continue
+            out += _flat_lines(v, f"{prefix}{k}: ")
+        return out
+    if isinstance(value, (list, tuple)):
+        out = []
+        for item in value:
+            out += _flat_lines(item, prefix)
+        return out
+    if isinstance(value, str):
+        return [f"{prefix}{line}" for line in value.splitlines() if line.strip()] or [prefix.rstrip()]
+    return [f"{prefix}{value}"]
+
+
+def _line_diff(before: list[str], after: list[str], limit: int = DIFF_CHARS) -> tuple[list, list]:
+    old, new = set(before), set(after)
+    added = [line for line in after if line not in old]
+    removed = [line for line in before if line not in new]
+    out_a, out_r, used = [], [], 0
+    for line in added:
+        if used + len(line) > limit:
+            out_a.append(f"... {len(added) - len(out_a)} more added")
+            break
+        out_a.append(line)
+        used += len(line)
+    for line in removed:
+        if used + len(line) > limit:
+            out_r.append(f"... {len(removed) - len(out_r)} more removed")
+            break
+        out_r.append(line)
+        used += len(line)
+    return out_a, out_r
+
+
+def live_reader(game_log: Path | None, tag: str):
+    """live_front.LiveFrontReader for the game.log, or None (no log, or no such module yet)."""
+    if game_log is None:
+        return None
+    try:
+        from .live_front import LiveFrontReader
+    except ImportError:
+        return None
+    try:
+        return LiveFrontReader(Path(game_log), tag)
+    except Exception:  # noqa: BLE001 - the chat stands on the live brief alone
+        return None
+
+
+class _LiveAdapter:
+    """The LiveView as the world tree's log reader: ``read_state`` polls through the view's lock,
+    and the view swaps its adapter on a reload, so the tree never holds a stale one."""
+
+    def __init__(self, live: LiveView):
+        self.live = live
+
+    def read_state(self):
+        state = self.live.state()
+        if state is None:
+            raise RuntimeError("no line of this country yet")
+        return state
+
+
+def held_observer(observer, held=None):
+    """``observer`` (the OwnView's WorldObserver) as it is now, unable to read a save: the world
+    tree builds from the picture the watch thread's read left (no second parse, even when a
+    newer save appears on disk between two builds). One copy per tree, refreshed per save."""
+    import copy
+
+    if held is None or held.__dict__.get("_source") is not observer:
+        held = copy.copy(observer)
+        held.__dict__["_source"] = observer
+        held.refresh = lambda state, held=held: held.world
+    for name in ("world", "_key", "error", "me", "layer", "faction_changes", "ledger", "index",
+                 "run_dir"):
+        if name in observer.__dict__:
+            held.__dict__[name] = observer.__dict__[name]
+    return held
+
+
+#: The tree's views written as files after each save (Track 1 item 9 / Track 2 write_views), so
+#: a plain Read reaches them: (view, id).
+TREE_VIEWS = (("odds", None), ("focus", None), ("event", None))
+#: Seconds between two map redraws on live control changes (render_set skips unchanged images).
+MAP_REDRAW_SECONDS = 30.0
+
+
+class GameSight:
+    """What the model sees of the game, built once for the plan and the chat: the live lines
+    (LiveView), the live front and map (live_front.LiveFrontReader, when the mod writes its
+    lines), the own country (OwnView) and the save's world (world_public.WorldWatch).
+
+    Two tiers. Tier A (tiers.build_tier_a) goes into every prompt: about a day old, at most 6,000
+    characters. Tier B is the save's full picture and every screen, read once per save in the
+    background and served from a cache (WorldWatch.cache); a prompt carries only a pointer to it.
+    A look at a screen seen before says what changed since (``since_your_last_look``).
+
+    The save is read once: the plan's read is kept for the chat, and the watch thread starts
+    after the first read, so the two never parse the same save side by side. Every prompt says
+    which save the sections come from and how far behind the live date it is.
+
+    A new save is still read twice, by two different readers: world_public.read (a byte
+    tokenizer, the public facts: ~21 s on the 74 MB 1940 save) and world.read_world (block
+    extraction for the own country: ~40 s). The world file and the plugin views share these two
+    reads (no third parse)."""
+
+    def __init__(self, watch, live: LiveView | None = None, own: OwnView | None = None,
+                 front=None):
+        self.watch, self.live, self.own = watch, live, own
+        #: live_front.LiveFrontReader, or None (no game.log, or the module is not there).
+        self.front = front
+        #: consumer ("chat", "plan", ...) -> the seq of the last control change it was shown.
+        self.cursors: dict[str, int] = {}
+        #: (view, id) -> (save key, live seq, hash of its lines, its lines, save date)
+        self.last_seen: dict[tuple[str, str | None], tuple] = {}
+        #: Every news note tier A was handed, oldest first (the ``news`` view): tier A shows the
+        #: newest within its budget and the notes are consumed, so the rest would be lost.
+        self.news_log: list[str] = []
+        self._seeded: tuple | None = None
+        self._front_lock = threading.Lock()
+        self._poller: threading.Thread | None = None
+        #: Set once the first read of the newest save has finished (or failed, or found none).
+        self.ready = threading.Event()
+        self._started = False
+        #: The fog-correct world tree (world_file.WorldFile, Track 1), built from this sight's
+        #: own readers (wire_tree); None until the first save is read.
+        self.tree = None
+        self._tree_args: dict | None = None
+        self._held = None
+        #: alerts.Alert of the tree's last build (log pass or save), most severe first.
+        self.tree_alerts: list = []
+        #: ``fn(path)`` after each new save, once the tree is rebuilt from it (the responder's
+        #: session.new_month, the factions file).
+        self.save_listeners: list = []
+        self._maps_at = 0.0
+        self.tree_error: str | None = None
+
+    @classmethod
+    def build(cls, user_dir: Path, game_dir: Path, index, tag: str, player: str,
+              game_log: Path | None = None, *, tree_dir: Path | None = None,
+              run_dir: Path | None = None, maps: bool = False) -> GameSight:
+        """The sight of one AI country. ``tree_dir``: also keep the world tree there (wire_tree),
+        built from this sight's readers; ``maps``: and draw its maps/*.png."""
+        from .spirits import Spirits
+        from .world_public import WorldWatch
+
+        live = LiveView(game_log, tag) if game_log else None
+        own = OwnView(index, tag, player, live, run_dir=run_dir)
+        watch = WorldWatch(Path(user_dir) / "save games", Path(game_dir), player, own=own.brief,
+                           own_query=own.query, me=tag, focus_view=focus_view(index, tag),
+                           spirits=Spirits(index), index=index, state=own._state,
+                           observer=lambda: own.observer)
+        sight = cls(watch, live, own, front=live_reader(game_log, tag))
+        if getattr(index, "playset", None) is not None:
+            try:
+                from . import air_navy
+
+                air_navy.bind_index(index)      # live navy/air ops check sea against land
+            except Exception:  # noqa: BLE001 - without it those ops refuse, which is safe
+                pass
+        if tree_dir is not None:
+            sight.wire_tree(tree_dir, game_dir=Path(game_dir), index=index, log_path=game_log,
+                            save_dir=Path(user_dir) / "save games", run_dir=run_dir, maps=maps)
+        return sight
+
+    # -- the world tree (Track 1) -------------------------------------------------------------
+
+    def wire_tree(self, out_dir: Path, *, game_dir: Path | None = None, index=None,
+                  log_path: Path | None = None, save_dir: Path | None = None,
+                  run_dir: Path | None = None, maps: bool = False) -> GameSight:
+        """Keep the world tree in ``out_dir`` (world_file.TREE_ROOT) from this sight's readers:
+        WorldWatch.check calls on_new_save after its read (the tree parses nothing), and the
+        responder's log tail calls on_log_lines."""
+        self._tree_args = {"out_dir": Path(out_dir), "game_dir": game_dir, "index": index,
+                           "log_path": log_path, "save_dir": save_dir, "run_dir": run_dir,
+                           "maps": maps}
+        listeners = getattr(self.watch, "listeners", None)
+        if listeners is not None and self._after_save not in listeners:
+            listeners.append(self._after_save)
+        # Claim the ``world`` view's builder slot now, before the first watch.check runs the
+        # government hooks: world_line would otherwise make a second WorldFile and start its
+        # thread (it read the save itself and rebuilt on every log change, 12-17 review).
+        me = (getattr(self.watch, "me", None) or "").upper()
+        if me:
+            self._share_tree_view(me, getattr(self.watch, "other", "") or "")
+        return self
+
+    def _make_tree(self):
+        args = self._tree_args
+        observer = getattr(self.own, "observer", None) if self.own is not None else None
+        if args is None or observer is None:
+            return None
+        self._held = held_observer(observer, self._held)
+        if self.tree is None:
+            from . import tools
+            from .world_file import WorldFile
+
+            me = (getattr(self.watch, "me", None) or observer.me).upper()
+            other = getattr(self.watch, "other", "") or ""
+            self.tree = WorldFile(args["out_dir"], me, other, save_dir=args["save_dir"],
+                                  log_path=args["log_path"], game_dir=args["game_dir"],
+                                  index=args["index"], run_dir=args["run_dir"],
+                                  fallback=self.lookup, observer=self._held, public=self.watch,
+                                  adapter=_LiveAdapter(self.live) if self.live is not None else None,
+                                  front=self.front, maps=args["maps"],
+                                  layer=getattr(observer, "layer", None))
+            try:
+                tools.write_reference(args["out_dir"], me)
+            except Exception as exc:  # noqa: BLE001 - the reference files are a help
+                self.tree_error = f"reference: {type(exc).__name__}: {exc}"
+            self._share_tree_view(me, other)
+        else:
+            self.tree._observer = self._held
+        return self.tree
+
+    def _share_tree_view(self, me: str, other: str) -> None:
+        """The ``world`` view (world_file_view) serves this tree: no second tree, no second
+        builder thread reading what this one already read."""
+        try:
+            from . import world_file_view as V
+        except ImportError:
+            return
+        save_dir = self._tree_args.get("save_dir") if self._tree_args else None
+        if save_dir is None:
+            return
+
+        class _Driven(V.Builder):
+            def step(self) -> bool:      # GameSight drives the builds
+                return False
+
+            def start(self):             # and runs no thread of its own
+                return self
+
+        # Before the tree exists (wire_tree) a stand-in that is not ready: the view says the
+        # first build is under way and nothing else builds one.
+        world = self.tree if self.tree is not None else types.SimpleNamespace(last=None)
+        key = (me.upper(), other.upper(), str(Path(save_dir)))
+        with V._GUARD:
+            old = V._BUILDERS.get(key)
+            V._BUILDERS[key] = _Driven(world, Path(save_dir), self._tree_args.get("log_path"))
+        if old is not None and type(old).__name__ != "_Driven":
+            old.stop()                   # a builder made before this one: its thread ends
+
+    def _after_save(self, path: Path) -> None:
+        """WorldWatch read a new save (its thread): the tree from that read, the factions file,
+        the views as files, the maps; then the responder's listeners."""
+        tree = self._make_tree()
+        if tree is not None:
+            try:
+                tree.on_new_save(path)
+                self.tree_alerts = list(tree.alerts)
+                self._maps_at = time.time()
+            except Exception as exc:  # noqa: BLE001 - the chat stands without the tree
+                self.tree_error = f"{type(exc).__name__}: {exc}"
+            try:
+                from . import tools
+
+                tools.write_views(tree.out, self.lookup, list(TREE_VIEWS))
+            except Exception as exc:  # noqa: BLE001
+                self.tree_error = f"views: {type(exc).__name__}: {exc}"
+        self._write_factions()
+        for listener in list(self.save_listeners):
+            try:
+                listener(path)
+            except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
+                self.tree_error = f"listener: {type(exc).__name__}: {exc}"
+
+    def _write_factions(self) -> None:
+        world = getattr(self.watch, "world", None)
+        factions = getattr(world, "factions", None)
+        if not factions:
+            return
+        from .chat import Factions
+
+        out = {}
+        for name, _ideology, members in factions:
+            ident = re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_") or "faction"
+            out[ident] = {"name": str(name), "members": list(members)}
+        try:
+            Factions().write(out)
+        except OSError:
+            pass
+
+    def on_log_lines(self, lines: list[str]) -> list:
+        """New game.log lines (the responder's tail): the tree's log pass, and the maps again
+        when control moved (at most every MAP_REDRAW_SECONDS). Returns the tree's alerts.
+
+        The live front is polled first (seeded from the save, then game.log read on), so the
+        pass and its detectors (ctx.live) see the ctl lines in ``lines``: nothing else polls it
+        in a responder, and its fronts and map pages stayed 'live none' (12-17 review)."""
+        if lines and self.front is not None:
+            self.poll_front()
+        tree = self.tree
+        if tree is None or not lines:
+            return list(self.tree_alerts)
+        try:
+            if tree.on_log_lines(lines) is not None:
+                self.tree_alerts = list(tree.alerts)
+            moved = any("|ctl|" in line for line in lines)
+            if moved and tree.maps and time.time() - self._maps_at >= MAP_REDRAW_SECONDS:
+                self._maps_at = time.time()
+                tree._draw_maps()
+        except Exception as exc:  # noqa: BLE001 - a failed pass leaves the last tree
+            self.tree_error = f"{type(exc).__name__}: {exc}"
+        return list(self.tree_alerts)
+
+    def read_now(self) -> bool:
+        """Read the newest save now, in this thread."""
+        try:
+            return self.watch.check(settle_seconds=0)
+        finally:
+            self.ready.set()
+
+    def start(self) -> GameSight:
+        """The first read in a thread (unless done) and its screens, then the watch's polling."""
+        if self._started:
+            return self
+        self._started = True
+
+        def run() -> None:
+            if not self.ready.is_set():
+                try:
+                    if self.read_now():
+                        self.watch.prewarm()
+                except Exception as exc:  # noqa: BLE001 - the chat answers without the save
+                    self.watch.error = f"{type(exc).__name__}: {exc}"
+            self.watch.start()
+
+        threading.Thread(target=run, name="first-read", daemon=True).start()
+        return self
+
+    def wait(self, timeout: float = FIRST_READ_SECONDS) -> bool:
+        return self.ready.wait(timeout)
+
+    def live_text(self) -> str | None:
+        return self.live.text() if self.live is not None else None
+
+    def live_date(self) -> str | None:
+        front = self._front_snapshot()
+        date = getattr(front, "date", None) if front is not None else None
+        return date or (self.live.date if self.live is not None else None)
+
+    def reading(self) -> str:
+        """What to say while the first read runs, instead of "no save"."""
+        from .world_public import newest_save
+
+        path = newest_save(self.watch.save_dir)
+        if path is None:
+            return "No save of this game has been read yet (the game autosaves monthly)."
+        when = _save_head_date(path)
+        return (f"The newest save ({path.name}" + (f", {when}" if when else "")
+                + ") is being read; it is ready in about 2 minutes.")
+
+    def age_line(self) -> str:
+        """Which save the sections come from, against the live date as of this prompt."""
+        from datetime import date
+
+        from .adapters import savegame as sg
+
+        world, path = getattr(self.watch, "_world", None), getattr(self.watch, "_path", None)
+        raw = getattr(world, "date", None)
+        saved = sg.save_date(raw) if raw else None
+        name = f" ({path.name})" if path is not None else ""
+        if not saved:
+            return f"Sections below are from the newest save{name}."
+        live = self.live.date if self.live is not None else None
+        line = f"Sections below are from the save of {saved}{name}"
+        try:
+            days = (date.fromisoformat(live) - date.fromisoformat(saved)).days if live else None
+        except ValueError:
+            days = None
+        if days is not None and days > 0:
+            line += f", {days} days before the live date {live}"
+        elif days is not None and days < 0:
+            line += (f", {-days} days after the live date {live}: the game was loaded from an "
+                     "earlier save, so they can show what has not happened in this game")
+        elif days == 0:
+            line += ", the live date"
+        return line + "."
+
+    def world(self) -> str | None:
+        """The save's sections for a prompt, with the age line first; while the first read runs,
+        a line saying so; None once a read found no save."""
+        text = self.watch.text
+        if text is None:
+            if self.ready.is_set():
+                return None
+            return f"({self.reading()} Until then only the live lines above are known.)"
+        return self.age_line() + "\n" + text
+
+    # -- the live front (tier A) ---------------------------------------------------------------
+
+    def _seed(self) -> None:
+        """Seed the live reader with the map of each new save (its own changes on top)."""
+        key = getattr(self.watch, "save_key", None)
+        if self.front is None or key is None or key == self._seeded:
+            return
+        try:
+            stamp = getattr(self.watch, "save_stamp", None)
+            date = (stamp() if callable(stamp) else None) or self.watch.save_date()
+            self.front.seed(self.watch.controllers(), self.watch.owners(), date)
+            self._seeded = key
+        except Exception:  # noqa: BLE001 - the live lines stand without the save's map
+            pass
+
+    def _front_snapshot(self):
+        if self.front is None:
+            return None
+        try:
+            return self.front.snapshot()
+        except Exception:  # noqa: BLE001 - no poll yet
+            return None
+
+    def poll_front(self, wait: float = LIVE_WAIT_SECONDS):
+        """The live front after a poll, waiting at most ``wait`` seconds (the first poll of a big
+        game.log reads it all); past that, the last poll's picture. Never waits for the save."""
+        if self.front is None:
+            return None
+        # One poll at a time: a prompt that comes while the first (whole-log) read still runs
+        # waits on that read instead of queueing another thread behind the reader's lock. The
+        # seed runs in the same thread, since it too takes the reader's lock.
+        with self._front_lock:
+            worker = self._poller
+            if worker is None or not worker.is_alive():
+                worker = threading.Thread(target=self._poll_once, name="live-front", daemon=True)
+                self._poller = worker
+                worker.start()
+        worker.join(wait)
+        return self._front_snapshot()
+
+    def _poll_once(self) -> None:
+        try:
+            self._seed()
+            self.front.poll()
+        except Exception:  # noqa: BLE001 - a failed read leaves the last picture
+            pass
+
+    def tier_a(self, consumer: str = "chat", notes: list[str] | None = None) -> str:
+        """Tier A for one consumer; its cursor moves to the newest control change shown."""
+        from .tiers import build_tier_a
+
+        front = self.poll_front()
+        self._keep_news(notes)
+        live_text = self.live.text(front=False) if self.live is not None else None
+        intel = self.live.intel if self.live is not None else None
+        text, cursor = build_tier_a(front, live_text, self.watch, self.cursors.get(consumer, 0),
+                                    notes, getattr(self.watch, "names", {}), intel=intel,
+                                    other=getattr(self.watch, "other", None),
+                                    live_date=self.live.date if self.live is not None else None)
+        self.cursors[consumer] = cursor
+        return text
+
+    def _keep_news(self, notes: list[str] | None) -> None:
+        seen = set(self.news_log)
+        for note in notes or []:
+            if note not in seen:
+                self.news_log.append(note)
+                seen.add(note)
+        del self.news_log[:-NEWS_KEPT]
+
+    def news_view(self, ident: str | None) -> dict:
+        """Every news note handed to tier A lately, wars first, each newest first (id=war: the
+        war notes only)."""
+        notes = list(self.news_log)
+        if ident and ident.strip().lower().startswith("war"):
+            notes = [n for n in notes if n.startswith("war:")]
+        wars = [n for n in notes if n.startswith("war:")][::-1]
+        lines = wars + [n for n in notes if not n.startswith("war:")][::-1]
+        return {"view": "news", "id": ident,
+                "lines": lines or ["no news since the harness started"]}
+
+    def pointer(self) -> str:
+        from .tiers import tier_b_pointer
+
+        return tier_b_pointer(self)
+
+    def chat_world(self, notes: list[str] | None = None) -> str:
+        """What a chat prompt carries: tier A (with the news) and the pointer to tier B; with
+        PUSH_TIER_B_IN_CHAT the whole save picture as before."""
+        if PUSH_TIER_B_IN_CHAT:
+            return self.world() or ""
+        return self.tier_a("chat", notes) + "\n\n" + self.pointer()
+
+    def plan_world(self, notes: list[str] | None = None) -> str:
+        """What a planning prompt carries: tier A, tier B's government and own country (a plan
+        needs the detail), and the pointer."""
+        parts = [self.tier_a("plan", notes)]
+        sections = getattr(self.watch, "sections", None) or {}
+        if sections:
+            parts.append(self.age_line())
+            parts += [sections[k] for k in ("government", "own") if sections.get(k)]
+        elif (text := self.world()):
+            parts.append(text)
+        parts.append(self.pointer())
+        return "\n\n".join(parts)
+
+    # -- looks (tier B) ----------------------------------------------------------------------
+
+    def everything(self, ident: str | None) -> dict:
+        """One section of the save's full picture (no id: what the sections are)."""
+        from .tiers import EVERYTHING_IDS
+
+        sections = getattr(self.watch, "sections", None) or {}
+        if not sections:
+            return {"error": self.reading() if not self.ready.is_set()
+                    else "no save has been read yet (the game autosaves monthly)"}
+        joined = {
+            "government": sections.get("government", ""),
+            "own": sections.get("own", ""),
+            "map": sections.get("map", ""),
+            "elsewhere": "\n".join(sections.get(k, "") for k in ("header", "elsewhere", "governments",
+                                                                  "tension") if sections.get(k)),
+            "other_player": sections.get("other_player", ""),
+            "capitulated": sections.get("capitulated", ""),
+        }
+        if not ident:
+            return {"view": "everything", "from": self.age_line(),
+                    "sections": {k: f"{len(joined[k])} chars" for k in EVERYTHING_IDS},
+                    "how": "open everything with id=<section>"}
+        key = ident.strip().lower()
+        if key not in joined:
+            return {"error": f"no section {ident!r}: one of {', '.join(EVERYTHING_IDS)}"}
+        return {"view": "everything", "id": key, "from": self.age_line(),
+                "text": joined[key] or "(nothing in this section)"}
+
+    def map_changes_view(self, ident: str) -> dict:
+        """id=since:<seq>: every control change after that seq (since:0, since the save) in full,
+        as tier A's map section lists them before its budget cuts them."""
+        from .tiers import map_changes, map_lines, net_changes
+
+        front = self.poll_front()
+        if front is None:
+            return {"error": "no live control lines (no game.log, or the mod is not running)"}
+        try:
+            cursor = int(ident.split(":", 1)[1] or 0)
+        except (IndexError, ValueError):
+            return {"error": f"map id={ident!r}: since:<number>, as tier A gives it"}
+        labels = getattr(self.watch, "labels", None) or {}
+        lines = map_lines(net_changes(map_changes(front, cursor)), front.tag, labels)
+        return {"view": "map", "id": ident,
+                "as_of": f"live control changes to {front.date or 'the newest line'}"
+                         + (" since the save" if not cursor else ""),
+                "lines": lines or ["no control changes"]}
+
+    def map_view(self, ident: str | None) -> dict:
+        """The political map with live control laid over the save's (id=TAG: that country;
+        id=since:<seq>: the control changes after that seq)."""
+        from .tiers import _with_live_control
+        from .world_public import territory
+
+        if ident and ident.strip().lower().startswith("since"):
+            return self.map_changes_view(ident.strip().lower())
+        world = getattr(self.watch, "world", None)
+        if world is None:
+            return {"error": self.reading() if not self.ready.is_set()
+                    else "no save has been read yet (the game autosaves monthly)"}
+        front = self.poll_front()
+        seq = getattr(front, "seq", 0) if front is not None else 0
+        key = getattr(self.watch, "save_key", None)
+        cache = getattr(self.watch, "cache", None)
+        slot = ((ident or "").upper() or None, seq)
+        if cache is not None and (hit := cache.get(key, "map", slot)) is not None:
+            return hit
+        shown = _with_live_control(world, front)
+        lines = territory(shown, self.watch.names, self.watch.start_owners, self.watch.labels)
+        if ident:
+            tag = ident.upper()
+            lines = [line for line in lines if f"({tag})" in line or f"({tag}," in line]
+        live = getattr(front, "date", None) if front is not None else None
+        if front is not None and front.control:
+            # The map's own newest date: a ctl line can be newer than this country's last tick
+            # (or come before its first one).
+            live = max([live or ""] + [c.since for c in front.control.values() if c.since]) or None
+        out = {"view": "map", "id": ident,
+               "as_of": (f"live control of {live} over the save of {self.watch.save_date()}" if live
+                         and front is not None and front.control else
+                         f"the save of {self.watch.save_date()} (no live control lines yet)"),
+               "lines": lines}
+        if cache is not None:
+            cache.put(key, "map", slot, out)
+        return out
+
+    def _query(self, view: str, ident: str | None) -> dict:
+        name = (view or "").lower()
+        if name == "everything":
+            return self.everything(ident)
+        if name == "map":
+            return self.map_view(ident)
+        if (self.watch.text is None and not self.ready.is_set() and name != "event"):
+            return {"error": self.reading()}
+        return self.watch.query(view, ident)
+
+    def _stamp(self, view: str) -> tuple:
+        seq = 0
+        if view == "map":
+            front = self._front_snapshot()
+            seq = getattr(front, "seq", 0) if front is not None else 0
+        return getattr(self.watch, "save_key", None), seq
+
+    def changes(self) -> dict:
+        """Every view looked at before whose content has changed since, one line each."""
+        lines = []
+        for (view, ident), (key, seq, digest, _lines, when) in list(self.last_seen.items()):
+            if (key, seq) == self._stamp(view):
+                continue
+            try:
+                now = self._query(view, ident)
+            except Exception:  # noqa: BLE001 - a view that fails is left out
+                continue
+            if not isinstance(now, dict) or "error" in now:
+                continue
+            after = _flat_lines(now)
+            if hashlib.sha1("\n".join(after).encode()).hexdigest() == digest:
+                continue
+            added, removed = (len(set(after) - set(_lines)), len(set(_lines) - set(after)))
+            lines.append(f"{view}" + (f" {ident}" if ident else "")
+                         + f": changed since you looked ({when or 'an earlier save'}): "
+                         f"{added} lines added, {removed} removed")
+        return {"view": "changes", "lines": lines or ["nothing you looked at before has changed"]}
+
+    def lookup(self, view: str, ident: str | None) -> dict:
+        """One screen. A screen opened before under an older save (or older live map) says what
+        changed since, above the screen as it is now."""
+        name = (view or "").lower()
+        if name == "changes":
+            return self.changes()
+        if name == "news":
+            return self.news_view(ident)
+        out = self._query(view, ident)
+        if not isinstance(out, dict) or "error" in out:
+            return out
+        lines = _flat_lines(out)
+        digest = hashlib.sha1("\n".join(lines).encode()).hexdigest()
+        stamp = self._stamp(name)
+        slot = (name, ident or None)
+        before = self.last_seen.get(slot)
+        if before is not None and before[:2] != stamp and before[2] != digest:
+            added, removed = _line_diff(before[3], lines)
+            out = {"since_your_last_look": {"from": before[4] or "an earlier save",
+                                            "added": added, "removed": removed}, **out}
+        saved = self.watch.save_date() if hasattr(self.watch, "save_date") else None
+        self.last_seen[slot] = (*stamp, digest, lines, saved)
+        if saved and name not in ("event", "map"):
+            out = {**out, "save_date": saved}          # every result says which save it is
+        error = getattr(self.watch, "error", None)
+        if error and name != "event":
+            out = {**out, "save_note": f"the newest save could not be read ({error}); this is from "
+                                       "the last one that was"}
+        return out
+
+
+#: News notes the ``news`` view keeps.
+NEWS_KEPT = 300
+
+#: The screens the model can open before it answers, and how many rounds of looking it gets.
+LOOK_VIEWS = (
+    "everything (id=government|own|map|elsewhere|other_player|capitulated: one section of the "
+    "save's full picture), map (the political map with today's live control; id=TAG: that "
+    "country; id=since:N: the control changes tier A cut), news (every news note lately, wars "
+    "first; id=war: the war notes only), changes (what changed in every screen you looked at before), "
+    "public (no id: how many wars, pacts, guarantees... and the majors' wars, factions and "
+    "treaties; id=TAG: every war, pact, guarantee, subject, embargo, volunteer force and faction of "
+    "that country), divisions, battles, fronts, odds, pockets, borders, "
+    "templates, state (id=state id), country (id=TAG: what your intel knows of its army, "
+    "factories and production), faction, diplomacy, politics, economy, research, intel, navy, "
+    "air, projects, occupation, supply, commanders (id=TAG where it applies), focus (no id: one "
+    "line per focus you can start now; id=focus id: what it gives, its days, what it closes and "
+    "leads to; id=all: every focus you can start, in full), event (no id: your country's events by "
+    "id and title; id=event id: its text, when it fires and every option's script; id=TAG: the "
+    "events written for that country; other text: events whose id or title holds it), spirits "
+    "(no id: yours by name with the days left; id=TAG: that country's national spirits and laws "
+    "with what each does now and the days left on timed ones; id=idea id: one spirit). A screen "
+    "you opened before under an older save starts with since_your_last_look")
+LOOK_ROUNDS = 4
+#: A chat answer looks once: each round is a model call, and live 12-16 four rounds of looking
+#: kept the other player waiting seven minutes for a reply.
+CHAT_LOOK_ROUNDS = 1
+LOOKS_PER_ROUND = 6
+LOOK_CHARS = 40000
+
+
+def _look_offer() -> str:
+    return ("\n\nBefore you answer you may look at anything in the game, as you would open a "
+            'screen: answer {"look": [{"view": "...", "id": "..."}]} instead (up to '
+            f"{LOOKS_PER_ROUND} at a time), and you will get what you asked for and be asked "
+            f"again. Views: {LOOK_VIEWS}" + _more_views() + ".")
+
+
+def _more_views() -> str:
+    from . import hooks
+
+    more = hooks.view_descriptions()
+    return f", {more}" if more else ""
+
+
+def _log(line: str) -> None:
+    print(line, flush=True)
+
+
+def _look_name(item: dict) -> str:
+    return f"{item['view']} {item['id']}" if item.get("id") else str(item["view"])
+
+
+def shown_looks(seen: list[dict], budget: int = LOOK_CHARS) -> str:
+    """What was looked at, each look cut on its own: a big screen no longer pushes the ones
+    after it out of the prompt. The budget is shared out evenly, and what a small look leaves
+    goes to the bigger ones. Cut looks are named, so the model can ask for a narrower id."""
+    parts = [json.dumps(item, default=str) for item in seen]
+    room = [0] * len(parts)
+    left, order = budget, sorted(range(len(parts)), key=lambda i: len(parts[i]))
+    for n, i in enumerate(order):
+        room[i] = min(len(parts[i]), left // (len(parts) - n))
+        left -= room[i]
+    cut = [_look_name(seen[i]) for i in range(len(parts)) if room[i] < len(parts[i])]
+    out = "\n".join(p if room[i] >= len(p) else p[:room[i]] + " ...(cut)" for i, p in enumerate(parts))
+    if cut:
+        out += "\n(Cut to fit: " + ", ".join(cut) + "; ask again with a narrower id to see more.)"
+    return out
+
+
+def _open_looks(looks, lookup, seen: list[dict], log) -> None:
+    for item in (looks if isinstance(looks, list) else [looks])[:LOOKS_PER_ROUND]:
+        if not isinstance(item, dict):
+            continue
+        view, ident = str(item.get("view") or ""), item.get("id")
+        try:
+            result = lookup(view, str(ident) if ident else None)
+        except Exception as exc:  # noqa: BLE001 - a view that fails is an answer, not a crash
+            result = {"error": f"{type(exc).__name__}: {exc}"}
+        error = result.get("error") if isinstance(result, dict) else None
+        log(f"look: {view}" + (f" {ident}" if ident else "") + ": "
+            + (f"error: {error}" if error else f"{len(json.dumps(result, default=str))} chars"))
+        seen.append({"view": view, "id": ident, "result": result})
+
+
+def ask_looking(client, tag: str, player: str, request: str, instructions: str | None,
+                sheet: str, lookup, rounds: int = LOOK_ROUNDS, log=None) -> dict:
+    """``ask``, letting the model open views first (``lookup(view, id) -> dict``) for up to
+    ``rounds`` rounds. Without ``lookup`` it is a plain ``ask``. A look asked for in the last
+    round is still opened, and the model is asked once more for its answer with it: live 12-16
+    a final-round look left the person with "..." for a reply. Each look is logged."""
+    if lookup is None:
+        return ask(client, tag, player, request, instructions, sheet)
+    log = log or _log
+    seen: list[dict] = []
+    data: dict = {}
+    for round_number in range(rounds + 2):
+        extra = round_number > rounds
+        text = request + ("" if extra else _look_offer())
+        if seen:
+            text += "\n\nWhat you have looked at so far:\n" + shown_looks(seen)
+        if round_number == rounds:
+            text += "\n\nYou have looked enough: answer now, without \"look\"."
+        if extra:
+            text += ("\n\nYou asked to look once more; what you asked for is above. This is the "
+                     "last call: answer now with the JSON object asked for, without \"look\".")
+        data = ask(client, tag, player, text, instructions, sheet)
+        looks = data.get("look") if isinstance(data, dict) else None
+        if not looks or extra:
+            return data
+        _open_looks(looks, lookup, seen, log)
+    return data
+
+
+def save(run_dir: Path, plan: dict, compiled: Compiled) -> Path:
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    path = run_dir / PLAN_FILE
+    path.write_text(json.dumps({"plan": plan, "rules": compiled.rules,
+                                "refused": compiled.refused}, indent=2), encoding="utf-8")
+    return path
+
+
+def load(run_dir: Path) -> dict | None:
+    try:
+        return json.loads((Path(run_dir) / PLAN_FILE).read_text(encoding="utf-8"))["plan"]
+    except (OSError, ValueError, KeyError):
+        return None

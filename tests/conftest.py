@@ -6,6 +6,8 @@ front -- that happened twice before this existed. Real input fails the test
 instead, and pyautogui behaves as if it were not installed.
 """
 
+import functools
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -107,3 +109,37 @@ def _no_real_idle_clock(monkeypatch):
 
     monkeypatch.setattr(safety, "system_input_watch",
                         lambda: safety.InputWatch(lambda: 0, lambda: 10 ** 9))
+
+
+#: The game's NIntel block (1.20.2.1), copied from common/defines/00_defines.lua with each
+#: define's line. test_fog_vendored_defines.py checks it against the installed game when there is one.
+VENDORED_NINTEL = Path(__file__).parent / "fixtures" / "defines" / "nintel_1_20.json"
+
+
+@functools.lru_cache(maxsize=1)
+def _vendored_nintel() -> dict:
+    return json.loads(VENDORED_NINTEL.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(autouse=True)
+def _game_intel_table():
+    """Every test reads fog through the game's own 1.20 intel table, the vendored copy, not
+    whatever this machine has installed: without the game (CI) fog.load finds no defines and
+    hides every foreign number, so the fog tests passed only where HOI4 is installed. A test
+    that wants another table installs it with fog.use (or fog.load with a path) as before."""
+    from hoi4_harness import fog
+
+    fog.use(fog.from_values(_vendored_nintel()["values"]))
+    yield
+    fog.use(None)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_fog_ledger():
+    """fog.publish keeps the newest save's intel ledger per country for the whole process (one
+    game per process in play); between tests it must not carry over."""
+    from hoi4_harness import fog
+
+    fog.forget()
+    yield
+    fog.forget()

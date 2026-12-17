@@ -20,6 +20,11 @@ budget sees is zero; ``total_cost_usd`` from the CLI is kept on the response for
 A reply that is not the JSON asked for is not an error the run dies on: the provider asks
 once more with the parse problem, and then returns the text with no calls, which the agent
 loop treats like a model that chose to do nothing.
+
+Inside ``structured(schema)`` the call passes ``--json-schema``: the CLI checks the answer
+against the schema and returns it as ``structured_output``, which comes back as the reply's text
+(JSON). ``extract_json`` on the free text is then only the fallback for an answer without it
+(live: Haiku put its JSON in a code fence although told not to; research-tooling.md section 2).
 """
 
 from __future__ import annotations
@@ -99,7 +104,11 @@ class ClaudeCliClient(LLMClient):
     def __init__(self, model: str = "haiku", *, cli: str | None = None,
                  timeout_seconds: float = 300.0, workdir: str | Path | None = None,
                  run: Callable[..., subprocess.CompletedProcess] | None = None,
-                 retries: int = 1, **_ignored):
+                 retries: int = 1, spend=None, **_ignored):
+        from ...spend import Ledger
+
+        #: The run's shared spend cap (spend.py; HOI4_SPEND_CAP_USD): uncapped without the variable.
+        self.spend = spend if spend is not None else Ledger()
         self.model = model or "haiku"
         self.cli = cli
         self.timeout_seconds = timeout_seconds
@@ -108,6 +117,8 @@ class ClaudeCliClient(LLMClient):
         self.retries = retries
         self.web = False
         self.plain = False
+        #: A JSON Schema for the answer (``--json-schema``), set by ``structured``.
+        self.json_schema: dict | None = None
         self._ids = itertools.count(1)
         self.seq = 0
         self.last_cost_usd = 0.0
@@ -123,13 +134,36 @@ class ClaudeCliClient(LLMClient):
         finally:
             self.plain, self.web = before
 
+    @contextmanager
+    def structured(self, schema: dict | None) -> Iterator[None]:
+        """Inside the block: the answer is checked against ``schema`` by the CLI and comes back as
+        its JSON (``structured_output``), so no fence or prose has to be parsed away."""
+        before = self.json_schema
+        self.json_schema = schema
+        try:
+            yield
+        finally:
+            self.json_schema = before
+
     def _command(self, system_file: Path) -> list[str]:
         tools = "WebSearch,WebFetch" if self.web else ""
-        return [find_cli(self.cli), "-p", "--model", self.model, "--output-format", "json",
-                "--tools", tools, "--setting-sources", "", "--strict-mcp-config",
-                "--no-session-persistence", "--system-prompt-file", str(system_file)]
+        command = [find_cli(self.cli), "-p", "--model", self.model, "--output-format", "json",
+                   "--tools", tools, "--setting-sources", "", "--strict-mcp-config",
+                   "--no-session-persistence", "--system-prompt-file", str(system_file)]
+        left = self.spend.remaining()
+        if left is not None:
+            command += ["--max-budget-usd", f"{left:.4f}"]
+        if self.json_schema is not None:
+            command += ["--json-schema", json.dumps(self.json_schema, separators=(",", ":"))]
+        return command
 
     def _call(self, system_file: Path, prompt: str) -> tuple[str, dict]:
+        from ...spend import SpendCapReached
+
+        try:
+            self.spend.check()
+        except SpendCapReached as exc:
+            raise ClaudeCliError(str(exc)) from exc
         kwargs = dict(input=prompt, capture_output=True, text=True, encoding="utf-8",
                       timeout=self.timeout_seconds, cwd=str(self.workdir))
         if sys.platform == "win32":
@@ -153,6 +187,9 @@ class ClaudeCliClient(LLMClient):
             return proc.stdout, {}
         if envelope.get("is_error"):
             raise ClaudeCliError(f"claude -p reported an error: {str(envelope.get('result'))[:400]}")
+        structured = envelope.get("structured_output")
+        if self.json_schema is not None and isinstance(structured, dict):
+            return json.dumps(structured, ensure_ascii=False), envelope
         return str(envelope.get("result") or ""), envelope
 
     def complete(self, system: str, messages: list[Msg], tools: list[ToolSpec] | None = None,
@@ -196,6 +233,7 @@ class ClaudeCliClient(LLMClient):
         cost = float(envelope.get("total_cost_usd") or 0.0)
         self.last_cost_usd = cost
         self.total_cost_usd += cost
+        self.spend.add(cost, f"cli:{self.model}")
         uncached = int(raw.get("input_tokens") or 0)
         read = int(raw.get("cache_read_input_tokens") or 0)
         write = int(raw.get("cache_creation_input_tokens") or 0)

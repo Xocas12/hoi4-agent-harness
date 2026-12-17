@@ -148,6 +148,11 @@ NOT_EMITTED = [
     "theater_postures",
 ]
 
+#: The live map's world-wide lines (mod llm_bridge_live.txt and on_state_control_changed): every
+#: state's controller flip and the owner sweep. They carry no country of the player's and are
+#: read by live_front.py; this reader ignores them.
+LIVE_MAP_KINDS = frozenset({"ctl", "own", "ownbegin", "ownend"})
+
 #: Events that say what the AI's posture now is.
 POSTURE_EVENTS = {"posture_defensive": "defensive", "posture_offensive": "offensive"}
 
@@ -427,6 +432,8 @@ class LogTailAdapter(GameAdapter):
         return not tags or self.country.upper() in tags
 
     def _apply(self, kind: str, fields: dict[str, str]) -> None:
+        if kind in LIVE_MAP_KINDS:
+            return      # the world map's lines (live_front.py reads them); nothing of this country
         state = self._state
         if self.country and not self._concerns_player(kind, fields):
             if kind == "state" and fields.get("ai", "").strip() == "0" and fields.get("tag"):
@@ -528,7 +535,9 @@ class LogTailAdapter(GameAdapter):
                     kind=event_kind,
                     text=_event_text(event_kind, fields.get("detail", ""), fields),
                     severity=severity,
-                    date=state.date,
+                    # The line's own day: the kept country's clock stops when its lines do,
+                    # and a war of 05-15 was filed under 05-02 (12-17 review).
+                    date=fields.get("_engine_date") or state.date,
                 )
             )
 
@@ -578,6 +587,9 @@ class LogTailAdapter(GameAdapter):
             return
         self._state.state_forces = sorted(picture, key=lambda f: f.state)
         self._state.state_forces_date = fields.get("_engine_date") or self._state.date
+        # A complete run is a real answer, n=0 included: the front is known from here on.
+        if "fronts" in self._state.unknown_fields:
+            self._state.unknown_fields.remove("fronts")
 
     def _open_tick(self, fields: dict[str, str]) -> None:
         """A state line starts a tick: the probe lines after it say what is running.
@@ -735,13 +747,24 @@ class LogTailAdapter(GameAdapter):
                 else:
                     # A small enemy far away (no border, under 10 divisions) is news, not an
                     # emergency: 11-28 Liberia joining the war against Germany woke the planner
-                    # as a critical event. An unread border or size stays critical.
+                    # as a critical event. An unread border stays critical. The size is what
+                    # the player's intel ledger shows (fog.show), never the mod's exact count
+                    # (fog audit row 10). Only a range wholly under 10 is small: a size shown
+                    # as ??? (no reading, or before the first save) or a range reaching 10
+                    # stays critical, since a big far enemy downgraded is the worse mistake.
+                    from .. import fog
+
                     found = self._war(enemy, fields)
-                    minor = (found.borders is False and found.enemy_divisions is not None
-                             and found.enemy_divisions < MINOR_ENEMY_DIVISIONS)
+                    shown = (fog.show("divisions", found.enemy_divisions, enemy,
+                                      fog.intel_for(self._state.country).get(enemy),
+                                      fog.seed_date(self._state.country, self._state.date))
+                             if found.enemy_divisions is not None else fog.HIDDEN)
+                    numbers = [int(x) for x in re.findall(r"\d+", fog.untag(shown))]
+                    minor = (found.borders is False and bool(numbers)
+                             and numbers[-1] < MINOR_ENEMY_DIVISIONS)
                     self._pending.append(GameEvent(
                         kind="war_declared", text=f"at war with {enemy}"
-                        + (f" (no border, {found.enemy_divisions} divisions)" if minor else ""),
+                        + (f" (no border, divisions {shown} by your intel)" if minor else ""),
                         severity="notable" if minor else "critical", date=self._state.date))
         # Positive evidence shows at once, like a probe line; only a complete day
         # without the enemy takes it off the list.

@@ -1,0 +1,242 @@
+"""The rules that keep LLM countries from looping or spamming the chat (docs/chat.md).
+
+One rule set for every sender: the baked responders, the rival runs and the windows. Every count
+is derived from the chat file itself (and the acts file beside it), so the policy survives a
+restart of any process and two responders agree on it without talking.
+
+* **The window.** Both counters below count the lines of a sliding window: a line still counts
+  while it is under WINDOW_SECONDS of wall time old OR under WINDOW_DAYS game days old, so it drops
+  out only when both have passed. A game day runs about 20 s of real time and one LLM reply takes
+  100 s or more, so a window that reset on every new game day reset between every two replies and
+  never stopped a loop (12-16 review). Dated and undated lines share the one window.
+* **Pair cap.** At most PAIR_CAP LLM-to-LLM lines between two countries (either direction) in the
+  window and since the last act either of them recorded (``record_act``: an order delivered, a
+  plan revised). Two LLMs that only talk stop after three lines; time or a deed opens the floor.
+* **Credits.** At most DAILY_CREDITS lines per country in the window. A reply to the person is
+  exempt (a country always answers the human): a line to the person while the person has a line
+  to that country it has not answered yet. An unprompted line to the person counts.
+* **Repeats.** A line nearly identical (ratio above REPEAT_RATIO, normalised text) to the
+  sender's previous line to the same recipient is refused.
+* **Wakes.** Global lines wake nobody; direct and faction lines do, except an LLM's bare
+  acknowledgement (under ACK_CHARS characters, "Agreed.", "Noted, thanks"). The person's lines
+  always wake.
+* Every refusal goes to ``<run_dir>/chat_refused.jsonl`` with its reason, so a quiet LLM can be
+  told apart from a muted one.
+
+The person is never limited: ``check`` is for LLM senders; a ``person`` sender is always allowed.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from difflib import SequenceMatcher
+from pathlib import Path
+
+from .chat import FACTION, ChatLog, FileLock, Message, _norm, is_tag
+
+PAIR_CAP = 3
+DAILY_CREDITS = 2
+REPEAT_RATIO = 0.9
+ACK_CHARS = 40
+WINDOW_DAYS = 1
+WINDOW_SECONDS = 900.0
+REFUSED_FILE = "chat_refused.jsonl"
+ACTS_FILE = "chat_acts.jsonl"
+
+_ACK = re.compile(
+    r"^(?:(?:ok(?:ay)?|agreed|noted|understood|acknowledged|very well|fine|good|great|sure|yes|"
+    r"indeed|of course|thanks|thank you|received|copy that|likewise|same here|we agree|"
+    r"i agree|so be it|until then|we shall see|as you say|done|deal|confirmed)[\s,.!;:-]*)+"
+    r"(?:\w+[\s,.!]*)?$", re.I)
+
+
+def is_ack(text: str) -> bool:
+    """A short line that only acknowledges: it should not wake the other side."""
+    text = " ".join((text or "").split())
+    return len(text) < ACK_CHARS and bool(_ACK.match(text))
+
+
+def wakes(message: Message, tag: str) -> bool:
+    """Whether ``message`` should wake country ``tag``."""
+    tag = _norm(tag)
+    if message.frm == tag or message.to == "global":
+        return False
+    if message.to != tag and not (message.to.startswith(FACTION) and tag in message.members):
+        return False
+    if message.frm == "person":
+        return True
+    return not is_ack(message.text)
+
+
+def _normal(text: str) -> str:
+    return re.sub(r"[^a-z0-9 ]+", "", " ".join((text or "").lower().split()))
+
+
+_MONTH_START = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)    # HOI4 has no leap years
+
+
+def _game_day(date) -> int | None:
+    """A game date ("1941.06.01", "1941.6.1.12", "1941-06-01") as a day number, or None."""
+    parts = re.findall(r"\d+", str(date or ""))
+    if len(parts) < 3:
+        return None
+    year, month, day = (int(x) for x in parts[:3])
+    if not 1 <= month <= 12:
+        return None
+    return year * 365 + _MONTH_START[month - 1] + day
+
+
+class Policy:
+    """``Policy(run_dir).check(sender, to, text, game_date) -> (ok, reason)``.
+
+    ``log``: the chat (default the shared one); ``run_dir``: where refusals are logged (None: not
+    logged). Acts go to ``chat_acts.jsonl`` beside the chat file, shared by every responder."""
+
+    def __init__(self, run_dir: Path | str | None, log: ChatLog | None = None, clock=time.time,
+                 pair_cap: int = PAIR_CAP, daily_credits: int = DAILY_CREDITS,
+                 window_days: int = WINDOW_DAYS, window_seconds: float = WINDOW_SECONDS):
+        self.run_dir = Path(run_dir) if run_dir else None
+        self.log = log or ChatLog()
+        self.clock = clock
+        self.pair_cap = pair_cap
+        self.daily_credits = daily_credits
+        self.window_days = window_days
+        self.window_seconds = window_seconds
+        #: Ids of lines the harness sent for its own country that spend no credit: a plan job's
+        #: follow-up to whoever asked (the facts of what happened, not the model's chatter).
+        self.exempt: set[int] = set()
+
+    @property
+    def acts_path(self) -> Path:
+        return self.log.path.with_name(ACTS_FILE)
+
+    # --- acts ----------------------------------------------------------------------------
+
+    def record_act(self, tag: str, what: str = "", game_date: str | None = None) -> None:
+        """A country acted (an order delivered, a plan revised): its pair counters reset."""
+        row = {"ts": self.clock(), "tag": _norm(tag), "what": what[:200], "date": game_date}
+        with FileLock(self.acts_path):
+            with self.acts_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row) + "\n")
+
+    def _last_act(self, tags) -> float:
+        try:
+            raw = self.acts_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return 0.0
+        last = 0.0
+        for line in raw:
+            try:
+                row = json.loads(line)
+                if row.get("tag") in tags:
+                    last = max(last, float(row["ts"]))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+        return last
+
+    # --- the rules ---------------------------------------------------------------------------
+
+    def in_window(self, message: Message, game_date: str | None, now: float | None = None) -> bool:
+        """Whether ``message`` still counts: under ``window_seconds`` of wall time old, or under
+        ``window_days`` game days old (a line dated after ``game_date``, from a game since
+        reloaded to an earlier date, counts by wall time only)."""
+        now = self.clock() if now is None else now
+        if now - message.ts < self.window_seconds:
+            return True
+        today, day = _game_day(game_date), _game_day(message.date)
+        return today is not None and day is not None and 0 <= today - day < self.window_days
+
+    @staticmethod
+    def _asked_by_person(message: Message, sender: str) -> bool:
+        return message.frm == "person" and (
+            message.to == sender or (message.to.startswith(FACTION) and sender in message.members))
+
+    def replies_to_person(self, sender: str, history) -> tuple[set[int], bool]:
+        """``(ids, owes)``: the ids of ``sender``'s lines to the person that answered a line of the
+        person's, and whether the person has a line to ``sender`` still unanswered."""
+        sender, replies, owes = _norm(sender), set(), False
+        for m in history:
+            if self._asked_by_person(m, sender):
+                owes = True
+            elif m.frm == sender and m.to == "person" and owes:
+                replies.add(m.id)
+                owes = False
+        return replies, owes
+
+    def pair_count(self, a: str, b: str, game_date: str | None, history=None) -> int:
+        """LLM-to-LLM lines between ``a`` and ``b`` in the window and since either last acted."""
+        a, b = _norm(a), _norm(b)
+        since, now = self._last_act({a, b}), self.clock()
+        msgs = self.log.messages() if history is None else history
+        return sum(1 for m in msgs
+                   if {m.frm, m.to} == {a, b} and m.ts > since and m.id not in self.exempt
+                   and self.in_window(m, game_date, now))
+
+    def day_count(self, sender: str, game_date: str | None, history=None) -> int:
+        """``sender``'s lines in the window that spend credits (every line but replies to the
+        person)."""
+        sender, now = _norm(sender), self.clock()
+        msgs = self.log.messages() if history is None else history
+        replies, _ = self.replies_to_person(sender, msgs)
+        return sum(1 for m in msgs if m.frm == sender and m.id not in replies
+                   and m.id not in self.exempt and self.in_window(m, game_date, now))
+
+    def check(self, sender: str, to: str, text: str, game_date: str | None = None,
+              history=None) -> tuple[bool, str]:
+        """``history``: the chat as read under the chat lock (``ChatLog.post``'s ``check``);
+        None reads it now."""
+        sender, to = _norm(sender), _norm(to)
+        if sender == "person":
+            return True, ""
+        history = self.log.messages() if history is None else list(history)
+        reason = ""
+        previous = [m for m in history if m.frm == sender and m.to == to]
+        if previous and SequenceMatcher(None, _normal(previous[-1].text), _normal(text)).ratio() \
+                > REPEAT_RATIO:
+            reason = (f"repeat: nearly the same as your last line to {to} (#{previous[-1].id}); "
+                      "say something new or nothing")
+        elif not (to == "person" and self.replies_to_person(sender, history)[1]) and \
+                self.day_count(sender, game_date, history) >= self.daily_credits:
+            reason = (f"daily limit: {self.daily_credits} lines per {self._window_text()} "
+                      "(replies to the person do not count); wait")
+        elif is_tag(to) and to != sender and \
+                self.pair_count(sender, to, game_date, history) >= self.pair_cap:
+            reason = (f"pair limit: {self.pair_cap} lines between {sender} and {to} per "
+                      f"{self._window_text()} or since either of you last acted; act, or wait")
+        if reason:
+            self.log_refusal(sender, to, text, game_date, reason)
+            return False, reason
+        return True, ""
+
+    def _window_text(self) -> str:
+        days = f"{self.window_days} game day" + ("s" if self.window_days != 1 else "")
+        return f"{days} and {self.window_seconds / 60:g} minutes, whichever is longer"
+
+    def wakes(self, message: Message, tag: str) -> bool:
+        return wakes(message, tag)
+
+    def log_refusal(self, sender: str, to: str, text: str, game_date: str | None, reason: str) -> None:
+        if self.run_dir is None:
+            return
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        row = {"ts": self.clock(), "date": game_date, "from": sender, "to": to,
+               "text": (text or "")[:200], "reason": reason}
+        with (self.run_dir / REFUSED_FILE).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    def refusals(self) -> list[dict]:
+        if self.run_dir is None:
+            return []
+        try:
+            raw = (self.run_dir / REFUSED_FILE).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        out = []
+        for line in raw:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+        return out

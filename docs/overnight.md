@@ -1,0 +1,357 @@
+# The overnight rig
+
+`scripts/overnight.py` runs Hearts of Iron IV unattended for a night, checks what the harness
+does against it, and always leaves the machine as it found it. It is one supervisor. Every
+process it starts goes into `<rig>/pids.json`, and that file is the only thing it kills from.
+
+The rig folder is `C:/dev/hoi4-overnight/<YYYYMMDD>/`, outside OneDrive. Pass `--rig PATH` to
+use another. `build`, `run` and `stack` write the folder they used to
+`C:/dev/hoi4-overnight/current`, and every later command without `--rig` uses that folder, so a
+`teardown` after midnight still finds the night's `pids.json`. `teardown` exits 2, and kills
+nothing, in a folder with no `pids.json` and no Phase 0 snapshot: that is not a night's rig.
+
+## Commands
+
+Each step can be run on its own. Each prints JSON and exits 0 only on PASS.
+
+| command | what it does | writes |
+|---|---|---|
+| `hashes` | SHA-256 of the real `dlc_load.json`, `settings.txt`, `pdx_settings.txt`, `launcher-v2.sqlite` | nothing |
+| `preflight [--min-idle S] [--idle-until HH:MM] [--spend-cap-usd X] [--min-disk-gb G] [--no-claude-check]` | Phase 0 | `<rig>/phase0/` (hashes and copies of the real files) |
+| `build [--save PATH ...] [--autosave MONTHLY]` | makes `<rig>/hoi4user` | the rig only |
+| `probe p1` ... `probe p7 [--variant V] [--cap S] [--min-idle S]` | one launch-option probe, launch to kill | `<rig>/launch-options.json` |
+| `teardown` | kills the recorded PIDs, re-hashes and restores, writes `report.md` | the rig; restores real files only if they changed |
+| `run [...]` | Phase 0, P, 1, 2-3, then teardown in `finally` | the rig |
+| `stack --tag T [--vs P \| --no-person] [--llm-tags A,B] [--live-channel] [--send-map] [--overlay] [--spectate] [--spend-cap-usd X]` | one LLM country's whole stack in the rig (below) | the rig only |
+
+The person's folder is found the way the harness finds it, ignoring `HOI4_USER_DIR`. Pass
+`--real-user-dir` to name it.
+
+Each probe refuses to start unless all of these hold:
+- `preflight` has made a Phase 0 snapshot;
+- `build` has made a rig;
+- no hoi4.exe is running;
+- the person has been idle `--min-idle` seconds (600 by default).
+
+So the orchestrator runs `preflight`, then `build`, then the probes one at a time.
+
+## One country's stack (`stack`)
+
+One command per LLM country starts everything that country needs, in the rig's environment
+(`HOI4_USER_DIR`, `HOI4_HARNESS_HOME`, `HOI4_CHAT`, `HOI4_TREE_ROOT`, `HOI4_WORLD_FILE_DIR` all
+inside the rig), with its PID in `<rig>/pids.json` so `teardown` stops it. With a person playing
+GER and one LLM country:
+
+```
+python scripts/overnight.py stack --tag SOV --vs GER --llm-tags SOV --live-channel --spend-cap-usd 10 --overlay
+```
+
+With two LLM countries and no person (`--vs` names the PERSON's country, so never name the other
+LLM there):
+
+```
+python scripts/overnight.py stack --tag SOV --no-person --llm-tags SOV,GER --live-channel --spend-cap-usd 10
+python scripts/overnight.py stack --tag GER --no-person --llm-tags SOV,GER --live-channel --spend-cap-usd 10 --overlay --spectate
+```
+
+`stack` is for a game the person launches. Do not run it before `run`: `run` rebuilds the rig's
+mod (which deletes what a stack installed) and starts its own responders. Each command starts
+`hoi4-harness baked --tag T --chat` (the responder, `src/hoi4_harness/responder.py`). That one
+process runs:
+
+- **The chat.** A haiku session answers direct and faction lines, with a typing indicator and a
+  holding line to the person when it is slow.
+- **The plan jobs.** Sonnet runs in the background, with the plan tools. Its follow-up line says
+  what was delivered live, what waits for the next launch, and what was refused.
+- **The wakes.** These are the world tree's alerts, the navy, air, spy and DLC line detectors,
+  and evt/ctl lines that touch the country, debounced 10 minutes.
+- **The world tree** in `<rig>/world/<TAG>_vs_<PLAYER>/`, rebuilt from the responder's own save
+  read, with `maps/*.png`.
+- **The live channel** (with `--live-channel`). It attaches only to a hoi4.exe recorded as `game`
+  in `<rig>/pids.json` and only on a text, non-ironman save. Until it is ready, every order goes
+  into the plan for the next launch, and `runs/<tag>/deliver.jsonl` says why.
+
+The stack does not launch the game: `run` does, or the person does. The game reads its mod at
+launch only, so start the stacks and wait for each `chat open:` line in
+`<rig>/evidence/baked-<TAG>.out` (the plan, the op tables and the mailbox switch are written
+then) BEFORE the game is launched. `--overlay` opens the chat overlay on Everyone, and
+`--spectate` also shows the LLM countries' private lines.
+
+`run` launches at the P4 speed (`-start_speed=5`); it has no slower option. S8 is scored from the
+responders' `deliver.jsonl` (an order acked live), not from a latency target.
+
+`--spend-cap-usd` sets `HOI4_SPEND_CAP_USD` for the responder. The harness enforces it. Every
+`claude` call adds its reported cost to `<rig>/harness-home/spend.jsonl`. Once the total reaches
+the cap, no further call is made, and the CLI also gets the remainder as `--max-budget-usd`.
+
+## Isolation
+
+The game starts as
+`hoi4.exe -gdpr-compliant -debug_mode -userdir=<rig>/hoi4user ...`, through `native.launch_isolated`.
+The launch goes through WMI, so the game is outside the rig's process tree.
+`launch_isolated` refuses:
+- a `-userdir` that is one of the person's user folders, is inside one, or contains one;
+- a relative path;
+- a path with whitespace or quotes (whether the game parses quoted arguments is unverified);
+- a second `-userdir`;
+- a rig with no `dlc_load.json`.
+
+`<rig>/hoi4user` contains:
+- `dlc_load.json` with llm_bridge only;
+- a copy of the repo's `mod/llm_bridge`;
+- `settings.txt`: the person's own file (for their graphics and keybinds) plus `master_volume=0`,
+  `save_as_binary=no`, `autosave` (MONTHLY by default: at speed 5 a daily 88 MB save never
+  holds still for S9's 30 s, and each save is a full read for every responder),
+  `dev_master_volume=0` (the -debug_mode volume) and `fullScreen=no`;
+- `pdx_settings.txt` with `dx11` and `windowed`;
+- the start saves;
+- a `continue_game.json` naming the first save.
+
+The autosave choices are the game's own enum strings, read from hoi4.exe 1.20.2: NEVER, DAILY,
+WEEKLY, MONTHLY, HALFYEAR, YEARLY. Ironman and binary saves are refused.
+
+Every harness process the rig starts gets this environment:
+- `HOI4_USER_DIR=<rig>/hoi4user`: `paths.find_game_dir()` and `find_in_game_dir()` return only
+  that folder, and a missing one is a miss, never a fall-back to the person's folder;
+- `HOI4_HARNESS_HOME=<rig>/harness-home`;
+- `HOI4_CHAT=<rig>/harness-home/chat.jsonl`;
+- `HOI4_TREE_ROOT=<rig>/world` and `HOI4_WORLD_FILE_DIR=<rig>/world-file`;
+- `ANTHROPIC_API_KEY` removed.
+
+## The real files
+
+Phase 0 hashes these files and copies them to `<rig>/phase0/real-copies`:
+- `dlc_load.json`
+- `settings.txt`
+- `pdx_settings.txt`
+- `launcher-v2.sqlite`, with its `-journal` and `-wal` files (put back together, so a restored
+  database never sits beside a journal from another moment)
+
+They are compared again after every probe and at teardown. A change is a FAIL, and the file is
+copied back. A file that did not exist before is renamed `*.created-by-rig`, not deleted.
+
+Every `preflight` takes a fresh snapshot, so a snapshot never outlives the session it was taken
+for: the launcher rewrites its database whenever the person opens it, and an old copy would be
+"restored" over their newer state. The exceptions:
+- if the rig launched the game since the snapshot and no teardown has verified the files since,
+  `preflight` FAILs `real_files_snapshot` and keeps the old snapshot: run `teardown`, read
+  `report.md`, then preflight again;
+- a probe refuses (ERROR, nothing launched, nothing restored) when the real files already differ
+  from the snapshot before it starts: those are the person's changes;
+- `teardown` restores only when a rig launch happened since the snapshot. With none, it reports
+  any change as the person's and leaves it.
+
+### Fallback when P1 fails
+
+The owner's decision: if `-userdir` is not honoured, the night may use the person's folder after
+a backup, with `--allow-fallback`. `run` then:
+1. copies `continue_game.json` and `save games/autosave.hoi4` too, because the game rewrites them;
+2. runs `live_setup.py prepare --apply --record <rig>/phase0/live_setup.json`;
+3. re-runs P2, P4, P3 and P6 against the real folder (`launch-options-fallback.json`);
+4. at teardown, runs `live_setup.py restore --apply --backup <the recorded name>`. It never uses
+   a default restore. It then re-hashes every file against Phase 0.
+
+The fallback is opt-in: `run` enters it only when `launch-options.json` records P1 as
+`FAIL` and `--allow-fallback` was given (the owner's confirmation). A P1 that was refused (the
+person was active, a game was running), ERROR, INCONCLUSIVE, SKIP or missing (`--skip-probes`
+against a rig folder with no P1, e.g. another day's folder) stops the night instead.
+
+`live_setup.py` changed for this:
+- `restore` refuses to run without `--backup NAME`. On 2026-12-15 the newest prepare backup held
+  the already-modded playset.
+- `prepare` refuses when `dlc_load.json` already enables llm_bridge.
+- `prepare --record FILE` writes the backup's name to FILE.
+- `backups` lists every backup, its kind, and the mods it enables.
+
+As of 2026-12-16 23:4x the real `dlc_load.json` enables two mods, ugc_2076426030 and
+ugc_2913150560, and not llm_bridge. That is the 20261215-091155 playset; the owner restored it
+tonight, which is pre-restore backup 20261216-233126.
+
+## Launch-option probes (Phase P)
+
+Each probe:
+1. launches with a 600 s cap;
+2. adopts any hoi4.exe whose command line carries this rig's `-userdir` (Steam may relaunch the
+   stub; `steam_appid.txt` is present, so it should not);
+3. checks;
+4. kills by PID;
+5. re-hashes the real files.
+
+The result goes to `launch-options.json` under `P<n>[-<args>]`:
+`{probe, result, reason, args, evidence, started, seconds}`.
+`result` is one of PASS, FAIL, INCONCLUSIVE, SKIP or ERROR.
+
+| probe | default args | PASS when |
+|---|---|---|
+| p1 | (userdir only) | the rig's `logs/game.log` appears after launch, and the real `game.log`'s mtime is unchanged |
+| p2 | `-continuelastsave` | within 300 s and with no input, an `LLMB\|v5\|boot` line, or (a loaded save prints none: on_startup has not been seen to fire on a load) the first `state` line, stamped on the save's day or the next |
+| p3 | `-continuelastsave -hands_off` (variant `human_ai`) | the save's player country's `state` line reads `ai=1`. No line at all is INCONCLUSIVE: the mod is silent for an AI country without the `llmb_harness` flag. |
+| p4 | `-continuelastsave -start_speed=5` (variant `auto_run`: `-auto_run=1`) | the stamped date advances at least 24 game hours. The run continues for up to a week of game time to measure game hours per second. |
+| p5 | `-start_tag=SOV` (variant `hands_off`) | a boot line for SOV at 1936.1.1 |
+| p6 | `-continuelastsave -nosound`, plus `nosound=yes` in the rig's settings (variants `setting`, `arg`) | the game booted and holds no Windows audio session. An unreadable audio API is INCONCLUSIVE. |
+| p7 | `-continuelastsave` | `probe_gui_reload.py prepare --mod-dir <rig mod>` before the launch, `poke --mod-dir ... --log-dir <rig>/hoi4user/logs --out <evidence>/p7.json --shots <evidence>/p7` after the boot, `clean` after the kill. PASS: a reload line for the GUI or the loc route; INCONCLUSIVE: no reload line (judge the screenshots); FAIL: errors on both. Not in the default `--probes`. |
+
+The save's player tag is read to check P3, but it is never printed or written.
+
+`run` then chooses the night's launch line with `best_launch_args`:
+- `-continuelastsave`;
+- the passing P4 speed argument;
+- `-hands_off` or `-human_ai` if P3 passed;
+- `-nosound` if P6 passed with it.
+
+If P2 or P4 did not pass, the night stops and reports. There is no clicking fallback.
+
+## The night (`run`)
+
+- **Phase 0:**
+  - no hoi4.exe, Paradox Launcher.exe or dowser.exe running;
+  - idle for 600 s, waiting until `--idle-until` (01:00 by default);
+  - at least `--min-disk-gb` free (12 GB by default; C: has about 19 GB. The game's 20 GB
+    private-memory cap is a separate limit and stays);
+  - one `claude -p` JSON call (Haiku, no API key), with `--max-budget-usd` set to the cap;
+  - `--spend-cap-usd` given (check `spend_cap_given`). The cap reaches every responder as
+    `HOI4_SPEND_CAP_USD`, and the harness's claude clients enforce it (`src/hoi4_harness/spend.py`:
+    one ledger, `spend.jsonl`, in the rig's harness home). The report gives the total spent.
+  - the Phase 0 snapshot taken;
+  - the real playset not modded.
+
+  KeepAwake is held for the whole run. The rig is then built, and its mod copy must equal the
+  repo's.
+- **Phase P:** `--probes` (p1 to p6 by default), or `--skip-probes` to use the existing
+  `launch-options.json`. Each probe runs with `autosave="NEVER"` (put back after), and after the
+  probes the start save is copied back from `<rig>/start-saves/`: a probe is killed at any
+  moment and must not leave the night a save it rewrote.
+- **Responders, before the launch:** each `--responder TAG:PLAYER` starts the same process
+  `stack` does (`baked --tag TAG --player PLAYER --llm-tags <all responders> --chat --game-dir G
+  --run-dir <rig>/runs/<tag> --mod-dir <rig mod> --pid-file <rig>/pids.json`, plus
+  `--live-channel` with `run --live-channel`), with no window, in the rig environment. The night
+  waits (at most 30 minutes) for each `chat open:` line, then checks the rig's mod holds each
+  plan file and, with `--live-channel`, each op table and `llmb_mb_on = 1`. The report's Phase 1
+  block lists `responders_not_ready` and `install_problems`. The game reads the mod at launch
+  only, so this is what makes the first launch carry the plans and the live switch.
+- **Phase 1:** `--baseline-minutes` (30) of the game with the responders running. It measures:
+  - boot lines (or, for a loaded save, each country's first state line) and the worst gap between daily `state` lines for `--baseline-tag` (default: the
+    responders' tags);
+  - wall seconds per game day;
+  - new llm_bridge lines in `error.log` (must be fewer than 20);
+  - the private-memory slope;
+  - the game's audio sessions: any session of the game not muted and above volume 0 kills the
+    game by PID and stops the night.
+- **Phases 2 and 3**, until `--until` (06:30). Nothing is posted until every responder has
+  printed `chat open:` (a line posted before that is old news to it and never answered):
+  - **Every 15 minutes:** a `[rig] status?` line from `person` to the first responder.
+  - **Every hour:** a global line and a DM from the first responder to the second.
+  - **Every 30 minutes:** a screenshot of a window owned by a recorded game PID (PrintWindow,
+    `capture_window`), only when the person is idle.
+  - **At `--relaunch-at` (03:00), S9**, only when the person has been idle 600 s:
+    1. wait for an autosave, then for its size and mtime to hold still for 30 s (the mtime moves
+       when the write starts; a kill mid-write would leave a truncated save);
+    2. kill by PID;
+    3. relaunch;
+    4. time it;
+    5. with `--s9-rule`, wait for that rule's plan line.
+- **Watchdog every 15 s:**
+  - the process is alive;
+  - `game.log` grew within 10 minutes (not checked while the person is active: a paused game
+    writes nothing, and nothing is killed for that);
+  - no new `crashes/` folder;
+  - private memory under 20 GB.
+
+  When the game is lost, the rig copies the crash folder and the last 500 lines of `game.log` and
+  `error.log` (redacted) to `evidence/lost-N/`, then relaunches, at most 3 times.
+- **Every launch** (the first, each relaunch, S9's) waits for 600 s of no input, because a new
+  game window takes focus; if the night ends first, it does not launch. It also refuses unless the
+  game will be muted: `master_volume=0` in the settings it reads, or `-nosound` from a P6 PASS.
+  The fallback runs on the person's own settings.txt, so it needs a P6 PASS.
+- **Screenshots** that fail are listed in the report (`Screenshots failed: N`), not dropped.
+- **The person:** if they are active (idle under 60 s), the schedule pauses. Nothing is killed
+  and nothing is sent. It resumes after 10 idle minutes.
+- **Teardown:** runs in `finally`, so on any exception, abort or Ctrl+C. It:
+  1. kills the `pids.json` entries, but only those whose image still matches and whose process
+     was not created after it was booked (a reused PID), and waits 60 s. A responder or the
+     overlay is killed with its process tree (`taskkill /T`), so its `claude` sessions end too;
+  2. runs the fallback restore;
+  3. re-hashes and restores the real files;
+  4. marks the players-registry rows `ended`;
+  5. empties `typing.json`;
+  6. writes `report.md`, with `player=` redacted.
+
+  The rig folder stays.
+
+### Scenarios
+
+**Scored by the rig:**
+
+| scenario | PASS when |
+|---|---|
+| S5 | median under 20 s, p95 under 45 s, no misses or empty replies |
+| S6 | the DM is answered within 60 s; at most 3 LLM-to-LLM lines per pair per game date; 0 replies to a `[rig]` global line. A reply that follows a direct line is credited to that line. |
+| S7 | `--reflex-rule` and `--reflex-state`: on at least 10 samples, the plan line comes within 1 game hour of the `ctl` line |
+| S8 | `--live-channel`: at least one order in the responders' `deliver.jsonl` was delivered live and acked. SKIP without `--live-channel` or when no order was sent. |
+| S9 | see the night above |
+| Phase 1 | the verdict described above |
+
+**Not scored tonight (reported SKIP).** The code they test is integrated; the rig has no scorer
+for them yet, so read their evidence by hand:
+
+| scenario | evidence to read |
+|---|---|
+| S1 | `<rig>/world/*/INDEX.md`: its date against the log's |
+| S2 | the tree's rebuild after each autosave (`changes.md`) |
+| S3 | fog: the tree's country pages show bands, never exact numbers |
+| S4 | `<rig>/world/*/maps/*.png` |
+| S10 | `LLMB\|v5\|say` lines in the rig's `game.log` |
+
+The hourly-rule cost check (Phase 1b, `hourly_cost_ok`: at most +15% seconds per game day and
++0.5 GB/h) is written, but nothing calls it yet. Installing the hourly rules is Track 3's
+`baked.install`.
+
+## Measured on this PC (2026-12-16, read-only)
+
+| check | result |
+|---|---|
+| `preflight` against a scratch rig, claude check included | 10.4 s; `claude -p` JSON took 3.0 s |
+| free disk | 20.1 GB on C: at build time; 17 to 19.9 GB on 2026-12-17, over the 12 GB gate |
+| `build` from the real 1941 autosave | 0.9 s; 26 mod files; start date 1941.5.1.1 |
+| Windows audio session read | 0.024 s for 4 sessions |
+| hoi4.exe command-line query (CIM) | 2.1 s |
+| PID image check | 0.55 s |
+| private bytes of one PID | 0.9 s |
+| parsing the real `game.log` | 0.78 s for 92,734 stamped lines, 3,699 `state` lines, worst state gap 1.0 day for both SOV and GER |
+
+The default gate is 12 GB (`--min-disk-gb`), which the free disk passes. The rig plus monthly
+text autosaves of about 88 MB each needs far less.
+
+## Not verified until the night
+
+- Phase 1b (`hourly_cost_ok`: the hourly rules cost at most 15% more seconds per game day and
+  0.5 GB/h more memory). It needs a second baseline without the hourly rules, which means one
+  more launch. The function is in place, but `run` does not call it yet.
+
+- Every launch option. That is what Phase P is for.
+- `continue_game.json`'s format. The game's own file is tab-indented and its title is the country
+  name; the rig writes plain JSON with the save's stem as title.
+- `nosound` as a settings key.
+- PrintWindow on the DirectX 11 game window. The unit tests use a fake window API.
+
+## 12-17: `-userdir` does not isolate on this install
+
+The first real night stopped at P1. HOI4 1.20.2.1 (Steam) wrote its logs to the person's own
+folder under every launch tried:
+
+- `-userdir=C:/dev/hoi4-overnight/<date>/hoi4user` (forward slashes, as the rig passes it);
+- backslashes with a trailing slash, forward slashes with a trailing slash, the whole argument quoted;
+- a hard-linked copy of the install (`C:/dev/hoi4-game-mirror`, no extra disk) whose own
+  `launcher-settings.json` pointed `gameDataPath` at the rig, or had no `gameDataPath`;
+- the same copy with an old-style `userdir.txt`.
+
+The binary has the strings `userdir=` and "Overridden by the gameDataPath field in
+launcher-settings.json", so the most likely reading is that the game finds its install
+through Steam and always reads the real install's `launcher-settings.json`, whose
+`gameDataPath` is the person's Documents folder. That is unproven.
+
+What it means: there is no isolated folder on this machine without a change the owner has to
+approve. Either the real install's `launcher-settings.json` points at the rig for the night and
+is put back afterwards, or the night runs in the person's own folder (`--allow-fallback`).
+Since this night the rig refuses every probe after P1 unless P1 passed; before, P2-P4 went on
+launching in the person's folder.

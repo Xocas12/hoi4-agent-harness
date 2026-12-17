@@ -1567,6 +1567,22 @@ class FakeGame:
             if state is None:
                 raise ScriptError("is_controlled_by needs a state scope")
             return (state.controller or state.owner) == str(entry.value)
+        if key == "CONTROLLER" and isinstance(entry.value, list):
+            # A state's controller as scope; only has_war_with is modelled, against the one
+            # country the fake game plays (its at_war_with list is all the wars it knows).
+            state = scope.get("state")
+            if state is None:
+                raise ScriptError("CONTROLLER needs a state scope")
+            holder = state.controller or state.owner
+            for inner in entry.value:
+                if inner.key != "has_war_with":
+                    raise ScriptError(f"Unknown trigger in CONTROLLER: {inner.key}")
+                other = self.country if str(inner.value) == "ROOT" else str(inner.value)
+                at_war = ((holder == self.country and other in self.at_war_with)
+                          or (other == self.country and holder in self.at_war_with))
+                if not at_war:
+                    return False
+            return True
         if key.isdigit() and isinstance(entry.value, list):
             state = self.states.get(key)
             if state is None:

@@ -13,8 +13,13 @@ cannot express, and never once per tick.
 
 from __future__ import annotations
 
+import struct
+import sys
+import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from ..types import ActionCall, ActionResult, GameState
 from .base import AdapterInfo, GameAdapter
@@ -91,3 +96,150 @@ class ScreenAdapter(GameAdapter):
 
     def advance(self, days: int) -> GameState:
         raise NotImplementedError("Pair ScreenAdapter with a clock-capable sink.")
+
+
+# --- one window by its handle ------------------------------------------------------------------
+
+#: PrintWindow flags: the client area only, rendered by DWM in full (a DirectX window prints
+#: black without PW_RENDERFULLCONTENT). No focus change, no input, no window moved.
+PW_CLIENTONLY = 0x1
+PW_RENDERFULLCONTENT = 0x2
+
+
+class ForeignWindow(RuntimeError):
+    """The handle is not a window of a process the caller is allowed to capture."""
+
+
+class WindowApi(Protocol):
+    def is_window(self, hwnd: int) -> bool: ...
+    def pid_of(self, hwnd: int) -> int | None: ...
+    def client_size(self, hwnd: int) -> tuple[int, int]: ...
+    def print_window(self, hwnd: int, width: int, height: int) -> bytes | None: ...
+
+
+def png_from_bgra(bgra: bytes, width: int, height: int) -> bytes:
+    """A PNG (RGB, 8 bit) from top-down BGRA rows, with the standard library only."""
+    if len(bgra) != width * height * 4:
+        raise ValueError(f"{len(bgra)} bytes is not {width}x{height} BGRA")
+    rows = bytearray()
+    stride = width * 4
+    for y in range(height):
+        row = bgra[y * stride:(y + 1) * stride]
+        rgb = bytearray(width * 3)
+        rgb[0::3], rgb[1::3], rgb[2::3] = row[2::4], row[1::4], row[0::4]
+        rows += b"\x00" + rgb
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
+def capture_window(hwnd: int, *, allowed_pids: Iterable[int], api: WindowApi | None = None) -> bytes:
+    """A PNG of one window's client area, taken by handle with PrintWindow.
+
+    Refuses (``ForeignWindow``) unless the handle is a live window owned by one of
+    ``allowed_pids`` -- the game's process id from the rig's pids.json, never "whatever is on
+    screen". The whole-monitor ``ScreenAdapter.capture`` would include the person's other
+    windows; this cannot. Nothing is focused, moved or clicked.
+    """
+    allowed = {int(p) for p in allowed_pids if p}
+    if not allowed:
+        raise ForeignWindow("no allowed process ids: refusing to capture an unknown window")
+    api = api or _Win32WindowApi()
+    if not hwnd or not api.is_window(hwnd):
+        raise ForeignWindow(f"handle {hwnd!r} is not a window")
+    owner = api.pid_of(hwnd)
+    if owner not in allowed:
+        raise ForeignWindow(f"window {hwnd:#x} belongs to process {owner}, not to the game "
+                            f"({sorted(allowed)}): refusing to capture it")
+    width, height = api.client_size(hwnd)
+    if width <= 0 or height <= 0:
+        raise RuntimeError(f"window {hwnd:#x} has no client area (minimised?)")
+    pixels = api.print_window(hwnd, width, height)
+    if pixels is None:
+        raise RuntimeError(f"PrintWindow failed for window {hwnd:#x}")
+    return png_from_bgra(pixels, width, height)
+
+
+class _Win32WindowApi:  # pragma: no cover - needs Windows and a window
+    def __init__(self):
+        if sys.platform != "win32":
+            raise RuntimeError("capture_window needs Windows")
+        import ctypes
+        from ctypes import wintypes
+
+        self.ctypes, self.wintypes = ctypes, wintypes
+        self.user32, self.gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+        self.user32.GetDC.restype = wintypes.HDC
+        self.user32.GetDC.argtypes = [wintypes.HWND]
+        self.user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+        self.user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+        self.user32.IsWindow.argtypes = [wintypes.HWND]
+        self.user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        self.gdi32.CreateCompatibleDC.restype = wintypes.HDC
+        self.gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+        self.gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+        self.gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+        self.gdi32.SelectObject.restype = wintypes.HGDIOBJ
+        self.gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+        self.gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+        self.gdi32.DeleteDC.argtypes = [wintypes.HDC]
+        # Without argtypes ctypes passes the handles as C int: a 64-bit HDC/HBITMAP then raises
+        # ArgumentError (OverflowError) on 64-bit Python, for most windows.
+        self.gdi32.GetDIBits.restype = ctypes.c_int
+        self.gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
+                                         ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+        self.user32.PrintWindow.restype = wintypes.BOOL
+
+    def is_window(self, hwnd: int) -> bool:
+        return bool(self.user32.IsWindow(hwnd))
+
+    def pid_of(self, hwnd: int) -> int | None:
+        pid = self.wintypes.DWORD(0)
+        self.user32.GetWindowThreadProcessId(hwnd, self.ctypes.byref(pid))
+        return int(pid.value) or None
+
+    def client_size(self, hwnd: int) -> tuple[int, int]:
+        rect = self.wintypes.RECT()
+        if not self.user32.GetClientRect(hwnd, self.ctypes.byref(rect)):
+            return (0, 0)
+        return (rect.right - rect.left, rect.bottom - rect.top)
+
+    def print_window(self, hwnd: int, width: int, height: int) -> bytes | None:
+        ctypes, wintypes = self.ctypes, self.wintypes
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG),
+                        ("biHeight", wintypes.LONG), ("biPlanes", wintypes.WORD),
+                        ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                        ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+                        ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD),
+                        ("biClrImportant", wintypes.DWORD)]
+
+        window_dc = self.user32.GetDC(hwnd)
+        if not window_dc:
+            return None
+        memory_dc = self.gdi32.CreateCompatibleDC(window_dc)
+        bitmap = self.gdi32.CreateCompatibleBitmap(window_dc, width, height)
+        old = self.gdi32.SelectObject(memory_dc, bitmap)
+        try:
+            if not self.user32.PrintWindow(hwnd, memory_dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT):
+                return None
+            header = BITMAPINFOHEADER()
+            header.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            header.biWidth, header.biHeight = width, -height          # negative: top-down rows
+            header.biPlanes, header.biBitCount, header.biCompression = 1, 32, 0
+            buffer = ctypes.create_string_buffer(width * height * 4)
+            lines = self.gdi32.GetDIBits(memory_dc, bitmap, 0, height, buffer,
+                                         ctypes.byref(header), 0)
+            return buffer.raw if lines == height else None
+        finally:
+            self.gdi32.SelectObject(memory_dc, old)
+            self.gdi32.DeleteObject(bitmap)
+            self.gdi32.DeleteDC(memory_dc)
+            self.user32.ReleaseDC(hwnd, window_dc)

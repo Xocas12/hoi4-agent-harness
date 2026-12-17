@@ -125,19 +125,24 @@ def test_intel_decides_how_much_of_a_foreign_country_shows(save, grid):
         return W.picture(world, "SWE", {"GER": W.Intel(**intel)}, grid).foreign["GER"]
 
     exact = ger(civilian=0.9, army=0.9)
-    assert exact["divisions"] == "5" and exact["templates"] == {"Infanterie": 3, "Panzer": 2}
-    assert exact["factories"] == {"civ": 23, "mil": 17, "dock": 0}
-    assert exact["production"][0] == {"equipment": "infantry_equipment_1", "factories": 10}
-    # Fair play (#246): at 50% the game shows a range, not the number rounded (it was "~5").
-    estimate = ger(civilian=0.5, army=0.5)
+    assert exact["divisions"] == "5" and exact["templates"] == {"Infanterie": "3", "Panzer": "2"}
+    assert exact["factories"] == {"civ": "23", "mil": "17", "dock": "0"}
+    # Another country's production lines are in no ledger row (fog audit row 14).
+    assert exact["production"] == "???"
+    # Per-item rules (fog.py, 00_defines.lua NIntel): divisions a range at 50% army (exact from
+    # 70%), factories exact from 50% civilian, a range at 30%.
+    estimate = ger(civilian=0.3, army=0.5)
     low, high = (int(x) for x in estimate["divisions"].split("-"))
     assert low <= 5 <= high and high > low
     low, high = (int(x) for x in estimate["factories"]["civ"].split("-"))
     assert low <= 23 <= high and high > low
-    assert estimate["production"] == ["artillery_equipment_1", "infantry_equipment_1"]
+    assert ger(civilian=0.5, army=0.5)["factories"]["civ"] == "23"
+    # template names from 30% army, counts from 50%
+    assert ger(civilian=0.3, army=0.4)["templates"] == ["Infanterie", "Panzer"]
+    assert "templates" not in ger(civilian=0.3, army=0.2)
     blind = ger(civilian=0.02, army=0.02)        # below the game's 5% floor
-    assert blind["divisions"] == "at least 3 seen" and blind["factories"] == "unknown"
-    assert blind["production"] == "unknown"
+    assert blind["divisions"] == "at least 3 seen" and blind["factories"] == "???"
+    assert blind["production"] == "???"
     # no reading at all: unknown, never an assumed band (it was 40%), and it says so
     assumed = W.picture(world, "SWE", {}, grid).foreign["GER"]
     assert assumed["intel"]["assumed"] is True and assumed["divisions"] == "at least 3 seen"
@@ -148,8 +153,9 @@ def test_the_brief_section_and_the_query_views(save, grid):
     text = "\n".join(W.brief_lines(pic, layer=grid))
     assert text.startswith("Forces and map (save of 1936-03-01")
     assert "Army: 3 divisions" in text
-    assert "Industry: 7 civ / 3 mil / 0 dock; producing infantry_equipment_1 x3" in text
-    assert "state 11 [plains]: 2 (2 Infantry) org 55, manpower 90%, dug in 6 | facing 2" in text
+    assert ("Industry: 7 civ / 3 mil / 0 dock; military factories running 3 of 3 requested; lines "
+            "running/requested @efficiency: infantry_equipment_1 3/3") in text
+    assert "state 11 [plains]: 2 (2 Infantry) org 55, manpower 90%, dug in 6 | facing 2 GER" in text
     # SWE and GER are at peace in this save: neighbours seen are "at the border", not "in
     # contact" (a model read "in contact" as a war, overnight campaign 2026-11-22)
     assert "GER: divisions 5 (3 at the border, at peace); factories 23 civ / 17 mil / 0 dock" in text
@@ -161,7 +167,7 @@ def test_the_brief_section_and_the_query_views(save, grid):
     assert state["held_by"] == "GER" and [d["province"] for d in state["enemy_seen"]] == [7, 7]
     assert [d["province"] for d in W.query(pic, "state", "13")["enemy_seen"]] == [12]
     assert W.query(pic, "country", "GER")["divisions"] == "5"
-    assert W.query(pic, "country", "ITA")["known"] is False
+    assert W.query(pic, "country", "ITA")["exists"] is False      # owns no state in this save
     assert "error" in W.query(pic, "nonsense", None)
 
 
@@ -192,7 +198,9 @@ def test_the_newest_text_save_of_this_moment_is_used(tmp_path):
 def test_the_mod_logs_intel_weekly_and_the_reader_keeps_it(tmp_path):
     telemetry = (MOD / "common" / "scripted_effects" / "llm_bridge_telemetry.txt").read_text(encoding="utf-8")
     assert "llm_bridge_emit_intel = {" in telemetry
-    assert "set_temp_variable = { llmb_ia = ROOT.army_intel@THIS }" in telemetry
+    # the intel line reports bands (intel_level_over at each NIntel gate edge, Track 1)
+    # rather than the raw ROOT.army_intel@THIS value
+    assert "intel_level_over = { target = PREV army_intel > 0.05 }" in telemetry
     hooks = (MOD / "common" / "on_actions" / "llm_bridge_on_actions.txt").read_text(encoding="utf-8")
     weekly = hooks[hooks.index("on_weekly"):]
     assert "llm_bridge_emit_intel = yes" in weekly[:400]
@@ -204,7 +212,12 @@ def test_the_mod_logs_intel_weekly_and_the_reader_keeps_it(tmp_path):
         encoding="utf-8")
     state = LogTailAdapter(log).read_state()
     assert state.intel == {"GER": {"civilian": 0.725, "army": 0.4, "air": 0.1}}
-    assert W.intel_from(state)["GER"].navy is None
+    # The raw line is kept on the state but no gate reads it (fog audit F1): the gates use the
+    # save's ledger, published by the last save read.
+    from hoi4_harness import fog
+
+    fog.forget()
+    assert W.intel_from(state) == {}
 
 
 # --- in a run ----------------------------------------------------------------------------------------

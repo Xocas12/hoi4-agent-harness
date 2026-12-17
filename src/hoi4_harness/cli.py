@@ -784,11 +784,192 @@ def cmd_chat(args: argparse.Namespace) -> int:
         return 0
 
 
+def cmd_baked(args: argparse.Namespace) -> int:
+    """``baked``: write a plan for an LLM country and compile it into the mod (docs/baked-plan.md)."""
+    from . import baked, paths
+    from .agent.llm.claude_cli import ClaudeCliClient
+
+    tag = args.tag.upper()
+    llm_tags = [t.strip().upper() for t in (args.llm_tags or "").split(",") if t.strip()]
+    if args.no_person:
+        person = None
+        others = [t for t in llm_tags if t != tag]
+        player = others[0] if others else "NONE"     # the tree's name and the world's "other"
+    elif args.player:
+        person = player = args.player.upper()
+    elif args.remove:
+        person = player = None
+    else:
+        print("baked: pass --player TAG (the person's country) or --no-person", file=sys.stderr)
+        return 2
+    user = paths.find_game_dir()
+    mod_dir = Path(args.mod_dir) if args.mod_dir else (user / "mod" / "llm_bridge" if user else None)
+    if args.remove:
+        if mod_dir is None:
+            print("baked: the game's user folder was not found; pass --mod-dir", file=sys.stderr)
+            return 1
+        for path in baked.uninstall(mod_dir):
+            print(f"removed {path}")
+        return 0
+    if mod_dir is None or not mod_dir.exists():
+        print(f"baked: no installed llm_bridge mod at {mod_dir}; run scripts/live_setup.py "
+              "prepare --apply first", file=sys.stderr)
+        return 1
+    run_dir = Path(args.run_dir or f"runs/baked-{tag.lower()}")
+    channel = baked.offline_channel(Path(args.game_dir), tag)
+    client = ClaudeCliClient(model=args.model, timeout_seconds=600)
+    instructions = None
+    note = run_dir / "instructions.txt"
+    if args.instructions:
+        given = args.instructions
+        if given.startswith("@"):
+            given = Path(given[1:]).read_text(encoding="utf-8")
+        run_dir.mkdir(parents=True, exist_ok=True)
+        note.write_text(given, encoding="utf-8")
+        instructions = given
+    elif note.exists():
+        instructions = note.read_text(encoding="utf-8")
+    game_log = (user / "logs" / "game.log") if user else None
+    # The live lines, the own country and the save's world, built once: the plan's read of the
+    # newest save is kept for the chat (it takes about two minutes on a 74 MB save).
+    from .world_file import TREE_ROOT
+
+    tree_dir = TREE_ROOT(tag, player) if args.chat else None
+    sight = (baked.GameSight.build(user, Path(args.game_dir), channel.index, tag, player, game_log,
+                                   tree_dir=tree_dir, run_dir=run_dir,
+                                   maps=bool(getattr(args, "maps", True)))
+             if user else None)
+    baked.use_channel(tag, channel)
+    plan = None if args.new else baked.load(run_dir)
+    if args.plan_file:
+        plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
+    if plan is None:
+        print(f"asking {args.model} for {tag}'s plan (the person plays {player})...", flush=True)
+        request = baked.plan_request(game_log, tag, run_dir)
+        world = lookup = None
+        if request:                               # a game in progress: look at it first
+            world, lookup = baked.game_context(user, Path(args.game_dir), channel.index, tag, player,
+                                               game_log, sight)
+        plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
+                                         instructions=instructions, world=world, lookup=lookup)
+    else:
+        compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())
+    for path in baked.install(compiled, mod_dir, tag):
+        print(f"wrote {path}")
+    print(f"saved {baked.save(run_dir, plan, compiled)}")
+    print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
+    for problem in compiled.refused:
+        print(f"left out: {problem}")
+    if plan.get("summary"):
+        print(f"plan: {plan['summary']}")
+    if not args.chat:
+        return 0
+    return _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run_dir,
+                       instructions, game_log, user, sight, tree_dir)
+
+
+def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run_dir, instructions,
+                game_log, user, sight, tree_dir) -> int:
+    """``baked --chat``: one Responder (responder.py) until Ctrl+C."""
+    from . import baked
+    from .chat import ChatChannel, ChatLog
+    from .chat_policy import Policy
+    from .players import RunMark
+    from .responder import LiveLink, Responder, default_session_factory
+
+    def say(line: str) -> None:
+        print(line, flush=True)
+
+    log = ChatLog(Path(args.chat_file) if args.chat_file else None)
+    chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
+    policy = Policy(run_dir, log)
+    link = None
+    if args.live_channel and user is not None:
+        try:
+            for path in baked.install_live_for(mod_dir, tag, channel, plan=plan):
+                say(f"wrote {path}")
+        except Exception as exc:  # noqa: BLE001 - without the tables every order waits for a launch
+            say(f"live channel: install failed ({type(exc).__name__}: {exc}); orders go into the plan")
+        pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
+        link = LiveLink(tag, pid_files=pid_files, save_dir=user / "save games", game_log=game_log,
+                        mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=say).start()
+    delivery = baked.Delivery(tag, (lambda: link.session) if link else None,
+                              enabled=bool(args.live_channel), run_dir=run_dir, log=say)
+    news = baked.GameNews(game_log, tag, person or player)
+    news.read()                                   # start from now: old lines are not news
+    if sight is not None:
+        news.events = sight.own.events
+        sight.start()
+    responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
+                          plan=plan, channel=channel, mod_dir=mod_dir, person=person,
+                          llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
+                          session_factory=default_session_factory(args.chat_model, args.plan_model, say),
+                          instructions=instructions, send_map=args.send_map,
+                          live=bool(args.live_channel), log=say)
+    to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"
+    say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
+    with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
+        try:
+            while True:
+                try:
+                    responder.tick()
+                except Exception as exc:          # a failed call must not end the chat
+                    say(f"chat: {type(exc).__name__}: {exc}")
+                    time.sleep(10)
+                time.sleep(2.0)
+        except KeyboardInterrupt:
+            return 0
+        finally:
+            responder.close()
+            if link is not None:
+                link.stop()
+
+
+def cmd_play_ai(args: argparse.Namespace) -> int:
+    """``play-ai``: play single player against LLM countries, set up in one go."""
+    from . import paths, play_session
+    from .setup_model import find_install, load_countries
+
+    if args.shortcut:
+        print(f"created {play_session.make_shortcut()}")
+        return 0
+    game_dir = Path(args.game_dir) if args.game_dir else find_install()
+    user_dir = paths.find_game_dir()
+    if game_dir is None or user_dir is None:
+        print("Cannot start: Hearts of Iron IV was not found (pass --game-dir)", file=sys.stderr)
+        return 1
+    me, ais = (args.me or "").upper(), [t.strip().upper() for t in (args.ai or "").split(",") if t.strip()]
+    if args.no_person and ais:
+        me = None
+    elif not me or not ais:
+        me, ais = play_session.ask_countries(load_countries(game_dir))
+    told = {}
+    for item in args.tell or []:
+        tag, _, text = item.partition(":")
+        told[tag.strip().upper()] = text.strip()
+    session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
+                                   run_root=Path(args.runs), model=args.model, instructions=told,
+                                   new=args.new, spectate=args.spectate,
+                                   chat_model=args.chat_model, live_channel=args.live_channel)
+    code = session.run()
+    if args.pause_at_end:
+        input("Press Enter to close this window.")
+    return code
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     """``setup``: the window for who plays which country, with which model (docs/setup.md)."""
     from .setup_gui import run
 
     return run()
+
+
+def cmd_chat_overlay(args: argparse.Namespace) -> int:
+    """``chat-overlay``: the chat drawn on the game window (hoi4_harness/chat_overlay.py)."""
+    from .chat_overlay import run
+
+    return run(args.to, Path(args.chat) if args.chat else None,
+               spectate=True if getattr(args, "spectate", False) else None)
 
 
 def cmd_chat_gui(args: argparse.Namespace) -> int:
@@ -1518,11 +1699,17 @@ def cmd_mod_directives(args: argparse.Namespace) -> int:
     tags = [t for t in (args.tags or "").split(",") if t.strip()] or list(modgen.DEFAULT_TAGS)
     try:
         if args.check:
-            stale = modgen.drift(mod_dir, tags)
+            from . import front_reflex
+
+            # the front reflex's generated files (front_reflex.generated_files) drift too
+            stale = modgen.drift(mod_dir, tags) + front_reflex.drift(mod_dir)
             for path in stale:
                 print(f"stale: {path}", file=sys.stderr)
             return 1 if stale else 0
-        for path in modgen.write(mod_dir, tags):
+        from . import front_reflex
+
+        # the reflex's files first: the hourly chain calls the domain hooks found in the mod
+        for path in list(front_reflex.write(mod_dir)) + modgen.write(mod_dir, tags):
             print(f"wrote {path}")
     except ValueError as exc:
         print(f"mod-directives: {exc}", file=sys.stderr)
@@ -2425,6 +2612,70 @@ def build_parser() -> argparse.ArgumentParser:
                          help="the model holds DOMAIN from now on (or all)")
     domains.set_defaults(func=cmd_domains)
 
+    play_ai = sub.add_parser(
+        "play-ai", help="play single player against LLM countries: backs up your settings, sets the "
+                        "game up, lets the AIs plan, opens the chat, launches HOI4, tidies up after")
+    play_ai.add_argument("--me", help="your country, e.g. GER (asked if missing)")
+    play_ai.add_argument("--ai", help="the AI countries, e.g. SOV,ENG (asked if missing)")
+    play_ai.add_argument("--model", default="sonnet", help="haiku, sonnet or opus (sonnet)")
+    play_ai.add_argument("--tell", action="append", metavar="TAG:TEXT",
+                         help="instructions for one AI before the game, e.g. 'SOV:be cautious'")
+    play_ai.add_argument("--new", action="store_true", help="fresh plans instead of last time's")
+    play_ai.add_argument("--no-person", dest="no_person", action="store_true",
+                         help="only LLM countries play (--ai names them all)")
+    play_ai.add_argument("--spectate", action="store_true",
+                         help="also see what the LLM countries say to each other (Overheard)")
+    play_ai.add_argument("--chat-model", dest="chat_model", default="haiku",
+                         help="the chat sessions' model (haiku)")
+    play_ai.add_argument("--live-channel", dest="live_channel", action="store_true",
+                         help="deliver orders through the live memory channel (Track 5)")
+    play_ai.add_argument("--game-dir", dest="game_dir")
+    play_ai.add_argument("--runs", default="runs", help="where sessions are kept (runs)")
+    play_ai.add_argument("--shortcut", action="store_true",
+                         help="put a 'Play HOI4 vs AI' shortcut on the desktop and stop")
+    play_ai.add_argument("--pause-at-end", dest="pause_at_end", action="store_true",
+                         help=argparse.SUPPRESS)
+    play_ai.set_defaults(func=cmd_play_ai)
+
+    baked = sub.add_parser(
+        "baked", help="an LLM country with no console: its plan is compiled into the mod before the "
+                      "game starts, and you can chat with it (docs/baked-plan.md)")
+    baked.add_argument("--tag", required=True, help="the LLM's country, e.g. SOV")
+    baked.add_argument("--player", help="the person's country, e.g. GER (omit with --no-person)")
+    baked.add_argument("--no-person", dest="no_person", action="store_true",
+                       help="no person plays: only LLM countries (--llm-tags names the others)")
+    baked.add_argument("--llm-tags", dest="llm_tags", default="",
+                       help="every LLM-played country of the game, comma-separated (the chat "
+                            "names them; this one is skipped)")
+    baked.add_argument("--game-dir", dest="game_dir", required=True)
+    baked.add_argument("--model", default="sonnet")
+    baked.add_argument("--run-dir", dest="run_dir")
+    baked.add_argument("--mod-dir", dest="mod_dir", help="the installed llm_bridge (default: found)")
+    baked.add_argument("--plan-file", dest="plan_file", help="compile this plan instead of asking")
+    baked.add_argument("--new", action="store_true", help="ask for a new plan even if one is saved")
+    baked.add_argument("--chat", action="store_true", help="then answer the chat until Ctrl+C")
+    baked.add_argument("--chat-file", dest="chat_file")
+    baked.add_argument("--remove", action="store_true", help="remove the plan from the mod")
+    baked.add_argument("--instructions", help="what the person tells the model before the game (text, "
+                       "or @file); kept in the run folder. Without it the model plays by its own judgement")
+    baked.add_argument("--chat-model", dest="chat_model", default="haiku",
+                       help="the chat session's model (haiku)")
+    baked.add_argument("--plan-model", dest="plan_model", default="sonnet",
+                       help="the background plan job's model (sonnet)")
+    baked.add_argument("--live-channel", dest="live_channel", action="store_true",
+                       help="deliver always-rules through the live memory channel once the game "
+                            "runs (Track 5); otherwise every order waits for the next launch")
+    baked.add_argument("--pid-file", dest="pid_files", action="append", default=[],
+                       help="pids.json naming the game this run started (the live channel attaches "
+                            "only to it; repeatable)")
+    baked.add_argument("--live-save", dest="live_save",
+                       help="the save the game was started from (text, not ironman; default the newest)")
+    baked.add_argument("--send-map", dest="send_map", action="store_true",
+                       help="attach the control/momentum map images to the prompts")
+    baked.add_argument("--no-maps", dest="maps", action="store_false",
+                       help="do not draw the world tree's maps/*.png")
+    baked.set_defaults(func=cmd_baked)
+
     chat = sub.add_parser(
         "chat", help="talk to the LLM countries in a single-player game: send a message, show the "
                      "chat, or follow it (docs/chat.md)")
@@ -2593,6 +2844,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("setup", help="open the setup window: who plays which country, with which "
                                  "model (docs/setup.md)").set_defaults(func=cmd_setup)
+    overlay = sub.add_parser("chat-overlay", help="the chat drawn on the game window: HOI4-styled, "
+                             "shown only while the game is in front, Ctrl+Enter to write")
+    overlay.add_argument("--to", default="global", metavar="TAG|global",
+                         help="the channel to open on: global (Everyone, the default) or a tag")
+    overlay.add_argument("--spectate", action="store_true",
+                         help="also show the LLM countries' private lines (Overheard; a debug view)")
+    overlay.add_argument("--chat", metavar="PATH", help="the chat file (default ~/.hoi4-harness/chat.jsonl)")
+    overlay.set_defaults(func=cmd_chat_overlay)
+
     cgui = sub.add_parser("chat-gui", help="open the chat window: talk to the LLM countries "
                                            "(docs/chat.md)")
     cgui.add_argument("--chat", metavar="PATH", help="the chat file (default ~/.hoi4-harness/chat.jsonl)")
@@ -2851,7 +3111,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _safe_output() -> None:
+    """Never die printing: on Windows a redirected stdout is cp1252, and one Cyrillic word in a
+    model's chat reply killed the chat responder mid-game (12-16)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _safe_output()
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

@@ -1,15 +1,19 @@
 llm_bridge_category = {
 	icon = generic_political_actions
 	priority = 100
+	# Never in the person's decisions panel (nothing visible in game): baked mode never clicks
+	# these; a mode that does sets the global flag first.
 	visible = {
-		always = yes
+		has_global_flag = llmb_decisions_ui
 	}
 }
 
 llm_bridge_target_category = {
 	icon = generic_political_actions
 	priority = 99
+	# Never in the person's decisions panel (nothing visible in game): baked mode never clicks
+	# these; a mode that does sets the global flag first.
 	visible = {
-		always = yes
+		has_global_flag = llmb_decisions_ui
 	}
 }

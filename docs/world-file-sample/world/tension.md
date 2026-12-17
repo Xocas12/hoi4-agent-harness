@@ -1,0 +1,25 @@
+# World tension
+source: save+log | as of log 1938-06-23 / save 1938-06-01 | file: world/tension.md
+
+world tension now: 39.2% (log 1938-06-23)
+sum of the save's log: 38.1 (save 1938-06-01)
+
+## Who raised it (save, newest last)
+- GER: Rhineland (+0.8)
+- GER: Anti-Comintern Pact (+0.9)
+- GER: Anschluss (+11.1)
+- GER: Germany Reasserted Eastern Claims (+2.6)
+- GER: Fate of Czechoslovakia (+4.9)
+- ITA: Albanian Occupation (+2.0)
+- JAP: Declared war on Mengjiang (+1.0)
+- JAP: Marco Polo Bridge Incident (+2.0)
+- JAP: Declared war on the Shandong Clique (+1.5)
+- JAP: Declared war on the Shanxi Clique (+1.5)
+- JAP: Declared war on the Hebei-Chahar Political Council (+1.5)
+- JAP: Declared war on the Republic of China (+1.8)
+- JAP: Peace - Treaty of Peking (+0.1)
+- JAP: Peace - Treaty of Jinan (+0.0)
+- MAN: Manchukuo joined offensive Japanese-Chinese War (+0.1)
+- MAN: Declared war on the Empire of Japan (+5.8)
+- D07(SOV rebels): Declared war on the Soviet Union (+0.5)
+- D08(MEX rebels): Declared war on Mexico (+0.0)

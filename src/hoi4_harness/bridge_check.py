@@ -9,8 +9,11 @@ say which tokens are real -- but most of the checking does not need the game
 Two checks, each a report rather than a verdict:
 
 * **tokens** -- against the install: every ``on_action`` the mod hooks must be
-  defined somewhere in ``common/on_actions``; every ``ai_strategy`` type the mod
-  raises should appear in the game's own ``common/ai_strategy`` files; every
+  defined somewhere in ``common/on_actions`` or listed in its ``_documentation.md``
+  (the authority: the engine fires a documented on_action that no vanilla
+  file happens to define, e.g. ``on_recall_volunteers``; those are reported
+  apart); every ``ai_strategy`` type the mod raises should appear in the
+  game's own ``common/ai_strategy`` files; every
   trigger the telemetry reads should appear in the install's documentation.
   A token the install never uses is *suspect*, not proven wrong -- the report
   says which. It also lists the install's own on_actions whose names look like
@@ -76,6 +79,8 @@ def _strategy_types(text: str) -> set[str]:
 class TokenReport:
     on_actions_missing: list[str] = field(default_factory=list)
     on_actions_found: list[str] = field(default_factory=list)
+    #: Hooked on_actions no vanilla file defines but common/on_actions/_documentation.md lists.
+    on_actions_documented: list[str] = field(default_factory=list)
     strategy_types_unseen: list[str] = field(default_factory=list)
     strategy_types_seen: list[str] = field(default_factory=list)
     triggers_unseen: list[str] = field(default_factory=list)
@@ -89,6 +94,9 @@ class TokenReport:
     def render(self) -> str:
         lines = ["tokens, against the install:"]
         lines.append(f"  on_actions defined:   {', '.join(self.on_actions_found) or '-'}")
+        if self.on_actions_documented:
+            lines.append(f"  on_actions documented only (no vanilla file defines them): "
+                         f"{', '.join(self.on_actions_documented)}")
         if self.on_actions_missing:
             lines.append(f"  on_actions MISSING:   {', '.join(self.on_actions_missing)}"
                          "  <- these never fire")
@@ -118,8 +126,14 @@ def check_tokens(game_dir: Path, mod_dir: Path = MOD_DIR) -> TokenReport:
     used: set[str] = set()
     for path in sorted((mod_dir / "common" / "on_actions").glob("*.txt")):
         used |= _on_action_names(path.read_text(encoding="utf-8", errors="replace"))
+    documented: set[str] = set()
+    doc = game_dir / "common" / "on_actions" / "_documentation.md"
+    if doc.is_file():
+        documented = set(re.findall(r"`(on_[A-Za-z0-9_]+)`",
+                                    doc.read_text(encoding="utf-8-sig", errors="replace")))
     report.on_actions_found = sorted(used & defined)
-    report.on_actions_missing = sorted(used - defined)
+    report.on_actions_documented = sorted((used - defined) & documented)
+    report.on_actions_missing = sorted(used - defined - documented)
     report.completion_candidates = sorted(
         name for name in defined if any(hint in name for hint in COMPLETION_HINTS)
     )

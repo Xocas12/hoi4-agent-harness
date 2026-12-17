@@ -237,6 +237,12 @@ class Focus:
     id: str
     #: All groups must be met; any focus within a group meets it.
     prerequisites: list[list[str]] = field(default_factory=list)
+    #: Weeks it takes (the file's ``cost``; the game counts 7 days a point), None when unset.
+    cost: float | None = None
+    #: Focuses that taking this one closes for good (``mutually_exclusive``).
+    exclusive: list[str] = field(default_factory=list)
+    #: The ``completion_reward`` block as parsed, None when there is none.
+    reward: dict | None = None
 
 
 @dataclass
@@ -1073,7 +1079,16 @@ def _focus(block) -> Focus | None:
             members = [str(f) for f in _as_list(prerequisite.get("focus")) if isinstance(f, str)]
             if members:
                 groups.append(members)
-    return Focus(id=str(block["id"]), prerequisites=groups)
+    try:
+        cost = float(_first(block.get("cost")))
+    except (TypeError, ValueError):
+        cost = None
+    exclusive = [str(f) for group in _as_list(block.get("mutually_exclusive"))
+                 if isinstance(group, dict)
+                 for f in _as_list(group.get("focus")) if isinstance(f, str)]
+    reward = _first(block.get("completion_reward"))
+    return Focus(id=str(block["id"]), prerequisites=groups, cost=cost, exclusive=exclusive,
+                 reward=reward if isinstance(reward, dict) else None)
 
 
 def _law_words(text: str) -> set[str]:

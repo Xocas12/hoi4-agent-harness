@@ -36,5 +36,6 @@ def test_234_the_brief_names_them_by_title():
                            [("GER_inner_circle_himmler.02", 8)], titles)
     assert lines[0] == ("  Events since the last save (the game's AI chose the options): "
                         "The Munich Agreement (news.55), wuw_GER_diplomacy.90")
-    assert lines[1] == "  Events on their way to you: Himmler's Plan (GER_inner_circle_himmler.02) in 8 days"
+    # An event is not seen before it fires (fog audit row 34): the scheduled one is not printed.
+    assert len(lines) == 1 and "himmler" not in " ".join(lines).lower()
     assert SE.brief_lines([], [], {}) == []
