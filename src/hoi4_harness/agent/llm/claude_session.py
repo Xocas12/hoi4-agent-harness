@@ -153,6 +153,8 @@ class ClaudeSession:
         self._reader: threading.Thread | None = None
         self._stderr: list[str] = []
         self.month: str | None = None
+        #: The month changed while a turn was running: rebuild before the next turn, not under it.
+        self._month_stale = False
         #: The CLI's ``system``/``init`` event of the current process: its tools and MCP servers.
         self.init: dict = {}
         self.context_tokens = 0
@@ -273,14 +275,25 @@ class ClaudeSession:
         return f"{self.label}, {self.model}" if self.label else self.model
 
     def new_month(self, month: str) -> bool:
-        """Call with the game's year-month; a change rebuilds the process. True when it did."""
+        """Call with the game's year-month; a change rebuilds the process. True when it did.
+        A turn running in another thread (a plan job) is never cut short: the rebuild then
+        waits for the next turn. On 12-17 a month change killed the plan session mid-turn about
+        every other job, losing what that turn had staged (#321)."""
         before, self.month = self.month, month
-        if before is not None and before != month and self.proc is not None:
-            self._log(f"claude session rebuilt: game month {before} -> {month}"
-                      + (f" ({self.label})" if self.label else ""))
-            self.close()
-            return True
-        return False
+        if before is None or before == month or self.proc is None:
+            return False
+        who = f" ({self.label})" if self.label else ""
+        if self._lock.acquire(blocking=False):       # idle: rebuild now
+            try:
+                self._log(f"claude session rebuilt: game month {before} -> {month}{who}")
+                self.close()
+            finally:
+                self._lock.release()
+        else:                                         # a turn is running: rebuild after it
+            self._month_stale = True
+            self._log(f"claude session rebuilt: game month {before} -> {month}{who}, "
+                      "once the running turn ends")
+        return True
 
     def mcp_status(self) -> dict[str, str]:
         """``{server: status}`` from the init event (``connected``, ``failed``, ...)."""
@@ -355,6 +368,9 @@ class ClaudeSession:
             self._log(f"claude session: {exc}")
             return Reply(is_error=True, error=str(exc))
         with self._lock:
+            if self._month_stale:
+                self._month_stale = False
+                self.close()
             if self.alive and self.needs_rebuild():
                 self._log(f"claude session rebuilt: context {self.context_tokens} tokens")
                 self.close()
@@ -412,7 +428,10 @@ class ClaudeSession:
                 continue
             if kind == "_eof":
                 reply.is_error = True
-                tail = "".join(self._stderr)[-400:].strip()
+                # Not Ajv's schema warnings ("strict mode: use allowUnionTypes ..."), printed at
+                # every start: quoted as the reason, they read as the cause on 12-17 (#321).
+                tail = "".join(line for line in self._stderr
+                               if not line.lstrip().startswith("strict mode:"))[-400:].strip()
                 reply.error = reply.error or f"the claude session ended{': ' + tail if tail else ''}"
                 self.proc = None
                 break

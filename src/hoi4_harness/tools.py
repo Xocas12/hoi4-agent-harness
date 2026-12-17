@@ -792,6 +792,10 @@ def compile_with_channel(channel) -> Callable[[str, dict], dict]:
 # --- the socket the MCP process calls --------------------------------------------------------
 
 
+#: A client that dropped its connection (Windows: WinError 10053/10054 on the socket).
+CLIENT_GONE = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+
+
 class ToolServer:
     """``host`` served on 127.0.0.1 for the MCP process: one JSON line in, one out, with a token.
 
@@ -806,20 +810,42 @@ class ToolServer:
 
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
-                for raw in self.rfile:
-                    try:
-                        request = json.loads(raw.decode("utf-8"))
-                    except ValueError:
-                        break
-                    reply = server.answer(request)
-                    self.wfile.write((json.dumps(reply) + "\n").encode("utf-8"))
-                    self.wfile.flush()
+                name = None
+                try:
+                    for raw in self.rfile:
+                        try:
+                            request = json.loads(raw.decode("utf-8"))
+                        except ValueError:
+                            break
+                        name = (request.get("name") or ("list" if request.get("list") else None)
+                                if isinstance(request, dict) else None)
+                        reply = server.answer(request)
+                        self.wfile.write((json.dumps(reply) + "\n").encode("utf-8"))
+                        self.wfile.flush()
+                        name = None
+                except CLIENT_GONE as exc:
+                    server.client_gone(exc, name)
 
-        self._server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        class Server(socketserver.ThreadingTCPServer):
+            def handle_error(self, request, client_address):
+                exc = sys.exc_info()[1]
+                if isinstance(exc, CLIENT_GONE):   # a backstop: handle() reports its own
+                    server.client_gone(exc, None)
+                else:
+                    super().handle_error(request, client_address)
+
+        self._server = Server(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True,
                                         name=f"tool-server-{host.tag}")
         self._thread.start()
+
+    def client_gone(self, exc: BaseException, name: str | None) -> None:
+        """The MCP client closed its socket before its reply: its claude process ended under a
+        call (a chat deadline, a rebuild). One line, not socketserver's traceback (#321)."""
+        what = f"the reply to {name}" if name else "a reply"
+        self.host._log(f"tool server {self.host.tag}: the MCP client went away before {what} "
+                       f"({type(exc).__name__}); its claude session had ended")
 
     @property
     def endpoint(self) -> str:
