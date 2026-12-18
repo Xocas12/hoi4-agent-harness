@@ -24,14 +24,20 @@ temp copy of a user folder, without starting the game (see "What was checked" at
 
 ## Start
 
-From a plain folder outside OneDrive (the plans, chat and the LLM's world view are written under
-the folder you start from):
+From any folder: the plans, chat and the LLM's world view are kept in one fixed folder,
+`%USERPROFILE%\.hoi4-harness\play\runs`, whatever folder you start from (the console prints it
+first: `Sessions are kept in ...`). `--runs PATH` keeps them somewhere else.
 
 ```
-mkdir C:\dev\hoi4-play
-cd C:\dev\hoi4-play
 hoi4-harness play-ai --me POL --ai GER --start 1939
 ```
+
+Before this, sessions went under `runs\` in the folder you started from (the runbook said
+`C:\dev\hoi4-play`; the old desktop shortcut started in the checkout). When the fixed folder has
+no session for the matchup but the starting folder's `runs\` or the checkout's `runs\` does,
+play-ai continues that one where it is (`Continuing the session in ...`), so its plans, chat and
+bookmark are kept; `--new` starts a new game in the fixed folder instead. Any other copy is named
+with the option that continues it, `--runs "C:\dev\hoi4-play\runs"`; nothing is moved.
 
 The reverse, you as Germany against an LLM Poland:
 
@@ -39,9 +45,14 @@ The reverse, you as Germany against an LLM Poland:
 hoi4-harness play-ai --me GER --ai POL --start 1939
 ```
 
-`--start` is the bookmark you will pick in the game, `1936` or `1939` (default 1936). The LLM writes
-its first plan for that date, so pick the same one in the menu. A plan saved for the other
-bookmark is not reused: the console says so and the LLM writes a new one.
+`--start` is the bookmark you will pick in the game, `1936` or `1939`. The LLM writes its first plan
+for that date, so pick the same one in the menu. Without `--start`, a matchup with saved plans keeps
+their bookmark (a Continue), and a new one is planned for 1936. A plan saved for another bookmark
+is replaced only with an explicit `--start` or `--new`; the replaced plan is kept beside it as
+`baked_plan.json.bak`.
+
+play-ai checks the free space on the drive of your game folder: below 10 GB it warns, below 3 GB it
+does not start (autosaves and the game's memory need the room).
 
 Useful extras:
 
@@ -90,8 +101,8 @@ AI.
 - From a terminal, the console prints the exact command, for example:
 
   ```
-  hoi4-harness chat --chat "C:\dev\hoi4-play\runs\play-pol-vs-ger\chat.jsonl" --to GER "Danzig stays Polish."
-  hoi4-harness chat --chat "C:\dev\hoi4-play\runs\play-pol-vs-ger\chat.jsonl" --follow
+  hoi4-harness chat --chat "%USERPROFILE%\.hoi4-harness\play\runs\play-pol-vs-ger\chat.jsonl" --to GER "Danzig stays Polish."
+  hoi4-harness chat --chat "%USERPROFILE%\.hoi4-harness\play\runs\play-pol-vs-ger\chat.jsonl" --follow
   ```
 
 - What it says binds nobody. If the talk changes its mind it revises its plan, and on a text,
@@ -115,8 +126,9 @@ AI.
 
 Save and quit the game. The console notices the game is gone, stops the LLM, puts your settings
 and mods back (`Your game settings and mods are back as they were.`) and says where the session is
-kept. To continue another day, run the same command and click **Continue**: the LLM keeps its plan
-and its chat (`--new` for a fresh plan).
+kept. To continue another day, run the same command (or `play-ai --me POL --ai GER`, or the desktop
+shortcut) and click **Continue**: the LLM keeps its plan, its bookmark and its chat (`--new` for a
+fresh plan).
 
 Then comes the debrief: each LLM country tells you, in its own voice, what it was really doing
 ("gg - here is what I was really doing"): its plan, when and why it changed its mind, which orders
@@ -124,11 +136,11 @@ reached the game, which threats were bluffs, and the lines it wanted to send but
 held back. It is one call to the plan model per LLM country, after your settings are already back,
 and it waits at most 90 seconds; a failed or slow call prints `No debrief from GER: ...` and the
 session ends as usual. Ctrl+C skips it. The text is printed in the console (the chat panel is
-closed by then) and written to `runs/play-pol-vs-ger/debrief.md`. To run it again later, or after
+closed by then) and written to `debrief.md` in the session folder. To run it again later, or after
 `--no-debrief`:
 
 ```
-hoi4-harness debrief --run runs\play-pol-vs-ger
+hoi4-harness debrief --run "%USERPROFILE%\.hoi4-harness\play\runs\play-pol-vs-ger"
 ```
 
 The fog of war still holds after the game: the LLM is given only what it saw (its plan, its
@@ -143,7 +155,8 @@ console stops the LLM and tidies up, so use it only after the game is closed.
 
 | You see | Do |
 |---|---|
-| `Cannot start: dlc_load.json already enables llm_bridge ...` | the last session was not tidied up. Run the restore command it prints (it names the backup), then start again |
+| `Cannot start: dlc_load.json already enables llm_bridge ...` | the last session was not tidied up. Run the restore command it prints (the backup the last session recorded, or else the newest backup without the AI mod), then start again |
+| `Cannot start: only N GB free on C:\` / `Warning: only N GB free` | free space as it says (Recycle Bin, old saves, old sessions, %TEMP%) |
 | `Your game settings were NOT put back: ...` | close the game, then run the restore command it prints |
 | `Cannot start: Hearts of Iron IV is running` | close the game and the launcher |
 | `Cannot start: Claude Code was not found` | install Claude Code and sign in once |
@@ -157,10 +170,10 @@ lists them; `... restore --apply --backup NAME` puts one back.
 
 ## Where things are
 
-Under `C:\dev\hoi4-play\runs\play-<you>-vs-<llm>\`: `session.json` (countries, backup name),
+Under `%USERPROFILE%\.hoi4-harness\play\runs\play-<you>-vs-<llm>\`: `session.json` (countries, backup name),
 `chat.jsonl` (this matchup's chat), `<llm>/baked_plan.json` (the plan and what was refused),
 `<llm>/chat.out` (the LLM process's log), `overlay.err`, `debrief.md` (the post-game debrief).
-The LLM's view of the world is under `C:\dev\hoi4-play\runs\world\`.
+The LLM's view of the world is under `%USERPROFILE%\.hoi4-harness\play\runs\world\`.
 
 ## Test mode (rehearsals, not for the game itself)
 

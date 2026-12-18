@@ -44,7 +44,7 @@ def test_327_play_ai_and_baked_take_start():
     assert parser.parse_args(["play-ai", "--me", "POL", "--ai", "GER", "--start", "1939"]).start == "1939"
     assert parser.parse_args(["baked", "--tag", "GER", "--player", "POL", "--game-dir", "x",
                               "--start", "1939"]).start == "1939"
-    assert parser.parse_args(["play-ai"]).start == "1936"
+    assert parser.parse_args(["play-ai"]).start is None     # the saved plans' bookmark, else 1936
     with pytest.raises(SystemExit):
         parser.parse_args(["play-ai", "--start", "1940"])
 
