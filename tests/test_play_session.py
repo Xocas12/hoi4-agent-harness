@@ -92,8 +92,20 @@ def test_cli_output_survives_characters_the_console_cannot_encode(monkeypatch):
 
     from hoi4_harness import cli
 
+    # A redirected stream is written as UTF-8 now (#338: "Poznań" printed as "Pozna?"); a
+    # console that cannot encode a character still prints a "?" rather than dying.
     raw = io.BytesIO()
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    cli._safe_output()
+    print("stay out of my \u0442\u0435\u0430\u0442\u0440", flush=True)
+    assert raw.getvalue().startswith("stay out of my \u0442\u0435\u0430\u0442\u0440".encode())
+
+    class Console(io.TextIOWrapper):
+        def isatty(self):
+            return True
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", Console(raw, encoding="cp1252"))
     cli._safe_output()
     print("stay out of my \u0442\u0435\u0430\u0442\u0440", flush=True)
     assert raw.getvalue().startswith(b"stay out of my ?????")
