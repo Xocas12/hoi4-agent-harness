@@ -23,7 +23,12 @@ not use up the month. The speak thread, the plan-job thread and the chat thread 
 Initiative: hold ``lock`` across admit, send and record so two of them cannot both pass the gap.
 
 The counts are kept in ``<run_dir>/initiative.json`` (written atomically) so a restarted
-responder does not start over.
+responder does not start over. The file carries the campaign it was written for (``campaign``,
+from the play session's ``session.json``): a file left by another campaign is ignored (#362).
+
+Key events carry their game date (``key_events_dated``) and age out (``fresh``): on 12-18 Italy's
+mass declarations of April waited, undated, behind a shut speak path and reached the model in
+October as current news (#362).
 """
 
 from __future__ import annotations
@@ -48,6 +53,10 @@ PER_MONTH = 5
 PER_TURN = 2
 GAP_S = 60.0
 STATE_FILE = "initiative.json"
+#: How old (game days, against the log's date now) a key event or a news line may be when a speak
+#: turn is offered: older ones are dropped, not held for the next turn (#362).
+KEY_MAX_AGE_DAYS = 14
+NOTE_MAX_AGE_DAYS = 45
 
 #: Alert kinds (responder wakes, the front detectors) that are news a player talks about.
 KEY_ALERT_KINDS = frozenset({
@@ -66,16 +75,50 @@ def game_month(date) -> str:
     return f"{int(parts[0])}-{int(parts[1]):02d}" if len(parts) >= 2 else "?"
 
 
+def _dated(item, default=None) -> tuple[str | None, str]:
+    """``(date, text)`` from a news line: a ``(date, text)`` pair, or a bare string (undated)."""
+    if isinstance(item, (tuple, list)) and len(item) == 2:
+        return (item[0] or default), str(item[1] or "")
+    return default, str(item or "")
+
+
+def key_events_dated(alerts=(), notes=(), date=None) -> list[tuple[str | None, str]]:
+    """``(game date, text)`` of the ``alerts`` (woken alerts, dated by their ``game_date``) and
+    ``notes`` (news lines: ``(date, text)`` pairs or strings) a player would talk about now.
+    ``date``: for an item that carries none (#362)."""
+    out: list[tuple[str | None, str]] = []
+    seen: set[str] = set()
+    for a in alerts:
+        if getattr(a, "kind", "") in KEY_ALERT_KINDS and a.text not in seen:
+            seen.add(a.text)
+            out.append((getattr(a, "game_date", None) or date, a.text))
+    for n in notes:
+        when, text = _dated(n, date)
+        if _KEY_NOTE.search(text) and text not in seen:
+            seen.add(text)
+            out.append((when, text))
+    return out
+
+
 def key_events(alerts=(), notes=()) -> list[str]:
     """The texts among ``alerts`` (woken alerts) and ``notes`` (news lines) a player would talk
     about now."""
-    out: list[str] = []
-    for a in alerts:
-        if getattr(a, "kind", "") in KEY_ALERT_KINDS and a.text not in out:
-            out.append(a.text)
-    for n in notes:
-        if _KEY_NOTE.search(n or "") and n not in out:
-            out.append(n)
+    return [text for _date, text in key_events_dated(alerts, notes)]
+
+
+def fresh(items, today, max_days: int) -> list:
+    """The ``(date, text)`` items at most ``max_days`` game days older than ``today`` (#362).
+    An undated item, one dated after ``today`` (the fast path reads the log ahead of the tick),
+    or no ``today``: kept."""
+    now = game_day(today)
+    if now is None:
+        return list(items)
+    out = []
+    for item in items:
+        when, _text = _dated(item)
+        day = game_day(when)
+        if day is None or now - day <= max_days:
+            out.append(item)
     return out
 
 
@@ -86,13 +129,15 @@ class Initiative:
     def __init__(self, tag: str, run_dir: Path | str | None = None, *, every_days: int = EVERY_DAYS,
                  first_days: int = FIRST_DAYS, turns_per_hour: int = TURNS_PER_HOUR,
                  turn_gap_s: float = TURN_GAP_S, per_month: int = PER_MONTH, per_turn: int = PER_TURN,
-                 gap_s: float = GAP_S, clock=time.time):
+                 gap_s: float = GAP_S, clock=time.time, campaign: str | None = None):
         self.tag = tag.upper()
         self.path = Path(run_dir) / STATE_FILE if run_dir else None
         self.every_days, self.first_days = every_days, first_days
         self.turns_per_hour, self.turn_gap_s = turns_per_hour, turn_gap_s
         self.per_month, self.per_turn, self.gap_s = per_month, per_turn, gap_s
         self.clock = clock
+        #: Which campaign the state is for (#362): a state file written for another is ignored.
+        self.campaign = campaign
         #: The game day of the last diplomacy check (None: no date seen yet).
         self.checked: int | None = None
         #: Real times of own-initiative turns, and [real time, game month] of lines sent.
@@ -109,6 +154,8 @@ class Initiative:
             return
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
+            if self.campaign is not None and data.get("campaign") != self.campaign:
+                return              # another campaign's schedule and budget: not this one's
             self.checked = data.get("checked")
             self.turns = [float(t) for t in data.get("turns") or []]
             self.sent = [[float(t), str(m)] for t, m in data.get("sent") or []]
@@ -122,7 +169,7 @@ class Initiative:
 
         with self.lock:
             text = json.dumps({"checked": self.checked, "turns": self.turns[-50:],
-                               "sent": self.sent[-100:]})
+                               "sent": self.sent[-100:], "campaign": self.campaign})
             try:
                 write_atomic(self.path, text)
             except OSError:
@@ -143,11 +190,16 @@ class Initiative:
         if day is None:
             return False
         with self.lock:
+            if self.checked is not None and day < self.checked:
+                # The date went back: a reload, or a state left by an earlier campaign that got
+                # further. Start the schedule and the budget over, rather than speak at once
+                # (#362: a stale file fired a turn the moment the game launched).
+                self.checked, self.turns, self.sent = None, [], []
             if self.checked is None:
                 # The first check comes first_days after the first date seen.
                 self.checked = day - self.every_days + self.first_days
                 self._save()
-            return day - self.checked >= self.every_days or day < self.checked   # a reload went back
+            return day - self.checked >= self.every_days
 
     def due(self, date, key=()) -> list[str] | None:
         """The reasons for an own-initiative turn now, or None. ``key``: key events just seen."""

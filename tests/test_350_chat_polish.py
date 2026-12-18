@@ -175,6 +175,10 @@ def test_350_lines_carry_the_date_at_sending_and_the_prompt_the_dates(tmp_path, 
     prompts = []
 
     def chat(text, session, **_):
+        if session.role != "chat":
+            # #362: the diplomacy check now counts from the log's date (three days on, so due):
+            # the speak turn it offers says nothing here.
+            return {"messages": [], "wants_plan_change": False}
         prompts.append(text)
         # The game runs on while the model drafts: three days, and the person writes again.
         _game_log(game, "1939-09-18", "1939-09-19", "1939-09-20")

@@ -99,6 +99,14 @@ With `--chat`, the command stays and answers the chat (docs/chat.md): `hoi4-harn
   shows it. A line in the harness's words (order status, rule ids, "give me a moment") is refused
   back to the model (`chat_voice.py`), and a line is tidied to a chat line's length. Measured
   with `scripts/chat_smoke.py` on haiku, no game: 9 of 9 answered, median 4.6 s, max 14.1 s.
+- **The chat thread (#361):** in a game the chat turn runs on its own thread (`chat-<TAG>`, polling
+  every 0.3 s), not inside `tick()`. At speed 5 a tick took 40 to 200 s (a tree pass after each
+  autosave, a plan commit waiting on the plan lock, session rebuilds), and on 12-18 the replies
+  waited 44 to 182 s for turns of 5 to 26 s. The bound counts from the person's line: one that
+  already waited more than about 30 s goes straight to the quick session. What a chat turn
+  staged is applied after the reply on a commit thread, and the tick never waits for a plan lock
+  a plan job holds. The chat and quick sessions are rebuilt for a new game month at most every
+  10 minutes (`REBUILD_MIN_S`), never while a person's line waits or within 30 s of one.
 - **Plan jobs:** when the chat asks for one (`wants_plan_change`) or when something happens, a
   sonnet session (`--plan-model`) runs in the background with the plan tools. What it delivered,
   what waits for the next launch and what was refused goes to the harness log (and the next chat

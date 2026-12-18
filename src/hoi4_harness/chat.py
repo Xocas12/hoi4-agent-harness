@@ -127,6 +127,12 @@ class Message:
     text: str
     members: tuple[str, ...] = ()
     cut: bool = False
+    #: The id of the person's line this one answers (#363): only such a line clears what the
+    #: sender owes the person (chat_policy.replies_to_person). None for every other line.
+    reply_to: int | None = None
+    #: A line the sender started on its own (a speak turn's, a plan job's): never a reply, even
+    #: when it goes to the person right after a line of theirs (#363).
+    own: bool = False
 
     def line(self) -> str:
         if self.to == "global":
@@ -168,7 +174,9 @@ def _norm(party: str) -> str:
 def _record(r: dict) -> Message:
     return Message(int(r["id"]), float(r.get("ts", 0)), r.get("date"), str(r["from"]), str(r["to"]),
                    str(r["text"]), tuple(str(t).upper() for t in r.get("members") or ()),
-                   bool(r.get("cut")))
+                   bool(r.get("cut")),
+                   int(r["reply_to"]) if isinstance(r.get("reply_to"), int) else None,
+                   bool(r.get("own")))
 
 
 class FileLock:
@@ -314,7 +322,7 @@ class ChatLog:
             return None           # a half-written line: the next read has it whole
 
     def post(self, frm: str, to: str, text: str, date: str | None = None,
-             members=None, check=None) -> Message:
+             members=None, check=None, reply_to: int | None = None, own: bool = False) -> Message:
         """Append one message. ``members``: for a ``faction:<id>`` line, the faction's members now
         (from the world picture, or ``Factions``); the sender must be one of them, and only they
         will ever read it (a country that leaves does not read later lines).
@@ -322,7 +330,10 @@ class ChatLog:
         ``check``: ``check(history) -> reason or ""``, run under the chat lock on the history as
         it is at that moment, right before the append; a reason raises ``PolicyRefusal`` and
         nothing is written. Two responders answering each other at the same instant used to both
-        pass a check made outside the lock and both post, one line past the pair cap."""
+        pass a check made outside the lock and both post, one line past the pair cap.
+
+        ``reply_to``: the id of the person's line this one answers; ``own``: a line the sender
+        started (#363). Both are kept in the record for chat_policy."""
         text = " ".join((text or "").split())
         if not text:
             raise ValueError("an empty message")
@@ -348,6 +359,10 @@ class ChatLog:
             record["members"] = list(record_members)
         if cut:
             record["cut"] = True
+        if reply_to is not None:
+            record["reply_to"] = int(reply_to)
+        elif own:
+            record["own"] = True
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Read-then-append under one lock: two responders posting at the same moment used to
         # get the same id, and the read markers and the overlay hid one of the two (12-16).
@@ -548,19 +563,27 @@ class ChatChannel:
         lines += ["  NEW " + m.line() for m in fresh]
         return lines
 
-    def send(self, to: str, text: str, date: str | None = None, members=None, check=None) -> Message:
+    def send(self, to: str, text: str, date: str | None = None, members=None, check=None,
+             reply_to: int | None = None, own: bool = False) -> Message:
         # Sending reads nothing: ``seen`` stays where it was. Moving it to the new line's id
         # marked a line another country posted a moment before as read, unanswered; with two
         # LLM countries speaking first that is the common case, not a race (#323). The
         # country's own lines never wake it anyway (``new`` leaves them out).
-        return self.log.post(self.tag, to, text, date, members, check=check)
+        return self.log.post(self.tag, to, text, date, members, check=check, reply_to=reply_to,
+                             own=own)
 
     def send_many(self, sender: str | None, messages, policy=None, date: str | None = None,
-                  factions: dict[str, list[str]] | None = None) -> list[Sent | Refused]:
+                  factions: dict[str, list[str]] | None = None,
+                  replies: dict[str, int | None] | None = None) -> list[Sent | Refused]:
         """Send a model's ``messages`` (``[{"to", "text"}]``) one by one, each checked by
         ``policy`` (chat_policy.Policy) first. A refusal is returned in place of the message,
         not raised, so the caller can tell the model in the same loop. ``factions`` maps a
-        ``faction:<id>`` to its members now; without it ``factions.json`` is read."""
+        ``faction:<id>`` to its members now; without it ``factions.json`` is read.
+
+        ``replies`` (#363): the parties this turn answers, each with the id of their line it
+        answers (None: not known). A line to one of them is recorded as a reply; with
+        ``replies`` given, a line to anyone else is recorded as the sender's own. None (the
+        default): neither is recorded, as before."""
         sender = _norm(sender) if sender else self.tag
         if sender != self.tag:
             raise ValueError(f"this channel is {self.tag}'s, not {sender}'s")
@@ -576,14 +599,25 @@ class ChatChannel:
             if to == self.tag:
                 out.append(Refused(to, text, "a country cannot write to itself"))
                 continue
+            reply_to, own = None, False
+            if replies is not None:
+                answered = {_norm(str(p)): i for p, i in replies.items()}
+                if to in answered:
+                    reply_to = answered[to]
+                    if reply_to is None:
+                        # a reply to a party whose line has no known id: still not "own"
+                        reply_to = 0
+                else:
+                    own = True
             check = None
             if policy is not None:
                 # Checked under the chat lock, on the history at the moment of the append.
-                def check(history, to=to, text=text):
-                    return policy.check(sender, to, text, date, history=history)[1]
+                def check(history, to=to, text=text, own=own):
+                    return policy.check(sender, to, text, date, history=history, own=own)[1]
             members = (factions or {}).get(to) if to.startswith(FACTION) else None
             try:
-                out.append(Sent(self.send(to, text, date, members, check=check)))
+                out.append(Sent(self.send(to, text, date, members, check=check, reply_to=reply_to,
+                                          own=own)))
             except PolicyRefusal as exc:          # the policy logged it already
                 out.append(Refused(to, text, str(exc)))
             except ValueError as exc:
