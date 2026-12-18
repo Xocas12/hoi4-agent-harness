@@ -823,11 +823,19 @@ class Responder:
             # behind at speed 5: the initiative reads a date before ``checked`` as a reload and
             # starts its budget over (#362).
             date = getattr(self, "_log_date_seen", None) or self._date()
+        self._write_game_date(date)
+        return date
+
+    def _write_game_date(self, date: str | None, fallback: bool = True) -> None:
+        """game_date.json: the perception thread writes it once it has read a stamp (#368); the
+        tick and ``_now_date`` (``fallback``) only until then, or with no perception at all."""
+        perception = self.perception
+        if fallback and perception is not None and getattr(perception, "dating", False):
+            return
         try:
             self.chat.log.set_game_date(date, game_log=self._game_log())
         except (AttributeError, OSError):
             pass
-        return date
 
     def mark(self, kind: str, **fields) -> None:
         """One wall-clock mark in ``<run_dir>/timeline.jsonl`` (never raises)."""
@@ -1729,6 +1737,8 @@ class Responder:
         if self.perception is None or (self._consumer is not None and self._consumer.is_alive()):
             return self
         self.perception.set_interest(self.interest)
+        if getattr(self.perception, "date_sink", False) is None:
+            self.perception.date_sink = lambda date: self._write_game_date(date, fallback=False)
         self.perception.start()
         self._consumer = threading.Thread(target=self._consume, daemon=True, name=f"wakes-{self.tag}")
         self._consumer.start()
@@ -1817,10 +1827,7 @@ class Responder:
                     except Exception:  # noqa: BLE001
                         pass
         # Every chat line is stamped with the game date at sending, the person's too (#338).
-        try:
-            self.chat.log.set_game_date(self._date(), game_log=self._game_log())
-        except (AttributeError, OSError):
-            pass
+        self._write_game_date(self._date())
         self.warm()
         if self.sight is not None:
             news += [(self._date(), n) for n in
