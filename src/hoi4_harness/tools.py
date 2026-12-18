@@ -221,6 +221,8 @@ LIVE_NOTES = {
                          "100, 125, 150, 200, 250, 300, and the launch plan's own numbers).",
     "construction_target": " While the game runs the target is held at the nearest step at or "
                            "below the number asked (as for production_target).",
+    "steer_navy": " While the game runs kind dominance is not available (it names a sea region): "
+                  "use set_region_order with order dominate.",
 }
 
 
@@ -667,7 +669,7 @@ class ToolHost:
         if self.channel_on:
             from . import live_routes
 
-            found = live_routes.route(kind)
+            found = live_routes.route_order(kind, args if isinstance(args, dict) else None)
             if isinstance(found, live_routes.Hidden) and kind in _sources():
                 return False, (f"{kind} refused: not available while the game runs: "
                                f"{found.reason}"), {"refused": True}

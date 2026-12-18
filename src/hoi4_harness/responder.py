@@ -549,22 +549,53 @@ class Responder:
                                           else o for o in do]
                             if not any(o.get("queued") for o in rule["do"] if isinstance(o, dict)):
                                 rule.pop("queued", None)
+                            if out.guard:
+                                self._rearm(rid, [{k: v for k, v in o.items() if k != "queued"}
+                                                  for o in hit])
                         facts.append(f"rule {rule.get('id')}: {out.text}")
                 elif update[0] == "fired":
                     _kind, rid, rule_, results = update
                     facts.append(f"rule {rid} fired (live): "
                                  + "; ".join(r.text for r in results))
                     if not rule_.get("every_weeks"):
+                        orders = list(rule_.get("do") or [])
+                        # Only what went live leaves the plan: an order queued is settled later
+                        # (its marker), one refused stays a plan order for the next launch, and
+                        # one the game's guard refused also fires again here (#349 review).
+                        left, guard = [], []
+                        for order, result in zip(orders, results, strict=False):
+                            if result.channel == "queued":
+                                left.append({**order, "queued": result.item})
+                            elif result.channel not in ("live", "superseded"):
+                                left.append(order)
+                                if result.guard:
+                                    guard.append(order)
                         for rule in rules:
                             if str(rule.get("id")) == rid:
-                                rule["delivered"] = "live"
                                 changed = True
+                                if left:
+                                    rule["do"] = left
+                                    rule.pop("delivered", None)
+                                    if any(o.get("queued") for o in left):
+                                        rule["queued"] = True
+                                else:
+                                    rule["delivered"] = "live"
+                        if guard:
+                            self._rearm(rid, guard)
             if changed:
                 self._commit_plan({**self.plan, "rules": rules})
         for fact in facts:
             self.plan_news.append(fact)
             self._push(f"{self.tag}: {fact}"[:400], "plan", audience="spectate")
         return facts
+
+    def _rearm(self, rid: str, orders: list[dict]) -> None:
+        live_rules = getattr(self, "live_rules", None)
+        if live_rules is not None and live_rules.rearm(str(rid), orders):
+            try:
+                self.mark("live_rule_rearmed", rule=rid, orders=[o.get("name") for o in orders])
+            except AttributeError:      # a responder built without its timeline (tests)
+                pass
 
     def _commit_plan(self, plan: dict) -> list[str]:
         """Compile, install (the files the next launch reads) and save ``plan``. Only the plan
@@ -600,6 +631,12 @@ class Responder:
                 if live_rules is not None and live_rules.held(rid):
                     live_rules.drop(rid)       # replaced: the new version is judged below
                 if baked.live_eligible(rule) and rule.get("do"):
+                    if live_rules is not None and live_rules.is_launched(rid):
+                        # the mod still runs the launched version of this id (a `when` or a
+                        # repeat): switch it off (op 26), or it fires later over this one
+                        live_rules.drop(rid)
+                        report.append(f"rule {rid}: the launch plan's version is switched off "
+                                      "(live)")
                     # Through Delivery even when the channel is not ready: its fallback to the
                     # plan is then logged (deliver.jsonl and the console) like any other.
                     kept, results = baked.deliver_rule(self.delivery, rule)
@@ -607,7 +644,8 @@ class Responder:
                     rules.append(kept)
                 elif live_rules is not None:
                     hidden = [o.get("name") for o in rule.get("do") or []
-                              if not live_routes.is_live(str(o.get("name")))]
+                              if not isinstance(live_routes.route_order(
+                                  str(o.get("name")), o.get("arguments")), live_routes.Live)]
                     why_not = (f"{', '.join(hidden)} cannot go live" if hidden
                                else live_rules.check(rule))
                     if why_not:

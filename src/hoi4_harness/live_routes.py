@@ -42,8 +42,10 @@ ROUTES: dict[str, Live | Hidden] = {
     "steer_production": Live("steer"),
     "steer_army": Live("steer"),
     "steer_spending": Live("steer"),
-    "steer_navy": Live("steer"),
-    "steer_air": Live("steer"),
+    "steer_navy": Live("steer"),        # not kind=dominance: see route_order
+    # its one kind (importance) is region-sourced, which op 16's table leaves out
+    "steer_air": Hidden("a region steer has no live table; air_mission (or set_region_order "
+                        "air_superiority) sets the same strategic_air_importance live"),
     "steer_intelligence": Live("steer"),
     "steer_market": Live("steer"),
     # ops 17-22, 24
@@ -105,6 +107,26 @@ DEFAULT = Hidden("no live route yet")
 
 def route(kind: str) -> Live | Hidden:
     return ROUTES.get(str(kind), DEFAULT)
+
+
+#: Steer kinds op 16 does not carry (their ids are regions: mb_ops.live_tables leaves them out of
+#: steer.pairs), with the live order that sets the same strategy. steer_air has no other kind, so
+#: it is Hidden as a whole (ROUTES).
+REGION_STEERS = {
+    ("steer_navy", "dominance"): "set_region_order (order dominate, a sea region)",
+}
+
+
+def route_order(kind: str, args: dict | None = None) -> Live | Hidden:
+    """:func:`route` for one order: a region-sourced steer kind is Hidden even where its order
+    kind is Live (#349 review: it was promised live and then fell back to the plan)."""
+    found = route(kind)
+    if isinstance(found, Live) and isinstance(args, dict):
+        other = REGION_STEERS.get((str(kind), str(args.get("kind") or "")))
+        if other:
+            return Hidden(f"kind {args.get('kind')} names a region, which the live steer table "
+                          f"does not hold; while the game runs use {other}")
+    return found
 
 
 def is_live(kind: str) -> bool:

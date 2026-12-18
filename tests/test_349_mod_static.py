@@ -137,8 +137,9 @@ def test_349_each_new_op_runs_in_the_fake_game(installed, tmp_path):
     assert post("cond", {"item": "at_war_with:SOV"}) == 2
     assert post("cond", {"item": "controls_state:64"}) == 1
     assert post("cond", {"item": "at_war:yes"}) == 1
-    assert post("plan_off", {"rule": "opening"}) == 1
-    assert "llmb_plan_off_opening" in ger.flags
+    version = baked.plan_version(PLAN["rules"][0])
+    assert post("plan_off", {"rule": version}) == 1
+    assert f"llmb_plan_off_{version}" in ger.flags
     assert post("air_navy.an_air_mission", {"mission": "interception", "region": 2, "level": "more"}) == 1
     assert "llmb_steer_air_importance_2_more" in ger.flags
     assert any("name=air_mission" in line and "mission=" in line for line in game.vm.log)

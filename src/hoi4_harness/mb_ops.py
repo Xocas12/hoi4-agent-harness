@@ -275,15 +275,16 @@ def _cond_body(tag: str, args: dict) -> str:
             f"else = {{ set_variable = {{ llmb_mb_ok = {OK_GUARD} }} }}")
 
 
-def plan_off_flag(rule_id: str) -> str:
-    """The flag that switches a launch-plan rule off (baked.compile_plan checks it)."""
-    return f"llmb_plan_off_{rule_id}"
+def plan_off_flag(version: str) -> str:
+    """The flag that switches one version of a launch-plan rule off (baked.compile_plan checks
+    it); ``version`` is baked.plan_version, the ``plan_rules`` table's entry."""
+    return f"llmb_plan_off_{version}"
 
 
 def _plan_off_body(tag: str, args: dict) -> str:
-    rid = str(args["rule"])
-    return (f"set_country_flag = {plan_off_flag(rid)}\n"
-            f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}|off"')
+    version = str(args["rule"])
+    return (f"set_country_flag = {plan_off_flag(version)}\n"
+            f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={version}|off"')
 
 
 def _core_ops() -> list[LiveOp]:
@@ -651,7 +652,7 @@ def _leaf(op: LiveOp, tag: str, args: dict, subs: dict[str, str] | None = None) 
     if op.repeat:
         body = (f"for_loop_effect = {{ end = llmb_mb_a{_arg_slot(op, op.repeat)} "
                 f"value = llmb_mb_i\n{body}\n}}")
-    ran = ran_body(body)
+    ran = ran_body(body, tag)
     if cost > 0:
         # has_political_power: triggers_documentation.md:4583
         return (f"if = {{ limit = {{ has_political_power > {cost:g} }}\n{ran}\n}}\n"
@@ -664,16 +665,46 @@ def _leaf(op: LiveOp, tag: str, args: dict, subs: dict[str, str] | None = None) 
 CLICK_MARKER = re.compile(r'log = "LLMB\|v5\|click\|[A-Za-z0-9]+"')
 
 
-def ran_body(body: str) -> str:
+#: Keys whose block keeps the scope it is in; any other ``key = {`` around a marker (a state or
+#: province id, every_owned_state, a tag) moves the scope away from the country.
+_SAME_SCOPE = frozenset({"if", "else", "else_if", "hidden_effect", "for_loop_effect",
+                         "while_loop_effect"})
+_BRACES = re.compile(r"([^\s{}=]+)\s*=\s*\{|\{|\}")
+
+
+def _scope_moved(body: str, end: int) -> bool:
+    """Whether position ``end`` of ``body`` sits inside a block that changes the scope."""
+    stack: list[str] = []
+    for m in _BRACES.finditer(body, 0, end):
+        if m.group(0) == "}":
+            if stack:
+                stack.pop()
+        else:
+            stack.append(m.group(1) or "")
+    return any(key not in _SAME_SCOPE for key in stack)
+
+
+def ran_body(body: str, tag: str | None = None) -> str:
     """``body`` with ``llmb_mb_ok`` set to OK_RAN where the order is known to have been given.
 
     A baked body carries its own guard and logs its click marker inside it: ok is OK_GUARD
     until the marker's branch runs, and OK_RAN is set right before each marker, so an order
     the game refuses (law not allowed, no free slot, already guaranteed) acks ok=2, not ok=1.
-    A body without a marker has no guard the helper can see: ok=1 means it ran."""
+    A body without a marker has no guard the helper can see: ok=1 means it ran.
+
+    A marker inside another scope (``56 = { ... log = click }``, the province building's state)
+    sets the country's cell through ``<tag> = { ... }``: a bare set_variable there would set a
+    variable of the state, and the country's cell would stay at OK_GUARD (#349 review)."""
     if not CLICK_MARKER.search(body):
         return f"set_variable = {{ llmb_mb_ok = {OK_RAN} }}\n{body}"
-    marked = CLICK_MARKER.sub(lambda m: f"set_variable = {{ llmb_mb_ok = {OK_RAN} }} {m.group(0)}", body)
+
+    def mark(m: re.Match) -> str:
+        ok = f"set_variable = {{ llmb_mb_ok = {OK_RAN} }}"
+        if tag and _scope_moved(body, m.start()):
+            ok = f"{tag.upper()} = {{ {ok} }}"
+        return f"{ok} {m.group(0)}"
+
+    marked = CLICK_MARKER.sub(mark, body)
     return f"set_variable = {{ llmb_mb_ok = {OK_GUARD} }}\n{marked}"
 
 
@@ -940,13 +971,13 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
     except Exception:  # noqa: BLE001
         region_orders = ("clear",)
     families = sorted(_land_families(index))
-    try:
-        from .actions.catalog import BUILDINGS
+    from .production import live_buildings
 
-        buildings = tuple(BUILDINGS)
-    except Exception:  # noqa: BLE001
-        buildings = ()
-    rules = tuple(str(r.get("id")) for r in (plan or {}).get("rules") or []
+    buildings = tuple(live_buildings(index, plan))     # common/buildings ids, as the bands name them
+    from .baked import plan_version
+
+    # the launched version of each rule (op 26 switches that version off, not the id)
+    rules = tuple(plan_version(r) for r in (plan or {}).get("rules") or []
                   if isinstance(r, dict) and r.get("id") and r.get("delivered") != "live")
     provinces = _own_provinces(index, tag)
     extra = dict(base.extra)

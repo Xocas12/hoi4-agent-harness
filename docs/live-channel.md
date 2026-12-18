@@ -164,11 +164,11 @@ tests read it. A kind not in the table is hidden ("no live route yet").
 | Kind | Op | Notes |
 |---|---|---|
 | steer_research, change_law, set_front_order, queue_construction, diplomacy_act | 10, 11, 13, 14, 15 | the v1 ops; front orders now take exploit and careful, and a state by name |
-| every steer_* (production, army, spending, navy, air, intelligence, market) | 16 `steer` | `pair` indexes `steer.pairs` (`<area>.<kind>:<id>`, `-` for no id); region steers go through air_mission and set_region_order |
+| steer_production, army, spending, navy, intelligence, market | 16 `steer` | `pair` indexes `steer.pairs` (`<area>.<kind>:<id>`, `-` for no id). Region steers are not in the table: steer_air (its one kind is a region) is hidden, and steer_navy kind dominance is refused while live; air_mission and set_region_order set the same strategies |
 | set_ai_directive, set_ai_posture, clear_ai_directives | 17, 18, 19 | weight is ignored live (the mod's blocks have fixed weights) |
 | set_region_order | 20 | region by id or name |
-| production_target, construction_target | 21, 22 | the number travels as a `value` argument copied into `llmb_pt_<family>` / `llmb_bt_<building>`; the strategy file is written as range bands (below) |
-| queue_province_building | 24 | provinces of the states the country owns in history at install; others are refused |
+| production_target, construction_target | 21, 22 | the number travels as a `value` argument copied into `llmb_pt_<family>` / `llmb_bt_<building>`; the strategy file is written as range bands (below). Buildings by their `common/buildings` ids (industrial_complex, arms_factory, anti_air_building, radar_station, ...: `production.LIVE_BUILDINGS` that the playset has, plus any the plan names), the same list for op 22's table and the bands |
+| queue_province_building | 24 | provinces of the states the country owns in history at install; others are refused. The body runs in the state's scope, so its "ran" mark sets the country's `llmb_mb_ok` through `<TAG> = { ... }` |
 | air_mission, naval_invasion_priority, naval_mission_priority, coast_defense, navy_reflex, invasion_sea_control, recruit_operative | 100+ | the domain ops; `region` travels as its id (`region` / `sea_region` tables); a missing optional argument travels as 0 |
 | design_equipment, edit_template, design_division_template | hidden | list arguments do not fit 8 numbers |
 | peace_aims, answer_events, naval_blockade, construction_level_target, set_focus_path, say | hidden | their files are read at launch, or the combinations are too many |
@@ -195,7 +195,10 @@ pending, paused, backing off, breaker, waiting for the beacon, another op pendin
 ready, one at a time, orders before condition probes. It is also in the plan, marked `queued`, so
 a relaunch still runs it; once acked ok=1 it is marked `delivered: live`. A permanent reason (no
 live route, an argument outside the installed tables, ack ok=0 or ok=2) leaves it a plan order
-and the model is told. A later order with the same target replaces a waiting one. A fresh launch
+and the model is told. A later order of the same kind on the same target replaces a waiting one
+where the later one undoes the earlier (a front order on a state, a production target of a
+family, the same directive on the same tag); orders that add up (construction, province
+buildings, operatives, diplomatic acts, a second directive on a tag) are never replaced. A fresh launch
 clears the queue. `deliver.jsonl` rows carry `channel` = queued, dequeued, live, plan, probe or
 superseded, with `op`, `args` and `wait_s`. The responder waits at most 3 s for an ack.
 
@@ -207,8 +210,15 @@ line; the other conditions are asked in the game with op 25 (ok=1 true, ok=2 fal
 an unknown condition decides the result, after a line that may have changed it (an `evt` war,
 capitulation, annexation or faction line, a `ctl` line for the state, the own `focus` line), or
 every 24 game hours, at most once per rule per game hour and 6 times per game day in all. Rules of
-the launch plan run in the mod and are never judged by the harness; dropping one posts op 26,
-which sets `llmb_plan_off_<id>`, a flag every compiled rule's limit checks.
+the launch plan run in the mod and are never judged by the harness; dropping one, or replacing it
+(with a conditional rule or an always-rule), posts op 26, which sets
+`llmb_plan_off_<id>_<version>`, a flag the compiled rule's limit checks. The version is a digest of
+the rule's condition, orders and repeat (`baked.plan_version`), so the flag a save keeps never
+stops a later version of the same id. A live rule that fired leaves the plan only for the orders
+that went live: a queued order is settled when it is acked, a refused one stays a plan order for
+the next launch, and one the game's guard refused (ok=2: political power, the order's own
+condition) re-arms the rule, which fires again once its condition holds, at most every 24 game
+hours.
 
 ## Time to attach
 

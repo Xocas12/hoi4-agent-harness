@@ -73,7 +73,8 @@ def test_compile_rules_cost_and_refusals():
     opened, mob = f"llmb_plan_open_{d([[open_order], None])}", f"llmb_plan_mob_{d([[mob_order], None])}"
     # #349: and the plan_off flag op 26 sets to drop a launch-plan rule in a running game
     assert (f"limit = {{ NOT = {{ has_country_flag = {opened} }} "
-            "NOT = { has_country_flag = llmb_plan_off_open } always = yes }") in text
+            f"NOT = {{ has_country_flag = llmb_plan_off_{baked.plan_version(plan['rules'][0])} }} "
+            "always = yes }") in text
     # An order with no guard is done once run.
     assert (f"if = {{ limit = {{ NOT = {{ has_country_flag = {o1} }} }} llm_bridge_select_FIN = yes "
             f"llm_bridge_raise_protect = yes set_country_flag = {o1} }}") in text

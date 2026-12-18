@@ -11,7 +11,9 @@ ack ok=0 or ok=2) leaves it a plan order, with the reason.
   change: it holds a handful of rows), so it survives a harness restart. A fresh launch clears it
   (:func:`clear`): the plan the game read at launch carries those orders.
 * A newer order with the same supersede key (:func:`supersede_key`: the order name plus its
-  target) replaces the one waiting.
+  target, for the kinds where a later order replaces an earlier one) replaces the one waiting;
+  an order that adds up (construction, a province building, an operative, a diplomatic act, a
+  second directive on the same target) never replaces anything.
 * Orders go before condition probes (live_rules), and one op is in flight at a time: the drainer
   posts, waits for the ack (memchannel.Session.post, at most ``timeout_s``), then the next.
 * What happened to each item goes to the ``settle`` callback (baked.Delivery): it logs the row,
@@ -54,7 +56,7 @@ class Item:
 def supersede_key(order: dict) -> str:
     """The order name plus what it targets: a later order with the same key replaces a queued one
     (a state for a front order, region and mission for an air mission, the family for a
-    production target, the target tag for a directive, the group and kind for a steer)."""
+    production target, the directive and its target tag, the group and kind for a steer)."""
     name = str((order or {}).get("name"))
     args = (order or {}).get("arguments") or {}
 
@@ -70,7 +72,9 @@ def supersede_key(order: dict) -> str:
     if name == "construction_target":
         return f"{name}|{a('building')}"
     if name == "set_ai_directive":
-        return f"{name}|{a('target')}"
+        # directives add up per target (prepare_war and invade POL both stand): one replaces
+        # only the same directive on the same target
+        return f"{name}|{a('target')}|{a('directive')}"
     if name == "set_ai_posture":
         return f"{name}|{a('theater')}"
     if name.startswith("steer_") and name != "steer_research":
@@ -85,7 +89,9 @@ def supersede_key(order: dict) -> str:
         return f"{name}|{a('kind')}|{a('region')}"
     if name == "invasion_sea_control":
         return name
-    return f"{name}|{json.dumps(args, sort_keys=True, default=str)}"
+    # Anything else may add up (two identical queue_construction orders are two factories, two
+    # recruit_operative orders two agents): it is never replaced, so its key is its own.
+    return f"{name}|{uuid.uuid4().hex}"
 
 
 def clear(run_dir: Path | None) -> None:

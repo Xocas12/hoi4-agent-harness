@@ -126,19 +126,20 @@ def test_349_dropping_stops_a_held_rule_and_posts_op_26_for_a_launched_one(tmp_p
     assert rig.rules.drop("later") == "held"
     rig.lines(state_line(1, 500))
     assert rig.rules.tick() == []
-    assert rig.rules.drop("opening") == "launched" and rig.offs == ["opening"]
+    version = baked.plan_version({"id": "opening", "do": [ORDER]})
+    assert rig.rules.drop("opening") == "launched" and rig.offs == [version]
     assert rig.rules.drop("nothing") == "unknown"
 
 
 def test_349_compile_plan_emits_the_plan_off_guard():
     from test_baked_plan import FakeChannel
 
-    compiled = baked.compile_plan({"rules": [{"id": "opening", "when": {"at_war": True},
-                                              "do": [{"name": "set_ai_directive", "arguments": {
-                                                  "directive": "protect", "target": "FIN"}}]}]},
-                                  "SOV", FakeChannel())
+    rule = {"id": "opening", "when": {"at_war": True},
+            "do": [{"name": "set_ai_directive", "arguments": {"directive": "protect", "target": "FIN"}}]}
+    compiled = baked.compile_plan({"rules": [rule]}, "SOV", FakeChannel())
     text = compiled.files[baked.effects_file("SOV")]
-    assert "NOT = { has_country_flag = llmb_plan_off_opening } has_war = yes" in text
+    assert (f"NOT = {{ has_country_flag = llmb_plan_off_{baked.plan_version(rule)} }} "
+            "has_war = yes") in text
 
 
 def test_349_fog_war_intelb_and_foreign_state_lines_leave_the_facts_unchanged(tmp_path):

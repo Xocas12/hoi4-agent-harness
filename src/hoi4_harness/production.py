@@ -534,10 +534,25 @@ def live_families(index) -> list[str]:
     return sorted(_land_families(index))
 
 
-def live_buildings() -> list[str]:
-    from .actions.catalog import BUILDINGS
+#: The state buildings a live country gets bands for, by their ``common/buildings`` ids (the ids
+#: construction_target takes and building_target reads; not the catalog's abstract names).
+LIVE_BUILDINGS = ("industrial_complex", "arms_factory", "dockyard", "infrastructure", "air_base",
+                  "anti_air_building", "radar_station", "synthetic_refinery", "fuel_silo",
+                  "rocket_site", "nuclear_reactor", "energy_infrastructure",
+                  "industrial_infrastructure")
 
-    return list(BUILDINGS)
+
+def live_buildings(index=None, plan: dict | None = None) -> list[str]:
+    """The buildings op 22 (build.buildings) and the bands name: :data:`LIVE_BUILDINGS` that the
+    playset has as state buildings, plus every building a construction_target of the plan names.
+    The op table and the band file are written from this one list, so they cannot disagree."""
+    known = files.buildings(index) if index is not None else {}
+    out = [b for b in LIVE_BUILDINGS
+           if not known or (b in known and not known[b].provincial)]
+    for name, building, _value, _loc in _targets(plan, index):
+        if name == "construction_target" and building not in out:
+            out.append(building)
+    return out
 
 
 def band_text(index, tag: str, plan: dict) -> list[str]:
@@ -552,7 +567,7 @@ def band_text(index, tag: str, plan: dict) -> list[str]:
         out += _bands(tag, production_variable(family), f"llmb_{tag}_pt_{family}",
                       f"type = equipment_production_min_factories_archetype id = {family}", edges)
     edges = band_edges(BUILDING_EDGES, exact_bt)
-    for building in live_buildings():
+    for building in live_buildings(index, plan):
         out += _bands(tag, target_variable(building), f"llmb_{tag}_bt_{building}",
                       f"type = building_target id = {building}", edges)
     return out

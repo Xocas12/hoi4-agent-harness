@@ -48,6 +48,8 @@ GAME_ATOMS = ("at_war", "at_war_with", "war_between", "capitulated", "exists", "
 SURRENDER_STEPS = tuple(round(i / 10, 1) for i in range(1, 10))
 #: Game hours an answer of the game stays good without a line that may have changed it.
 RECHECK_HOURS = 24
+#: Game hours a fired rule waits before it tries again an order the game's guard refused.
+RETRY_HOURS = 24
 PROBES_PER_DAY = 6
 #: war_between pairs: the countries of the first this-many target tags (the majors first).
 PAIR_TAGS = 20
@@ -210,7 +212,7 @@ class LiveRules:
     """The rules added while the game runs, judged here.
 
     ``fire(rule)``: send the rule's orders (through the live queue). ``probe(item, rule_id)``:
-    queue one op 25 post (the answer comes back through :meth:`answer`). ``plan_off(rule_id)``:
+    queue one op 25 post (the answer comes back through :meth:`answer`). ``plan_off(version)``:
     post op 26 for a launch-plan rule."""
 
     def __init__(self, tag: str, run_dir: Path | None, *, fire: Callable[[dict], None],
@@ -226,6 +228,8 @@ class LiveRules:
         self.rules: dict[str, dict] = {}
         self.state: dict[str, dict] = {}
         self.launched: set[str] = set()
+        #: rule id -> the launched version (baked.plan_version): what op 26 switches off
+        self.versions: dict[str, str] = {}
         self.facts: dict = {}
         #: item -> (answer, game hour it was given)
         self.answers: dict[str, tuple[bool, int | None]] = {}
@@ -251,6 +255,7 @@ class LiveRules:
         except (OSError, ValueError):
             return
         self.launched = set(raw.get("launched") or [])
+        self.versions = dict(raw.get("versions") or {})
         self.rules = dict(raw.get("rules") or {})
         self.state = dict(raw.get("state") or {})
 
@@ -258,8 +263,8 @@ class LiveRules:
         path = self._path()
         if path is None:
             return
-        body = {"tag": self.tag, "launched": sorted(self.launched), "rules": self.rules,
-                "state": self.state}
+        body = {"tag": self.tag, "launched": sorted(self.launched), "versions": self.versions,
+                "rules": self.rules, "state": self.state}
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.name + ".tmp")
@@ -274,12 +279,16 @@ class LiveRules:
         ones too), so the harness holds none, and records which ids the mod owns."""
         if run_dir is None:
             return
-        launched = sorted(str(r.get("id")) for r in (plan or {}).get("rules") or []
-                          if isinstance(r, dict) and r.get("id") and r.get("delivered") != "live")
+        from .baked import plan_version
+
+        rules = [r for r in (plan or {}).get("rules") or []
+                 if isinstance(r, dict) and r.get("id") and r.get("delivered") != "live"]
+        launched = sorted(str(r.get("id")) for r in rules)
+        versions = {str(r.get("id")): plan_version(r) for r in rules}
         path = Path(run_dir) / RULES_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"tag": tag.upper(), "launched": launched, "rules": {},
-                                    "state": {}}, indent=1), encoding="utf-8")
+        path.write_text(json.dumps({"tag": tag.upper(), "launched": launched, "versions": versions,
+                                    "rules": {}, "state": {}}, indent=1), encoding="utf-8")
 
     # --- the model's changes ----------------------------------------------------------------------
 
@@ -300,6 +309,21 @@ class LiveRules:
             self.state[rid] = {"last_fire": None, "fired": False, "probed_at": None}
             self.save()
 
+    def rearm(self, rid: str, orders: list[dict]) -> bool:
+        """A fired one-shot rule whose ``orders`` the game's guard refused (political power, the
+        order's own condition): hold it again with just those orders, so it fires again once its
+        condition holds, at most every RETRY_HOURS game hours. False: not held here."""
+        with self._lock:
+            rule = self.rules.get(rid)
+            if rule is None or rule.get("every_weeks") or not orders:
+                return False
+            hour = self.facts.get("hour")
+            self.rules[rid] = {**rule, "do": [dict(o) for o in orders]}
+            self.state[rid] = {**self.state.get(rid, {}), "fired": False,
+                               "not_before": None if hour is None else hour + RETRY_HOURS}
+            self.save()
+            return True
+
     def drop(self, rid: str) -> str:
         """Drop a rule now: ``held`` (the harness stops judging it), ``launched`` (op 26 was
         queued for the mod's copy) or ``unknown``."""
@@ -310,7 +334,7 @@ class LiveRules:
                 self.save()
                 return "held"
         if rid in self.launched:
-            self.plan_off_fn(rid)
+            self.plan_off_fn(self.versions.get(rid, rid))
             with self._lock:
                 self.launched.discard(rid)
                 self.save()
@@ -374,6 +398,8 @@ class LiveRules:
                 weeks = rule.get("every_weeks")
                 if st.get("fired") and not weeks:
                     continue
+                if st.get("not_before") is not None and (hour is None or hour < st["not_before"]):
+                    continue            # an order the guard refused: not again yet
                 if weeks and st.get("last_fire") is not None:
                     if hour is None or hour < st["last_fire"] + int(weeks) * 168:
                         continue

@@ -60,8 +60,17 @@ def effects_file(tag: str) -> str:
 def on_actions_file(tag: str) -> str:
     return f"common/on_actions/llm_bridge_plan_{tag.upper()}.txt"
 FLAG_PREFIX = "llmb_plan_"
-#: The flag op 26 sets to switch a launch-plan rule off (mb_ops.plan_off_flag).
+#: The flag op 26 sets to switch a launch-plan rule off (mb_ops.plan_off_flag), followed by the
+#: rule's :func:`plan_version`.
 PLAN_OFF_PREFIX = "llmb_plan_off_"
+
+
+def plan_version(rule: dict, rid: str | None = None) -> str:
+    """``<rule id>_<digest of its condition, orders and repeat>``: the version of a plan rule op 26
+    switches off. Keyed on content, so the flag a save keeps for a switched-off version never
+    stops a later version that reuses the id (#349 review: nothing clears the flag)."""
+    rid = str(rid if rid is not None else rule.get("id"))
+    return f"{rid}_{_digest([rule.get('when'), list(rule.get('do') or []), rule.get('every_weeks')])}"
 
 #: The orders a plan may hold: the console channel's, minus those that need a live game.
 ACTIONS = (
@@ -325,6 +334,9 @@ class Delivered:
     text: str = ""
     #: The live queue's item id (channel ``queued``).
     item: str | None = None
+    #: The game's own guard refused it (Ack ok=2: political power, or the order's condition):
+    #: a live rule that fired keeps it and tries again later (#349 review).
+    guard: bool = False
 
     @property
     def live(self) -> bool:
@@ -412,7 +424,7 @@ class Delivery:
         if not self.enabled:
             why = "the live channel is off (no --live-channel)"
             return self._done(order, self._plan(name, why), why)
-        found = live_routes.route(name)
+        found = live_routes.route_order(name, (order or {}).get("arguments"))
         if isinstance(found, live_routes.Hidden):
             why = f"{name} has no live route: {found.reason}"
             return self._done(order, self._plan(name, why), why)
@@ -470,7 +482,10 @@ class Delivery:
                                  f"(ack after {result.wall_s:.1f} s{hours})"), "", True
             why = ("the game's guard said no (political power, or the order's own condition)"
                    if result.ok == 2 else "the game did not know the op or one of its arguments")
-            return self._plan(name, why), why, True
+            out = self._plan(name, why)
+            if result.ok == 2:
+                out = replace(out, guard=True)
+            return out, why, True
         if isinstance(result, memchannel.Timeout):
             if result.retracted:
                 why = f"no ack in {result.wall_s:.0f} s and the op was taken back"
@@ -837,7 +852,7 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
             "\tif = {",
             # plan_off: op 26 (mb_ops) drops a launch-plan rule in a running game (#349)
             f"\t\tlimit = {{ NOT = {{ has_country_flag = {flag} }} "
-            f"NOT = {{ has_country_flag = {PLAN_OFF_PREFIX}{rid} }} {limit} }}",
+            f"NOT = {{ has_country_flag = {PLAN_OFF_PREFIX}{plan_version(rule, rid)} }} {limit} }}",
             f"\t\tif = {{ limit = {{ NOT = {{ has_country_flag = {flag}_on }} }} "
             f"{_set_flag(flag + '_on', days - 1 if days else None)} "
             f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}" }}',
