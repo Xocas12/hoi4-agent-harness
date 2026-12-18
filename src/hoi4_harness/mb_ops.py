@@ -47,8 +47,10 @@ OP_NOOP = 2
 FIRST_DOMAIN_OP = 100
 #: The domain modules whose LIVE_OPS the dispatch collects (ImportError tolerant).
 DOMAIN_MODULES = ("front_orders", "air_navy", "espionage", "mio", "projects_raids", "faction_detail")
-#: A generated op whose argument product is larger than this is refused (the file would be huge).
-MAX_LEAVES = 12000
+#: A generated op with more leaves than this is refused (the file would be huge). The front order
+#: over every state of 1.20 is 10.8k leaves since #349 added exploit and careful; the shared
+#: state-scoped bodies keep each leaf small, and the 12 MB budget per country is tested.
+MAX_LEAVES = 16000
 #: The largest argument a post may carry. The cells are int64 at the calibrated scale (100000,
 #: memchannel.encode), so the cell itself holds far more; 2,000,000 is a policy limit that keeps
 #: every argument inside the game's own fixed-point range (script_concept_documentation.md:190).
@@ -197,7 +199,9 @@ class Tables:
                 raise OpError(f"{value!r} is not a {what} id") from None
             pool = self.ids(table)
             if pool and ident not in pool:
-                raise OpError(f"{what} {ident} is not in the live table")
+                why = (" (captured after launch, or not the country's: the live table holds the "
+                       "provinces it owned at launch)" if table == "province" else "")
+                raise OpError(f"{what} {ident} is not in the live table{why}")
             return ident
         if table in ("count", VALUE_TABLE):
             try:
