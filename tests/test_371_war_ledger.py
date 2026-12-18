@@ -193,3 +193,61 @@ def test_371_a_state_taken_by_a_country_we_are_not_at_war_with_reads_as_handed_o
     texts = sorted(a.text for a in alerts)
     assert texts[0].startswith("handed 1 state to SOV: 95 (you are not at war with them")
     assert texts[1] == "lost 1 state to POL: 96 (yours)"
+
+
+# --- a save loaded from an earlier day ---------------------------------------------------------------
+
+
+def test_371_a_save_loaded_from_before_a_capitulation_forgets_it():
+    p = P.Perception(None, "GER")
+    p.feed(_tick("1939.10.18", {"POL": 1, "FRA": 1}))
+    p.feed([POL_FALLS])
+    p.feed(_tick("1939.10.25", {"FRA": 1}))
+    assert "POL 1939-10-19" in p.war_text()
+    # The person loads the 10-10 autosave: Poland has not fallen in this timeline.
+    p.feed(_tick("1939.10.10", {"POL": 1, "FRA": 1}))
+    text = p.war_text()
+    assert "Capitulated" not in text and "POL" in text
+    assert p.ledger.at_war_with("POL") is True
+
+
+def test_371_a_save_loaded_from_an_earlier_day_drops_later_facts_but_keeps_earlier_ones():
+    from hoi4_harness.war_ledger import WarLedger
+
+    led = WarLedger("GER")
+    led.line("evt", {"tag": "GER", "other": "POL", "kind": "1"}, "1939-09-01")
+    led.line("evt", {"tag": "ENG", "other": "GER", "kind": "21"}, "1939-09-03")
+    led.line("evt", {"tag": "HOL", "kind": "2"}, "1940-05-15")
+    led.line("evt", {"tag": "ITA", "other": "ENG", "kind": "21"}, "1940-06-10")
+    led.line("evt", {"tag": "GER", "other": "DEN", "kind": "23"}, "1940-04-20")
+    led.line("state", {"tag": "GER"}, "1940-01-01")        # loaded the new-year save
+    assert led.capitulated == {} and "ITA" not in led.allies and not led.world
+    assert led.since == {"POL": "1939-09-01", "ENG": "1939-09-03"}
+    assert led.at_war_with("SOV") is None                  # not trusted until a complete tick
+
+
+def test_371_the_log_jitter_of_a_day_is_not_a_reload():
+    from hoi4_harness.war_ledger import WarLedger
+
+    led = WarLedger("GER")
+    led.line("evt", {"tag": "POL", "kind": "2"}, "1939-10-19")
+    led.line("state", {"tag": "GER"}, "1939-10-18")
+    assert led.capitulated == {"POL": "1939-10-19"}
+
+
+def test_371_logtail_forgets_a_capitulation_after_an_earlier_save_is_loaded(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("\n".join(_tick("1939.10.18", {"POL": 1}) + [POL_FALLS]
+                             + _tick("1939.10.25", {"FRA": 1}) + _tick("1939.10.10", {"POL": 1})) + "\n",
+                   encoding="utf-8")
+    state = LogTailAdapter(log, country="GER").read_state()
+    assert state.capitulations == {}
+
+
+def test_371_no_side_listed_once_we_are_at_peace():
+    from hoi4_harness.war_ledger import block
+
+    lines = block("GER", enemies={}, since={}, capitulated={}, allies={"ITA": "1940-06-10"})
+    assert not any("Also fighting" in ln for ln in lines)
+    lines = block("GER", enemies={"ENG": True}, since={}, capitulated={}, allies={"ITA": "1940-06-10"})
+    assert any("Also fighting your enemies: ITA" in ln for ln in lines)

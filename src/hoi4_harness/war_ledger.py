@@ -21,6 +21,7 @@ from __future__ import annotations
 import threading
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import date as _date
 
 #: Listed first in a list of countries, so ENG never hides among thirteen dominions.
 MAJORS = ("ENG", "FRA", "SOV", "USA", "GER", "ITA", "JAP")
@@ -32,6 +33,10 @@ WORLD_KEPT = 5
 #: tier A diff resend the block only when something in it changed.
 SECTION = "## State of the war"
 TITLE = SECTION + " (live from the game log)"
+#: A line dated more than this many days before the newest one read is a save loaded (the log's
+#: own jitter is at most a day, perception._write_date). What happened after the loaded day is
+#: another timeline and is dropped: a capitulation, a war, an entry or an annexation.
+RELOAD_DAYS = 1
 #: The rule every prompt that carries the block gives the model (#371).
 RULE = ("Anyone not named here is not at war with you. What you know from history is not this game: "
         "say only what this shows, or hedge.")
@@ -99,7 +104,7 @@ def block(me: str, *, enemies: dict[str, bool | None], since: dict[str, str],
                 lines.append(f"- {label}: " + ", ".join(
                     f"{t} {group[t]}" for t in sorted(group, key=lambda t: (group[t], t))))
     side = {t: d for t, d in (allies or {}).items() if t not in enemies and t != me}
-    if side:
+    if side and fighting:
         lines.append("- Also fighting your enemies: " + _by_since(list(side), side))
     if world:
         lines.append("- Lately elsewhere: " + "; ".join(f"{day} {text}" for day, text in world[-WORLD_KEPT:]))
@@ -145,6 +150,8 @@ class WarLedger:
         """One mod line: ``kind`` (state, war, divend, evt, ...) and its fields, on game ``day``."""
         with self._lock:
             if day:
+                if self.day and _days(day, self.day) > RELOAD_DAYS:
+                    self._rewind(day)
                 self.day = max(self.day, day)
             me = self.tag
             tag = f.get("tag", "").upper()
@@ -164,6 +171,18 @@ class WarLedger:
                 self._close(complete=True)
             elif kind == "evt":
                 self._event(f, day)
+
+    def _rewind(self, day: str) -> None:
+        """A save from ``day`` was loaded: forget what the ledger learned after it. Facts from
+        before it stay (the save is of this campaign); who we are at war with waits for the next
+        complete tick."""
+        self.since = {t: d for t, d in self.since.items() if d <= day}
+        self.capitulated = {t: d for t, d in self.capitulated.items() if d <= day}
+        self.allies = {t: d for t, d in self.allies.items() if d <= day}
+        self.world = deque(((d, t) for d, t in self.world if d <= day), maxlen=WORLD_KEPT)
+        self._declared = {t: d for t, d in self._declared.items() if d <= day}
+        self.enemies, self.complete, self._open = None, False, None
+        self.day = day
 
     def _close(self, complete: bool) -> None:
         if self._open is not None:
@@ -224,6 +243,13 @@ class WarLedger:
             return "\n".join(block(self.tag, enemies=self._current(), since=self.since,
                                    capitulated=self.capitulated, allies=self.allies,
                                    world=list(self.world), complete=self.complete))
+
+
+def _days(earlier: str, later: str) -> int:
+    try:
+        return (_date.fromisoformat(later) - _date.fromisoformat(earlier)).days
+    except ValueError:
+        return 0
 
 
 def from_state(state, me: str, title: str) -> list[str]:

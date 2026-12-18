@@ -455,6 +455,10 @@ class LogTailAdapter(GameAdapter):
                 fields.get("date", "") or fields.get("start", "")
             )
             if iso:
+                if state.capitulations and state.date and _days(iso, state.date) > 1:
+                    # A save from an earlier day was loaded: a capitulation after it is another
+                    # timeline's (#371). The log's own jitter is at most a day.
+                    state.capitulations = {t: d for t, d in state.capitulations.items() if d <= iso}
                 state.date = iso
                 # The hour belongs to the date it came with; a date from the printed token
                 # has none, and a stale hour beside a new date would mislead.
@@ -983,3 +987,11 @@ class LogTailAdapter(GameAdapter):
         or the writer set.
         """
         return wait_for_days(self.read_state, days, self.poll_seconds)
+
+
+def _days(earlier: str, later: str) -> int:
+    """Days from ``earlier`` to ``later`` (ISO dates); 0 when either does not parse."""
+    try:
+        return (date.fromisoformat(later[:10]) - date.fromisoformat(earlier[:10])).days
+    except ValueError:
+        return 0

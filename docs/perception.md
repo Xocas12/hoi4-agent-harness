@@ -62,7 +62,9 @@ built at prompt time from this thread, so a stalled tick cannot freeze it (on 12
 that already has it gets it again only when it changed; the INDEX's own war section, built from
 the tree, is dropped from the prompt when the live block is there. A harness started mid-game
 backfills the ledger from the log before the tail's start, once, in the perception thread. A
-state taken by a country the ledger says we are not at war with reads as "handed", not "lost".
+state taken by a country the ledger says we are not at war with reads as "handed", not "lost". A line dated
+more than a day before the newest one read is a save loaded: the ledger (and the log reader's
+capitulations) drop what happened after the loaded day and wait for the next complete tick.
 
 ## Fog of war
 
