@@ -1,4 +1,4 @@
-"""#330: a plan sets production with production_target, which compiles into the AI's own
+"""#342 (after #330): a plan sets production with production_target, which compiles into the AI's own
 min-factories strategy for the equipment's family, and the game's AI keeps it.
 
 set_production can never compile in a plan (it is planned against a state with no factories),
@@ -39,14 +39,14 @@ def index(tmp_path) -> IdentifierIndex:
     return IdentifierIndex.build(Playset.from_paths(game))
 
 
-def test_330_the_index_knows_each_equipments_family(index):
+def test_342_the_index_knows_each_equipments_family(index):
     assert index.equipment_archetype("medium_tank_chassis_2") == "medium_tank_chassis"
     assert index.equipment_archetype("infantry_equipment_1") == "infantry_equipment"
     assert index.equipment_archetype("infantry_equipment") == "infantry_equipment"
     assert index.equipment_archetype("tank_x") is None
 
 
-def test_330_production_target_is_offered_to_plans_and_the_responder():
+def test_342_production_target_is_offered_to_plans_and_the_responder():
     assert "production_target" in tools.kinds()
     prompt = baked.system_prompt("GER", "POL")
     line = next(s for s in prompt.splitlines() if s.startswith("- production_target:"))
@@ -58,7 +58,7 @@ def test_330_production_target_is_offered_to_plans_and_the_responder():
     assert params["properties"]["factories"]["maximum"] == production.MAX_FACTORIES
 
 
-def test_330_production_target_compiles_to_the_ais_min_factories_strategy(index):
+def test_342_production_target_compiles_to_the_ais_min_factories_strategy(index):
     channel = SimpleNamespace(index=index)
     plan = {"rules": [
         {"id": "guns", "do": [
@@ -92,7 +92,7 @@ def test_330_production_target_compiles_to_the_ais_min_factories_strategy(index)
     assert "allowed = { original_tag = GER }" in text
 
 
-def test_330_a_production_target_the_playset_cannot_place_is_refused(index):
+def test_342_a_production_target_the_playset_cannot_place_is_refused(index):
     order = production.production_target
     with pytest.raises(hooks.OrderError, match="no equipment 'tank_x'"):
         order({"equipment": "tank_x", "factories": 5}, "GER", index)
@@ -104,7 +104,7 @@ def test_330_a_production_target_the_playset_cannot_place_is_refused(index):
         order({"equipment": "infantry_equipment_1", "factories": 5}, "GER", SimpleNamespace())
 
 
-def test_330_set_production_in_a_plan_is_refused_with_what_to_use_instead(index):
+def test_342_set_production_in_a_plan_is_refused_with_what_to_use_instead(index):
     channel = SimpleNamespace(index=index)
     plan = {"rules": [{"id": "guns", "do": [
         {"name": "set_production", "arguments": {"equipment": "infantry_equipment_1", "factories": 40}},
@@ -119,7 +119,7 @@ def test_330_set_production_in_a_plan_is_refused_with_what_to_use_instead(index)
     assert result["refused"] and "use production_target" in result["reason"]
 
 
-def test_330_add_production_line_no_longer_says_the_ai_keeps_its_line():
+def test_342_add_production_line_no_longer_says_the_ai_keeps_its_line():
     text = tools._sources()["add_production_line"][0]
     assert "keeps running production around it" not in text
     assert "production_target" in text and "removed" in text
