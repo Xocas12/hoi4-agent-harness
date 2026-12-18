@@ -192,8 +192,8 @@ def test_a_fast_wake_queues_the_plan_job_while_the_tick_never_runs(tmp_path, mon
     assert r.kick.is_set() and [a.kind for a in r._urgent] == ["core_lost"]
     out = r.tick()                                   # the tick's speak-first turn takes them
     assert out["speak"] is not None and r._urgent == []
-    assert "GER took Kiev" in r.chat_session.prompts[-1]
-    assert "Situation now 1941-06-22 04:00" in r.chat_session.prompts[-1]
+    assert "GER took Kiev" in r.speak_session.prompts[-1]       # its own session (#323)
+    assert "Situation now 1941-06-22 04:00" in r.speak_session.prompts[-1]
 
 
 def test_with_the_fast_path_the_tick_does_not_alert_evt_and_ctl_twice(tmp_path, monkeypatch):
@@ -269,7 +269,7 @@ def _tree_world(tmp_path, monkeypatch, index=INDEX):
     sight = SimpleNamespace(on_log_lines=lambda lines: [], watch=SimpleNamespace(news=list), tree=tree,
                             lookup=None)
     r = w.responder("SOV", news=news, sight=sight, perception=P.Perception(None, "SOV"))
-    for s in (r.chat_session, r.plan_session):
+    for s in (r.chat_session, r.plan_session, r.speak_session):
         s.alive, s.starts = True, 1
     return r, state
 
@@ -288,7 +288,7 @@ def test_the_first_prompt_to_a_live_session_carries_tier_a_whole(tmp_path, monke
     second = r.plan_session.prompts[-1]
     assert "Kiev lost" in second and "PP 121" not in second           # now a diff, to the same process
     r.speak_turn(["something"])
-    assert "PP 121" in r.chat_session.prompts[-1]                    # the chat session: whole
+    assert "PP 121" in r.speak_session.prompts[-1]                   # the speak session (#323): whole
 
 
 def test_a_session_about_to_rebuild_gets_tier_a_whole(tmp_path, monkeypatch):
