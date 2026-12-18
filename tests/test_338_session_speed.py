@@ -51,7 +51,9 @@ def make(role, tmp_path):
     factory = R.default_session_factory("haiku", "sonnet", tag="GER")
     system = tmp_path / "system.md"
     system.write_text("x", encoding="utf-8")
-    return factory(role, system, tmp_path, {"type": "object"}, tmp_path / "mcp.json")
+    session = factory(role, system, tmp_path, {"type": "object"}, tmp_path / "mcp.json")
+    session.cli = ["claude"]          # CI has no claude CLI on PATH; nothing is started here
+    return session
 
 
 def test_338_chat_roles_answer_without_extended_thinking(tmp_path):
@@ -59,10 +61,10 @@ def test_338_chat_roles_answer_without_extended_thinking(tmp_path):
         assert make(role, tmp_path).thinking is False, role
     assert make("plan", tmp_path).thinking is True
     popen = Popen()
-    session = ClaudeSession("haiku", cwd=tmp_path, popen=popen, thinking=False)
+    session = ClaudeSession("haiku", cwd=tmp_path, cli=["claude"], popen=popen, thinking=False)
     session.start()
     assert popen.calls[-1][1].get("MAX_THINKING_TOKENS") == "0"
-    plan = ClaudeSession("sonnet", cwd=tmp_path, popen=popen)
+    plan = ClaudeSession("sonnet", cwd=tmp_path, cli=["claude"], popen=popen)
     plan.start()
     assert "MAX_THINKING_TOKENS" not in popen.calls[-1][1]
 
@@ -78,7 +80,7 @@ def test_338_the_quick_session_has_no_tools_no_mcp_and_one_turn(tmp_path):
 
 def test_338_warm_starts_a_stopped_session_and_never_waits_for_a_turn(tmp_path):
     popen = Popen()
-    session = ClaudeSession("haiku", cwd=tmp_path, popen=popen)
+    session = ClaudeSession("haiku", cwd=tmp_path, cli=["claude"], popen=popen)
     assert session.warm() is True and len(popen.calls) == 1
     assert session.warm() is False and len(popen.calls) == 1        # already running
     session.month = "1939-08"
