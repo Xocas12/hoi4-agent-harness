@@ -1,6 +1,7 @@
 """#329: each play-ai matchup has its own chat file, used by its responders and its overlay."""
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 from hoi4_harness import play_session
@@ -45,3 +46,25 @@ def test_329_launch_text_says_how_to_chat_from_a_terminal(tmp_path):
     session, _, said = _helpers(tmp_path, "POL", ["GER"])
     assert f'hoi4-harness chat --chat "{session.chat}" --to GER' in "\n".join(said)
     assert os.environ.get("HOI4_CHAT") != str(session.chat)     # the parent's own env is untouched
+
+
+def test_329_a_seen_mark_from_the_old_shared_chat_does_not_hide_the_new_files_messages(tmp_path):
+    import json
+
+    from hoi4_harness.chat import ChatChannel, ChatLog
+
+    run_dir = tmp_path / "play-pol-vs-ger" / "ger"
+    run_dir.mkdir(parents=True)
+    (run_dir / "chat_seen.json").write_text(json.dumps({"GER": 140}))   # counted on the shared file
+    log = ChatLog(tmp_path / "play-pol-vs-ger" / "chat.jsonl")
+    channel = ChatChannel(log, "GER", run_dir / "chat_seen.json")
+    log.post("POL", "GER", "Danzig stays Polish.")
+    assert [m.text for m in channel.new()] == ["Danzig stays Polish."]
+
+
+def test_329_the_printed_chat_path_works_from_any_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    session = play_session.Session("POL", ["GER"], game_dir=tmp_path, user_dir=tmp_path,
+                                   run_root=Path("runs"), out=lambda line: None)
+    assert session.chat.is_absolute()
+    assert session.chat == tmp_path / "runs" / "play-pol-vs-ger" / "chat.jsonl"

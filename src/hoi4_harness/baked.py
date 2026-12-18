@@ -968,8 +968,9 @@ def write_hourly(mod_dir: Path) -> Path:
 # --- the model -------------------------------------------------------------------------
 
 
-def reference(index, tag: str, limit: int = 400) -> str:
-    """What the plan can name, from the playset: ids the model would otherwise guess."""
+def reference(index, tag: str, limit: int = 400, start: str | None = None) -> str:
+    """What the plan can name, from the playset: ids the model would otherwise guess. ``start``:
+    the bookmark, so the state list is the one on that date, not 1936's (#327)."""
     if index is None:
         return ""
     parts = []
@@ -1013,7 +1014,8 @@ def reference(index, tag: str, limit: int = 400) -> str:
     except Exception:  # noqa: BLE001
         pass
     try:
-        own = [st for st in index.states.values() if st.owner == tag]
+        on = START_DATES.get(str(start or "1936"))
+        own = [st for st in index.states.values() if st.owner_at(on) == tag]
         parts.append(f"States {tag} owns at the start (id name):\n" + ", ".join(
             f"{st.id} {st.name}" for st in sorted(own, key=lambda st: int(st.id))))
         parts.append("Technologies:\n" + ", ".join(sorted(index.technologies)))
@@ -1031,10 +1033,13 @@ def reference(index, tag: str, limit: int = 400) -> str:
 #: The game's two bookmarks (common/bookmarks/*.txt), as the plan prompt names them (#327).
 STARTS = {
     "1936": "starting 1 January 1936 (the 1936 bookmark)",
-    "1939": "starting 14 August 1939 (the 1939 bookmark). The years 1936 to 1939 were played by the "
-            "game's AI before the start: focuses, laws, annexations and alliances of those years are "
-            "already done as the game played them, so plan from August 1939, not from 1936",
+    "1939": "starting 14 August 1939 (the 1939 bookmark). The game sets up the historical situation "
+            "of that date: the annexations, focuses, laws and alliances of 1936 to 1939 are already "
+            "in place as they happened in history, so plan from August 1939, not from 1936",
 }
+
+#: The bookmarks' dates (common/bookmarks/*.txt), for the history blocks dated before them.
+START_DATES = {"1936": (1936, 1, 1), "1939": (1939, 8, 14)}
 
 
 def start_text(start: str | None) -> str:
@@ -1159,7 +1164,7 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
     person is refused rather than sent to that country (#321)."""
     watch = (player,) if person else ()
     ask_text = (request or f"Write {tag}'s plan for this game.") + (f"\n\n{world}" if world else "")
-    sheet = reference(getattr(channel, "index", None), tag)
+    sheet = reference(getattr(channel, "index", None), tag, start=start)
     plan = ask_looking(client, tag, player, ask_text, instructions, sheet, lookup, person=person,
                        start=start)
     last_answer["plan"] = plan
@@ -1176,10 +1181,11 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
     return plan, compiled
 
 
-def plan_request(game_log: Path | None, tag: str, run_dir: Path) -> str:
+def plan_request(game_log: Path | None, tag: str, run_dir: Path, start: str | None = None) -> str:
     """What to ask for: a fresh game's plan, or, when this matchup has been played before (a plan
-    is saved), a plan for the game as it stands, keeping the earlier rule ids' meaning."""
-    before = load(run_dir)
+    is saved, for this ``start``), a plan for the game as it stands, keeping the earlier rule ids'
+    meaning."""
+    before = load(run_dir, start)
     current = latest_state(game_log, tag) if before else None
     if not current:
         return ""
@@ -2531,17 +2537,38 @@ def ask_looking(client, tag: str, player: str, request: str, instructions: str |
     return data
 
 
-def save(run_dir: Path, plan: dict, compiled: Compiled) -> Path:
+def save(run_dir: Path, plan: dict, compiled: Compiled, start: str | None = None) -> Path:
+    """Write the plan file. ``start``: the bookmark the plan was written for; None keeps the one
+    the file already records (a revision during the game is for the same start)."""
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     path = run_dir / PLAN_FILE
+    if start is None:
+        start = saved_start(run_dir)
     path.write_text(json.dumps({"plan": plan, "rules": compiled.rules,
-                                "refused": compiled.refused}, indent=2), encoding="utf-8")
+                                "refused": compiled.refused, "start": str(start or "1936")},
+                               indent=2), encoding="utf-8")
     return path
 
 
-def load(run_dir: Path) -> dict | None:
+def saved_start(run_dir: Path) -> str | None:
+    """The bookmark the saved plan was written for: "1936" for a plan file from before starts
+    were recorded (every plan then was written for 1936), None without a plan file."""
     try:
-        return json.loads((Path(run_dir) / PLAN_FILE).read_text(encoding="utf-8"))["plan"]
-    except (OSError, ValueError, KeyError):
+        data = json.loads((Path(run_dir) / PLAN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
+    return str(data.get("start") or "1936") if isinstance(data, dict) else None
+
+
+def load(run_dir: Path, start: str | None = None) -> dict | None:
+    """The saved plan, or None. With ``start``, a plan written for another bookmark is None too:
+    a 1936 opening plan is not kept for a 1939 game."""
+    try:
+        data = json.loads((Path(run_dir) / PLAN_FILE).read_text(encoding="utf-8"))
+        plan = data["plan"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if start is not None and str(data.get("start") or "1936") != str(start):
+        return None
+    return plan

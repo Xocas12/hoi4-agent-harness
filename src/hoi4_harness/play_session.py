@@ -114,7 +114,7 @@ class Session:
         self.out, self.spawn, self.launch_game = out, spawn, launch_game
         self.running = running or game_running
         mine = self.me.lower() if self.me else "none"
-        self.dir = Path(run_root) / f"play-{mine}-vs-{'-'.join(t.lower() for t in self.ais)}"
+        self.dir = Path(run_root).resolve() / f"play-{mine}-vs-{'-'.join(t.lower() for t in self.ais)}"
         self.mod_dir = self.user_dir / "mod" / "llm_bridge"
         #: This matchup's own chat (#329): a new game does not open on another game's talk.
         self.chat = self.dir / "chat.jsonl"
@@ -151,7 +151,13 @@ class Session:
         dlc.write_text(vanilla_dlc_load(dlc.read_text(encoding="utf-8") if dlc.exists() else ""),
                        encoding="utf-8")
         # prepare built the playset files for the person's own mods; the game runs vanilla (#332).
-        live.regenerate_playset(self.user_dir, self.mod_dir, self.game_dir)
+        line = live.regenerate_playset(self.user_dir, self.mod_dir, self.game_dir)
+        from .playset_files import stale
+
+        if stale(self.mod_dir, self.user_dir):
+            # The installed probe, reserve and region ids are still the Workshop mods': front,
+            # reserve and region orders would point at wrong ids in a vanilla game.
+            raise live.SetupError(f"the AI mod's playset files were not rebuilt for vanilla ({line})")
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / "session.json").write_text(json.dumps(
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
@@ -175,12 +181,17 @@ class Session:
                 (run_dir / "instructions.txt").write_text(told, encoding="utf-8")
             elif (run_dir / "instructions.txt").exists():
                 told = (run_dir / "instructions.txt").read_text(encoding="utf-8")
-            plan = None if self.new else baked.load(run_dir)
+            plan = None if self.new else baked.load(run_dir, self.start)
+            was = baked.saved_start(run_dir)
+            if plan is None and not self.new and was is not None and was != self.start:
+                self.out(f"{tag}'s saved plan was written for the {was} start, not {self.start}: "
+                         "it writes a new one.")
             if plan is None:
                 from .agent.llm.claude_cli import ClaudeCliClient
 
                 client = ClaudeCliClient(model=self.model, timeout_seconds=900)
-                request = baked.plan_request(self.user_dir / "logs" / "game.log", tag, run_dir)
+                request = baked.plan_request(self.user_dir / "logs" / "game.log", tag, run_dir,
+                                             self.start)
                 world = lookup = None
                 if request:                       # a game in progress: look at it first
                     world, lookup = baked.game_context(self.user_dir, self.game_dir, channel.index,
@@ -195,7 +206,7 @@ class Session:
                 compiled = baked.compile_plan(plan, tag, channel, watch)
                 verb = "kept its plan from last time"
             baked.install(compiled, self.mod_dir, tag)
-            baked.save(run_dir, plan, compiled)
+            baked.save(run_dir, plan, compiled, self.start)
             return f"{tag} {verb}: {len(compiled.rules)} rules. {plan.get('summary', '')}"
 
         self.out("The AI countries are planning (a few minutes the first time)...")
@@ -326,6 +337,9 @@ class Session:
             self.prepare_playset()
         except _live_setup().SetupError as exc:    # e.g. the last session was not tidied up (#331)
             self.out(f"Cannot start: {exc}")
+            if self.backup:                        # this session changed the settings: put them back
+                self.finish()
+                return 1
             last = self.last_backup()
             if last:
                 self.out("Your last session's backup is " + last + ". To put your playset back:\n  "

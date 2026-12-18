@@ -359,14 +359,18 @@ class ChatChannel:
         self._announced: set[int] = set()
 
     def _load_seen(self) -> int:
+        known = self.log.messages()
+        last = known[-1].id if known else 0
         if self.seen_path and self.seen_path.exists():
             try:
-                return int(json.loads(self.seen_path.read_text(encoding="utf-8")).get(self.tag, 0))
+                seen = int(json.loads(self.seen_path.read_text(encoding="utf-8")).get(self.tag, 0))
             except (OSError, ValueError, AttributeError):
                 return 0
+            # A mark past the log's last message was counted against another chat file (the
+            # shared one before #329): kept, it would skip that many of this file's messages.
+            return min(seen, last)
         # A new run starts after what is already there: old talk is context, not news.
-        known = self.log.messages()
-        return known[-1].id if known else 0
+        return last
 
     def _save_seen(self) -> None:
         if self.seen_path:

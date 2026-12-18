@@ -40,7 +40,8 @@ hoi4-harness play-ai --me GER --ai POL --start 1939
 ```
 
 `--start` is the bookmark you will pick in the game, `1936` or `1939` (default 1936). The LLM writes
-its first plan for that date, so pick the same one in the menu.
+its first plan for that date, so pick the same one in the menu. A plan saved for the other
+bookmark is not reused: the console says so and the LLM writes a new one.
 
 Useful extras:
 

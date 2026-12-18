@@ -840,14 +840,14 @@ def cmd_baked(args: argparse.Namespace) -> int:
                                    maps=bool(getattr(args, "maps", True)), person=person is not None)
              if user else None)
     baked.use_channel(tag, channel)
-    plan = None if args.new else baked.load(run_dir)
+    plan = None if args.new else baked.load(run_dir, args.start)
     if args.plan_file:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
         rival = (f"the person plays {player}" if person else
                  f"no person; the other LLM country is {player}")
         print(f"asking {args.model} for {tag}'s plan ({rival})...", flush=True)
-        request = baked.plan_request(game_log, tag, run_dir)
+        request = baked.plan_request(game_log, tag, run_dir, args.start)
         world = lookup = None
         if request:                               # a game in progress: look at it first
             world, lookup = baked.game_context(user, Path(args.game_dir), channel.index, tag, player,
@@ -859,7 +859,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
         compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())
     for path in baked.install(compiled, mod_dir, tag):
         print(f"wrote {path}")
-    print(f"saved {baked.save(run_dir, plan, compiled)}")
+    print(f"saved {baked.save(run_dir, plan, compiled, args.start)}")
     print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
     for problem in compiled.refused:
         print(f"left out: {problem}")

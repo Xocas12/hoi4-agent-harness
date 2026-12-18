@@ -3,7 +3,9 @@
 import json
 from types import SimpleNamespace
 
-from hoi4_harness import play_session
+import pytest
+
+from hoi4_harness import play_session, playset_files
 
 
 def test_332_playset_files_are_built_for_the_vanilla_playset(tmp_path, monkeypatch):
@@ -28,3 +30,32 @@ def test_332_playset_files_are_built_for_the_vanilla_playset(tmp_path, monkeypat
                                    run_root=tmp_path / "runs", out=lambda line: None)
     session.prepare_playset()
     assert seen[-1] == ("regenerate", ["mod/llm_bridge.mod"])
+
+
+def test_332_a_failed_rebuild_stops_the_start_and_puts_the_settings_back(tmp_path, monkeypatch):
+    user = tmp_path / "user"
+    (user / "mod" / "llm_bridge").mkdir(parents=True)
+    (user / "dlc_load.json").write_text(json.dumps({"enabled_mods": ["mod/ugc_map.mod"]}))
+    # prepare built the playset files for the Workshop map mod
+    (user / "mod" / "llm_bridge" / playset_files.STAMP).write_text(json.dumps({"mods": ["mod/ugc_map.mod"]}))
+    restored, prepared = [], []
+
+    class SetupError(Exception):
+        pass
+
+    live = SimpleNamespace(
+        SetupError=SetupError, list_processes=lambda: [],
+        prepare=lambda user_dir, **k: prepared.append(1),
+        regenerate_playset=lambda *a: "playset files: NOT regenerated (OSError: boom)",
+        list_backups=lambda user_dir: [SimpleNamespace(name="b1")] if prepared else [],
+        restore=lambda user_dir, **k: restored.append(k["backup_name"]))
+    monkeypatch.setattr(play_session, "_live_setup", lambda: live)
+    said = []
+    session = play_session.Session("POL", ["GER"], game_dir=tmp_path, user_dir=user,
+                                   run_root=tmp_path / "runs", out=said.append,
+                                   running=lambda: False)
+    monkeypatch.setattr(session, "check", lambda: [])
+    monkeypatch.setattr(session, "plans", lambda: pytest.fail("planned after a failed rebuild"))
+    assert session.run() == 1
+    assert any("not rebuilt for vanilla" in line and "OSError: boom" in line for line in said)
+    assert restored == ["b1"]
