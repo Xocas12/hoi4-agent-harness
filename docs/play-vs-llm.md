@@ -52,6 +52,7 @@ Useful extras:
 | `--chat-model sonnet` | the chat model (`haiku` by default; sonnet answers better and uses far more of the subscription: on 12-17 Sonnet chat sessions were $28 of a $30 night) |
 | `--new` | throw away last time's plan for this matchup and plan afresh |
 | `--ai GER,SOV` | more than one LLM country |
+| `--no-live-channel` | revised plans wait for the next launch instead of going into the running game (the live channel is on by default, #360) |
 
 ## What you see
 
@@ -81,7 +82,8 @@ AI.
 - The **chat panel** sits at the lower left of the game window. **Ctrl+Enter** (or click its
   bottom line), type, **Enter** to send, **Esc** back to the map. Click the panel's title to pick
   a country; Everyone is global chat.
-- A reply takes about 10 to 30 seconds. A long question can get a short "give me a moment" first.
+- A reply usually comes within a minute (the bound is 60 s, #338). There are no "give me a moment"
+  placeholders: one message, when it is ready.
 - It may write to you first when something happens (a war, a capitulation); if it stays quiet,
   write to it (#323).
 - From a terminal, the console prints the exact command, for example:
@@ -91,10 +93,14 @@ AI.
   hoi4-harness chat --chat "C:\dev\hoi4-play\runs\play-pol-vs-ger\chat.jsonl" --follow
   ```
 
-- What it says binds nobody. If the talk changes its mind it revises its plan, and **a revised
-  plan runs from the next launch**, not at once. To apply it: save, quit, run the same command
-  again, click **Continue**. With `--live-channel` (a text, non-ironman save) orders go into the
-  running game instead ([live-channel.md](live-channel.md)).
+- What it says binds nobody. If the talk changes its mind it revises its plan, and on a text,
+  non-ironman save **the new orders go into the running game** through the live channel, the
+  default since #360 ([live-channel.md](live-channel.md)). The channel needs a minute or two
+  after the game loads to find its place in the game's memory; orders given before that wait in
+  a queue and go out once it is ready. An order about a province the country did not own at
+  launch, and every order on an ironman or binary save, runs from the next launch instead: save,
+  quit, run the same command again, click **Continue**. `--no-live-channel` turns the channel
+  off, so every revised plan waits for the next launch.
 - How the live channel finds the game (#354): play-ai keeps `runs/play-<you>-vs-<ais>/pids.json`
   and passes it to every LLM country's responder (`--pid-file`). It lists the game play-ai
   launched (the hooked game's PID, or the process it started) and, for a game started some other

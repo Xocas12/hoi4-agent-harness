@@ -2698,8 +2698,11 @@ def build_parser() -> argparse.ArgumentParser:
                          help="also see what the LLM countries say to each other (Overheard)")
     play_ai.add_argument("--chat-model", dest="chat_model", default="haiku",
                          help="the chat sessions' model (haiku)")
-    play_ai.add_argument("--live-channel", dest="live_channel", action="store_true",
-                         help="deliver orders through the live memory channel (Track 5)")
+    play_ai.add_argument("--live-channel", dest="live_channel", action="store_true", default=True,
+                         help="deliver orders into the running game through the live memory channel "
+                              "(the default, #360)")
+    play_ai.add_argument("--no-live-channel", dest="live_channel", action="store_false",
+                         help="no live channel: a revised plan runs from the next launch")
     play_ai.add_argument("--game-dir", dest="game_dir")
     play_ai.add_argument("--runs", default=None,
                          help="where sessions are kept (runs; with --user-dir, <user-dir>/harness-runs)")
