@@ -78,15 +78,18 @@ def test_357_an_answer_judged_once_still_goes_stale_on_a_later_relevant_evt(tmp_
     assert len(rig.probes) == 2                     # judged once: the newer evt made it stale
 
 
-def test_357_an_unjudged_answer_still_expires_after_recheck_hours(tmp_path):
+def test_357_a_judged_answer_still_expires_after_recheck_hours(tmp_path):
+    # an unjudged one no longer does (#349 at speed, test_349_live_rules_at_speed.py); once a
+    # pass has judged with it, RECHECK_HOURS bounds it as before
     rig = Rig(tmp_path)
-    rig.rules.add({"id": "war", "when": {"at_war_with": "ENG"}, "do": [ORDER]})
+    rig.rules.add({"id": "war", "when": {"capitulated": "ENG"}, "do": [ORDER]})
     rig.lines(state_line(1))
     rig.rules.tick()
-    rig.rules.answer("at_war_with:ENG", 1)
+    rig.rules.answer("capitulated:ENG", 2)
+    assert rig.rules.tick() == [] and len(rig.probes) == 1
     assert live_rules.RECHECK_HOURS == 24
     rig.lines("[12:00:00][1940.10.2.1]: LLMB|v5|state|tag=GER|pp=50|stab=60|ws=40")  # 24 h later
-    assert rig.rules.tick() == []                   # too old to act on: asked again instead
+    assert rig.rules.tick() == []                   # too old to act on: asked again
     assert len(rig.probes) == 2
 
 
@@ -114,7 +117,7 @@ def test_357_the_probes_per_day_budget_rotates_across_rules(tmp_path):
     assert asked == {f"r{i}" for i in range(n)}     # the two left out on day one go first on day two
 
 
-def test_357_a_probe_ack_kicks_the_responder_and_fires_only_in_tick(tmp_path, monkeypatch):
+def test_357_a_probe_ack_kicks_the_responder_and_fires_off_the_ack_thread(tmp_path, monkeypatch):
     from test_349_queue import Sess
     from test_baked_chat import World
 
@@ -125,6 +128,14 @@ def test_357_a_probe_ack_kicks_the_responder_and_fires_only_in_tick(tmp_path, mo
                                     start=False)
     r.live = True
     r._wire_live()
+    sent_from: list[str] = []
+    deliver = d.deliver
+
+    def spy(order, rid=None):
+        sent_from.append(threading.current_thread().name)
+        return deliver(order, rid)
+
+    d.deliver = spy
     r.live_rules.add({"id": "sea_lion_prep", "when": {"at_war_with": "ENG"}, "do": [ORDER]})
     r.live_rules.on_batch({"stamp": (1940, 10, 1, 1)})
     r.live_rules.tick()
@@ -133,10 +144,14 @@ def test_357_a_probe_ack_kicks_the_responder_and_fires_only_in_tick(tmp_path, mo
     item = SimpleNamespace(op="cond", args={"item": "at_war_with:ENG"}, rule="sea_lion_prep")
     r._on_probe(item, SimpleNamespace(ok=1))
     assert r.kick.is_set()                          # the loop ticks at once, not after TICK_S
-    assert len(d.queue) == queued                   # nothing sent from the ack thread
+    judge = r._judge_thread
+    if judge is not None:
+        judge.join(5)
+    assert len(d.queue) == queued + 1               # fired by the judge thread, no tick needed
+    assert sent_from == ["live-rules-GER"]          # not on the ack thread (the caller here)
     r.live_rules.on_batch({"stamp": (1940, 10, 1, 4), "evts": ["21"]})
     r.tick()
-    assert len(d.queue) == queued + 1               # fired in tick(), despite the later evt
+    assert len(d.queue) == queued + 1               # and only once
 
 
 def test_357_say_writes_each_line_whole_from_many_threads():

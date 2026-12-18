@@ -439,6 +439,10 @@ class Responder:
         self._live_updates: list[tuple] = []
         self._live_lock = threading.Lock()
         self.live_rules = None
+        #: the thread that judges the live rules as soon as op 25 answers (not the tick's)
+        self._judge_lock = threading.Lock()
+        self._judge_thread: threading.Thread | None = None
+        self._judge_pending = False
         if live:
             self._wire_live()
         compile_fn = self._compile
@@ -634,11 +638,40 @@ class Responder:
         ok = getattr(result, "ok", None)
         if item.op == "cond" and self.live_rules is not None and ok is not None:
             self.live_rules.answer(str(item.args.get("item")), int(ok))
-            # #357: judge the answer soon. The rule fires in tick() (never on the delivery's
-            # ack thread, which sending its orders from here would deadlock on).
+            # #357: judge the answer now, on a thread of its own: never on the delivery's ack
+            # thread (sending the rule's orders from here would deadlock on it), and not only in
+            # the tick, which a model call can hold up for seconds while the game runs on.
+            self._judge_soon()
             self.kick.set()
         self.mark("live_probe_ack", op=item.op, args=item.args, rule=item.rule, ok=ok,
                   result=type(result).__name__)
+
+    def _judge_soon(self) -> None:
+        """Run live_rules.tick() on the judge thread (one at a time; an answer that comes in
+        while it runs gets one more pass)."""
+        lock = getattr(self, "_judge_lock", None)
+        if lock is None or self.live_rules is None:
+            return
+        with lock:
+            self._judge_pending = True
+            thread = self._judge_thread
+            if thread is not None and thread.is_alive():
+                return
+            self._judge_thread = threading.Thread(target=self._run_judge, daemon=True,
+                                                  name=f"live-rules-{self.tag}")
+            self._judge_thread.start()
+
+    def _run_judge(self) -> None:
+        while True:
+            with self._judge_lock:
+                if not self._judge_pending:
+                    self._judge_thread = None
+                    return
+                self._judge_pending = False
+            try:
+                self.live_rules.tick()
+            except Exception as exc:  # noqa: BLE001 - a rule's check must never end the thread
+                self._log(f"responder {self.tag}: live rules: {type(exc).__name__}: {exc}")
 
     def _on_live_result(self, item, out) -> None:
         with self._live_lock:

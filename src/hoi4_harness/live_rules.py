@@ -28,10 +28,12 @@ line that may have changed it (an ``evt`` line: war, capitulation, annexation, f
 An answer is judged at least once before such a line can discard it (#357): in a war an ``evt``
 line comes every few game hours, faster than the responder's tick, and every answer used to go
 stale before any tick saw it, so no rule asked of the game ever fired. A fresh answer counts
-whatever lines came after it until one :meth:`LiveRules.tick` has judged with it (only
-:data:`RECHECK_HOURS` bounds it); from then on the lines make it stale as before. An answer a
-rule needs together with another still to come stays fresh for it until that one arrives (a
-rule with two game conditions would otherwise re-ask one or the other for ever).
+whatever lines came after it, and however old it is, until one :meth:`LiveRules.tick` has
+judged with it; from then on the lines and :data:`RECHECK_HOURS` make it stale as before. At
+speed the game runs some 16 game hours a second, so a tick held up a second or two used to let a
+true answer age past RECHECK_HOURS unjudged, and the rule was asked again instead of firing. An
+answer a rule needs together with another still on its way stays fresh for it until that one
+arrives (a rule with two game conditions would otherwise re-ask one or the other for ever).
 
 Fog: the harness learns only true or false for conditions in the vetted ``baked.CONDITIONS``
 vocabulary, and only the model's own top-bar numbers. Nothing reads the world tree or the save.
@@ -59,8 +61,11 @@ RECHECK_HOURS = 24
 #: Game hours a fired rule waits before it tries again an order the game's guard refused.
 RETRY_HOURS = 24
 PROBES_PER_DAY = 6
-#: war_between pairs: the countries of the first this-many target tags (the majors first).
+#: war_between pairs: every pair among this many target tags, picked by :func:`pair_tags` (the
+#: model's own country, the person's, the majors, then the rest by weight): 190 pairs.
 PAIR_TAGS = 20
+#: The majors, after the model's own tag and the person's, in the war_between pairs.
+MAJORS = ("GER", "SOV", "ENG", "FRA", "ITA", "JAP", "USA")
 #: evt kinds that may change a game condition (perception's codes): war declared, capitulation,
 #: enters a war, annexed, puppeted, joins a faction; ``focus``: the own focus line.
 RELEVANT_EVTS = frozenset({"1", "2", "21", "23", "24", "25", "focus"})
@@ -69,13 +74,33 @@ RELEVANT_EVTS = frozenset({"1", "2", "21", "23", "24", "25", "focus"})
 # --- op 25's table --------------------------------------------------------------------------------
 
 
-def cond_items(index, tag: str, targets: Iterable[str]) -> list[str]:
-    """Every condition op 25 can ask, as ``<atom>:<value>`` strings."""
+def pair_tags(tag: str, targets: Iterable[str], first: Iterable[str] = ()) -> list[str]:
+    """The :data:`PAIR_TAGS` target tags whose pairs op 25 can ask war_between of: ``tag`` (the
+    model's country), ``first`` (the person's country, the other models'), the majors, then the
+    rest in modgen.DEFAULT_TAGS order (roughly by weight), then alphabetically. The targets come
+    sorted alphabetically, and a plain slice of them used to give AFA..D01 and no major."""
+    from .modgen import DEFAULT_TAGS
+
+    targets = [t.upper() for t in targets]
+    have = set(targets)
+    out: list[str] = []
+    for t in (tag, *first, *MAJORS, *DEFAULT_TAGS, *sorted(targets)):
+        t = str(t or "").upper()
+        if t in have and t not in out:
+            out.append(t)
+        if len(out) >= PAIR_TAGS:
+            break
+    return out
+
+
+def cond_items(index, tag: str, targets: Iterable[str], first: Iterable[str] = ()) -> list[str]:
+    """Every condition op 25 can ask, as ``<atom>:<value>`` strings. ``first``: tags whose
+    war_between pairs come before the majors' (the person's country)."""
     targets = [t.upper() for t in targets]
     items = ["at_war:yes", "at_war:no"]
     for atom in ("at_war_with", "capitulated", "exists", "faction_with"):
         items += [f"{atom}:{t}" for t in targets]
-    majors = targets[:PAIR_TAGS]
+    majors = sorted(pair_tags(tag, targets, first))   # atom_item asks a pair in sorted order
     for i, a in enumerate(majors):
         items += [f"war_between:{a}|{b}" for b in majors[i + 1:]]
     items += [f"surrender_over:{step:g}" for step in SURRENDER_STEPS]
@@ -387,12 +412,15 @@ class LiveRules:
         hour = self.facts.get("hour")
         out = {}
         for item, (value, at) in self.answers.items():
+            if item in self.unjudged:
+                out[item] = value       # no pass has judged with it yet: neither age nor lines count
+                continue
             if at is None or hour is None:
                 continue
             if hour - at >= RECHECK_HOURS:
                 continue
             floor = max(self.stale_from.get(item, -1), self._all_stale_from or -1)
-            if at < floor and item not in self.unjudged:
+            if at < floor:
                 continue        # judged once already, and a line since may have changed it
             out[item] = value
         return out
@@ -430,12 +458,16 @@ class LiveRules:
                     fired.append(rid)
                     self.fired.append((rid, hour))
                 elif value is None and deciding:
-                    waiting |= self._items(rule) & set(known)
                     if hour is not None:
                         probed = self._probe(rid, st, sorted(deciding), hour) or probed
-            # this pass judged with every fresh answer it could use: later lines may discard
-            # them, except those a rule needs together with an answer still to come (bounded by
-            # RECHECK_HOURS): in a war an evt line comes between any two answers
+                    if hour is not None and any(hour - self.asked.get(i, hour - RECHECK_HOURS)
+                                                < RECHECK_HOURS for i in deciding):
+                        # the answer that decides it is on its way: keep the ones it goes with
+                        waiting |= self._items(rule) & set(known)
+            # this pass judged with every fresh answer it could use: later lines and age may
+            # discard them, except those a rule needs together with an answer still on its way
+            # (bounded by that probe's own RECHECK_HOURS): in a war an evt line comes between any
+            # two answers
             self.unjudged -= set(known) - waiting
             if fired or probed:
                 self.save()
