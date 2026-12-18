@@ -861,7 +861,8 @@ def cmd_baked(args: argparse.Namespace) -> int:
         rival = (f"the person plays {player}" if person else
                  f"no person; the other LLM country is {player}")
         print(f"asking {args.model} for {tag}'s plan ({rival})...", flush=True)
-        request = baked.plan_request(game_log, tag, run_dir, args.start)
+        # --new plans from the bookmark alone (#384): not the earlier plan's ids or the save.
+        request = "" if args.new else baked.plan_request(game_log, tag, run_dir, args.start)
         world = lookup = None
         if request:                               # a game in progress: look at it first
             world, lookup = baked.game_context(user, Path(args.game_dir), channel.index, tag, player,

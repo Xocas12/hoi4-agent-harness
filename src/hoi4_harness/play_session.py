@@ -370,8 +370,10 @@ class Session:
                 from .agent.llm.claude_cli import ClaudeCliClient
 
                 client = ClaudeCliClient(model=self.model, timeout_seconds=900)
-                request = baked.plan_request(self.user_dir / "logs" / "game.log", tag, run_dir,
-                                             self.start)
+                # A new game is planned from its bookmark alone (#384): an earlier plan, the last
+                # launch's game.log and the newest save are another campaign's.
+                request = "" if self.new else baked.plan_request(
+                    self.user_dir / "logs" / "game.log", tag, run_dir, self.start)
                 world = lookup = None
                 if request:                       # a game in progress: look at it first
                     world, lookup = baked.game_context(self.user_dir, self.game_dir, channel.index,
@@ -389,6 +391,13 @@ class Session:
             baked.save(run_dir, plan, compiled, self.start)
             return f"{tag} {verb}: {len(compiled.rules)} rules. {plan.get('summary', '')}"
 
+        if self.new:
+            # The last game's chat, plans and history leave the matchup folder first (#384).
+            from .matchup_aside import set_aside_matchup
+
+            aside = set_aside_matchup(self.dir, "a new game (play-ai --new)")
+            if aside is not None:
+                self.out(f"The last game's files in this matchup are set aside in {aside}.")
         self.out("The AI countries are planning (a few minutes the first time)...")
         with ThreadPoolExecutor(max_workers=len(self.ais)) as pool:
             for line in pool.map(one, self.ais):
