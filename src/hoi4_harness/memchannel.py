@@ -22,7 +22,8 @@ The states of one country's channel (:class:`MemChannel`)::
              -> echo (op 1 with a random a0; the ack line must echo it) -> ready <-> paused
     ready -> re-find (detached, the old beacon's memory first) on: a node no longer carries its
              name | the beacon leaves the slot's range | the beacon stands still while game.log
-             moves on | no ack within 3 game hours
+             moves on | no ack within 3 game hours (counted from the beacon read after seq is
+             written; this one first re-checks the located cells at their addresses, once)
     any failure -> backoff 10, 20, 40, 80, 160 s, then every 300 s; reset when ready
 
 Nothing disables the channel for good; only a refused game (a PID not in pids.json, an ironman
@@ -100,6 +101,13 @@ GUARD_EVERY_S = 2.0
 METRICS_EVERY_S = 10.0
 ECHO_TIMEOUT_S = 120.0
 DISC_WRITES = 3
+#: The locate worker starts below normal priority (the game keeps the CPU). After this long, if
+#: its read rate projects a locate longer than PROMOTE_PROJECTED_S, it raises itself to normal,
+#: once: on 12-18, under load from other test runs, a below-normal locate read 0.034 GB/s and
+#: took 234 s where the same game read at normal priority took 21.9 s.
+PROMOTE_AFTER_S = 10.0
+PROMOTE_PROJECTED_S = 60.0
+THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL = -1, 0
 
 
 class ChannelError(RuntimeError):
@@ -509,16 +517,74 @@ def _unlock(handle) -> None:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def _below_normal_priority() -> None:
+def _thread_priority(level: int) -> bool:
+    """Set the calling thread's priority (Windows; elsewhere nothing). True when it took.
+
+    The handle types must be declared: with ctypes' default int, GetCurrentThread's pseudo
+    handle (-2) is passed as a 32-bit int and SetThreadPriority fails with ERROR_INVALID_HANDLE.
+    Until 12-18 it was called that way, so the "below normal" locate worker ran at normal."""
     if os.name != "nt":
-        return
+        return False
     try:
         import ctypes
+        from ctypes import wintypes
 
-        k = ctypes.WinDLL("kernel32")
-        k.SetThreadPriority(k.GetCurrentThread(), -1)           # THREAD_PRIORITY_BELOW_NORMAL
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.GetCurrentThread.restype = wintypes.HANDLE
+        k.GetCurrentThread.argtypes = ()
+        k.SetThreadPriority.argtypes = (wintypes.HANDLE, ctypes.c_int)
+        k.SetThreadPriority.restype = wintypes.BOOL
+        return bool(k.SetThreadPriority(k.GetCurrentThread(), level))
     except (OSError, AttributeError):
-        pass
+        return False
+
+
+def _get_thread_priority() -> int | None:
+    """The calling thread's priority (Windows), or None."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GetCurrentThread.restype = wintypes.HANDLE
+    k.GetCurrentThread.argtypes = ()
+    k.GetThreadPriority.argtypes = (wintypes.HANDLE,)
+    k.GetThreadPriority.restype = ctypes.c_int
+    got = k.GetThreadPriority(k.GetCurrentThread())
+    return None if got == 0x7FFFFFFF else got
+
+
+class _Promoting:
+    """The process memory as the locate worker reads it: counts the bytes, and once the locate
+    has run PROMOTE_AFTER_S, raises the worker to normal priority when the rate so far projects
+    a locate longer than PROMOTE_PROJECTED_S (a below-normal thread starves on a loaded PC)."""
+
+    def __init__(self, mem: ProcessMemory, clock: Callable[[], float], set_priority: Callable[[int], None],
+                 note: Callable[..., None]):
+        self.mem, self.clock, self.set_priority, self.note = mem, clock, set_priority, note
+        self.t0 = clock()
+        self.bytes = 0
+        self.total = 0
+        self.promoted = False
+
+    def regions(self) -> list[tuple[int, int]]:
+        got = self.mem.regions()
+        self.total = max(self.total, sum(size for _, size in got))
+        return got
+
+    def read(self, address: int, size: int) -> bytes:
+        data = self.mem.read(address, size)
+        self.bytes += len(data)
+        if not self.promoted and self.bytes and self.total:
+            spent = self.clock() - self.t0
+            if spent >= PROMOTE_AFTER_S and spent * self.total / self.bytes > PROMOTE_PROJECTED_S:
+                self.promoted = True
+                self.set_priority(THREAD_PRIORITY_NORMAL)
+                self.note("locate_priority", level="normal", after_s=round(spent, 3),
+                          gb_per_s=round(self.bytes / spent / 1e9, 4),
+                          projected_s=round(spent * self.total / self.bytes, 1))
+        return data
 
 
 class Locator:
@@ -533,8 +599,13 @@ class Locator:
     def __init__(self, mem: ProcessMemory, *, cache_dir: Path | None = None,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  threaded: bool = False, note: Callable[..., None] | None = None,
-                 lock_wait_s: float = 180.0, move_wait_s: float = 6.0):
+                 lock_wait_s: float = 180.0, move_wait_s: float = 6.0,
+                 set_priority: Callable[[int], None] | None = None):
         self.mem = mem
+        #: The priority of the thread that runs a locate: below normal at the start of each
+        #: locate, raised to normal when it starves (_Promoting). Default: the worker thread's
+        #: real priority when threaded; a synchronous locator leaves its caller's thread alone.
+        self.set_priority = set_priority or (_thread_priority if threaded else None)
         self.cache = CellCache(cache_dir, getattr(mem, "pid", 0), getattr(mem, "create_time", 0))
         self.clock, self.sleep = clock, sleep
         self.threaded = threaded
@@ -588,8 +659,13 @@ class Locator:
                             or f"no beacon node for slot {slot} in the game's memory")
 
     def _run(self, slot: int | None, near: int | None, floor: float, asking: int | None = None) -> None:
-        if self.threaded:
-            _below_normal_priority()
+        mem = self.mem
+        cpu0 = time.thread_time()
+        priority = "unchanged"
+        if self.set_priority is not None:
+            took = self.set_priority(THREAD_PRIORITY_BELOW_NORMAL)
+            priority = "below normal" if took is not False else "unchanged (SetThreadPriority failed)"
+            mem = _Promoting(self.mem, self.clock, self.set_priority, self.note)
         lock = self.cache.lock(self.lock_wait_s, self.sleep, self.clock)
         try:
             # someone may have located while this one waited for the lock: enough only when it
@@ -603,12 +679,17 @@ class Locator:
                     self.done_t = self.clock()
                 return
             report = varnodes.locate_mailboxes(
-                self.mem, None if slot is None else [slot], near=near, clock=self.clock, sleep=self.sleep,
+                mem, None if slot is None else [slot], near=near, clock=self.clock, sleep=self.sleep,
                 move_wait_s=self.move_wait_s, note=self.note)
             now = self.clock()
             for cells in report.cells.values():
                 cells.t = now
             summary = report.summary()
+            # cpu_s far below scan_s: the worker waited (CPU starved, or the GIL held by the
+            # responder's other threads); close to it: the reads themselves were slow
+            summary["cpu_s"] = round(time.thread_time() - cpu0, 3)
+            summary["priority"] = ("raised to normal" if isinstance(mem, _Promoting) and mem.promoted
+                                   else priority)
             # the result first: a cache that cannot be written must not throw a finished scan away
             with self._mutex:
                 self.locates += 1
@@ -633,6 +714,14 @@ class Locator:
         finally:
             if lock is not None:
                 lock.release()
+
+    def known(self, slot: int) -> Cells | None:
+        """The last located (or cached) cells of ``slot``, whatever their age: a re-check's input."""
+        with self._mutex:
+            have = self.found.get(slot)
+        if have is None:
+            have = self.cache.load().get(slot)
+        return have
 
 
 # --- the channel -----------------------------------------------------------------------------------
@@ -715,6 +804,10 @@ class MemChannel:
         self._disc_tries = 0
         self._disc_b: int | None = None
         self._seq_wait_b: int | None = None
+        #: An ack timeout asks for a re-check of the located cells at their addresses before a
+        #: full locate; one re-check per failure chain (cleared when the channel is ready).
+        self._reverify = False
+        self._reverified = False
         self.metrics: dict = {"attaches": 0, "refinds": 0, "backoffs": 0, "breaker_trips": 0,
                               "posts": 0, "acks": 0, "timeouts": 0, "attach_s": [], "locate": None,
                               "ack_wall_s": [], "ack_hours": [], "last_failure": None}
@@ -766,8 +859,14 @@ class MemChannel:
             self.state, self.reason = state, reason
             self.changed = True
 
-    def _refind(self, why: str) -> None:
-        """The cells are no longer trusted: locate again (the old beacon's memory first)."""
+    def _refind(self, why: str, reverify: bool = False) -> None:
+        """The cells are no longer trusted: locate again (the old beacon's memory first).
+
+        ``reverify``: the failure says nothing against the cells themselves (an ack timeout), so
+        first re-check the located cells where they are (17 reads of 40 bytes) and attach again
+        if they pass; once per failure chain, so cells that pass but do not work still get a
+        full locate at the next failure."""
+        self._reverify = reverify and not self._reverified
         self.metrics["refinds"] += 1
         self.metrics["last_failure"] = why
         self._near = self.cells.get(BEACON) or self._near
@@ -860,6 +959,15 @@ class MemChannel:
             self._refind(f"read-back mismatch on {name}")
             return False
         return True
+
+    def _beacon_now(self) -> int | None:
+        """Read the beacon cell now (and record it): the baseline for counting game hours from
+        a write. The last poll's reading is stale by however long the writes took (12-18: ten
+        guarded writes, 0.86 s, about 4 game hours at the speed the game ran)."""
+        raw = guard(self.mem, self.cells[BEACON], BEACON) if BEACON in self.cells else None
+        if raw is not None and self.scale:
+            self._observe_beacon(raw, self.clock())
+        return self._beacon_raw
 
     def _hours_since(self, b_raw: int | None) -> int:
         if b_raw is None or self._beacon_raw is None or not self.scale:
@@ -973,6 +1081,16 @@ class MemChannel:
         return self.state
 
     def _locate_step(self) -> None:
+        if self._reverify:
+            self._reverify = False
+            known = self.locator.known(self.slot)
+            if known is not None and known.slot == self.slot:
+                ok, why, raws = check_cells(self.mem, known)
+                if ok:
+                    self._reverified = True
+                    self._attach(known, raws, "reverify")
+                    return
+                self._note("reverify_failed", why=why)
         status, got = self.locator.want(self.slot, self._newer_than, near=self._near)
         if status == "pending":
             if self.state != "locating":
@@ -996,6 +1114,9 @@ class MemChannel:
                 self._newer_than = self.clock()
             return
         self._bad_checks = 0
+        self._attach(cells, raws, cells.source)
+
+    def _attach(self, cells: Cells, raws: dict[str, int], source: str) -> None:
         self.cells, self.scale = dict(cells.addrs), cells.scale
         self._near = None
         self._beacon_raw, self._beacon_at = raws[BEACON], self.clock()
@@ -1005,8 +1126,8 @@ class MemChannel:
         self._unjudged = []
         self._last_guard = self.clock()
         self.metrics["locate"] = self.locator.reports[-1] if self.locator.reports else None
-        self.metrics["source"] = cells.source
-        self._note("attached", source=cells.source, scale=self.scale,
+        self.metrics["source"] = source
+        self._note("attached", source=source, scale=self.scale,
                    cells={k: hex(v) for k, v in self.cells.items()}, windows=cells.windows,
                    disc=raws[DISC] // self.scale)
         if raws[DISC]:
@@ -1034,7 +1155,7 @@ class MemChannel:
             # and the read-back is the mod's own write, not corruption (#324 review)
             if self._put(SPARE, modgen.MB_DONE, mod_may_write=_disc_spare_values(self.slot)):
                 self._disc_tries += 1
-                self._disc_b = self._beacon_raw
+                self._disc_b = self._beacon_now()
 
     def _echo_step(self, now: float) -> None:
         if self.breaker_on():
@@ -1061,6 +1182,7 @@ class MemChannel:
             return
         if isinstance(got, Ack) and got.ok == 1 and got.op == OP_ECHO:
             self._backoff_n = 0
+            self._reverified = False
             self.metrics["attaches"] += 1
             self.metrics["attach_s"] = (self.metrics["attach_s"] + [round(now - self._attach_t0, 3)])[-20:]
             self._note("ready", attach_s=round(now - self._attach_t0, 3))
@@ -1091,7 +1213,10 @@ class MemChannel:
         if not self._put(SEQ, seq):
             return "the write of seq did not hold"
         self.metrics["posts"] += 1
-        self.pending = _Pending(seq, op, tuple(args), prev, mark, self.clock(), self._beacon_raw or 0,
+        # the ack timeout counts game hours from HERE: the beacon read after seq is written, not
+        # the poll's reading from before the ten writes (12-18: timed out 80 ms after the post)
+        b0 = self._beacon_now()
+        self.pending = _Pending(seq, op, tuple(args), prev, mark, self.clock(), b0 or 0,
                                 self._newest_hour(), echo=echo)
         self._note("post", seq=seq, op=op, args=list(args), echo=echo)
         return None
@@ -1102,11 +1227,13 @@ class MemChannel:
         p = self.pending
         self._feed()
         now = self.clock()
+        # the beacon BEFORE the ack cell: the hours judged below have all passed before the ack
+        # read, so a read stalled under load cannot count hours the ack read did not see
+        beacon = guard(self.mem, self.cells[BEACON], BEACON) if BEACON in self.cells else None
         ack_raw = self._get(ACK)
         if ack_raw is None:
             self.pending = None
             return Timeout(p.seq, p.op, now - p.t0, "the ack node vanished (a load?)", retracted=False)
-        beacon = guard(self.mem, self.cells[BEACON], BEACON)
         if beacon is not None and self._observe_beacon(beacon, now) and ack_raw != p.seq * self.scale:
             why = self._stale_why(now)
             if why is not None:
@@ -1140,7 +1267,7 @@ class MemChannel:
             out = self._retract(p, now)
             self.pending = None
             if hours >= ACK_HOURS and self.cells:
-                self._refind(f"no ack within {ACK_HOURS} game hours")
+                self._refind(f"no ack within {ACK_HOURS} game hours", reverify=True)
             return out
         return None
 

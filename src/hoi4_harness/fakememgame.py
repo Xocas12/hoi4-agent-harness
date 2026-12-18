@@ -18,7 +18,10 @@ memchannel.py is tested against what the mod actually says and what the game's m
   script parse copies seen live), a game rate in hours per (virtual) second, scans that take
   virtual time while the game runs on, game.log lines that reach the reader 0.4-4 s late and in
   bursts, pause, a reload that frees every node and allocates new ones elsewhere, and a page
-  decommitted in the middle of a scan.
+  decommitted in the middle of a scan. ``io_s`` makes every read and write call cost wall time
+  (a PC under load: 12-18, ten guarded writes took 0.86 s while the game ran 4 hours a second),
+  and ``scan_s_normal`` models the locate worker's priority: a scan runs at ``scan_s`` until the
+  worker is raised to normal priority (:meth:`FakeGame.set_priority`), then at ``scan_s_normal``.
 
 Unknown effects or triggers are recorded in ``vm.unknown`` (a test asserts none for the mailbox).
 """
@@ -76,6 +79,7 @@ class FakeMemory:
         #: page addresses decommitted since regions() was called: reads stop short there
         self.holes: set[int] = set()
         self.on_read: Callable[[int], None] | None = None
+        self.on_write: Callable[[], None] | None = None
         self.reads = 0
         self.read_bytes = 0
         self.writes: list[tuple[int, bytes]] = []
@@ -115,6 +119,8 @@ class FakeMemory:
         block, off = self._find(address, len(data))
         block[off:off + len(data)] = data
         self.writes.append((address, bytes(data)))
+        if self.on_write is not None:
+            self.on_write()
 
     def poke(self, address: int, data: bytes) -> None:
         """The game's own store (not counted as a helper write)."""
@@ -405,14 +411,16 @@ class FakeGame:
     Time: ``t`` is virtual wall time in seconds. ``rate``: game hours per second while not
     paused (None: the game moves only by :meth:`advance`). ``scan_s``: the virtual seconds one
     pass over every region takes (reads cost time in proportion to their size, and the game runs
-    on meanwhile). ``log_lag``: (low, high) seconds a line takes to reach the reader; with
-    ``bursts`` the game also holds lines back and flushes them together."""
+    on meanwhile); ``scan_s_normal``: the same once the locate worker runs at normal priority
+    (default: ``scan_s``). ``io_s``: the virtual seconds every read or write call costs.
+    ``log_lag``: (low, high) seconds a line takes to reach the reader; with ``bursts`` the game
+    also holds lines back and flushes them together."""
 
     def __init__(self, tags=("SOV",), *, seed: int = 1, live: bool = True,
                  extra_texts: Iterable[str] = (), decoys: bool = True, mod_dir: Path = MOD,
                  rate: float | None = None, scan_s: float = 0.0,
                  log_lag: tuple[float, float] | None = None, bursts: bool = False,
-                 shared_arena: bool = False):
+                 shared_arena: bool = False, io_s: float = 0.0, scan_s_normal: float | None = None):
         self.mem = FakeMemory(seed=seed)
         from . import modgen
 
@@ -431,7 +439,11 @@ class FakeGame:
         self._carry = 0.0
         total = sum(size for _, size in self.mem.regions())
         self.per_byte = scan_s / total if scan_s else 0.0
+        self.per_byte_normal = self.per_byte if scan_s_normal is None else scan_s_normal / total
+        self.priorities: list[int] = []
+        self.io_s = io_s
         self.mem.on_read = self._on_read
+        self.mem.on_write = self._on_write
         self.log_lag = log_lag
         self.bursts = bursts
         self._stamped = 0
@@ -483,9 +495,20 @@ class FakeGame:
 
     # --- time ------------------------------------------------------------------------------------
 
+    def set_priority(self, level: int) -> None:
+        """The locate worker's thread priority (memchannel.Locator ``set_priority``): -1 below
+        normal, 0 normal. At normal the scan reads at ``scan_s_normal``."""
+        self.priorities.append(level)
+        if level >= 0:
+            self.per_byte = self.per_byte_normal
+
+    def _on_write(self) -> None:
+        if self.io_s:
+            self.run(self.io_s)
+
     def _on_read(self, size: int) -> None:
-        if self.per_byte:
-            self.run(size * self.per_byte)
+        if self.per_byte or self.io_s:
+            self.run(size * self.per_byte + self.io_s)
         if self.decommit_at is not None and self.mem.read_bytes >= self.decommit_at:
             self.decommit_at = None
             base, data, _ = self.mem.blocks[2]
@@ -505,6 +528,7 @@ class FakeGame:
 
     def advance(self, hours: int = 1) -> None:
         on_read, self.mem.on_read = self.mem.on_read, None
+        on_write, self.mem.on_write = self.mem.on_write, None
         try:
             for _ in range(hours):
                 self.vm.advance(1)
@@ -512,6 +536,7 @@ class FakeGame:
                     self.daily()
         finally:
             self.mem.on_read = on_read
+            self.mem.on_write = on_write
         self._stamp()
 
     def _stamp(self) -> None:

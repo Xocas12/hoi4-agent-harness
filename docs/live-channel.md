@@ -61,7 +61,8 @@ detached -> locating (worker thread, off Session.lock)
 ready -> re-find (the old beacon's memory first) on: a node that no longer carries its name,
          a beacon outside its slot's range, a beacon that stands still while game.log moves on
          (3 lines logged after it last moved with a value ahead of it, or 20 s still while lines
-         keep arriving), no ack within 3 game hours
+         keep arriving), no ack within 3 game hours (counted from the beacon read just after
+         seq is written; an ack timeout first re-checks the located cells where they are, once)
 any failure -> backoff 10, 20, 40, 80, 160 s, then every 300 s; reset when ready
 ```
 
@@ -94,6 +95,15 @@ any failure -> backoff 10, 20, 40, 80, 160 s, then every 300 s; reset when ready
   `mb|ack` line of this country came after the post. An ack line for the post's seq with its
   op is an `Ack`. Any other ack line, or no beacon line within 15 s, is a `Timeout` with
   `retracted=False`: no fallback, because an order lost is better than an order run twice.
+- **Counting game hours for an ack.** The baseline is the beacon cell read right after `seq` is
+  written, not the poll's reading from before the post: the ten guarded writes of a post took
+  0.86 s on the loaded 12-18 PC, 3 to 4 game hours at the speed the game ran, and the echo was
+  timed out 80 ms after it was posted. Each check reads the beacon before the ack cell, so a
+  read stalled under load cannot count hours the ack read did not see.
+- **Re-check before a re-locate.** An ack timeout says nothing against the cells, so the re-find
+  first re-checks the cells the locate found at their addresses (the guard and the self-check:
+  17 reads of 40 bytes) and goes back to the echo if they pass, with no scan. Once per failure
+  chain: if the echo after a re-check fails too, the full locate runs.
 - **A game that exits.** A dead process reads as empty memory, not as an error, so the
   responder's `LiveLink` checks the process (GetExitCodeProcess) on every poll and `pids.json`
   every 5 s; when the game has exited or is no longer the live row, it closes the handle and
@@ -106,6 +116,36 @@ guard and the self-check (about 1 ms live), so the 12-17 run's per-country 8 GB 
 A cache file another process is reading cannot be replaced on Windows; the save is retried, and
 if it still fails the locate's result is kept and only the cache is stale. A locate that waited
 for the lock is skipped only when the cache gained an entry for the slot that asked.
+
+**Locate priority.** The locate thread starts at below-normal priority. When, after 10 s, its
+read rate projects a locate longer than 60 s, it raises itself to normal, once (journal row
+`locate_priority`). Each locate row carries `priority` and `cpu_s` (the worker's CPU time):
+`cpu_s` far below `scan_s` means the worker was waiting (CPU starved, or the GIL held by the
+responder's other threads), close to it means the reads themselves were slow. Until 12-18 the
+priority call never took effect (`SetThreadPriority` was called without ctypes handle types and
+failed with ERROR_INVALID_HANDLE), so every locate so far, the 234 s one included, ran at normal
+priority.
+
+Measured on this PC (i9-10885H, 16 logical CPUs) with a synthetic game: a child process with
+2 GB committed and a 60 Hz frame loop (6 ms of work a frame), scanned by `varnodes.find_nodes`
+from a thread at each priority, 12 s per phase:
+
+| load | scan | frames | p50 ms | p99 ms | frames over 33 ms | scan GB/s |
+|---|---|---|---|---|---|---|
+| idle | none | 600 | 16.7 | 17.2 | 0 | |
+| idle | normal | 658 | 16.6 | 17.1 | 0 | 1.57 |
+| idle | below normal | 632 | 16.7 | 17.1 | 0 | 1.43 |
+| 16 busy processes | none | 584 | 22.7 | 45.0 | 107 | |
+| 16 busy processes | below normal | 628 | 25.6 | 48.6 | 168 | 0.31 |
+| 16 busy processes | normal | 518 | 29.5 | 53.2 | 206 | 0.84 |
+| 16 busy processes | none (after) | 573 | 21.5 | 47.7 | 118 | |
+
+Idle, the scan costs the frame loop nothing at either priority. On a saturated PC, a normal
+priority scan costs it about twice the late frames a below-normal one does, and reads 2.7 times
+faster. Hence below normal first, and normal only when the locate would otherwise take minutes.
+At 32 busy processes the frame loop itself was starved (about 95 frames in 10 s) with or without
+a scan, and the scan rates were noise. The real game was not measured: it was not to be launched
+for this change. Watch `cpu_s`, `priority` and the game's own frame rate in the next live run.
 
 **Files.** `runs/<tag>/memchannel.jsonl`: one row per locate, state change, write, post and ack
 (not one per read). `runs/<tag>/memchannel-metrics.json`, rewritten every 10 s and on each state
@@ -170,4 +210,31 @@ Read-only first, on the match's game or any game:
 - A write racing the hourly tick: seq is written last, every write is read back, and the ack
   line must repeat what was written.
 - Scan load on the person's game: one locate per game (the cache), from one below-normal
-  priority thread, about 8 GB read at 0.4 GB/s.
+  priority thread, about 8 GB read at 0.4 GB/s, raised to normal if it would take over a minute.
+- A slow locate on a loaded PC: 12-18's took 234 s at 0.034 GB/s, at normal priority (see
+  "Locate priority"); the cause is not known. The next run's `cpu_s` tells waiting from slow reads.
+
+## Live test 12-18 (hooked rig, speed 2, GER, PC under load)
+
+Evidence: `memchannel.jsonl` from row 483, `memchannel-metrics.json`, `game.log`, `probe1.json`.
+
+1. Locates 1-3 ran during the save load (the game grew from 2.3 to 6.9 GB) and found no beacon
+   node; the backoff (10, 20, 40 s) worked. Locate 4 took 233.9 s (7.9 GB, 0.034 GB/s) and found
+   GER (slot 1) and HAI (64). A read-only probe of the same game had read 7.9 GB in 21.9 s.
+2. The channel went from locating straight to the echo, which was right. The mod dispatches only
+   in run mode (`llm_bridge_mb_tick`: the dispatch is the `else` of `llmb_mb_disc > 0`, and
+   `llm_bridge_mb_disc_step` rewrites seq and ack every discovery hour). Discovery started at the
+   load (GER `k=1` at 03:48:47) and hit its 720-hour cap during locate 4: game.log 03:52:56
+   `mb|run|tag=GER|slot=1|b=1001721|dh=720`, then `mb|timeout|tag=GER`, then a `mb|b` line every
+   hour. The attach at 03:53:07 read `disc = 0` (journal `attached` row). `probe1.json`'s
+   `llmb_mb_disc = 1` was read earlier, during discovery.
+3. The echo (seq 1, op 1) was timed out 80 ms after seq was written, because the hours were
+   counted from the beacon read before the ten writes (0.86 s, about 4 game hours at 4 hours a
+   second). The take-back's `retracted=true` was right: game.log has no `mb|ack` line, and every
+   GER `mb|b` line shows `seq=0`, so no tick saw seq 1. Fixed: see "Counting game hours".
+4. The re-find after the timeout started a full locate although the cells were fine. Fixed: see
+   "Re-check before a re-locate".
+5. The locate's priority call had never worked (see "Locate priority").
+
+`tests/test_324_live1218.py` replays the run on the fake game (4 game hours a second, a 230 s
+locate, 30 ms per read or write call, discovery hitting its cap during the locate).

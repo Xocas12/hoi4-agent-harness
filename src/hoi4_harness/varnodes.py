@@ -150,9 +150,10 @@ def clip(regions: Iterable[tuple[int, int]], lo: int, hi: int) -> list[tuple[int
 
 def find_nodes(proc: Readable, names: Iterable[str], regions: Iterable[tuple[int, int]] | None = None,
                *, stats: ReadStats | None = None, near: tuple[int, int] | None = None,
-               chunk: int = CHUNK) -> dict[str, list[Node]]:
+               chunk: int | None = None) -> dict[str, list[Node]]:
     """Every 8-aligned node of ``names`` in ``regions`` (default: ``proc.regions()``), read in
     ``chunk`` pieces that overlap by :data:`OVERLAP` bytes. ``near=(lo, hi)`` clips the regions."""
+    chunk = chunk or CHUNK                           # read at call time (tests shrink it)
     names = list(dict.fromkeys(names))
     wanted = {node_pattern(n): n for n in names}
     prefix = _prefix(list(wanted))
