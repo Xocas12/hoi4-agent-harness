@@ -1039,11 +1039,23 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    new=args.new, spectate=args.spectate,
                                    chat_model=args.chat_model, live_channel=args.live_channel,
                                    start=args.start, hook_docs=args.hook_docs,
-                                   launch_game=not args.no_launch)
+                                   launch_game=not args.no_launch, debrief=args.debrief)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
     return code
+
+
+def cmd_debrief(args: argparse.Namespace) -> int:
+    """``debrief``: after a play-ai game, each AI country says what it was really doing."""
+    from . import debrief
+
+    run = Path(args.run)
+    if not (run / "session.json").exists() and not any(run.glob("*/baked_plan.json")):
+        print(f"debrief: {run} is not a play-ai session folder (no session.json)", file=sys.stderr)
+        return 1
+    path = debrief.run(run, model=args.model, cap_s=args.cap)
+    return 0 if path else 1
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
@@ -2745,7 +2757,18 @@ def build_parser() -> argparse.ArgumentParser:
                          help="put a 'Play HOI4 vs AI' shortcut on the desktop and stop")
     play_ai.add_argument("--pause-at-end", dest="pause_at_end", action="store_true",
                          help=argparse.SUPPRESS)
+    play_ai.add_argument("--no-debrief", dest="debrief", action="store_false",
+                         help="no post-game debrief from the AI (it runs by default, capped at 90 s)")
     play_ai.set_defaults(func=cmd_play_ai)
+
+    debrief_p = sub.add_parser(
+        "debrief", help="after a play-ai game: each AI country says what it was really doing "
+                        "(writes <run>/debrief.md)")
+    debrief_p.add_argument("--run", required=True,
+                           help="the session folder, e.g. runs/play-pol-vs-ger")
+    debrief_p.add_argument("--model", default="sonnet", help="the plan model (sonnet)")
+    debrief_p.add_argument("--cap", type=float, default=90.0, help="seconds to wait at most (90)")
+    debrief_p.set_defaults(func=cmd_debrief)
 
     baked = sub.add_parser(
         "baked", help="an LLM country with no console: its plan is compiled into the mod before the "

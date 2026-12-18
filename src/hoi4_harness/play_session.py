@@ -12,7 +12,9 @@ AI countries), it:
    panel on the game window (``chat_overlay.py``);
 5. launches HOI4 and says what to click;
 6. waits for the game to close;
-7. stops what it started and puts the settings back as they were.
+7. stops what it started and puts the settings back as they were;
+8. asks each AI country for a short debrief in its own voice ("gg - here is what I was really
+   doing", ``debrief.py``), written to ``debrief.md`` and printed; ``--no-debrief`` skips it.
 
 Nothing is typed into the game. Everything of a session is in ``<runs>/play-<you>-vs-<ais>/``
 (``~/.hoi4-harness/play/runs`` unless --runs or --user-dir says otherwise, not the working folder);
@@ -334,12 +336,16 @@ class Session:
                  kill: Callable[[int], None] = kill_pid,
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep, find_games=None, job=None,
-                 free_bytes: Callable[[Path], int] | None = None):
+                 free_bytes: Callable[[Path], int] | None = None,
+                 debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         self.spectate, self.chat_model, self.live_channel = spectate, chat_model, live_channel
         self.game_dir, self.user_dir = Path(game_dir), Path(user_dir)
         self.model, self.instructions, self.new = model, instructions or {}, new
         self.out, self.spawn, self.launch_game = out, spawn, launch_game
+        #: The post-game debrief (debrief.py): on unless --no-debrief; only after a game launched.
+        self.debrief, self.debrief_factory, self.debrief_cap_s = debrief, debrief_factory, debrief_cap_s
+        self.played = False
         self.running = running or game_running
         self.free_bytes = free_bytes or (lambda path: shutil.disk_usage(path).free)
         self.dir = Path(run_root).resolve() / matchup_name(self.me, self.ais)
@@ -716,6 +722,22 @@ class Session:
                 self.out("Your game settings and mods are back as they were.")
         self.out(f"Plans and chats are kept in {self.dir}: play the same countries again to "
                  "continue.")
+        if self.debrief and self.played:
+            self.run_debrief()
+
+    def run_debrief(self) -> None:
+        """The debrief, last: the settings are back and the helpers stopped before it starts, and
+        nothing it does (a failed call, a timeout, Ctrl+C) gets out of here."""
+        from . import debrief
+
+        self.out("Asking the AI for its debrief (up to a minute and a half; Ctrl+C skips it)...")
+        try:
+            debrief.run(self.dir, factory=self.debrief_factory, model=self.model, out=self.out,
+                        cap_s=self.debrief_cap_s or debrief.CAP_S)
+        except KeyboardInterrupt:
+            self.out("Debrief skipped.")
+        except Exception as exc:  # noqa: BLE001 - the session has ended; say it and go
+            self.out(f"No debrief: {exc}")
 
     def run(self) -> int:
         problems = self.check()
@@ -747,6 +769,7 @@ class Session:
             self.start_helpers()
             self.wait_ready()
             self.launch()
+            self.played = self.launch_game
             if self.launch_game:
                 self.wait()
         except LaunchRefused as exc:
