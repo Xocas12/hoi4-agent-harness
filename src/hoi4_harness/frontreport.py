@@ -128,9 +128,10 @@ class FrontHistory:
 
     def _vet(self) -> None:
         """Once, before the first save of a session is added: a history written before the
-        running session (world.CAMPAIGN) is this game's only when its newest snapshot is the date
-        the game was loaded at, the rule #359 applies to saves (#376). Any other starts over, so
-        another campaign at a later date is not read as this one's movement."""
+        running session (world.CAMPAIGN) is this game's only when Campaign.holds its newest
+        snapshot (the game was loaded at that date, or this run of the game has passed it since
+        its load) (#376). Any other starts over, so another campaign at a later date is not read
+        as this one's movement."""
         if self._vetted:
             return
         self._vetted = True
@@ -145,8 +146,8 @@ class FrontHistory:
                 return
         except OSError:
             return
-        loaded = campaign.loaded()
-        if loaded is None or ordinal(loaded) != ordinal(self.last_date):
+        last = self.last_date
+        if not campaign.holds(last, last):
             self.snapshots = []
             self.since, self.open, self.closed = {}, {}, []
 

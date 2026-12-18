@@ -1563,6 +1563,13 @@ def TREE_ROOT(tag: str, player: str) -> Path:  # noqa: N802 - the name the progr
 TREE_KEEP = frozenset({"reference"})
 #: The note left in a folder set aside.
 ASIDE_NOTE = "SET_ASIDE.txt"
+#: How many set-aside trees of one folder are kept (the oldest beyond this are deleted): each is
+#: a full tree, and every new game sets one aside.
+KEEP_ASIDE = 5
+#: A held tree's note starts its reason with this; a verdict appends a line starting JUDGED_MARK.
+#: One with no verdict was never judged (the session ended first) and is taken back next time.
+HELD_MARK = "held:"
+JUDGED_MARK = "Judged: "
 #: What a prompt says while the tree has no build of this game.
 NO_PICTURE = ("No world picture yet: the world file is built from this game's first save and log "
               "lines and has none of this game yet. Go by the live lines above; nothing from an "
@@ -1589,15 +1596,19 @@ def _tree_built(out: Path) -> float | None:
     return max(times) if times else None
 
 
-def tree_date(out: Path) -> str:
-    """The newest game date the tree in ``out`` was built to ('' when it says none)."""
+def tree_span(out: Path) -> tuple[str, str]:
+    """The game dates the tree in ``out`` covers: the save it was last built from (its oldest
+    source) and the newest date it was built to; ('', '') when it says none. A tree with no
+    state file is judged by its index's date alone."""
     try:
         state = json.loads((Path(out) / STATE_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         state = None
-    dates = []
+    dates: list[str] = []
+    first = ""
     if isinstance(state, dict):
         dates = [iso(state.get(k)) for k in ("date", "log_date", "save_date")]
+        first = iso(state.get("save_date"))
     else:
         try:
             head = (Path(out) / INDEX).read_text(encoding="utf-8")[:400]
@@ -1606,23 +1617,27 @@ def tree_date(out: Path) -> str:
         found = re.search(r"game date (\d{4}-\d{2}-\d{2})", head)
         dates = [found.group(1)] if found else []
     dates = [d for d in dates if d]
-    return max(dates) if dates else ""
+    last = max(dates) if dates else ""
+    return (first or (min(dates) if dates else "")), last
+
+
+def tree_date(out: Path) -> str:
+    """The newest game date the tree in ``out`` was built to ('' when it says none)."""
+    return tree_span(out)[1]
 
 
 def tree_verdict(out: Path, campaign) -> bool | None:
     """Whether the tree in ``out`` may be read in ``campaign`` (world.Campaign): True when it is
-    empty, was built during the session, or was built to the very date the game was loaded at;
-    False when it was built before the session to any other date (later than the load, or
-    earlier); None while the log shows no line of this game yet (the load date is unknown)."""
+    empty, was built during the session, or is this game's by Campaign.holds (a Continue/Load of
+    the campaign it was built in, or the same run of the game with the harness restarted); False
+    when it was built before the session to any other date (another campaign, or an earlier save
+    of this one); None while the log shows no line of this game yet (the load date is unknown)."""
     if not _tree_children(out):
         return True
     built = _tree_built(out)
     if built is not None and built >= campaign.started:
         return True
-    loaded = campaign.loaded()
-    if loaded is None:
-        return None
-    return tree_date(out) == iso(loaded)
+    return campaign.holds(*tree_span(out))
 
 
 def set_aside(out: Path, why: str, attempts: int = 5) -> Path | None:
@@ -1658,7 +1673,50 @@ def set_aside(out: Path, why: str, attempts: int = 5) -> Path | None:
     if failed:
         note += f"Could not move (in use): {', '.join(failed)}\n"
     write_atomic(dest / ASIDE_NOTE, note)
+    _prune_aside(out, keep=dest)
     return dest
+
+
+def _asides(out: Path) -> list[Path]:
+    """The folders set aside from ``out``, oldest first."""
+    out = Path(out)
+    try:
+        found = [p for p in out.parent.iterdir()
+                 if p.is_dir() and p.name.startswith(out.name + ".old-")]
+    except OSError:
+        return []
+
+    def when(p: Path) -> float:
+        try:
+            return (p / ASIDE_NOTE).stat().st_mtime
+        except OSError:
+            return p.stat().st_mtime if p.exists() else 0.0
+
+    return sorted(found, key=lambda p: (when(p), p.name))
+
+
+def _prune_aside(out: Path, keep: Path | None = None) -> None:
+    """Delete the oldest set-aside trees of ``out`` beyond KEEP_ASIDE (never ``keep``, nor one
+    still held and not judged: that may be this campaign's)."""
+    import shutil
+
+    old = [p for p in _asides(out) if p != keep]
+    extra = len(old) + (1 if keep is not None else 0) - KEEP_ASIDE
+    for path in old:
+        if extra <= 0:
+            break
+        if _unjudged(path):
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        extra -= 1
+
+
+def _unjudged(aside: Path) -> bool:
+    try:
+        note = (Path(aside) / ASIDE_NOTE).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return f": {HELD_MARK}" in note and JUDGED_MARK not in note
 
 
 def _restore(out: Path, aside: Path) -> bool:
@@ -1710,8 +1768,9 @@ class TreeGate:
                 return True
             try:
                 with open(self.aside / ASIDE_NOTE, "a", encoding="utf-8") as fh:
-                    fh.write(f"Not this game's: the game was loaded at {self.campaign.loaded()}.\n"
-                             if not verdict else "This game's, but a new tree was built first.\n")
+                    fh.write(JUDGED_MARK
+                         + (f"not this game's: the game was loaded at {self.campaign.loaded()}.\n"
+                            if not verdict else "this game's, but a new tree was built first.\n"))
             except OSError:
                 pass
             return False
@@ -1735,6 +1794,13 @@ def begin_tree(out: Path, campaign=None, *, new: bool = False) -> TreeGate | Non
         if gate is not None and gate.campaign is campaign and not new:
             return gate
         gate = _GATES[key] = TreeGate(out, campaign)
+        if not new and not _tree_children(out):
+            # A tree held aside by an earlier session that ended before the game's load date was
+            # in its log was never judged: it comes back here and is judged now, so a Continue
+            # after a launch that never got going does not lose its campaign's tree.
+            held = [p for p in _asides(out) if _unjudged(p)]
+            if held:
+                _restore(out, held[-1])
         if new:
             gate.aside = set_aside(out, "a new game (--new)")
             return gate
@@ -1743,7 +1809,7 @@ def begin_tree(out: Path, campaign=None, *, new: bool = False) -> TreeGate | Non
             gate.aside = set_aside(out, f"built to {tree_date(out) or 'an unknown date'} before this "
                                         f"session; the game was loaded at {campaign.loaded()}")
         elif verdict is None:
-            gate.aside = set_aside(out, "held: built before this session, and the game's load "
+            gate.aside = set_aside(out, f"{HELD_MARK} built before this session, and the game's load "
                                         "date was not in the log yet (comes back if it matches)")
             gate.held = gate.aside is not None
         return gate

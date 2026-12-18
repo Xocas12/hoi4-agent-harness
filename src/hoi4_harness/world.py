@@ -2006,6 +2006,38 @@ class Campaign:
                 self._last = day
             return self._loaded
 
+    def holds(self, first: str | None, last: str | None) -> bool | None:
+        """Whether something written before the session and covering game dates ``first`` to
+        ``last`` (a world tree, a front history) is this game's (#376). True for a Continue/Load
+        of that campaign: the game was loaded at a date inside it (up to RELOAD_SLACK_DAYS past
+        ``last``: the mod's first line comes up to a day after the save's date). True for the
+        same run of the game seen again (the harness restarted while the game ran on): this
+        launch's log was loaded at or before ``first`` and has since passed ``last``. False for
+        anything else (another campaign, an earlier save of this one); None while the log has no
+        line of this game. A date the log shows before the load (the lobby's 1936 history lines)
+        is not an LLMB line, so it is never the load date."""
+        loaded = self.loaded()
+        if loaded is None:
+            return None
+        last = last or first
+        first = first or last
+        if not first:
+            return False
+        if self._last is None:
+            return False
+        now = f"{self._last[0]:04d}-{self._last[1]:02d}-{self._last[2]:02d}"
+        into = _days(last, loaded)                  # loaded minus last
+        if _days(first, loaded) is not None and _days(first, loaded) >= 0 \
+                and into is not None and into <= RELOAD_SLACK_DAYS:
+            return True                             # Continue / Load inside it
+        start = _days(loaded, first)                # first minus loaded
+        past = _days(last, now)                     # now minus last
+        return start is not None and start >= 0 and past is not None and past >= -RELOAD_SLACK_DAYS
+
+
+#: How far past the newest date of a tree or history the game may be loaded at and still be a
+#: Continue of it (Campaign.holds): the mod's first line of a load can be the next day.
+RELOAD_SLACK_DAYS = 2
 
 #: The running session (begin_campaign), or None: then saves are judged by date alone.
 CAMPAIGN: Campaign | None = None

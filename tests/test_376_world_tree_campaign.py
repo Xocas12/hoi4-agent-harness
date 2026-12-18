@@ -268,3 +268,113 @@ def test_376_the_rehearsal_folder_shape_is_judged_from_index_alone(tmp_path, log
     session(tmp_path, log_text)
     assert_no_old_facts(WF.WorldFile(out, "GER", "HAI").text() or "")
     assert not (out / "INDEX.md").exists()
+
+
+# --- review: a continued campaign keeps its tree, every launch ----------------------------------
+
+
+def test_376_continue_of_the_campaigns_latest_save_keeps_a_tree_built_past_it(tmp_path):
+    """The normal Continue: the tree was last built from the 1940-10-01 autosave and the log ran on
+    to 1940-10-24 before the game was closed. Continue loads that autosave, and the mod's first line
+    may come the next day. The tree is this campaign's: it is not set aside."""
+    for first_line in ("1940.10.01", "1940.10.02", "1940.10.24", "1940.10.26"):
+        root = tmp_path / first_line
+        out = rehearsal2_tree(root / "world" / "GER_vs_HAI", date="1940-10-24", save_date="1940-10-01")
+        session(root, llmb(first_line))
+        tree = WF.WorldFile(out, "GER", "HAI")
+        assert "AT WAR with YUG" in (tree.text() or ""), first_line
+        assert tree.read_point()["n"] == 560 and aside_folders(out) == [], first_line
+
+
+def test_376_the_harness_restarted_while_the_game_ran_on_keeps_the_tree(tmp_path):
+    """A relaunch mid-session: the game was loaded at 1939-08-15 and has run to 1940-11-01; the
+    tree the last harness process built (to 1940-10-24) is this run's."""
+    out = rehearsal2_tree(tmp_path / "world" / "GER_vs_HAI", date="1940-10-24", save_date="1940-10-01")
+    session(tmp_path, llmb("1939.08.15") + llmb("1940.03.01") + llmb("1940.10.24") + llmb("1940.11.01"))
+    tree = WF.WorldFile(out, "GER", "HAI")
+    assert "AT WAR with YUG" in (tree.text() or "")
+    assert aside_folders(out) == []
+
+
+def test_376_an_earlier_save_of_the_campaign_or_a_new_game_still_sets_the_tree_aside(tmp_path):
+    for first_line in ("1940.09.01", "1939.08.15", "1940.10.28"):
+        root = tmp_path / first_line
+        out = rehearsal2_tree(root / "world" / "GER_vs_HAI", date="1940-10-24", save_date="1940-10-01")
+        session(root, llmb(first_line))
+        assert_no_old_facts(WF.WorldFile(out, "GER", "HAI").text() or "")
+        assert len(aside_folders(out)) == 1, first_line
+
+
+def test_376_lobby_history_lines_are_not_the_load_date(tmp_path):
+    """game.log of the rehearsal: the lobby writes 1936-01-01 history lines before the bookmark or
+    save is loaded. They are not the load date: the tree is held, not judged against 1936."""
+    out = rehearsal2_tree(tmp_path / "world" / "GER_vs_HAI", date="1940-10-24", save_date="1940-10-01")
+    campaign, log = session(tmp_path, (
+        "[09:52:02][no_game_date]: Resetting game\n"
+        "[09:52:05][1936.01.01.12]: Executing History from -1.1.1.1 to  2.1.1.1\n"
+        "[09:52:06][1936.01.01.12]: Executing History from 2.1.1.1 to  1936.1.1.12\n"))
+    assert campaign.loaded() is None
+    tree = WF.WorldFile(out, "GER", "HAI")
+    assert tree.text() is None
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write("[10:03:10][1940.10.01.01]: Launching SINGLEPLAYER-game\n" + llmb("1940.10.01"))
+    assert "AT WAR with YUG" in (tree.text() or "")   # Continue: back, and nothing left aside
+    assert aside_folders(out) == []
+
+
+def test_376_launch_after_launch_of_one_campaign_sets_nothing_aside(tmp_path):
+    """No loop: each session of the same campaign (Continue) keeps the tree the last one built."""
+    out = rehearsal2_tree(tmp_path / "world" / "GER_vs_HAI", date="1940-10-24", save_date="1940-10-01")
+    # (the save Continue loads, how far the log ran in that session before the game was closed)
+    for n, (day, ran_to) in enumerate((("1940.10.01", "1940-11-20"), ("1940.11.01", "1940-12-09"),
+                                       ("1940.12.01", "1941-01-03"))):
+        WF._GATES.clear()
+        session(tmp_path / f"s{n}", llmb(day))
+        tree = WF.WorldFile(out, "GER", "HAI")
+        assert "AT WAR with YUG" in (tree.text() or ""), day
+        state = json.loads((out / WF.STATE_FILE).read_text(encoding="utf-8"))
+        # This session's last build: the newest autosave and the log's last date.
+        autosave = f"{ran_to[:7]}-01"
+        state.update(date=ran_to, log_date=ran_to, save_date=autosave)
+        (out / WF.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+        age(out, 3600)
+    assert aside_folders(out) == []
+
+
+def test_376_a_tree_held_by_a_session_that_ended_comes_back_next_launch(tmp_path):
+    """Session 1 holds the tree and ends before the game writes a line (a launch that never got
+    going); session 2 Continues the campaign: its tree is back, not lost in an .old folder."""
+    out = rehearsal2_tree(tmp_path / "world" / "GER_vs_HAI", date="1940-10-24", save_date="1940-10-01")
+    session(tmp_path / "s1", "")
+    assert WF.WorldFile(out, "GER", "HAI").text() is None
+    assert len(aside_folders(out)) == 1
+    WF._GATES.clear()
+    session(tmp_path / "s2", llmb("1940.10.01"))
+    assert "AT WAR with YUG" in (WF.WorldFile(out, "GER", "HAI").text() or "")
+    assert aside_folders(out) == []
+
+
+def test_376_set_aside_trees_are_capped(tmp_path):
+    out = tmp_path / "world" / "GER_vs_HAI"
+    for n in range(WF.KEEP_ASIDE + 3):
+        (out / "countries").mkdir(parents=True, exist_ok=True)
+        (out / "INDEX.md").write_text(f"build {n}\n", encoding="utf-8")
+        WF.set_aside(out, f"a new game {n}")
+        then = time.time() - 1000 + n
+        note = aside_folders(out)[-1] if n == 0 else max(aside_folders(out), key=lambda p: p.stat().st_mtime)
+        os.utime(note / WF.ASIDE_NOTE, (then, then))
+    kept = aside_folders(out)
+    assert len(kept) == WF.KEEP_ASIDE
+    builds = sorted(int((p / "INDEX.md").read_text(encoding="utf-8").split()[1]) for p in kept)
+    assert builds == list(range(3, WF.KEEP_ASIDE + 3))   # the newest are kept
+
+
+def test_376_a_front_history_of_the_continued_campaign_is_kept_when_the_first_line_is_a_day_on(tmp_path):
+    old = FrontHistory.for_run(tmp_path)
+    old.record(_world("1940.10.1"), "GER", None)
+    old.save()
+    age(tmp_path / "front_history.json", 3600)
+    session(tmp_path, llmb("1940.10.02"))
+    history = FrontHistory.for_run(tmp_path)
+    history.record(_world("1940.11.1"), "GER", None)
+    assert [s["date"] for s in history.snapshots] == ["1940.10.1", "1940.11.1"]
