@@ -140,7 +140,9 @@ CHAT_SCHEMA = {
         "messages": MESSAGES,
         "wants_plan_change": {"type": "boolean"},
         "rules": {"type": "array", "items": RULE_SCHEMA},
-        "drop": {"type": "array", "items": {"type": "string"}}},
+        "drop": {"type": "array", "items": {"type": "string"}},
+        # The person asked for quiet: no speak turn for this many game days (replies still go).
+        "quiet_days": {"type": "integer", "minimum": 0, "maximum": 60}},
     "required": ["messages", "wants_plan_change"]}
 # The structured ``rules`` are NOT checked against the order schemas: stage them with
 # ToolHost.stage(answer), never straight into baked.compile_plan.

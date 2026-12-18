@@ -61,6 +61,7 @@ Useful extras:
 | `--tell "GER:take Danzig but avoid war with France until 1940"` | an instruction to one LLM, before the game; without it the LLM plays by its own judgement |
 | `--model opus` | the model that writes the plan (`sonnet` by default; `haiku` is faster and weaker) |
 | `--chat-model sonnet` | the chat model (`haiku` by default; sonnet answers better and uses far more of the subscription: on 12-17 Sonnet chat sessions were $28 of a $30 night) |
+| `--talk quiet` / `--talk chatty` | how much the LLM says on its own (`normal` by default); see below |
 | `--new` | throw away last time's plan for this matchup and plan afresh |
 | `--ai GER,SOV` | more than one LLM country |
 | `--no-live-channel` | revised plans wait for the next launch instead of going into the running game (the live channel is on by default, #360) |
@@ -105,6 +106,22 @@ AI.
   placeholders: one message, when it is ready.
 - It may write to you first when something happens (a war, a capitulation); if it stays quiet,
   write to it (#323).
+- A war declared by or on your country, or your capitulation, gets a turn to say something even
+  if it has just spoken: such a moment skips the message budget for one line (its line to you, if
+  it writes one) and waits until it has had that turn. The front news of that war (breakthroughs,
+  pockets, build-ups) does not: it goes through the normal budget (only the cap of six
+  own-initiative turns per real hour, or your asking for quiet, holds it back).
+- `--talk` sets how much it says on its own; replies to you are never limited by it.
+
+  | `--talk` | own-initiative check | own lines per game month | lines per turn | lines per window (credits) |
+  |---|---|---|---|---|
+  | `quiet` | every 60 game days | 2 | 1 | 1 |
+  | `normal` (default) | every 30 game days | 5 | 2 | 2 |
+  | `chatty` | every 15 game days | 10 | 3 | 4 |
+
+  The credits window is 1 game day or 2 real minutes, whichever is longer. Ask it to be quiet
+  ("shut up for a while") and it stops speaking first for up to 60 game days (`quiet_days` in its
+  answer); it still answers when you write to it.
 - From a terminal, the console prints the exact command, for example:
 
   ```
