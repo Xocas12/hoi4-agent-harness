@@ -25,6 +25,12 @@ rule per game hour and :data:`PROBES_PER_DAY` per game day across all rules, and
 line that may have changed it (an ``evt`` line: war, capitulation, annexation, faction, focus; a
 ``ctl`` line for the state) or once every :data:`RECHECK_HOURS` game hours as a backstop.
 
+An answer is judged at least once before such a line can discard it (#357): in a war an ``evt``
+line comes every few game hours, faster than the responder's tick, and every answer used to go
+stale before any tick saw it, so no rule asked of the game ever fired. A fresh answer counts
+whatever lines came after it until one :meth:`LiveRules.tick` has judged with it (only
+:data:`RECHECK_HOURS` bounds it); from then on the lines make it stale as before.
+
 Fog: the harness learns only true or false for conditions in the vetted ``baked.CONDITIONS``
 vocabulary, and only the model's own top-bar numbers. Nothing reads the world tree or the save.
 """
@@ -233,6 +239,8 @@ class LiveRules:
         self.facts: dict = {}
         #: item -> (answer, game hour it was given)
         self.answers: dict[str, tuple[bool, int | None]] = {}
+        #: items answered since the last tick(): they count until a pass has judged with them (#357)
+        self.unjudged: set[str] = set()
         #: item -> the game hour from which its answer must be newer (a line may have changed it)
         self.stale_from: dict[str, int] = {}
         self._all_stale_from: int | None = None
@@ -371,6 +379,7 @@ class LiveRules:
             self.asked.pop(item, None)
             if ok in (1, 2):
                 self.answers[item] = (ok == 1, self.facts.get("hour"))
+                self.unjudged.add(item)
 
     def _known(self) -> dict[str, bool]:
         hour = self.facts.get("hour")
@@ -378,9 +387,11 @@ class LiveRules:
         for item, (value, at) in self.answers.items():
             if at is None or hour is None:
                 continue
-            floor = max(self.stale_from.get(item, -1), self._all_stale_from or -1)
-            if at < floor or hour - at >= RECHECK_HOURS:
+            if hour - at >= RECHECK_HOURS:
                 continue
+            floor = max(self.stale_from.get(item, -1), self._all_stale_from or -1)
+            if at < floor and item not in self.unjudged:
+                continue        # judged once already, and a line since may have changed it
             out[item] = value
         return out
 
@@ -390,10 +401,17 @@ class LiveRules:
         """Judge every held rule once; fire the true ones; probe what decides the unknown ones.
         Returns the ids fired."""
         fired = []
+        probed = False
         with self._lock:
             hour = self.facts.get("hour")
             known = self._known()
-            for rid, rule in list(self.rules.items()):
+            # this pass judges with every fresh answer it can use: later lines may discard them
+            self.unjudged -= set(known)
+            # the rule probed longest ago asks first, so PROBES_PER_DAY cannot starve one rule
+            order = sorted(self.rules.items(), key=lambda kv: (
+                (self.state.get(kv[0]) or {}).get("probed_at") is not None,
+                (self.state.get(kv[0]) or {}).get("probed_at") or 0))
+            for rid, rule in order:
                 st = self.state.setdefault(rid, {"last_fire": None, "fired": False, "probed_at": None})
                 weeks = rule.get("every_weeks")
                 if st.get("fired") and not weeks:
@@ -410,8 +428,8 @@ class LiveRules:
                     fired.append(rid)
                     self.fired.append((rid, hour))
                 elif value is None and deciding and hour is not None:
-                    self._probe(rid, st, sorted(deciding), hour)
-            if fired:
+                    probed = self._probe(rid, st, sorted(deciding), hour) or probed
+            if fired or probed:
                 self.save()
         for rid in fired:
             try:
@@ -420,17 +438,19 @@ class LiveRules:
                 self._log(f"live rule {rid}: could not send its orders ({type(exc).__name__}: {exc})")
         return fired
 
-    def _probe(self, rid: str, st: dict, items: list[str], hour: int) -> None:
+    def _probe(self, rid: str, st: dict, items: list[str], hour: int) -> bool:
+        """Queue at most one probe for ``rid``; True when one went out."""
         if st.get("probed_at") is not None and hour - st["probed_at"] < 1:
-            return
+            return False
         day = hour // 24
         for item in items:
             if item in self.asked and hour - self.asked[item] < RECHECK_HOURS:
                 continue        # asked already, the answer is on its way
             if self.probes_by_day.get(day, 0) >= PROBES_PER_DAY:
-                return
+                return False
             self.probes_by_day[day] = self.probes_by_day.get(day, 0) + 1
             self.asked[item] = hour
             st["probed_at"] = hour
             self.probe_fn(item, rid)
-            return              # one probe per rule per game hour
+            return True         # one probe per rule per game hour
+        return False

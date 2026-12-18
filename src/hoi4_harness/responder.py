@@ -526,6 +526,9 @@ class Responder:
         ok = getattr(result, "ok", None)
         if item.op == "cond" and self.live_rules is not None and ok is not None:
             self.live_rules.answer(str(item.args.get("item")), int(ok))
+            # #357: judge the answer soon. The rule fires in tick() (never on the delivery's
+            # ack thread, which sending its orders from here would deadlock on).
+            self.kick.set()
         self.mark("live_probe_ack", op=item.op, args=item.args, rule=item.rule, ok=ok,
                   result=type(result).__name__)
 

@@ -45,6 +45,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -871,6 +872,18 @@ def cmd_baked(args: argparse.Namespace) -> int:
                        instructions, game_log, user, sight, tree_dir)
 
 
+_SAY_LOCK = threading.Lock()
+
+
+def say_line(line: str, stream=None) -> None:
+    """One whole line to ``stream`` (stdout): the responder's threads (the live channel, the
+    delivery's ack listener, the tick) all say things, and ``print`` writes the text and the
+    newline separately, so two lines could run together in chat.out."""
+    stream = stream if stream is not None else sys.stdout
+    with _SAY_LOCK:
+        stream.write(f"{line}\n")
+        stream.flush()
+
 def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run_dir, instructions,
                 game_log, user, sight, tree_dir) -> int:
     """``baked --chat``: one Responder (responder.py) until Ctrl+C."""
@@ -880,8 +893,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     from .players import RunMark
     from .responder import TICK_S, LiveLink, Responder, default_session_factory
 
-    def say(line: str) -> None:
-        print(line, flush=True)
+    say = say_line
 
     log = ChatLog(Path(args.chat_file) if args.chat_file else None)
     chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
