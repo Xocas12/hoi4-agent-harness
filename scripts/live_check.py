@@ -1085,7 +1085,8 @@ def launch(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], None
             log(f"live-check: install problems {problems}: `live_check.py stop`, then install again")
             return 2
     checks = ov.preflight(rig, ops, real_user=real_user, need_idle_s=args.min_idle, check_claude=False,
-                          spend_cap_usd=args.spend_cap_usd, game_dir=None, isolation="hook", log=log)
+                          spend_cap_usd=args.spend_cap_usd, game_dir=None, isolation="hook",
+                          min_disk_gb=getattr(args, "min_disk_gb", ov.DISK_NEEDED_GB), log=log)
     bad = [c for c in checks if not c.ok]
     if bad:
         log("live-check: preflight: " + "; ".join(f"{c.name}: {c.detail}" for c in bad))
@@ -1205,6 +1206,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--speed", type=int, default=2, choices=range(1, 6))
         p.add_argument("--launch-arg", action="append", help="another hoi4.exe argument")
         p.add_argument("--min-idle", type=float, default=ov.IDLE_NEEDED_S)
+        p.add_argument("--min-disk-gb", type=float, default=ov.DISK_NEEDED_GB,
+                       help="free disk the preflight requires (default %(default)s GB)")
 
     use = sub.add_parser("use-save", help="(a) a save in the rig's save games becomes the start save")
     use.add_argument("name", help="the save's name as the game lists it (.hoi4 optional)")
