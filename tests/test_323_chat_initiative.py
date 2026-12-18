@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from hoi4_harness import initiative as ini
@@ -356,3 +357,38 @@ def test_323_two_chatty_llms_stay_within_the_budgets_over_a_game_year(tmp_path, 
                 months[ini.game_month(m.date)] = months.get(ini.game_month(m.date), 0) + 1
         assert months and max(months.values()) <= 3         # per_month, every game month
     assert len(w.lines()) < 120                             # far from a line per tick
+
+
+# --- a replayed run: the 1939 GER/POL game.log through baked.GameNews --------------------------------
+
+
+FIXTURE = Path(__file__).parent / "fixtures" / "real_1939_ger_pol_game_log.txt"
+
+
+def test_323_replayed_1939_log_two_llms_talk_and_the_war_is_spoken_about(tmp_path, monkeypatch):
+    """The bridge lines of a real 1939 game.log (fixtures/real_1939_ger_pol_game_log.txt: 1939-08-15 to
+    08-30, GER declares war on POL) are replayed into a game.log, 12 lines a minute, and read by
+    each responder's own baked.GameNews, as in ``baked --chat``. No person, nobody writes first:
+    the two countries end up talking to each other, and the war declaration is offered as a
+    moment to speak."""
+    from hoi4_harness import baked
+
+    w, clock, _news, rs = _two_llms(tmp_path, monkeypatch)
+    game_log = tmp_path / "game.log"
+    game_log.write_text("", encoding="utf-8")
+    for tag, other in (("GER", "POL"), ("POL", "GER")):
+        rs[tag].news = baked.GameNews(game_log, tag, other)
+        rs[tag].news.read()                                  # start from now, like baked --chat
+    lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+    for start in range(0, len(lines), 12):
+        with game_log.open("a", encoding="utf-8") as handle:
+            handle.write("\n".join(lines[start:start + 12]) + "\n")
+        for tag in ("GER", "POL"):
+            rs[tag].tick()
+        clock.t += 60
+    said = w.lines()
+    assert any(f == "GER" and to == "POL" for f, to, _ in said)
+    assert any(f == "POL" and to == "GER" for f, to, _ in said)
+    assert any("wrote to you" in p for r in rs.values() for p in r.chat_session.prompts)
+    war = [p for r in rs.values() for p in r.speak_session.prompts if "GER declared war on POL" in p]
+    assert war, [p[:200] for r in rs.values() for p in r.speak_session.prompts]
