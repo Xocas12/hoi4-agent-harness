@@ -14,10 +14,24 @@ from ...actions.registry import ToolSpec
 from .base import LLMClient, LLMResponse, Msg, ToolCall, Usage, normalise_stop
 
 
+def _gemini_blocks(response) -> list[dict]:
+    candidates = getattr(response, "candidates", None) or []
+    if not candidates:
+        return []
+
+    content = getattr(candidates[0], "content", None)
+    parts = getattr(content, "parts", None) or []
+
+    if not parts:
+        return []
+
+    return [{"gemini_parts": [part.model_dump(mode="json", exclude_none=True) for part in parts]}]
+
+
 def wire_declarations(tools: list[ToolSpec] | None) -> list[dict]:
     """Tool specs -> Gemini function declarations."""
     return [
-        {"name": t.name, "description": t.description, "parameters": t.parameters}
+        {"name": t.name, "description": t.description, "parameters_json_schema": t.parameters}
         for t in (tools or [])
     ]
 
@@ -31,6 +45,18 @@ def wire_contents(messages: list[Msg]) -> list[dict]:
     contents: list[dict] = []
     for msg in messages:
         if msg.role == "assistant":
+            native_parts = next(
+                (block["gemini_parts"] for block in msg.provider_blocks if "gemini_parts" in block),
+                None,
+            )
+            if native_parts:
+                contents.append(
+                    {
+                        "role": "model",
+                        "parts": native_parts,
+                    }
+                )
+                continue
             parts: list[dict] = []
             if msg.text:
                 parts.append({"text": msg.text})
@@ -53,7 +79,6 @@ def wire_contents(messages: list[Msg]) -> list[dict]:
             if parts:
                 contents.append({"role": "user", "parts": parts})
     return contents
-
 
 
 def usage_from_wire(meta) -> Usage:
@@ -133,4 +158,5 @@ class GoogleClient(LLMClient):
             usage=usage,
             model=self.model,
             raw=response,
+            provider_blocks=_gemini_blocks(response),
         )
