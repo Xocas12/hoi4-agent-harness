@@ -40,6 +40,7 @@ LLMB|v5|diplo|k=<kind>|tag=<X>|other=<Y>|on=<0 or 1>
 | `peace` | a winner / a loser | peace conference began: X (a winner) and Y (a loser) | peace conference ended: ... |
 | `supply_low` | the country (`other` optional) | X's army is short of supply | X's army is supplied again |
 | `encircled` | the country whose units are cut off (`other` optional: who did it) | X has units encircled | X's encircled units are free or gone |
+| `at_peace` | the country that is at war with nobody now (on_peace; no `other`) | X made peace: at war with nobody now | (same) |
 
 The harness's own country reads as "you" in these texts ("you got military access through HUN").
 
@@ -51,6 +52,16 @@ of the rest by kind. Faction changes and peace conferences come first, then guar
 encirclement rank with faction changes when they are about the AI's own country, and low
 otherwise. Faction joins, pacts and guarantees are key events: they can wake a turn to speak
 first (`initiative._KEY_NOTE`).
+
+Print a line when the relation changes (it starts or ends), not on every check. The harness
+keeps one item per `k`, `tag` and `other`: a line in the same state again is not news, and a
+line in the other state replaces the item (`supplied again` replaces `short of supply`). So a
+weekly `supply_low` check that logs every week costs nothing, but logs no "since when" either.
+
+The war ledger (the State of the war's "Wars between other countries" line) also reads two of
+them: `peace` with `on=0` ends the war of its two countries, and `at_peace` (1.20's `on_peace`,
+ROOT the country) ends every war between others that country was in. Without them a white peace
+between two other countries is not seen, and the war stays listed from when it began.
 
 The same text again within three game days is one item. A line stamped more than a day before
 the newest one read means a save was loaded, so items after that day are dropped.

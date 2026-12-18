@@ -129,15 +129,15 @@ def test_391_the_state_of_the_war_lists_wars_between_other_countries():
     p = _feed([SOV_FIN, ITA_GRE, GRE_FALLS, JAP_INS, JAP_USA])
     text = p.war_text()
     line = next(ln for ln in text.splitlines() if ln.startswith("- Wars between other countries: "))
-    assert line.startswith("- Wars between other countries: JAP declared war on USA (since 1942-06-03, ")
-    assert "ITA declared war on GRE (since 1940-10-07, 20 months ago, GRE has since capitulated)" in line
-    assert "SOV declared war on FIN (since 1940-03-17, 2 years ago)" in line
+    assert line.startswith("- Wars between other countries: JAP declared war on USA (began 1942-06-03, ")
+    assert "ITA declared war on GRE (began 1940-10-07, 20 months ago, GRE has since capitulated)" in line
+    assert "SOV declared war on FIN (began 1940-03-17, 2 years ago)" in line
 
 
 def test_391_a_declaration_again_long_after_is_a_new_war_dated_by_it():
     p = _feed([SOV_FIN, GER_SOV, FIN_SOV])
     line = next(ln for ln in p.war_text().splitlines() if ln.startswith("- Wars between"))
-    assert "FIN declared war on SOV (since 1941-05-26, today)" in line
+    assert "FIN declared war on SOV (began 1941-05-26, today)" in line
     assert "SOV declared war on FIN" not in line
     assert "FIN" in next(ln for ln in p.war_text().splitlines() if ln.startswith("- Also fighting"))
 
@@ -162,8 +162,8 @@ def test_391_every_prompt_kind_carries_the_wars_elsewhere_and_the_world_news(tmp
         prompts["quick"] = r.quick_session.prompts[-1]
     assert {"chat", "speak", "plan"} <= set(prompts)
     for role, prompt in prompts.items():
-        assert "ITA declared war on GRE (since 1940-10-07, 4 weeks ago)" in prompt, role
-        assert "SOV declared war on FIN (since 1940-03-17" in prompt, role
+        assert "ITA declared war on GRE (began 1940-10-07, 4 weeks ago)" in prompt, role
+        assert "SOV declared war on FIN (began 1940-03-17" in prompt, role
         assert "## World news" in prompt, role
         assert "HUN joined your faction (wuw_HUN_news_events.2)" in prompt, role
 
@@ -173,10 +173,10 @@ def test_391_every_prompt_kind_carries_the_wars_elsewhere_and_the_world_news(tmp
 
 def test_391_other_countries_news_windows_are_news_with_their_titles(tmp_path):
     notes = [t for _d, t in _news(tmp_path, [NEWS_33, NEWS_12, NEWS_15, NEWS_5], _events())]
-    assert notes == ["news: 'USSR Occupies Eastern Poland' (news.33, SOV)",
-                     "news: 'FIN Rejects Soviet Demands' (news.12, SOV)",
-                     "news: 'Second Vienna Award' (news.15, HUN)",
-                     "news: 'JAP Demands French Indochina' (news.5, JAP)"]
+    assert notes == ["news: 'USSR Occupies Eastern Poland' (news.33)",
+                     "news: 'FIN Rejects Soviet Demands' (news.12)",
+                     "news: 'Second Vienna Award' (news.15)",
+                     "news: 'JAP Demands French Indochina' (news.5)"]
 
 
 def test_391_a_capitulation_window_of_any_country_reaches_the_state_of_the_war(tmp_path):
@@ -283,7 +283,7 @@ def test_391_a_full_feed_shows_the_most_important_first_and_counts_the_rest():
     body = [ln for ln in text.splitlines() if ln.startswith("- ")]
     assert len(body) == world_news.SHOWN + 1
     assert body[0].endswith("HUN joined your faction (wuw_HUN_news_events.2)")
-    assert body[1].startswith("- [1939-10-28, 1 day ago] news: news.928 (SOV)")
+    assert body[1].startswith("- [1939-10-28, 1 day ago] news: news.928")
     more = 29 - world_news.SHOWN
     assert body[-1] == f"- +{more} more, older or less important ({more} news windows)"
 
@@ -332,7 +332,7 @@ def test_391_a_harness_started_mid_game_backfills_the_world_news(tmp_path):
     assert _shown(p) == ""
     p.backfill()
     assert "SOV declared war on FIN" in p.war_text()
-    assert "news: 'FIN Rejects Soviet Demands' (news.12, SOV)" in _shown(p)
+    assert "news: 'FIN Rejects Soviet Demands' (news.12)" in _shown(p)
 
 
 def test_391_a_save_loaded_from_before_the_news_forgets_it():
@@ -353,7 +353,7 @@ def test_391_without_a_fast_path_the_tick_feeds_the_world_news(tmp_path, monkeyp
     r.tick()
     shown = r._tree_text("chat")
     assert "HUN joined your faction" in shown
-    assert "news: 'JAP Demands French Indochina' (news.5, JAP)" in shown
+    assert "news: 'JAP Demands French Indochina' (news.5)" in shown
 
 
 # --- 9: Lately elsewhere ----------------------------------------------------------------------------------

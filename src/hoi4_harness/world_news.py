@@ -48,6 +48,9 @@ SECTION = "## World news"
 TITLE = SECTION + " (live from the game log; what other players see too)"
 #: Items one prompt shows; the rest are counted by kind.
 SHOWN = 14
+#: Of those, the country's own events and the tick's notes shown at most (OWN_KINDS).
+OWN_SHOWN = 4
+OWN_KINDS = frozenset({"own", "note"})
 #: Items kept at most (the oldest of the least important go first, counted in ``dropped``).
 KEPT = 400
 #: Ranks, most important first.
@@ -89,6 +92,8 @@ DIPLO = {
               "peace conference ended: {a} (a winner) and {b} (a loser)", "peace"),
     "supply_low": ("{a_s} army is short of supply", "{a_s} army is supplied again", "supply"),
     "encircled": ("{a} {has} units encircled", "{a_s} encircled units are free or gone", "supply"),
+    "at_peace": ("{a} made peace: at war with nobody now", "{a} made peace: at war with nobody now",
+                 "peace"),
 }
 _DIPLO_RANK = {"treaty": R_TREATY, "access": R_GOVERNMENT, "faction": R_FACTION, "peace": R_FACTION,
                "supply": R_GOVERNMENT}
@@ -129,6 +134,12 @@ _JOIN_TITLE = re.compile(r"\bjoins?\b.*\b(?:faction|axis|allies|comintern|allian
                          r"entente|initiative)\b|\bsigns the tripartite\b", re.I)
 #: The capitulation window (CapitulationEvents.txt: "[Root.GetName] has capitulated").
 CAPITULATED = "country_capitulated.0"
+#: Country events that ask the faction leader to take a country in: generic.2 ("[From.GetNameDefCap]
+#: seeks to join the [Root.GetFactionName]", Generic.txt) and WW_hungary.26 ("... Wishes to Join
+#: Our Faction"); others by their title. The mod logs ROOT (the leader), not FROM (who asked), so
+#: the joiner is not named (review of #392: rehearsal 5's two requests GER answered).
+JOIN_REQUESTS = frozenset({"generic.2", "WW_hungary.26"})
+_REQUEST_TITLE = re.compile(r"\b(?:seeks?|wishes|asks?|requests?) to join\b|\bjoin our faction\b", re.I)
 
 
 @dataclass
@@ -140,6 +151,10 @@ class Item:
     key: str
     tags: tuple[str, ...] = ()
     count: int = 1
+    #: A relation's latest state (a ``diplo`` line): the key has no day and no ``on``, and a new
+    #: line about the same relation replaces the item instead of adding one (review of #392:
+    #: a weekly ``supply_low`` filled the section).
+    state: bool = False
 
 
 def _iso(y, m, d) -> str:
@@ -191,6 +206,13 @@ def _whose(tag: str, me: str) -> str:
 
 def _major(*tags) -> bool:
     return any(t in MAJORS for t in tags)
+
+
+def _names_major(title: str) -> bool:
+    """A news title names a major by its English name ("Germany Breaks Molotov-Ribbentrop Pact")."""
+    from .chat_facts import mentions
+
+    return any(t in MAJORS for _w, tags in mentions(title) for t in tags)
 
 
 # --- event titles ---------------------------------------------------------------------------
@@ -258,18 +280,24 @@ def event_item(ident: str, n: int, tag: str, me: str, events=None, day: str = ""
         return Item(day, "faction", f"{_who(joiner, me)} joined {_whose(leader, me)} faction ({ident})",
                     R_FACTION, f"join|{joiner}|{leader}", (joiner, leader))
     if title and _JOIN_TITLE.search(title) and _is_news(events, ident):
-        return Item(day, "faction", f"news: '{title}' ({ident}, {tag}): a country joined a faction",
-                    R_FACTION, f"ev|{ident}|{tag}", (tag,))
+        return Item(day, "faction", f"news: '{title}' ({ident}): a country joined a faction",
+                    R_FACTION, f"ev|{ident}|{day}")
     if tag == me:
         # Its own windows, worded as before (event_steer.Events.line).
         text = (events.line(ident, n, tag) if events is not None
                 else f"event {ident}: you took option {n}")
-        rank = R_NEWS if _is_news(events, ident) else R_OWN
-        return Item(day, "own", text, rank, f"own|{ident}|{n}", (tag,))
-    shown = f"'{title}'" if title else ident
-    text = f"news: {shown} ({ident}, {_who(tag, me)})" if title else f"news: {ident} ({_who(tag, me)})"
-    rank = R_NEWS if not _major(tag) or tag == me else R_GOVERNMENT
-    return Item(day, "news", text, rank, f"ev|{ident}|{tag}", (tag,))
+        if ident in JOIN_REQUESTS or (title and _REQUEST_TITLE.search(title)):
+            return Item(day, "faction", text + " (a country asked to join your faction; the log does "
+                        "not say which)", R_FACTION, f"req|{ident}|{day}", (tag,))
+        if not _is_news(events, ident):
+            return Item(day, "own", text, R_OWN, f"own|{ident}|{n}", (tag,))
+    # A World News window is sent to every country, and the mod logs the one that answered it
+    # first: the line's tag is not the news's subject (review of #392: "The Fall of Moscow" came
+    # with BEL, "The Fall of Paris" with AFG). Not named, and not ranked by it: a window ranks
+    # higher when its title names a major.
+    shown = f"'{title}' ({ident})" if title else ident
+    rank = R_GOVERNMENT if title and _names_major(title) else R_NEWS
+    return Item(day, "news", f"news: {shown}", rank, f"ev|{ident}|{day}")
 
 
 # --- one line -------------------------------------------------------------------------------
@@ -317,10 +345,10 @@ def parse(line: str, me: str, events=None) -> list[Item]:
         group = what[2]
         rank = _DIPLO_RANK[group]
         if group == "supply":
-            rank = R_FACTION if a == me else R_NEWS
+            rank = R_FACTION if a == me and on else R_NEWS
         elif group == "access" and me in (a, b):
             rank = R_TREATY
-        return [Item(day, group, text, rank, f"diplo|{f.get('k')}|{a}|{b}|{int(on)}|{day}", (a, b))]
+        return [Item(day, group, text, rank, f"diplo|{f.get('k')}|{a}|{b}", (a, b), state=True)]
     if kind != "evt":
         return []
     b, code = f.get("other", "").upper(), f.get("kind", "")
@@ -411,8 +439,13 @@ class WorldNews:
 
     def note(self, day: str | None, text: str) -> Item | None:
         """A news note the tick read (the plugins' parsers: justifications, spies, volunteers, the
-        focus moving on). A war note is the State of the war's; a note already in the feed is not
-        added again."""
+        focus moving on, its own losses). A war note is the State of the war's; a note already in
+        the feed is not added again.
+
+        A note is never taken for a save loaded (review of #392): the tick reads the log a second
+        or more behind the perception thread, and its date can stand still (#362), so a note dated
+        before ``self.day`` is lag, not another timeline. The notes are mostly the country's own
+        bookkeeping, so they rank last (R_OWN) and at most OWN_SHOWN of them are shown."""
         text = str(text or "").strip()
         if not text or text.startswith(("war:", "world news:")):
             return None
@@ -420,16 +453,21 @@ class WorldNews:
         with self._lock:
             if any(it.text == text for it in self.items.values()):
                 return None
-            item = Item(iso, "note", text, R_GOVERNMENT if self.tag in text or "you" in text else R_NEWS,
-                        f"note|{text}")
-            return item if self._add(item) else None
+            item = Item(iso, "note", text, R_OWN, f"note|{text}")
+            return item if self._add(item, reload=False) else None
 
-    def _add(self, item: Item) -> bool:
+    def _add(self, item: Item, reload: bool = True) -> bool:
         if item.day:
-            if self.day and _days(item.day, self.day) > RELOAD_DAYS:
+            if reload and self.day and _days(item.day, self.day) > RELOAD_DAYS:
                 self._rewind(item.day)
             self.day = max(self.day, item.day)
         known = self.items.get(item.key)
+        if known is not None and item.state:
+            # A relation's new state replaces the old one; the same state again is no news.
+            if known.text == item.text:
+                return False
+            self.items[item.key] = item
+            return True
         if known is not None:
             # The same window again (an ace promoted 79 times): counted, dated by the newest.
             if item.kind == "own":
@@ -438,8 +476,13 @@ class WorldNews:
             return False
         # The same words within a few days: DEN's ruling party logged three times one evening is
         # one change; three countries joining a faction one after another are counted (x3).
-        for other in self.items.values():
+        for k, other in list(self.items.items()):
             if other.text == item.text and abs(_days(other.day, item.day)) <= 3:
+                if other.kind == "note" and item.kind != "note":
+                    # The tick's note of a line the perception thread reads late: the line's
+                    # item (its kind and rank) replaces it.
+                    del self.items[k]
+                    break
                 if item.kind == "faction":
                     other.count += 1
                     other.day = max(other.day, item.day)
@@ -479,11 +522,16 @@ class WorldNews:
             return ""
         today = iso_day(today) or self.day or None
         lines = [TITLE]
-        for it in items[:shown]:
+        # The country's own events and notes: at most OWN_SHOWN, so they never crowd out what the
+        # rest of the world did (review of #392: 12 of 14 lines were its own losses and focuses).
+        own = [it for it in items if it.kind in OWN_KINDS]
+        first = {id(it) for it in own[:OWN_SHOWN]}
+        visible = [it for it in items if it.kind not in OWN_KINDS or id(it) in first]
+        for it in visible[:shown]:
             when = it.day + (f", {ago(it.day, today)}" if ago(it.day, today) else "") if it.day else ""
             times = f" (x{it.count})" if it.count > 1 else ""
             lines.append(f"- {'[' + when + '] ' if when else ''}{it.text}{times}")
-        rest = items[shown:]
+        rest = visible[shown:] + own[OWN_SHOWN:]
         if rest:
             counts: dict[str, int] = {}
             for it in rest:

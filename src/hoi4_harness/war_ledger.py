@@ -62,7 +62,9 @@ RULE = ("Anyone not named here is not at war with you. What you know from histor
         "so say you don't know or haven't heard. "
         "Who started a war is what its line here says (you declared, they declared, which side "
         "attacks); where it says nothing, don't say who started it. Say how long ago something "
-        "was from the age given beside its date.")
+        "was from the age given beside its date. A war between other countries is listed from "
+        "when it began; a peace between them shows here only as a capitulation, a peace "
+        "conference or a new declaration, so one that began long ago may be over: hedge.")
 #: How many fronts the progress lines name, and the title they go under. They come from the front
 #: history the observer keeps from the saves (frontreport.py): the provinces of the enemy's land we
 #: hold and of ours it holds, so our own map, never an enemy number.
@@ -176,7 +178,7 @@ def _others_line(others, capitulated: dict[str, str], today: str | None) -> str:
         extra = "".join(f", {t} has since capitulated" for t in _order(fallen)[:3])
         major = any(t in MAJORS for t in [a, *targets])
         entries.append((not major, how != "declared", _neg_day(day),
-                        f"{text} (since {with_age(day, today)}{extra})"))
+                        f"{text} (began {with_age(day, today)}{extra})"))
     entries.sort()
     shown = [e[-1] for e in entries[:OTHERS_NAMED]]
     more = len(entries) - len(shown)
@@ -311,6 +313,21 @@ class WarLedger:
                 # diplomacy_claims' line: every declaration of war anywhere (``for`` the reader).
                 if f.get("for", me).upper() == me and f.get("tag") and f.get("target"):
                     self._event({"tag": f["tag"], "other": f["target"], "kind": "1"}, day)
+            elif kind == "diplo" and f.get("for", me).upper() == me:
+                # docs/llmb-diplo.md: a peace conference that ended (``peace``, on=0) ends the war
+                # of its two sides; ``at_peace`` (on_peace: the country is at war with nobody now)
+                # ends every war between others it was in. Review of #392: SOV-FIN was shown as
+                # going on 14 months after the Winter War ended.
+                other = f.get("other", "").upper()
+                if f.get("k") == "peace" and f.get("on") == "0" and tag and other:
+                    self._peace(tag, other)
+                elif f.get("k") == "at_peace" and f.get("on", "1") != "0" and tag:
+                    self._peace(tag)
+
+    def _peace(self, a: str, b: str | None = None) -> None:
+        """The wars between others of ``a`` (with ``b`` only, when given) are over."""
+        self.others = {k: v for k, v in self.others.items()
+                       if not (a in k and (b is None or b in k))}
 
     def _rewind(self, day: str) -> None:
         """A save from ``day`` was loaded: forget what the ledger learned after it. Facts from
@@ -371,6 +388,10 @@ class WarLedger:
                     del self.others[pair]
                     self.others[(a, b)] = (day, "declared")
             return
+        if code == "35" and a and b:
+            self._peace(a, b)               # a peace conference ended: winner a, loser b
+        elif code == "23" and b:
+            self._peace(b)                  # an annexed country fights no war any more
         text = {"23": "{a} annexed {b}", "24": "{a} became a subject of {b}",
                 "25": "{a} joined {b}'s faction"}.get(code)
         if text and a and b:
