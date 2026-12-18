@@ -111,13 +111,21 @@ def place_folded(game: Rect, width: int, height: int, started: bool) -> tuple[in
     return x, max(game.top, y)
 
 
+#: The most a running clock moves between two reads of the game date, in _day units (about four
+#: months): the date file can lag the clock by weeks at speed 5, a lobby switching to a later
+#: bookmark or save jumps by more (#366).
+START_STEP = 4 * 32
+
+
 class StartFold:
     """The panel is folded until the game's clock first moves in this session (#366).
 
     ``step(date)`` takes the game date as the responders last wrote it (chat.ChatLog.game_date,
     from ``game_date.json``, which play_session deletes at session start) and returns True once:
     the first time that date is later than the one read before it, when the panel should open.
-    A date that goes back (a stale file, another save loaded) is only the new baseline. After
+    A date that goes back (a stale file, another save loaded), or jumps ahead by more than a running
+    clock moves between two reads (START_STEP: a later bookmark or save built in the lobby), is
+    only the new baseline. After
     the person folds or opens the panel by hand (``by_hand``), nothing opens it automatically."""
 
     def __init__(self):
@@ -134,7 +142,7 @@ class StartFold:
         day = _day(date)
         if day is None:
             return False
-        if self.last is not None and day > self.last:
+        if self.last is not None and 0 < day - self.last <= START_STEP:
             self.started = True
             return not self.hand
         self.last = day
@@ -336,6 +344,7 @@ class Overlay:  # pragma: no cover - needs a display
         self.last_key = False
         self.show_alerts = False
         self.ticks = 0
+        self.placed = False
         self._stamp = None
         self._column_stamp = None
 
@@ -403,9 +412,10 @@ class Overlay:  # pragma: no cover - needs a display
 
         # Folded until the game's clock moves: the open panel covers the Load screen (#366).
         self.start = StartFold()
-        self.set_folded(True, by_hand=False)
-        root.update_idletasks()
-        root.geometry(f"{self.tab.winfo_reqwidth() + 4}x{self.tab.winfo_reqheight() + 4}+40+40")
+        self.set_folded(True, by_hand=False)     # placed on the game window when there is one
+        if not self.placed:
+            root.update_idletasks()
+            root.geometry(f"{self.tab.winfo_reqwidth() + 4}x{self.tab.winfo_reqheight() + 4}+40+40")
         root.after(POLL_MS, self.tick)
 
     # --- state -------------------------------------------------------------------------
@@ -575,6 +585,7 @@ class Overlay:  # pragma: no cover - needs a display
             w, h = WIDTH, HEIGHT
             x, y = place(rect, WIDTH, HEIGHT)
         self.root.geometry(f"{w}x{h}+{x}+{y}")
+        self.placed = True
 
     def tick(self) -> None:
         try:

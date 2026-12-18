@@ -244,3 +244,24 @@ def test_366_overlay_keeps_a_hand_choice_made_before_the_start(tmp_path, monkeyp
     _date(tmp_path, "1936-01-02")
     _ticks(overlay)
     assert overlay.folded
+
+
+def test_366_a_jump_ahead_in_the_lobby_is_only_a_new_baseline():
+    from hoi4_harness.chat_overlay import StartFold
+
+    start = StartFold()
+    assert start.step("1936-01-01") is False         # the lobby builds the 1936 history
+    assert start.step("1939-08-14") is False         # a later bookmark or save, clock not moving
+    assert not start.started
+    assert start.step("1939-08-15") is True          # the clock moves
+    late = StartFold()
+    late.step("1936-01-01")
+    assert late.step("1936-03-20") is True           # a date file weeks behind a speed-5 clock
+
+
+def test_366_overlay_first_appears_on_the_game_window_not_the_top_left(tmp_path, monkeypatch):
+    overlay, _ = _overlay(tmp_path, monkeypatch)
+    assert overlay.root.geometries
+    assert not any(g.endswith("+40+40") for g in overlay.root.geometries)
+    w, h, x, y = (int(v) for v in overlay.root.geometries[-1].replace("x", "+").split("+"))
+    assert y > 80                                    # clear of the top bar from the first frame
