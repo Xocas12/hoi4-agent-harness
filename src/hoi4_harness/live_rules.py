@@ -29,7 +29,9 @@ An answer is judged at least once before such a line can discard it (#357): in a
 line comes every few game hours, faster than the responder's tick, and every answer used to go
 stale before any tick saw it, so no rule asked of the game ever fired. A fresh answer counts
 whatever lines came after it until one :meth:`LiveRules.tick` has judged with it (only
-:data:`RECHECK_HOURS` bounds it); from then on the lines make it stale as before.
+:data:`RECHECK_HOURS` bounds it); from then on the lines make it stale as before. An answer a
+rule needs together with another still to come stays fresh for it until that one arrives (a
+rule with two game conditions would otherwise re-ask one or the other for ever).
 
 Fog: the harness learns only true or false for conditions in the vetted ``baked.CONDITIONS``
 vocabulary, and only the model's own top-bar numbers. Nothing reads the world tree or the save.
@@ -405,8 +407,8 @@ class LiveRules:
         with self._lock:
             hour = self.facts.get("hour")
             known = self._known()
-            # this pass judges with every fresh answer it can use: later lines may discard them
-            self.unjudged -= set(known)
+            #: answers a rule still waiting on another probe used: they stay fresh for it
+            waiting: set[str] = set()
             # the rule probed longest ago asks first, so PROBES_PER_DAY cannot starve one rule
             order = sorted(self.rules.items(), key=lambda kv: (
                 (self.state.get(kv[0]) or {}).get("probed_at") is not None,
@@ -427,8 +429,14 @@ class LiveRules:
                     st["last_fire"] = hour
                     fired.append(rid)
                     self.fired.append((rid, hour))
-                elif value is None and deciding and hour is not None:
-                    probed = self._probe(rid, st, sorted(deciding), hour) or probed
+                elif value is None and deciding:
+                    waiting |= self._items(rule) & set(known)
+                    if hour is not None:
+                        probed = self._probe(rid, st, sorted(deciding), hour) or probed
+            # this pass judged with every fresh answer it could use: later lines may discard
+            # them, except those a rule needs together with an answer still to come (bounded by
+            # RECHECK_HOURS): in a war an evt line comes between any two answers
+            self.unjudged -= set(known) - waiting
             if fired or probed:
                 self.save()
         for rid in fired:
@@ -437,6 +445,16 @@ class LiveRules:
             except Exception as exc:  # noqa: BLE001 - a failed send is logged, the rule stays fired
                 self._log(f"live rule {rid}: could not send its orders ({type(exc).__name__}: {exc})")
         return fired
+
+    @staticmethod
+    def _items(rule: dict) -> set[str]:
+        """The op 25 items ``rule``'s condition reads."""
+        out = set()
+        for atom, value in _atoms(rule.get("when", {"always": True})):
+            item = atom_item(atom, value) if atom in GAME_ATOMS else None
+            if item is not None:
+                out.add(item)
+        return out
 
     def _probe(self, rid: str, st: dict, items: list[str], hour: int) -> bool:
         """Queue at most one probe for ``rid``; True when one went out."""

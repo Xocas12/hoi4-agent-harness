@@ -162,3 +162,23 @@ def test_357_say_writes_each_line_whole_from_many_threads():
         th.join()
     got = out.getvalue().split("\n")
     assert got[-1] == "" and sorted(got[:-1]) == sorted(lines)
+
+
+def test_357_a_rule_with_two_game_conditions_fires_when_evts_come_between_its_answers(tmp_path):
+    # the first answer must not be spent while the rule still waits for the second: in a war an
+    # evt line comes between every two answers, and the rule would re-ask one or the other forever
+    rig = Rig(tmp_path)
+    rig.rules.add({"id": "both", "when": {"all": [{"at_war_with": "ENG"}, {"at_war_with": "NOR"}]},
+                   "do": [ORDER]})
+    rig.lines(state_line(1))
+    rig.rules.tick()
+    first = rig.probes[-1][0]
+    rig.rules.answer(first, 1)
+    rig.lines(state_line(2))
+    assert rig.rules.tick() == []                   # the other one is asked now
+    second = rig.probes[-1][0]
+    assert second != first
+    rig.rules.answer(second, 1)
+    rig.lines(evt_line(3))                          # a war event between the two answers' use
+    assert rig.rules.tick() == ["both"]
+    assert len(rig.probes) == 2
