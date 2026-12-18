@@ -61,9 +61,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import alerts as alerts_mod
-from . import baked, tools, war_ledger
+from . import baked, chat_facts, tools, war_ledger
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import PLAYER_MAX_CHARS, REPEAT_LINES, bot_speak, drop_repeats, repeated_phrase, tidy
+from .frontreport import HISTORY_FILE as FRONT_HISTORY_FILE
 from .initiative import (
     KEY_ALERT_KINDS,
     KEY_MAX_AGE_DAYS,
@@ -211,7 +212,29 @@ UNSEEN_FACTS_RULE = (
     "folder or the chat shows. What you know from history is not this game: wars, alliances and "
     "surrenders go differently here. If it is not shown, hedge or say you'd have to check. What "
     "you said earlier in the chat may be out of date: check it against the State of the war "
-    "before you repeat it.")
+    "before you repeat it. What other countries did to each other (annexations, pacts, wars "
+    "between them) you know only from the State of the war's Lately elsewhere line and the news; "
+    "if it is not there, say you haven't heard. A line that states such a thing with nothing shown "
+    "behind it comes back to you once.")
+
+#: What a deal can mean in this game (audit features gap 5a). Rehearsal play: the person as POL
+#: bargains first ("danzig for no war", later "white peace?"), and nothing told the chat model what
+#: the game can carry out, so it could promise a negotiated peace HOI4 does not have.
+DEALS = (
+    "Deals: promise only what the game can do, or bluff knowing you can't. No war, or not yet: "
+    "you hold off with an avoid-war or befriend directive on them (it needs a planning turn, and "
+    "you can drop it later). Military access or docking rights: one side asks, the other accepts. "
+    "Help: volunteers or lend-lease. What the game cannot do: there is no negotiated or white "
+    "peace, and no border or state changes hands by agreement; a war ends only when one side "
+    "capitulates and a peace conference splits what it held. A demand for a state is a threat, "
+    "not a trade. Asked for any of that, say no, or bluff knowing you can't deliver. A deal you mean "
+    "to keep needs a planning turn (wants_plan_change), or it never happens. Never name a "
+    "directive or an order in the chat.")
+
+#: The plan summary is what the country means to do, not what has happened (audit chat-accuracy
+#: gap 5): the first speak turn of rehearsal 3 had only the summary and said "france down".
+SUMMARY_LABEL = ("Your plan's summary (what you intend; none of it has happened unless the State of "
+                 "the war says so)")
 
 
 def _drop_section(text: str, title: str) -> str:
@@ -429,6 +452,10 @@ class Responder:
         self._tree_at = float("-inf")
         self._consumer: threading.Thread | None = None
         self._tier_sid: dict[str, object] = {}
+        #: Per role, the facts its last prompt showed (chat_facts.py checks a line against them),
+        #: and the front history read for the progress lines (file mtime, FrontHistory).
+        self._facts: dict[str, str] = {}
+        self._fronts: tuple | None = None
         self._stopping = threading.Event()
         self._probe_offset = 0
         self._probe_lock = threading.Lock()
@@ -520,6 +547,7 @@ class Responder:
             "would (\"you're about to fold\"). Never mention files, rules, orders, tools or this "
             "setup in the chat: the others only see a player.\n"
             + UNSEEN_FACTS_RULE + "\n"
+            + DEALS + "\n"
             f"Chat: a message goes to {'person, ' if self.person else ''}global (everyone reads it), "
             "a country tag (a private line) or faction:<id> (your faction's members), at most "
             f"{PLAYER_MAX_CHARS} characters. Talk binds nothing, what you do counts; others may bluff "
@@ -941,22 +969,29 @@ class Responder:
         parts = []
         self._tier_sid.pop(role, None)
         war = ""
+        shown: list[str] = []
         if self.perception is not None:
             situation = self.perception.situation_text(role)
             if situation:
                 parts.append(situation)
+                shown.append(situation)
             # Built now, in this thread, from the perception thread's ledger (#371): a stalled tick
             # froze the INDEX for 40-60 game days on 12-18, and GER filled the gap from history.
             war = self.perception.war_text()
+            if war and role != "plan" and hasattr(self, "_fronts"):   # the plan brief has the report
+                war = war_ledger.with_fronts(war, self._front_lines())
+            shown.append(war)
         if tree is not None:
             try:
                 self._tree_seen[role] = tree.read_point()
             except AttributeError:
                 self._tree_seen.pop(role, None)
             index = tree.index_text(role)
+            shown.append(index)
             changed = tree.changes_since(role)
             if changed:
                 parts.append("Changed since you last looked:\n" + changed)
+                shown.append(changed)
             if war:
                 index = _drop_section(index, war_ledger.SECTION)       # the live block replaces the tree's
             if index or war:
@@ -975,9 +1010,43 @@ class Responder:
             index = self.tree_dir / "INDEX.md"
             if index.exists():
                 parts.append("Read INDEX.md first (it is in your working folder).")
+                try:
+                    shown.append(index.read_text(encoding="utf-8"))
+                except OSError:
+                    pass
             else:
                 parts.append(NO_PICTURE)
+        # What this turn was shown in full (a tier A diff sends less, but the session saw the rest
+        # before): what a line's world claims are checked against (chat_facts.py).
+        facts = getattr(self, "_facts", None)
+        if facts is not None:
+            if self.perception is None and tree is None:
+                facts.pop(role, None)       # the model reads its folder: what it saw is not known
+            else:
+                facts[role] = "\n".join(t for t in shown if t)
         return "\n\n".join(parts)
+
+    def _front_lines(self) -> list[str]:
+        """How the fronts with the enemies we fight moved, from the front history in the run dir
+        (war_ledger.front_lines). [] without one or on any error: it is a help, never a blocker."""
+        ledger = getattr(self.perception, "ledger", None)
+        path = self.run_dir / FRONT_HISTORY_FILE
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return []
+        try:
+            if self._fronts is None or self._fronts[0] != mtime:
+                from .frontreport import FrontHistory
+
+                history = FrontHistory(path)
+                history._vet()               # a file from before this campaign is not read (#376)
+                self._fronts = (mtime, history)
+            today = getattr(ledger, "day", "") or self._now_date() or ""
+            return war_ledger.front_lines(self._fronts[1], ledger.fighting(), today)
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"responder {self.tag}: front lines: {type(exc).__name__}: {exc}")
+            return []
 
     def _session_for(self, role: str):
         return {"chat": self.chat_session, "speak": self.speak_session,
@@ -1098,7 +1167,7 @@ class Responder:
             f"New messages for {self.tag}. {_today_line(today)}\n" + "\n".join(lines)
             + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
-            + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}")
+            + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}")
         focus = self._answer_first(waking)
         tail = (f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
                 "the faction channel they used): whoever wrote to you gets a line back, short, as "
@@ -1190,16 +1259,48 @@ class Responder:
             + ("\n\nThe chat you can see (newest last):\n" + "\n".join(self._history()) if visible
                else "\n\nNobody has said anything in the chat yet. Someone has to go first.")
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
-            + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}"
+            + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}"
             + ("\n\n" + tree if tree else "")
             + "\n\nSay what a player in your seat would say now, to whoever should hear it: "
               f"{self._audience()}. Don't repeat what you already said in the chat above. "
+              + self._enemy_person_line()
+              + "Never name your own next operation or target, unless as a deliberate bluff. "
               "messages [] only if there is really nothing worth saying. Reply with the JSON object.")
+
+    def _person_relation(self) -> tuple[bool | None, str]:
+        """Whether we are at war with the person's country, and since when ('' unknown), from the
+        live ledger; (False, 'capitulated on <day>') once it gave in. (None, '') without a person
+        or a ledger, or before the ledger knows."""
+        ledger = getattr(self.perception, "ledger", None) if self.perception is not None else None
+        if not self.person or ledger is None:
+            return None, ""
+        try:
+            if self.person in ledger.capitulated:
+                return False, f"capitulated on {ledger.capitulated[self.person]}"
+            at_war = ledger.at_war_with(self.person)
+            since = ledger.since.get(self.person, "") if at_war else ""
+        except (AttributeError, TypeError):
+            return None, ""
+        return at_war, since
+
+    def _enemy_person_line(self) -> str:
+        """For a speak turn while at war with the person (audit chat-accuracy gap 6): a line aimed at
+        them, not a world summary. On 12-18 the one unprompted line to the person was a war
+        bulletin and the answer was "shut up"."""
+        at_war, _since = self._person_relation()
+        if not at_war:
+            return ""
+        return ("The person is your enemy: if you write to them, aim the line at them (a demand, a "
+                "threat or an offer about the war between you), not a rundown of the war elsewhere. ")
 
     def _audience(self) -> str:
         who = []
         if self.person:
-            who.append(f"person (they play {self.person})")
+            at_war, since = self._person_relation()
+            rel = ("" if at_war is None else f", at war with you since {since}" if at_war and since
+                   else ", at war with you" if at_war else f", {since}" if since
+                   else ", not at war with you")
+            who.append(f"person (they play {self.person}{rel})")
         who += [f"{t} (another LLM-played country)" for t in self.llm_tags]
         who += [f"{c} (your faction)" for c in self.factions.of(self.tag)]
         who += ["any other country by its tag", "global (everyone)"]
@@ -1238,8 +1339,14 @@ class Responder:
             return result
         self._mark_read("speak")
         answer = _parse_answer(reply) or {"messages": [], "wants_plan_change": False}
-        result.sent, result.refused = self._send_own(answer.get("messages"), (), reply_ids={})
-        self._fix_once(self.speak_session, result, (), lambda: self.speak_deadline_s, reply_ids={})
+        # What the turn showed: the tree's facts, the reasons and the news (chat_facts.py).
+        facts = self._facts.get("speak")
+        if facts is not None:
+            facts = "\n".join([facts, *(str(r) for r in reasons), baked.since_you_looked(list(notes))])
+        result.sent, result.refused = self._send_own(answer.get("messages"), (), reply_ids={},
+                                                     facts=facts)
+        self._fix_once(self.speak_session, result, (), lambda: self.speak_deadline_s, reply_ids={},
+                       facts=facts)
         if answer.get("wants_plan_change"):
             self.queue_plan("you asked for a planning turn when you took stock: "
                             + "; ".join(reasons[:4]))
@@ -1250,13 +1357,19 @@ class Responder:
             self._log(f"responder {self.tag}: speak turn: chose to say nothing")
         return result
 
+    def _heard(self) -> list[str]:
+        """The latest chat lines others wrote that this country can see (the chat prompt shows
+        the same HISTORY_LINES)."""
+        return [m.text for m in self.chat.log.visible_to(self.tag)[-HISTORY_LINES:]
+                if m.frm != self.tag]
+
     def _own_recent(self) -> list[str]:
         """This country's last REPEAT_LINES lines in the chat, to anyone (#350)."""
         mine = [m.text for m in self.chat.log.messages() if m.frm == self.tag]
         return mine[-REPEAT_LINES:]
 
     def _send_own(self, messages, replies_to, final: bool = False,
-                  reply_ids: dict | None = None) -> tuple[list, list]:
+                  reply_ids: dict | None = None, facts: str | None = None) -> tuple[list, list]:
         """Send ``messages`` through the initiative's budget (a line to a party in ``replies_to``
         is a reply and passes) and the chat policy. What was held back goes to the feedback the
         next prompt carries.
@@ -1269,10 +1382,19 @@ class Responder:
         ``reply_ids`` (#363): given, the chat log marks each line: a line to a party in
         ``replies_to`` is a reply (to that party's line id, from ``reply_ids``), any other line is
         the country's own. A speak turn and a plan job pass ``{}``: all their lines are its own,
-        so none of them ever counts as the answer the person is owed."""
+        so none of them ever counts as the answer the person is owed.
+
+        ``facts`` (a chat, quick or speak turn: what its prompt showed): a line that says a
+        country fell, annexed or joined a war with nothing in ``facts`` behind it (chat_facts.py)
+        is sent back once like a repeat; with ``final`` the clause is dropped, or the line hedged
+        when nothing else is left, so the reply still goes out."""
         from .chat import Refused
 
         date = self._now_date()
+        if facts is not None:
+            # What others told us is what a player may repeat (VOICE); our own earlier lines are
+            # not evidence (rehearsal 2's Baltic claim came back in rehearsal 3).
+            facts = "\n".join([facts, *self._heard()])
         # A player's line (#338): tidied (no sentence twice, cut at a sentence end), and refused
         # back to the model when it carries the harness's words or a holding stub.
         clean, voiced = [], []
@@ -1286,6 +1408,14 @@ class Responder:
                                           f"reads like a bot ({why}); say it as a player or drop it"))
                     self._log(f"responder {self.tag}: not sent (voice: {why}): {text[:160]}")
                     continue
+                claims = chat_facts.unsupported(text, facts, self.tag) if facts is not None else []
+                if claims and not final:
+                    voiced.append(Refused(str(item.get("to") or ""), text, chat_facts.note(claims)))
+                    self._log(f"responder {self.tag}: sent back (claims {claims}): {text[:160]}")
+                    continue
+                if claims:
+                    text = chat_facts.drop_unsupported(text, facts, self.tag) or chat_facts.hedge(text)
+                    self._log(f"responder {self.tag}: cut or hedged what nothing shown backs {claims}")
                 phrase = repeated_phrase(text, recent)
                 if phrase and not final:
                     voiced.append(Refused(str(item.get("to") or ""), text,
@@ -1391,12 +1521,14 @@ class Responder:
                 # first, and goes through the initiative's budget like a speak turn's (#323).
                 # No time to send a line back to the model: a repeat is cut down instead (#350).
                 can_fix = left() > self.quick_deadline_s + 5.0
+                facts = self._facts.get("chat")
                 result.sent, result.refused = self._send_own(answer.get("messages"), senders,
-                                                             final=not can_fix, reply_ids=reply_ids)
+                                                             final=not can_fix, reply_ids=reply_ids,
+                                                             facts=facts)
                 if can_fix:
                     self._fix_once(self.chat_session, result, senders,
                                    lambda: min(self.chat_deadline_s, left() - self.quick_deadline_s),
-                                   reply_ids=reply_ids)
+                                   reply_ids=reply_ids, facts=facts)
             owed = [p for p in senders if p == "person"
                     and not any(s.message.to == "person" for s in result.sent)]
             if answer is None:
@@ -1467,7 +1599,7 @@ class Responder:
             result.queued_plan = True
 
     def _fix_once(self, session, result: TurnResult, senders, deadline, shape=None,
-                  reply_ids: dict | None = None) -> None:
+                  reply_ids: dict | None = None, facts: str | None = None) -> None:
         """Send the lines that can be fixed (a bot's words, a repeated phrase) back to ``session``
         once; its second answer goes out with what still repeats dropped (#350). ``deadline``:
         the seconds the ask may take, read when it is needed; ``shape``: what turns the second
@@ -1485,7 +1617,7 @@ class Responder:
         if fixed:
             messages = fixed.get("messages")
             sent2, refused2 = self._send_own(shape(messages) if shape else messages, senders,
-                                             final=True, reply_ids=reply_ids)
+                                             final=True, reply_ids=reply_ids, facts=facts)
             result.sent += sent2
             result.refused = [r for r in result.refused if r not in fixable] + refused2
 
@@ -1526,12 +1658,13 @@ class Responder:
         result = TurnResult()
         left = deadline_s - (time.monotonic() - began)
         ids = {} if reply_ids is None else reply_ids
+        facts = self._facts.get("quick")
         result.sent, result.refused = self._send_own(messages, owed, final=left < QUICK_FIX_S,
-                                                     reply_ids=ids)
+                                                     reply_ids=ids, facts=facts)
         if left >= QUICK_FIX_S:
             self._fix_once(self.quick_session, result, owed,
                            lambda: max(3.0, deadline_s - (time.monotonic() - began)),
-                           shape=lambda ms: _quick_messages(ms, owed), reply_ids=ids)
+                           shape=lambda ms: _quick_messages(ms, owed), reply_ids=ids, facts=facts)
         return result.sent, result.refused
 
     # --- the plan job --------------------------------------------------------------------------
@@ -2014,7 +2147,15 @@ class Responder:
 
     def _may_speak(self) -> bool:
         """Not while a turn to speak first is queued or running, nor when the chat policy would
-        refuse every line anyway (its credits are spent): the call would buy nothing."""
+        refuse every line anyway (its credits are spent): the call would buy nothing. Nor, with a
+        perception, before it has read a stamp of this game (audit chat-accuracy gap 5; it reads
+        from the end of the log, so any stamp it has is this game's):
+        rehearsal 3's first speak ran 1 s after launch with no war block and no date, and told
+        everyone "france down"."""
+        p = self.perception
+        if p is not None and not getattr(p, "dating", True) \
+                and getattr(getattr(p, "situation", None), "stamp", None) is None:
+            return False
         with self._speak_lock:
             busy = self._speak is not None or (self._speak_thread is not None
                                                and self._speak_thread.is_alive())
