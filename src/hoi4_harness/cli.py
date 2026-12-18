@@ -910,7 +910,9 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
     log = ChatLog(Path(args.chat_file) if args.chat_file else None)
     chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
-    policy = Policy(run_dir, log)
+    # The session's LLM countries (play-ai passes them all): in a 1v1 the person's line to
+    # everyone wakes this country. Not given (a hand-started run): it may not be alone, so no.
+    policy = Policy(run_dir, log, llm_tags=sorted({*llm_tags, tag}) if llm_tags else None)
     link = None
     if args.live_channel and user is not None:
         try:
@@ -1076,7 +1078,19 @@ def cmd_chat_overlay(args: argparse.Namespace) -> int:
                spectate=True if getattr(args, "spectate", False) else None,
                parent_pid=getattr(args, "parent_pid", None),
                pid_file=Path(args.pid_file) if getattr(args, "pid_file", None) else None,
-               linger_s=LINGER_S if linger is None else float(linger) * 60)
+               linger_s=LINGER_S if linger is None else float(linger) * 60,
+               **overlay_countries(args))
+
+
+def overlay_countries(args: argparse.Namespace) -> dict:
+    """``chat-overlay --me/--ai``: ``{"me", "ais"}`` for chat_overlay.run, or {} when neither
+    was given (the panel then reads the registry and game.log as before)."""
+    me = (getattr(args, "me", None) or "").strip().upper() or None
+    ais = [t.strip().upper() for v in (getattr(args, "ai", None) or []) for t in v.split(",")
+           if t.strip()]
+    if me is None and not getattr(args, "ai", None):
+        return {}
+    return {"me": me, "ais": ais}
 
 
 def cmd_chat_gui(args: argparse.Namespace) -> int:
@@ -2992,6 +3006,11 @@ def build_parser() -> argparse.ArgumentParser:
                          help="exit once this process is gone (play-ai passes its own; #374)")
     overlay.add_argument("--pid-file", dest="pid_file", metavar="PATH",
                          help="follow only a live game of this session pids.json (play-ai's; #354)")
+    overlay.add_argument("--me", metavar="TAG",
+                         help="the country the person plays in this session (play-ai passes it); "
+                              "with --ai, the panel lists only these countries")
+    overlay.add_argument("--ai", action="append", metavar="TAG[,TAG]",
+                         help="the session's LLM countries (play-ai passes them); repeatable")
     overlay.add_argument("--linger", type=float, metavar="MIN",
                          help="started by hand: exit when no game window has been there for MIN "
                               "minutes after its game closed (10)")
