@@ -582,14 +582,23 @@ class Session:
         err = (self.dir / "overlay.err").open("a", encoding="utf-8")
         # The overlay ends with this session (#374): it exits once play-ai is gone, follows only
         # this session's game (pids.json), and sits in the kill-on-close job with the responders.
+        # It lists this session's countries, not the global registry's or the last game.log's,
+        # and with one AI country it opens on that country's channel.
         panel = self.spawn(
-            [str(overlay), "-m", "hoi4_harness.cli", "chat-overlay", "--to", "global",
+            [str(overlay), "-m", "hoi4_harness.cli", "chat-overlay", "--to", self.overlay_channel(),
              "--chat", str(self.chat), "--parent-pid", str(os.getpid()),
              "--pid-file", str(self.game_pids.path)]
+            + (["--me", self.me] if self.me else [])
+            + ["--ai", ",".join(self.ais)]
             + (["--spectate"] if self.spectate else []),
             stdout=err, stderr=subprocess.STDOUT, env=env, creationflags=flags)
         self.children.append(panel)
         self.job.add(panel)
+
+    def overlay_channel(self) -> str:
+        """The channel the panel opens on: the AI country's in a 1v1 (what the person types goes
+        to it), Everyone otherwise."""
+        return self.ais[0] if len(self.ais) == 1 else "global"
 
     def _written(self, tag: str) -> str:
         """What ``tag``'s responder wrote to its chat.out in this session."""

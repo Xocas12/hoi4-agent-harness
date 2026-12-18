@@ -92,8 +92,15 @@ AI.
 ## Talking to the LLM
 
 - The **chat panel** sits at the lower left of the game window. **Ctrl+Enter** (or click its
-  bottom line), type, **Enter** to send, **Esc** back to the map. Click the panel's title to pick
-  a country; Everyone is global chat.
+  bottom line), type, **Enter** to send, **Esc** back to the map. Against one LLM country the
+  panel opens on that country's channel, so what you type goes straight to it; against several
+  it opens on Everyone. Click the panel's title to pick another channel.
+- The panel lists only this session's countries: yours (marked "you") and the LLM ones. Countries
+  from earlier runs in the players registry, or the country you played in the last game, do not
+  show up.
+- Everyone is global chat. In a 1v1 a line to Everyone is a line to the LLM country: it answers,
+  and its answer shows on Everyone (and in its own channel). With several LLM countries a line to
+  Everyone wakes nobody; they read it at their next turn.
 - A reply usually comes within a minute (the bound is 60 s, #338). There are no "give me a moment"
   placeholders: one message, when it is ready.
 - It may write to you first when something happens (a war, a capitulation); if it stays quiet,

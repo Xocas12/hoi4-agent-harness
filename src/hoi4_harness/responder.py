@@ -1667,13 +1667,14 @@ class Responder:
         chat that missed 2 to 7 of their lines, and one was taken for the answer to a question it
         never saw."""
         from .chat import _norm
-        from .chat_policy import Policy
+        from .chat_policy import asked_by_person
 
         if not isinstance(messages, list):
             return messages
         asked = "person" in [_norm(str(p)) for p in job.reply_to]
+        llms = getattr(self.policy, "llm_tags", None)
         since = [m for m in self.chat.log.messages()
-                 if m.id > shown_id and Policy._asked_by_person(m, self.tag)] if asked else []
+                 if m.id > shown_id and asked_by_person(m, self.tag, llms)] if asked else []
         kept = []
         for item in messages:
             if isinstance(item, dict) and _norm(str(item.get("to") or "")) == "person" and (
@@ -1994,13 +1995,14 @@ class Responder:
 
     def _person_waiting(self) -> bool:
         """A line from the person that is unanswered, or came in the last PERSON_QUIET_S."""
-        from .chat_policy import Policy
+        from .chat_policy import asked_by_person
 
         try:
             if any(m.frm == "person" for m in self.chat.wakes(policy=self.policy)):
                 return True
             now = time.time()
-            return any(Policy._asked_by_person(m, self.tag) and now - m.ts < PERSON_QUIET_S
+            llms = getattr(self.policy, "llm_tags", None)
+            return any(asked_by_person(m, self.tag, llms) and now - m.ts < PERSON_QUIET_S
                        for m in self.chat.log.messages()[-50:])
         except (AttributeError, OSError, TypeError):
             return False

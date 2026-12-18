@@ -6,7 +6,10 @@ headless): which channels exist (Everyone, one per country with its map colour, 
 conversation holds, what is unread (kept in ``overlay_seen.json`` when a path is given, so it
 survives a restart), who is typing (``typing.json``), the alerts feed, and how a line is sent. It
 reads and writes only through chat.py, the same files ``hoi4-harness chat`` and the countries use,
-and takes the countries from the players registry (players.py) plus anyone seen in the chat.
+and takes the countries from the players registry (players.py) plus anyone seen in the chat. A
+session's overlay (play-ai passes ``--me``/``--ai``) lists exactly that session's countries
+instead: the registry and game.log are global, and on 12-18 they still held other games'
+countries (SPR, D01, SOV) and the person's country of the game before.
 ``ChatWindow`` is the plain Tk shell; chat_overlay.py is the HOI4-styled one on the game window.
 """
 
@@ -115,7 +118,7 @@ class ChatModel:
                  human_tags=(), names: dict[str, str] | None = None, spectate: bool = False,
                  seen_path: Path | None = None, typing: Typing | None = None,
                  factions: Factions | None = None, alerts: AlertFeed | None = None,
-                 colours: dict[str, str] | None = None):
+                 colours: dict[str, str] | None = None, session_llms=None):
         self.log = log or ChatLog()
         self.registry = registry or PlayersRegistry()
         self.human_tags = [t.strip().upper() for t in human_tags if t and t.strip()]
@@ -127,6 +130,9 @@ class ChatModel:
         self.factions = factions or Factions(base / "factions.json")
         self.alert_feed = alerts or AlertFeed(base / "alerts.jsonl")
         self.colours = dict(colours or {})
+        #: The session's LLM countries (None: not a session, read the registry and the chat).
+        self.session_llms = None if session_llms is None else \
+            [t.strip().upper() for t in session_llms if t and t.strip()]
         self._read: dict[str, int] = self._load_seen()
 
     # --- the read markers ----------------------------------------------------------------
@@ -158,7 +164,10 @@ class ChatModel:
 
     def llm_tags(self) -> list[str]:
         """Every LLM country: the registry's, and anyone who wrote or was written to in the chat
-        (a run that has since cleared its registry row still has a thread)."""
+        (a run that has since cleared its registry row still has a thread). In a session: exactly
+        the session's, in its order."""
+        if self.session_llms is not None:
+            return [t for t in dict.fromkeys(self.session_llms) if t not in self.human_tags]
         tags = {p.tag for p in self.registry.players()}
         for m in self.log.messages():
             if m.frm == "person" and m.to not in ("global", "person") and not m.is_faction:
@@ -205,13 +214,17 @@ class ChatModel:
     # --- conversations ------------------------------------------------------
 
     def conversation(self, channel_id: str) -> list[Message]:
-        """Global: everything said to everyone. A country: the person's lines to it and its lines
-        to the person (what two countries say to each other stays between them). A faction: its
-        lines, if the person's country was a member when each was sent. Overheard (spectate
-        only): the private lines between countries and the factions the person is not in."""
+        """Global: everything said to everyone, and a country's answer to a line the person said
+        to everyone (in a 1v1 that line wakes the LLM country, chat_policy.wakes). A country: the
+        person's lines to it and its lines to the person (what two countries say to each other
+        stays between them). A faction: its lines, if the person's country was a member when each
+        was sent. Overheard (spectate only): the private lines between countries and the factions
+        the person is not in."""
         msgs = self.log.messages()
         if channel_id == GLOBAL:
-            return [m for m in msgs if m.to == GLOBAL]
+            asked = {m.id for m in msgs if m.frm == "person" and m.to == GLOBAL}
+            return [m for m in msgs if m.to == GLOBAL or (
+                m.to == "person" and m.frm != "person" and m.reply_to in asked)]
         if channel_id == OVERHEARD:
             if not self.spectate:
                 return []
@@ -228,6 +241,8 @@ class ChatModel:
         who = "You" if message.frm == "person" else self._label(message.frm)
         if channel_id == GLOBAL and message.frm == "person":
             who = "You (to everyone)"
+        elif channel_id == GLOBAL and message.to == "person":
+            who = f"{self._label(message.frm)} (to you)"
         elif channel_id == OVERHEARD:
             who = f"{self._label(message.frm)} to {self._label(message.to)}" if not message.is_faction \
                 else f"{self._label(message.frm)} to {self.factions.name(message.to)}"
@@ -328,23 +343,30 @@ def spectate_from_env(environ=None) -> bool:
 
 
 def default_model(chat_path: Path | None = None, spectate: bool | None = None,
-                  seen_name: str | None = None) -> ChatModel:
+                  seen_name: str | None = None, me: str | None = None,
+                  ais=None) -> ChatModel:
     """The model the real window uses: the shared chat file, the registry, the human country from
     the saved setup (or the game log), and country names and colours when a game folder is found.
     ``seen_name``: the read-marker file in the harness home (``overlay_seen.json`` for the
-    overlay), so unread counts survive a restart; None keeps them in memory."""
+    overlay), so unread counts survive a restart; None keeps them in memory.
+
+    ``me``/``ais`` (a session's overlay, play-ai passes both): the person's country and the
+    session's LLM countries, used as they are. The saved setup's country and game.log are not
+    read for the person (game.log is the game before this one until the game starts), and the
+    registry is read only for the session's own countries' status."""
     from . import setup_model
 
-    human: list[str] = []
+    session = me is not None or ais is not None
+    human: list[str] = [me.strip().upper()] if me and me.strip() else []
     names: dict[str, str] = {}
     try:
         saved = setup_model.Setup.load()
-        if saved.my_country:
+        if saved.my_country and not session:
             human.append(saved.my_country)
         game_dir = setup_model.find_install(saved.game_dir or None)
     except (OSError, ValueError):
         game_dir = setup_model.find_install()
-    for tag in human_tags_from_log():
+    for tag in [] if session else human_tags_from_log():
         if tag not in human:
             human.append(tag)
     try:
@@ -355,7 +377,8 @@ def default_model(chat_path: Path | None = None, spectate: bool | None = None,
     seen = log.path.parent / seen_name if seen_name else None
     return ChatModel(log, PlayersRegistry(), human, names,
                      spectate=spectate_from_env() if spectate is None else spectate,
-                     seen_path=seen, colours=country_colours(game_dir))
+                     seen_path=seen, colours=country_colours(game_dir),
+                     session_llms=list(ais or []) if session else None)
 
 
 class ChatWindow:                                               # pragma: no cover - needs a display
