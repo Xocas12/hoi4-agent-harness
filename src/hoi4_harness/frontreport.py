@@ -83,6 +83,8 @@ class FrontHistory:
         #: Battles in the last save, by key, and the ones that have ended.
         self.open: dict[str, dict] = {}
         self.closed: list[dict] = []
+        #: Whether the file was judged against the running campaign yet (_vet, #376).
+        self._vetted = False
         self._load()
 
     @classmethod
@@ -124,11 +126,36 @@ class FrontHistory:
     def last_date(self) -> str | None:
         return self.snapshots[-1]["date"] if self.snapshots else None
 
+    def _vet(self) -> None:
+        """Once, before the first save of a session is added: a history written before the
+        running session (world.CAMPAIGN) is this game's only when its newest snapshot is the date
+        the game was loaded at, the rule #359 applies to saves (#376). Any other starts over, so
+        another campaign at a later date is not read as this one's movement."""
+        if self._vetted:
+            return
+        self._vetted = True
+        import sys
+
+        world = sys.modules.get(__package__ + ".world")
+        campaign = getattr(world, "CAMPAIGN", None)
+        if campaign is None or not self.snapshots or self.path is None:
+            return
+        try:
+            if self.path.stat().st_mtime >= campaign.started:
+                return
+        except OSError:
+            return
+        loaded = campaign.loaded()
+        if loaded is None or ordinal(loaded) != ordinal(self.last_date):
+            self.snapshots = []
+            self.since, self.open, self.closed = {}, {}, []
+
     def record(self, world, me: str, layer) -> bool:
         """Add the save ``world`` to the history; False when it is not newer than the last one."""
         day = ordinal(world.date)
         if day is None:
             return False
+        self._vet()
         last_day = ordinal(self.last_date)
         if last_day is not None and day == last_day:
             return False

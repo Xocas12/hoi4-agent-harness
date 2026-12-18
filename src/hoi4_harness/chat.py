@@ -683,8 +683,21 @@ class Factions:
     reads it to stamp a faction line with its members, and the overlay to show a "Faction"
     channel when the person's country is in one."""
 
-    def __init__(self, path: Path | None = None):
+    def __init__(self, path: Path | None = None, since: float | None = None):
         self.path = Path(path) if path else home_dir() / "factions.json"
+        #: A file last written before this (epoch seconds) is another game's and is not read
+        #: (#376: rehearsal 2's 1940 Axis was GER's faction in a 1939 game). None: the running
+        #: campaign's start (world.CAMPAIGN) when this process has one, else no check.
+        self.since = since
+
+    def _since(self) -> float | None:
+        if self.since is not None:
+            return self.since
+        import sys
+
+        world = sys.modules.get(__package__ + ".world")
+        campaign = getattr(world, "CAMPAIGN", None)
+        return getattr(campaign, "started", None)
 
     def write(self, factions: dict) -> None:
         """``factions``: ``{id_or_channel: {"name": str, "members": [tags]}}`` or
@@ -700,6 +713,13 @@ class Factions:
         _atomic_write(self.path, json.dumps(out, indent=1))
 
     def all(self) -> dict[str, dict]:
+        since = self._since()
+        if since is not None:
+            try:
+                if self.path.stat().st_mtime < since:
+                    return {}
+            except OSError:
+                return {}
         data = _read_json(self.path, {})
         return data if isinstance(data, dict) else {}
 

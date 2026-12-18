@@ -839,9 +839,16 @@ def cmd_baked(args: argparse.Namespace) -> int:
         W.begin_campaign(game_log)
     # The live lines, the own country and the save's world, built once: the plan's read of the
     # newest save is kept for the chat (it takes about two minutes on a 74 MB save).
-    from .world_file import TREE_ROOT
+    from .world_file import TREE_ROOT, begin_tree
 
     tree_dir = TREE_ROOT(tag, player) if args.chat else None
+    if tree_dir is not None:
+        # Before any reader or model session sees the folder: a tree of another campaign (or of
+        # any, with --new) is moved aside, one not judged yet is held aside (#376).
+        gate = begin_tree(tree_dir, new=bool(args.new))
+        if gate is not None and gate.aside is not None:
+            print(f"world tree of an earlier game set aside: {gate.aside}"
+                  + (" (held until the game's load date is known)" if gate.held else ""), flush=True)
     sight = (baked.GameSight.build(user, Path(args.game_dir), channel.index, tag, player, game_log,
                                    tree_dir=tree_dir, run_dir=run_dir,
                                    maps=bool(getattr(args, "maps", True)), person=person is not None)
