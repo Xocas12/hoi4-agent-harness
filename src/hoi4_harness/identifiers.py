@@ -351,6 +351,8 @@ class IdentifierIndex:
     _equipment: set[str] | None = field(default=None, repr=False)
     _equipment_active: set[str] = field(default_factory=set, repr=False)
     _archetypes: set[str] = field(default_factory=set, repr=False)
+    #: equipment -> its ``archetype`` (the family the AI's production strategies name).
+    _equipment_archetype: dict[str, str] = field(default_factory=dict, repr=False)
     _advisor_tokens: dict[str, str] = field(default_factory=dict, repr=False)
     _mod_context: object | None = field(default=None, repr=False)
     _designers: object | None = field(default=None, repr=False)
@@ -543,6 +545,7 @@ class IdentifierIndex:
             found: set[str] = set()
             active: set[str] = set()
             archetypes: set[str] = set()
+            family: dict[str, str] = {}
             for path in self.playset.layered("common/units/equipment"):
                 for block in _as_list(_parse(path).get("equipments")):
                     for key, body in (block.items() if isinstance(block, dict) else []):
@@ -552,15 +555,27 @@ class IdentifierIndex:
                             found.add(key)
                             if str(_first(body.get("active"))) == "yes":
                                 active.add(key)
+                            archetype = _first(body.get("archetype"))
+                            if isinstance(archetype, str):
+                                family[key] = archetype
             self._equipment = found
             self._equipment_active = active
             self._archetypes = archetypes
+            self._equipment_archetype = family
         return self._equipment
 
     def equipment_archetypes(self) -> set[str]:
         """The equipment archetypes (families such as ``infantry_equipment``) of the playset."""
         self.equipment_types()
         return set(self._archetypes)
+
+    def equipment_archetype(self, equipment: str) -> str | None:
+        """The archetype of an equipment (``medium_tank_chassis_2`` -> ``medium_tank_chassis``), an
+        archetype itself, or None when the playset has neither."""
+        self.equipment_types()
+        if equipment in self._archetypes:
+            return equipment
+        return self._equipment_archetype.get(equipment)
 
     def sub_units(self) -> dict[str, SubUnit]:
         """The land battalions and support companies of ``common/units``, by id."""
