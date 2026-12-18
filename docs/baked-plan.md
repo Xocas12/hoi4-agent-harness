@@ -92,7 +92,8 @@ With `--chat`, the command stays and answers the chat (docs/chat.md): `hoi4-harn
   the chat schema. Only lines addressed to the country or to its faction wake it. The prompt names
   the sender: the person, or which LLM country.
 - **A bounded reply (#338):** a line from the person gets one back within 60 s (`REPLY_BOUND_S`).
-  The chat roles run without extended thinking, the chat process is kept started, and when a
+  The chat roles run without extended thinking, the chat and quick processes are kept started
+  while a person plays (with only LLM countries they start on the first line), and when a
   chat turn runs out of time, fails or sends the person nothing, a quick session (no tools, no
   MCP) answers from the prompt. Nothing goes out while the model drafts: the typing indicator
   shows it. A line in the harness's words (order status, rule ids, "give me a moment") is refused

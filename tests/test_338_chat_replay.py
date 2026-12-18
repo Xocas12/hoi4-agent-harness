@@ -6,8 +6,10 @@ run's harness-home). The fake model answers each with GER's real 12-18 answer to
 the 12-18 failures around it: half the chat turns run out of time (on 12-18 every one did), the
 answer comes with a holding stub and with a line of order status, a sentence twice, and the plan
 job stages the same rule over and over while the live channel is not ready (the 2,000-character
-"rule ger_poland_push: set_front_order goes into the plan ..." dump). The game date jumps back
-once (the reply stamped 08-16 after a line sent on 08-22).
+"rule ger_poland_push: set_front_order goes into the plan ..." dump). GER's own date lags once
+(the reply stamped 08-16 after a line sent on 08-22) while the game, and so game_date.json, is
+at 08-22. The harness's game date itself never goes back here: in one game it does not, and
+when it does (a reload or a new game, line 32 of the 12-18 chat) the old dates are not a floor.
 
 None of the issue's 1-5 may reach the chat: no holding stub, no plan or order status, no line cut
 inside a word or repeating a sentence, every line from the person answered inside REPLY_BOUND_S,
@@ -118,6 +120,14 @@ def replay(tmp_path, monkeypatch):
             deadlines.append((_role, deadline_s))
             return _ask(text, images, deadline_s, **kw)
         session.ask = recording
+    # The game's date as the harness reads it: GER's lagging reading never sets it back.
+    write_date, dates_seen = w.log.set_game_date, []
+
+    def harness_date(date, _write=write_date):
+        if date:
+            dates_seen.append(date)
+            _write(max(dates_seen, key=_day))
+    w.log.set_game_date = harness_date
     for i, line in enumerate(person):
         state["i"] = i
         news.set(DATES[i])
@@ -193,6 +203,9 @@ def test_338_the_chat_command_prints_non_ascii_through_a_pipe(tmp_path, monkeypa
     assert any("Poznań" in m.text for m in w.log.messages())
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
     env["PYTHONPATH"] = str(Path(R.__file__).resolve().parents[1])
+    # What a Windows pipe gets (cp1252), forced on every OS: CI's Linux pipe is UTF-8 already,
+    # where this test would pass with the fix reverted.
+    env["PYTHONIOENCODING"] = "cp1252"
     out = subprocess.run([sys.executable, "-m", "hoi4_harness.cli", "chat", "--chat", str(w.log.path),
                           "--last", "40"], capture_output=True, env=env, timeout=120)
     assert out.returncode == 0, out.stderr

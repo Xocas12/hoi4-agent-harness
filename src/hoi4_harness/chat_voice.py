@@ -29,12 +29,16 @@ PLAYER_MAX_CHARS = 600
 #: case-insensitively on the whole line.
 _SIGNS: tuple[tuple[str, str], ...] = (
     (r"\bupdate on my orders\b", "harness status (order updates go to the log, not the chat)"),
+    # Anchored to the stub itself: "britain will stand by you? sure lol", "one moment you want
+    # peace, the next you mobilize" and "i need to check with italy first" are a player's words.
     (r"\b(give me a (moment|sec(ond)?|minute)|(i'?m|i am) looking into it|"
-     r"will (get back to you|answer (you )?properly)|bear with me|one moment|stand ?by|"
-     r"in a (moment|sec(ond)?|minute|bit)\b.*\b(numbers|answer|details)|"
-     r"let me (check|look|get back)|i (need|have) to check)\b",
+     r"will (get back to you|answer (you )?properly)|bear with me|let me get back|"
+     r"in a (moment|sec(ond)?|minute|bit)\b.*\b(numbers|answer|details))\b|"
+     r"(^|[.!?…]\s*)(please )?(one moment|stand ?by)\s*([.!…,]|$)|"
+     r"\b(let me (check|look)|i (need|have) to check)( (into|at|on))?"
+     r"(\s+(that|it|this|my|the|our)\b|\s*([.!…,]|$))",
      "a holding line: answer now or say nothing"),
-    (r"\brule [a-z0-9_]+\s*:", "a rule id from your plan"),
+    (r"\brule [a-z0-9]*_[a-z0-9_]+\s*:", "a rule id from your plan"),
     (r"\b(set_front_order|set_ai_directive|add_rule|drop_rule|check_order|steer_[a-z_]+|"
      r"diplomacy_act|change_law|[a-z]+_[a-z_]+\s*\{)", "an order or tool name"),
     (r"\b(goes into the plan|next launch|live channel|the harness|planning turn|plan in force|"
@@ -42,7 +46,8 @@ _SIGNS: tuple[tuple[str, str], ...] = (
      "the harness's own words"),
     (r"\b(as an ai|language model|i'?m (an ai|a bot|claude)|i cannot (help|assist) with)\b",
      "an assistant's words: you are a player"),
-    (r"\b(i hope this (message )?finds you|great question|i'?d be happy to|feel free to|"
+    (r"\b(i hope this (message )?finds you|great question|i'?d be happy to|"
+     r"feel free to (ask|reach out|let me know|contact)|"
      r"let me know if (you have|there'?s) any)\b", "an assistant's register"),
 )
 _COMPILED = tuple((re.compile(p, re.I), why) for p, why in _SIGNS)
@@ -56,7 +61,9 @@ def bot_speak(text: str) -> str | None:
     return None
 
 
-_SENTENCE = re.compile(r"[^.!?…]+(?:[.!?…]+[\"')\]]*|$)\s*")
+#: A sentence ends at terminal punctuation followed by whitespace or the end of the line, so a
+#: decimal ("1.5k planes") or an abbreviation ("U.S.") stays whole.
+_SENTENCE = re.compile(r".+?(?:[.!?…]+[\"')\]]*(?=\s|$)|$)\s*")
 
 
 def _key(sentence: str) -> str:
@@ -69,12 +76,15 @@ def tidy(text: str, limit: int = PLAYER_MAX_CHARS) -> str:
     text = " ".join((text or "").split())
     if not text:
         return ""
-    kept, seen = [], set()
+    kept, seen, dropped = [], set(), False
     for part in _SENTENCE.findall(text):
         key = _key(part)
         if key and key in seen:
+            dropped = True
             continue
         if key:
             seen.add(key)
         kept.append(part.strip())
-    return cut_text(" ".join(p for p in kept if p), limit)
+    if dropped:                     # otherwise the line goes out as written ("?" included)
+        text = " ".join(p for p in kept if p)
+    return cut_text(text, limit)

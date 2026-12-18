@@ -18,6 +18,7 @@ def test_338_a_line_posted_without_a_date_gets_the_game_date(tmp_path):
 
 def test_338_a_sender_s_dates_never_go_back(tmp_path):
     log = ChatLog(tmp_path / "chat.jsonl")
+    log.set_game_date("1939-08-22")                # the floor holds within the game being played
     log.post("GER", "person", "first", date="1939-08-22")
     late = log.post("GER", "person", "second", date="1939-08-16")          # the 12-18 stamp
     assert late.date == "1939-08-22"

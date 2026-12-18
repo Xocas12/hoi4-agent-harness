@@ -330,6 +330,11 @@ class Session:
         if self.spectate:
             env["HOI4_CHAT_SPECTATE"] = "1"
         self.dir.mkdir(parents=True, exist_ok=True)
+        # The last session's game date is not this game's: the responders write it again once
+        # they read the log, and until then a line is stamped with no date rather than an old one.
+        from .chat import GAME_DATE_FILE
+
+        (self.dir / GAME_DATE_FILE).unlink(missing_ok=True)
         env["HOI4_CHAT"] = str(self.chat)
         # The responders install into, and read, this session's user folder, not one they look up
         # again (#335): a lookup that disagreed wrote a dry run's plan into the real folder.
