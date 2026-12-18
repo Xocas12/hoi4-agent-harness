@@ -149,8 +149,6 @@ class HelperJob:  # pragma: no cover - Windows kernel object
             k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
                                                   wintypes.DWORD]
             k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-            k.OpenProcess.restype = wintypes.HANDLE
-            k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
             k.CloseHandle.argtypes = [wintypes.HANDLE]
 
             class Basic(ctypes.Structure):
@@ -183,17 +181,13 @@ class HelperJob:  # pragma: no cover - Windows kernel object
             self.handle = None
 
     def add(self, child) -> bool:
-        pid = getattr(child, "pid", None)
-        if not self.handle or not isinstance(pid, int):
+        """Only a real ``subprocess.Popen`` this process started, by the process handle Popen holds,
+        never by PID: a PID can name another process (a test's stand-in child, or a PID Windows
+        gave out again), and the job kills whatever is in it when play-ai exits."""
+        handle = getattr(child, "_handle", None) if isinstance(child, subprocess.Popen) else None
+        if not self.handle or not handle or child.poll() is not None:
             return False
-        PROCESS_SET_QUOTA, PROCESS_TERMINATE = 0x0100, 0x0001
-        proc = self.k.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid)
-        if not proc:
-            return False
-        try:
-            return bool(self.k.AssignProcessToJobObject(self.handle, proc))
-        finally:
-            self.k.CloseHandle(proc)
+        return bool(self.k.AssignProcessToJobObject(self.handle, int(handle)))
 
 
 @functools.cache

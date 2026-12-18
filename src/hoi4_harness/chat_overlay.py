@@ -55,6 +55,9 @@ MARGIN_X, MARGIN_BOTTOM = 14, 190
 GAME_TITLE = "Hearts of Iron IV"
 #: A hand-started overlay waits this long for a game after its game window has gone (#374).
 LINGER_S = 600.0
+#: In a session, how long the overlay waits for its pids.json to name a relaunch after its game
+#: exits (the list is refreshed every 2 s, play-ai looks for a game every 5 s; #374).
+RELAUNCH_GRACE_S = 20.0
 
 # HOI4's own palette: dark olive panels, brass borders, parchment text.
 BG, PANEL, BORDER, TEXT, DIM, THEIRS, MINE = ("#14150f", "#1f2118", "#a88d4f", "#e6dcc3",
@@ -278,16 +281,16 @@ class Lifetime:
         return self.parent_alive is not None
 
     def pick(self, windows: list[tuple[int, int]]) -> tuple[int, int] | None:
-        """A game window this overlay may follow: with a session pid file that lists games,
-        only theirs; otherwise the first one."""
-        allowed = set(self.session_games() or []) if self.session_games else set()
-        for hwnd, pid in windows:
-            if not allowed or pid in allowed:
-                return hwnd, pid
-        return None
+        """A game window this overlay may follow: with a session pid file, only a game it lists
+        as live (none listed yet: none, not whichever HOI4 window is there); otherwise the first."""
+        if self.session_games is not None:
+            allowed = set(self.session_games() or [])
+            windows = [w for w in windows if w[1] in allowed]
+        return windows[0] if windows else None
 
     def _bind(self, found: tuple[int, int]) -> int:
         self.pid, self.gone_since = found[1], None
+        self.alive(self.pid)            # the process handle is taken now, while its window is up
         return found[0]
 
     def step(self, windows: list[tuple[int, int]]) -> int | None:
@@ -306,14 +309,21 @@ class Lifetime:
         if self.alive(self.pid):                 # still running, no window this moment
             return None
         gone = self.pid
-        if self.session:                         # a relaunch the session lists, else the end
-            found = self.pick(windows) if self.session_games else None
-            if found and found[1] != gone and found[1] in set(self.session_games() or []):
-                return self._bind(found)
-            self.reason = f"its game (pid {gone}) has exited"
-            return None
         if self.gone_since is None:
             self.gone_since = self.clock()
+        if self.session:                         # a relaunch the session lists, else the end
+            if self.session_games is not None:
+                found = self.pick(windows)
+                if found and found[1] != gone:
+                    return self._bind(found)
+                # A relaunch the list already names, its window not up yet: wait for it. Not
+                # named yet: the list is refreshed every few seconds, so wait a little.
+                if any(p != gone and self.alive(p) for p in self.session_games() or []):
+                    return None
+                if self.clock() - self.gone_since < RELAUNCH_GRACE_S:
+                    return None
+            self.reason = f"its game (pid {gone}) has exited"
+            return None
         if self.clock() - self.gone_since >= self.linger_s:
             self.reason = f"no game window for {self.linger_s / 60:.0f} min after its game closed"
             return None

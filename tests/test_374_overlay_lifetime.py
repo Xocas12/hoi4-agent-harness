@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import test_366_overlay_menus as menus
 from hoi4_harness import baked, play_session
-from hoi4_harness.chat_overlay import LINGER_S, Lifetime, read_session_games
+from hoi4_harness.chat_overlay import LINGER_S, RELAUNCH_GRACE_S, Lifetime, read_session_games
 
 
 class _Clock:
@@ -45,8 +45,8 @@ def test_374_bound_overlay_never_moves_to_another_window_and_exits_with_its_game
 def test_374_session_follows_only_its_pids_json_game_and_a_listed_relaunch(tmp_path):
     pids = tmp_path / "pids.json"
     pids.write_text(json.dumps([{"pid": 300, "role": "game", "image": "hoi4.exe", "status": "live"}]))
-    alive = {200: True, 300: True, 400: True}
-    life = Lifetime(parent_alive=lambda: True, alive=lambda pid: alive[pid],
+    clock, alive = _Clock(), {200: True, 300: True, 400: True}
+    life = Lifetime(parent_alive=lambda: True, alive=lambda pid: alive[pid], clock=clock,
                     session_games=lambda: read_session_games(pids))
     assert life.step([(22, 200)]) is None                  # a game this session did not start
     assert life.step([(22, 200), (33, 300)]) == 33
@@ -56,7 +56,64 @@ def test_374_session_follows_only_its_pids_json_game_and_a_listed_relaunch(tmp_p
     assert life.step([(22, 200), (44, 400)]) == 44 and life.reason is None
     alive[400] = False
     pids.write_text(json.dumps([{"pid": 400, "role": "game", "status": "dead"}]))
+    assert life.step([(22, 200)]) is None and life.reason is None   # a moment for a relaunch
+    clock.t = RELAUNCH_GRACE_S + 1
     assert life.step([(22, 200)]) is None and "exited" in life.reason
+
+
+def test_374_session_waits_for_a_listed_relaunch_whose_window_is_not_up_yet(tmp_path):
+    """play-ai keeps running while a game runs, so a relaunch inside a session is its game too: the
+    new hoi4.exe is listed in pids.json well before its window shows. Review of #375: the overlay
+    exited at the first tick after the old game died, so the relaunch had no panel."""
+    pids = tmp_path / "pids.json"
+    pids.write_text(json.dumps([{"pid": 300, "role": "game", "status": "live"}]))
+    clock, alive = _Clock(), {300: True, 400: True}
+    life = Lifetime(parent_alive=lambda: True, alive=lambda pid: alive[pid], clock=clock,
+                    session_games=lambda: read_session_games(pids))
+    assert life.step([(33, 300)]) == 33
+    alive[300] = False                                     # exits; pids.json not refreshed yet
+    assert life.step([]) is None and life.reason is None
+    pids.write_text(json.dumps([{"pid": 300, "role": "game", "status": "dead"},
+                                {"pid": 400, "role": "game", "status": "live"}]))
+    clock.t = 10 * RELAUNCH_GRACE_S                        # the new game loads for a long time
+    assert life.step([]) is None and life.reason is None
+    assert life.step([(44, 400)]) == 44 and life.reason is None
+
+
+def test_374_session_overlay_binds_only_to_a_game_its_pids_json_lists(tmp_path):
+    """Review of #375: with an empty pids.json (the game not started yet) the overlay bound to
+    whatever HOI4 window was there, and then never moved to its own game."""
+    pids = tmp_path / "pids.json"
+    pids.write_text("[]")
+    life = Lifetime(parent_alive=lambda: True, session_games=lambda: read_session_games(pids))
+    assert life.step([(22, 200)]) is None and life.pid is None
+    pids.write_text(json.dumps([{"pid": 300, "role": "game", "status": "live"}]))
+    assert life.step([(22, 200), (33, 300)]) == 33
+
+
+def test_374_the_game_process_is_looked_up_when_bound_not_after_it_exits():
+    """Review of #375: the process handle (which pins the PID) was first taken once the window had
+    gone, by which time the PID could name another process: the overlay would wait for it forever."""
+    looked = []
+    life = Lifetime(alive=lambda pid: looked.append(pid) or True)
+    assert life.step([(11, 100)]) == 11
+    assert looked == [100]
+
+
+def test_374_the_job_takes_only_real_children_never_a_pid():
+    """Review of #375: ``add`` opened the PID of whatever it was given; a test's stand-in child
+    with pid=4242 put that real process in the job, which kills it when the test run exits."""
+    import subprocess
+
+    job = play_session.HelperJob()
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        assert job.add(SimpleNamespace(pid=sleeper.pid, poll=lambda: None)) is False
+        assert job.add(sleeper) is (sys.platform == "win32")   # its own child, by Popen's handle
+    finally:
+        sleeper.kill()
+        sleeper.wait()
 
 
 def test_374_hand_started_overlay_exits_when_no_game_comes_back_within_the_linger():
