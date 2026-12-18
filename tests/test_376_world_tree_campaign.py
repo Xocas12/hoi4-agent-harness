@@ -359,10 +359,10 @@ def test_376_set_aside_trees_are_capped(tmp_path):
     for n in range(WF.KEEP_ASIDE + 3):
         (out / "countries").mkdir(parents=True, exist_ok=True)
         (out / "INDEX.md").write_text(f"build {n}\n", encoding="utf-8")
-        WF.set_aside(out, f"a new game {n}")
-        then = time.time() - 1000 + n
-        note = aside_folders(out)[-1] if n == 0 else max(aside_folders(out), key=lambda p: p.stat().st_mtime)
-        os.utime(note / WF.ASIDE_NOTE, (then, then))
+        dest = WF.set_aside(out, f"a new game {n}")
+        assert dest is not None
+        then = time.time() - 1000 + n                   # set aside in this order, a second apart
+        os.utime(dest / WF.ASIDE_NOTE, (then, then))
     kept = aside_folders(out)
     assert len(kept) == WF.KEEP_ASIDE
     builds = sorted(int((p / "INDEX.md").read_text(encoding="utf-8").split()[1]) for p in kept)
