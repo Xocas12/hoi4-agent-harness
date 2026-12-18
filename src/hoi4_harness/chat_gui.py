@@ -273,9 +273,25 @@ class ChatModel:
 
     # --- unread -------------------------------------------------------------
 
-    def unread(self, channel_id: str) -> int:
+    def _unread_ids(self, channel_id: str, msgs=None) -> set[int]:
+        """The ids of the lines in ``channel_id`` the person has not read. A country's answer to a
+        line the person said to everyone shows on Everyone and on that country's channel; read in
+        either, it is read in both."""
+        msgs = self.log.messages() if msgs is None else msgs
+        asked = {m.id for m in msgs if m.frm == "person" and m.to == GLOBAL}
         seen = self._read.get(channel_id, 0)
-        return sum(1 for m in self.conversation(channel_id) if m.id > seen and m.frm != "person")
+        out = set()
+        for m in self.conversation(channel_id):
+            if m.id <= seen or m.frm == "person":
+                continue
+            if m.to == "person" and m.reply_to in asked and m.id <= max(
+                    self._read.get(GLOBAL, 0), self._read.get(m.frm, 0)):
+                continue
+            out.add(m.id)
+        return out
+
+    def unread(self, channel_id: str) -> int:
+        return len(self._unread_ids(channel_id))
 
     def mark_read(self, channel_id: str) -> None:
         convo = self.conversation(channel_id)
@@ -284,7 +300,13 @@ class ChatModel:
             self._save_seen()
 
     def total_unread(self) -> int:
-        return sum(c.unread for c in self.channels())
+        """Lines, not channel badges: a line shown on two channels counts once."""
+        msgs = self.log.messages()
+        ids: set[int] = set()
+        for c in self.channels():
+            if c.unread:
+                ids |= self._unread_ids(c.id, msgs)
+        return len(ids)
 
     # --- alerts -------------------------------------------------------------
 

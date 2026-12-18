@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 from types import SimpleNamespace
 
 from hoi4_harness import chat_gui, cli, play_session
@@ -146,3 +147,60 @@ def test_a_line_to_person_that_answers_nothing_global_stays_off_everyone(tmp_pat
     asked = log.post("person", "GER", "where are your tanks?")
     ChatChannel(log, "GER").send("person", "in Berlin", reply_to=asked.id)
     assert model.conversation(GLOBAL) == []
+
+
+# --- review of #381 --------------------------------------------------------------------------------
+
+
+def test_a_person_line_to_everyone_from_an_earlier_game_wakes_nobody(tmp_path):
+    """The chat file and ger/chat_seen.json are reused across games of the same matchup. A
+    'shut up' to Everyone written after GER's last woken turn of a rehearsal stays above the
+    seen mark; tonight's responder must not answer it at game start."""
+    now = [1000.0]
+    log = ChatLog(tmp_path / "chat.jsonl", clock=lambda: now[0])
+    seen = tmp_path / "ger" / "chat_seen.json"
+    last = log.post("GER", "person", "the rehearsal's last answer")
+    seen.parent.mkdir(parents=True)
+    seen.write_text(json.dumps({"GER": last.id}))         # the rehearsal's last woken turn
+    log.post("person", "global", "shut up")                # never answered
+    now[0] = 5000.0                                        # tonight
+    policy = Policy(tmp_path / "ger", log, clock=lambda: now[0], llm_tags=["GER"])
+    channel = ChatChannel(log, "GER", seen)
+    assert [m.text for m in channel.new()] == ["shut up"]  # still above the seen mark
+    assert channel.wakes(policy=policy) == []
+    now[0] = 5010.0
+    log.post("person", "global", "shut up again")
+    assert [m.text for m in channel.wakes(policy=policy)] == ["shut up again"]
+
+
+def test_an_old_direct_line_still_wakes(tmp_path):
+    now = [1000.0]
+    log = ChatLog(tmp_path / "chat.jsonl", clock=lambda: now[0])
+    seen = tmp_path / "ger" / "chat_seen.json"
+    last = log.post("GER", "person", "the rehearsal's last answer")
+    seen.parent.mkdir(parents=True)
+    seen.write_text(json.dumps({"GER": last.id}))
+    log.post("person", "GER", "where are your tanks?")
+    now[0] = 5000.0
+    policy = Policy(tmp_path / "ger", log, clock=lambda: now[0], llm_tags=["GER"])
+    assert [m.text for m in ChatChannel(log, "GER", seen).wakes(policy=policy)] == [
+        "where are your tanks?"]
+
+
+def test_an_answer_to_everyone_counts_once_and_reads_in_either_channel(tmp_path):
+    log = ChatLog(tmp_path / "chat.jsonl")
+    model = ChatModel(log, PlayersRegistry(tmp_path / "players.json"), ["POL"], session_llms=["GER"])
+    asked = model.send(GLOBAL, "shut up")
+    ChatChannel(log, "GER").send("person", "make me", reply_to=asked.id)
+    assert model.unread(GLOBAL) == 1 and model.unread("GER") == 1
+    assert model.total_unread() == 1                       # one line, not two
+    model.mark_read(GLOBAL)
+    assert model.unread("GER") == 0 and model.total_unread() == 0
+    # And the other way round, for the next answer.
+    again = model.send(GLOBAL, "really?")
+    ChatChannel(log, "GER").send("person", "really", reply_to=again.id)
+    model.mark_read("GER")
+    assert model.unread(GLOBAL) == 0 and model.total_unread() == 0
+    # A plain direct line still counts on its own channel only.
+    log.post("GER", "person", "and another thing")
+    assert model.unread("GER") == 1 and model.unread(GLOBAL) == 0 and model.total_unread() == 1
