@@ -61,7 +61,8 @@ in it, and the hooks then logged only the harness's own.
 So the bridge now also hooks `on_before_peace_conference_start` (`common/on_actions/_documentation.md:26`,
 kind 39, harness only) and counts every call of the three conference hooks in the global variables
 `llmb_pc_before`, `llmb_pc_started` and `llmb_pc_ended`, for every conference in the world. Once a
-week, after the first conference, each harness country prints them:
+week, once any of the three has counted a call (so a hook that never fires cannot hide the others),
+each harness country prints them:
 `LLMB|v5|pcn|tag=GER|before=8|started=8|ended=8`. Tags and the date only: the old weekly `peace`
 line read `pc_*` triggers outside a conference and the game crashed after it (11-22). Whether the
 counts move for an AI-only conference is live test F (`docs/peace-surrender-live-tests.md`).
@@ -83,15 +84,20 @@ old). Whether the AI accepts is the game AI's own sum (`DIPLOMACY_ACCEPT_CONDITI
   the model's country could offer one now, and whether the person could offer one to it, checked
   live on the two rules the log shows, quoted in the game's words: surrender progress (`surr=` on the
   state line and on the person's war line, rounded to 5%; the war screen shows everyone's progress)
-  and war length (the oldest war's start). For example, on 1942.06.30 of rehearsal 5 with SOV as
+  and war length, per war (enemies whose wars began on different days get a line each), from the
+  day the log showed the war begin; when it did not (a save loaded mid-war) the length is "not
+  known" and points to the view, never the day the log first showed it. For example, on 1942.06.30 of rehearsal 5 with SOV as
   the person: `you offering one: not now: "We have no Surrender Progress." (surrender progress 0%)`
   and `SOV (the person) offering one to you: not ruled out by progress or length (surrender progress
   about 60%, the war 13 months old); still needs the war score and the war leaders right`.
-- **View `peace`**, own country: `conditional_surrender` from the save: when the war began and its
-  months, each side's summed war score **labelled raw** (the save's tallies, not the tooltip's
-  percentage), the share computed from them **labelled inferred**, each side's leader **labelled
-  inferred** (the country with the highest raw war score; the save names no war leader), and the
-  reasons the game would give, each marked inferred where it rests on those.
+- **View `peace`**, own country: `conditional_surrender` from the save, one entry per enemy (the
+  save keeps a `war_relation` per pair and does not say which pairs make one war): when that war
+  began and its months, the pair's war score **labelled raw** (the save's tallies, not the
+  tooltip's percentage), the share computed from it **labelled inferred**, and the refusals those
+  show, for the model's country and for the person. The war leader rules are under `not_checked`,
+  never among the refusals: the save names no war leader, so the highest raw score of each side is
+  given as a guess, and nobody when no score is above 0 or two tie. Each side's summed raw score is
+  shown apart, labelled as counting allies whose war the save does not name.
 
 Read-only: the model cannot make or answer an offer. That is what a player in the AI's seat could
 do on the diplomacy screen, but no effect does it faithfully (`white_peace` and

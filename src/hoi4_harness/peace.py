@@ -459,7 +459,9 @@ def number(aim: dict) -> int:
     "outside all the aims in force). Navies, reparations, demilitarised zones, "
     "resource rights and dismantling are not steerable (the AI decides them). Aims add up: each "
     "peace_aims order's aims stay in force beside the earlier ones; clear: true drops every aim "
-    "set so far (with aims in the same order: these replace them). Aims count only when a whole "
+    "set so far (with aims in the same order: these replace them). A state one order leaves "
+    "alone stays left alone while that order is in force, whatever a later order wants: to take "
+    "it, clear: true with the new aims. Aims count only when a whole "
     "war ends in a peace conference: a country that capitulates is out of the fighting but its "
     "war goes on while its allies fight, and no conference is held for it until then.",
     {"type": "object", "properties": {
@@ -596,11 +598,33 @@ def plan_aims(plan: dict, tag: str, index) -> list[dict]:
     return out
 
 
+def clashes(aims_list: list[dict]) -> list[str]:
+    """States one set of aims leaves alone and another wants: while both are in force the leave
+    (AVOID) outweighs the want (WANT), so the want does nothing. aims() refuses such a clash inside
+    one order; this finds it between orders (#394)."""
+    found = _distinct(aims_list)
+    out = []
+    for leave in found:
+        for want in found:
+            if want is leave or want.get("clear"):
+                continue          # a want given with clear: true drops the leave when it runs
+            wanted = set(want["take_states"]) | {s for v in want["give_states"].values() for s in v}
+            both = sorted(set(leave["leave_states"]) & wanted, key=lambda x: (len(x), x))
+            if both:
+                out.append(f"{ORDER}: state{'s' if len(both) > 1 else ''} {', '.join(both)} wanted by "
+                           f"one order and left alone by another; while both are in force the leave "
+                           f"({AVOID}) outweighs the want ({WANT}) and the AI never bids for "
+                           f"{'them' if len(both) > 1 else 'it'}. To take "
+                           f"{'them' if len(both) > 1 else 'it'}, give the new aims with clear: true")
+    return out
+
+
 @hooks.mod_files
 def peace_files(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
     found = plan_aims(plan, tag, index)
     if not found:
         return {}
+    refused.extend(clashes(found))
     me = tag.upper()
     out = {CLEAR_FILE.format(tag=me): clear_file(me, found)}
     if any(has_aims(a) for a in found):

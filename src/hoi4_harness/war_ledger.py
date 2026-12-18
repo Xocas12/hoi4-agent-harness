@@ -49,6 +49,10 @@ TITLE = SECTION + " (live from the game log)"
 #: own jitter is at most a day, perception._write_date). What happened after the loaded day is
 #: another timeline and is dropped: a capitulation, a war, an entry or an annexation.
 RELOAD_DAYS = 1
+#: A war first seen at most this many days after a complete tick without it began then (the
+#: mod ticks daily); after a longer gap (a later save loaded, the harness started mid-war) the
+#: day it began is not known (#394).
+START_GAP_DAYS = 2
 #: The rule every prompt that carries the block gives the model (#371). The last sentence is for
 #: third parties: rehearsals 2 and 3 both had GER say the Soviets were annexing the Baltics, a
 #: 1940 fact of history that no line of either game showed.
@@ -226,6 +230,13 @@ class WarLedger:
         self.own_surr: float | None = None
         self.enemy_surr: dict[str, float | None] = {}
         self.person: str | None = None
+        #: Enemy -> the day the war with it began, only where the log showed it begin: a
+        #: declaration or an entry (evt 1, 21), or a war line soon after a complete tick without
+        #: it. ``since`` is the day the ledger first saw the war, which after a save loaded
+        #: mid-war is not its start (#394).
+        self.began: dict[str, str] = {}
+        #: The day of the last complete tick (its ``divend``): "" until one, and after a reload.
+        self._full_day = ""
         self._lock = threading.Lock()
 
     # -- feeding ------------------------------------------------------------------------------
@@ -252,6 +263,9 @@ class WarLedger:
                     self._open = _Tick(day)
                 border = {"1": True, "0": False}.get(f.get("border", ""))
                 self._open.enemies[enemy] = border
+                if enemy not in self.since and self._full_day and day \
+                        and 0 <= _days(self._full_day, day) <= START_GAP_DAYS:
+                    self.began.setdefault(enemy, day)
                 self.since.setdefault(enemy, day)
                 if "surr" in f:
                     self.enemy_surr[enemy] = _progress(f.get("surr"))
@@ -270,6 +284,8 @@ class WarLedger:
         self.world = deque(((d, t) for d, t in self.world if d <= day), maxlen=WORLD_KEPT)
         self._declared = {t: d for t, d in self._declared.items() if d <= day}
         self.how = {t: h for t, h in self.how.items() if t in self.since}
+        self.began = {t: d for t, d in self.began.items() if d <= day}
+        self._full_day = ""
         self.enemies, self.complete, self._open = None, False, None
         self.day = day
 
@@ -277,6 +293,8 @@ class WarLedger:
         if self._open is not None:
             self.enemies = dict(self._open.enemies)
             self.complete = complete
+            if complete:
+                self._full_day = self._open.day
             # A declaration on the tick's own day may have come after its war lines were printed.
             self._declared = {t: d for t, d in self._declared.items() if d >= self._open.day}
             self._open = None
@@ -291,6 +309,7 @@ class WarLedger:
             if me in (a, b):
                 enemy = b if a == me else a
                 self.since.setdefault(enemy, day)
+                self.began.setdefault(enemy, day)
                 self._declared.setdefault(enemy, day)
                 # The mod prints evt 1 before evt 21 for the same war: the declaration wins.
                 self.how.setdefault(enemy, HOW[(code, "us" if a == me else "them")])
@@ -344,7 +363,7 @@ class WarLedger:
                           today=self.day or None, how=self.how)
             fighting = [t for t in self._current() if t not in self.capitulated and t != self.tag]
             extra = surrender.ledger_lines(self.tag, own=self.own_surr, enemies=self.enemy_surr,
-                                           since=self.since, today=self.day or None,
+                                           since=self.began, today=self.day or None,
                                            fighting=fighting, person=self.person)
             if extra:
                 lines[-1:-1] = extra          # before the closing rule

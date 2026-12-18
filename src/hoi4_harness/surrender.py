@@ -18,14 +18,20 @@ What this module checks, and from what:
   country's own) and on each war line (the enemy's). The war screen shows every participant's
   surrender progress to every player (``waroverview_l_english.yml`` ``SURRENDER``), so the enemy's
   is no fog breach.
-* **War length** (the second): live, from the day the war ledger first saw the war, or from the
-  save's ``war_relation`` ``start_date``.
+* **War length** (the second): live, from the day the war began where the log showed it begin
+  (WarLedger.began: a declaration, an entry, or a war line a day after a tick without it; never the
+  day the log first showed a war already under way, as after a save loaded mid-war), or from the
+  save's ``war_relation`` ``start_date``. Per war: enemies whose wars began on different days are
+  checked apart, since the offer ends one war.
 * **War score** (the third): only the save's raw tallies (``war_score_first_vs_second`` and the
-  reverse: equipment damage, province capture, ...), summed per side. They are labelled raw, and
+  reverse: equipment damage, province capture, ...) of each pair (the save does not group pairs
+  into wars). They are labelled raw, and
   the share computed from them is labelled inferred: the game's own percentage is on its tooltip
   and has not been compared with them (live test D, ``docs/peace-surrender-live-tests.md``).
-* **War leader / strongest opponent** (the fourth and fifth): the save names no war leader. The
-  country of each side with the highest raw war score is shown, labelled inferred (live test E).
+* **War leader / strongest opponent** (the fourth and fifth): the save names no war leader and no
+  war's members, so these are listed as not checked, never as refusals; the country of each side
+  with the highest raw war score is named as a guess, nobody when no score is above 0 or two tie
+  (live test E).
 
 Read-only. The AI player cannot make or answer an offer through this: the game's AI does both for
 it. The held directives (``offer_conditional_surrender``, ``accept_surrender``,
@@ -63,8 +69,9 @@ SYSTEM_TEXT = (
     "Conditional Surrender: the losing side's war leader offers it to the strongest opponent on "
     "the diplomacy screen, and if accepted the war ends in a peace conference where the winner "
     "gets a share of the conference points. The game allows the offer only when the one offering "
-    "has some surrender progress, the war has gone on for at least 3 months, the war score favours "
-    "the other side by at least 50%, and it goes from the losing side's war leader to the "
+    "has some surrender progress, the war has gone on for at least 3 months, the other side holds at "
+    "least half of the war score (the game's \"War score in favor for the other side must be at "
+    "least 50%\"), and it goes from the losing side's war leader to the "
     "strongest opponent. The game's AI decides, for you too, whether to offer one and whether to "
     "accept one; you cannot make or answer an offer yourself. The State of the war says what "
     "stands in the way of an offer either way, in the game's words; talk about it as a player "
@@ -160,16 +167,27 @@ def live_reasons(progress: float | None, since: str | None, today: str | None,
     return out
 
 
+UNKNOWN_START = ("war length not known: the war began before this log showed it (a loaded save, "
+                 "or the harness started mid-war); view peace has the save's start date")
+
+
 def _who(progress: float | None, since: str | None, today: str | None, months: int) -> str:
+    """``since``: the day the war began, None when the log does not show it."""
     reasons = live_reasons(progress, since, today, months)
     progress_text = f"surrender progress {percent(progress)}"
     if reasons:
         return "not now: " + "; ".join(reasons) + f" ({progress_text})"
     length = months_between(since, today)
-    if progress is None or length is None:
-        return f"not known yet ({progress_text}; war length unknown)"
+    if progress is None:
+        return f"not known yet ({progress_text})"
+    if length is None:
+        return f"not known yet ({progress_text}; {UNKNOWN_START})"
     return (f"not ruled out by progress or length ({progress_text}, the war {length} months old); "
             "still needs the war score and the war leaders right")
+
+
+#: At most this many wars get a line of their own; the rest are counted.
+MAX_WARS = 4
 
 
 def ledger_lines(me: str, *, own: float | None, enemies: dict[str, float | None],
@@ -178,22 +196,37 @@ def ledger_lines(me: str, *, own: float | None, enemies: dict[str, float | None]
     """The Conditional Surrender lines of the State of the war block (war_ledger.WarLedger.text):
     whether ``me`` could offer one now, and whether ``person`` (the human, when we fight them)
     could offer one to ``me``. ``own``: our surrender progress (0-1); ``enemies``: theirs;
-    ``since``: tag -> the day the war with it began; ``fighting``: the enemies we fight now.
-    [] when we fight nobody."""
+    ``since``: tag -> the day the war with it began, only where the log showed it begin
+    (WarLedger.began); ``fighting``: the enemies we fight now. [] when we fight nobody.
+
+    A Conditional Surrender ends one war, and each war is as old as its own start: enemies whose
+    wars began on different days get a line each (the log does not say which enemies share a war,
+    so it goes by the day)."""
     fighting = [t for t in fighting]
     if not fighting:
         return []
-    # A war leader surrenders the whole side: the war that counts is the oldest one we fight.
-    starts = [since[t] for t in fighting if since.get(t)]
-    first = min(starts) if starts else None
-    lines = [TITLE, f"  - you offering one: {_who(own, first, today, months)}"]
+    groups: dict[str | None, list[str]] = {}
+    for t in sorted(fighting):
+        groups.setdefault(since.get(t) or None, []).append(t)
+    lines = [TITLE]
+    if len(groups) == 1:
+        start = next(iter(groups))
+        lines.append(f"  - you offering one: {_who(own, start, today, months)}")
+    else:
+        order = sorted(groups, key=lambda d: (d is None, d or ""))
+        for start in order[:MAX_WARS]:
+            tags = ", ".join(groups[start])
+            when = f"since {start}" if start else "start not in this log"
+            lines.append(f"  - you offering one in the war with {tags} ({when}): "
+                         f"{_who(own, start, today, months)}")
+        if len(order) > MAX_WARS:
+            lines.append(f"  - ... {len(order) - MAX_WARS} more wars")
     if person and person.upper() in {t.upper() for t in fighting}:
         p = person.upper()
         lines.append(f"  - {p} (the person) offering one to you: "
-                     f"{_who(enemies.get(p), since.get(p) or first, today, months)}")
-    lines.append(f"  - the war score (the other side at least {int(RATIO * 100)}%) and who leads each "
-                 "side are not in the live log: view peace shows the save's raw tallies and the "
-                 "inferred leaders")
+                     f"{_who(enemies.get(p), since.get(p) or None, today, months)}")
+    lines.append(f"  - the war score (the other side at least {int(RATIO * 100)}% of it) and who leads "
+                 "each side are not in the live log: view peace shows the save's raw tallies")
     return lines
 
 
@@ -209,65 +242,82 @@ def _side_total(facts, members: set[str], against: set[str]) -> dict[str, float]
     return out
 
 
+def _top(scores: dict[str, float]) -> str:
+    """The one country with the highest raw war score; "" when no score is above 0 or two tie (a
+    tie, or a new war with no tallies yet, names nobody rather than the first tag)."""
+    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+    if not ranked or ranked[0][1] <= 0 or (len(ranked) > 1 and ranked[1][1] == ranked[0][1]):
+        return ""
+    return ranked[0][0]
+
+
 def war_view(facts, me: str, today: str | None = None, months: int = MONTHS,
              ratio: float = RATIO, person: str | None = None) -> dict:
-    """The Conditional Surrender picture of ``me``'s war from the save: the raw war score of each
-    side, the share computed from it (inferred), the war's length and each side's inferred leader;
-    and whether ``me`` (and ``person``) could offer one by the checks the save can make."""
-    me = me.upper()
-    foes = facts.enemies(me)
-    if not foes:
-        return {}
-    ours = facts.side(me)
-    theirs = set(foes)
-    for w in facts.wars:          # everyone at war with a member of our side is on theirs
-        for a, b in ((w.first, w.second), (w.second, w.first)):
-            if a in ours and b not in ours:
-                theirs.add(b)
-    us_scores = _side_total(facts, ours, theirs)
-    them_scores = _side_total(facts, theirs, ours)
-    us_total, them_total = round(sum(us_scores.values()), 1), round(sum(them_scores.values()), 1)
-    whole = us_total + them_total
-    starts = [w.start for w in facts.wars if me in (w.first, w.second) and w.start]
-    first = min(starts, key=lambda s: _day(s) or _date.max) if starts else ""
-    today = today or facts.date
-    length = months_between(first, today)
-    our_leader = max(sorted(us_scores), key=lambda t: us_scores[t]) if us_scores else ""
-    their_leader = max(sorted(them_scores), key=lambda t: them_scores[t]) if them_scores else ""
-    out: dict = {
-        "what": ("Conditional Surrender: the losing side's war leader offers it to the strongest "
-                 "opponent; the game's AI answers. Checks from the save; surrender progress is in "
-                 "the State of the war (live)"),
-        "war_began": ".".join(first.split(".")[:3]) if first else "unknown",
-        "war_months": length,
-        "raw_war_score": {"your_side": us_total, "their_side": them_total,
-                          "note": "raw: the save's tallies (equipment, provinces, casualties, ...), "
-                                  "not the percentage the game's tooltip shows"},
-        "their_share_inferred": round(them_total / whole, 3) if whole else None,
-        "your_share_inferred": round(us_total / whole, 3) if whole else None,
-        "leaders_inferred": {"your_side": our_leader, "their_side": their_leader,
-                             "how": "the country with the highest raw war score on each side; the "
-                                    "save names no war leader"},
-    }
+    """The Conditional Surrender picture of ``me``'s wars from the save, one entry per enemy: the
+    war's start and length (its ``war_relation`` ``start_date``), the raw war score of the two
+    countries and the share computed from it (inferred), and the refusals those show, for ``me``
+    offering and for ``person`` offering to ``me``.
 
-    def checks(offerer_side_leader: str, offerer: str, share_for_other: float | None,
-               opponent_leader: str) -> list[str]:
+    The save keeps one ``war_relation`` per pair of countries and does not say which pairs make
+    one war, nor who leads a side. So each enemy is checked on its own pair, which is never older
+    than the war it belongs to; allies' tallies are summed only in ``raw_war_score``, labelled as
+    such; and the war leader rules are listed as unchecked, never as refusals."""
+    me = me.upper()
+    wars = sorted((w for w in facts.wars if me in (w.first, w.second)),
+                  key=lambda w: (_day(w.start) or _date.max, w.second if w.first == me else w.first))
+    if not wars:
+        return {}
+    today = today or facts.date
+    foes = facts.enemies(me)
+    ours = facts.side(me)
+    us_scores = _side_total(facts, ours, foes)
+    them_scores = _side_total(facts, foes, ours)
+    us_total, them_total = round(sum(us_scores.values()), 1), round(sum(them_scores.values()), 1)
+    our_top, their_top = _top(us_scores), _top(them_scores)
+    pct = f"{int(ratio * 100)}%"
+
+    def refusals(length: int | None, share_for_other: float | None) -> list[str]:
         why = []
         if length is not None and length < months:
             why.append(DURATION_TOO_SHORT.format(duration=length, limit=months))
         if share_for_other is not None and share_for_other < ratio:
-            why.append(NOT_WARSCORE_ENOUGH.format(limit=f"{int(ratio * 100)}%",
+            why.append(NOT_WARSCORE_ENOUGH.format(limit=pct,
                                                   warscore=f"{int(round(share_for_other * 100))}%")
-                       + " (inferred from raw tallies)")
-        if offerer_side_leader and offerer_side_leader != offerer:
-            why.append(YOU_NOT_WAR_LEADER + f" (inferred: {offerer_side_leader} leads)")
-        if opponent_leader:
-            why.append(f"to {opponent_leader} only: "
-                       + THEY_NOT_WAR_LEADER.format(leader=opponent_leader) + " (inferred)")
+                       + " (inferred from this pair's raw tallies)")
         return why
 
-    out["you_offering"] = checks(our_leader, me, out["their_share_inferred"], their_leader)
-    if person and person.upper() in theirs:
-        p = person.upper()
-        out[f"{p}_offering_to_you"] = checks(their_leader, p, out["your_share_inferred"], our_leader)
-    return out
+    p = (person or "").upper()
+    entries = []
+    for w in wars:
+        them = w.second if w.first == me else w.first
+        mine, theirs = w.total(me), w.total(them)
+        whole = mine + theirs
+        their_share = round(theirs / whole, 3) if whole else None
+        your_share = round(mine / whole, 3) if whole else None
+        length = months_between(w.start, today)
+        entry = {"against": them,
+                 "began": ".".join(w.start.split(".")[:3]) if w.start else "unknown",
+                 "months": length,
+                 "raw_war_score": {"you": mine, "them": theirs},
+                 "their_share_inferred": their_share,
+                 "you_offering": refusals(length, their_share)}
+        if them == p:
+            entry[f"{p}_offering_to_you"] = refusals(length, your_share)
+        entries.append(entry)
+    return {
+        "what": ("Conditional Surrender: the losing side's war leader offers it to the strongest "
+                 "opponent; the game's AI answers. Checked per enemy from the save; surrender "
+                 "progress is in the State of the war (live). An empty list: nothing the save "
+                 "shows stands in the way"),
+        "wars": entries,
+        "raw_war_score": {"your_side": us_total, "their_side": them_total,
+                          "note": "raw: the save's tallies (equipment, provinces, casualties, ...) "
+                                  "of every country at war with your enemies, though the save does "
+                                  "not say which war each fights in; not the percentage the game's "
+                                  "tooltip shows"},
+        "not_checked": [
+            f'"{YOU_NOT_WAR_LEADER}" and "{THEY_NOT_WAR_LEADER.format(leader="X")}": the save '
+            "names no war leader and does not group countries into wars. Highest raw war score "
+            f"on your side: {our_top or 'nobody yet'}; on theirs: {their_top or 'nobody yet'} "
+            "(a guess at the leaders, not a rule)"],
+    }

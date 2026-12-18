@@ -89,7 +89,7 @@ per side and shows the other side's share, labelled inferred. The game's own fig
 
 **Steps.** In a war where the offer is refused for war score, hover the offer and note "currently
 N%". Save at once (a manual save in the rig is a player's action), read the view `peace`
-(`hoi4-harness` view with that save) and note `their_share_inferred`. Repeat at three points of one
+(`hoi4-harness` view with that save) and note that war's `their_share_inferred` (under `wars`). Repeat at three points of one
 war.
 
 **Pass.** The inferred share is within 5 points of the tooltip at all three. **Otherwise** record
@@ -103,10 +103,12 @@ the three pairs in `docs/features/peace.md` and keep the "inferred" label; if a 
 **Steps.** In two wars with more than one country a side (GER, ITA against ENG, FRA; and SOV
 against GER with ENG), hover each side's member's offer button and note who the game names in
 `DIPLOMACY_PEACE_PROPOSAL_THEY_NOT_WAR_LEADER` ("the strongest opponent, X") and who is refused with
-`_YOU_NOT_WAR_LEADER`. Compare with `leaders_inferred` in the view `peace` of a save of that day.
+`_YOU_NOT_WAR_LEADER`. Compare with the guess under `not_checked` in the view `peace` of a save of
+that day.
 
 **Pass.** Both match in both wars. **Otherwise** record what the game names (the war's starter, the
-faction leader, the biggest army ...) and change the inference to it.
+faction leader, the biggest army ...) and change the guess to it. Either way, only then may the
+leader rules move from `not_checked` to the refusals.
 
 ## F. Conference lines and the ai_peace route
 

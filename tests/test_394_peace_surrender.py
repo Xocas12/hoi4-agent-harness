@@ -40,10 +40,20 @@ def _r5_lines(upto: str) -> list[str]:
     return [ln for ln in lines if ln.split("][")[1][:10] <= upto]
 
 
+def _r5_with_eve(upto: str) -> list[str]:
+    """The cut, with a complete tick on 1941.05.25 that has no SOV war line (as the rehearsal's
+    daily ticks had): the ledger then saw the war with SOV begin on 1941.05.26."""
+    lines = _r5_lines(upto)
+    eve = [ln.replace("1941.05.26", "1941.05.25").replace("26 May", "25 May")
+           for ln in lines if ln.split("][")[1].startswith("1941.05.26") and "enemy=SOV" not in ln]
+    at = next(i for i, ln in enumerate(lines) if ln.split("][")[1].startswith("1941.05.26"))
+    return lines[:at] + eve + lines[at:]
+
+
 def _ledger(upto: str, person: str | None = "SOV") -> str:
     p = P.Perception(None, "GER", interest=lambda: {"GER"})
     p.ledger.person = person
-    p.feed(_r5_lines(upto))
+    p.feed(_r5_with_eve(upto) if upto >= "1941.05.26" else _r5_lines(upto))
     return p.war_text()
 
 
@@ -83,7 +93,13 @@ def test_394_c1_every_conference_in_the_world_is_counted_and_printed_weekly():
         # Unfiltered: the counter is outside the harness-only if.
         assert body.index(counter) < body.index("if = {"), name
     weekly = _hook(text, "on_weekly")
-    assert "limit = { check_variable = { global.llmb_pc_before > 0 } }" in weekly
+    # Any one counter opens the line (review of #395): a before hook that never fires must not
+    # hide the started/ended counts.
+    m = re.search(r"if = \{\s*limit = \{\s*OR = \{([^}]*\}[^}]*\}[^}]*\}[^}]*)\}\s*\}\s*log = "
+                  r'"LLMB\|v5\|pcn', weekly)
+    assert m, weekly
+    for var in ("llmb_pc_before", "llmb_pc_started", "llmb_pc_ended"):
+        assert f"check_variable = {{ global.{var} > 0 }}" in m.group(1), var
     assert ('log = "LLMB|v5|pcn|tag=[THIS.GetTag]|before=[?global.llmb_pc_before]|'
             'started=[?global.llmb_pc_started]|ended=[?global.llmb_pc_ended]"') in weekly
 
@@ -194,12 +210,18 @@ def test_394_c2_the_order_says_capitulation_is_not_peace():
 def test_394_c3_the_state_of_the_war_says_who_could_offer_a_surrender_in_the_games_words():
     early = _ledger("1939.09.03")
     assert surrender.TITLE in early
-    # GER's own progress was 0.025 (of 100) that day, the war with ENG four days old.
-    assert ('you offering one: not now: "War has only been raging for 0 of the 3 months needed for '
-            'surrendering" (surrender progress under 5%)') in early
+    # GER's own progress was 0.025 (of 100) that day. The cut's first line is already a war line:
+    # the log never showed these wars begin, so their length is not known (review of #395).
+    assert ("you offering one: not known yet (surrender progress under 5%; war length not known: "
+            "the war began before this log showed it") in early
+    assert "raging" not in early
     assert "SOV" not in early                         # not at war with the person yet
     june41 = _ledger("1941.06.30")
-    assert 'you offering one: not now: "We have no Surrender Progress." (surrender progress 0%)' in june41
+    # The wars began on different days (ENG, POL, BRM before the log; SOV on 1941.05.26): a line each.
+    assert ('you offering one in the war with SOV (since 1941-05-26): not now: "We have no Surrender '
+            'Progress."') in june41
+    assert ('you offering one in the war with BRM, ENG, POL (start not in this log): not now: "We '
+            'have no Surrender Progress." (surrender progress 0%)') in june41
     assert ('SOV (the person) offering one to you: not now: "War has only been raging for 1 of the 3 '
             'months needed for surrendering" (surrender progress under 5%)') in june41
     june42 = _ledger("1942.06.30")
@@ -217,26 +239,127 @@ def test_394_c3_no_person_line_without_a_person_and_nothing_at_peace():
                                   fighting=[]) == []
 
 
-def test_394_c3_view_peace_shows_raw_war_score_and_inferred_leaders_from_the_save(tmp_path):
+def test_394_c3_view_peace_checks_each_war_from_the_save(tmp_path):
     index = SimpleNamespace(tags={"GER", "SOV", "ENG", "POL", "FRA", "USA"}, states={})
     save = tmp_path / "autosave.hoi4"
     save.write_text((FIX / "autosave_1942_7_1_cut.txt").read_text(encoding="utf-8"), encoding="utf-8")
     view = peace.peace_view(hooks.ViewContext(index, "GER", "SOV", save), None)
     cs = view["conditional_surrender"]
-    assert cs["war_began"] == "1939.8.30" and cs["war_months"] == 34
-    raw = cs["raw_war_score"]
-    assert raw["note"].startswith("raw: the save's tallies")
-    assert raw["your_side"] > raw["their_side"] > 0
-    assert cs["their_share_inferred"] == round(raw["their_side"] / (raw["your_side"] + raw["their_side"]), 3)
-    assert cs["leaders_inferred"]["your_side"] == "GER"
-    assert cs["leaders_inferred"]["how"].startswith("the country with the highest raw war score")
+    wars = {w["against"]: w for w in cs["wars"]}
+    assert set(wars) == {"ENG", "FRA", "POL", "SOV", "USA"}
+    assert (wars["ENG"]["began"], wars["ENG"]["months"]) == ("1939.8.30", 34)
+    assert (wars["SOV"]["began"], wars["SOV"]["months"]) == ("1941.5.26", 13)
+    # Each war its own length: USA's month-old war is too young, ENG's is not (review of #395).
+    too_short = "War has only been raging for 0 of the 3 months needed for surrendering"
+    assert too_short in wars["USA"]["you_offering"]
+    assert not any("raging" in r for r in wars["ENG"]["you_offering"])
+    sov = wars["SOV"]
+    you, them = sov["raw_war_score"]["you"], sov["raw_war_score"]["them"]
+    assert sov["their_share_inferred"] == round(them / (you + them), 3)
     assert any(r.startswith("War score in favor for the other side must be at least 50%, currently ")
-               and r.endswith("(inferred from raw tallies)") for r in cs["you_offering"])
-    lead = cs["leaders_inferred"]["their_side"]
-    assert "SOV_offering_to_you" in cs
-    if lead != "SOV":
-        assert (f"You are not war leader for the losing side. (inferred: {lead} leads)"
-                in cs["SOV_offering_to_you"])
+               and r.endswith("(inferred from this pair's raw tallies)") for r in sov["you_offering"])
+    # SOV holds 28% of that pair's score, so GER more than half: nothing the save shows stops SOV,
+    # and the list is empty, not padded with the strongest-opponent rule (review of #395).
+    assert sov["SOV_offering_to_you"] == []
+    raw = cs["raw_war_score"]
+    assert raw["note"].startswith("raw: the save's tallies") and raw["your_side"] > raw["their_side"] > 0
+    # The leader rules are not checked, never refusals; the guess names the top scorers.
+    assert "Highest raw war score on your side: GER; on theirs: SOV" in cs["not_checked"][0]
+    for w in cs["wars"]:
+        for key, reasons in w.items():
+            if key.endswith("offering") or key.endswith("offering_to_you"):
+                assert not any("war leader" in r or "strongest opponent" in r for r in reasons), key
+
+
+def test_394_review_a_separate_war_names_no_stranger_and_no_alphabetical_leader():
+    # The reviewer's case: YUG fights its own war with GER; ENG and ITA fight GER and ENG elsewhere.
+    facts = peace.SaveFacts(date="1941.5.1", wars=[peace.War("GER", "ENG", "1939.9.3"),
+                                                   peace.War("GER", "YUG", "1941.4.6"),
+                                                   peace.War("ITA", "ENG", "1940.6.10")])
+    view = surrender.war_view(facts, "YUG", person="GER")
+    assert [w["against"] for w in view["wars"]] == ["GER"]
+    ger = view["wars"][0]
+    assert ger["you_offering"] == ["War has only been raging for 0 of the 3 months needed for surrendering"]
+    assert ger["GER_offering_to_you"] == ger["you_offering"]
+    text = repr(view["wars"])
+    assert "ENG" not in text and "ITA" not in text
+    # No tallies yet: nobody is guessed to lead, rather than the first tag of the alphabet.
+    assert "your side: nobody yet; on theirs: nobody yet" in view["not_checked"][0]
+    assert surrender._top({"ENG": 0.0, "YUG": 0.0}) == ""
+    assert surrender._top({"ENG": 5.0, "YUG": 5.0}) == ""
+    assert surrender._top({"ENG": 5.0, "YUG": 6.0}) == "YUG"
+    # GER: the old war with ENG is old enough, the new one with YUG is not, each on its own.
+    ger_view = {w["against"]: w for w in surrender.war_view(facts, "GER")["wars"]}
+    assert ger_view["ENG"]["months"] == 19 and ger_view["ENG"]["you_offering"] == []
+    assert ger_view["YUG"]["you_offering"] == [
+        "War has only been raging for 0 of the 3 months needed for surrendering"]
+
+
+def _feed(ledger, lines):
+    for kind, fields, day in lines:
+        ledger.line(kind, fields, day)
+
+
+def test_394_review_a_save_loaded_mid_war_does_not_say_the_war_is_new():
+    from hoi4_harness.war_ledger import WarLedger
+
+    # The reviewer's case: the 1942 autosave of rehearsal 5 loaded, the ledger's first lines.
+    led = WarLedger("GER")
+    led.person = "ENG"
+    _feed(led, [("state", {"tag": "GER", "surr": "12"}, "1942-07-01"),
+                ("war", {"tag": "GER", "enemy": "ENG", "border": "0", "surr": "30"}, "1942-07-01"),
+                ("divend", {"tag": "GER"}, "1942-07-01")])
+    text = led.text()
+    assert "raging" not in text
+    assert "you offering one: not known yet (surrender progress about 10%; war length not known" in text
+    assert "ENG (the person) offering one to you: not known yet (surrender progress about 30%; war " \
+           "length not known" in text
+    # A later save loaded (the day jumps forward): a war first seen then did not begin then.
+    _feed(led, [("state", {"tag": "GER", "surr": "12"}, "1942-09-01"),
+                ("war", {"tag": "GER", "enemy": "ENG", "border": "0", "surr": "30"}, "1942-09-01"),
+                ("war", {"tag": "GER", "enemy": "USA", "border": "0", "surr": "0"}, "1942-09-01"),
+                ("divend", {"tag": "GER"}, "1942-09-01")])
+    assert "USA" not in led.began
+    # Watched day by day, a new war's start is the day it appeared, and its length counts from it.
+    _feed(led, [("state", {"tag": "GER", "surr": "12"}, "1942-09-02"),
+                ("war", {"tag": "GER", "enemy": "ENG", "border": "0", "surr": "30"}, "1942-09-02"),
+                ("war", {"tag": "GER", "enemy": "USA", "border": "0", "surr": "0"}, "1942-09-02"),
+                ("war", {"tag": "GER", "enemy": "BRA", "border": "0", "surr": "0"}, "1942-09-02"),
+                ("divend", {"tag": "GER"}, "1942-09-02")])
+    assert led.began == {"BRA": "1942-09-02"}
+    assert ("you offering one in the war with BRA (since 1942-09-02): not now: \"War has only been "
+            "raging for 0 of the 3 months") in led.text()
+    # A declaration names the day too; a reload before it forgets it.
+    _feed(led, [("evt", {"tag": "GER", "other": "MEX", "kind": "1"}, "1942-09-03")])
+    assert led.began["MEX"] == "1942-09-03"
+    _feed(led, [("state", {"tag": "GER", "surr": "12"}, "1942-09-01")])
+    assert "MEX" not in led.began and "BRA" not in led.began
+
+
+def test_394_review_the_system_text_says_the_ratio_as_the_game_does():
+    assert "favours the other side by at least 50%" not in surrender.SYSTEM_TEXT
+    assert "the other side holds at least half of the war score" in surrender.SYSTEM_TEXT
+    assert 'War score in favor for the other side must be at least 50%' in surrender.SYSTEM_TEXT
+
+
+def test_394_review_aims_that_clash_between_orders_are_reported(plugged):
+    left, wanted = {"leave_states": [42]}, {"take_states": [42, 43]}
+    plan = {"rules": [{"id": "a", "do": [{"name": "peace_aims", "arguments": left}]},
+                      {"id": "b", "do": [{"name": "peace_aims", "arguments": wanted}]}]}
+    compiled = baked.compile_plan(plan, "GER", plugged)
+    notes = [r for r in compiled.refused if "left alone by another" in r]
+    assert len(notes) == 1
+    assert notes[0].startswith("peace_aims: state 42 wanted by one order and left alone by another")
+    assert "the leave (-10000) outweighs the want (5000)" in notes[0] and "clear: true" in notes[0]
+    # Given with clear: true, the new aims drop the leave when they run: no clash.
+    plan["rules"][1]["do"][0]["arguments"] = {"take_states": [42], "clear": True}
+    assert not [r for r in baked.compile_plan(plan, "GER", plugged).refused if "left alone" in r]
+
+
+def test_394_review_the_order_says_a_leave_outlasts_a_later_want():
+    hooks.load()
+    text = hooks.ORDERS[peace.ORDER].description
+    assert "A state one order leaves alone stays left alone while that order is in force" in text
 
 
 def test_394_c3_the_rules_are_the_games_defines():
@@ -266,7 +389,7 @@ def test_394_c3_chat_and_plan_prompts_carry_the_rules_and_the_surrender_lines(tm
     p.ledger.person = "SOV"
     r = w.responder("GER", quiet, news=News(), perception=p)
     p.set_interest(r.interest)
-    p.feed(_r5_lines("1942.06.30"))
+    p.feed(_r5_with_eve("1942.06.30"))
     for role in ("chat", "plan", "speak", "quick"):
         text = r.system_text(role)
         assert "Conditional Surrender" in text and "the war has gone on for at least 3 months" in text

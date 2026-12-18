@@ -79,9 +79,16 @@ on_actions = {
 				# Peace conference counters (#394): how many winner/loser calls of the three conference
 				# hooks the game has made in this game, every country's, not only the harness's. Once
 				# a week and only after the first conference: the proof that the hooks fire for an
-				# AI-only conference too (rehearsal 5 had none with GER in it).
+				# AI-only conference too (rehearsal 5 had none with GER in it). Any one counter opens
+				# it: a hook that never fires must not hide the two that do.
 				if = {
-					limit = { check_variable = { global.llmb_pc_before > 0 } }
+					limit = {
+						OR = {
+							check_variable = { global.llmb_pc_before > 0 }
+							check_variable = { global.llmb_pc_started > 0 }
+							check_variable = { global.llmb_pc_ended > 0 }
+						}
+					}
 					log = "LLMB|v5|pcn|tag=[THIS.GetTag]|before=[?global.llmb_pc_before]|started=[?global.llmb_pc_started]|ended=[?global.llmb_pc_ended]"
 				}
 			}
