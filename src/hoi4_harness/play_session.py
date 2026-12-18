@@ -71,12 +71,58 @@ def matchup_name(me: str | None, ais: list[str]) -> str:
     return f"play-{mine}-vs-{'-'.join(t.lower() for t in ais)}"
 
 
+def earlier_runs_roots(cwd: Path | None = None) -> list[Path]:
+    """The folders play-ai kept its sessions in before default_runs_root: ``runs`` under the
+    folder it was started in, and ``runs`` in the checkout (the old desktop shortcut started there)."""
+    found: list[Path] = []
+    for folder in (Path.cwd() if cwd is None else Path(cwd), REPO):
+        candidate = Path(folder) / "runs"
+        if all(candidate.resolve() != seen.resolve() for seen in found):
+            found.append(candidate)
+    return found
+
+
+def _last_touched(folder: Path) -> float:
+    times = [folder.stat().st_mtime]
+    for child in folder.iterdir():
+        try:
+            times.append(child.stat().st_mtime)
+        except OSError:
+            pass
+    return max(times)
+
+
+def choose_runs_root(root: Path, name: str, *, new: bool = False, earlier: list[Path] | None = None,
+                     out: Callable[[str], None] = print) -> Path:
+    """The session root for matchup ``name`` when no --runs was given. ``root`` (the default) when it
+    has this matchup's session, or with --new; otherwise the earlier folder that has one (the newest,
+    when several do), so a Continue after the move keeps its plans, chat and world tree instead of
+    starting a 1936 game over a 1939 save. Every earlier session not used is named, with the way
+    back to it."""
+    root = Path(root)
+    earlier = earlier_runs_roots() if earlier is None else earlier
+    found = [Path(c) for c in earlier
+             if (Path(c) / name).is_dir() and Path(c).resolve() != root.resolve()]
+    chosen = root
+    if found and not new and not (root / name).is_dir():
+        chosen = max(found, key=lambda c: _last_touched(c / name))
+        out(f"Continuing the session in {chosen / name}, kept there by an earlier play-ai. "
+            f"Add --new to start a new game in {root} instead.")
+    for other in found:
+        if other is not chosen:
+            out(f"A session for this matchup is also in {other / name}. This run does not use it. "
+                f'To continue that one, add --runs "{other}" (it is not moved).')
+    return chosen
+
+
 def use_runs_root(runs: Path, environ=None) -> None:
     """The world tree and the run folder under ``runs`` for this process and what it starts, as
-    the test mode does (use_user_dir): otherwise they follow the working folder."""
+    the test mode does (use_user_dir). They are set, not defaulted: a HOI4_TREE_ROOT or
+    HOI4_RUN_DIR left in the shell by another rig must not point this session at another
+    campaign's world tree while its files go to ``runs``."""
     environ = os.environ if environ is None else environ
-    environ.setdefault("HOI4_TREE_ROOT", str(Path(runs) / "world"))
-    environ.setdefault("HOI4_RUN_DIR", str(runs))
+    environ["HOI4_TREE_ROOT"] = str(Path(runs) / "world")
+    environ["HOI4_RUN_DIR"] = str(runs)
 
 
 class LaunchRefused(RuntimeError):

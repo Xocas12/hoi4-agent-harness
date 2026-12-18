@@ -116,6 +116,9 @@ def cli_run(tmp_path, monkeypatch, capsys):
     real = tmp_path / "real-user"
     real.mkdir()
     monkeypatch.setattr(paths, "find_game_dir", lambda explicit=None: real)
+    checkout = tmp_path / "checkout"                 # the old shortcut's folder, never the real one
+    checkout.mkdir()
+    monkeypatch.setattr(play_session, "REPO", checkout)
     seen = {}
 
     class FakeSession:
@@ -128,14 +131,15 @@ def cli_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(play_session, "Session", FakeSession)
     saved = dict(os.environ)
 
-    def run(*argv):
+    def run(*argv, env=None):
         seen.clear()
         os.environ.clear()
         os.environ.update(saved)
+        os.environ.update(env or {})                   # left in the shell by another rig
         code = cli.main(["play-ai", "--me", "POL", "--ai", "GER", *argv])
         return code, seen, capsys.readouterr().out
 
-    yield SimpleNamespace(run=run, home=home, cwd=cwd)
+    yield SimpleNamespace(run=run, home=home, cwd=cwd, checkout=checkout)
     os.environ.clear()
     os.environ.update(saved)
 
@@ -158,16 +162,70 @@ def test_gap3_explicit_runs_still_works_and_sets_the_tree_from_it(cli_run, tmp_p
     assert seen["env"]["HOI4_TREE_ROOT"] == str((tmp_path / "mine").resolve() / "world")
 
 
-def test_gap3_names_a_session_left_in_the_old_cwd_runs_folder(cli_run):
+def test_gap3_continues_a_session_left_in_the_old_cwd_runs_folder(cli_run):
     old = cli_run.cwd / "runs" / "play-pol-vs-ger"
     old.mkdir(parents=True)
     code, seen, out = cli_run.run()
     assert code == 0
+    assert seen["run_root"] == (cli_run.cwd / "runs").resolve()             # used where it is
+    assert seen["env"]["HOI4_TREE_ROOT"] == str((cli_run.cwd / "runs").resolve() / "world")
+    assert f"Continuing the session in {old}" in out
+    assert old.is_dir()                                                       # not moved
+
+
+def test_review_379_continues_the_old_shortcuts_session_in_the_checkout(cli_run, tmp_path, planner,
+                                                                         monkeypatch):
+    """The old shortcut ran in the checkout: its POL vs GER 1939 session is in <REPO>/runs. A
+    Continue from the new shortcut (working folder: the sessions' folder) keeps that session, so
+    the session plans for 1939, not 1936."""
+    old_root = cli_run.checkout / "runs"
+    (tmp_path / "runs").rename(old_root)               # the planner's saved 1939 plan
+    work = cli_run.home / ".hoi4-harness" / "play"
+    work.mkdir(parents=True)
+    monkeypatch.chdir(work)                            # where the new shortcut starts
+    code, seen, out = cli_run.run()
+    assert code == 0
+    assert seen["run_root"] == old_root.resolve()
+    assert f"Continuing the session in {old_root / 'play-pol-vs-ger'}" in out
+    assert baked.saved_start(seen["run_root"] / "play-pol-vs-ger" / "ger") == "1939"
+
+
+def test_review_379_new_starts_in_the_fixed_folder_and_names_the_old_one(cli_run):
+    old = cli_run.checkout / "runs" / "play-pol-vs-ger"
+    old.mkdir(parents=True)
+    code, seen, out = cli_run.run("--new")
+    root = cli_run.home / ".hoi4-harness" / "play" / "runs"
+    assert code == 0 and seen["run_root"] == root
     assert f"A session for this matchup is also in {old}" in out
-    assert f'--runs "{cli_run.cwd / "runs"}"' in out
-    assert old.is_dir() and seen["run_root"] != cli_run.cwd / "runs"     # not moved, not used
+    assert f'--runs "{cli_run.checkout / "runs"}"' in out
+
+
+def test_review_379_the_fixed_folders_session_wins_and_others_are_named(cli_run):
+    root = cli_run.home / ".hoi4-harness" / "play" / "runs"
+    (root / "play-pol-vs-ger").mkdir(parents=True)
+    old = cli_run.cwd / "runs" / "play-pol-vs-ger"
+    old.mkdir(parents=True)
+    code, seen, out = cli_run.run()
+    assert code == 0 and seen["run_root"] == root
+    assert f"A session for this matchup is also in {old}" in out
     _, _, out = cli_run.run("--runs", str(cli_run.cwd / "runs"))       # the way back to it
-    assert "is also in" not in out
+    assert "is also in" not in out and "Continuing" not in out
+
+
+def test_review_379_runs_wins_over_a_tree_root_left_in_the_shell(cli_run, tmp_path):
+    left = {"HOI4_TREE_ROOT": str(tmp_path / "other-campaign" / "world"),
+            "HOI4_RUN_DIR": str(tmp_path / "other-campaign")}
+    mine = (tmp_path / "mine").resolve()
+    code, seen, _ = cli_run.run("--runs", str(mine), env=left)
+    assert code == 0 and seen["run_root"] == mine
+    assert seen["env"]["HOI4_TREE_ROOT"] == str(mine / "world")
+    assert seen["env"]["HOI4_RUN_DIR"] == str(mine)
+
+
+def test_review_379_default_root_wins_over_a_tree_root_left_in_the_shell(cli_run, tmp_path):
+    code, seen, _ = cli_run.run(env={"HOI4_TREE_ROOT": str(tmp_path / "other-campaign" / "world")})
+    root = cli_run.home / ".hoi4-harness" / "play" / "runs"
+    assert code == 0 and seen["env"]["HOI4_TREE_ROOT"] == str(root / "world")
 
 
 def test_gap3_shortcut_runs_in_the_sessions_folder_not_the_checkout(tmp_path):

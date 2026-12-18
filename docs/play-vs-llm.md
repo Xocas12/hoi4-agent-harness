@@ -33,8 +33,11 @@ hoi4-harness play-ai --me POL --ai GER --start 1939
 ```
 
 Before this, sessions went under `runs\` in the folder you started from (the runbook said
-`C:\dev\hoi4-play`). Started from a folder whose `runs\` holds this matchup, the console names it
-and the option that continues it, `--runs "C:\dev\hoi4-play\runs"`; nothing is moved.
+`C:\dev\hoi4-play`; the old desktop shortcut started in the checkout). When the fixed folder has
+no session for the matchup but the starting folder's `runs\` or the checkout's `runs\` does,
+play-ai continues that one where it is (`Continuing the session in ...`), so its plans, chat and
+bookmark are kept; `--new` starts a new game in the fixed folder instead. Any other copy is named
+with the option that continues it, `--runs "C:\dev\hoi4-play\runs"`; nothing is moved.
 
 The reverse, you as Germany against an LLM Poland:
 

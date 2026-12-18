@@ -1013,8 +1013,6 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         play_session.use_user_dir(user_dir, runs.resolve())
     else:
         user_dir = paths.find_game_dir()
-        runs = runs.resolve()
-        play_session.use_runs_root(runs)
     if game_dir is None or user_dir is None:
         print("Cannot start: Hearts of Iron IV was not found (pass --game-dir)", file=sys.stderr)
         return 1
@@ -1023,15 +1021,15 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         me = None
     elif not me or not ais:
         me, ais = play_session.ask_countries(load_countries(game_dir))
+    if not args.user_dir:
+        if not args.runs:
+            # A session kept by an earlier play-ai (under the folder it ran in, or the checkout the
+            # old shortcut ran in) is continued, not replaced by a new 1936 game.
+            runs = play_session.choose_runs_root(runs, play_session.matchup_name(me, ais),
+                                                 new=args.new)
+        runs = runs.resolve()
+        play_session.use_runs_root(runs)
     print(f"Sessions are kept in {runs} (the LLM's world view in {os.environ.get('HOI4_TREE_ROOT')}).")
-    if not args.runs and not args.user_dir:
-        # The cwd-relative folder play-ai used before: say so rather than start over silently.
-        old_runs = Path.cwd() / "runs"
-        name = play_session.matchup_name(me, ais)
-        if (old_runs / name).is_dir() and old_runs.resolve() != runs.resolve():
-            print(f"A session for this matchup is also in {old_runs / name}, from running play-ai in "
-                  f"{Path.cwd()}. This run does not use it. To continue that one, add "
-                  f'--runs "{old_runs}" (it is not moved).')
     told = {}
     for item in args.tell or []:
         tag, _, text = item.partition(":")
