@@ -32,8 +32,10 @@ whatever lines came after it, and however old it is, until one :meth:`LiveRules.
 judged with it; from then on the lines and :data:`RECHECK_HOURS` make it stale as before. At
 speed the game runs some 16 game hours a second, so a tick held up a second or two used to let a
 true answer age past RECHECK_HOURS unjudged, and the rule was asked again instead of firing. An
-answer a rule needs together with another still on its way stays fresh for it until that one
-arrives (a rule with two game conditions would otherwise re-ask one or the other for ever).
+answer a rule needs together with another stays fresh for it while that one probe is on its way
+(a rule with two game conditions would otherwise re-ask one or the other for ever), and while the
+rule waits out its one probe per game hour to send it; a re-probe after ok=0 or a timeout does
+not renew the hold, so an answer cannot outlive the lines that came after it for long.
 
 Fog: the harness learns only true or false for conditions in the vetted ``baked.CONDITIONS``
 vocabulary, and only the model's own top-bar numbers. Nothing reads the world tree or the save.
@@ -268,6 +270,10 @@ class LiveRules:
         self.answers: dict[str, tuple[bool, int | None]] = {}
         #: items answered since the last tick(): they count until a pass has judged with them (#357)
         self.unjudged: set[str] = set()
+        #: judged items a rule needs together with another answer still to come: item -> {the
+        #: awaited item: the hour its probe was queued}. The hold lasts while that one probe is on
+        #: its way (a re-probe after ok=0 or a timeout does not renew it), whatever lines come
+        self.holds: dict[str, dict[str, int]] = {}
         #: item -> the game hour from which its answer must be newer (a line may have changed it)
         self.stale_from: dict[str, int] = {}
         self._all_stale_from: int | None = None
@@ -407,13 +413,14 @@ class LiveRules:
             if ok in (1, 2):
                 self.answers[item] = (ok == 1, self.facts.get("hour"))
                 self.unjudged.add(item)
+                self.holds.pop(item, None)
 
     def _known(self) -> dict[str, bool]:
         hour = self.facts.get("hour")
         out = {}
         for item, (value, at) in self.answers.items():
-            if item in self.unjudged:
-                out[item] = value       # no pass has judged with it yet: neither age nor lines count
+            if item in self.unjudged or self._hold_on(item, hour):
+                out[item] = value       # not judged yet, or held for one probe still on its way
                 continue
             if at is None or hour is None:
                 continue
@@ -435,8 +442,10 @@ class LiveRules:
         with self._lock:
             hour = self.facts.get("hour")
             known = self._known()
-            #: answers a rule still waiting on another probe used: they stay fresh for it
-            waiting: set[str] = set()
+            #: answers a rule needs with a probe on its way: item -> {awaited item: hour asked}
+            waiting: dict[str, dict[str, int]] = {}
+            #: answers a rule could not yet ask the rest for (one probe per rule per game hour)
+            pending: set[str] = set()
             # the rule probed longest ago asks first, so PROBES_PER_DAY cannot starve one rule
             order = sorted(self.rules.items(), key=lambda kv: (
                 (self.state.get(kv[0]) or {}).get("probed_at") is not None,
@@ -457,18 +466,29 @@ class LiveRules:
                     st["last_fire"] = hour
                     fired.append(rid)
                     self.fired.append((rid, hour))
-                elif value is None and deciding:
-                    if hour is not None:
-                        probed = self._probe(rid, st, sorted(deciding), hour) or probed
-                    if hour is not None and any(hour - self.asked.get(i, hour - RECHECK_HOURS)
-                                                < RECHECK_HOURS for i in deciding):
+                elif value is None and deciding and hour is not None:
+                    probed = self._probe(rid, st, sorted(deciding), hour) or probed
+                    mine = self._items(rule) & set(known)
+                    on_way = {i: self.asked[i] for i in deciding
+                              if i in self.asked and hour - self.asked[i] < RECHECK_HOURS}
+                    if on_way:
                         # the answer that decides it is on its way: keep the ones it goes with
-                        waiting |= self._items(rule) & set(known)
+                        for item in mine:
+                            waiting.setdefault(item, {}).update(on_way)
+                    elif self._gated(st, hour):
+                        # judged in the hour of the rule's last probe, so the next one cannot go
+                        # out yet: keep them unjudged until a later pass can ask the rest
+                        pending |= mine
             # this pass judged with every fresh answer it could use: later lines and age may
-            # discard them, except those a rule needs together with an answer still on its way
-            # (bounded by that probe's own RECHECK_HOURS): in a war an evt line comes between any
-            # two answers
-            self.unjudged -= set(known) - waiting
+            # discard them, except those a rule needs together with one probe still on its way
+            # (a hold starts once, when the answer is first judged: re-asking the other item
+            # does not renew it): in a war an evt line comes between any two answers
+            for item in set(known) & self.unjudged - pending:
+                if item in waiting:
+                    self.holds[item] = waiting[item]
+            self.unjudged -= set(known) - pending
+            for item in [i for i in self.holds if not self._hold_on(i, hour)]:
+                del self.holds[item]
             if fired or probed:
                 self.save()
         for rid in fired:
@@ -487,6 +507,22 @@ class LiveRules:
             if item is not None:
                 out.add(item)
         return out
+
+    def _hold_on(self, item: str, hour: int | None) -> bool:
+        """``item`` is held, and a probe it waits on is still the one on its way, or answered and
+        not yet judged."""
+        for other, at in (self.holds.get(item) or {}).items():
+            if other in self.unjudged:
+                return True
+            if self.asked.get(other) == at and hour is not None and hour - at < RECHECK_HOURS:
+                return True
+        return False
+
+    def _gated(self, st: dict, hour: int) -> bool:
+        """A probe for this rule would go out but for the one-per-game-hour limit."""
+        at = st.get("probed_at")
+        return (at is not None and hour - at < 1
+                and self.probes_by_day.get(hour // 24, 0) < PROBES_PER_DAY)
 
     def _probe(self, rid: str, st: dict, items: list[str], hour: int) -> bool:
         """Queue at most one probe for ``rid``; True when one went out."""

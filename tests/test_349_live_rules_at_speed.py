@@ -123,3 +123,58 @@ def test_349_without_a_person_the_pairs_still_take_the_majors_first():
     items = set(live_rules.cond_items(fake_index(), "GER", sorted(TAGS)))
     for pair in ("ENG|ITA", "FRA|GER", "GER|POL", "JAP|USA"):
         assert f"war_between:{pair}" in items, pair
+
+
+# --- review of #385: the judge thread passes in the probe's own hour; holds do not renew ------------
+
+
+def test_349_a_same_hour_judge_pass_keeps_the_first_answer_for_the_second_probe(tmp_path):
+    # the judge thread runs tick() as soon as an answer lands, usually in the game hour of the
+    # probe, when the rule cannot send its next probe yet; an evt line then comes before it can
+    rig = Rig(tmp_path)
+    rig.rules.add({"id": "posture_france_hold", "when": {"all": [
+        {"at_war_with": "FRA"}, {"not": {"capitulated": "POL"}}]}, "do": [ORDER]})
+    hour = 1
+    rig.lines(line(9, hour))
+    rig.rules.tick()
+    for _ in range(12):
+        item = rig.probes[-1][0]
+        rig.rules.answer(item, 1 if item == "at_war_with:FRA" else 2)
+        if rig.rules.tick():                        # the judge thread, same game hour
+            break
+        rig.lines(line(9, hour + 1, evt=True))      # a war evt
+        hour += 2
+        rig.lines(line(9, hour))
+        if rig.rules.tick():                        # the responder's tick
+            break
+    assert rig.fired == ["posture_france_hold"]
+    assert sorted(i for i, _ in rig.probes) == ["at_war_with:FRA", "capitulated:POL"]
+
+
+def test_349_a_held_answer_is_not_renewed_by_re_asking_the_other_condition(tmp_path):
+    # FRA answered true; every NOR probe comes back ok=0 for days, with war evts between: when
+    # NOR is finally answered, the rule must not fire on the days-old FRA answer
+    rig = Rig(tmp_path)
+    rig.rules.add({"id": "both", "when": {"all": [{"at_war_with": "FRA"}, {"at_war_with": "NOR"}]},
+                   "do": [ORDER]})
+    rig.lines(line(1, 1))
+    rig.rules.tick()
+    assert rig.probes[-1][0] == "at_war_with:FRA"
+    rig.rules.answer("at_war_with:FRA", 1)
+    rig.lines(line(1, 2))
+    rig.rules.tick()
+    assert rig.probes[-1][0] == "at_war_with:NOR"
+    for day in range(1, 11):
+        for hour in range(3, 24, 6):
+            if rig.probes[-1][0] == "at_war_with:NOR" and "at_war_with:NOR" in rig.rules.asked:
+                rig.rules.answer("at_war_with:NOR", 0)      # the game did not know
+            rig.lines(line(day, hour, evt=True), line(day, hour + 1))
+            rig.rules.tick()
+    fra = [i for i, _ in rig.probes if i == "at_war_with:FRA"]
+    assert len(fra) > 1                             # FRA went stale and was asked again
+    if "at_war_with:FRA" in rig.rules.asked:
+        rig.rules.answer("at_war_with:FRA", 2)      # no longer at war with France
+    rig.rules.answer("at_war_with:NOR", 1)
+    rig.lines(line(11, 1))
+    rig.rules.tick()
+    assert rig.fired == []
