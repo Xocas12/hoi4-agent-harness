@@ -404,7 +404,9 @@ class Responder:
                 "Pick who should hear it (one country privately, your faction, or everyone) and say "
                 "it. If you truly have nothing worth saying, send messages []. You give no orders in "
                 "this turn: set wants_plan_change to get a planning turn. Answer from what the "
-                "prompt shows; open a file only when you need a fact it does not give. Reply with "
+                "prompt shows; open a file only when you need a fact it does not give, two or three "
+                "at most (a turn that reads the whole folder runs out of turns and says nothing). "
+                "Reply with "
                 "the JSON object the schema asks for: messages and wants_plan_change.")
         else:
             body = (

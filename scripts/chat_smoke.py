@@ -84,6 +84,8 @@ def main(argv=None) -> int:
     ap.add_argument("--plan-busy", type=float, default=45.0)
     ap.add_argument("--gap", type=float, default=8.0, help="seconds the person waits after a reply")
     ap.add_argument("--limit", type=int, default=0, help="send only the first N lines")
+    ap.add_argument("--speak", type=int, default=0,
+                    help="then this many turns to speak first (#323), on key events of the 1939 war")
     ap.add_argument("--chat-deadline", type=float, default=None,
                     help="the chat turn's deadline (a small one makes the quick session answer)")
     args = ap.parse_args(argv)
@@ -156,6 +158,22 @@ def main(argv=None) -> int:
     time.sleep(5)
     stop.set()
     thread.join(10)
+    events = [["war: GER declared war on POL", "regular check of your neighbours and rivals"],
+              ["state 85 (Danzig) went from POL to GER"],
+              ["ENG declared war on GER", "FRA declared war on GER"],
+              ["regular check of your neighbours and rivals"]]
+    spoken = []
+    for i in range(args.speak):
+        news.set(dates[min(len(lines) + i, len(dates) - 1)])
+        time.sleep(r.initiative.gap_s + 1)        # the initiative spaces a country's own lines
+        begun = time.monotonic()
+        result = r.speak_turn(events[i % len(events)])
+        said = [(s.message.to, s.message.text) for s in (result.sent if result else [])]
+        refused = [(x.text, x.reason) for x in (result.refused if result else [])]
+        spoken.append({"reasons": events[i % len(events)], "seconds": round(time.monotonic() - begun, 1),
+                       "said": said, "refused": refused,
+                       "error": result.error if result else "budget"})
+        print(json.dumps(spoken[-1], ensure_ascii=False), flush=True)
     r.close()
     waits = [row["waited_s"] for row in rows if row["waited_s"] is not None]
     timeline = (run_dir / R.TIMELINE_FILE).read_text(encoding="utf-8")
@@ -165,7 +183,7 @@ def main(argv=None) -> int:
         "within_bound": sum(1 for w in waits if w <= R.REPLY_BOUND_S),
         "median_s": statistics.median(waits) if waits else None, "max_s": max(waits) if waits else None,
         "paths": [m.get("path") for m in marks if m.get("kind") == "chat_reply"],
-        "plan_jobs": plan.jobs, "minutes": round((time.monotonic() - started) / 60, 1),
+        "plan_jobs": plan.jobs, "spoken": spoken, "minutes": round((time.monotonic() - started) / 60, 1),
         "all_lines": [(m.id, m.date, m.frm, m.to, m.text) for m in log.messages()],
     }
     (out / "summary.json").write_text(json.dumps({"rows": rows, **summary}, ensure_ascii=False, indent=1),
