@@ -183,6 +183,25 @@ def _is_tag(party: str) -> bool:
     return bool(re.fullmatch(r"[A-Z][A-Z0-9]{2}", party or ""))
 
 
+def _quick_messages(messages, owed: list[str]) -> list[dict]:
+    """The quick session's ``messages`` as ``{to, text}`` lines. No schema binds that session: a
+    bare string, or "message"/"content" for the text, is a line to the first waiting sender, and
+    "recipient" stands in for a missing "to", rather than drop the answer the quick path exists
+    for."""
+    out = []
+    for m in messages or []:
+        if isinstance(m, str):
+            m = {"to": owed[0], "text": m}
+        elif isinstance(m, dict) and not isinstance(m.get("text"), str):
+            text = m.get("message") or m.get("content")
+            m = {**m, "text": text} if isinstance(text, str) else m
+        if isinstance(m, dict):
+            if not m.get("to"):
+                m = {**m, "to": m.get("recipient") or owed[0]}
+            out.append(m)
+    return out
+
+
 def _parse_answer(reply) -> dict | None:
     if reply is None:
         return None
@@ -1195,10 +1214,11 @@ class Responder:
                   sent=len(result.sent))
         return result
 
-    def _fix_once(self, session, result: TurnResult, senders, deadline) -> None:
+    def _fix_once(self, session, result: TurnResult, senders, deadline, shape=None) -> None:
         """Send the lines that can be fixed (a bot's words, a repeated phrase) back to ``session``
         once; its second answer goes out with what still repeats dropped (#350). ``deadline``:
-        the seconds the ask may take, read when it is needed."""
+        the seconds the ask may take, read when it is needed; ``shape``: what turns the second
+        answer's messages into ``{to, text}`` lines (the quick session answers in loose shapes)."""
         fixable = [r for r in result.refused if "limit" not in r.reason
                    and not r.reason.startswith("not sent:")]
         if not fixable:
@@ -1210,7 +1230,9 @@ class Responder:
             deadline_s=deadline())
         fixed = _parse_answer(again)
         if fixed:
-            sent2, refused2 = self._send_own(fixed.get("messages"), senders, final=True)
+            messages = fixed.get("messages")
+            sent2, refused2 = self._send_own(shape(messages) if shape else messages, senders,
+                                             final=True)
             result.sent += sent2
             result.refused = [r for r in result.refused if r not in fixable] + refused2
 
@@ -1244,19 +1266,7 @@ class Responder:
                       f"{getattr(reply, 'error', '') or 'timed out'}")
             return [], []
         answer = _parse_answer(reply) or {"messages": []}
-        # No schema binds this session: take a bare string, or other key names, as a line to
-        # the first waiting sender rather than drop the answer the quick path exists for.
-        messages = []
-        for m in answer.get("messages") or []:
-            if isinstance(m, str):
-                m = {"to": owed[0], "text": m}
-            elif isinstance(m, dict) and not isinstance(m.get("text"), str):
-                text = m.get("message") or m.get("content")
-                m = {**m, "text": text} if isinstance(text, str) else m
-            if isinstance(m, dict):
-                if not m.get("to"):
-                    m = {**m, "to": m.get("recipient") or owed[0]}
-                messages.append(m)
+        messages = _quick_messages(answer.get("messages"), owed)
         if answer.get("wants_plan_change"):
             self.queue_plan(f"you asked for a planning turn after talking with {who}", reply_to=owed)
         result = TurnResult()
@@ -1264,7 +1274,8 @@ class Responder:
         result.sent, result.refused = self._send_own(messages, owed, final=left < QUICK_FIX_S)
         if left >= QUICK_FIX_S:
             self._fix_once(self.quick_session, result, owed,
-                           lambda: max(3.0, deadline_s - (time.monotonic() - began)))
+                           lambda: max(3.0, deadline_s - (time.monotonic() - began)),
+                           shape=lambda ms: _quick_messages(ms, owed))
         return result.sent, result.refused
 
     # --- the plan job --------------------------------------------------------------------------

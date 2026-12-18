@@ -66,6 +66,24 @@ def bot_speak(text: str) -> str | None:
 _SENTENCE = re.compile(r".+?(?:[.!?…]+[\"')\]]*(?=\s|$)|$)\s*")
 
 
+#: A part that ends in one of these is not a sentence end: "Mr. Beck", "the U.S. will", "Gen.
+#: Guderian" (#350: a sentence dropped at "U.S." left the line "The U.S.").
+_ABBREV = re.compile(r"(?:\b(?:[A-Za-z]\.){1,3}|\b(?:mr|mrs|ms|dr|st|gen|adm|col|lt|sgt|capt|"
+                     r"maj|cpt|fm|vs|etc|approx|jr|sr|inc|ltd|e\.g|i\.e)\.)[\"')\]]*\s*$", re.I)
+
+
+def _parts(text: str) -> list[str]:
+    """``text`` split into sentences, each with its trailing space; an abbreviation does not end
+    one."""
+    parts: list[str] = []
+    for part in _SENTENCE.findall(text):
+        if parts and _ABBREV.search(parts[-1]):
+            parts[-1] += part
+        else:
+            parts.append(part)
+    return parts
+
+
 def _key(sentence: str) -> str:
     return re.sub(r"[^a-z0-9 ]+", "", " ".join(sentence.lower().split()))
 
@@ -77,7 +95,7 @@ def tidy(text: str, limit: int = PLAYER_MAX_CHARS) -> str:
     if not text:
         return ""
     kept, seen, dropped = [], set(), False
-    for part in _SENTENCE.findall(text):
+    for part in _parts(text):
         key = _key(part)
         if key and key in seen:
             dropped = True
@@ -93,47 +111,95 @@ def tidy(text: str, limit: int = PLAYER_MAX_CHARS) -> str:
 # --- refrains (#350) ---------------------------------------------------------------------------
 #
 # On 12-18 GER ended almost every reply with the same refrain: "your side of the deal still
-# stands", "your side of the deal still holds", "that deal still holds if you hold it". The person
-# noticed ("you keep saying 'that deal only works if you hold it'"). A phrase of REPEAT_WORDS words
-# or more from one of the sender's last REPEAT_LINES lines may not come back: the responder sends
-# such a line to the model once to say it another way, then drops the sentence that still repeats.
+# stands", "your side of the deal still holds", "that deal still holds if you hold it", "that deal
+# only works if you hold it". The person noticed. A line may not bring back a phrase of
+# REPEAT_WORDS words or more from one of the sender's last REPEAT_LINES lines, nor a sentence that
+# is the same as one of theirs but for a word or two. The responder sends such a line to the model
+# once to say it another way, then drops the sentence that still repeats.
+#
+# A name or a date is not a refrain: "the Free City of Danzig" or "until 1939-09-01" may come
+# back as often as the talk needs them, so a run of words that is mostly name or number is not
+# counted.
 
 #: The shortest phrase that counts as a repeat, in words.
 REPEAT_WORDS = 5
 #: How many of the sender's own latest lines a new line is checked against.
 REPEAT_LINES = 5
+#: A sentence with this share of an earlier one's words, in the same order (and at least
+#: REPEAT_WORDS of them), is the earlier sentence said again with a word swapped.
+NEAR_COPY = 0.7
+
+_WORD = re.compile(r"[A-Za-z0-9'’]+")
 
 
 def _words(sentence: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", (sentence or "").lower().replace("’", "'"))
+    return [w.lower().replace("’", "'") for w in _WORD.findall(sentence or "")]
 
 
 def _sentences(text: str) -> list[str]:
-    return [p.strip() for p in _SENTENCE.findall(" ".join((text or "").split())) if p.strip()]
+    return [p.strip() for p in _parts(" ".join((text or "").split())) if p.strip()]
 
 
-def _phrases(text: str, n: int = REPEAT_WORDS) -> set[tuple[str, ...]]:
-    """Every run of ``n`` words inside one sentence of ``text``."""
+def _names(*texts) -> set[str]:
+    """The words that are names or numbers in ``texts``: any with a digit, and any written with a
+    capital inside a sentence ("Danzig", "Free City"), not counting "I"."""
     out = set()
-    for sentence in _sentences(text):
-        words = _words(sentence)
-        out |= {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
+    for text in texts:
+        for sentence in _sentences(text):
+            raw = _WORD.findall(sentence)
+            for i, w in enumerate(raw):
+                low = w.lower().replace("’", "'")
+                if any(c.isdigit() for c in w):
+                    out.add(low)
+                elif i and w[0].isupper() and low != "i" and not low.startswith("i'"):
+                    out.add(low)
     return out
 
 
+def _runs(words: list[str], names: set[str]):
+    """The runs of REPEAT_WORDS words in ``words`` that count: fewer than two names or numbers."""
+    for i in range(len(words) - REPEAT_WORDS + 1):
+        run = tuple(words[i:i + REPEAT_WORDS])
+        if sum(w in names for w in run) < 2:
+            yield run
+
+
+def _common(a: list[str], b: list[str]) -> int:
+    """How many words ``a`` and ``b`` share in the same order (longest common subsequence)."""
+    prev = [0] * (len(b) + 1)
+    for x in a:
+        cur = [0]
+        for j, y in enumerate(b):
+            cur.append(prev[j] + 1 if x == y else max(prev[j + 1], cur[j]))
+        prev = cur
+    return prev[-1]
+
+
 def repeated_phrase(text: str, earlier) -> str | None:
-    """The first phrase of REPEAT_WORDS words in ``text`` that one of the lines in ``earlier``
-    already used (None when there is none)."""
-    seen = set()
-    for line in earlier or ():
-        seen |= _phrases(line)
-    if not seen:
+    """What ``text`` repeats from the lines in ``earlier`` (None when nothing): the first phrase of
+    REPEAT_WORDS words one of them already used, or an earlier sentence it says again with a word
+    or two swapped."""
+    earlier = [line for line in earlier or () if line]
+    if not earlier:
         return None
+    names = _names(text, *earlier)
+    seen: set[tuple[str, ...]] = set()
+    before = []
+    for line in earlier:
+        for sentence in _sentences(line):
+            words = _words(sentence)
+            seen |= set(_runs(words, names))
+            before.append(words)
     for sentence in _sentences(text):
         words = _words(sentence)
-        for i in range(len(words) - REPEAT_WORDS + 1):
-            if tuple(words[i:i + REPEAT_WORDS]) in seen:
-                return " ".join(words[i:i + REPEAT_WORDS])
+        for run in _runs(words, names):
+            if run in seen:
+                return " ".join(run)
+        for old in before:
+            shared = _common(words, old)
+            if shared >= REPEAT_WORDS and shared >= NEAR_COPY * min(len(words), len(old)) \
+                    and shared - sum(w in names for w in set(words) & set(old)) >= REPEAT_WORDS:
+                return " ".join(old)
     return None
 
 
