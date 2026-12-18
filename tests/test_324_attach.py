@@ -6,7 +6,7 @@ value, thousands of copies of the names elsewhere, a scan of all memory that tak
 the live game) while the game runs on, and game.log lines that reach the reader 0.4-4 s late,
 sometimes in bursts held back another 4 s.
 
-Bound (docs/mailbox.md): attach <= locate + 2 game hours (ending discovery) + echo (1 game hour
+Bound (docs/live-channel.md): attach <= locate + 2 game hours (ending discovery) + echo (1 game hour
 + the log's lag, at most 8 s with a burst), measured on the virtual clock."""
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def test_324_attaches_at_every_speed_from_disc_and_run_mode_within_the_bound(rat
 
 
 def test_324_attach_bound_numbers_for_the_docs(tmp_path):
-    """The table in docs/mailbox.md: virtual seconds to attach per speed, with a 21 s locate."""
+    """The table in docs/live-channel.md: virtual seconds to attach per speed, with a 21 s locate."""
     seen = {}
     for rate in RATES:
         game = _game(rate, "run", seed=11)

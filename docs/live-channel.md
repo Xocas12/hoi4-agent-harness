@@ -1,0 +1,143 @@
+# The live channel: orders into a running game through its memory
+
+`--live-channel` lets an LLM country's mid-game orders take effect without a relaunch. The
+`llm_bridge` mod keeps a register file of country variables for each harness country (the
+mailbox: `llmb_mb_beacon`, `op`, `a0`..`a7`, `seq`, `ack`, `spare`, plus `h`, `slot`, `on`,
+`disc`). The harness finds those variables in hoi4.exe's memory and writes an op into them; each
+game hour the mod runs it if `seq` differs from `ack`, logs an `LLMB|v5|mb|ack|...` line and sets
+`ack = seq`. Code: `src/hoi4_harness/varnodes.py` (finding), `src/hoi4_harness/memchannel.py`
+(the channel), `src/hoi4_harness/responder.py` (`LiveLink`), `scripts/mbprobe.py` (the read-only
+probe). Not to be confused with `docs/mailbox.md`, the file mailbox for an outside agent.
+
+## Memory layout (measured 2026-12-18)
+
+Measured on the running 12-18 game (pid 39488, GER slot 1, HAI slot 64) with a process handle
+opened `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` only. Nothing was written.
+
+- **Every script variable is a heap node that carries its own name.** The node holds an MSVC
+  `std::string` with the name inline (a 16-byte buffer, then the size as u64, then the capacity
+  as u64 = 15), followed by the value. The name starts at value - 32, its size is at value - 16,
+  the capacity at value - 8. Every `llmb_mb_*` name is 15 characters or fewer, so all are inline.
+  Measured bytes at the GER beacon's value - 32:
+  `6c6c6d625f6d625f626561636f6e0000 0e00000000000000 0f00000000000000 8060675017000000`
+  ("llmb_mb_beacon", 14, 15, 1001332 x 100000).
+- **The value is an int64 at scale 100000, 8-byte aligned, in private read-write memory.** A
+  differential scan found exactly one cell following the logged beacon, at `0x1e7f31f2cd8`, with
+  zero difference over 12 reads; it kept its address for more than 30 minutes.
+- **The 12-17 search could not have worked.** It looked for the values as i32 x1000, i64 x1000,
+  f32 and f64. Two probe scans (8.13 GB of all readable memory at natural alignment in nine
+  encodings, and 8.56 GB of i32/i64 x1000 at every byte offset) found 723 and 410 candidates, and
+  none followed the beacon. A 4-byte write, which the old code made, would also have corrupted an
+  8-byte cell.
+- **Each country's mailbox nodes sit next to its beacon node, one per name.** All 16 other names
+  were within -1,104..+22,560 bytes of the GER beacon and -1,152..+4,224 bytes of the HAI beacon.
+  Elsewhere the names occur many times (50,070 copies of `llmb_mb_a1`, 60,274 of `llmb_mb_ok`,
+  6 to 234 for the rest): script parse copies, a few of them with the full 32-byte header, none
+  near a live beacon.
+- **The two countries' mailboxes were about 1.2 GB apart** (`0x1e7f31f2cd8`, `0x1e7ab8d7d58`).
+
+## How the cells are found
+
+1. **Beacon pass.** One pass over the private, committed, read-write memory for the beacon's
+   32-byte header, 8-aligned. A node is a beacon candidate when its int64, at one of the scales
+   100000, 1000, 65536 or 1, is an integer in a slot's range `[1e6 + 1000*slot, +1000)`.
+2. **Register pass.** Each other name's node within 256 KB of the beacon, then 4 MB. A name with
+   no node or with more than one is a miss. A candidate missing more than half its names is a
+   copy of the name and is dropped; one missing at most 3 gets one pass over all memory for them.
+3. **Self-check, with no timing.** Every node still carries its name; `slot` equals the slot
+   exactly (this fixes the scale); `on` >= 1; `h` agrees with the beacon (re-read once, as an
+   hour may tick between two reads); the registers are integers at the scale. Several candidates
+   passing for one slot are settled by which beacon moves within 6 s.
+
+A read that fails part way keeps what it got and retries page by page; the bytes that could not
+be read are counted (`bytes_lost`). The mod is unchanged (v5): no magic values, no new script.
+
+## The channel
+
+```
+detached -> locating (worker thread, off Session.lock)
+         -> [disc == 1: ending_disc (spare = 9 once, wait for disc == 0)]
+         -> echo (op 1, random a0; the ack line must repeat it) -> ready <-> paused
+ready -> re-find (the old beacon's memory first) on: a node that no longer carries its name,
+         a beacon outside its slot's range, a beacon that stands still while game.log moves on
+         (3 lines logged after it last moved with a value ahead of it, or 20 s still while lines
+         keep arriving), no ack within 3 game hours
+any failure -> backoff 10, 20, 40, 80, 160 s, then every 300 s; reset when ready
+```
+
+- Nothing disables the channel for good. Only a refused game (a PID not in `pids.json`, an
+  ironman or binary save) is permanent, and that is decided before the channel exists.
+- A paused game (beacon and this country's log lines both still for 5 s) gives `NotReady("game
+  paused")` and starts no re-find. Ending discovery and the echo wait for the unpause.
+- While not ready, `post` returns `NotReady` at once (the locate runs in its own thread), and
+  the order goes into the plan for the next launch, with the channel's state as the reason
+  ("locating (12 s)", "ending discovery", "backing off: <why>, retry in 40 s", "game paused",
+  "write breaker until 21:40").
+- Every write is 8 bytes at an 8-aligned address, after a 40-byte guard read of the node, and is
+  read back. `seq` is written last and only while `seq == ack`. A read-back mismatch, or an ack
+  line whose op or arguments differ from what was written, stops all writes for 10 minutes and
+  starts a re-find. An op not acked in time is taken back (op zeroed, `seq` reset) so it can
+  never run late.
+
+**One scan per game.** The locate holds `memcells-<pid>.lock` and writes
+`memcells-<pid>-<process creation time>.json` next to the rig's `pids.json`. Every other
+responder on the same game, and a restarted harness, loads that file and accepts it after the
+guard and the self-check (about 1 ms live), so the 12-17 run's per-country 8 GB scans are gone.
+
+**Files.** `runs/<tag>/memchannel.jsonl`: one row per locate, state change, write, post and ack
+(not one per read). `runs/<tag>/memchannel-metrics.json`, rewritten every 10 s and on each state
+change: state and time in state, each locate's `scan_s`, GB read, GB/s, `bytes_lost` and the
+window that found each register, the scale, attaches, re-finds, backoffs, breaker trips, and ack
+latency p50/p95 in wall seconds and game hours. The responder's output gets one line per state
+change (`live channel GER: ready`).
+
+## Time to attach
+
+Bound: **attach <= locate + 2 game hours (ending discovery) + echo (1 game hour + game.log's
+lag)**. The locate does not depend on game speed.
+
+Measured on the live 12-18 game (read-only, `scripts/mbprobe.py`, speed 1, about 2 game hours
+per second): the locate read 7.94 GB in **19.1 s** (0.42 GB/s; 5.2 MB lost to pages freed during
+the scan), found GER and HAI with every register in the 256 KB window, and the self-check
+passed. A second run in the same session found both in 21.8 s; a second process loading the cache
+attached in **10 ms**. 60 s of the ready-state watch rules on the live game raised no false
+re-find or pause.
+
+Simulated (`tests/test_324_attach.py`, a 21 s locate, log lag 0.4-4 s with bursts), virtual
+seconds from start to ready, both countries:
+
+| game hours per second | 0.3 | 1 | 3.2 | 10 | 40 |
+|---|---|---|---|---|---|
+| attach (s) | 32.7 | 31.9 | 34.0 | 34.3 | 35.7 |
+
+A re-find after a load searches the old beacon's memory first (a few seconds); with the cache
+after a harness restart it is under a second plus the echo. Delivery latency (post to ack) is at
+most one game hour plus the log's lag; the live number is measured by the `echo` stage below.
+
+## Live validation
+
+Read-only first, on the match's game or any game:
+
+1. **Find.** `python scripts/mbprobe.py --pid <game pid> --names --tag GER --log <rig>/hoi4user/logs/game.log`.
+   Pass: one beacon node with scale 100000; every register within 256 KB of it; `slot` = 1,
+   `on` = 1, `h` consistent with the beacon; the beacon moving with the log's `b=`; the locate
+   time printed. If the layout differs (a game update), the channel stays in backoff and the
+   plan carries the match: do not ship another fix that night.
+2. **Write path, on a throwaway save, not the match.** With the game in the rig's `pids.json` on a
+   text, non-ironman save: `python -m hoi4_harness.memchannel discover --pid <pid> --pids
+   <rig>/pids.json --save <save> --log <game.log> --mod <rig mod> --run <dir> --tag GER`, then
+   the same with `echo --posts 50`. Pass: every ack echoes its arguments and the wall p95 is under
+   5 s (`memchannel-echo.json`). Then turn on `--live-channel` for the match.
+3. **During the match.** Watch `runs/<tag>/memchannel-metrics.json`: ready in under 60 s,
+   `bytes_lost` about 0, no breaker trips; the responder output says `live channel <TAG>: ready`.
+
+## Remaining risks
+
+- A game update that changes the node layout: the self-check fails, the channel backs off, the
+  plan carries the orders. `mbprobe.py --names` shows what changed.
+- Two countries' mailboxes within 256 KB of each other: every name is ambiguous there, so both
+  are rejected (journalled) rather than guessed. Not seen live (1.2 GB apart).
+- A write racing the hourly tick: seq is written last, every write is read back, and the ack
+  line must repeat what was written.
+- Scan load on the person's game: one locate per game (the cache), from one below-normal
+  priority thread, about 8 GB read at 0.4 GB/s.

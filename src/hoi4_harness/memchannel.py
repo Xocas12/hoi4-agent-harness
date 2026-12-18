@@ -8,7 +8,7 @@ those cells in hoi4.exe's memory and writes them: args, then op, then seq. The m
 line in game.log is the receipt. Nothing is typed, nothing shows, nothing is written to the
 install, and no game code is touched: only data cells the mod created.
 
-How the cells are found (#324, docs/mailbox.md "Memory layout"): every script variable is a
+How the cells are found (#324, docs/live-channel.md "Memory layout"): every script variable is a
 heap node that carries its own name, and the value is an int64 at scale 100000. varnodes.py
 finds the beacon node by its 32-byte name header and a value in the slot's range, then every
 other cell by name near it, then self-checks the values. No log timing and no discovery window
@@ -1435,7 +1435,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     import argparse
 
     p = argparse.ArgumentParser(prog="python -m hoi4_harness.memchannel",
-                                description="The live mailbox's stages (S8; docs/mailbox.md).")
+                                description="The live mailbox's stages (S8; docs/live-channel.md).")
     p.add_argument("stage", choices=("discover", "watch", "echo", "order"))
     p.add_argument("--pid", type=int, required=True)
     p.add_argument("--pids", type=Path, action="append", required=True, help="pids.json (repeatable)")

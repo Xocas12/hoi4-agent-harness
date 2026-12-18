@@ -1,6 +1,6 @@
 """#324: finding the mailbox cells by their variable-name nodes (varnodes.py), on byte buffers.
 
-The layout was measured on the live 12-18 game (docs/mailbox.md, "Memory layout"): a variable is
+The layout was measured on the live 12-18 game (docs/live-channel.md, "Memory layout"): a variable is
 a std::string with its name inline (16 bytes, size, capacity 15) followed by the value as an
 int64 at scale 100000."""
 

@@ -1,6 +1,6 @@
 """Find the llm_bridge mailbox cells in hoi4.exe by their variable-name nodes (#324).
 
-What a live probe of the running game measured on 2026-12-18 (docs/mailbox.md, "Memory layout"):
+What a live probe of the running game measured on 2026-12-18 (docs/live-channel.md, "Memory layout"):
 
 * every script variable is a heap node that carries its own name: an MSVC ``std::string`` with
   the name inline (16-byte buffer, then size, then capacity = 15), then the value as an int64

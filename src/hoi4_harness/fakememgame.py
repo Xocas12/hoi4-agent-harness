@@ -4,7 +4,7 @@ memchannel.py is tested against what the mod actually says and what the game's m
 
 * :class:`FakeMemory` is a ProcessMemory (regions, read, write) over bytearrays. Reads behave
   as ReadProcessMemory does: a range that runs into a decommitted page comes back short.
-* Every country variable is a heap node as measured live on 2026-12-18 (docs/mailbox.md):
+* Every country variable is a heap node as measured live on 2026-12-18 (docs/live-channel.md):
   ``[8 bytes of pointer][name, NUL-padded to 16][size u64][capacity u64 = 15][value i64 x100000]``.
   A country's nodes are allocated together in its own arena, as the live game's were.
 * :class:`ScriptVM` runs scripted effects parsed from the mod's files (modcontext.script.parse):

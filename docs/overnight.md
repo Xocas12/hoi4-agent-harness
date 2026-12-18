@@ -69,7 +69,8 @@ process runs:
   read, with `maps/*.png`.
 - **The live channel** (with `--live-channel`). It attaches only to a hoi4.exe recorded as `game`
   in `<rig>/pids.json` and only on a text, non-ironman save. Until it is ready, every order goes
-  into the plan for the next launch, and `runs/<tag>/deliver.jsonl` says why.
+  into the plan for the next launch, and `runs/<tag>/deliver.jsonl` says why. How it finds its
+  cells, its states, the time to attach and the live checks: [live-channel.md](live-channel.md).
 
 The stack does not launch the game: `run` does, or the person does. The game reads its mod at
 launch only, so start the stacks and wait for each `chat open:` line in
@@ -230,7 +231,10 @@ If P2 or P4 did not pass, the night stops and reports. There is no clicking fall
   `stack` does (`baked --tag TAG --player PLAYER --llm-tags <all responders> --chat --game-dir G
   --run-dir <rig>/runs/<tag> --mod-dir <rig mod> --pid-file <rig>/pids.json`, plus
   `--live-channel` with `run --live-channel`), with no window, in the rig environment. The night
-  waits (at most 30 minutes) for each `chat open:` line, then checks the rig's mod holds each
+  waits (at most 30 minutes) for each `chat open:` line written by the responder it just
+  started: a previous run's `baked-<TAG>.out` is first moved aside to
+  `baked-<TAG>.<YYYYmmdd-HHMMSS>.out` (kept), and readiness reads only from where the new
+  process's output begins (#325). It then checks the rig's mod holds each
   plan file and, with `--live-channel`, each op table and `llmb_mb_on = 1`. The report's Phase 1
   block lists `responders_not_ready` and `install_problems`. The game reads the mod at launch
   only, so this is what makes the first launch carry the plans and the live switch.

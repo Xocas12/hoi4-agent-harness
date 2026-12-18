@@ -1,7 +1,7 @@
 """Read-only probe of the llm_bridge mailbox cells in a running hoi4.exe (#324).
 
 Opens the process with PROCESS_VM_READ | PROCESS_QUERY_INFORMATION only: it cannot write, and
-it sends the game nothing. Run it before trusting ``--live-channel`` on a game (docs/mailbox.md,
+it sends the game nothing. Run it before trusting ``--live-channel`` on a game (docs/live-channel.md,
 "Live validation"):
 
     python scripts/mbprobe.py --pid <game pid> --names [--tag GER] [--slot 1] [--log game.log]
