@@ -214,10 +214,16 @@ class Sources:
     log_date_any: str = ""
     #: alerts.Alert of this build (alerts.run over the PageContexts), most severe first.
     alerts: list = field(default_factory=list)
+    #: False when no person plays: ``player`` is then another LLM-run country (#321).
+    person: bool = True
 
     @property
     def log_date(self) -> str:
         return iso(getattr(self.state, "date", "")) if self.state is not None else ""
+
+    def other_label(self) -> str:
+        """How a list marks ``player``: the person, or (no person) the other player."""
+        return " (the person)" if self.person else " (the other player)"
 
     @property
     def save_date(self) -> str:
@@ -970,7 +976,7 @@ def countries_section(c: Sources, about: dict[str, dict]) -> Section:
                                        if info["controlled"] != info["owned"] else "")
         lines.append(" | ".join([
             f"{tag} {c.plain(tag)}"
-            + (" (YOU)" if tag == c.me else " (the person)" if tag == c.player else ""),
+            + (" (YOU)" if tag == c.me else c.other_label() if tag == c.player else ""),
             ideology, info["faction"] or "-", info["overlord"] or "-",
             _few(info["wars"]), divisions, factories, states,
             (_focus_shown(c, tag, country)[0] or ("-" if tag == c.me else "???"))]))
@@ -1141,6 +1147,7 @@ def country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> S
 def _country_page(c: Sources, tag: str, info: dict, public_facts: list[str]) -> Section:
     country = info["country"]
     title = c.name(tag) + (" (YOU)" if tag == c.me else " (the other player, a person)"
+                           if tag == c.player and c.person else " (the other player, an LLM-run country)"
                            if tag == c.player else "")
     lines: list[str] = []
     sec = Section(f"countries/{tag}.md", title, "", "save+log" if c.state is not None else "save",
@@ -1730,7 +1737,8 @@ class Report:
 
 
 class WorldFile:
-    """The tree in ``out_dir`` for country ``me`` playing against ``player`` (a person).
+    """The tree in ``out_dir`` for country ``me`` playing against ``player`` (a person, or with
+    ``person=False`` another LLM-run country).
 
     ``refresh()`` reads what is new (the log every time, the save when the game wrote one) and
     rewrites the files that changed. ``text()`` is the index for the prompt, ``lookup`` answers
@@ -1739,7 +1747,8 @@ class WorldFile:
     def __init__(self, out_dir: Path, me: str, player: str, *, save_dir: Path | None = None,
                  log_path: Path | None = None, game_dir: Path | None = None, index=None, layer=None,
                  run_dir: Path | None = None, fallback=None, reader: str = "llm",
-                 observer=None, public=None, adapter=None, front=None, maps: bool = False):
+                 observer=None, public=None, adapter=None, front=None, maps: bool = False,
+                 person: bool = True):
         """``observer`` (world.WorldObserver), ``public`` (a world_public.PublicWorld, or a
         WorldWatch / anything with ``.world``) and ``adapter`` (a logtail.LogTailAdapter) are the
         readers the game session already has (baked.GameSight): passed in, the tree parses no
@@ -1748,6 +1757,8 @@ class WorldFile:
         mapmodes.render_set) on each new save, when that module is there."""
         self.out = Path(out_dir)
         self.me, self.player = me.upper(), player.upper()
+        #: Whether a person plays ``player``; False in a run of LLM countries only (#321).
+        self.person = person
         self.save_dir = Path(save_dir) if save_dir else None
         self.log_path = Path(log_path) if log_path else None
         self.game_dir = Path(game_dir) if game_dir else None
@@ -1912,7 +1923,7 @@ class WorldFile:
             from . import world_public as WP
 
             self._names = WP.country_names(self.game_dir)
-        src = Sources(self.me, self.player, names=self._names, index=self.index)
+        src = Sources(self.me, self.player, names=self._names, index=self.index, person=self.person)
         src.state = self._live()
         src.log_date_any = self._newest_log_date()
         seconds["log"] = time.time() - started
@@ -2155,7 +2166,8 @@ class WorldFile:
         cursor = state["cursors"].get(role or self.reader) or {}
         me, player = src.name(self.me), src.name(self.player)
         age = days_between(src.save_date, src.log_date) if src.save_date and src.log_date else None
-        lines = [f"# World file: you play {me}; a person plays {player}",
+        lines = [f"# World file: you play {me}; a person plays {player}" if self.person else
+                 f"# World file: you play {me}; the other player, an LLM-run country, plays {player}",
                  f"build {state['generation']} | game date {src.date or 'unknown'}"]
         fresh = []
         if src.log_date:
@@ -2246,7 +2258,7 @@ class WorldFile:
             for tag in watched[:24]:
                 sec = by_tag[tag]
                 mark = "*" if seen_hashes and seen_hashes.get(sec.path) != hashes.get(sec.path) else ""
-                note = " (the person)" if tag == self.player else ""
+                note = src.other_label() if tag == self.player else ""
                 tail.append(f"- {tag}{mark} {src.plain(tag)}{note}: {sec.what}")
             rest = [t for t in by_tag if t not in watched[:24] and t != self.me]
             if rest:
@@ -2452,7 +2464,12 @@ class WorldFile:
         if view == "find":
             return self.find(ident)
         if self.fallback is not None:
-            return self.fallback(view, ident)
+            out = self.fallback(view, ident)
+            if isinstance(out, dict) and str(out.get("error", "")).startswith("unknown view"):
+                # Name this tree's own views too, so a guess ("regions", "wars") is steered here.
+                return {"error": f"unknown view {view!r}. The tree: file id=<path>, find id=<word>, "
+                                 f"changes, events, index. The game: {out['error']}"}
+            return out
         return {"error": f"unknown view {view!r}: file, find, changes, events, index"}
 
     # -- keeping it current ----------------------------------------------------------------

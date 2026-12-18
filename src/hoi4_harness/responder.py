@@ -116,8 +116,11 @@ def _parse_answer(reply) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet", log=None):
-    """``factory(role, system_file, cwd, schema, mcp_config)`` -> a ClaudeSession."""
+def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet", log=None,
+                            tag: str = ""):
+    """``factory(role, system_file, cwd, schema, mcp_config)`` -> a ClaudeSession. The models go
+    by role, never by country: every responder's chat runs on ``chat_model`` and its plan jobs
+    on ``plan_model``. ``tag`` names the session in its log lines ("GER chat")."""
 
     def make(role: str, system_file: Path, cwd: Path, schema: dict, mcp_config: Path | None):
         from .agent.llm.claude_session import READ_TOOLS, ClaudeSession
@@ -126,7 +129,8 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
         return ClaudeSession(chat_model if chat else plan_model, system_file, cwd,
                              tools=READ_TOOLS, json_schema=schema,
                              max_turns=CHAT_MAX_TURNS if chat else PLAN_MAX_TURNS,
-                             mcp_config=mcp_config, effort="low" if chat else "medium", log=log)
+                             mcp_config=mcp_config, effort="low" if chat else "medium", log=log,
+                             label=f"{tag} {role}".strip())
 
     return make
 
@@ -198,7 +202,15 @@ class Responder:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         compile_fn = self._compile
         live_fn = self.delivery.live_ready
-        look = sight.lookup if sight is not None else None
+        look = None
+        if sight is not None:
+            def look(view, ident):
+                # The tree first: INDEX.md, which every turn reads, says to open its files with
+                # view=file / find / changes, and only WorldFile.lookup knows those (its fallback
+                # is this sight's lookup for the game screens). The tree is made at the first
+                # save, after this responder: looked up at each call, not bound now (#321).
+                tree = getattr(sight, "tree", None)
+                return (tree.lookup if tree is not None else sight.lookup)(view, ident)
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
                                         say_fn=self._check_say, live=live_fn, log=self._log)
         self.plan_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
@@ -214,7 +226,7 @@ class Responder:
             tools.write_reference(self.tree_dir, self.tag)
         except Exception as exc:  # noqa: BLE001 - the reference is a help, never a blocker
             self._log(f"responder {self.tag}: reference files: {exc}")
-        factory = session_factory or default_session_factory(log=self._log)
+        factory = session_factory or default_session_factory(log=self._log, tag=self.tag)
         self.chat_session = factory("chat", self._write_system("chat"), self.tree_dir,
                                     tools.CHAT_SCHEMA, configs["chat"])
         self.plan_session = factory("plan", self._write_system("plan"), self.tree_dir,
@@ -246,11 +258,12 @@ class Responder:
             "an always-rule may run within a game hour through the live channel, otherwise it "
             "takes effect at the next launch; the harness tells you which happened. Never claim an "
             "order is done before you are told it ran.\n\n"
-            f"Chat: a message goes to person, global (everyone reads it), a country tag (a private "
-            f"line) or faction:<id> (your faction's members), at most {MAX_CHARS} characters. Talk "
-            "binds nothing, what you do counts; others may bluff as you may. Two LLM countries get "
-            "only a few lines each before one of them has to act, and every country has a small "
-            "daily allowance of lines (replies to the person are free): say what matters.")
+            f"Chat: a message goes to {'person, ' if self.person else ''}global (everyone reads it), "
+            f"a country tag (a private line) or faction:<id> (your faction's members), at most "
+            f"{MAX_CHARS} characters. Talk binds nothing, what you do counts; others may bluff as you "
+            "may. Two LLM countries get only a few lines each before one of them has to act, and "
+            "every country has a small daily allowance of lines"
+            f"{' (replies to the person are free)' if self.person else ''}: say what matters.")
         if role == "chat":
             body = (
                 "\n\nYou are woken when someone writes to you directly or to your faction, or when "
@@ -447,8 +460,8 @@ class Responder:
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}"
             + ("\n\n" + self._tree_text("chat") if self._tree_text("chat") else "")
-            + "\n\nAnswer the messages (to the sender's tag, person, or the faction channel they "
-              "used), or stay quiet. Reply with the JSON object.")
+            + f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
+              "the faction channel they used), or stay quiet. Reply with the JSON object.")
         return self._turn(prompt, senders, kind="reply")
 
     def speak_turn(self, reasons: list[str]) -> TurnResult | None:

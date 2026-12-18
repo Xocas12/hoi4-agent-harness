@@ -76,6 +76,7 @@ class FakeOps:
         self.next_pid = 5000
         self.log_path: Path | None = None
         self.raise_after = raise_after
+        self.unreadable: set[int] = set()       # PIDs whose process list cannot be read (tasklist fails)
 
     # time
     def clock(self):
@@ -115,7 +116,10 @@ class FakeOps:
         return self._spawn("hoi4.exe", '"hoi4.exe" ' + " ".join(extra))
 
     def image_of(self, pid):
-        return self.procs.get(pid)
+        return None if pid in self.unreadable else self.procs.get(pid)
+
+    def exited(self, pid):
+        return None if pid in self.unreadable else pid not in self.procs
 
     def kill(self, pid, tree=False):
         self.killed.append(pid)

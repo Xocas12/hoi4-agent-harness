@@ -837,21 +837,24 @@ def cmd_baked(args: argparse.Namespace) -> int:
     tree_dir = TREE_ROOT(tag, player) if args.chat else None
     sight = (baked.GameSight.build(user, Path(args.game_dir), channel.index, tag, player, game_log,
                                    tree_dir=tree_dir, run_dir=run_dir,
-                                   maps=bool(getattr(args, "maps", True)))
+                                   maps=bool(getattr(args, "maps", True)), person=person is not None)
              if user else None)
     baked.use_channel(tag, channel)
     plan = None if args.new else baked.load(run_dir)
     if args.plan_file:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
-        print(f"asking {args.model} for {tag}'s plan (the person plays {player})...", flush=True)
+        rival = (f"the person plays {player}" if person else
+                 f"no person; the other LLM country is {player}")
+        print(f"asking {args.model} for {tag}'s plan ({rival})...", flush=True)
         request = baked.plan_request(game_log, tag, run_dir)
         world = lookup = None
         if request:                               # a game in progress: look at it first
             world, lookup = baked.game_context(user, Path(args.game_dir), channel.index, tag, player,
-                                               game_log, sight)
+                                               game_log, sight, person=person is not None)
         plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
-                                         instructions=instructions, world=world, lookup=lookup)
+                                         instructions=instructions, world=world, lookup=lookup,
+                                         person=person is not None)
     else:
         compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())
     for path in baked.install(compiled, mod_dir, tag):
@@ -908,7 +911,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
-                          session_factory=default_session_factory(args.chat_model, args.plan_model, say),
+                          session_factory=default_session_factory(args.chat_model, args.plan_model, say,
+                                                                  tag=tag),
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception)
     responder.start_perception()

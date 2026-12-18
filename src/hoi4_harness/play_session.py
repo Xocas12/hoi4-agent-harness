@@ -168,9 +168,11 @@ class Session:
                 if request:                       # a game in progress: look at it first
                     world, lookup = baked.game_context(self.user_dir, self.game_dir, channel.index,
                                                        tag, other,
-                                                       self.user_dir / "logs" / "game.log")
+                                                       self.user_dir / "logs" / "game.log",
+                                                       person=self.me is not None)
                 plan, compiled = baked.make_plan(client, channel, tag, other, request=request,
-                                                 instructions=told, world=world, lookup=lookup)
+                                                 instructions=told, world=world, lookup=lookup,
+                                                 person=self.me is not None)
                 verb = "wrote its plan"
             else:
                 compiled = baked.compile_plan(plan, tag, channel, watch)
