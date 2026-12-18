@@ -291,6 +291,10 @@ def event_item(ident: str, n: int, tag: str, me: str, events=None, day: str = ""
                         "not say which)", R_FACTION, f"req|{ident}|{day}", (tag,))
         if not _is_news(events, ident):
             return Item(day, "own", text, R_OWN, f"own|{ident}|{n}", (tag,))
+    elif not _is_news(events, ident):
+        # Another country's own event (a country event, not a World News window): its window
+        # shows on that country's screen only, so it is not news here (fog).
+        return None
     # A World News window is sent to every country, and the mod logs the one that answered it
     # first: the line's tag is not the news's subject (review of #392: "The Fall of Moscow" came
     # with BEL, "The Fall of Paris" with AFG). Not named, and not ranked by it: a window ranks
