@@ -254,3 +254,99 @@ def test_the_perception_thread_wakes_the_consumer_within_a_game_hour(tmp_path, m
         assert r._job is not None and "lost 1 state to GER: 402" in r._job.reasons[0]
     finally:
         r.close()
+
+
+# --- review fixes: tier A reaches the model whole, and only a process that has it gets a diff -------
+
+
+def _tree_world(tmp_path, monkeypatch, index=INDEX):
+    from types import SimpleNamespace
+
+    w, news = _world(tmp_path, monkeypatch)
+    state = {"index": index}
+    tree = SimpleNamespace(index_text=lambda role: state["index"], changes_since=lambda role: "",
+                           mark_read=lambda role: None)
+    sight = SimpleNamespace(on_log_lines=lambda lines: [], watch=SimpleNamespace(news=list), tree=tree,
+                            lookup=None)
+    r = w.responder("SOV", news=news, sight=sight, perception=P.Perception(None, "SOV"))
+    for s in (r.chat_session, r.plan_session):
+        s.alive, s.starts = True, 1
+    return r, state
+
+
+def test_the_first_prompt_to_a_live_session_carries_tier_a_whole(tmp_path, monkeypatch):
+    """The prompt used to build the tree text twice (once to test it, once to send it): the
+    second call was already a diff, so a live session got 'nothing changed' and never tier A."""
+    r, state = _tree_world(tmp_path, monkeypatch)
+    r.queue_plan("first look")
+    r.run_pending_job()
+    assert "Kiev held" in r.plan_session.prompts[-1]
+    assert "Tier A: nothing changed" not in r.plan_session.prompts[-1]
+    state["index"] = INDEX.replace("Kiev held", "Kiev lost")
+    r.queue_plan("second look")
+    r.run_pending_job()
+    second = r.plan_session.prompts[-1]
+    assert "Kiev lost" in second and "PP 121" not in second           # now a diff, to the same process
+    r.speak_turn(["something"])
+    assert "PP 121" in r.chat_session.prompts[-1]                    # the chat session: whole
+
+
+def test_a_session_about_to_rebuild_gets_tier_a_whole(tmp_path, monkeypatch):
+    r, state = _tree_world(tmp_path, monkeypatch)
+    r.queue_plan("first look")
+    r.run_pending_job()
+    r.plan_session._month_stale = "1941-06 -> 1941-07"               # rebuilds at its next ask
+    r.queue_plan("second look")
+    r.run_pending_job()
+    assert "PP 121" in r.plan_session.prompts[-1]
+    r.plan_session._month_stale = None
+    r.plan_session.needs_rebuild = lambda: True                       # a full context, likewise
+    r.queue_plan("third look")
+    r.run_pending_job()
+    assert "PP 121" in r.plan_session.prompts[-1]
+
+
+def test_a_diff_that_reached_a_restarted_process_sends_tier_a_whole_next(tmp_path, monkeypatch):
+    r, state = _tree_world(tmp_path, monkeypatch)
+    r.queue_plan("first look")
+    r.run_pending_job()
+    real = r.plan_session.script
+
+    def restarts(text, session, **kw):
+        session.starts += 1                                            # the process died and came back
+        return real(text, session, **kw)
+
+    r.plan_session.script = restarts
+    r.queue_plan("second look")
+    r.run_pending_job()
+    assert "PP 121" not in r.plan_session.prompts[-1]                 # a diff, but it went astray
+    r.plan_session.script = real
+    r.queue_plan("third look")
+    r.run_pending_job()
+    assert "PP 121" in r.plan_session.prompts[-1]                     # so the next one is whole
+
+
+def test_a_turn_that_started_its_process_lets_the_next_prompt_be_a_diff(tmp_path, monkeypatch):
+    r, state = _tree_world(tmp_path, monkeypatch)
+    r.plan_session.alive, r.plan_session.starts = False, 0
+    real = r.plan_session.script
+
+    def starts(text, session, **kw):
+        session.alive, session.starts = True, session.starts + 1
+        return real(text, session, **kw)
+
+    r.plan_session.script = starts
+    r.queue_plan("first look")
+    r.run_pending_job()
+    assert "PP 121" in r.plan_session.prompts[-1]
+    r.plan_session.script = real
+    r.queue_plan("second look")
+    r.run_pending_job()
+    assert r.plan_session.prompts[-1].count("Tier A: nothing changed") == 1
+
+
+def test_a_state_we_own_changing_hands_between_others_is_ours():
+    p = sov()
+    alerts = p.feed([ctl(219, "ROM", "GER", owner="SOV")])
+    assert [a.text for a in alerts] == ["ROM took 1 state you own from GER: 219"]
+    assert p.lanes.pending()["wake"] == 1

@@ -397,10 +397,15 @@ class TierDiff:
         self.full = 0
         self.diffs = 0
         self.chars_saved = 0
+        self._lock = threading.Lock()      # the chat turn and a plan job push from two threads
 
     def push(self, reader: str, text: str, session_id: object = None) -> str:
         if not text:
             return text
+        with self._lock:
+            return self._push(reader, text, session_id)
+
+    def _push(self, reader: str, text: str, session_id: object) -> str:
         sections = _sections(text)
         current = dict(sections)
         last = self._sent.get(reader)
@@ -422,10 +427,20 @@ class TierDiff:
         return out
 
     def forget(self, reader: str | None = None) -> None:
-        if reader is None:
-            self._sent.clear()
-        else:
-            self._sent.pop(reader, None)
+        """The next push to ``reader`` (every reader: None) is the whole text."""
+        with self._lock:
+            if reader is None:
+                self._sent.clear()
+            else:
+                self._sent.pop(reader, None)
+
+    def rekey(self, reader: str, session_id: object) -> None:
+        """The whole text last pushed reached ``session_id`` (a process started by that turn), so
+        the next push to the same process can be a diff."""
+        with self._lock:
+            last = self._sent.get(reader)
+            if last is not None and last[0] is None:
+                self._sent[reader] = (session_id, last[1])
 
 
 # --- the classifier ----------------------------------------------------------------------------------
@@ -493,6 +508,7 @@ class Perception:
         cores: dict[str, list[str]] = {}            # taker -> core states lost (names)
         taken: dict[str, list[int]] = {}            # from -> states we took
         near: dict[tuple[str, str], list[int]] = {}  # (from, to) of an interest tag -> states
+        held: dict[tuple[str, str], list[int]] = {}  # (from, to) of states we own, others hold
         events: list[tuple[str, Alert]] = []
         stamp = None
         count = 0
@@ -524,6 +540,8 @@ class Perception:
                         lost.setdefault(to, []).append(state)
                     elif to == me:
                         taken.setdefault(frm, []).append(state)
+                    elif owner == me:          # ours, held by someone else, changing hands
+                        held.setdefault((frm, to), []).append(state)
                     elif {to, frm, owner} & interest:
                         near.setdefault((frm, to), []).append(state)
                 elif kind == b"evt":
@@ -533,8 +551,10 @@ class Perception:
                     elif (got := self._event(f, interest, line_stamp)) is not None:
                         events.append(got)
                 elif kind == b"state" or kind == b"army":
-                    tail = raw.find(b"|tag=" + me.encode(), kend)
-                    if tail < 0 or raw[tail + 8:tail + 9] not in (b"|", b"", b"\r"):
+                    mark = b"|tag=" + me.encode()
+                    tail = raw.find(mark, kend)
+                    end = tail + len(mark)
+                    if tail < 0 or raw[end:end + 1] not in (b"|", b"", b"\r"):
                         continue
                     f = _fields(raw, kend + 1)
                     if kind == b"state":
@@ -566,6 +586,10 @@ class Perception:
                 filed.append(("wake", Alert(
                     "control", WAKE, me, f"took {len(states)} state{'s' if len(states) > 1 else ''} "
                     f"from {frm}: {_list(states)}", iso, f"ctl|{frm}|{me}|{_ids(states)}")))
+            for (frm, to), states in held.items():
+                filed.append(("wake", Alert(
+                    "control", WAKE, me, f"{to} took {len(states)} state{'s' if len(states) > 1 else ''} "
+                    f"you own from {frm}: {_list(states)}", iso, f"ctl|{frm}|{to}|{_ids(states)}")))
             for (frm, to), states in near.items():
                 filed.append(("wake", Alert(
                     "control", WAKE, me, f"{to} took {len(states)} state{'s' if len(states) > 1 else ''} "
