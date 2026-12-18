@@ -1037,10 +1037,14 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 def cmd_chat_overlay(args: argparse.Namespace) -> int:
     """``chat-overlay``: the chat drawn on the game window (hoi4_harness/chat_overlay.py)."""
-    from .chat_overlay import run
+    from .chat_overlay import LINGER_S, run
 
+    linger = getattr(args, "linger", None)
     return run(args.to, Path(args.chat) if args.chat else None,
-               spectate=True if getattr(args, "spectate", False) else None)
+               spectate=True if getattr(args, "spectate", False) else None,
+               parent_pid=getattr(args, "parent_pid", None),
+               pid_file=Path(args.pid_file) if getattr(args, "pid_file", None) else None,
+               linger_s=LINGER_S if linger is None else float(linger) * 60)
 
 
 def cmd_chat_gui(args: argparse.Namespace) -> int:
@@ -2939,6 +2943,13 @@ def build_parser() -> argparse.ArgumentParser:
     overlay.add_argument("--spectate", action="store_true",
                          help="also show the LLM countries' private lines (Overheard; a debug view)")
     overlay.add_argument("--chat", metavar="PATH", help="the chat file (default ~/.hoi4-harness/chat.jsonl)")
+    overlay.add_argument("--parent-pid", dest="parent_pid", type=int, metavar="PID",
+                         help="exit once this process is gone (play-ai passes its own; #374)")
+    overlay.add_argument("--pid-file", dest="pid_file", metavar="PATH",
+                         help="follow only a live game of this session pids.json (play-ai's; #354)")
+    overlay.add_argument("--linger", type=float, metavar="MIN",
+                         help="started by hand: exit when no game window has been there for MIN "
+                              "minutes after its game closed (10)")
     overlay.set_defaults(func=cmd_chat_overlay)
 
     cgui = sub.add_parser("chat-gui", help="open the chat window: talk to the LLM countries "

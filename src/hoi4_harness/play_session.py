@@ -129,6 +129,73 @@ def kill_pid(pid: int) -> None:
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+class HelperJob:  # pragma: no cover - Windows kernel object
+    """A Windows job object with KILL_ON_JOB_CLOSE (#374): the helpers put in it (responders, the
+    overlay) end when this process does, however it ends: a closed console window or a crash
+    skips ``finish``. The game is never put in it. Off Windows, or when the job cannot be made,
+    ``add`` does nothing and returns False (``finish`` still terminates the helpers)."""
+
+    def __init__(self):
+        self.handle = None
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.CreateJobObjectW.restype = wintypes.HANDLE
+            k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+            k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                  wintypes.DWORD]
+            k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            k.OpenProcess.restype = wintypes.HANDLE
+            k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+
+            class Basic(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                            ("PerJobUserTimeLimit", ctypes.c_int64), ("LimitFlags", wintypes.DWORD),
+                            ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t),
+                            ("ActiveProcessLimit", wintypes.DWORD), ("Affinity", ctypes.c_size_t),
+                            ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+            class Io(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+            class Extended(ctypes.Structure):
+                _fields_ = [("Basic", Basic), ("Io", Io), ("ProcessMemoryLimit", ctypes.c_size_t),
+                            ("JobMemoryLimit", ctypes.c_size_t),
+                            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                            ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+            job = k.CreateJobObjectW(None, None)
+            if not job:
+                return
+            info = Extended()
+            info.Basic.LimitFlags = 0x2000           # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                k.CloseHandle(job)
+                return
+            self.k, self.handle = k, job             # never closed: it closes when we exit
+        except (OSError, AttributeError):
+            self.handle = None
+
+    def add(self, child) -> bool:
+        pid = getattr(child, "pid", None)
+        if not self.handle or not isinstance(pid, int):
+            return False
+        PROCESS_SET_QUOTA, PROCESS_TERMINATE = 0x0100, 0x0001
+        proc = self.k.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid)
+        if not proc:
+            return False
+        try:
+            return bool(self.k.AssignProcessToJobObject(self.handle, proc))
+        finally:
+            self.k.CloseHandle(proc)
+
+
 @functools.cache
 def _live_setup():
     """``scripts/live_setup.py`` as a module (the tested prepare/restore with backups), loaded once
@@ -194,7 +261,7 @@ class Session:
                  live_channel: bool = False, start: str = "1936", hook_docs: bool = False,
                  kill: Callable[[int], None] = kill_pid,
                  clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep, find_games=None):
+                 sleep: Callable[[float], None] = time.sleep, find_games=None, job=None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         self.spectate, self.chat_model, self.live_channel = spectate, chat_model, live_channel
         from .baked import start_text
@@ -216,6 +283,8 @@ class Session:
         self.backup: str | None = None
         #: Test mode (#339): the game starts under the Documents hook; its report and the game's pid.
         self.hook_docs, self.kill, self.clock, self.sleep = hook_docs, kill, clock, sleep
+        #: The kill-on-close job the helpers go in (#374); made when they start.
+        self.job = job
         self.hook: dict | None = None
         self.hook_game_pid: int | None = None
         #: The helper's status file: its ``spawned`` row names the game before any rewrite does.
@@ -335,6 +404,8 @@ class Session:
         if self.spectate:
             env["HOI4_CHAT_SPECTATE"] = "1"
         self.dir.mkdir(parents=True, exist_ok=True)
+        if self.job is None:
+            self.job = HelperJob()
         # The last session's game date is not this game's: the responders write it again once
         # they read the log, and until then a line is stamped with no date rather than an old one.
         from .chat import GAME_DATE_FILE
@@ -366,14 +437,20 @@ class Session:
                 + (["--live-channel"] if self.live_channel else []),
                 stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags)
             self.children.append(child)
+            self.job.add(child)
             self.responders[tag] = (child, out, offset)
         overlay = windowless if windowless.exists() else Path(python)
         err = (self.dir / "overlay.err").open("a", encoding="utf-8")
-        self.children.append(self.spawn(
+        # The overlay ends with this session (#374): it exits once play-ai is gone, follows only
+        # this session's game (pids.json), and sits in the kill-on-close job with the responders.
+        panel = self.spawn(
             [str(overlay), "-m", "hoi4_harness.cli", "chat-overlay", "--to", "global",
-             "--chat", str(self.chat)]
+             "--chat", str(self.chat), "--parent-pid", str(os.getpid()),
+             "--pid-file", str(self.game_pids.path)]
             + (["--spectate"] if self.spectate else []),
-            stdout=err, stderr=subprocess.STDOUT, env=env, creationflags=flags))
+            stdout=err, stderr=subprocess.STDOUT, env=env, creationflags=flags)
+        self.children.append(panel)
+        self.job.add(panel)
 
     def _written(self, tag: str) -> str:
         """What ``tag``'s responder wrote to its chat.out in this session."""
