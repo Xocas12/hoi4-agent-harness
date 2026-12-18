@@ -73,6 +73,7 @@ A HOI4-styled panel (olive, brass, parchment, Georgia) owned by the game window,
 - **Long messages** fold after 6 wrapped lines under a "more" link.
 - **Alerts strip:** the newest alert, coloured by severity, with an unread count; a click opens the list.
 - It opens on Everyone (`--to global`), not on the first AI country.
+- **Folded until the game starts (#366):** until the game date in `game_date.json` first advances in the session, the panel is folded to its tab, and the tab sits at the bottom centre, clear of the Load screen's save list, the bottom buttons, START, the lobby's rules controls and the top bar (`MENU_KEEP_CLEAR`, measured at 1920x1080 and scaled to the window). The tab counts unread lines in every channel and unread alerts. A click on it or Ctrl+Enter opens the panel; the first date advance opens it once by itself, unless the person folded or opened it by hand first.
 
 ## The alerts feed (`chat.AlertFeed`)
 
