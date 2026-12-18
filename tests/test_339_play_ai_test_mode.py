@@ -41,7 +41,11 @@ def cli_run(tmp_path, monkeypatch):
         code = cli.main(["play-ai", "--me", "POL", "--ai", "GER", *argv])
         return code, seen
 
-    return SimpleNamespace(run=run, real=real, game=game)
+    # cmd_play_ai sets the test mode's variables in os.environ itself: put it back for later tests.
+    saved = dict(os.environ)
+    yield SimpleNamespace(run=run, real=real, game=game)
+    os.environ.clear()
+    os.environ.update(saved)
 
 
 def test_339_without_options_play_ai_is_unchanged(cli_run, monkeypatch):
