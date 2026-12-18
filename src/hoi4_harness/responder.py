@@ -1670,9 +1670,11 @@ class Responder:
                 if why and stale:
                     # The second answer still calls it to come: the stale sentences go. A named
                     # next operation sent again unchanged is taken for the bluff the rule allows.
-                    text = chat_facts.drop_sentences(text, said)
+                    dropped, text = text, chat_facts.drop_sentences(text, said)
                     self._log(f"responder {self.tag}: dropped what speaks of a war under way as to come")
                     if not text:
+                        # Nothing left: say so, so the line is not lost without a word (#389 review).
+                        voiced.append(Refused(to, dropped, why))
                         continue
                 phrase = repeated_phrase(text, recent)
                 if phrase and not final:

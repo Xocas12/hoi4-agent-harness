@@ -26,6 +26,9 @@ IM_BACK = ("yeah ok i'm back. greece just dragged themselves into this mess, so 
 #: Chat id 24, to faction:axis.
 GREECE_ON_US = ("greece just went to war against us. anyone got eyes on what they're doing or who's "
                 "pushing them?")
+#: Chat id 24 said of a war we declared (GREECE_ON_US is a war GER joined: kind 21 only).
+POLAND_ON_US = ("poland just went to war against us. anyone got eyes on what they're doing or who's "
+                "pushing them?")
 #: Chat id 19, to global, from a plan job on 1940-06-06.
 DEN_NOR_NEXT = ("scandinavia and the low countries are open now too. denmark and norway first, benelux "
                 "right behind. lot of fronts at once but nobody's stopping any of them yet.")
@@ -177,35 +180,37 @@ def test_388_the_war_ledger_says_how_each_war_began():
     assert "don't say who started it" in text
 
 
-def test_388_a_war_our_side_started_turned_around_is_a_claim():
+def test_388_a_war_we_declared_turned_around_is_a_claim():
+    # Only our declaration (kind 1) says who started a war; a kind 21 line names the sides, not
+    # who joined (#389 review), so Greece's line alone flags nothing: see test_389_review.py.
     p = P.Perception(None, "GER", interest=lambda: {"GER"})
-    p.feed(LOG["GRE"] + _tick("1940.11.07", {"GRE": 0}))
+    p.feed(LOG["POL"] + _tick("1939.09.10", {"POL": 0}))
     facts = p.war_text()
-    assert F.unsupported(GREECE_ON_US, facts, "GER") == [("greece", "on_us")]
-    assert F.unsupported(IM_BACK, facts, "GER") == [("greece", "on_us")]
-    assert "right way round" in F.note([("greece", "on_us")])
-    news = "[1940-10-08] war: GER and GRE at war (GER on the attacking side)"
-    assert F.unsupported(GREECE_ON_US, news, "GER") == [("greece", "on_us")]
-    # Said the right way round, or where the other side did attack, it passes.
-    assert F.unsupported("we piled onto greece with italy", facts, "GER") == []
-    theirs = "  - front: GRE (since 1940-10-08, 4 weeks ago, their side is the attacker, you defend)"
-    assert F.unsupported(GREECE_ON_US, theirs, "GER") == []
+    poland = POLAND_ON_US
+    assert F.unsupported(poland, facts, "GER") == [("poland", "on_us")]
+    assert "right way round" in F.note([("poland", "on_us")])
+    news = "[1939-08-30] war: GER declared war on POL"
+    assert F.unsupported(poland, news, "GER") == [("poland", "on_us")]
+    # Said the right way round, or where the other side did declare, it passes.
+    assert F.unsupported("we rolled into poland", facts, "GER") == []
+    theirs = "  - front: POL (since 1939-08-30, 2 weeks ago, they declared war on you)"
+    assert F.unsupported(poland, theirs, "GER") == []
 
 
 def test_388_a_turned_around_war_goes_back_to_the_model(tmp_path, monkeypatch):
     def chat(text, session, **_):
         if "were not sent" in text:
             assert "right way round" in text
-            return {"messages": [{"to": "ITA", "text": "we're in on greece with you now. "
-                                                       "anyone got eyes on the balkans?"}],
+            return {"messages": [{"to": "ITA", "text": "we're into poland now. "
+                                                       "anyone got eyes on the soviets?"}],
                     "wants_plan_change": False}
-        return {"messages": [{"to": "ITA", "text": GREECE_ON_US}], "wants_plan_change": False}
+        return {"messages": [{"to": "ITA", "text": POLAND_ON_US}], "wants_plan_change": False}
 
-    _w, r, _p = _ger_seen(tmp_path, monkeypatch, chat, "1940-11-07", "GRE")
+    _w, r, _p = _ger_seen(tmp_path, monkeypatch, chat, "1939-09-10", "POL")
     result = r.speak_turn(["a regular look"])
     assert len(r.speak_session.prompts) == 2
     assert [s.message.text for s in result.sent] == [
-        "we're in on greece with you now. anyone got eyes on the balkans?"]
+        "we're into poland now. anyone got eyes on the soviets?"]
 
 
 # --- (3) the plan leaked to everyone, and voiced after the fact -----------------------------------------

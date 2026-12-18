@@ -99,9 +99,13 @@ QUIET_MAX_DAYS = 60
 QUIET_MIN_WALL_S = 900.0
 #: An own line after a quiet that announces the return ("yeah ok i'm back", rehearsal 5): a player
 #: who was asked to shut up just talks again when there is something to say, or stays quiet.
+#: The quiet has to be ours ("i've been quiet", "we went quiet"), not the front's ("the western
+#: front has been quiet for weeks", #389 review).
 RETURN = re.compile(
-    r"\b(?:i'?m back|i am back|back again|we'?re back|(?:been|kept|keeping|stayed|staying|went) "
-    r"quiet|(?:my|the) silence|breaking (?:my|the) silence|quiet'?s over|done being quiet)\b", re.I)
+    r"\b(?:i'?m back|i am back|back again|we'?re back|"
+    r"(?:i|we)(?:'ve|'m|'re|'d)?(?:\s+(?:have|had|am|are))?\s+(?:been|kept|keeping|stayed|staying|"
+    r"went|gone|was|were)\s+(?:\w+\s+)?quiet|for (?:going|being|staying|keeping) (?:so )?quiet|"
+    r"my silence|breaking (?:my|the) silence|quiet'?s over|done being quiet)\b", re.I)
 
 
 def talk(level: str | None) -> tuple[dict, dict]:
@@ -285,14 +289,14 @@ class Initiative:
 
     def person_spoke(self, date) -> None:
         """The person wrote to the country again: the quiet's wall minimum is over (the game
-        days they asked for still hold until a ``quiet_days`` 0 lifts them), and once those are
-        over too, so is the care about how the first own line after the quiet reads."""
+        days they asked for still hold until a ``quiet_days`` 0 lifts them), and so is the care
+        about how the first own line after the quiet reads: the person has written since, so
+        ``after_quiet`` must not say they have not (#389 review)."""
         with self.lock:
             if self.quiet_wall_until is None and self.quiet_asked is None:
                 return
             self.quiet_wall_until = None
-            if not self.quiet_left(date):
-                self.quiet_asked = None
+            self.quiet_asked = None
             self._save()
 
     def quiet_left(self, date) -> int:
