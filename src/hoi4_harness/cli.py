@@ -878,7 +878,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     from .chat import ChatChannel, ChatLog
     from .chat_policy import Policy
     from .players import RunMark
-    from .responder import LiveLink, Responder, default_session_factory
+    from .responder import TICK_S, LiveLink, Responder, default_session_factory
 
     def say(line: str) -> None:
         print(line, flush=True)
@@ -903,13 +903,19 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     if sight is not None:
         news.events = sight.own.events
         sight.start()
+    from .perception import Perception
+
+    # The fast path (perception.py): game.log every 25 ms, wakes from their own thread, so a lost
+    # core state reaches the plan job within a game hour even at speed 5. Starts at the log's end.
+    perception = Perception(game_log, tag) if game_log else None
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
                           session_factory=default_session_factory(args.chat_model, args.plan_model, say,
                                                                   tag=tag),
                           instructions=instructions, send_map=args.send_map,
-                          live=bool(args.live_channel), log=say)
+                          live=bool(args.live_channel), log=say, perception=perception)
+    responder.start_perception()
     to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"
     say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
     with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
@@ -920,7 +926,9 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                 except Exception as exc:          # a failed call must not end the chat
                     say(f"chat: {type(exc).__name__}: {exc}")
                     time.sleep(10)
-                time.sleep(2.0)
+                # An urgent fast wake (responder.kick) runs the next tick at once (its speak-first
+                # turn); otherwise every TICK_S, which is also how fresh the tree's pages are.
+                responder.kick.wait(TICK_S)
         except KeyboardInterrupt:
             return 0
         finally:

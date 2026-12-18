@@ -2291,15 +2291,22 @@ class WorldFile:
         except OSError:
             return None
 
-    def mark_read(self, role: str | None = None) -> None:
-        """``role`` (``"chat"``, ``"plan"``; default the reader) has been given the index:
-        "changed since you last looked" starts again from here for that role. Track 3 calls it
-        after each reply, one mark per role; the view never marks by itself."""
+    def read_point(self) -> dict:
+        """The cursor ``mark_read`` would set now. Take it when the prompt is built and pass it
+        as ``at``, so changes filed while the turn runs stay unread."""
         with self._lock:
             state = self._state
-            state["cursors"][role or self.reader] = {"n": state["serial"], "build": state["generation"],
-                                                     "date": state.get("date", ""),
-                                                     "hashes": dict(state.get("hashes") or {})}
+            return {"n": state["serial"], "build": state["generation"], "date": state.get("date", ""),
+                    "hashes": dict(state.get("hashes") or {})}
+
+    def mark_read(self, role: str | None = None, at: dict | None = None) -> None:
+        """``role`` (``"chat"``, ``"plan"``; default the reader) has been given the index:
+        "changed since you last looked" starts again from here (or from ``at``, a ``read_point``
+        taken when the prompt was built) for that role. Track 3 calls it after each reply, one
+        mark per role; the view never marks by itself."""
+        with self._lock:
+            state = self._state
+            state["cursors"][role or self.reader] = dict(at) if at is not None else self.read_point()
             if self._last is not None and (role or self.reader) == self.reader:
                 self._write_index()
             if self.out.is_dir():
