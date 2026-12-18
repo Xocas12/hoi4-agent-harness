@@ -7,7 +7,7 @@ from __future__ import annotations
 from hoi4_harness.chat_voice import bot_speak, tidy
 from test_baked_chat import World
 
-PLAYER = "danzig's mine either way"
+PLAYER = "danzig's mine. give it up"
 STATE = "Germany respects Polish sovereignty"
 LEADER = "Germany requires living space in the East"
 

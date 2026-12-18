@@ -123,9 +123,13 @@ VOICE = (
     "army\", the way someone in a lobby talks about their game. Type like you would in a game "
     "chat: one or two short sentences, lowercase is fine, contractions, no greeting, no sign-off, "
     "no lists, no headings. Don't apologise at length, don't thank them for the question, don't sum "
-    "up. You may bluff, threaten, tease or go quiet on a question you don't want to answer.\n"
+    "up. You may bluff, threaten, tease or go quiet on a question you don't want to answer. Don't "
+    "lean on a stock phrase: if a recent line of yours said \"your call\", \"either way\" or \"the "
+    "hard way\", say it another way or not at all. Talk only about what a player could know: your "
+    "own army, the news, what others told you; never claim to see the other side's units or "
+    "numbers.\n"
     "Like this (a player; examples from a GER vs POL game):\n"
-    "  \"danzig's mine either way. give it up and i leave the rest of you alone\"\n"
+    "  \"danzig's mine. give it up and i leave the rest of you alone\"\n"
     "  \"how many divs? enough lol\"\n"
     "  \"ok that free city thing could work if my trains get through. no polish customs\"\n"
     "  \"you really think britain's coming? they couldn't save czechoslovakia\"\n"
@@ -393,8 +397,9 @@ class Responder:
                 body += (
                     "You have no files and no tools in this turn: answer from the prompt alone, "
                     "now. If you don't know a number, don't invent one: deflect like a player "
-                    "would (\"not telling you that lol\"). Reply with the JSON object: messages and "
-                    "wants_plan_change.")
+                    "would (\"not telling you that lol\"). Reply with only this JSON object: "
+                    "{\"messages\": [{\"to\": \"person\", \"text\": \"...\"}], "
+                    "\"wants_plan_change\": false}.")
         elif role == "speak":
             body = (
                 "\n\nNobody wrote to you this turn: the harness is giving you a moment to speak "
@@ -975,7 +980,8 @@ class Responder:
                 prompt = (head + ("\n\n" + tree if tree else "")
                           + f"\n\n{who} wrote to you and is waiting. Answer them now in one or two "
                             "short lines, as the player at the keyboard: an answer, a dodge or a no. "
-                            "Reply with the JSON object.")
+                            "Reply with the JSON object: {\"messages\": [{\"to\": \"<who>\", "
+                            "\"text\": \"...\"}], \"wants_plan_change\": false}.")
                 reply = self.quick_session.ask(prompt, deadline_s=deadline_s)
             self._tier_after("quick", reply)
         except BaseException:
@@ -988,7 +994,19 @@ class Responder:
                       f"{getattr(reply, 'error', '') or 'timed out'}")
             return [], []
         answer = _parse_answer(reply) or {"messages": []}
-        messages = [m for m in answer.get("messages") or [] if isinstance(m, dict)]
+        # No schema binds this session: take a bare string, or other key names, as a line to
+        # the first waiting sender rather than drop the answer the quick path exists for.
+        messages = []
+        for m in answer.get("messages") or []:
+            if isinstance(m, str):
+                m = {"to": owed[0], "text": m}
+            elif isinstance(m, dict) and not isinstance(m.get("text"), str):
+                text = m.get("message") or m.get("content")
+                m = {**m, "text": text} if isinstance(text, str) else m
+            if isinstance(m, dict):
+                if not m.get("to"):
+                    m = {**m, "to": m.get("recipient") or owed[0]}
+                messages.append(m)
         if answer.get("wants_plan_change"):
             self.queue_plan(f"you asked for a planning turn after talking with {who}", reply_to=owed)
         return self._send_own(messages, owed)
@@ -1329,8 +1347,11 @@ class Responder:
         """Keep the chat and quick sessions' processes started, so a line from the person never
         waits for the CLI to open (24 to 30 s with the MCP server; 12-18 #338). A session busy in
         a turn, or one with no ``warm`` (a test double), is left alone. A new process gets tier A
-        whole: its session id is new (perception.TierDiff)."""
-        if self.clock() < self._warm_at:
+        whole: its session id is new (perception.TierDiff).
+
+        Only with a person in the game: a new month restarts both processes, and with no person
+        waiting (LLM against LLM) that churn buys nothing; the first line starts them as before."""
+        if self.person is None or self.clock() < self._warm_at:
             return
         for session in (self.chat_session, self.quick_session):
             warm = getattr(session, "warm", None)

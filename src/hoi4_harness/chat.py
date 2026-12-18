@@ -358,11 +358,19 @@ class ChatLog:
     def _stamp(self, frm: str, date: str | None) -> str | None:
         """The date a line is stamped with (under the chat lock): the sender's game date, or the
         harness's for a line that came with none, and never earlier than the sender's last line.
-        On 12-18 a reply was stamped 08-16 after a line sent on 08-22."""
-        date = date or self.game_date()
+        On 12-18 a reply was stamped 08-16 after a line sent on 08-22.
+
+        The floor only counts a line dated on or before the harness's game date now: chat.jsonl
+        outlives a game (a matchup keeps its file, #329), so a new game, or an earlier save
+        reloaded, would otherwise carry the old game's later date onto every line. With no
+        harness date known (a session that has not read the log yet) nothing is clamped."""
+        now = self.game_date()
+        date = date or now
+        if _day(now) is None:
+            return date
         last = None
         for m in reversed(self.messages()):
-            if m.frm == frm and _day(m.date) is not None:
+            if m.frm == frm and _day(m.date) is not None and _day(m.date) <= _day(now):
                 last = m.date
                 break
         if last is not None and (_day(date) is None or _day(date) < _day(last)):
