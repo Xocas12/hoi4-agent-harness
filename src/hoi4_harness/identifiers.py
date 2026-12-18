@@ -262,6 +262,20 @@ class StateInfo:
     owner: str | None
     #: The province ids of the state (``history/states``' ``provinces = { ... }``).
     provinces: frozenset[str] = frozenset()
+    #: Owner changes from the dated history blocks (``1938.3.12 = { owner = GER }``), oldest
+    #: first, as ``((year, month, day), owner)``. ``owner`` is the 1936 owner; a later bookmark
+    #: starts after these changes (#327).
+    owner_changes: tuple[tuple[tuple[int, int, int], str], ...] = ()
+
+    def owner_at(self, date: tuple[int, int, int] | None = None) -> str | None:
+        """The owner on ``date`` (the 1936 owner when None): the last dated change on or before it."""
+        owner = self.owner
+        if date is None:
+            return owner
+        for when, who in self.owner_changes:
+            if when <= date:
+                owner = who
+        return owner
 
 
 @dataclass(frozen=True)
@@ -390,13 +404,22 @@ class IdentifierIndex:
                 key = str(block.get("name", f"STATE_{state_id}"))
                 history = _first(block.get("history")) or {}
                 owner = history.get("owner")
+                changes = []
+                for date_key, dated in history.items():
+                    when = _history_date(date_key)
+                    if when is None:
+                        continue
+                    for item in _as_list(dated):
+                        new_owner = item.get("owner") if isinstance(item, dict) else None
+                        if isinstance(new_owner, str):
+                            changes.append((when, new_owner))
                 provinces = frozenset(
                     str(p) for group in _as_list(block.get("provinces")) if isinstance(group, dict)
                     for p in group.get("_items", []))
                 index.states[state_id] = StateInfo(
                     id=state_id, key=key, name=names.get(key, key),
                     owner=str(owner) if isinstance(owner, str) else None,
-                    provinces=provinces,
+                    provinces=provinces, owner_changes=tuple(sorted(changes)),
                 )
         return index
 
@@ -981,6 +1004,15 @@ def _strip_comment(line: str) -> str:
 
 def _parse(path: Path) -> dict:
     return parse_clausewitz(_uncommented(path))
+
+
+def _history_date(key) -> tuple[int, int, int] | None:
+    """``(year, month, day)`` of a dated history block's key ("1938.3.12"), else None."""
+    parts = str(key).split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return None
+    year, month, day = (int(part) for part in parts)
+    return year, month, day
 
 
 def _as_list(value) -> list:

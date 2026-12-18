@@ -840,26 +840,26 @@ def cmd_baked(args: argparse.Namespace) -> int:
                                    maps=bool(getattr(args, "maps", True)), person=person is not None)
              if user else None)
     baked.use_channel(tag, channel)
-    plan = None if args.new else baked.load(run_dir)
+    plan = None if args.new else baked.load(run_dir, args.start)
     if args.plan_file:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
         rival = (f"the person plays {player}" if person else
                  f"no person; the other LLM country is {player}")
         print(f"asking {args.model} for {tag}'s plan ({rival})...", flush=True)
-        request = baked.plan_request(game_log, tag, run_dir)
+        request = baked.plan_request(game_log, tag, run_dir, args.start)
         world = lookup = None
         if request:                               # a game in progress: look at it first
             world, lookup = baked.game_context(user, Path(args.game_dir), channel.index, tag, player,
                                                game_log, sight, person=person is not None)
         plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
                                          instructions=instructions, world=world, lookup=lookup,
-                                         person=person is not None)
+                                         person=person is not None, start=args.start)
     else:
         compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())
     for path in baked.install(compiled, mod_dir, tag):
         print(f"wrote {path}")
-    print(f"saved {baked.save(run_dir, plan, compiled)}")
+    print(f"saved {baked.save(run_dir, plan, compiled, args.start)}")
     print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
     for problem in compiled.refused:
         print(f"left out: {problem}")
@@ -954,7 +954,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
                                    run_root=Path(args.runs), model=args.model, instructions=told,
                                    new=args.new, spectate=args.spectate,
-                                   chat_model=args.chat_model, live_channel=args.live_channel)
+                                   chat_model=args.chat_model, live_channel=args.live_channel,
+                                   start=args.start)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -2625,6 +2626,8 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--tell", action="append", metavar="TAG:TEXT",
                          help="instructions for one AI before the game, e.g. 'SOV:be cautious'")
     play_ai.add_argument("--new", action="store_true", help="fresh plans instead of last time's")
+    play_ai.add_argument("--start", choices=("1936", "1939"), default="1936",
+                         help="the bookmark you will pick in the game (1936); the AIs plan from it")
     play_ai.add_argument("--no-person", dest="no_person", action="store_true",
                          help="only LLM countries play (--ai names them all)")
     play_ai.add_argument("--spectate", action="store_true",
@@ -2657,6 +2660,8 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--mod-dir", dest="mod_dir", help="the installed llm_bridge (default: found)")
     baked.add_argument("--plan-file", dest="plan_file", help="compile this plan instead of asking")
     baked.add_argument("--new", action="store_true", help="ask for a new plan even if one is saved")
+    baked.add_argument("--start", choices=("1936", "1939"), default="1936",
+                       help="the bookmark the game starts from (1936): a new plan is written for it")
     baked.add_argument("--chat", action="store_true", help="then answer the chat until Ctrl+C")
     baked.add_argument("--chat-file", dest="chat_file")
     baked.add_argument("--remove", action="store_true", help="remove the plan from the mod")
