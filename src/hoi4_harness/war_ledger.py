@@ -37,9 +37,21 @@ TITLE = SECTION + " (live from the game log)"
 #: own jitter is at most a day, perception._write_date). What happened after the loaded day is
 #: another timeline and is dropped: a capitulation, a war, an entry or an annexation.
 RELOAD_DAYS = 1
-#: The rule every prompt that carries the block gives the model (#371).
+#: The rule every prompt that carries the block gives the model (#371). The last sentence is for
+#: third parties: rehearsals 2 and 3 both had GER say the Soviets were annexing the Baltics, a
+#: 1940 fact of history that no line of either game showed.
 RULE = ("Anyone not named here is not at war with you. What you know from history is not this game: "
-        "say only what this shows, or hedge.")
+        "say only what this shows, or hedge. What other countries did to each other (annexations, "
+        "pacts, ultimatums, wars between them) you know only from the Lately elsewhere line and the "
+        "news: if it is not there, you have not seen it, so say you don't know or haven't heard.")
+#: How many fronts the progress lines name, and the title they go under. They come from the front
+#: history the observer keeps from the saves (frontreport.py): the provinces of the enemy's land we
+#: hold and of ours it holds, so our own map, never an enemy number.
+FRONTS_NAMED = 4
+FRONTS_TITLE = "- How your fronts moved (your own map, from the saves up to {day}; not live):"
+#: A front history whose newest save is this many days before the ledger's day is not shown: the
+#: game autosaves monthly, so older than that is another session's file or a stalled observer.
+FRONTS_MAX_AGE_DAYS = 62
 
 
 def _order(tags) -> list[str]:
@@ -234,6 +246,13 @@ class WarLedger:
                 return True
             return False if self.complete else None
 
+    def fighting(self) -> dict[str, bool | None]:
+        """The enemies we are fighting now (not capitulated): tag -> shares a front with us (None
+        unknown)."""
+        with self._lock:
+            return {t: b for t, b in self._current().items()
+                    if t not in self.capitulated and t != self.tag}
+
     def text(self) -> str:
         """The State of the war block; '' before the ledger has seen anything."""
         with self._lock:
@@ -243,6 +262,56 @@ class WarLedger:
             return "\n".join(block(self.tag, enemies=self._current(), since=self.since,
                                    capitulated=self.capitulated, allies=self.allies,
                                    world=list(self.world), complete=self.complete))
+
+
+def front_lines(history, fighting: dict, today: str) -> list[str]:
+    """One line per enemy we are fighting (``fighting``: tag -> shares a front) with a known
+    movement in the front history (frontreport.FrontHistory): what changed hands over the report's
+    window and when the line last moved; a line that did not move is named only for a front or a
+    major, not for every dominion. The model then need not guess whether a front is "getting
+    crushed" (rehearsal 3 chat id 8 said so of a France that held for five more months). [] when
+    the history is empty, or its newest save is after ``today`` or FRONTS_MAX_AGE_DAYS before it.
+    """
+    from . import frontreport as FR
+
+    snaps = getattr(history, "snapshots", None) or []
+    if not snaps or not today:
+        return []
+    last = snaps[-1].get("date") or ""
+    age = FR.days_between(last, today)
+    if age is None or age < 0 or age > FRONTS_MAX_AGE_DAYS:
+        return []
+    rows = []
+    for tag in _order(t for t in fighting if t in snaps[-1].get("fronts", {})):
+        m = FR._movement(history, tag, last)
+        if not m.get("known"):
+            continue
+        w = m["window"]
+        since = history.since.get(tag)
+        if w["gained"] or w["lost"]:
+            text = (f"  - vs {tag}: over {w['days']} days you took {w['gained']} provinces "
+                    f"({w['gained_states']} states) and lost {w['lost']} ({w['lost_states']} states)")
+            if since:
+                text += f"; the line last moved on {since}"
+            rows.append((0, text))
+        elif m.get("unchanged_days") is not None and (fighting.get(tag) or tag in MAJORS):
+            rows.append((1, f"  - vs {tag}: no province changed hands in {m['unchanged_days']} days"
+                            + (" (a stalled front)" if fighting.get(tag) else "")))
+    rows.sort(key=lambda r: r[0])
+    if not rows:
+        return []
+    lines = [FRONTS_TITLE.format(day=last)] + [t for _k, t in rows[:FRONTS_NAMED]]
+    if len(rows) > FRONTS_NAMED:
+        lines.append(f"  - and {len(rows) - FRONTS_NAMED} more fronts")
+    return lines
+
+
+def with_fronts(text: str, lines: list[str]) -> str:
+    """The State of the war ``text`` with the front lines put before its closing rule."""
+    if not text or not lines:
+        return text
+    head, _sep, rule = text.rpartition("\n")
+    return "\n".join([head, *lines, rule]) if head else text
 
 
 def _days(earlier: str, later: str) -> int:
