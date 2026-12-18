@@ -19,6 +19,9 @@ def cli_run(tmp_path, monkeypatch):
     """cmd_play_ai with the session replaced: what it was given, and the environment it ran in."""
     for name in TEST_ENV:
         monkeypatch.delenv(name, raising=False)
+    home = tmp_path / "home"                      # the default session root is under home
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.chdir(tmp_path)
     game = tmp_path / "game"
     game.mkdir()
     monkeypatch.setattr("hoi4_harness.setup_model.find_install", lambda: game)
@@ -43,7 +46,7 @@ def cli_run(tmp_path, monkeypatch):
 
     # cmd_play_ai sets the test mode's variables in os.environ itself: put it back for later tests.
     saved = dict(os.environ)
-    yield SimpleNamespace(run=run, real=real, game=game)
+    yield SimpleNamespace(run=run, real=real, game=game, home=home)
     os.environ.clear()
     os.environ.update(saved)
 
@@ -53,7 +56,8 @@ def test_339_without_options_play_ai_is_unchanged(cli_run, monkeypatch):
     code, seen = cli_run.run()
     assert code == 0
     assert seen["user_dir"] == cli_run.real                    # found as before
-    assert seen["run_root"] == Path("runs")
+    # The one change since: sessions are kept under the home folder, not the working folder.
+    assert seen["run_root"] == cli_run.home / ".hoi4-harness" / "play" / "runs"
     assert seen["hook_docs"] is False and seen["launch_game"] is True
     assert "HOI4_USER_DIR" not in seen["env"] and "HOI4_HARNESS_HOME" not in seen["env"]
     assert seen["env"]["HOI4_LOG_PATH"] == "x.log"

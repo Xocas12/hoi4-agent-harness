@@ -84,6 +84,8 @@ def test_349_an_evt_line_brings_a_recheck_within_the_hour_and_the_day_is_a_backs
     rig.rules.tick()
     assert len(rig.probes) == 2 and rig.probes[-1][0] == "capitulated:POL"
     rig.rules.answer("capitulated:POL", 2)
+    rig.rules.tick()                                  # judged with (an unjudged one never ages)
+    assert len(rig.probes) == 2
     rig.lines("[12:00:00][1939.9.2.4]: LLMB|v5|mb|b|tag=GER|b=5")
     rig.rules.tick()
     assert len(rig.probes) == 3                       # 24 game hours later: asked again

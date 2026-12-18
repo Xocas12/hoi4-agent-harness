@@ -249,8 +249,8 @@ def alert_strip(model: ChatModel) -> tuple[str, str, int]:
 
 
 def start_channel(arg: str | None) -> str:
-    """The channel the panel opens on: Everyone unless a country is named (play_session opens
-    it on Everyone)."""
+    """The channel the panel opens on: Everyone unless a country is named (play_session names
+    the AI country when there is exactly one, else Everyone)."""
     if not arg or arg.strip().lower() in ("global", "everyone", "all"):
         return GLOBAL
     return arg.strip().upper() if len(arg.strip()) == 3 else arg.strip()
@@ -748,17 +748,19 @@ class Overlay:  # pragma: no cover - needs a display
 
 def run(tag: str | None = None, chat_path: Path | None = None,
         spectate: bool | None = None, parent_pid: int | None = None,
-        pid_file: Path | None = None, linger_s: float = LINGER_S) -> int:  # pragma: no cover - display
+        pid_file: Path | None = None, linger_s: float = LINGER_S, me: str | None = None,
+        ais=None) -> int:  # pragma: no cover - display
     """``tag``: the channel to open on (None or "global": Everyone). ``spectate``: None reads
     HOI4_CHAT_SPECTATE (play_session sets it for ``--spectate``). ``parent_pid``: exit once that
-    process is gone; ``pid_file``: follow only that session's game (#374)."""
+    process is gone; ``pid_file``: follow only that session's game (#374). ``me``/``ais``: the
+    session's countries, which the panel lists instead of the registry's (chat_gui.default_model)."""
     if sys.platform != "win32":
         print("chat-overlay: the overlay follows the game window with Windows calls; use "
               "hoi4-harness chat-gui elsewhere", file=sys.stderr)
         return 1
     from .chat_gui import default_model
 
-    model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json")
+    model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais)
     win = Win()
     parent_alive = None
     if parent_pid:

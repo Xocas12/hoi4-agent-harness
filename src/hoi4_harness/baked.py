@@ -665,7 +665,8 @@ def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Deli
 
 
 def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=None,
-                     plan: dict | None = None, person: str | None = None) -> list[Path]:
+                     plan: dict | None = None, person: str | None = None,
+                     first=()) -> list[Path]:
     """``mb_ops.install_live`` for one country, keeping every other country's op tables: the tag
     dispatch is rewritten from the op files present (each responder installs only its own).
     Then the domain files the live MIO and project ops need (written once: a file another
@@ -676,7 +677,7 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
     mod_dir = Path(mod_dir)
     with _INSTALL_LOCK, FileLock(mod_dir / ".llmb_install"):
         written = mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states, plan=plan,
-                                      person=person)
+                                      person=person, first=first)
         folder = mod_dir / "common" / "scripted_effects"
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE

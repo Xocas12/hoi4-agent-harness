@@ -64,7 +64,8 @@ def test_a_session_plans_starts_helpers_launches_and_tidies_up(tmp_path, monkeyp
     assert (user / "mod" / "llm_bridge" / baked.effects_file("SOV")).exists()
     kinds = [" ".join(map(str, argv)) for argv in spawned]
     assert any("baked --tag SOV --player GER" in k and "--chat" in k for k in kinds)
-    assert any("chat-overlay --to global" in k for k in kinds)      # the overlay opens on Everyone
+    assert any("chat-overlay --to SOV" in k for k in kinds)         # one AI: opens on its channel
+    assert any("chat-overlay" in k and "--me GER --ai SOV" in k for k in kinds)
     assert any("baked --tag SOV --player GER --llm-tags SOV" in k for k in kinds)
     assert any(k.endswith("hoi4.exe -gdpr-compliant") for k in kinds)
     assert restored == ["b1"]

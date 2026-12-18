@@ -937,10 +937,13 @@ def uninstall(mod_dir: Path) -> list[Path]:
 
 
 def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
-                plan: dict | None = None, person: str | None = None) -> tuple[Tables, dict]:
+                plan: dict | None = None, person: str | None = None,
+                first: Sequence[str] = ()) -> tuple[Tables, dict]:
     """``(tables, domains)`` for one country's install: the playset tables plus everything the
     #349 ops index, and the province domain of the province-building op (:func:`province_domain`:
-    the country's own provinces, then the person's country and the nearest neighbours')."""
+    the country's own provinces, then the person's country and the nearest neighbours').
+    ``first``: the person's country (and the other models'), whose war_between pairs op 25 can
+    ask before the other majors'."""
     from dataclasses import replace
 
     from . import live_rules, modgen, steering
@@ -991,7 +994,7 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
         "prod.families": tuple(families),
         "build.buildings": buildings,
         "province.buildings": tuple(PROVINCE_BUILDINGS),
-        "cond.items": tuple(live_rules.cond_items(index, tag, targets)),
+        "cond.items": tuple(live_rules.cond_items(index, tag, targets, first)),
         "plan_rules": rules,
     })
     tables = replace(base, provinces=tuple(sorted(provinces)), extra=extra)
@@ -1207,7 +1210,8 @@ def region_id(index, text: str) -> int | None:
 
 def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
                  modules: Sequence[str] = DOMAIN_MODULES, plan: dict | None = None,
-                 target_tags: Sequence[str] | None = None, person: str | None = None) -> list[Path]:
+                 target_tags: Sequence[str] | None = None, person: str | None = None,
+                 first: Sequence[str] = ()) -> list[Path]:
     """Everything ``--live-channel`` needs in the installed mod: the switch on, the per-country
     op tables compiled through the baked compiler (``channel``: baked.offline_channel or the
     session's console channel), and the number tables. Call under baked._INSTALL_LOCK."""
@@ -1222,7 +1226,7 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
     per_tag, provinces = {}, {}
     for tag in tags:
         per_tag[tag.upper()], domains = live_tables(channel.index, tag, target_tags=target_tags,
-                                                     plan=plan, person=person)
+                                                     plan=plan, person=person, first=first)
         provinces[tag.upper()] = domains["province"]
     ops = all_ops(baked_body_fn(channel), modules=modules)
     written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces})
