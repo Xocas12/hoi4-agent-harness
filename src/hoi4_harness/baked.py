@@ -1017,7 +1017,10 @@ def reference(index, tag: str, limit: int = 400) -> str:
     return "\n\n".join(parts)
 
 
-def system_prompt(tag: str, player: str, instructions: str | None = None, sheet: str = "") -> str:
+def system_prompt(tag: str, player: str, instructions: str | None = None, sheet: str = "", *,
+                  person: bool = True) -> str:
+    """The plan prompt. ``person=False``: no person plays; ``player`` is another LLM-run country
+    (a ``--no-person`` run), and the prompt says so (#321)."""
     specs = []
     for name in ACTIONS:
         spec = catalog.get(name)
@@ -1042,12 +1045,19 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
                  "hear of every event window the moment it is answered."
                  '\n  arguments: {"events": {"event id": "option number or name"}}')
     conditions = "\n".join(f"- {k}: {v}" for k, v in CONDITIONS.items())
-    told = (f"\n\nInstructions from the person, given before the game:\n{instructions.strip()}\n"
-            if instructions and instructions.strip() else "")
+    giver = "Instructions from the person, given before the game:" if person else \
+        "Instructions given before the game:"
+    told = (f"\n\n{giver}\n{instructions.strip()}\n" if instructions and instructions.strip() else "")
+    if person:
+        who = (f"You play {tag}; another player, a person, plays {player}. Play {tag} the way a good "
+               "human\nplayer would: to win, by your own judgement. You are the person at the keyboard")
+    else:
+        who = (f"You play {tag}; another player plays {player}: another LLM-run country, like yours. "
+               f"No person\nplays in this game. Play {tag} the way a good human player would: to win, "
+               "by your own\njudgement. You are the player at the keyboard")
     ref = f"\n\nReference (ids from this game's files):\n{sheet}" if sheet else ""
     return f"""You are a player in a game of Hearts of Iron IV 1.20 (vanilla), starting 1936.
-You play {tag}; another player, a person, plays {player}. Play {tag} the way a good human
-player would: to win, by your own judgement. You are the person at the keyboard, not the country's
+{who}, not the country's
 leader: talk as a player talks about their game, never as a historical figure. The game as it stands
 decides who leads {tag} and which way it went (a coup, a civil war or another focus path changes
 history): play the country the game shows you, not the historical one, and look before you assume.
@@ -1081,12 +1091,12 @@ id to have it fire again.{ref}"""
 
 
 def ask(client, tag: str, player: str, request: str, instructions: str | None = None,
-        sheet: str = "") -> dict:
+        sheet: str = "", *, person: bool = True) -> dict:
     """One model call; the JSON object it answered."""
     from .agent.llm.base import Msg
     from .agent.llm.claude_cli import extract_json
 
-    system = system_prompt(tag, player, instructions, sheet)
+    system = system_prompt(tag, player, instructions, sheet, person=person)
 
     def call(text: str):
         prose = getattr(client, "prose", None)
@@ -1112,23 +1122,26 @@ last_answer: dict = {}
 
 def make_plan(client, channel, tag: str, player: str, request: str = "",
               retries: int = 1, instructions: str | None = None, world: str | None = None,
-              lookup=None) -> tuple[dict, Compiled]:
+              lookup=None, *, person: bool = True) -> tuple[dict, Compiled]:
     """Ask for a plan, compile it, and give the model one go at what was refused. With a game in
-    progress, ``world`` and ``lookup`` (game_context) let it see the game before it writes."""
+    progress, ``world`` and ``lookup`` (game_context) let it see the game before it writes.
+    ``person=False``: ``player`` is another LLM country, not a person, so a ``say`` to the
+    person is refused rather than sent to that country (#321)."""
+    watch = (player,) if person else ()
     ask_text = (request or f"Write {tag}'s plan for this game.") + (f"\n\n{world}" if world else "")
     sheet = reference(getattr(channel, "index", None), tag)
-    plan = ask_looking(client, tag, player, ask_text, instructions, sheet, lookup)
+    plan = ask_looking(client, tag, player, ask_text, instructions, sheet, lookup, person=person)
     last_answer["plan"] = plan
-    compiled = compile_plan(plan, tag, channel, (player,))
+    compiled = compile_plan(plan, tag, channel, watch)
     for _ in range(retries):
         if not compiled.refused:
             break
         fix = (f"{ask_text}\n\nYour plan was:\n{json.dumps(plan)}\n\nThese parts could not be "
                "compiled and were left out:\n- " + "\n- ".join(compiled.refused)
                + "\n\nReply with the whole plan again, fixed.")
-        plan = ask(client, tag, player, fix, instructions, sheet)
+        plan = ask(client, tag, player, fix, instructions, sheet, person=person)
         last_answer["plan"] = plan
-        compiled = compile_plan(plan, tag, channel, (player,))
+        compiled = compile_plan(plan, tag, channel, watch)
     return plan, compiled
 
 
@@ -1146,14 +1159,14 @@ def plan_request(game_log: Path | None, tag: str, run_dir: Path) -> str:
 
 
 def game_context(user_dir: Path | None, game_dir: Path, index, tag: str, player: str,
-                 game_log: Path | None, sight: GameSight | None = None):
+                 game_log: Path | None, sight: GameSight | None = None, *, person: bool = True):
     """``(text, lookup)`` for a plan written while a game is in progress: the live picture, the
     world from the newest save, and the views to open; ``(None, None)`` without a save. Pass the
     chat's ``sight`` to read the save once for both (a 74 MB save takes about two minutes)."""
     if user_dir is None:
         return None, None
     if sight is None:
-        sight = GameSight.build(user_dir, game_dir, index, tag, player, game_log)
+        sight = GameSight.build(user_dir, game_dir, index, tag, player, game_log, person=person)
     if not sight.ready.is_set():
         sight.read_now()
     if sight.watch.text is None:
@@ -1859,9 +1872,10 @@ class GameSight:
     @classmethod
     def build(cls, user_dir: Path, game_dir: Path, index, tag: str, player: str,
               game_log: Path | None = None, *, tree_dir: Path | None = None,
-              run_dir: Path | None = None, maps: bool = False) -> GameSight:
+              run_dir: Path | None = None, maps: bool = False, person: bool = True) -> GameSight:
         """The sight of one AI country. ``tree_dir``: also keep the world tree there (wire_tree),
-        built from this sight's readers; ``maps``: and draw its maps/*.png."""
+        built from this sight's readers; ``maps``: and draw its maps/*.png. ``person=False``:
+        ``player`` is another LLM country, and the tree says so."""
         from .spirits import Spirits
         from .world_public import WorldWatch
 
@@ -1881,20 +1895,21 @@ class GameSight:
                 pass
         if tree_dir is not None:
             sight.wire_tree(tree_dir, game_dir=Path(game_dir), index=index, log_path=game_log,
-                            save_dir=Path(user_dir) / "save games", run_dir=run_dir, maps=maps)
+                            save_dir=Path(user_dir) / "save games", run_dir=run_dir, maps=maps,
+                            person=person)
         return sight
 
     # -- the world tree (Track 1) -------------------------------------------------------------
 
     def wire_tree(self, out_dir: Path, *, game_dir: Path | None = None, index=None,
                   log_path: Path | None = None, save_dir: Path | None = None,
-                  run_dir: Path | None = None, maps: bool = False) -> GameSight:
+                  run_dir: Path | None = None, maps: bool = False, person: bool = True) -> GameSight:
         """Keep the world tree in ``out_dir`` (world_file.TREE_ROOT) from this sight's readers:
         WorldWatch.check calls on_new_save after its read (the tree parses nothing), and the
         responder's log tail calls on_log_lines."""
         self._tree_args = {"out_dir": Path(out_dir), "game_dir": game_dir, "index": index,
                            "log_path": log_path, "save_dir": save_dir, "run_dir": run_dir,
-                           "maps": maps}
+                           "maps": maps, "person": person}
         listeners = getattr(self.watch, "listeners", None)
         if listeners is not None and self._after_save not in listeners:
             listeners.append(self._after_save)
@@ -1924,7 +1939,8 @@ class GameSight:
                                   fallback=self.lookup, observer=self._held, public=self.watch,
                                   adapter=_LiveAdapter(self.live) if self.live is not None else None,
                                   front=self.front, maps=args["maps"],
-                                  layer=getattr(observer, "layer", None))
+                                  layer=getattr(observer, "layer", None),
+                                  person=args.get("person", True))
             try:
                 tools.write_reference(args["out_dir"], me)
             except Exception as exc:  # noqa: BLE001 - the reference files are a help
@@ -2455,13 +2471,13 @@ def _open_looks(looks, lookup, seen: list[dict], log) -> None:
 
 
 def ask_looking(client, tag: str, player: str, request: str, instructions: str | None,
-                sheet: str, lookup, rounds: int = LOOK_ROUNDS, log=None) -> dict:
+                sheet: str, lookup, rounds: int = LOOK_ROUNDS, log=None, *, person: bool = True) -> dict:
     """``ask``, letting the model open views first (``lookup(view, id) -> dict``) for up to
     ``rounds`` rounds. Without ``lookup`` it is a plain ``ask``. A look asked for in the last
     round is still opened, and the model is asked once more for its answer with it: live 12-16
     a final-round look left the person with "..." for a reply. Each look is logged."""
     if lookup is None:
-        return ask(client, tag, player, request, instructions, sheet)
+        return ask(client, tag, player, request, instructions, sheet, person=person)
     log = log or _log
     seen: list[dict] = []
     data: dict = {}
@@ -2475,7 +2491,7 @@ def ask_looking(client, tag: str, player: str, request: str, instructions: str |
         if extra:
             text += ("\n\nYou asked to look once more; what you asked for is above. This is the "
                      "last call: answer now with the JSON object asked for, without \"look\".")
-        data = ask(client, tag, player, text, instructions, sheet)
+        data = ask(client, tag, player, text, instructions, sheet, person=person)
         looks = data.get("look") if isinstance(data, dict) else None
         if not looks or extra:
             return data
