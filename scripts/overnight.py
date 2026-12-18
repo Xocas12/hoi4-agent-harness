@@ -149,21 +149,29 @@ class Rig:
         """Start the next run on an empty chat (#350): the last run's chat.jsonl is kept beside it
         as ``chat-<when>.jsonl`` for evidence, and the game date the responders wrote for it goes.
         On 12-18 a new run's transcript opened with the previous run's lines. Returns the kept
-        file, or None when there was no chat to keep."""
+        file, or None when there was no chat to keep.
+
+        The overlay's read markers (``overlay_seen.json``) go with the old chat: they are message
+        ids, and the new chat counts from 1 again, so kept they would mark the new run's first
+        lines as read. Raises OSError when the old chat cannot be moved (on Windows, while another
+        process has it open); the old chat, its markers and its date are then left as they were."""
         stamp = (now or dt.datetime.now()).strftime("%Y%m%d-%H%M%S")
-        (self.home / "game_date.json").unlink(missing_ok=True)
+        kept = None
         try:
-            if self.chat.stat().st_size == 0:
-                self.chat.unlink()
-                return None
-        except OSError:
-            return None
-        kept = self.home / f"chat-{stamp}.jsonl"
-        n = 1
-        while kept.exists():
-            n += 1
-            kept = self.home / f"chat-{stamp}-{n}.jsonl"
-        self.chat.replace(kept)
+            empty = self.chat.stat().st_size == 0
+        except FileNotFoundError:
+            empty = None
+        if empty:
+            self.chat.unlink()
+        elif empty is not None:
+            kept = self.home / f"chat-{stamp}.jsonl"
+            n = 1
+            while kept.exists():
+                n += 1
+                kept = self.home / f"chat-{stamp}-{n}.jsonl"
+            self.chat.replace(kept)
+        for name in ("game_date.json", "overlay_seen.json"):
+            (self.home / name).unlink(missing_ok=True)
         return kept
 
     @property
@@ -2410,7 +2418,12 @@ class Night:
         llm_tags = self.responder_tags()
         if specs:
             # A new run talks in a new chat file; the last run's stays for evidence (#350).
-            kept = self.rig.fresh_chat()
+            try:
+                kept = self.rig.fresh_chat()
+            except OSError as e:
+                kept = None
+                self.log(f"rig: could not move the last run's chat aside ({e}); "
+                         "this run goes on in the same chat")
             if kept is not None:
                 self.log(f"rig: the last run's chat kept as {kept.name}; this run starts a new one")
         for spec in specs:
