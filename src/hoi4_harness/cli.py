@@ -3168,13 +3168,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _safe_output() -> None:
-    """Never die printing: on Windows a redirected stdout is cp1252, and one Cyrillic word in a
-    model's chat reply killed the chat responder mid-game (12-16)."""
-    for stream in (sys.stdout, sys.stderr):
+def _safe_output(streams=None) -> None:
+    """Never die printing, and print what the chat says: on Windows a redirected or piped stdout
+    (Git Bash, a pipe, a file) is cp1252. One Cyrillic word in a model's chat reply killed the
+    chat responder mid-game (12-16), and with errors="replace" alone ``hoi4-harness chat``
+    printed "Poznań" as "Pozna?" (12-18, #338; the chat file had it right). A stream that is not a
+    console is written as UTF-8; a console (UTF-16 under the hood) keeps its own encoding."""
+    for stream in streams if streams is not None else (sys.stdout, sys.stderr):
         try:
-            stream.reconfigure(errors="replace")
-        except (AttributeError, ValueError):
+            console = stream.isatty()
+        except (AttributeError, ValueError, OSError):
+            console = False
+        try:
+            if console:
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
             pass
 
 

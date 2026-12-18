@@ -220,7 +220,7 @@ def test_an_always_rule_that_falls_back_is_logged_in_deliver_jsonl(tmp_path):
     assert '"channel": "plan"' in logged and "not attached" in logged
 
 
-def test_a_follow_up_spends_no_line_allowance(tmp_path):
+def test_a_plan_job_report_spends_no_line_allowance_and_sends_nothing(tmp_path):
     from hoi4_harness.chat import ChatChannel, ChatLog
     from hoi4_harness.chat_policy import Policy
     from hoi4_harness.responder import Job, Responder
@@ -229,6 +229,8 @@ def test_a_follow_up_spends_no_line_allowance(tmp_path):
     policy = Policy(tmp_path / "run", log, daily_credits=2)
     r = Responder.__new__(Responder)
     r.tag, r.policy, r.news, r.feedback = "GER", policy, None, []
+    logged: list[str] = []
+    r._log = logged.append
     r.chat = ChatChannel(log, "GER")
     r.factions = SimpleNamespace(all=lambda: {})
     log.post("SOV", "GER", "Will you hold the line?")
@@ -237,11 +239,12 @@ def test_a_follow_up_spends_no_line_allowance(tmp_path):
     assert len(sent) == 2 and not refused
     sent, refused = r._send([{"to": "PER", "text": "a third line today"}])
     assert not sent and "daily limit" in refused[0].reason
-    r._follow_up(Job(reasons=["asked"], reply_to=["SOV"]), ["rule r1: delivered live"])
+    # The plan job's report (#338) goes to the log, never to the chat (it was "Update on my
+    # orders: ..." to whoever asked).
+    r._report(Job(reasons=["asked"], reply_to=["SOV"]), ["rule r1: delivered live"])
     texts = [m.text for m in log.messages() if m.frm == "GER"]
-    assert any(t.startswith("Update on my orders:") for t in texts), texts
-    assert r.feedback == []
-    # ... and spent nothing: the count stays at the two lines the model sent.
+    assert texts == ["Yes, we hold.", "And we push north next week."]
+    assert any("rule r1: delivered live" in line for line in logged)
     assert policy.day_count("GER", None) == 2
 
 
