@@ -32,6 +32,12 @@ from pathlib import Path
 
 #: The whole debrief's wall-clock cap (every country's call together), in seconds.
 CAP_S = 90.0
+#: How long the main thread waits at a time for the calls: short, so Ctrl+C gets through. On
+#: Windows a blocking ``join(timeout)`` only lets KeyboardInterrupt in when it returns.
+JOIN_STEP_S = 0.2
+#: An ``applied`` line that says an order really ran; the rest (armed as a conditional rule,
+#: queued, dropped, switched off, into the plan) say nothing ran, so they are not "seen running".
+RAN_LIVE = "delivered live: the game ran it"
 #: How much of each kind of note goes into the prompt: a long game must not make a huge prompt.
 MAX_RULES = 40
 MAX_REPLANS = 12
@@ -134,6 +140,7 @@ def collect(run: Path, tag: str) -> dict:
         return dated[i][1] if i >= 0 else (dated[0][1] if dated else "?")
 
     ran: dict[str, list[str]] = {}
+    ran_applied: dict[str, list[str]] = {}   # "delivered live" in a plan turn's report: a fallback
     refused: list[tuple[str, str]] = [("start", _cut(r)) for r in baked.get("refused") or []]
     replans = []
     for row in timeline:
@@ -143,8 +150,8 @@ def collect(run: Path, tag: str) -> dict:
         elif kind == "applied":
             for item in row.get("applied") or []:
                 item = str(item)
-                if item.startswith("rule ") and ":" in item:
-                    ran.setdefault(item[5:].split(":", 1)[0].strip(), []).append(date)
+                if item.startswith("rule ") and ":" in item and RAN_LIVE in item:
+                    ran_applied.setdefault(item[5:].split(":", 1)[0].strip(), []).append(date)
                 elif item.startswith("refused:"):
                     refused.append((date, _cut(item[len("refused:"):], 200)))
         elif kind == "live_rule_fired" and row.get("rule"):
@@ -162,6 +169,10 @@ def collect(run: Path, tag: str) -> dict:
             deliveries.append((date, rule, _order_text(order)))
             if rule:
                 ran.setdefault(rule, []).append(date)
+    # The report row is dated when the plan turn ended, later than the delivery itself: only a
+    # rule with no delivery row of its own takes its date from there.
+    for rid, dates in ran_applied.items():
+        ran.setdefault(rid, dates)
 
     rules = []
     for rule in plan.get("rules") or []:
@@ -244,13 +255,41 @@ def default_factory(model: str = "sonnet"):
     fits the cap."""
 
     def make(role, system_file, cwd, schema, mcp_config):
-        from .agent.llm.claude_session import ClaudeSession
-
-        return ClaudeSession(model, system_file, cwd, tools=(), json_schema=None, max_turns=1,
-                             mcp_config=None, effort="medium", label=f"debrief {role}".strip(),
-                             thinking=False)
+        return _session_class()(model, system_file, cwd, tools=(), json_schema=None, max_turns=1,
+                                mcp_config=None, effort="medium", label=f"debrief {role}".strip(),
+                                thinking=False)
 
     return make
+
+
+def _session_class():
+    """ClaudeSession that never starts again once killed. ``ClaudeSession.kill`` does nothing
+    before the process exists, and ``ask`` starts one when none runs: a Ctrl+C landing just before
+    that would leave a ``claude -p`` running to its own deadline behind a skipped debrief."""
+    from .agent.llm.claude_session import ClaudeSession, SessionError
+
+    class DebriefSession(ClaudeSession):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._guard = threading.Lock()
+            self.killed = False
+
+        def start(self) -> None:
+            with self._guard:
+                if self.killed:
+                    raise SessionError("the debrief was cancelled")
+                super().start()
+
+        def kill(self) -> None:
+            with self._guard:
+                self.killed = True
+                super().kill()
+
+    return DebriefSession
+
+
+def _holder() -> dict:
+    return {"lock": threading.Lock(), "session": None, "cancelled": False}
 
 
 def _ask_one(factory, run: Path, notes: dict, person: str | None, deadline_s: float,
@@ -260,7 +299,12 @@ def _ask_one(factory, run: Path, notes: dict, person: str | None, deadline_s: fl
     system_file = folder / f"system_{notes['tag']}_debrief.md"
     system_file.write_text(system_prompt(notes["tag"], person), encoding="utf-8")
     session = factory("debrief", system_file, folder, None, None)
-    holder["session"] = session
+    with holder["lock"]:
+        holder["session"] = session
+        cancelled = holder["cancelled"]
+    if cancelled:                       # Ctrl+C landed while the session was being made
+        _kill_session(session)
+        raise RuntimeError("the debrief was cancelled")
     try:
         reply = session.ask(prompt(notes, person), deadline_s=deadline_s)
     finally:
@@ -279,16 +323,29 @@ def _ask_one(factory, run: Path, notes: dict, person: str | None, deadline_s: fl
 
 
 def _join(thread: threading.Thread, timeout: float) -> None:
-    thread.join(timeout)
+    """``thread.join(timeout)`` in short steps, so a Ctrl+C reaches the caller within a step."""
+    deadline = time.monotonic() + timeout
+    while thread.is_alive():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return
+        thread.join(min(JOIN_STEP_S, left))
 
 
-def _kill(holder: dict) -> None:
-    session = holder.get("session")
+def _kill_session(session) -> None:
     if session is not None and hasattr(session, "kill"):
         try:
             session.kill()
         except Exception:  # noqa: BLE001 - best effort
             pass
+
+
+def _kill(holder: dict) -> None:
+    """Kill the holder's session, or mark it so the worker kills the one it is still making."""
+    with holder["lock"]:
+        holder["cancelled"] = True
+        session = holder["session"]
+    _kill_session(session)
 
 
 def run(run_dir: Path, *, factory=None, model: str = "sonnet", cap_s: float = CAP_S,
@@ -308,7 +365,7 @@ def run(run_dir: Path, *, factory=None, model: str = "sonnet", cap_s: float = CA
     results: dict[str, tuple[str, str]] = {}
     workers = []
     for one in notes:
-        holder: dict = {}
+        holder = _holder()
 
         def work(one=one, holder=holder):
             try:

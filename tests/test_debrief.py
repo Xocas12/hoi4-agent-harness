@@ -5,6 +5,7 @@ session's chat, GER's plan (summary, rule id/when/why), its timeline rows that m
 its delivered orders and the lines the chat limits held back. No save and no player field.
 """
 
+import _thread
 import json
 import shutil
 import threading
@@ -63,7 +64,8 @@ def test_debrief_prompt_carries_plan_rules_replans_deliveries_chat_and_held_line
     assert "Poland's done and puppeted" in text
     # the rule timeline: the rule, why, and the dates it was seen running
     assert "posture_france_offensive: when {\"capitulated\": \"POL\"}" in text
-    assert "ran 1939-11-23 .. 1940-02-18" in text
+    offensive = next(line for line in text.splitlines() if line.startswith("- posture_france_offensive:"))
+    assert offensive.endswith("; ran 1939-11-23")         # fired live once; 02-18 only re-armed it
     # plan_start reasons, with their dates
     assert "- 1940-06-14: something happened in the game: war: GER declared war on HOL" in text
     # deliveries that reached the game, dated from the timeline and tied to their rule
@@ -75,6 +77,81 @@ def test_debrief_prompt_carries_plan_rules_replans_deliveries_chat_and_held_line
     assert "1940-06-14 person -> global: shut up" in text
     assert "to SOV: scooping up norway and luxembourg right now" in text
     assert notes["dates"] == ("1939-08-15", "1940-06-14")
+
+
+def test_debrief_ran_only_counts_orders_that_reached_the_game(run_dir):
+    """An ``applied`` line that armed, queued, dropped or switched off a rule is not a run: the
+    debrief would tell the person about an order that never reached the game."""
+    rules = {r["id"]: r for r in debrief.collect(run_dir, "GER")["rules"]}
+    # fired live on 11-23; re-armed as a conditional rule on 02-18 (not a run)
+    assert (rules["posture_france_offensive"]["first"], rules["posture_france_offensive"]["last"]) \
+        == ("1939-11-23", "1939-11-23")
+    # armed only (conditional), dropped, switched off or queued: no dated record of running
+    for rid in ("posture_norway", "posture_luxembourg", "posture_france_hold", "posture_france",
+                "production_targets_v2", "supply_weser_ems"):
+        assert rules.get(rid, {}).get("first") is None, rid
+    # its orders reached the game on 04-01; on 06-14 it was only switched off and re-queued
+    assert (rules["production_targets"]["first"], rules["production_targets"]["last"]) \
+        == ("1940-04-01", "1940-04-01")
+    # delivered live, dated by its delivery row (the 06-14 report came later)
+    assert (rules["production_aa_boost"]["first"], rules["production_aa_boost"]["last"]) \
+        == ("1940-04-01", "1940-04-01")
+
+
+def test_debrief_a_delivered_live_report_counts_when_no_delivery_row_names_the_rule(run_dir):
+    (run_dir / "ger" / "deliver.jsonl").write_text("", encoding="utf-8")
+    rules = {r["id"]: r for r in debrief.collect(run_dir, "GER")["rules"]}
+    assert rules["production_aa_boost"]["first"] == "1940-06-14"
+    assert rules.get("posture_norway", {}).get("first") is None
+
+
+def _interrupt_main_once(fake, delay=0.3):
+    """A real Ctrl+C as Windows delivers it: the flag is set, and the main thread only sees the
+    KeyboardInterrupt once it gets back to Python code (a blocking join does not return early)."""
+    def fire():
+        deadline = time.monotonic() + 5
+        while not fake.prompts and time.monotonic() < deadline:      # the call is under way
+            time.sleep(0.01)
+        time.sleep(delay)
+        _thread.interrupt_main()
+
+    threading.Thread(target=fire, daemon=True).start()
+
+
+def test_debrief_ctrl_c_gets_through_while_the_call_runs(run_dir):
+    gate = threading.Event()
+    fake = FakeFactory(block=gate)              # the call would answer after 10 s
+    _interrupt_main_once(fake)
+    started = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            debrief.run(run_dir, factory=fake, out=lambda s: None, cap_s=30)
+        assert time.monotonic() - started < 3   # not when the call answers, nor at the cap
+        assert fake.killed == 1
+    finally:
+        gate.set()
+
+
+def test_debrief_a_cancel_before_the_session_exists_still_kills_it(run_dir):
+    holder = debrief._holder()
+    debrief._kill(holder)                       # Ctrl+C while the factory was still making it
+    fake = FakeFactory()
+    notes = debrief.collect(run_dir, "GER")
+    with pytest.raises(RuntimeError, match="cancelled"):
+        debrief._ask_one(fake, run_dir, notes, "HAI", 5.0, holder)
+    assert fake.killed == 1 and fake.prompts == []      # no call was made
+
+
+def test_debrief_session_never_starts_after_a_kill(tmp_path):
+    from hoi4_harness.agent.llm.claude_session import SessionError
+
+    started = []
+    session = debrief._session_class()("sonnet", None, tmp_path, tools=(), max_turns=1,
+                                       popen=lambda *a, **k: started.append(a))
+    session.kill()                              # killed before ask() started the CLI
+    with pytest.raises(SessionError):
+        session.start()
+    assert started == []
 
 
 def test_debrief_fog_only_what_the_country_saw(run_dir):
@@ -161,21 +238,17 @@ def test_finish_restores_settings_first_and_a_failed_debrief_does_not_break_it(t
     gate = threading.Event()
     if ctrl_c:                    # Ctrl+C lands in the main thread, while it waits for the call
         fake = FakeFactory(block=gate)
-
-        def interrupted(thread, timeout):
-            deadline = time.monotonic() + 5
-            while not fake.prompts and time.monotonic() < deadline:   # the call is under way
-                time.sleep(0.01)
-            raise KeyboardInterrupt
-
-        monkeypatch.setattr(debrief, "_join", interrupted)
+        _interrupt_main_once(fake)
     else:
         fake = FakeFactory(raises=RuntimeError("claude exited 1"))
-    session, said, restored = _session(tmp_path, monkeypatch, run_dir, debrief_factory=fake)
+    session, said, restored = _session(tmp_path, monkeypatch, run_dir, debrief_factory=fake,
+                                       debrief_cap_s=30)
+    started = time.monotonic()
     try:
         session.finish()                                   # returns: nothing raised out of it
     finally:
         gate.set()
+    assert time.monotonic() - started < 3                  # Ctrl+C did not wait for the call
     assert fake.killed == (1 if ctrl_c else 0)             # no model process left behind
     assert restored == ["b1"] and fake.calls == ["debrief"]
     back = said.index("Your game settings and mods are back as they were.")
