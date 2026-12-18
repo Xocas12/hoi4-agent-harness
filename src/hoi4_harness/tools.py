@@ -647,7 +647,9 @@ class ToolHost:
         handlers = {"add_rule": self._add_rule, "drop_rule": self._drop_rule, "plan": self._plan,
                     "look": self._look, "say": self._say, "check_order": self._check_order}
         if name in handlers:
-            meta = {s.name: s for s in _meta_specs(self.tag, self.channel_on) + [CHECK_ORDER]}
+            # checked against the schema without the live enum, so a hidden kind is refused by
+            # compile_order with its reason, not by a bare "not one of"
+            meta = {s.name: s for s in _meta_specs(self.tag) + [CHECK_ORDER]}
             errors = check(args, meta[name].parameters)
             if errors:
                 return Outcome(f"{name} refused: " + "; ".join(errors)
@@ -684,6 +686,18 @@ class ToolHost:
             return False, f"{kind} refused: {reason}", {"refused": True, "reason": reason}
         price = (f"costs {cost:g} political power (the rule waits until you have it); "
                  if cost else "")
+        if self.channel_on and kind in ("production_target", "construction_target") \
+                and not args.get("clear"):
+            from . import production
+
+            asked = args.get("factories" if kind == "production_target" else "count")
+            edges = production.BAND_EDGES if kind == "production_target" else production.BUILDING_EDGES
+            try:
+                held = production.held_at(int(asked), edges)
+                if held != int(asked):
+                    price += f"held at {held} (asked {int(asked)}) while the game runs; "
+            except (TypeError, ValueError):
+                pass
         # ``order`` is what was checked and compiled (coerced): the rule stores this, not the raw input
         return True, f"{kind} accepted: {price}{len(lines)} effect line(s)", {
             "accepted": True, "pp_cost": cost, "lines": lines,
