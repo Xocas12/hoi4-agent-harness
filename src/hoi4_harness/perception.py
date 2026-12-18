@@ -52,6 +52,8 @@ from .alerts import NOTE, URGENT, WAKE, Alert
 #: speed 5 measured is 62 ms (16 game hours a second), so a read every 25 ms keeps the line ->
 #: alert lag well under an hour of game time.
 POLL_S = 0.025
+#: Wall seconds between two writes of the game date (``date_sink``, game_date.json, #368).
+DATE_WRITE_S = 1.0
 #: Bytes read per step, so a huge backlog (the first read of a long log) stays bounded in memory.
 CHUNK = 4 << 20
 #: How much of the log's start identifies it (a new game.log has a different head).
@@ -484,6 +486,15 @@ class Perception:
         #: newest stamp, the own state numbers, the evt kinds and ctl states the batch carried.
         #: Only line kinds this reader already reads (no war or intelb numbers: fog).
         self.listeners: list[Callable[[dict], None]] = []
+        #: ``fn(iso_date)``: writes the game date (game_date.json, #368) from this thread, not
+        #: the responder's tick, which takes 40-200 s a pass at speed. Called when the newest
+        #: stamp's date changes, at most every ``DATE_WRITE_S`` wall seconds; the last date of a
+        #: burst is still written on a later poll when the game pauses. A date at most a day
+        #: earlier than the one written is the log's own jitter and is skipped; more is a reload.
+        self.date_sink: Callable[[str], None] | None = None
+        self._date_seen = ""
+        self._date_written = ""
+        self._date_written_at = -1e9
 
     # -- interest -----------------------------------------------------------------------------
 
@@ -587,6 +598,7 @@ class Perception:
             if stamp is not None:
                 self._last_stamp = stamp
                 self.situation.stamp = stamp
+                self._date_seen = _iso(stamp) or self._date_seen
             stamp = stamp or self._last_stamp
             iso = _iso(stamp)
             filed: list[tuple[str, Alert]] = []
@@ -630,6 +642,7 @@ class Perception:
                     fn(info)
                 except Exception:  # noqa: BLE001 - a listener must never stop the reader
                     pass
+        self._write_date()
         if any(lane in ("urgent", "wake") for lane, _a in filed):
             if any(lane == "urgent" for lane, _a in filed):
                 self.urgent.set()
@@ -640,6 +653,32 @@ class Perception:
                 except Exception:  # noqa: BLE001 - a consumer must never stop the reader
                     pass
         return alerts
+
+    def _write_date(self) -> None:
+        """Hand the newest log date to ``date_sink`` (see its comment in ``__init__``)."""
+        date, written = self._date_seen, self._date_written
+        if self.date_sink is None or not date or date == written:
+            return
+        if written and date < written and _days_between(date, written) <= 1:
+            return
+        now = self.clock()
+        if now - self._date_written_at < DATE_WRITE_S:
+            return
+        self._date_written_at = now
+        try:
+            ok = self.date_sink(date)
+        except Exception:  # noqa: BLE001 - a failed write must not stop the reader
+            ok = False
+        # A failed write (False, or a raise) is tried again on a later poll, a wall second on:
+        # remembering it as written would leave the file stale for as long as the game is paused.
+        if ok is not False:
+            self._date_written = date
+
+    @property
+    def dating(self) -> bool:
+        """The reader thread is alive and has written a game date: from then on it keeps the
+        file, not the tick (before its first stamp, a paused game at start, the tick does)."""
+        return bool(self._date_written) and self._thread is not None and self._thread.is_alive()
 
     def _event(self, f: dict[str, str], interest: set[str], stamp) -> tuple[str, Alert] | None:
         me = self.tag
@@ -729,6 +768,13 @@ def _iso(stamp: tuple | None) -> str:
         return _date(stamp[0], stamp[1], stamp[2]).isoformat()
     except ValueError:
         return ""
+
+
+def _days_between(a: str, b: str) -> int:
+    try:
+        return (_date.fromisoformat(b) - _date.fromisoformat(a)).days
+    except ValueError:
+        return 0
 
 
 def _ids(states: list) -> str:
