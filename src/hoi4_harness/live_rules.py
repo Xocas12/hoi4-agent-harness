@@ -28,10 +28,14 @@ line that may have changed it (an ``evt`` line: war, capitulation, annexation, f
 An answer is judged at least once before such a line can discard it (#357): in a war an ``evt``
 line comes every few game hours, faster than the responder's tick, and every answer used to go
 stale before any tick saw it, so no rule asked of the game ever fired. A fresh answer counts
-whatever lines came after it until one :meth:`LiveRules.tick` has judged with it (only
-:data:`RECHECK_HOURS` bounds it); from then on the lines make it stale as before. An answer a
-rule needs together with another still to come stays fresh for it until that one arrives (a
-rule with two game conditions would otherwise re-ask one or the other for ever).
+whatever lines came after it, and however old it is, until one :meth:`LiveRules.tick` has
+judged with it; from then on the lines and :data:`RECHECK_HOURS` make it stale as before. At
+speed the game runs some 16 game hours a second, so a tick held up a second or two used to let a
+true answer age past RECHECK_HOURS unjudged, and the rule was asked again instead of firing. An
+answer a rule needs together with another stays fresh for it while that one probe is on its way
+(a rule with two game conditions would otherwise re-ask one or the other for ever), and while the
+rule waits out its one probe per game hour to send it; a re-probe after ok=0 or a timeout does
+not renew the hold, so an answer cannot outlive the lines that came after it for long.
 
 Fog: the harness learns only true or false for conditions in the vetted ``baked.CONDITIONS``
 vocabulary, and only the model's own top-bar numbers. Nothing reads the world tree or the save.
@@ -59,8 +63,11 @@ RECHECK_HOURS = 24
 #: Game hours a fired rule waits before it tries again an order the game's guard refused.
 RETRY_HOURS = 24
 PROBES_PER_DAY = 6
-#: war_between pairs: the countries of the first this-many target tags (the majors first).
+#: war_between pairs: every pair among this many target tags, picked by :func:`pair_tags` (the
+#: model's own country, the person's, the majors, then the rest by weight): 190 pairs.
 PAIR_TAGS = 20
+#: The majors, after the model's own tag and the person's, in the war_between pairs.
+MAJORS = ("GER", "SOV", "ENG", "FRA", "ITA", "JAP", "USA")
 #: evt kinds that may change a game condition (perception's codes): war declared, capitulation,
 #: enters a war, annexed, puppeted, joins a faction; ``focus``: the own focus line.
 RELEVANT_EVTS = frozenset({"1", "2", "21", "23", "24", "25", "focus"})
@@ -69,13 +76,33 @@ RELEVANT_EVTS = frozenset({"1", "2", "21", "23", "24", "25", "focus"})
 # --- op 25's table --------------------------------------------------------------------------------
 
 
-def cond_items(index, tag: str, targets: Iterable[str]) -> list[str]:
-    """Every condition op 25 can ask, as ``<atom>:<value>`` strings."""
+def pair_tags(tag: str, targets: Iterable[str], first: Iterable[str] = ()) -> list[str]:
+    """The :data:`PAIR_TAGS` target tags whose pairs op 25 can ask war_between of: ``tag`` (the
+    model's country), ``first`` (the person's country, the other models'), the majors, then the
+    rest in modgen.DEFAULT_TAGS order (roughly by weight), then alphabetically. The targets come
+    sorted alphabetically, and a plain slice of them used to give AFA..D01 and no major."""
+    from .modgen import DEFAULT_TAGS
+
+    targets = [t.upper() for t in targets]
+    have = set(targets)
+    out: list[str] = []
+    for t in (tag, *first, *MAJORS, *DEFAULT_TAGS, *sorted(targets)):
+        t = str(t or "").upper()
+        if t in have and t not in out:
+            out.append(t)
+        if len(out) >= PAIR_TAGS:
+            break
+    return out
+
+
+def cond_items(index, tag: str, targets: Iterable[str], first: Iterable[str] = ()) -> list[str]:
+    """Every condition op 25 can ask, as ``<atom>:<value>`` strings. ``first``: tags whose
+    war_between pairs come before the majors' (the person's country)."""
     targets = [t.upper() for t in targets]
     items = ["at_war:yes", "at_war:no"]
     for atom in ("at_war_with", "capitulated", "exists", "faction_with"):
         items += [f"{atom}:{t}" for t in targets]
-    majors = targets[:PAIR_TAGS]
+    majors = sorted(pair_tags(tag, targets, first))   # atom_item asks a pair in sorted order
     for i, a in enumerate(majors):
         items += [f"war_between:{a}|{b}" for b in majors[i + 1:]]
     items += [f"surrender_over:{step:g}" for step in SURRENDER_STEPS]
@@ -243,6 +270,10 @@ class LiveRules:
         self.answers: dict[str, tuple[bool, int | None]] = {}
         #: items answered since the last tick(): they count until a pass has judged with them (#357)
         self.unjudged: set[str] = set()
+        #: judged items a rule needs together with another answer still to come: item -> {the
+        #: awaited item: the hour its probe was queued}. The hold lasts while that one probe is on
+        #: its way (a re-probe after ok=0 or a timeout does not renew it), whatever lines come
+        self.holds: dict[str, dict[str, int]] = {}
         #: item -> the game hour from which its answer must be newer (a line may have changed it)
         self.stale_from: dict[str, int] = {}
         self._all_stale_from: int | None = None
@@ -382,17 +413,21 @@ class LiveRules:
             if ok in (1, 2):
                 self.answers[item] = (ok == 1, self.facts.get("hour"))
                 self.unjudged.add(item)
+                self.holds.pop(item, None)
 
     def _known(self) -> dict[str, bool]:
         hour = self.facts.get("hour")
         out = {}
         for item, (value, at) in self.answers.items():
+            if item in self.unjudged or self._hold_on(item, hour):
+                out[item] = value       # not judged yet, or held for one probe still on its way
+                continue
             if at is None or hour is None:
                 continue
             if hour - at >= RECHECK_HOURS:
                 continue
             floor = max(self.stale_from.get(item, -1), self._all_stale_from or -1)
-            if at < floor and item not in self.unjudged:
+            if at < floor:
                 continue        # judged once already, and a line since may have changed it
             out[item] = value
         return out
@@ -407,8 +442,10 @@ class LiveRules:
         with self._lock:
             hour = self.facts.get("hour")
             known = self._known()
-            #: answers a rule still waiting on another probe used: they stay fresh for it
-            waiting: set[str] = set()
+            #: answers a rule needs with a probe on its way: item -> {awaited item: hour asked}
+            waiting: dict[str, dict[str, int]] = {}
+            #: answers a rule could not yet ask the rest for (one probe per rule per game hour)
+            pending: set[str] = set()
             # the rule probed longest ago asks first, so PROBES_PER_DAY cannot starve one rule
             order = sorted(self.rules.items(), key=lambda kv: (
                 (self.state.get(kv[0]) or {}).get("probed_at") is not None,
@@ -429,14 +466,29 @@ class LiveRules:
                     st["last_fire"] = hour
                     fired.append(rid)
                     self.fired.append((rid, hour))
-                elif value is None and deciding:
-                    waiting |= self._items(rule) & set(known)
-                    if hour is not None:
-                        probed = self._probe(rid, st, sorted(deciding), hour) or probed
-            # this pass judged with every fresh answer it could use: later lines may discard
-            # them, except those a rule needs together with an answer still to come (bounded by
-            # RECHECK_HOURS): in a war an evt line comes between any two answers
-            self.unjudged -= set(known) - waiting
+                elif value is None and deciding and hour is not None:
+                    probed = self._probe(rid, st, sorted(deciding), hour) or probed
+                    mine = self._items(rule) & set(known)
+                    on_way = {i: self.asked[i] for i in deciding
+                              if i in self.asked and hour - self.asked[i] < RECHECK_HOURS}
+                    if on_way:
+                        # the answer that decides it is on its way: keep the ones it goes with
+                        for item in mine:
+                            waiting.setdefault(item, {}).update(on_way)
+                    elif self._gated(st, hour):
+                        # judged in the hour of the rule's last probe, so the next one cannot go
+                        # out yet: keep them unjudged until a later pass can ask the rest
+                        pending |= mine
+            # this pass judged with every fresh answer it could use: later lines and age may
+            # discard them, except those a rule needs together with one probe still on its way
+            # (a hold starts once, when the answer is first judged: re-asking the other item
+            # does not renew it): in a war an evt line comes between any two answers
+            for item in set(known) & self.unjudged - pending:
+                if item in waiting:
+                    self.holds[item] = waiting[item]
+            self.unjudged -= set(known) - pending
+            for item in [i for i in self.holds if not self._hold_on(i, hour)]:
+                del self.holds[item]
             if fired or probed:
                 self.save()
         for rid in fired:
@@ -455,6 +507,22 @@ class LiveRules:
             if item is not None:
                 out.add(item)
         return out
+
+    def _hold_on(self, item: str, hour: int | None) -> bool:
+        """``item`` is held, and a probe it waits on is still the one on its way, or answered and
+        not yet judged."""
+        for other, at in (self.holds.get(item) or {}).items():
+            if other in self.unjudged:
+                return True
+            if self.asked.get(other) == at and hour is not None and hour - at < RECHECK_HOURS:
+                return True
+        return False
+
+    def _gated(self, st: dict, hour: int) -> bool:
+        """A probe for this rule would go out but for the one-per-game-hour limit."""
+        at = st.get("probed_at")
+        return (at is not None and hour - at < 1
+                and self.probes_by_day.get(hour // 24, 0) < PROBES_PER_DAY)
 
     def _probe(self, rid: str, st: dict, items: list[str], hour: int) -> bool:
         """Queue at most one probe for ``rid``; True when one went out."""

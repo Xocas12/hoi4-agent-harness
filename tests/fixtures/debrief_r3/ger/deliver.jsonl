@@ -1,0 +1,29 @@
+{"ts": 1797584881.9910607, "order": {"name": "set_ai_posture", "arguments": {"posture": "offensive", "theater": "FRA"}}, "channel": "queued", "ok": true, "rule": "posture_france_offensive"}
+{"ts": 1797584888.7839673, "order": {"name": "set_ai_posture", "arguments": {"posture": "offensive", "theater": "FRA"}}, "channel": "dequeued", "ok": true, "rule": "posture_france_offensive"}
+{"ts": 1797584888.7854786, "order": {"name": "set_ai_posture", "arguments": {"posture": "offensive", "theater": "FRA"}}, "channel": "live", "ok": true}
+{"ts": 1797585069.5643463, "order": {"name": "production_target", "arguments": {"equipment": "anti_air_equipment", "factories": 15}}, "channel": "dequeued", "ok": true, "rule": "production_aa_boost"}
+{"ts": 1797585069.6571543, "order": {"name": "production_target", "arguments": {"equipment": "anti_air_equipment", "factories": 15}}, "channel": "live", "ok": true}
+{"ts": 1797585070.2780938, "order": {"name": "production_target", "arguments": {"equipment": "infantry_equipment", "factories": 40}}, "channel": "queued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585070.507173, "order": {"name": "production_target", "arguments": {"equipment": "artillery_equipment", "factories": 20}}, "channel": "queued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585070.724753, "order": {"name": "production_target", "arguments": {"equipment": "medium_tank_chassis", "factories": 40}}, "channel": "queued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585071.0677102, "order": {"name": "production_target", "arguments": {"equipment": "anti_tank_equipment", "factories": 10}}, "channel": "queued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585071.2856193, "order": {"name": "production_target", "arguments": {"equipment": "support_equipment", "factories": 10}}, "channel": "queued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585073.7000482, "order": {"name": "production_target", "arguments": {"equipment": "infantry_equipment", "factories": 40}}, "channel": "dequeued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585073.7231114, "order": {"name": "production_target", "arguments": {"equipment": "infantry_equipment", "factories": 40}}, "channel": "live", "ok": true}
+{"ts": 1797585074.6984136, "order": {"name": "production_target", "arguments": {"equipment": "artillery_equipment", "factories": 20}}, "channel": "dequeued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585074.9923468, "order": {"name": "production_target", "arguments": {"equipment": "artillery_equipment", "factories": 20}}, "channel": "live", "ok": true}
+{"ts": 1797585076.9214082, "order": {"name": "production_target", "arguments": {"equipment": "medium_tank_chassis", "factories": 40}}, "channel": "dequeued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585077.0157392, "order": {"name": "production_target", "arguments": {"equipment": "medium_tank_chassis", "factories": 40}}, "channel": "live", "ok": true}
+{"ts": 1797585079.310287, "order": {"name": "production_target", "arguments": {"equipment": "anti_tank_equipment", "factories": 10}}, "channel": "dequeued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585079.3719296, "order": {"name": "production_target", "arguments": {"equipment": "anti_tank_equipment", "factories": 10}}, "channel": "live", "ok": true}
+{"ts": 1797585081.9900768, "order": {"name": "production_target", "arguments": {"equipment": "support_equipment", "factories": 10}}, "channel": "dequeued", "ok": true, "rule": "production_targets"}
+{"ts": 1797585082.1304412, "order": {"name": "production_target", "arguments": {"equipment": "support_equipment", "factories": 10}}, "channel": "live", "ok": true}
+{"ts": 1797585305.1220117, "order": {"name": "queue_province_building", "arguments": {"building": "supply_hub", "province": 241, "count": 1}}, "channel": "queued", "ok": true, "rule": "supply_weser_ems"}
+{"ts": 1797585305.1262126, "order": {"name": "production_target", "arguments": {"equipment": "infantry_equipment", "factories": 40}}, "channel": "queued", "ok": true, "rule": "production_targets_v2"}
+{"ts": 1797585305.1307437, "order": {"name": "production_target", "arguments": {"equipment": "artillery_equipment", "factories": 20}}, "channel": "queued", "ok": true, "rule": "production_targets_v2"}
+{"ts": 1797585305.1332517, "order": {"name": "production_target", "arguments": {"equipment": "medium_tank_chassis", "factories": 50}}, "channel": "queued", "ok": true, "rule": "production_targets_v2"}
+{"ts": 1797585305.1362588, "order": {"name": "production_target", "arguments": {"equipment": "anti_tank_equipment", "factories": 10}}, "channel": "queued", "ok": true, "rule": "production_targets_v2"}
+{"ts": 1797585305.1387718, "order": {"name": "production_target", "arguments": {"equipment": "support_equipment", "factories": 10}}, "channel": "queued", "ok": true, "rule": "production_targets_v2"}
+{"ts": 1797585305.1407785, "order": {"name": "construction_target", "arguments": {"building": "industrial_complex", "count": 60}}, "channel": "queued", "ok": true, "rule": "construction_targets_v2"}
+{"ts": 1797585305.1437788, "order": {"name": "construction_target", "arguments": {"building": "arms_factory", "count": 110}}, "channel": "queued", "ok": true, "rule": "construction_targets_v2"}
+{"ts": 1797585305.1477766, "order": {"name": "construction_target", "arguments": {"building": "synthetic_refinery", "count": 20}}, "channel": "queued", "ok": true, "rule": "construction_targets_v2"}
