@@ -41,6 +41,8 @@ from dataclasses import dataclass, field
 from datetime import date as _date
 from pathlib import Path
 
+from . import war_ledger
+
 INDEX = "INDEX.md"
 CHANGES = "changes.md"
 EVENTS = "events.md"
@@ -79,6 +81,15 @@ def days_between(earlier: str, later: str) -> int | None:
         return (_date.fromisoformat(later) - _date.fromisoformat(earlier)).days
     except (TypeError, ValueError):
         return None
+
+
+#: The INDEX's war section title (war_ledger.block); the responder drops it when its live block
+#: from the perception thread is in the same prompt.
+WAR_TITLE = war_ledger.SECTION
+
+
+def _is_war_line(line: str) -> bool:
+    return line.startswith(("AT WAR ", "Capitulated, still formally at war"))
 
 
 def tokens(chars: int) -> int:
@@ -2195,7 +2206,13 @@ class WorldFile:
                      "or ???), never the true one.")
         now = next((s for s in built if s.path == "you/now.md"), None)
         if now is not None and now.ok:
-            lines += ["", f"## Now (log {src.log_date})"] + [ln for ln in now.lines[1:8] if ln.strip()]
+            # The war lines get a block of their own (#371): cut at line 7, Now showed one war of
+            # sixteen, ENG sat in the folded line after it and the capitulations after that.
+            lines += ["", f"## Now (log {src.log_date})"] + [ln for ln in now.lines[1:8]
+                                                              if ln.strip() and not _is_war_line(ln)]
+        war = war_ledger.from_state(src.state, self.me, f"{WAR_TITLE} (log {src.log_date})")
+        if war:
+            lines += [""] + war
         found = [a.line() for a in getattr(src, "alerts", []) or [] if a.kind != "intel_problem"]
         found += [a for a in alerts(src) if a not in found]
         if found or src.notes:

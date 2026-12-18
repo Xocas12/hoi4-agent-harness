@@ -52,12 +52,26 @@ doing. An urgent alert also sets `Responder.kick`, which cuts the CLI's 1 s tick
 pass; none is skipped. A plan job keeps 12 reasons (`MAX_REASONS`) and counts the rest, and keeps
 the 40 most severe alerts.
 
+**The war ledger** (`war_ledger.py`, #371) keeps who the country is at war with (the last
+complete telemetry tick's `war` lines: a tick is complete at its `divend`), when each war began
+(evt 1 and 21), who capitulated (evt 2, which the mod logs with no `other=`), who entered the war
+against one of our enemies, and the last few annexations, subjects and faction joins. The
+responder renders it as a "State of the war" block in the chat, quick, speak and plan prompts,
+built at prompt time from this thread, so a stalled tick cannot freeze it (on 12-18 the INDEX was
+40-60 game days old while the chat answered). It goes through TierDiff with tier A, so a session
+that already has it gets it again only when it changed; the INDEX's own war section, built from
+the tree, is dropped from the prompt when the live block is there. A harness started mid-game
+backfills the ledger from the log before the tail's start, once, in the perception thread. A
+state taken by a country the ledger says we are not at war with reads as "handed", not "lost". A line dated
+more than a day before the newest one read is a save loaded: the ledger (and the log reader's
+capitulations) drop what happened after the loaded day and wait for the next complete tick.
+
 ## Fog of war
 
 The fast path reads only what a player of that country sees: its own exact numbers (the `state`
 and `army` lines for its own tag), map control (`ctl`, the political map) and events that name
-countries (`evt`). The `war` line's enemy division count and the `intelb` buckets are foreign
-numbers and are never read here; they stay with the tree, which bands them through `fog.py`.
+countries (`evt`). Of the `war` line it reads the enemy's tag and whether it shares a front;
+the enemy division count, the surrender progress and the `intelb` buckets are never read here; they stay with the tree, which bands them through `fog.py`.
 `tests/test_perception.py::test_the_situation_never_shows_a_foreign_number` checks this.
 
 ## Measured numbers

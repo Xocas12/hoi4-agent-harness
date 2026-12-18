@@ -94,6 +94,8 @@ ONCE_PER_PAIR = ("justifying",)
 #: Codes the mod emits for wars touching the player or map changes anywhere: never filtered
 #: by tag (the mod did that).
 WORLD_CODES = ("21", "23", "24", "25", "36", "38")
+#: The mod's capitulation code; logged in the capitulating country's scope.
+CAPITULATION_CODE = "2"
 
 #: Counters on the state line that only ever go up. The game has no on_action
 #: for a finished tech or building (1.19.5.0), so a rise between two state
@@ -422,7 +424,10 @@ class LogTailAdapter(GameAdapter):
         """
         tags = [fields.get("tag")]
         if kind == "evt":
-            if fields.get("kind", "").strip() in WORLD_CODES:
+            code = fields.get("kind", "").strip()
+            if code in WORLD_CODES or (code == CAPITULATION_CODE and not fields.get("other")):
+                # A capitulation comes with no ``other`` (12-18: POL, HOL, BEL, LUX, FRA and NOR
+                # all fell unseen, #371); the mod logs only one that touches a harness country.
                 # The mod already kept these to wars that touch the player, or to rare map
                 # changes anywhere (#234 item 4): "ENG entered the war against CZE" while CZE
                 # fights the player names neither side as the player.
@@ -450,6 +455,10 @@ class LogTailAdapter(GameAdapter):
                 fields.get("date", "") or fields.get("start", "")
             )
             if iso:
+                if state.capitulations and state.date and _days(iso, state.date) > 1:
+                    # A save from an earlier day was loaded: a capitulation after it is another
+                    # timeline's (#371). The log's own jitter is at most a day.
+                    state.capitulations = {t: d for t, d in state.capitulations.items() if d <= iso}
                 state.date = iso
                 # The hour belongs to the date it came with; a date from the printed token
                 # has none, and a stale hour beside a new date would mislead.
@@ -496,6 +505,9 @@ class LogTailAdapter(GameAdapter):
             event_kind, severity = EVENT_CODES.get(code, (code or "unknown", "info"))
             if event_kind == "war_declared":
                 self._announce_war(fields)
+            if event_kind == "capitulation" and fields.get("tag", "").strip():
+                fell = fields["tag"].strip().upper()
+                state.capitulations.setdefault(fell, fields.get("_engine_date") or state.date)
             if event_kind in POSTURE_EVENTS or event_kind == "directives_cleared":
                 state.posture = POSTURE_EVENTS.get(event_kind)
                 if "posture" in state.unknown_fields:
@@ -975,3 +987,11 @@ class LogTailAdapter(GameAdapter):
         or the writer set.
         """
         return wait_for_days(self.read_state, days, self.poll_seconds)
+
+
+def _days(earlier: str, later: str) -> int:
+    """Days from ``earlier`` to ``later`` (ISO dates); 0 when either does not parse."""
+    try:
+        return (date.fromisoformat(later[:10]) - date.fromisoformat(earlier[:10])).days
+    except ValueError:
+        return 0

@@ -30,7 +30,8 @@ priority order and queues the plan job at once, whatever the chat turn is doing.
 
 Fog: this reads what every player of that country sees: its own exact numbers (the ``state``
 and ``army`` lines), map control (``ctl``, the political map), and events that name countries
-(``evt``). The ``war`` line's enemy division count and the ``intelb`` buckets are foreign
+(``evt``). Of the ``war`` line it reads who the enemy is and whether it shares a front (the war
+ledger, war_ledger.py, #371); the enemy division count and the ``intelb`` buckets are foreign
 numbers and are never read here; they stay with the tree, which bands them through fog.py.
 """
 
@@ -47,6 +48,7 @@ from datetime import date as _date
 from pathlib import Path
 
 from .alerts import NOTE, URGENT, WAKE, Alert
+from .war_ledger import WarLedger
 
 #: Seconds between two reads of game.log by the perception thread. One game hour at the fastest
 #: speed 5 measured is 62 ms (16 game hours a second), so a read every 25 ms keeps the line ->
@@ -471,6 +473,11 @@ class Perception:
         self.stats = Stats()
         self.lanes = Lanes(bound, self.stats)
         self.situation = Situation(self.tag)
+        #: Who we are at war with, who capitulated, who joined in (#371): live from this thread,
+        #: whatever the tick does, for the prompts' State of the war block.
+        self.ledger = WarLedger(self.tag)
+        #: Where the tail started reading: the lines before it feed the ledger once (backfill).
+        self._backfill_to = self.tail._offset if self.tail is not None else 0
         self._shown: dict[str, _Mark] = {}      # per reader: the point its last prompt showed
         self.tier = TierDiff()
         self.on_alert = on_alert
@@ -570,6 +577,7 @@ class Perception:
                 elif kind == b"evt":
                     f = _fields(raw, kend + 1)
                     evts.add(f.get("kind", ""))
+                    self.ledger.line("evt", f, _iso(line_stamp or stamp or self._last_stamp))
                     if f.get("kind") == CORE_LOST and f.get("other", "").upper() == me:
                         cores.setdefault(f.get("tag", "?").upper(), []).append(f.get("detail", "?"))
                     elif (got := self._event(f, interest, line_stamp)) is not None:
@@ -577,14 +585,20 @@ class Perception:
                 elif kind == b"focus":
                     if raw.find(b"|tag=" + me.encode() + b"|", kend) >= 0:
                         evts.add("focus")
+                elif kind in (b"war", b"divend"):
+                    if _mine(raw, kend, me):
+                        f = _fields(raw, kend + 1)
+                        # Only who and whether there is a front: never ``divs`` or ``surr``.
+                        self.ledger.line(kind.decode(), {"tag": f.get("tag", ""),
+                                                         "enemy": f.get("enemy", ""),
+                                                         "border": f.get("border", "")},
+                                         _iso(line_stamp or stamp or self._last_stamp))
                 elif kind == b"state" or kind == b"army":
-                    mark = b"|tag=" + me.encode()
-                    tail = raw.find(mark, kend)
-                    end = tail + len(mark)
-                    if tail < 0 or raw[end:end + 1] not in (b"|", b"", b"\r"):
+                    if not _mine(raw, kend, me):
                         continue
                     f = _fields(raw, kend + 1)
                     if kind == b"state":
+                        self.ledger.line("state", {"tag": me}, _iso(line_stamp or stamp or self._last_stamp))
                         for key, _label, _fmt in TRACKED:
                             try:
                                 self.situation.numbers[key] = float(f[key])
@@ -607,9 +621,17 @@ class Perception:
                     "core_lost", URGENT, me, f"{taker} took {_list(names)} - your core "
                     f"state{'s' if len(names) > 1 else ''}", iso, f"core|{taker}|{','.join(names)}")))
             for taker, states in lost.items():
-                filed.append(("wake", Alert(
-                    "control", WAKE, me, f"lost {len(states)} state{'s' if len(states) > 1 else ''} to "
-                    f"{taker}: {_list(states)} (yours)", iso, f"ctl|{me}|{taker}|{_ids(states)}")))
+                many = 's' if len(states) > 1 else ''
+                if self.ledger.at_war_with(taker) is False:
+                    # Not at war with the taker: a partition, a deal or an event handed them over.
+                    # 12-18 "lost 7 states to SOV (yours)" after the Partition of Poland read as a
+                    # fight and GER talked of "friction" with its partner (#371).
+                    text = (f"handed {len(states)} state{many} to {taker}: {_list(states)} (you are not "
+                            "at war with them: a deal, a partition or an event, not a battle)")
+                else:
+                    text = f"lost {len(states)} state{many} to {taker}: {_list(states)} (yours)"
+                filed.append(("wake", Alert("control", WAKE, me, text, iso,
+                                            f"ctl|{me}|{taker}|{_ids(states)}")))
             for frm, states in taken.items():
                 filed.append(("wake", Alert(
                     "control", WAKE, me, f"took {len(states)} state{'s' if len(states) > 1 else ''} "
@@ -689,10 +711,13 @@ class Perception:
             lane = "urgent" if me in (a, b) else "wake"
             return (lane, Alert("relations", URGENT if lane == "urgent" else WAKE, me,
                                 f"war: {a} declared war on {b}", iso, f"evt|1|{a}|{b}"))
-        if kind == CAPITULATION and (a in interest or b in interest):
+        # The mod logs a capitulation with no ``other`` (12-18: POL, HOL, BEL, LUX, FRA, NOR), and
+        # only one that touches a harness country: an enemy of ours giving in is news (#371).
+        if kind == CAPITULATION and (a in interest or b in interest or self.ledger.at_war_with(a)):
             lane = "urgent" if a in interest or me == b else "wake"
+            side = f" ({b} on the other side)" if b else (" (at war with you)" if a not in interest else "")
             return (lane, Alert("relations", URGENT if lane == "urgent" else WAKE, me,
-                                f"war: {a} capitulated ({b} on the other side)", iso, f"evt|2|{a}|{b}"))
+                                f"war: {a} capitulated{side}", iso, f"evt|2|{a}|{b}"))
         if kind in (ENEMY_LANDING, ENEMY_PARADROP) and b == me:
             what = "landed by sea" if kind == ENEMY_LANDING else "dropped paratroopers"
             return ("urgent", Alert("landing", URGENT, me, f"{a} {what} in your state {detail}", iso,
@@ -729,6 +754,48 @@ class Perception:
         with self._lock:
             self.situation.mark(reader, self._shown.pop(reader, None))
 
+    def war_text(self) -> str:
+        """The State of the war block for a prompt (war_ledger.py, #371); '' before any war line."""
+        return self.ledger.text()
+
+    def backfill(self) -> int:
+        """Feed the ledger the log before where the tail started (a harness started mid-game must
+        still know the wars, their start days and the capitulations); the mod lines read."""
+        if self.tail is None or self._backfill_to <= 0:
+            return 0
+        end, self._backfill_to = self._backfill_to, 0
+        try:
+            fh = open_shared(self.tail.path)
+        except OSError:
+            return 0
+        count, rest, read = 0, b"", 0
+        with fh:
+            while read < end:
+                data = fh.read(min(CHUNK, end - read))
+                if not data:
+                    break
+                read += len(data)
+                *lines, rest = (rest + data).split(b"\n")
+                for raw in lines:
+                    count += self._ledger_line(raw)
+        return count
+
+    def _ledger_line(self, raw: bytes) -> int:
+        at = raw.find(b"LLMB|v5|")
+        if at < 0:
+            return 0
+        kend = raw.find(b"|", at + 8)
+        kind = raw[at + 8:kend]
+        if kind not in (b"state", b"war", b"divend", b"evt"):
+            return 0
+        if kind != b"evt" and not _mine(raw, kend, self.tag):
+            return 0
+        f = _fields(raw, kend + 1)
+        if kind == b"war":
+            f = {"tag": f.get("tag", ""), "enemy": f.get("enemy", ""), "border": f.get("border", "")}
+        self.ledger.line(kind.decode(), f, _iso(_stamp(raw)))
+        return 1
+
     def summary(self) -> dict:
         s = self.stats
         return {"batches": s.batches, "lines": s.lines, "alerts": dict(s.alerts),
@@ -753,6 +820,10 @@ class Perception:
             self.tail.close()
 
     def _run(self) -> None:
+        try:
+            self.backfill()
+        except Exception:  # noqa: BLE001 - the ledger starts from the live lines instead
+            pass
         while not self._stop.is_set():
             try:
                 self.poll()
@@ -775,6 +846,14 @@ def _days_between(a: str, b: str) -> int:
         return (_date.fromisoformat(b) - _date.fromisoformat(a)).days
     except ValueError:
         return 0
+
+
+def _mine(raw: bytes, kend: int, me: str) -> bool:
+    """Whether a mod line's ``tag`` field is ``me`` (``tag=GER|`` or at the line's end)."""
+    mark = b"|tag=" + me.encode()
+    at = raw.find(mark, kend)
+    end = at + len(mark)
+    return at >= 0 and raw[end:end + 1] in (b"|", b"", b"\r")
 
 
 def _ids(states: list) -> str:

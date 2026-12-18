@@ -1577,7 +1577,9 @@ _STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{2})\.(?P<d>\d{2})")
 _FOCUS = re.compile(r"LLMB\|v\d+\|focus\|tag=(?P<tag>[A-Z0-9]{3})\|id=(?P<id>\S+)")
 _RULE = re.compile(r"LLMB\|v\d+\|plan\|tag=(?P<tag>[A-Z0-9]{3})\|rule=(?P<rule>[A-Za-z0-9_]+)$")
 #: Not kinds 34/35, the peace conference lines (the peace plugin reports them).
-_WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|kind=(?P<k>\d+)\|")
+#: ``other`` is optional: the mod logs a capitulation with none (12-18, #371).
+_WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})(?:\|other=(?P<b>[A-Z0-9]{3}))?"
+                  r"\|kind=(?P<k>\d+)\|")
 #: The bridge's evt kinds (mod on_actions; ROOT is ``a``, FROM is ``b``) and how each reads.
 #: Live 12-16 every kind read "war: A and B", the daily justification pulse included, and
 #: annexations away from the two players were dropped: SOV missed the Baltics changing hands.
@@ -1681,8 +1683,9 @@ class GameNews:
             elif m := _VOL.search(line):
                 if self._week_date is not None:
                     self._week[(m["a"], m["b"])] = m["n"]
-            elif (m := _WAR.search(line)) and m["k"] in _WAR_KINDS:
-                notes.append(_WAR_KINDS[m["k"]].format(a=m["a"], b=m["b"]))
+            elif (m := _WAR.search(line)) and m["k"] in _WAR_KINDS and (m["b"] or m["k"] == "2"):
+                notes.append(_WAR_KINDS[m["k"]].format(a=m["a"], b=m["b"]) if m["b"]
+                             else f"war: {m['a']} capitulated")
             else:
                 notes += hooks.notes(line, self.tag)
             if self._week_date is not None and stamp and self.date != self._week_date:
