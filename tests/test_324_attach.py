@@ -6,8 +6,9 @@ value, thousands of copies of the names elsewhere, a scan of all memory that tak
 the live game) while the game runs on, and game.log lines that reach the reader 0.4-4 s late,
 sometimes in bursts held back another 4 s.
 
-Bound (docs/live-channel.md): attach <= locate + 2 game hours (ending discovery) + echo (1 game hour
-+ the log's lag, at most 8 s with a burst), measured on the virtual clock."""
+Bound (docs/live-channel.md): attach <= the log's lag (no scan before the first line, r2-attach)
++ locate + 2 game hours (ending discovery) + echo (1 game hour + the log's lag, at most 8 s with
+a burst), measured on the virtual clock."""
 
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ def test_324_attaches_at_every_speed_from_disc_and_run_mode_within_the_bound(rat
     s = session(game, ("GER", "SOV"), tmp_path)
     took = session_ready(game, s, limit_s=300)
     locate = s.locator.reports[-1]
-    bound = locate["scan_s"] + (2 + 1) / rate + MAX_LAG_S + 0.5
+    bound = MAX_LAG_S + locate["scan_s"] + (2 + 1) / rate + MAX_LAG_S + 0.5
     assert took <= bound, (took, bound, locate)
     assert s.locator.locates == 1                          # one scan served both countries
     for tag in ("GER", "SOV"):
@@ -59,7 +60,9 @@ def test_324_attach_bound_numbers_for_the_docs(tmp_path):
         game = _game(rate, "run", seed=11)
         s = session(game, ("GER",), None)
         seen[rate] = round(session_ready(game, s, limit_s=300), 1)
-    assert all(SCAN_S <= t <= SCAN_S * 1.4 + 3 / r + MAX_LAG_S for r, t in seen.items()), seen
+    # no lower bound of SCAN_S since #370: the beacon pass stops once the wanted beacon is confirmed;
+    # the gate adds up to one log lag before the scan starts
+    assert all(t <= MAX_LAG_S + SCAN_S * 1.4 + 3 / r + MAX_LAG_S for r, t in seen.items()), seen
     print("attach seconds by game hours per second:", seen)
 
 

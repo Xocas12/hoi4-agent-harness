@@ -16,15 +16,19 @@ def _delivery(s):
 
 
 def test_324_the_fallback_reason_names_the_channels_real_state(tmp_path):
-    game = FakeGame(("SOV",), seed=3, live=False, rate=2.0)
+    game = FakeGame(("SOV",), seed=3, live=False, rate=2.0, chatter=True)
     game.advance(3)
     s = session(game, ("SOV",), tmp_path)
     assert "locating (0 s)" in _delivery(s).why_not_live()
-    s.poll()                                                 # no beacon anywhere: backoff
-    why = _delivery(s).why_not_live()
+    s.poll()                                                 # no SOV mailbox line yet (#370)
+    assert "waiting for SOV's mailbox lines in game.log" in _delivery(s).why_not_live()
+    sleep = game.sleeper()
+    while s.channels["SOV"].state != "backoff":              # the rest of the mod logs: a scan
+        s.poll()
+        sleep(0.05)
+    why = _delivery(s).why_not_live()                        # no beacon anywhere: backoff
     assert "backing off: no live beacon node for slot" in why and "retry in 10 s" in why
     game.vm.load(modgen.mailbox_config(True))
-    sleep = game.sleeper()
     seen = set()
     for _ in range(1200):                                    # the switch comes on within a game day
         s.poll()

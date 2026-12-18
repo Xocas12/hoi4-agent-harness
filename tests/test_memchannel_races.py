@@ -123,6 +123,7 @@ def test_an_hour_ticking_inside_the_locate_does_not_fail_it(tmp_path):
     game = FakeGame(("SOV",), seed=73, rate=40.0, scan_s=21.0)
     game.advance(2)
     ch = channel(game, run_dir=tmp_path)
+    ch.locator.slots = None            # the full 21 s pass (#370 stops early at the live beacon)
     took = ready(game, ch)
     assert ch.cells == game.cells("SOV") and ch.locator.locates == 1
     assert game.vm.hour > 21 * 40 and took < 21 * 1.5 + 5

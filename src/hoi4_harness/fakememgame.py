@@ -428,13 +428,17 @@ class FakeGame:
     on meanwhile); ``scan_s_normal``: the same once the locate worker runs at normal priority
     (default: ``scan_s``). ``io_s``: the virtual seconds every read or write call costs.
     ``log_lag``: (low, high) seconds a line takes to reach the reader; with ``bursts`` the game
-    also holds lines back and flushes them together."""
+    also holds lines back and flushes them together. ``menu``: the process is up but no game is
+    loaded yet (the main menu, then the loading screen): no mailbox nodes, no lines, no game
+    time until :meth:`launch`. ``chatter``: the rest of the mod logs too, one dated
+    ``LLMB|v5|state`` line per country per game hour (a real game logs thousands of them)."""
 
     def __init__(self, tags=("SOV",), *, seed: int = 1, live: bool = True,
                  extra_texts: Iterable[str] = (), decoys: bool = True, mod_dir: Path = MOD,
                  rate: float | None = None, scan_s: float = 0.0,
                  log_lag: tuple[float, float] | None = None, bursts: bool = False,
-                 shared_arena: bool = False, io_s: float = 0.0, scan_s_normal: float | None = None):
+                 shared_arena: bool = False, io_s: float = 0.0, scan_s_normal: float | None = None,
+                 menu: bool = False, chatter: bool = False):
         self.mem = FakeMemory(seed=seed)
         from . import modgen
 
@@ -450,6 +454,8 @@ class FakeGame:
         self.t = 0.0
         self.rate = rate
         self.paused = False
+        self.in_menu = menu
+        self.chatter = chatter
         self._carry = 0.0
         total = sum(size for _, size in self.mem.regions())
         self.per_byte = scan_s / total if scan_s else 0.0
@@ -469,7 +475,8 @@ class FakeGame:
         self.decommitted: list[int] = []
         if decoys:
             self._plant_decoys()
-        self.startup()
+        if not menu:
+            self.startup()
         self._stamp()
 
     # --- decoys --------------------------------------------------------------------------------
@@ -533,7 +540,7 @@ class FakeGame:
     def run(self, seconds: float) -> None:
         """Let ``seconds`` of wall time pass: the game advances at ``rate`` unless paused."""
         self.t += seconds
-        if self.rate and not self.paused:
+        if self.rate and not self.paused and not self.in_menu:
             self._carry += seconds * self.rate
             whole = int(self._carry)
             if whole:
@@ -546,6 +553,9 @@ class FakeGame:
         try:
             for _ in range(hours):
                 self.vm.advance(1)
+                if self.chatter:
+                    for tag in self.vm.countries:
+                        self.vm.log.append(f"[00:00:00][{self.vm.date()}]: LLMB|v5|state|tag={tag}|pp=1")
                 if self.vm.hour % 24 == 0:
                     self.daily()
         finally:
@@ -578,7 +588,7 @@ class FakeGame:
                 self.run(seconds)
             else:
                 self.t += seconds
-                if not self.paused:
+                if not self.paused and not self.in_menu:
                     self.advance(hours_per_call or 1)
         return sleep
 
@@ -599,6 +609,11 @@ class FakeGame:
             self.vm.run(tag, "llm_bridge_mb_startup")
             self.vm.run(tag, "llm_bridge_hour_start")
         self._stamp()
+
+    def launch(self) -> None:
+        """Leave the menu: the game is loaded and on_startup runs (a new game)."""
+        self.in_menu = False
+        self.startup()
 
     def daily(self) -> None:
         for tag in self.vm.countries:
