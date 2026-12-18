@@ -53,8 +53,8 @@ from pathlib import Path
 
 from . import alerts as alerts_mod
 from . import baked, tools
-from .chat import FACTION, AlertFeed, Factions, Typing
-from .chat_voice import PLAYER_MAX_CHARS, bot_speak, tidy
+from .chat import FACTION, AlertFeed, Factions, Typing, log_date
+from .chat_voice import PLAYER_MAX_CHARS, REPEAT_LINES, bot_speak, drop_repeats, repeated_phrase, tidy
 from .initiative import KEY_ALERT_KINDS, Initiative, key_events
 
 #: A chat answer is due in this many seconds (the person is waiting). Past it the quick session
@@ -70,6 +70,9 @@ REPLY_BOUND_S = 60.0
 #: after this many seconds, at most REPLY_TRIES times, then logs that it gave up.
 RETRY_S = 20.0
 REPLY_TRIES = 3
+#: The quick session's line that repeats a phrase goes back to it only with this many seconds
+#: of its deadline left; with less, the repeating sentence is dropped (#350).
+QUICK_FIX_S = 8.0
 #: A chat turn's model calls: a file or two, and the structured answer (a call of its own). At 6
 #: a turn that opened three files ended in error_max_turns with no answer (12-18 smoke, #338).
 CHAT_MAX_TURNS = 8
@@ -165,6 +168,15 @@ class TurnResult:
     timed_out: bool = False
     error: str = ""
     queued_plan: bool = False
+
+
+def _today_line(date: str | None) -> str:
+    """The game date for a chat prompt (#350). On 12-18 GER said "been going for weeks" about a
+    war days old: every chat line carries its date, so the model can count from them."""
+    if not date:
+        return "The game date is unknown."
+    return (f"Today in the game is {date}. Each chat line starts with the date it was sent: "
+            "count from those dates when you say how long ago something was.")
 
 
 def _is_tag(party: str) -> bool:
@@ -495,6 +507,20 @@ class Responder:
     def _date(self) -> str | None:
         return getattr(self.news, "date", None)
 
+    def _game_log(self):
+        return getattr(self.news, "path", None)
+
+    def _now_date(self) -> str | None:
+        """The game date at this moment (#350): game.log's newest stamp, not the date of the last
+        tick, which stands still for the 30-60 s a chat turn takes. Written to game_date.json
+        too, so a line the person posts meanwhile gets it."""
+        date = (log_date(self._game_log()) if self._game_log() else None) or self._date()
+        try:
+            self.chat.log.set_game_date(date, game_log=self._game_log())
+        except (AttributeError, OSError):
+            pass
+        return date
+
     def mark(self, kind: str, **fields) -> None:
         """One wall-clock mark in ``<run_dir>/timeline.jsonl`` (never raises)."""
         row = {"ts": round(time.time(), 3), "tag": self.tag, "kind": kind, "date": self._date(), **fields}
@@ -684,8 +710,8 @@ class Responder:
             lines.append("Your planning turn reported: " + "; ".join(self.plan_news[-8:]))
         return "\n".join(lines)
 
-    def _send(self, messages) -> tuple[list, list]:
-        results = self.chat.send_many(self.tag, messages or [], self.policy, self._date(),
+    def _send(self, messages, date: str | None = None) -> tuple[list, list]:
+        results = self.chat.send_many(self.tag, messages or [], self.policy, date or self._date(),
                                       self._faction_members())
         sent = [r for r in results if r.ok]
         refused = [r for r in results if not r.ok]
@@ -708,10 +734,11 @@ class Responder:
             party = m.to if m.to.startswith(FACTION) else m.frm
             if party not in senders:
                 senders.append(party)
-        lines = [f"- {self._label(m.frm)} wrote to "
+        today = self._now_date()
+        lines = [f"- {f'[{m.date}] ' if m.date else ''}{self._label(m.frm)} wrote to "
                  f"{'you' if m.to == self.tag else self._label(m.to)}: {m.text}" for m in waking]
         head = (
-            f"New messages for {self.tag} ({self._date() or 'date unknown'}):\n" + "\n".join(lines)
+            f"New messages for {self.tag}. {_today_line(today)}\n" + "\n".join(lines)
             + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}")
@@ -763,7 +790,7 @@ class Responder:
         visible = self.chat.log.visible_to(self.tag)
         news = baked.since_you_looked(list(notes))
         return (
-            f"Nobody wrote to you, but it is a moment to speak first ({self._date() or 'date unknown'}). "
+            f"Nobody wrote to you, but it is a moment to speak first. {_today_line(self._now_date())}\n"
             "Why now:\n- " + "\n- ".join(reasons[:20])
             + (f"\n\n{news}" if news else "")
             + ("\n\nThe chat you can see (newest last):\n" + "\n".join(self._history()) if visible
@@ -814,6 +841,7 @@ class Responder:
         self._mark_read("speak")
         answer = _parse_answer(reply) or {"messages": [], "wants_plan_change": False}
         result.sent, result.refused = self._send_own(answer.get("messages"), ())
+        self._fix_once(self.speak_session, result, (), lambda: self.speak_deadline_s)
         if answer.get("wants_plan_change"):
             self.queue_plan("you asked for a planning turn when you took stock: "
                             + "; ".join(reasons[:4]))
@@ -824,16 +852,27 @@ class Responder:
             self._log(f"responder {self.tag}: speak turn: chose to say nothing")
         return result
 
-    def _send_own(self, messages, replies_to) -> tuple[list, list]:
+    def _own_recent(self) -> list[str]:
+        """This country's last REPEAT_LINES lines in the chat, to anyone (#350)."""
+        mine = [m.text for m in self.chat.log.messages() if m.frm == self.tag]
+        return mine[-REPEAT_LINES:]
+
+    def _send_own(self, messages, replies_to, final: bool = False) -> tuple[list, list]:
         """Send ``messages`` through the initiative's budget (a line to a party in ``replies_to``
         is a reply and passes) and the chat policy. What was held back goes to the feedback the
-        next prompt carries."""
+        next prompt carries.
+
+        A line that repeats a phrase of 5+ words from this country's last 5 lines (#350) is
+        refused back to the model to say another way; with ``final`` (the model had its one
+        chance, or there is no time to ask) the repeating sentences are dropped instead, and a
+        line left with nothing is not sent."""
         from .chat import Refused
 
-        date = self._date()
+        date = self._now_date()
         # A player's line (#338): tidied (no sentence twice, cut at a sentence end), and refused
         # back to the model when it carries the harness's words or a holding stub.
         clean, voiced = [], []
+        recent = self._own_recent()
         for item in messages or []:
             if isinstance(item, dict) and isinstance(item.get("text"), str):
                 text = tidy(item["text"])
@@ -843,14 +882,27 @@ class Responder:
                                           f"reads like a bot ({why}); say it as a player or drop it"))
                     self._log(f"responder {self.tag}: not sent (voice: {why}): {text[:160]}")
                     continue
+                phrase = repeated_phrase(text, recent)
+                if phrase and not final:
+                    voiced.append(Refused(str(item.get("to") or ""), text,
+                                          f'you already said "{phrase}" in one of your last lines; '
+                                          "say it another way or leave it out"))
+                    self._log(f"responder {self.tag}: sent back (repeats \"{phrase}\"): {text[:160]}")
+                    continue
+                if phrase:
+                    text = drop_repeats(text, recent)
+                    self._log(f"responder {self.tag}: dropped what repeats \"{phrase}\"")
+                    if not text:
+                        continue
                 item = {**item, "text": text}
+                recent = (recent + [text])[-REPEAT_LINES:]
             clean.append(item)
         messages = clean
         # One lock across admit, send and record: the speak, plan-job and chat threads all send
         # through here, and only a line the channel really sent uses up the budget.
         with self.initiative.lock:
             kept, held = self.initiative.admit(messages or [], date, replies_to)
-            sent, refused = self._send(kept)
+            sent, refused = self._send(kept, date)
             self.initiative.record([s.message.to for s in sent], date, replies_to)
         refused += [Refused(to, text, reason) for to, text, reason in held] + voiced
         self.feedback += [f"to {r.to}: {r.reason}" for r in refused]
@@ -907,20 +959,13 @@ class Responder:
                 self.chat_host.stage(answer)
                 # A line to whoever wrote is a reply; one to anybody else is the country speaking
                 # first, and goes through the initiative's budget like a speak turn's (#323).
-                result.sent, result.refused = self._send_own(answer.get("messages"), senders)
-                fixable = [r for r in result.refused if "limit" not in r.reason
-                           and not r.reason.startswith("not sent:")]
-                if fixable and left() > self.quick_deadline_s + 5.0:
-                    again = self.chat_session.ask(
-                        "These messages were not sent:\n- " + "\n- ".join(
-                            f"to {r.to or '?'}: {r.reason}" for r in fixable)
-                        + "\nReply with the JSON object again: the messages fixed, or [] to drop them.",
-                        deadline_s=min(self.chat_deadline_s, left() - self.quick_deadline_s))
-                    fixed = _parse_answer(again)
-                    if fixed:
-                        sent2, refused2 = self._send_own(fixed.get("messages"), senders)
-                        result.sent += sent2
-                        result.refused = [r for r in result.refused if r not in fixable] + refused2
+                # No time to send a line back to the model: a repeat is cut down instead (#350).
+                can_fix = left() > self.quick_deadline_s + 5.0
+                result.sent, result.refused = self._send_own(answer.get("messages"), senders,
+                                                             final=not can_fix)
+                if can_fix:
+                    self._fix_once(self.chat_session, result, senders,
+                                   lambda: min(self.chat_deadline_s, left() - self.quick_deadline_s))
             owed = [p for p in senders if p == "person"
                     and not any(s.message.to == "person" for s in result.sent)]
             if answer is None:
@@ -965,6 +1010,25 @@ class Responder:
                   sent=len(result.sent))
         return result
 
+    def _fix_once(self, session, result: TurnResult, senders, deadline) -> None:
+        """Send the lines that can be fixed (a bot's words, a repeated phrase) back to ``session``
+        once; its second answer goes out with what still repeats dropped (#350). ``deadline``:
+        the seconds the ask may take, read when it is needed."""
+        fixable = [r for r in result.refused if "limit" not in r.reason
+                   and not r.reason.startswith("not sent:")]
+        if not fixable:
+            return
+        again = session.ask(
+            "These messages were not sent:\n- " + "\n- ".join(
+                f"to {r.to or '?'}: {r.reason}" for r in fixable)
+            + "\nReply with the JSON object again: the messages fixed, or [] to drop them.",
+            deadline_s=deadline())
+        fixed = _parse_answer(again)
+        if fixed:
+            sent2, refused2 = self._send_own(fixed.get("messages"), senders, final=True)
+            result.sent += sent2
+            result.refused = [r for r in result.refused if r not in fixable] + refused2
+
     def _waited(self, waking) -> float | None:
         """Wall seconds from the oldest waking line to now: the reply latency the sender feels."""
         stamps = [m.ts for m in waking or () if getattr(m, "ts", 0)]
@@ -974,6 +1038,7 @@ class Responder:
         """The quick session's answer to ``owed`` (no tools, the prompt alone): the reply that keeps
         the person's wait inside REPLY_BOUND_S when the chat turn could not give one."""
         who = ", ".join(owed)
+        began = time.monotonic()
         try:
             with self._turn_lock("quick"):
                 tree = self._tree_text("quick")
@@ -1009,7 +1074,13 @@ class Responder:
                 messages.append(m)
         if answer.get("wants_plan_change"):
             self.queue_plan(f"you asked for a planning turn after talking with {who}", reply_to=owed)
-        return self._send_own(messages, owed)
+        result = TurnResult()
+        left = deadline_s - (time.monotonic() - began)
+        result.sent, result.refused = self._send_own(messages, owed, final=left < QUICK_FIX_S)
+        if left >= QUICK_FIX_S:
+            self._fix_once(self.quick_session, result, owed,
+                           lambda: max(3.0, deadline_s - (time.monotonic() - began)))
+        return result.sent, result.refused
 
     # --- the plan job --------------------------------------------------------------------------
 
@@ -1298,7 +1369,7 @@ class Responder:
                         pass
         # Every chat line is stamped with the game date at sending, the person's too (#338).
         try:
-            self.chat.log.set_game_date(self._date())
+            self.chat.log.set_game_date(self._date(), game_log=self._game_log())
         except (AttributeError, OSError):
             pass
         self.warm()
