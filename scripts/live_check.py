@@ -980,10 +980,14 @@ def install(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], Non
     log("live-check: responder output in " + ", ".join(str(responder_out(rig, t)) for t in tags))
     not_ready = night.wait_responders(args.ready_s)
     problems = night.install_problems()
-    if not_ready or problems:
-        # wait_responders already showed the output of each responder that died; show the rest
-        # (still starting, or running but its plan not installed) before they are stopped.
-        shown = set(night.responders_gone())
+    # "chat open:" stays in a responder's output after it exits: a responder that opened its chat
+    # and then died counts as ready, and a launch on it would play the static plan with no LLM.
+    died = sorted(set(night.responders_gone()) - set(not_ready))
+    if not_ready or problems or died:
+        # wait_responders already showed the output of each responder it found dead before its
+        # chat opened; show every other one (still starting, running with its plan not
+        # installed, or died after its chat opened) before they are stopped.
+        shown = set(getattr(night, "tails_shown", ()))
         night.book.kill_all(ops, roles=["responder"])
         for tag in tags:
             if tag.upper() in shown:
@@ -991,8 +995,8 @@ def install(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], Non
             out = responder_out(rig, tag)
             log(f"live-check: responder {tag.upper()} output {out}, last lines:\n"
                 f"{ov._tail(out, RESPONDER_TAIL) or '(no output)'}")
-        log(f"live-check: responders not ready {not_ready}; install problems {problems}: responders "
-            "stopped, nothing launched")
+        log(f"live-check: responders not ready {not_ready}; exited after their chat opened {died}; "
+            f"install problems {problems}: responders stopped, nothing launched")
         return 2
     update_session(rig, tags=tags, person=person, spend_cap_usd=args.spend_cap_usd, start_save=name,
                    installed=dt.datetime.now().isoformat(timespec="seconds"),
@@ -1065,6 +1069,11 @@ def launch(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], None
         if code:
             return code
     else:
+        alive = responders_alive(rig, ops)
+        if len(alive) < len(tags):
+            log(f"live-check: only {len(alive)} of {len(tags)} responders run ({', '.join(tags)}): "
+                "`live_check.py stop`, then install again")
+            return 2
         problems = _night(rig, ops, tags, person, args, log).install_problems()
         if problems:
             log(f"live-check: install problems {problems}: `live_check.py stop`, then install again")

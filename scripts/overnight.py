@@ -2383,7 +2383,8 @@ class Night:
     def wait_responders(self, cap_s: float = RESPONDER_READY_S) -> list[str]:
         """Wait (at most ``cap_s``) until every responder is ready; the tags that are not.
         A responder that exited before it was ready never will be: once every responder is
-        either ready or gone, the wait ends and each dead one's output tail is logged (#321)."""
+        either ready or gone, the wait ends and each dead one's output tail is logged (#321);
+        ``tails_shown`` then holds the tags whose tail was logged."""
         want = set(self.responder_tags())
 
         def settled() -> bool:
@@ -2395,11 +2396,13 @@ class Night:
         _wait(self.ops, cap_s, WATCH_EVERY_S, settled)
         not_ready = sorted(want - set(self.responders_ready()))
         gone = set(self.responders_gone())
+        self.tails_shown = set()
         for tag in not_ready:
             if tag not in gone:
                 continue
             pid = self.responder_pids[tag]
             self.book.mark(pid, "exited")
+            self.tails_shown.add(tag)
             out = self.rig.evidence / f"baked-{tag}.out"
             tail = _tail(out, 15) or "(no output)"
             self.log(f"rig: responder {tag} (pid {pid}) exited before its chat opened; "
