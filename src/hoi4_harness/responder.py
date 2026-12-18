@@ -30,6 +30,7 @@ home are the rig's (``-userdir`` and HOI4_HARNESS_HOME).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import threading
@@ -58,6 +59,14 @@ HELD_BACK_KEPT = 20
 HISTORY_LINES = 20
 #: Loop guard: at most this many speak-first turns per real hour.
 SPEAKS_PER_HOUR = 4
+#: With a perception fast path (perception.py) the world tree's log pass (about 0.2 s of CPU) runs at
+#: most this often; the wakes do not wait for it.
+TREE_MIN_S = 1.0
+#: Seconds between two ticks of ``baked --chat`` (it was a fixed 2 s sleep; an urgent wake runs
+#: the next one at once). The chat lines and the tree's pages are this fresh.
+TICK_S = 1.0
+#: The reasons one queued plan job keeps; later ones are counted, and the situation lists them all.
+MAX_REASONS = 12
 #: ``<run_dir>/timeline.jsonl``: wall-clock marks of the reaction loop (alerts, wake, plan turn
 #: start, decision, applied, probe acks), read by scripts/live_check.py's speed test.
 TIMELINE_FILE = "timeline.jsonl"
@@ -82,6 +91,8 @@ class Job:
     reasons: list[str] = field(default_factory=list)
     reply_to: list[str] = field(default_factory=list)
     alerts: list = field(default_factory=list)
+    #: Reasons past MAX_REASONS, counted (the situation in the prompt lists what they were about).
+    more: int = 0
 
 
 @dataclass
@@ -145,7 +156,7 @@ class Responder:
                  chat_deadline_s: float = CHAT_DEADLINE_S, hold_s: float = HOLD_SECONDS,
                  plan_deadline_s: float = PLAN_DEADLINE_S, debounce_s: float = DEBOUNCE_SECONDS,
                  threaded: bool = True, live: bool = False, log: Callable[[str], None] | None = None,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, perception=None):
         self.tag = tag.upper()
         self.person = person.upper() if person else None
         self.llm_tags = [t.upper() for t in llm_tags if t and t.upper() != self.tag]
@@ -184,6 +195,21 @@ class Responder:
         self.asked_month = getattr(news, "month", None)
         self.month: tuple | None = None
         self.turns: list[dict] = []          # a record of every model turn (tests, the log)
+        #: The fast path (perception.Perception): it reads game.log every 25 ms and its wakes queue
+        #: the plan job from their own thread, whatever the chat turn is doing. None: the tick
+        #: reads the evt/ctl lines itself, as before.
+        self.perception = perception
+        #: Set when a fast wake wants the tick sooner (an urgent alert: the speak-first turn).
+        self.kick = threading.Event()
+        self._wake_lock = threading.RLock()
+        self._urgent: list = []
+        self._tree_lines: list[str] = []
+        self._tree_last: list = []                  # the last tree pass's alerts (they stand)
+        self._tree_seen: dict[str, dict] = {}       # per role: the tree's read point its prompt showed
+        self._tree_at = float("-inf")
+        self._consumer: threading.Thread | None = None
+        self._tier_sid: dict[str, object] = {}
+        self._stopping = threading.Event()
         self._probe_offset = 0
         self._probe_lock = threading.Lock()
         self.tree_dir.mkdir(parents=True, exist_ok=True)
@@ -416,12 +442,23 @@ class Responder:
     def _tree_text(self, role: str) -> str:
         tree = getattr(self.sight, "tree", None) if self.sight is not None else None
         parts = []
+        self._tier_sid.pop(role, None)
+        if self.perception is not None:
+            situation = self.perception.situation_text(role)
+            if situation:
+                parts.append(situation)
         if tree is not None:
+            try:
+                self._tree_seen[role] = tree.read_point()
+            except AttributeError:
+                self._tree_seen.pop(role, None)
             index = tree.index_text(role)
             changed = tree.changes_since(role)
             if changed:
                 parts.append("Changed since you last looked:\n" + changed)
             if index:
+                if self.perception is not None:
+                    index = self.perception.tier.push(role, index, self._session_id(role))
                 parts.append(index)
         else:
             index = self.tree_dir / "INDEX.md"
@@ -429,11 +466,61 @@ class Responder:
                 parts.append("Read INDEX.md first (it is in your working folder).")
         return "\n\n".join(parts)
 
+    def _turn_lock(self, role: str):
+        """The session's ``turn()`` (held across building the prompt and ``ask``, so the process
+        the tier A diff is keyed to is the one that gets it), or a no-op for a session without."""
+        session = self.chat_session if role == "chat" else self.plan_session
+        turn = getattr(type(session), "turn", None)
+        if turn is None:
+            return contextlib.nullcontext()
+        return session.turn()
+
+    def _session_id(self, role: str):
+        """Which model process a prompt goes to: tier A is sent as a diff only to the same live
+        process that had the whole of it (None: not known to be alive, send it whole)."""
+        session = self.chat_session if role == "chat" else self.plan_session
+        if getattr(session, "alive", False) is not True:
+            return None
+        # A session that rebuilds at the start of its next ask (a month change that waited for a
+        # running turn, a full context) would hand the diff to a process that never saw the rest.
+        if getattr(session, "_month_stale", None):
+            return None
+        try:
+            if session.needs_rebuild() is True:
+                return None
+        except AttributeError:
+            pass
+        sid = (id(session), getattr(session, "starts", 0))
+        self._tier_sid[role] = sid
+        return sid
+
+    def _tier_after(self, role: str, reply, failed: bool = False) -> None:
+        """After a turn: a diff that reached another process than the one it was cut for, or a
+        turn that failed, sends tier A whole next time; a whole text that started the process is
+        keyed on it, so the next prompt to it is a diff."""
+        if self.perception is None:
+            return
+        used = self._tier_sid.pop(role, None)
+        session = self.chat_session if role == "chat" else self.plan_session
+        alive = getattr(session, "alive", False) is True
+        now = (id(session), getattr(session, "starts", 0)) if alive else None
+        failed = failed or bool(getattr(reply, "timed_out", False) or getattr(reply, "is_error", False))
+        if failed or now is None or (used is not None and used != now):
+            self.perception.tier.forget(role)
+        elif used is None:
+            self.perception.tier.rekey(role, now)
+
     def _mark_read(self, role: str) -> None:
+        if self.perception is not None:
+            self.perception.mark(role)
         tree = getattr(self.sight, "tree", None) if self.sight is not None else None
         if tree is not None:
+            seen = self._tree_seen.pop(role, None)
             try:
-                tree.mark_read(role)
+                if seen is not None:
+                    tree.mark_read(role, at=seen)
+                else:
+                    tree.mark_read(role)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -486,15 +573,14 @@ class Responder:
                 senders.append(party)
         lines = [f"- {self._label(m.frm)} wrote to "
                  f"{'you' if m.to == self.tag else self._label(m.to)}: {m.text}" for m in waking]
-        prompt = (
+        head = (
             f"New messages for {self.tag} ({self._date() or 'date unknown'}):\n" + "\n".join(lines)
             + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
-            + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}"
-            + ("\n\n" + self._tree_text("chat") if self._tree_text("chat") else "")
-            + f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
-              "the faction channel they used), or stay quiet. Reply with the JSON object.")
-        return self._turn(prompt, senders, kind="reply")
+            + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}")
+        tail = (f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
+                "the faction channel they used), or stay quiet. Reply with the JSON object.")
+        return self._turn(head, tail, senders, kind="reply")
 
     def speak_turn(self, reasons: list[str]) -> TurnResult | None:
         """Nobody wrote: something happened. The model may speak, act or ignore it."""
@@ -505,18 +591,20 @@ class Responder:
         self.speaks.append(now)
         visible = self.chat.log.visible_to(self.tag)
         self.chat.shown = visible[-1].id if visible else self.chat.seen
-        prompt = (
+        head = (
             f"Nobody wrote to you, but this happened ({self._date() or 'date unknown'}):\n- "
             + "\n- ".join(reasons[:20])
             + ("\n\nThe chat so far (newest last):\n" + "\n".join(self._history()) if visible
-               else "\n\nNobody has written in the chat yet.")
-            + ("\n\n" + self._tree_text("chat") if self._tree_text("chat") else "")
-            + "\n\nYou may write to someone, ask for a planning turn (wants_plan_change), or do "
+               else "\n\nNobody has written in the chat yet."))
+        tail = (
+            "\n\nYou may write to someone, ask for a planning turn (wants_plan_change), or do "
               "nothing (messages []). Most of the time a player stays quiet. Reply with the JSON "
               "object.")
-        return self._turn(prompt, [], kind="speak")
+        return self._turn(head, tail, [], kind="speak")
 
-    def _turn(self, prompt: str, senders: list[str], kind: str) -> TurnResult:
+    def _turn(self, head: str, tail: str, senders: list[str], kind: str) -> TurnResult:
+        """One chat turn: ``head`` + tier A + ``tail``. Tier A is built under the session's turn
+        lock, so the process it is keyed to is the one that answers."""
         result = TurnResult()
         to = senders[0] if senders else "global"
         if senders:
@@ -531,10 +619,18 @@ class Responder:
                 held["sent"] = True
                 self._send([{"to": "person", "text": HOLDING_LINE}])
 
+        images = self._images()
         try:
-            reply = self.chat_session.ask(prompt, self._images(), deadline_s=self.chat_deadline_s,
-                                          hold_s=self.hold_s if "person" in senders else None,
-                                          on_hold=hold)
+            with self._turn_lock("chat"):
+                tree = self._tree_text("chat")
+                prompt = head + ("\n\n" + tree if tree else "") + tail
+                reply = self.chat_session.ask(prompt, images, deadline_s=self.chat_deadline_s,
+                                              hold_s=self.hold_s if "person" in senders else None,
+                                              on_hold=hold)
+            self._tier_after("chat", reply)
+        except BaseException:
+            self._tier_after("chat", None, failed=True)
+            raise
         finally:
             try:
                 self.typing.clear(self.tag)
@@ -592,11 +688,15 @@ class Responder:
             if self._job is None:
                 self._job = Job()
             if reason not in self._job.reasons:
-                self._job.reasons.append(reason)
+                if len(self._job.reasons) < MAX_REASONS:
+                    self._job.reasons.append(reason)
+                else:
+                    self._job.more += 1
             for party in reply_to:
                 if party not in self._job.reply_to:
                     self._job.reply_to.append(party)
-            self._job.alerts += list(alerts)
+            # The 40 most severe, oldest first among equals: a burst cannot push a war out.
+            self._job.alerts = sorted(self._job.alerts + list(alerts), key=lambda a: -a.severity)[:40]
             running = self._job_thread is not None and self._job_thread.is_alive()
         if not self.threaded:
             return
@@ -632,22 +732,37 @@ class Responder:
 
     def plan_job(self, job: Job) -> TurnResult:
         result = TurnResult()
-        held, self.held_back = list(self.held_back), []
+        with self._wake_lock:
+            held, self.held_back = list(self.held_back), []
         if held:
             job.reasons.append("also seen since the last wake (not woken for again): "
                                + "; ".join(held))
+        if job.more:
+            job.reasons.append(f"and {job.more} more wakes while this turn was queued (see the situation)")
         rules = json.dumps(self.plan.get("rules") or [], ensure_ascii=False)
-        prompt = (
+        head = (
             f"Planning turn for {self.tag} ({self._date() or 'date unknown'}). Why now:\n- "
             + "\n- ".join(job.reasons)
-            + (("\n\nAlerts:\n- " + "\n- ".join(a.line() for a in job.alerts[:20])) if job.alerts else "")
+            + (("\n\nAlerts (most severe first):\n- " + "\n- ".join(a.line() for a in job.alerts[:20]))
+               if job.alerts else "")
             + "\n\nThe chat (newest last):\n" + ("\n".join(self._history()) or "(empty)")
-            + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}"
-            + ("\n\n" + self._tree_text("plan") if self._tree_text("plan") else "")
-            + "\n\nRead what you need, check and stage your rules, and reply with the JSON object.")
+            + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}")
+        images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
                   alerts=[getattr(a, "ident", "") for a in job.alerts[:12]])
-        reply = self.plan_session.ask(prompt, self._images(), deadline_s=self.plan_deadline_s)
+        try:
+            # Tier A is cut for the process that answers: a month change between building it and
+            # ask would otherwise start a fresh process and hand it only the diff.
+            with self._turn_lock("plan"):
+                tree = self._tree_text("plan")
+                prompt = (head + ("\n\n" + tree if tree else "")
+                          + "\n\nRead what you need, check and stage your rules, and reply with the "
+                            "JSON object.")
+                reply = self.plan_session.ask(prompt, images, deadline_s=self.plan_deadline_s)
+        except BaseException:
+            self._tier_after("plan", None, failed=True)
+            raise
+        self._tier_after("plan", reply)
         self.mark("decided", timed_out=bool(getattr(reply, "timed_out", False)),
                   error=bool(getattr(reply, "is_error", False)), seconds=getattr(reply, "elapsed_s", None))
         self.turns.append({"role": "plan", "prompt": prompt, "reasons": list(job.reasons),
@@ -724,11 +839,15 @@ class Responder:
         from . import say_rules
 
         interest = self.interest()
+        # With the fast path the evt/ctl lines are its own (coalesced, in lanes): not twice.
+        fast = getattr(self, "perception", None) is not None
         for line in lines:
             fired = say_rules.fired(line)
             if fired and fired.get("tag") == self.tag:
                 self._push(f"{self.tag} said by event to {fired.get('to')}: rule {fired.get('id')}",
                            "say", audience="person" if fired.get("to") == self.person else "spectate")
+            if fast:
+                continue
             if m := _EVT.search(line):
                 if m["a"] in interest or m["b"] in interest:
                     kind = m["k"]
@@ -770,9 +889,74 @@ class Responder:
         self._standing = now
         return fresh
 
+    # --- the fast path -------------------------------------------------------------------------
+
+    def start_perception(self) -> Responder:
+        """Start the fast path's reader and the thread that takes its lanes (no-op without one)."""
+        if self.perception is None or (self._consumer is not None and self._consumer.is_alive()):
+            return self
+        self.perception.set_interest(self.interest)
+        self.perception.start()
+        self._consumer = threading.Thread(target=self._consume, daemon=True, name=f"wakes-{self.tag}")
+        self._consumer.start()
+        return self
+
+    def _consume(self) -> None:
+        while not self._stopping.is_set():
+            if not self.perception.wakeup.wait(0.5):
+                continue
+            try:
+                self.fast_wake(self.perception.take(alerts_mod.WAKE))
+            except Exception as exc:  # noqa: BLE001 - a failed wake must not end the fast path
+                self._log(f"responder {self.tag}: fast wake: {type(exc).__name__}: {exc}")
+
+    def fast_wake(self, alerts: list) -> list:
+        """Alerts from the fast path's lanes: debounce, tell the spectators, queue the plan job
+        now; an urgent one also asks the tick for a speak-first turn (``kick``)."""
+        notes = [a for a in alerts if a.severity < alerts_mod.WAKE]
+        if alerts:
+            self.mark("alerts", idents=[a.ident for a in alerts][:20], fast=True)
+        for a in notes:
+            self._push(f"{self.tag}: {a.text}", a.kind, "info", "spectate")
+        with self._wake_lock:
+            woke = self.debounce.wake(alerts, alerts_mod.WAKE)
+            self._hold_back([a for a in alerts if a.severity >= alerts_mod.WAKE
+                             and not any(a is w for w in woke)])
+            urgent = [a for a in woke if a.severity >= alerts_mod.URGENT or a.kind == "relations"]
+            self._urgent += urgent
+        if woke:
+            self.mark("wake", idents=[a.ident for a in woke][:20], fast=True)
+            for a in woke:
+                self._push(f"{self.tag}: {a.text}", a.kind,
+                           "urgent" if a.severity >= alerts_mod.URGENT else "warn", "spectate")
+            self.queue_plan("something happened in the game: "
+                            + "; ".join(a.text for a in woke[:6]), alerts=woke)
+        if urgent:
+            self.kick.set()
+        return woke
+
+    def _tree_pass(self, lines: list[str]) -> list:
+        """The world tree's log pass; with the fast path at most every TREE_MIN_S (its lines
+        wait, none is skipped)."""
+        if self.sight is None:
+            return []
+        if self.perception is None:
+            return list(self.sight.on_log_lines(lines))
+        self._tree_lines += lines
+        now = time.monotonic()
+        if self._tree_lines and now - self._tree_at < TREE_MIN_S:
+            # Throttled: the tree's alerts are those of the last pass, still standing. [] here
+            # would read as "every condition ended" and re-wake each one on the next pass.
+            return list(self._tree_last)
+        batch, self._tree_lines = self._tree_lines, []
+        self._tree_at = now
+        self._tree_last = list(self.sight.on_log_lines(batch))
+        return list(self._tree_last)
+
     def tick(self) -> dict:
         """One pass: the log tail (tree, detectors, wakes), the chat, the monthly offer."""
         out: dict = {"chat": None, "woke": [], "speak": None}
+        self.kick.clear()
         lines: list[str] = []
         if self.news is not None:
             self.notes += self.news.read()
@@ -787,17 +971,19 @@ class Responder:
                         pass
         if self.sight is not None:
             self.notes += self.sight.watch.news() if hasattr(self.sight, "watch") else []
-        found = self._new_standing(list(self.sight.on_log_lines(lines))) if self.sight is not None else []
+        found = self._new_standing(self._tree_pass(lines)) if self.sight is not None else []
         found += self.line_alerts(lines)
-        woke = self.debounce.wake(found, alerts_mod.WAKE)
+        with self._wake_lock:
+            woke = self.debounce.wake(found, alerts_mod.WAKE)
+            self._hold_back([a for a in found if a.severity >= alerts_mod.WAKE
+                             and not any(a is w for w in woke)])
+            fast_urgent, self._urgent = self._urgent, []
         out["woke"] = woke
         if found:
             self.mark("alerts", idents=[a.ident for a in found][:20])
         if woke:
             self.mark("wake", idents=[a.ident for a in woke][:20])
         self.probe_ops()
-        self._hold_back([a for a in found if a.severity >= alerts_mod.WAKE
-                         and not any(a is w for w in woke)])
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,
@@ -807,7 +993,7 @@ class Responder:
         out["chat"] = self.chat_turn()
         if out["chat"] is not None:
             self.notes, self.asked_at, self.asked_month = [], self.clock(), getattr(self.news, "month", None)
-        urgent = [a for a in woke if a.severity >= alerts_mod.URGENT or a.kind == "relations"]
+        urgent = fast_urgent + [a for a in woke if a.severity >= alerts_mod.URGENT or a.kind == "relations"]
         month = getattr(self.news, "month", None)
         if urgent:
             out["speak"] = self.speak_turn([a.text for a in urgent])
@@ -818,6 +1004,9 @@ class Responder:
         return out
 
     def close(self) -> None:
+        self._stopping.set()
+        if self.perception is not None:
+            self.perception.stop()
         for session in (self.chat_session, self.plan_session):
             try:
                 session.close()
