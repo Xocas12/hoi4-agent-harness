@@ -439,6 +439,9 @@ class Responder:
         self._live_updates: list[tuple] = []
         self._live_lock = threading.Lock()
         self.live_rules = None
+        from . import live_routes
+
+        live_routes.set_channel(bool(live))    # the tree's pages offer only live kinds (#349)
         if live:
             self._wire_live()
         compile_fn = self._compile
@@ -467,7 +470,7 @@ class Responder:
                 self.servers.append(server)
                 configs[role] = tools.make_mcp_config(self.run_dir, self.tag, server, toolset=role)
         try:
-            tools.write_reference(self.tree_dir, self.tag)
+            tools.write_reference(self.tree_dir, self.tag, live=bool(live))
         except Exception as exc:  # noqa: BLE001 - the reference is a help, never a blocker
             self._log(f"responder {self.tag}: reference files: {exc}")
         factory = session_factory or default_session_factory(log=self._log, tag=self.tag)
@@ -495,6 +498,19 @@ class Responder:
             who.append("the other LLM-played countries are " + ", ".join(self.llm_tags))
         return "; ".join(who)
 
+    def _timing_text(self) -> str:
+        """When a staged rule takes effect, as the system prompt says it (#349): with the live
+        channel on, an always-rule goes out within a second or two and a rule with a condition is
+        judged live by the harness; without it, everything waits for the next launch."""
+        if self.live:
+            return ("the live channel carries it into the running game: an always-rule goes out "
+                    "within a second or two of wall time (a few game hours at high speed), and a "
+                    "rule with a condition or a repeat is judged live by the harness, which fires "
+                    "it once the condition holds; there is no relaunch. An order kind the live "
+                    "channel cannot carry is not offered. The harness tells you what happened.")
+        return ("it takes effect at the next launch, when the game reads the plan; the harness "
+                "tells you what happened.")
+
     def system_text(self, role: str) -> str:
         if self.person:
             whom = f"with the person (they play {self.person}), with any other country"
@@ -510,9 +526,8 @@ class Responder:
             "You steer the country with rules: when a condition holds, orders run. Use the tools "
             "(mcp__hoi4__*): check_order and the order tools check an order, add_rule stages a rule, "
             "drop_rule takes one out, plan shows the plan in force. A staged rule is not done: "
-            "an always-rule may run within a game hour through the live channel, otherwise it "
-            "takes effect at the next launch; the harness tells you which happened. Never claim an "
-            "order is done before you are told it ran.\n\n"
+            + self._timing_text()
+            + " Never claim an order is done before you are told it ran.\n\n"
             + VOICE.replace("{whom}", whom)
             + "\n\nOnly talk about what your country can see (your folder and the chat): no enemy "
             "numbers you have not seen, no order called done before you are told it ran, and no "

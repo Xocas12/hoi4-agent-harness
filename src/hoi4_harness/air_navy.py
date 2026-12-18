@@ -921,8 +921,17 @@ def _switch(flags: list[str], on: str | None) -> list[str]:
 
 def _region_id(name: str, region, index, sea_only: bool) -> str:
     rid = str(region if region is not None else "").strip()
+    if _number(rid) is None and rid:
+        # a region name the model wrote ('Southern England'): the same resolver the live encoder
+        # uses (mb_ops.normalise_order), so staging does not refuse what the mailbox would take
+        from .mb_ops import region_id
+
+        found = region_id(index, rid)
+        if found is not None:
+            rid = str(found)
     if _number(rid) is None:
-        raise hooks.OrderError(f"{name}: region {region!r} is not a strategic region id (a number)")
+        raise hooks.OrderError(f"{name}: region {region!r} is not a strategic region id (a number) "
+                               "or the exact name of one")
     _prov, _names, sea = region_map(index)
     if sea_only and sea and int(rid) not in sea:
         raise hooks.OrderError(f"{name}: region {rid} is not a sea region")

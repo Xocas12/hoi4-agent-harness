@@ -551,6 +551,15 @@ class Delivery:
 
     @staticmethod
     def _plan(name: str, why: str) -> Delivered:
+        from .mb_ops import NOT_LIVE_PROVINCE
+
+        if NOT_LIVE_PROVINCE in str(why):
+            # Rehearsal 1: GER's supply hubs in Norway went "into the plan" with ok=true, and
+            # play-ai never relaunches during a match, so they never happened.
+            return Delivered("plan", False, text=f"{name} is not live: {why}. It stays in the plan "
+                                                 "for a relaunch only, so it will not happen "
+                                                 "while this game runs; use a province of the "
+                                                 "live table instead")
         return Delivered("plan", True, text=f"{name} goes into the plan: it takes effect at the "
                                             f"next launch, not now ({why})")
 
@@ -624,7 +633,7 @@ def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Deli
 
 
 def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=None,
-                     plan: dict | None = None) -> list[Path]:
+                     plan: dict | None = None, person: str | None = None) -> list[Path]:
     """``mb_ops.install_live`` for one country, keeping every other country's op tables: the tag
     dispatch is rewritten from the op files present (each responder installs only its own).
     Then the domain files the live MIO and project ops need (written once: a file another
@@ -634,7 +643,8 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
 
     mod_dir = Path(mod_dir)
     with _INSTALL_LOCK, FileLock(mod_dir / ".llmb_install"):
-        written = mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states, plan=plan)
+        written = mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states, plan=plan,
+                                      person=person)
         folder = mod_dir / "common" / "scripted_effects"
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
@@ -1482,14 +1492,29 @@ def merge_rules(rules: list, changed: list, drop) -> list:
     return out
 
 
+#: What a chat prompt says about when a revised plan acts: by the launch, or (the live channel on)
+#: within seconds, but still only once the harness says it ran.
+REVISION_TEXT = {
+    False: ("A revised plan takes effect the next time the game is launched, not now: until then "
+            "the game runs the plan in force, so never tell the other player a revised order is "
+            "done or filed (say you have ordered it, or will). "),
+    True: ("A revised plan goes to the running game through the live channel, usually within a "
+           "second or two, and a rule with a condition is judged live once it holds; it is not "
+           "done until the harness says it ran, so never tell the other player a revised order is "
+           "done or filed (say you have ordered it, or will). "),
+}
+
+
 def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir: Path | None,
               log_path: Path | None = None, run_dir: Path | None = None,
               instructions: str | None = None, sheet: str = "",
               world: str | None = None, lookup=None, live=None, notes: list[str] | None = None,
-              sight: GameSight | None = None) -> tuple[dict, str | None]:
+              sight: GameSight | None = None, channel_on: bool = False) -> tuple[dict, str | None]:
     """Answer the person's new messages; rewrite the plan if the model chose to. ``notes`` is the
     game news since the last prompt; ``sight`` (GameSight) gives the live lines, the save's world
     and the views, and the first answer after a restart waits for the first read of the save.
+    ``channel_on``: the live channel is configured, so the prompt does not say a revision waits
+    for the next launch (#349).
 
     Returns the plan in force and the reply sent (None when there was nothing new)."""
     new = chat.new()
@@ -1521,9 +1546,8 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
         + "The chat (newest last):\n" + "\n".join(history)
         + "\n\nReply as yourself, a player in this game talking to another player. What you say, "
         "what you promise, whether you keep it, and whether you change your plan is your call. "
-        "A revised plan takes effect the next time the game is launched, not now: until then the "
-        "game runs the plan in force, so never tell the other player a revised order is done or "
-        "filed (say you have ordered it, or will). To change your plan, send only the rules you add "
+        + REVISION_TEXT[bool(channel_on)]
+        + "To change your plan, send only the rules you add "
         "or change (a rule with the id of one in force replaces it) and the ids of any you drop; "
         "every other rule stays as it is. Reply with one JSON object: "
         '{"reply": "your message", "rules": [...] (only rules you add or change), '

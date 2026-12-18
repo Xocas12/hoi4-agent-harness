@@ -1,8 +1,8 @@
 """Which order kinds reach a running game through the live channel, and how (#349).
 
 One table, read by the tool text (tools.py), the responder's replies and the tests: every order
-kind the model can choose is either :class:`Live` (a mailbox op the mod runs within about a game
-hour, mb_ops) or :class:`Hidden` with the reason it cannot go live. While ``--live-channel`` is
+kind the model can choose is either :class:`Live` (a mailbox op the mod runs within a second or
+two, mb_ops) or :class:`Hidden` with the reason it cannot go live. While ``--live-channel`` is
 configured the hidden kinds are not offered to the model (tools.py), so an order is never
 accepted on the promise of a relaunch that does not come in a person-vs-LLM game.
 
@@ -12,6 +12,7 @@ lands with a test.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -143,10 +144,15 @@ def hidden(kinds) -> dict[str, str]:
     return out
 
 
-LIVE_TEXT = "live: within about one game hour"
+#: Measured in rehearsals 1-3 (docs/live-channel.md, "Delivery latency"): post to ack took
+#: 0.23-0.28 s median wall time (2.4 s at most), which at the speeds played is a median of 3.5-4
+#: game hours and up to 34. "Within one game hour" was the design bound, not what happened.
+LIVE_TEXT = "live: within a second or two (a few game hours at high speed)"
 QUEUED_TEXT = "queued: live when the channel is ready"
-CONDITIONAL_TEXT = ("conditional: the harness checks it from the game's lines and in-game checks; "
-                    "it fires within about a game hour of the condition holding (daily at worst)")
+CONDITIONAL_TEXT = ("conditional: judged live by the harness from the game's lines and in-game "
+                    "checks; once the condition holds it goes out like a live order, within a "
+                    "second or two (a few game hours at high speed; a check is asked at most "
+                    "once per game hour per rule, daily at worst)")
 
 
 def text(kind: str, conditional: bool = False, *, ready: bool = True) -> str:
@@ -157,3 +163,74 @@ def text(kind: str, conditional: bool = False, *, ready: bool = True) -> str:
     if conditional:
         return CONDITIONAL_TEXT
     return LIVE_TEXT if ready else QUEUED_TEXT
+
+
+# --- what the tree offers while the channel is on --------------------------------------------------
+#
+# Rehearsal 3: GER read "Levers: peace_aims" on dlc/peace.md and ordered peace_aims twice, and both
+# were refused ("not available while the game runs"). The tool list already leaves the hidden kinds
+# out (tools.order_specs); the tree's pages and reference files must not offer them either.
+
+_CHANNEL = {"on": False}
+
+
+def set_channel(on: bool) -> None:
+    """``--live-channel`` is configured in this process (the responder sets it): the tree's pages
+    offer only the kinds with a live route (:func:`filter_levers`)."""
+    _CHANNEL["on"] = bool(on)
+
+
+def channel_on() -> bool:
+    return _CHANNEL["on"]
+
+
+_LEVER_LINE = re.compile(r"^(\s*-?\s*Levers?: )(.*)$")
+
+
+def _split_top(text: str) -> list[str]:
+    """``text`` cut at the commas and semicolons outside parentheses."""
+    out, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(depth - 1, 0)
+        elif ch in ",;" and depth == 0:
+            out.append(text[start:i])
+            start = i + 1
+    out.append(text[start:])
+    return [p.strip() for p in out if p.strip()]
+
+
+def filter_levers(text: str, kinds=None) -> str:
+    """``text`` (a page) with the order kinds that have no live route taken out of its
+    ``Levers:`` / ``Lever:`` lines, and the reason named, so a page never offers what the channel
+    refuses. ``kinds``: the known order kinds (tools.kinds); a word that is not one stays."""
+    if kinds is None:
+        from .tools import kinds as all_kinds
+
+        kinds = set(all_kinds(include_refused=True))
+    kinds = set(kinds)
+    out = []
+    for line in text.split("\n"):
+        m = _LEVER_LINE.match(line)
+        if not m:
+            out.append(line)
+            continue
+        head, body = m.group(1), m.group(2)
+        tail = "." if body.rstrip().endswith(".") else ""
+        kept, gone = [], []
+        for item in _split_top(body.rstrip().rstrip(".")):
+            word = item.split()[0].strip("`") if item.split() else ""
+            if word in kinds and not is_live(word):
+                gone.append(word)
+            else:
+                kept.append(item)
+        if not gone:
+            out.append(line)
+            continue
+        names = ", ".join(dict.fromkeys(gone))
+        note = f"not while the game runs: {names} (no live route)"
+        out.append(f"{head}{', '.join(kept)}{tail} ({note})" if kept else
+                   f"{head}none while the game runs ({names}: no live route)")
+    return "\n".join(out)

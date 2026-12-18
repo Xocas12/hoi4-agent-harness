@@ -170,7 +170,7 @@ def test_349_the_responder_holds_a_conditional_rule_and_sends_its_orders_when_it
                           "refused": []})()
     report = r.apply(host, "test")
     assert any(live_rules_text in line for line in report
-               for live_rules_text in ("conditional: the harness checks it",))
+               for live_rules_text in ("conditional: judged live by the harness",))
     assert r.plan["rules"][0]["live"] is True and r.live_rules.held("spend")
     r.live_rules.on_batch({"stamp": (1939, 9, 1, 3), "numbers": {"pp": 200.0}})
     r.tick()
