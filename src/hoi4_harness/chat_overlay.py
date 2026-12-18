@@ -15,7 +15,11 @@ mode; exclusive fullscreen hides every other window.
 * The strip above the conversation is the alerts feed (chat.AlertFeed): the newest alert, coloured
   by severity, with a count of unread ones; click it to open the list.
 * A long message folds under "more"; "SOV is typing..." comes from the responder itself
-  (typing.json). The minus button folds the panel to a tab that counts unread lines.
+  (typing.json). The minus button folds the panel to a tab that counts unread lines and alerts.
+* Until the game's clock first moves in this session (StartFold), the panel stays folded and its
+  tab sits at the bottom centre, clear of the main menu and the Load screen's save list, bottom
+  buttons and START (#366). The first time the game date advances it opens, once, unless the
+  person folded or opened it by hand before then.
 
 Messages go through chat.py, the same files ``hoi4-harness chat`` and the baked plan's
 ``--chat`` read and write. Unread markers persist in ``overlay_seen.json``. Nothing is typed into
@@ -28,7 +32,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .chat import Message
+from .chat import Message, _day
 from .chat_gui import GLOBAL, OVERHEARD, ChatModel, fold
 
 POLL_MS = 250
@@ -64,6 +68,93 @@ def place(game: Rect, width: int = WIDTH, height: int = HEIGHT) -> tuple[int, in
     x = game.left + MARGIN_X
     y = max(game.top + 40, game.bottom - MARGIN_BOTTOM - height)
     return x, y
+
+
+#: The screen size the menu rectangles below were measured at; they scale with the window.
+REFERENCE = (1920, 1080)
+#: What the folded tab must not cover before the game starts, at 1920x1080 (#366, 12-18
+#: rehearsal): ``(left, top, right, bottom)``.
+MENU_KEEP_CLEAR = {
+    "save list": (20, 360, 430, 950),               # the Load screen's left column
+    "bottom buttons": (20, 1010, 610, 1045),        # Back to Menu, Load, Options
+    "START": (1600, 1010, 1880, 1045),
+    "lobby rules": (1560, 740, 1900, 950),          # Custom Game Rules (1640, 764), Historical (1862, 929)
+    "top bar": (0, 0, 1920, 80),                    # the in-game date bar and the menu's top row
+}
+#: Where the pre-game tab's bottom edge sits at 1920x1080: just above the bottom bar's buttons,
+#: centred left to right, over the lobby's map.
+PRE_GAME_BOTTOM = 995
+
+
+def keep_clear(game: Rect) -> dict[str, Rect]:
+    """MENU_KEEP_CLEAR scaled to the game window ``game``, in the same pixels as ``game``."""
+    sx, sy = (game.right - game.left) / REFERENCE[0], (game.bottom - game.top) / REFERENCE[1]
+    return {name: Rect(game.left + round(x0 * sx), game.top + round(y0 * sy),
+                       game.left + round(x1 * sx), game.top + round(y1 * sy))
+            for name, (x0, y0, x1, y1) in MENU_KEEP_CLEAR.items()}
+
+
+def overlaps(a: Rect, b: Rect) -> bool:
+    return a.left < b.right and b.left < a.right and a.top < b.bottom and b.top < a.bottom
+
+
+def place_folded(game: Rect, width: int, height: int, started: bool) -> tuple[int, int]:
+    """The folded tab's top-left corner (``width`` x ``height``). Once the game has started it
+    sits where the open panel's bottom-left corner is; before that, at the bottom centre, where
+    it covers none of MENU_KEEP_CLEAR (on 12-18 the lower-left spot hid the save list, #366)."""
+    if started:
+        x, y = place(game)
+        return x, y + HEIGHT - height
+    gw, gh = game.right - game.left, game.bottom - game.top
+    x = game.left + (gw - width) // 2
+    y = game.top + round(PRE_GAME_BOTTOM * gh / REFERENCE[1]) - height
+    return x, max(game.top, y)
+
+
+#: The most a running clock moves between two reads of the game date, in _day units (about four
+#: months): the date file can lag the clock by weeks at speed 5, a lobby switching to a later
+#: bookmark or save jumps by more (#366).
+START_STEP = 4 * 32
+
+
+class StartFold:
+    """The panel is folded until the game's clock first moves in this session (#366).
+
+    ``step(date)`` takes the game date as the responders last wrote it (chat.ChatLog.game_date,
+    from ``game_date.json``, which play_session deletes at session start) and returns True once:
+    the first time that date is later than the one read before it, when the panel should open.
+    A date that goes back (a stale file, another save loaded), or jumps ahead by more than a running
+    clock moves between two reads (START_STEP: a later bookmark or save built in the lobby), is
+    only the new baseline. After
+    the person folds or opens the panel by hand (``by_hand``), nothing opens it automatically."""
+
+    def __init__(self):
+        self.last: int | None = None
+        self.started = False
+        self.hand = False
+
+    def by_hand(self) -> None:
+        self.hand = True
+
+    def step(self, date: str | None) -> bool:
+        if self.started:
+            return False
+        day = _day(date)
+        if day is None:
+            return False
+        if self.last is not None and 0 < day - self.last <= START_STEP:
+            self.started = True
+            return not self.hand
+        self.last = day
+        return False
+
+
+def tab_text(channels, unread_alerts: int = 0) -> str:
+    """The folded tab: unread lines in every channel (the selected one too: folded, nothing is
+    marked read, and on 12-18 a line in Everyone was not counted), and unread alerts."""
+    total = sum(c.unread for c in channels)
+    return ("✉ Chat" + (f"  ({total} new)" if total else "")
+            + (f"  ⚑ {unread_alerts}" if unread_alerts else ""))
 
 
 def is_game_title(title: str) -> bool:
@@ -253,6 +344,7 @@ class Overlay:  # pragma: no cover - needs a display
         self.last_key = False
         self.show_alerts = False
         self.ticks = 0
+        self.placed = False
         self._stamp = None
         self._column_stamp = None
 
@@ -318,8 +410,12 @@ class Overlay:  # pragma: no cover - needs a display
                             pady=4)
         self.tab.bind("<Button-1>", lambda e: self.set_folded(False))
 
-        self.refresh()
-        root.geometry(f"{WIDTH}x{HEIGHT}+40+40")
+        # Folded until the game's clock moves: the open panel covers the Load screen (#366).
+        self.start = StartFold()
+        self.set_folded(True, by_hand=False)     # placed on the game window when there is one
+        if not self.placed:
+            root.update_idletasks()
+            root.geometry(f"{self.tab.winfo_reqwidth() + 4}x{self.tab.winfo_reqheight() + 4}+40+40")
         root.after(POLL_MS, self.tick)
 
     # --- state -------------------------------------------------------------------------
@@ -335,7 +431,9 @@ class Overlay:  # pragma: no cover - needs a display
         self._stamp = None
         self.refresh()
 
-    def set_folded(self, folded: bool) -> None:
+    def set_folded(self, folded: bool, by_hand: bool = True) -> None:
+        if by_hand:
+            self.start.by_hand()
         self.folded = folded
         if folded:
             self.frame.pack_forget()
@@ -431,8 +529,7 @@ class Overlay:  # pragma: no cover - needs a display
         if self.current not in [c.id for c in channels]:
             self.current = GLOBAL
         channel = next(c for c in channels if c.id == self.current)
-        total = sum(c.unread for c in channels if c.id != self.current)
-        self.tab.configure(text="✉ Chat" + (f"  ({total} new)" if total else ""))
+        self.tab.configure(text=tab_text(channels, model.unread_alerts()))
         if self.folded:
             return
         self.draw_column(channels)
@@ -483,12 +580,12 @@ class Overlay:  # pragma: no cover - needs a display
         if self.folded:
             self.root.update_idletasks()
             w, h = self.tab.winfo_reqwidth() + 4, self.tab.winfo_reqheight() + 4
+            x, y = place_folded(rect, w, h, self.start.started)
         else:
             w, h = WIDTH, HEIGHT
-        x, y = place(rect, WIDTH, HEIGHT)
-        if self.folded:
-            y = y + HEIGHT - h
+            x, y = place(rect, WIDTH, HEIGHT)
         self.root.geometry(f"{w}x{h}+{x}+{y}")
+        self.placed = True
 
     def tick(self) -> None:
         try:
@@ -515,6 +612,8 @@ class Overlay:  # pragma: no cover - needs a display
                 self.last_key = key
             self.ticks += 1
             if self.ticks % READ_EVERY == 0:
+                if self.start.step(self.model.log.game_date()) and self.folded:
+                    self.set_folded(False, by_hand=False)
                 self.refresh()
         except Exception as exc:          # the panel must not die on one bad read
             print(f"chat overlay: {type(exc).__name__}: {exc}", file=sys.stderr)
