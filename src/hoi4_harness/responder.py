@@ -327,6 +327,13 @@ class Responder:
         self._probe_lock = threading.Lock()
         self.tree_dir.mkdir(parents=True, exist_ok=True)
         self.run_dir.mkdir(parents=True, exist_ok=True)
+        #: #349: queued orders that settled and rules that fired, applied to the plan by tick()
+        #: (the live queue's thread never takes the plan lock).
+        self._live_updates: list[tuple] = []
+        self._live_lock = threading.Lock()
+        self.live_rules = None
+        if live:
+            self._wire_live()
         compile_fn = self._compile
         live_fn = self.delivery.live_ready
         look = None
@@ -338,10 +345,13 @@ class Responder:
                 # save, after this responder: looked up at each call, not bound now (#321).
                 tree = getattr(sight, "tree", None)
                 return (tree.lookup if tree is not None else sight.lookup)(view, ident)
+        check = self.live_rules.check if self.live_rules is not None else None
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
-                                        say_fn=self._check_say, live=live_fn, log=self._log)
+                                        say_fn=self._check_say, live=live_fn, log=self._log,
+                                        channel_on=live, rule_check=check)
         self.plan_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
-                                        say_fn=self._check_say, live=live_fn, log=self._log)
+                                        say_fn=self._check_say, live=live_fn, log=self._log,
+                                        channel_on=live, rule_check=check)
         self.servers: list = []
         configs: dict[str, Path | None] = {"chat": None, "plan": None}
         if mcp:
@@ -476,47 +486,222 @@ class Responder:
         baked._compile_says({"says": [say]}, tag, tags, self._watch(), refused, [])
         return {"refused": True, "reason": "; ".join(refused)} if refused else {"accepted": True}
 
+    # --- the live channel's routes (#349) -------------------------------------------------------
+
+    def _wire_live(self) -> None:
+        """The live queue's results and the live rules: rules with a condition or a repeat that
+        the model adds while the game runs are judged here and their orders sent live."""
+        from . import live_rules, mb_ops
+
+        items = None
+        if self.mod_dir is not None:
+            try:
+                tables, _ops = mb_ops.load_installed(self.mod_dir, self.tag)
+                items = tables.extra.get("cond.items")
+            except (OSError, ValueError):
+                items = None
+        self.live_rules = live_rules.LiveRules(
+            self.tag, self.run_dir, fire=self._fire_rule, probe=self._probe_cond,
+            plan_off=self._plan_off, items=items, log=self._log)
+        self.delivery.listeners.append(self._on_live_result)
+        self.delivery.probe_listeners.append(self._on_probe)
+        if self.perception is not None:
+            self.perception.listeners.append(self.live_rules.on_batch)
+
+    def _fire_rule(self, rule: dict) -> None:
+        rid = str(rule.get("id"))
+        results = [self.delivery.deliver(order, rid) for order in rule.get("do") or []]
+        self.mark("live_rule_fired", rule=rid, results=[r.channel for r in results])
+        with self._live_lock:
+            self._live_updates.append(("fired", rid, rule, results))
+
+    def _probe_cond(self, item: str, rid: str) -> None:
+        self.delivery.probe("cond", {"item": item}, f"cond|{item}", rid)
+        self.mark("live_rule_probe", rule=rid, item=item)
+
+    def _plan_off(self, rid: str):
+        return self.delivery.probe("plan_off", {"rule": rid}, f"plan_off|{rid}", rid)
+
+    def _on_probe(self, item, result) -> None:
+        ok = getattr(result, "ok", None)
+        if item.op == "cond" and self.live_rules is not None and ok is not None:
+            self.live_rules.answer(str(item.args.get("item")), int(ok))
+        self.mark("live_probe_ack", op=item.op, args=item.args, rule=item.rule, ok=ok,
+                  result=type(result).__name__)
+
+    def _on_live_result(self, item, out) -> None:
+        with self._live_lock:
+            self._live_updates.append(("settled", item.id, item.rule, out))
+
+    def apply_live_updates(self) -> list[str]:
+        """Apply the queue's results and the fired rules to the plan (from tick()): a queued
+        order that went live leaves the plan (its rule is marked ``delivered: live`` when nothing
+        is left), one that was refused stays a plan order, and the model is told."""
+        if not hasattr(self, "_live_lock"):
+            return []
+        with self._live_lock:
+            updates, self._live_updates = self._live_updates, []
+        if not updates:
+            return []
+        facts: list[str] = []
+        with self._plan_lock:
+            rules = [dict(r) for r in self.plan.get("rules") or [] if isinstance(r, dict)]
+            changed = False
+            for update in updates:
+                if update[0] == "settled":
+                    _kind, item_id, rid, out = update
+                    for rule in rules:
+                        do = rule.get("do") or []
+                        hit = [o for o in do if isinstance(o, dict) and o.get("queued") == item_id]
+                        if not hit:
+                            continue
+                        changed = True
+                        if out.channel in ("live", "superseded"):
+                            rest = [o for o in do if o not in hit]
+                            if rest:
+                                rule["do"] = rest
+                            else:
+                                rule["delivered"] = "live"
+                                rule.pop("queued", None)
+                        else:
+                            rule["do"] = [{k: v for k, v in o.items() if k != "queued"} if o in hit
+                                          else o for o in do]
+                            if not any(o.get("queued") for o in rule["do"] if isinstance(o, dict)):
+                                rule.pop("queued", None)
+                            if out.guard:
+                                self._rearm(rid, [{k: v for k, v in o.items() if k != "queued"}
+                                                  for o in hit])
+                        facts.append(f"rule {rule.get('id')}: {out.text}")
+                elif update[0] == "fired":
+                    _kind, rid, rule_, results = update
+                    facts.append(f"rule {rid} fired (live): "
+                                 + "; ".join(r.text for r in results))
+                    if not rule_.get("every_weeks"):
+                        orders = list(rule_.get("do") or [])
+                        # Only what went live leaves the plan: an order queued is settled later
+                        # (its marker), one refused stays a plan order for the next launch, and
+                        # one the game's guard refused also fires again here (#349 review).
+                        left, guard = [], []
+                        for order, result in zip(orders, results, strict=False):
+                            if result.channel == "queued":
+                                left.append({**order, "queued": result.item})
+                            elif result.channel not in ("live", "superseded"):
+                                left.append(order)
+                                if result.guard:
+                                    guard.append(order)
+                        for rule in rules:
+                            if str(rule.get("id")) == rid:
+                                changed = True
+                                if left:
+                                    rule["do"] = left
+                                    rule.pop("delivered", None)
+                                    if any(o.get("queued") for o in left):
+                                        rule["queued"] = True
+                                else:
+                                    rule["delivered"] = "live"
+                        if guard:
+                            self._rearm(rid, guard)
+            if changed:
+                self._commit_plan({**self.plan, "rules": rules})
+        for fact in facts:
+            self.plan_news.append(fact)
+            self._push(f"{self.tag}: {fact}"[:400], "plan", audience="spectate")
+        return facts
+
+    def _rearm(self, rid: str, orders: list[dict]) -> None:
+        live_rules = getattr(self, "live_rules", None)
+        if live_rules is not None and live_rules.rearm(str(rid), orders):
+            try:
+                self.mark("live_rule_rearmed", rule=rid, orders=[o.get("name") for o in orders])
+            except AttributeError:      # a responder built without its timeline (tests)
+                pass
+
+    def _commit_plan(self, plan: dict) -> list[str]:
+        """Compile, install (the files the next launch reads) and save ``plan``. Only the plan
+        files: the live op tables are never reinstalled mid-run (#349: a changed table would
+        change what every op number means)."""
+        compiled = baked.compile_plan(plan, self.tag, self.channel, self._watch())
+        self.plan = plan
+        if self.mod_dir is not None:
+            baked.install(compiled, self.mod_dir, self.tag)
+            if self.live:
+                baked.write_live_files(self.mod_dir, self.tag,
+                                       getattr(self.channel, "index", None), plan)
+        baked.save(self.run_dir, plan, compiled)
+        return compiled.refused
+
     # --- the plan: deliver, install, save ------------------------------------------------------
 
     def apply(self, host: tools.ToolHost, why: str = "") -> list[str]:
         """Deliver and install what ``host`` staged this turn. Returns one line per thing that
-        happened (delivered live, into the plan, refused), the follow-up's facts."""
+        happened (delivered live, queued, held as a live rule, into the plan, refused), the
+        follow-up's facts. It never waits for an ack longer than baked.QUICK_ACK_S (#349)."""
         changes = host.changes()
         report = [f"refused: {r}" for r in host.refused]
         if not (changes["rules"] or changes["drop"] or changes["say"]):
             return report
+        from . import live_routes
+
+        live_rules = getattr(self, "live_rules", None)
         with self._plan_lock:
             rules: list[dict] = []
             for rule in changes["rules"]:
+                rid = str(rule.get("id"))
+                if live_rules is not None and live_rules.held(rid):
+                    live_rules.drop(rid)       # replaced: the new version is judged below
                 if baked.live_eligible(rule) and rule.get("do"):
+                    if live_rules is not None and live_rules.is_launched(rid):
+                        # the mod still runs the launched version of this id (a `when` or a
+                        # repeat): switch it off (op 26), or it fires later over this one
+                        live_rules.drop(rid)
+                        report.append(f"rule {rid}: the launch plan's version is switched off "
+                                      "(live)")
                     # Through Delivery even when the channel is not ready: its fallback to the
                     # plan is then logged (deliver.jsonl and the console) like any other.
                     kept, results = baked.deliver_rule(self.delivery, rule)
-                    report += [f"rule {rule['id']}: {r.text}" for r in results]
+                    report += [f"rule {rid}: {r.text}" for r in results]
                     rules.append(kept)
+                elif live_rules is not None:
+                    hidden = [o.get("name") for o in rule.get("do") or []
+                              if not isinstance(live_routes.route_order(
+                                  str(o.get("name")), o.get("arguments")), live_routes.Live)]
+                    why_not = (f"{', '.join(hidden)} cannot go live" if hidden
+                               else live_rules.check(rule))
+                    if why_not:
+                        report.append(f"rule {rid}: refused while the game runs: {why_not}")
+                        continue
+                    if live_rules.is_launched(rid):
+                        # the mod runs the launched version: switch it off (op 26), then judge
+                        # the new one here
+                        live_rules.drop(rid)
+                        report.append(f"rule {rid}: the launch plan's version is switched off "
+                                      "(live)")
+                    live_rules.add(rule)
+                    report.append(f"rule {rid}: {live_routes.CONDITIONAL_TEXT}")
+                    rules.append({**rule, "live": True})
                 else:
-                    report.append(f"rule {rule['id']}: goes into the plan; it takes effect at the "
+                    report.append(f"rule {rid}: goes into the plan; it takes effect at the "
                                   "next launch (it has a condition or repeats, so the game checks "
                                   "it every hour)")
                     rules.append(rule)
             for rid in changes["drop"]:
-                report.append(f"rule {rid}: dropped from the plan (from the next launch)")
+                if live_rules is not None:
+                    gone = live_rules.drop(str(rid))
+                    report.append(f"rule {rid}: dropped now (live); what it already did stays"
+                                  if gone != "unknown" else
+                                  f"rule {rid}: dropped from the plan (it was not running)")
+                else:
+                    report.append(f"rule {rid}: dropped from the plan (from the next launch)")
             says = {str(s.get("id")): s for s in self.plan.get("says") or [] if isinstance(s, dict)}
             for say in changes["say"]:
                 says[str(say.get("id"))] = say
-                report.append(f"say {say.get('id')}: staged into the plan (next launch)")
+                report.append(f"say {say.get('id')}: staged into the plan (next launch"
+                              + ("; not available while the game runs: localisation is read at "
+                                 "launch)" if self.live else ")"))
             plan = {**self.plan,
                     "rules": baked.merge_rules(self.plan.get("rules") or [], rules, changes["drop"]),
                     "says": list(says.values())}
-            compiled = baked.compile_plan(plan, self.tag, self.channel, self._watch())
-            report += [f"left out of the plan: {r}" for r in compiled.refused]
-            self.plan = plan
-            if self.mod_dir is not None:
-                baked.install(compiled, self.mod_dir, self.tag)
-                if self.live:
-                    baked.write_live_files(self.mod_dir, self.tag,
-                                           getattr(self.channel, "index", None), plan)
-            baked.save(self.run_dir, plan, compiled)
+            report += [f"left out of the plan: {r}" for r in self._commit_plan(plan)]
         self.policy.record_act(self.tag, why or "plan revised", self._date())
         self._push(f"{self.tag}: " + "; ".join(report)[:400], "plan", audience="spectate")
         return report
@@ -1364,6 +1549,12 @@ class Responder:
         """One pass: the log tail (tree, detectors, wakes), the chat, the turn to speak first."""
         out: dict = {"chat": None, "woke": [], "speak": None}
         self.kick.clear()
+        if getattr(self, "live_rules", None) is not None:
+            try:
+                self.live_rules.tick()
+            except Exception as exc:  # noqa: BLE001 - a rule's check must never stop the tick
+                self._log(f"responder {self.tag}: live rules: {type(exc).__name__}: {exc}")
+        self.apply_live_updates()
         lines: list[str] = []
         fresh: list[str] = []
         if self.news is not None:
@@ -1463,6 +1654,10 @@ class Responder:
         self._stopping.set()
         if self.perception is not None:
             self.perception.stop()
+        try:
+            self.delivery.close()
+        except Exception:  # noqa: BLE001
+            pass
         for session in (self.chat_session, self.plan_session, self.speak_session, self.quick_session):
             try:
                 session.close()

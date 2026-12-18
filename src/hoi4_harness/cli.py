@@ -893,11 +893,19 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                 say(f"wrote {path}")
         except Exception as exc:  # noqa: BLE001 - without the tables every order waits for a launch
             say(f"live channel: install failed ({type(exc).__name__}: {exc}); orders go into the plan")
+        # A fresh launch: the plan the game reads carries every queued order and every rule
+        # added live, so the queue and the harness's rules start empty (#349).
+        from .live_queue import clear as clear_queue
+        from .live_rules import LiveRules
+
+        clear_queue(run_dir)
+        LiveRules.reset_at_install(run_dir, plan, tag)
         pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
         link = LiveLink(tag, pid_files=pid_files, save_dir=user / "save games", game_log=game_log,
                         mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=say).start()
     delivery = baked.Delivery(tag, (lambda: link.session) if link else None,
-                              enabled=bool(args.live_channel), run_dir=run_dir, log=say)
+                              enabled=bool(args.live_channel), run_dir=run_dir, log=say,
+                              queue=bool(args.live_channel), index=channel.index)
     news = baked.GameNews(game_log, tag, person or player)
     news.read()                                   # start from now: old lines are not news
     if sight is not None:

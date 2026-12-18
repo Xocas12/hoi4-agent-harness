@@ -15,6 +15,11 @@ Ops:
 * 1 ``echo``: does nothing; the ack line echoes a0..a7 (the night's 200-post test, S8.2);
 * 2 ``noop``: does nothing, acknowledged;
 * 10-15: the v1 order kinds (research, law, production, front order, construction, diplomacy);
+* 16-26: the #349 kinds: 16 ``steer`` (every steer_* area and kind), 17 ``ai_directive``,
+  18 ``ai_posture``, 19 ``clear_directives``, 20 ``region_order``, 21 ``prod_target`` and
+  22 ``build_target`` (a ``value`` argument copied into the target variable), 24
+  ``province_building``, 25 ``cond`` (one in-game condition check: ok=1 true, ok=2 false) and 26
+  ``plan_off`` (switches a launch-plan rule off); 23 and 27 are kept for the focus path;
 * 100 and up: ``LIVE_OPS`` exposed by the domain modules (front_orders, air_navy, espionage, mio,
   projects_raids, faction_detail), numbered in a fixed order so a table is stable between runs.
 
@@ -42,10 +47,13 @@ OP_NOOP = 2
 FIRST_DOMAIN_OP = 100
 #: The domain modules whose LIVE_OPS the dispatch collects (ImportError tolerant).
 DOMAIN_MODULES = ("front_orders", "air_navy", "espionage", "mio", "projects_raids", "faction_detail")
-#: A generated op whose argument product is larger than this is refused (the file would be huge).
-MAX_LEAVES = 12000
-#: The values a mailbox cell can hold: the game's variables are fixed point, 32 bits, x1000
-#: (script_concept_documentation.md:190), so +-2,147,483.
+#: A generated op with more leaves than this is refused (the file would be huge). The front order
+#: over every state of 1.20 is 10.8k leaves since #349 added exploit and careful; the shared
+#: state-scoped bodies keep each leaf small, and the 12 MB budget per country is tested.
+MAX_LEAVES = 16000
+#: The largest argument a post may carry. The cells are int64 at the calibrated scale (100000,
+#: memchannel.encode), so the cell itself holds far more; 2,000,000 is a policy limit that keeps
+#: every argument inside the game's own fixed-point range (script_concept_documentation.md:190).
 MAX_VALUE = 2_000_000
 
 #: Values the ``ok=`` field of the ack line takes.
@@ -55,7 +63,28 @@ OK_GUARD = 2       # a guard said no: political power, or the order's own (ran_b
 
 STEER_LEVELS_RESEARCH = ("first", "clear")
 STEER_LEVELS = ("less", "more", "much_more", "clear")
-FRONT_ORDERS = ("push", "attack", "probe", "hold", "reserve", "invade", "clear")
+
+
+def _front_orders() -> tuple[str, ...]:
+    try:
+        from .front_orders import ALL_ORDERS
+
+        return (*ALL_ORDERS, "clear")
+    except Exception:  # noqa: BLE001 - the v1 list when the domain module is not importable
+        return ("push", "exploit", "attack", "careful", "probe", "hold", "reserve", "invade", "clear")
+
+
+#: Every front order the plan path compiles (exploit and careful too: #349), and clear.
+FRONT_ORDERS = _front_orders()
+#: Argument tables whose number is the id itself (no table lookup).
+ID_TABLES = ("state", "region", "sea_region", "province")
+#: Argument tables that are carried as a number and never branched on: the leaf copies the cell.
+VALUE_TABLE = "value"
+
+#: The fixed opcodes of #349 (16-27; 23 and 27 stay reserved for the focus path).
+OP_STEER, OP_DIRECTIVE, OP_POSTURE, OP_CLEAR_DIRECTIVES = 16, 17, 18, 19
+OP_REGION_ORDER, OP_PROD_TARGET, OP_BUILD_TARGET = 20, 21, 22
+OP_PROVINCE_BUILDING, OP_COND, OP_PLAN_OFF = 24, 25, 26
 
 
 class OpError(ValueError):
@@ -66,11 +95,20 @@ class OpError(ValueError):
 class Arg:
     """One argument: its name in the order's arguments, and the table its number indexes.
 
-    ``table`` names a :class:`Tables` field, or is ``"state"`` (the state id itself) or
-    ``"count"`` (a small positive integer, 1..``limit``)."""
+    ``table`` names a :class:`Tables` field, or is one of :data:`ID_TABLES` (``state``,
+    ``region``, ``sea_region``, ``province``: the id itself), ``"count"`` (a small positive
+    integer, 1..``limit``) or ``"value"`` (0..``limit``, not branched on: the leaf reads the cell).
+    ``optional``: a missing argument travels as 0, and the tree has a 0 leaf that compiles the
+    order without it."""
     name: str
     table: str
     limit: int = 0
+    optional: bool = False
+    #: Carried in its cell but not branched on: the leaf is compiled with the first value the
+    #: compiler accepts there, and the click/order marker prints the cell (``[?llmb_mb_aN]``).
+    #: For an argument the body does not depend on beyond a check the harness makes before
+    #: posting (air_mission's mission: the region's weight is the lever, #349).
+    carry: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +129,8 @@ class LiveOp:
     #: Number tables this op brings (a domain op's string enums): ``((name, values), ...)``,
     #: merged into :attr:`Tables.extra` at install (:func:`with_op_tables`).
     tables: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    #: The body sets ``llmb_mb_ok`` itself (the cond op's answer): not wrapped by ran_body.
+    raw: bool = False
 
 
 @dataclass
@@ -106,6 +146,9 @@ class Tables:
     steer_levels: tuple[str, ...] = STEER_LEVELS
     front_orders: tuple[str, ...] = FRONT_ORDERS
     states: tuple[int, ...] = ()
+    regions: tuple[int, ...] = ()
+    sea_regions: tuple[int, ...] = ()
+    provinces: tuple[int, ...] = ()
     extra: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @classmethod
@@ -129,7 +172,14 @@ class Tables:
             buildings=tuple(BUILDINGS),
             diplomacy=tuple(DIPLOMACY_ACTS),
             states=tuple(sorted(int(s) for s in index.states if str(s).isdigit())),
+            regions=tuple(sorted(_regions(index)[0])),
+            sea_regions=tuple(sorted(_regions(index)[1])),
         )
+
+    def ids(self, table: str) -> tuple[int, ...]:
+        """The ids an id table (:data:`ID_TABLES`) has in this playset (empty: not known)."""
+        return {"state": self.states, "region": self.regions, "sea_region": self.sea_regions,
+                "province": self.provinces}[table]
 
     def table(self, name: str) -> Sequence:
         if name in self.extra:
@@ -141,19 +191,23 @@ class Tables:
 
     def number(self, table: str, value) -> int:
         """The number ``value`` travels as in ``table`` (1-based; states as their id)."""
-        if table == "state":
+        if table in ID_TABLES:
+            what = table.replace("_", " ")
             try:
-                state = int(value)
+                ident = int(value)
             except (TypeError, ValueError):
-                raise OpError(f"{value!r} is not a state id") from None
-            if self.states and state not in self.states:
-                raise OpError(f"state {state} is not in this playset")
-            return state
-        if table == "count":
+                raise OpError(f"{value!r} is not a {what} id") from None
+            pool = self.ids(table)
+            if pool and ident not in pool:
+                why = (" (captured after launch, or not the country's: the live table holds the "
+                       "provinces it owned at launch)" if table == "province" else "")
+                raise OpError(f"{what} {ident} is not in the live table{why}")
+            return ident
+        if table in ("count", VALUE_TABLE):
             try:
                 return int(value)
             except (TypeError, ValueError):
-                raise OpError(f"{value!r} is not a count") from None
+                raise OpError(f"{value!r} is not a {'count' if table == 'count' else 'number'}") from None
         items = self.table(table)
         key = str(value).upper() if table == "tags" else str(value)
         try:
@@ -163,7 +217,7 @@ class Tables:
 
     def value(self, table: str, number: int):
         """The inverse of :meth:`number`."""
-        if table in ("state", "count"):
+        if table in (*ID_TABLES, "count", VALUE_TABLE):
             return int(number)
         items = self.table(table)
         if not 1 <= number <= len(items):
@@ -173,7 +227,8 @@ class Tables:
     def to_json(self) -> str:
         body = {k: list(getattr(self, k)) for k in (
             "tags", "technologies", "laws", "equipment", "buildings", "diplomacy",
-            "research_levels", "steer_levels", "front_orders", "states")}
+            "research_levels", "steer_levels", "front_orders", "states", "regions", "sea_regions",
+            "provinces")}
         body["extra"] = {k: list(v) for k, v in sorted(self.extra.items())}
         return json.dumps(body, indent=1, sort_keys=True)
 
@@ -184,7 +239,52 @@ class Tables:
         return cls(**{k: tuple(v) for k, v in raw.items()}, extra=extra)
 
 
-# --- the v1 order kinds ----------------------------------------------------------------------
+def _regions(index) -> tuple[set[int], set[int]]:
+    """(every strategic region id, the sea ones) of the playset; empty without its map."""
+    try:
+        from .air_navy import region_map
+
+        provinces, names, sea = region_map(index)
+        every = set(provinces.values()) | set(names)
+        return {int(r) for r in every}, {int(r) for r in sea}
+    except Exception:  # noqa: BLE001 - no map files: the region ops take any id
+        return set(), set()
+
+
+# --- the fixed order kinds -------------------------------------------------------------------
+
+
+def _prod_target_body(tag: str, args: dict) -> str:
+    from .production import production_variable
+
+    return f"set_variable = {{ {production_variable(args['family'])} = llmb_mb_a1 }}"
+
+
+def _build_target_body(tag: str, args: dict) -> str:
+    from .production import target_variable
+
+    return f"set_variable = {{ {target_variable(args['building'])} = llmb_mb_a1 }}"
+
+
+def _cond_body(tag: str, args: dict) -> str:
+    """op 25: the answer to one condition, in ``llmb_mb_ok`` (1 true, 2 false)."""
+    from . import baked, live_rules
+
+    trigger = baked.trigger(live_rules.item_atom(str(args["item"])))
+    return (f"if = {{ limit = {{ {trigger} }} set_variable = {{ llmb_mb_ok = {OK_RAN} }} }}\n"
+            f"else = {{ set_variable = {{ llmb_mb_ok = {OK_GUARD} }} }}")
+
+
+def plan_off_flag(version: str) -> str:
+    """The flag that switches one version of a launch-plan rule off (baked.compile_plan checks
+    it); ``version`` is baked.plan_version, the ``plan_rules`` table's entry."""
+    return f"llmb_plan_off_{version}"
+
+
+def _plan_off_body(tag: str, args: dict) -> str:
+    version = str(args["rule"])
+    return (f"set_country_flag = {plan_off_flag(version)}\n"
+            f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={version}|off"')
 
 
 def _core_ops() -> list[LiveOp]:
@@ -203,7 +303,39 @@ def _core_ops() -> list[LiveOp]:
                op=14, order="queue_construction", repeat="count"),
         LiveOp("diplomacy", (Arg("action", "diplomacy"), Arg("target", "tags")),
                op=15, order="diplomacy_act"),
+        # #349
+        LiveOp("steer", (Arg("pair", "steer.pairs"), Arg("level", "steer_levels")),
+               op=OP_STEER, order="steer"),
+        LiveOp("ai_directive", (Arg("directive", "ai.directives"), Arg("target", "ai.targets")),
+               op=OP_DIRECTIVE, order="set_ai_directive"),
+        LiveOp("ai_posture", (Arg("posture", "ai.postures"),
+                              Arg("theater", "ai.targets", optional=True)),
+               op=OP_POSTURE, order="set_ai_posture"),
+        LiveOp("clear_directives", (), op=OP_CLEAR_DIRECTIVES, order="clear_ai_directives"),
+        LiveOp("region_order", (Arg("region", "region"), Arg("order", "region.orders")),
+               op=OP_REGION_ORDER, order="set_region_order"),
+        LiveOp("prod_target", (Arg("family", "prod.families"), Arg("factories", VALUE_TABLE, 300)),
+               _prod_target_body, op=OP_PROD_TARGET, order="production_target"),
+        LiveOp("build_target", (Arg("building", "build.buildings"), Arg("count", VALUE_TABLE, 2000)),
+               _build_target_body, op=OP_BUILD_TARGET, order="construction_target"),
+        LiveOp("province_building", (Arg("province", "province"),
+                                     Arg("building", "province.buildings"),
+                                     Arg("count", "count", limit=10)),
+               op=OP_PROVINCE_BUILDING, order="queue_province_building", repeat="count"),
+        LiveOp("cond", (Arg("item", "cond.items"),), _cond_body, op=OP_COND, raw=True),
+        LiveOp("plan_off", (Arg("rule", "plan_rules"),), _plan_off_body, op=OP_PLAN_OFF),
     ]
+
+
+def steer_pair(area: str, kind: str, ident: str | None) -> str:
+    """The ``steer.pairs`` entry of one steer: ``<area>.<kind>:<id>``, ``-`` for no id."""
+    return f"{area}.{kind}:{ident or '-'}"
+
+
+def split_pair(pair: str) -> tuple[str, str, str | None]:
+    head, _, ident = str(pair).partition(":")
+    area, _, kind = head.partition(".")
+    return area, kind, (None if ident in ("", "-") else ident)
 
 
 #: The fixed ops' names: a domain op of the same name is the same order (collect_domain_ops).
@@ -218,7 +350,22 @@ def _order_args(op: LiveOp, args: dict) -> dict:
         return {"state": str(args["state"]), "order": args["order"]}
     if op.order == "queue_construction":
         return {"state": str(args["state"]), "building": args["building"], "count": 1}
+    if op.order == "queue_province_building":
+        return {"province": int(args["province"]), "building": args["building"], "count": 1}
+    if op.order == "set_region_order":
+        return {"region": str(args["region"]), "order": args["order"]}
     return dict(args)
+
+
+def _order_of(op: LiveOp, args: dict) -> dict:
+    """The baked order one leaf of a core op compiles."""
+    if op.order == "steer":
+        area, kind, ident = split_pair(args["pair"])
+        arguments = {"kind": kind, "level": args["level"]}
+        if ident is not None:
+            arguments["id"] = ident
+        return {"name": f"steer_{area}", "arguments": arguments}
+    return {"name": op.order, "arguments": _order_args(op, args)}
 
 
 def baked_body_fn(channel) -> Callable[[str, dict], tuple[str, float]]:
@@ -240,14 +387,15 @@ def core_ops(body_fn: Callable[[str, dict], tuple[str, float]] | None = None) ->
     """The fixed ops, with leaf bodies from ``body_fn`` (see :func:`baked_body_fn`)."""
     out = []
     for op in _core_ops():
-        if op.order and body_fn is not None:
+        if op.order and op.effect_body is None and body_fn is not None:
             def effect(tag, args, _op=op):
-                return body_fn(tag, {"name": _op.order, "arguments": _order_args(_op, args)})[0]
+                return body_fn(tag, _order_of(_op, args))[0]
 
             def cost(tag, args, _op=op):
-                return body_fn(tag, {"name": _op.order, "arguments": _order_args(_op, args)})[1]
+                return body_fn(tag, _order_of(_op, args))[1]
 
-            op = LiveOp(op.name, op.args_schema, effect, op.op, op.repeat, op.order, cost)
+            op = LiveOp(op.name, op.args_schema, effect, op.op, op.repeat, op.order, cost,
+                        op.tables, op.raw)
         out.append(op)
     return out
 
@@ -267,23 +415,47 @@ def schema_args(op_name: str, schema) -> tuple[tuple[Arg, ...], tuple[tuple[str,
         else schema
     args: list[Arg] = []
     tables: list[tuple[str, tuple[str, ...]]] = []
+    required = set(schema.get("required") or ()) if isinstance(schema, dict) else set()
+    # A bare property map has no "required": every argument is then required, as before.
+    has_required = isinstance(schema, dict) and "required" in schema
     for name, spec in (props or {}).items():
         spec = spec if isinstance(spec, dict) else {}
         kind = spec.get("type")
+        kinds_ = set(kind) if isinstance(kind, list) else {kind}
+        optional = has_required and name not in required
         if kind == "string" and spec.get("enum"):
             table = f"{op_name}.{name}"
-            args.append(Arg(name, table))
+            args.append(Arg(name, table, optional=optional,
+                            carry=name in CARRIED.get(op_name, ())))
             tables.append((table, tuple(str(v) for v in spec["enum"])))
         elif kind == "integer" and name == "state":
-            args.append(Arg(name, "state"))
+            args.append(Arg(name, "state", optional=optional))
+        elif name == "region" and "integer" in kinds_:
+            # A strategic region travels as its id, like a state (#349); names are resolved to
+            # ids before encoding (normalise_order).
+            table = "sea_region" if op_name in SEA_REGION_OPS else "region"
+            args.append(Arg(name, table, optional=optional))
+        elif kind == "boolean":
+            table = f"{op_name}.{name}"
+            args.append(Arg(name, table, optional=optional))
+            tables.append((table, ("no", "yes")))
         elif kind == "integer" and isinstance(spec.get("maximum"), int) and 1 <= spec["maximum"] <= 20:
-            args.append(Arg(name, "count", spec["maximum"]))
+            args.append(Arg(name, "count", spec["maximum"], optional=optional))
         else:
             raise OpError(f"{op_name}: argument {name!r} ({kind or 'untyped'}"
                           f"{', no enum' if kind == 'string' else ''}) has no finite table")
     if len(args) > NARGS:
         raise OpError(f"{op_name} takes more than {NARGS} arguments")
     return tuple(args), tuple(tables)
+
+
+#: Domain op arguments carried, not branched on (Arg.carry): air_mission's body is the region's
+#: weight; the mission is checked against the region by the harness (the tool's compile) before
+#: the post. Branching on it made the op 5.3 MB a country.
+CARRIED = {"air_navy.an_air_mission": ("mission",)}
+#: Domain ops whose region is a sea region (air_navy._region_id(sea_only=True)).
+SEA_REGION_OPS = frozenset({"air_navy.an_naval_invasion_priority", "air_navy.an_coast_defense",
+                            "air_navy.an_navy_reflex"})
 
 
 def with_op_tables(tables: Tables, ops: Iterable[LiveOp]) -> Tables:
@@ -354,11 +526,15 @@ def all_ops(body_fn=None, modules: Sequence[str] = DOMAIN_MODULES) -> list[LiveO
 def op_table(ops: Iterable[LiveOp]) -> dict[str, dict]:
     """name -> {op, args: [[name, table], ...]}: written next to the mod with the tables."""
     return {op.name: {"op": op.op, "order": op.order,
-                      "args": [[a.name, a.table] for a in op.args_schema],
+                      "args": [[a.name, a.table, a.limit, a.optional] for a in op.args_schema],
                       "repeat": op.repeat} for op in ops}
 
 
 # --- encoding a post -------------------------------------------------------------------------
+
+
+def _empty(value) -> bool:
+    return value is None or value == ""
 
 
 def encode(op_name: str, args: dict, ops: Iterable[LiveOp], tables: Tables) -> tuple[int, list[int]]:
@@ -381,11 +557,18 @@ def encode(op_name: str, args: dict, ops: Iterable[LiveOp], tables: Tables) -> t
         if unknown:
             raise OpError(f"{op_name}: unknown argument(s) {', '.join(sorted(unknown))}")
         for i, arg in enumerate(op.args_schema):
-            if arg.name not in args:
+            if _empty(args.get(arg.name)):
+                if arg.optional:
+                    continue            # 0: the leaf without this argument
                 raise OpError(f"{op_name}: missing argument {arg.name!r}")
-            numbers[i] = tables.number(arg.table, args[arg.name])
+            value = args[arg.name]
+            if isinstance(value, bool):
+                value = "yes" if value else "no"
+            numbers[i] = tables.number(arg.table, value)
             if arg.table == "count" and not 1 <= numbers[i] <= (arg.limit or 1):
                 raise OpError(f"{op_name}: {arg.name} must be 1..{arg.limit or 1}")
+            if arg.table == VALUE_TABLE and not 0 <= numbers[i] <= (arg.limit or MAX_VALUE):
+                raise OpError(f"{op_name}: {arg.name} must be 0..{arg.limit or MAX_VALUE}")
     if any(abs(n) > MAX_VALUE for n in numbers):
         raise OpError(f"{op_name}: an argument is outside +-{MAX_VALUE}")
     return op.op, numbers
@@ -396,6 +579,9 @@ def encode(op_name: str, args: dict, ops: Iterable[LiveOp], tables: Tables) -> t
 
 def _check(var: str, op: str, value: int) -> str:
     return f"check_variable = {{ {var} {op} {value} }}"
+
+
+MAX_INDENT = 3
 
 
 def tree(var: str, leaves: Sequence[tuple[int, str]], indent: str = "\t") -> list[str]:
@@ -414,15 +600,44 @@ def tree(var: str, leaves: Sequence[tuple[int, str]], indent: str = "\t") -> lis
         return out
     mid = len(leaves) // 2
     pivot = leaves[mid][0]
+    # Indentation stops at MAX_INDENT tabs: a tree 12 levels deep inside another indented every
+    # leaf row by 20+ tabs, a fifth of an 11 MB file (#349).
+    deeper = indent + "\t" if len(indent) < MAX_INDENT else indent
     return [f"{indent}if = {{ limit = {{ {_check(var, '<', pivot)} }}",
-            *tree(var, leaves[:mid], indent + "\t"),
+            *tree(var, leaves[:mid], deeper),
             f"{indent}}}",
             f"{indent}else = {{",
-            *tree(var, leaves[mid:], indent + "\t"),
+            *tree(var, leaves[mid:], deeper),
             f"{indent}}}"]
 
 
-def _leaf(op: LiveOp, tag: str, args: dict) -> str | None:
+#: A compiled body that is ``<state or province id> = { <inner> }`` plus an optional click marker:
+#: the inner part is the same for every state (the order and the country), so it is written once
+#: as a scripted effect of its own (``llm_bridge_mb_sub_<TAG>``) and the leaf calls it.
+_SCOPED = re.compile(r'^(?P<id>\d+) = \{ (?P<inner>.*) \}'
+                     r'(?P<tail>( log = "LLMB\|v5\|click\|[A-Za-z0-9]+")?)$', re.S)
+#: Inner parts shorter than this stay inline (a call is not much shorter).
+SUB_MIN_CHARS = 60
+
+
+def sub_name(tag: str, number: int) -> str:
+    return f"llm_bridge_mb_s_{tag.upper()}_{number}"
+
+
+def _factor(tag: str, body: str, subs: dict[str, str] | None) -> str:
+    if subs is None:
+        return body
+    found = _SCOPED.match(body.strip())
+    if not found or len(found.group("inner")) < SUB_MIN_CHARS or CLICK_MARKER.search(found.group("inner")):
+        return body
+    inner = found.group("inner")
+    name = subs.get(inner)
+    if name is None:
+        name = subs[inner] = sub_name(tag, len(subs) + 1)
+    return f"{found.group('id')} = {{ {name} = yes }}{found.group('tail')}"
+
+
+def _leaf(op: LiveOp, tag: str, args: dict, subs: dict[str, str] | None = None) -> str | None:
     """One leaf: the body, guarded by its political power, setting llmb_mb_ok. None when the
     compiler refuses that combination: no branch is written, so the post logs ok=0 (the
     dispatch sets it before branching) and the file stays small."""
@@ -431,10 +646,13 @@ def _leaf(op: LiveOp, tag: str, args: dict) -> str | None:
         cost = float(op.cost(tag, args)) if op.cost else 0.0
     except (ValueError, KeyError, TypeError):   # a domain body may refuse any of these ways
         return None
+    if op.raw:
+        return body
+    body = _factor(tag, body, subs)
     if op.repeat:
         body = (f"for_loop_effect = {{ end = llmb_mb_a{_arg_slot(op, op.repeat)} "
                 f"value = llmb_mb_i\n{body}\n}}")
-    ran = ran_body(body)
+    ran = ran_body(body, tag)
     if cost > 0:
         # has_political_power: triggers_documentation.md:4583
         return (f"if = {{ limit = {{ has_political_power > {cost:g} }}\n{ran}\n}}\n"
@@ -447,17 +665,62 @@ def _leaf(op: LiveOp, tag: str, args: dict) -> str | None:
 CLICK_MARKER = re.compile(r'log = "LLMB\|v5\|click\|[A-Za-z0-9]+"')
 
 
-def ran_body(body: str) -> str:
+#: Keys whose block keeps the scope it is in; any other ``key = {`` around a marker (a state or
+#: province id, every_owned_state, a tag) moves the scope away from the country.
+_SAME_SCOPE = frozenset({"if", "else", "else_if", "hidden_effect", "for_loop_effect",
+                         "while_loop_effect"})
+_BRACES = re.compile(r"([^\s{}=]+)\s*=\s*\{|\{|\}")
+
+
+def _scope_moved(body: str, end: int) -> bool:
+    """Whether position ``end`` of ``body`` sits inside a block that changes the scope."""
+    stack: list[str] = []
+    for m in _BRACES.finditer(body, 0, end):
+        if m.group(0) == "}":
+            if stack:
+                stack.pop()
+        else:
+            stack.append(m.group(1) or "")
+    return any(key not in _SAME_SCOPE for key in stack)
+
+
+def ran_body(body: str, tag: str | None = None) -> str:
     """``body`` with ``llmb_mb_ok`` set to OK_RAN where the order is known to have been given.
 
     A baked body carries its own guard and logs its click marker inside it: ok is OK_GUARD
     until the marker's branch runs, and OK_RAN is set right before each marker, so an order
     the game refuses (law not allowed, no free slot, already guaranteed) acks ok=2, not ok=1.
-    A body without a marker has no guard the helper can see: ok=1 means it ran."""
+    A body without a marker has no guard the helper can see: ok=1 means it ran.
+
+    A marker inside another scope (``56 = { ... log = click }``, the province building's state)
+    sets the country's cell through ``<tag> = { ... }``: a bare set_variable there would set a
+    variable of the state, and the country's cell would stay at OK_GUARD (#349 review)."""
     if not CLICK_MARKER.search(body):
         return f"set_variable = {{ llmb_mb_ok = {OK_RAN} }}\n{body}"
-    marked = CLICK_MARKER.sub(lambda m: f"set_variable = {{ llmb_mb_ok = {OK_RAN} }} {m.group(0)}", body)
+
+    def mark(m: re.Match) -> str:
+        ok = f"set_variable = {{ llmb_mb_ok = {OK_RAN} }}"
+        if tag and _scope_moved(body, m.start()):
+            ok = f"{tag.upper()} = {{ {ok} }}"
+        return f"{ok} {m.group(0)}"
+
+    marked = CLICK_MARKER.sub(mark, body)
     return f"set_variable = {{ llmb_mb_ok = {OK_GUARD} }}\n{marked}"
+
+
+def _carried_leaf(op: LiveOp, tag: str, tables: Tables, args: dict, carried, subs) -> str | None:
+    """A leaf for the carried arguments' first accepted values, the marker reading the cells."""
+    import itertools
+
+    pools = [[(i, a, v) for v in tables.table(a.table)] for i, a in carried]
+    for combo in itertools.product(*pools):
+        trial = {**args, **{a.name: v for _i, a, v in combo}}
+        got = _leaf(op, tag, trial, subs)
+        if got:
+            for i, a, v in combo:
+                got = got.replace(f"|{a.name}={v}", f"|{a.name}=[?llmb_mb_a{i}]")
+            return got
+    return None
 
 
 def _arg_slot(op: LiveOp, name: str) -> int:
@@ -468,33 +731,56 @@ def _arg_slot(op: LiveOp, name: str) -> int:
 
 
 def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | None = None,
-            max_leaves: int = MAX_LEAVES) -> list[str]:
-    """The script for one op in ``tag``'s scope: nested trees over its branching arguments."""
-    branch = [(i, a) for i, a in enumerate(op.args_schema) if a.name != op.repeat]
-    domains = []
+            max_leaves: int = MAX_LEAVES, domains: dict | None = None,
+            subs: dict[str, str] | None = None) -> list[str]:
+    """The script for one op in ``tag``'s scope: nested trees over its branching arguments.
+
+    ``domains``: ids an id table gets leaves for (``{"province": [...]}``), instead of the
+    table's own; ``states`` is ``domains["state"]``. ``subs``: when given, a state-scoped body is
+    written once as a scripted effect (collected here: inner text -> effect name) and called."""
+    branch = [(i, a) for i, a in enumerate(op.args_schema)
+              if a.name != op.repeat and a.table != VALUE_TABLE and not a.carry]
+    carried = [(i, a) for i, a in enumerate(op.args_schema) if a.carry]
+    given = dict(domains or {})
+    if states is not None:
+        given["state"] = states
+    values = []
     for _, arg in branch:
-        if arg.table == "state":
-            domains.append(list(states if states is not None else tables.states))
+        if arg.table in ID_TABLES:
+            pool = list(given[arg.table] if given.get(arg.table) is not None else tables.ids(arg.table))
         elif arg.table == "count":
-            domains.append(list(range(1, (arg.limit or 1) + 1)))
+            pool = list(range(1, (arg.limit or 1) + 1))
         else:
-            domains.append(list(range(1, len(tables.table(arg.table)) + 1)))
+            pool = list(range(1, len(tables.table(arg.table)) + 1))
+        values.append(([0] if arg.optional else []) + pool)
     size = 1
-    for d in domains:
+    for d in values:
         size *= max(len(d), 1)
-    if size > max_leaves:
+    # The product counts combinations the compiler refuses too (a sea mission over land): the
+    # real leaves are counted as they are built, against the same budget.
+    if size > 4 * max_leaves:
         raise OpError(f"{op.name}: {size} leaves is more than {max_leaves}")
+    made = [0]
 
     def build(level: int, chosen: dict) -> str | None:
         if level == len(branch):
             args = dict(chosen)
             if op.repeat:
                 args[op.repeat] = 1
-            return _leaf(op, tag, args)
+            got = _carried_leaf(op, tag, tables, args, carried, subs) if carried \
+                else _leaf(op, tag, args, subs)
+            if got:
+                made[0] += 1
+                if made[0] > max_leaves:
+                    raise OpError(f"{op.name}: more than {max_leaves} leaves")
+            return got
         i, arg = branch[level]
         leaves = []
-        for number in domains[level]:
-            chosen[arg.name] = tables.value(arg.table, number)
+        for number in values[level]:
+            if number == 0 and arg.optional:
+                chosen.pop(arg.name, None)
+            else:
+                chosen[arg.name] = tables.value(arg.table, number)
             got = build(level + 1, chosen)
             if got:
                 leaves.append((number, got))
@@ -505,20 +791,27 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
 
 
 def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
-                  states: Sequence[int] | dict | None = None) -> str:
-    """``llm_bridge_mb_ops_<TAG>``: the generated ops (10 and up) for one country."""
+                  states: Sequence[int] | dict | None = None, domains: dict | None = None,
+                  subs: dict[str, str] | None = None) -> str:
+    """``llm_bridge_mb_ops_<TAG>``: the generated ops (10 and up) for one country.
+
+    ``domains``: ``{table: ids}`` or ``{table: {tag: ids}}`` for the id tables (op_tree);
+    ``subs``: collect the shared state-scoped bodies here (see :func:`sub_text`)."""
     tag = tag.upper()
     ops = list(ops)
     tables = with_op_tables(tables, ops)
     if isinstance(states, dict):
         states = states.get(tag)
+    own = {}
+    for table, ids in (domains or {}).items():
+        own[table] = ids.get(tag) if isinstance(ids, dict) else ids
     leaves = []
     refused = []
     for op in ops:
         if op.op < 10:
             continue
         try:
-            lines = op_tree(op, tag, tables, states=states)
+            lines = op_tree(op, tag, tables, states=states, domains=own, subs=subs)
             if lines:
                 leaves.append((op.op, "\n".join(lines)))
             else:
@@ -537,6 +830,17 @@ def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
     return "\n".join(head + tree("llmb_mb_op", leaves) + ["}", ""])
 
 
+def sub_text(tag: str, subs: dict[str, str]) -> str:
+    """``llm_bridge_mb_sub_<TAG>``: the state-scoped bodies the op leaves call, each written once
+    (a front order's flag switch is the same for every state; only the state scope differs)."""
+    out = ["# GENERATED by hoi4_harness.mb_ops at install. Do not edit by hand.",
+           f"# The shared state-scoped bodies of {tag.upper()}'s live ops (called in the state's scope).",
+           ""]
+    for inner, name in sorted(subs.items(), key=lambda pair: pair[1]):
+        out += [f"{name} = {{", f"\t{inner}", "}", ""]
+    return "\n".join(out)
+
+
 def dispatch_tags_text(tags: Iterable[str]) -> str:
     """``llm_bridge_mb_dispatch_tags``: hands the op to the country's own table."""
     out = ["# GENERATED by hoi4_harness.mb_ops at install. Do not edit by hand.",
@@ -549,35 +853,63 @@ def dispatch_tags_text(tags: Iterable[str]) -> str:
 
 DISPATCH_TAGS_FILE = "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt"
 TABLES_FILE = "llmb_mb_tables.json"
+#: The per-tag sizes of the last install (bytes), for the launch-time measurement.
+SIZES_FILE = "llmb_mb_sizes.json"
 
 
 def ops_file(tag: str) -> str:
     return f"common/scripted_effects/llm_bridge_mb_ops_{tag.upper()}.txt"
 
 
-def install(mod_dir: Path, tags: Sequence[str], tables: Tables, ops: Sequence[LiveOp], *,
-            states: Sequence[int] | dict | None = None) -> list[Path]:
+def sub_file(tag: str) -> str:
+    return f"common/scripted_effects/llm_bridge_mb_sub_{tag.upper()}.txt"
+
+
+def tables_file(tag: str) -> str:
+    """The number tables of one country's install (tag-dependent tables: provinces, the focus
+    and launch-rule tables)."""
+    return f"llmb_mb_tables_{tag.upper()}.json"
+
+
+def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequence[LiveOp], *,
+            states: Sequence[int] | dict | None = None, domains: dict | None = None) -> list[Path]:
     """Write the per-tag op tables, the tag dispatch and the number tables into ``mod_dir``.
 
-    ``states``: the state ids the state-taking ops (front order, construction) get a leaf for,
-    one list for every tag or ``{tag: [ids]}``; None = every state of the playset (about 3 MB a
-    tag: pass the country's own and front states from the save to keep it small)."""
+    ``tables``: one Tables for every tag, or ``{tag: Tables}``. ``states``: the state ids the
+    state-taking ops (front order, construction) get a leaf for, one list for every tag or
+    ``{tag: [ids]}``; None = every state of the playset (the shared bodies keep that small)."""
     ops = list(ops)
-    tables = with_op_tables(tables, ops)
+    per_tag = {t.upper(): with_op_tables(tables[t.upper()] if isinstance(tables, dict) else tables, ops)
+               for t in tags}
     written = []
     files = {DISPATCH_TAGS_FILE: dispatch_tags_text(tags)}
-    for tag in tags:
-        files[ops_file(tag)] = dispatch_text(tag, ops, tables, states=states)
+    for tag in per_tag:
+        subs: dict[str, str] = {}
+        files[ops_file(tag)] = dispatch_text(tag, ops, per_tag[tag], states=states, domains=domains,
+                                             subs=subs)
+        files[sub_file(tag)] = sub_text(tag, subs)
     for rel, text in files.items():
         target = Path(mod_dir) / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
         written.append(target)
-    target = Path(mod_dir) / TABLES_FILE
-    body = json.loads(tables.to_json())
-    body["ops"] = op_table(ops)
-    target.write_text(json.dumps(body, indent=1, sort_keys=True), encoding="utf-8")
-    written.append(target)
+    table_ops = op_table(ops)
+    for i, (tag, own) in enumerate(per_tag.items()):
+        body = json.loads(own.to_json())
+        body["ops"] = table_ops
+        text = json.dumps(body, indent=1, sort_keys=True)
+        for rel in ((TABLES_FILE, tables_file(tag)) if i == 0 else (tables_file(tag),)):
+            target = Path(mod_dir) / rel
+            target.write_text(text, encoding="utf-8")
+            written.append(target)
+    sizes_path = Path(mod_dir) / SIZES_FILE
+    try:
+        sizes = json.loads(sizes_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        sizes = {}
+    for tag in per_tag:
+        sizes[tag] = sum(len(files[rel].encode("utf-8")) for rel in (ops_file(tag), sub_file(tag)))
+    sizes_path.write_text(json.dumps(sizes, indent=1, sort_keys=True), encoding="utf-8")
     return written
 
 
@@ -586,63 +918,246 @@ def uninstall(mod_dir: Path) -> list[Path]:
     from .modgen import mailbox_dispatch_stub
 
     removed = []
-    for path in sorted((Path(mod_dir) / "common" / "scripted_effects").glob("llm_bridge_mb_ops_*.txt")):
-        path.unlink()
-        removed.append(path)
+    folder = Path(mod_dir) / "common" / "scripted_effects"
+    for pattern in ("llm_bridge_mb_ops_*.txt", "llm_bridge_mb_sub_*.txt"):
+        for path in sorted(folder.glob(pattern)):
+            path.unlink()
+            removed.append(path)
     stub = Path(mod_dir) / DISPATCH_TAGS_FILE
     stub.parent.mkdir(parents=True, exist_ok=True)
     stub.write_text(mailbox_dispatch_stub(), encoding="utf-8", newline="\n")
     (Path(mod_dir) / TABLES_FILE).unlink(missing_ok=True)
+    for path in Path(mod_dir).glob("llmb_mb_tables_*.json"):
+        path.unlink()
     return removed
+
+
+# --- the live tables of one country (#349) ---------------------------------------------------------
+
+
+def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
+                plan: dict | None = None) -> tuple[Tables, dict]:
+    """``(tables, domains)`` for one country's install: the playset tables plus everything the
+    #349 ops index, and the province domain of the province-building op (the provinces of the
+    states the country owns in the history files, at any date)."""
+    from dataclasses import replace
+
+    from . import live_rules, modgen, steering
+    from .actions.catalog import AI_DIRECTIVES, PROVINCE_BUILDINGS
+
+    tag = tag.upper()
+    base = Tables.from_index(index)
+    every_tag = set(base.tags)
+    targets = tuple(sorted(t for t in (target_tags or modgen.DEFAULT_TAGS)
+                           if not every_tag or t in every_tag))
+    known = {"tag": set(targets)}
+    try:
+        known["archetype"] = set(index.equipment_archetypes())
+    except Exception:  # noqa: BLE001
+        known["archetype"] = set()
+    pairs: list[str] = []
+    for area, kinds in steering.AREAS.items():
+        for kind, spec in kinds.items():
+            if spec.source in ("region", "naval_region"):
+                continue            # air_mission and set_region_order carry the region steers
+            if spec.source:
+                pairs += [steer_pair(area, kind, i) for i in sorted(known.get(spec.source) or ())]
+            else:
+                pairs += [steer_pair(area, kind, i) for i in (spec.ids or (None,))]
+    try:
+        from .regions import ORDERS as REGION_ORDERS
+
+        region_orders = (*REGION_ORDERS, "clear")
+    except Exception:  # noqa: BLE001
+        region_orders = ("clear",)
+    families = sorted(_land_families(index))
+    from .production import live_buildings
+
+    buildings = tuple(live_buildings(index, plan))     # common/buildings ids, as the bands name them
+    from .baked import plan_version
+
+    # the launched version of each rule (op 26 switches that version off, not the id)
+    rules = tuple(plan_version(r) for r in (plan or {}).get("rules") or []
+                  if isinstance(r, dict) and r.get("id") and r.get("delivered") != "live")
+    provinces = _own_provinces(index, tag)
+    extra = dict(base.extra)
+    extra.update({
+        "steer.pairs": tuple(pairs),
+        "ai.directives": tuple(AI_DIRECTIVES),
+        "ai.targets": targets,
+        "ai.postures": ("defensive", "balanced", "offensive"),
+        "region.orders": tuple(region_orders),
+        "prod.families": tuple(families),
+        "build.buildings": buildings,
+        "province.buildings": tuple(PROVINCE_BUILDINGS),
+        "cond.items": tuple(live_rules.cond_items(index, tag, targets)),
+        "plan_rules": rules,
+    })
+    tables = replace(base, provinces=tuple(sorted(provinces)), extra=extra)
+    return tables, {"province": sorted(provinces)}
+
+
+def _land_families(index) -> set[str]:
+    from .production import SEA_AIR_TYPES
+
+    try:
+        families = set(index.equipment_archetypes())
+    except Exception:  # noqa: BLE001
+        return set()
+    kinds = getattr(index, "equipment_archetype_types", None)
+    return {f for f in families if re.fullmatch(r"[A-Za-z0-9_]+", f)
+            and not any(t in SEA_AIR_TYPES for t in (kinds(f) if kinds else ()))}
+
+
+def _own_provinces(index, tag: str) -> set[int]:
+    out: set[int] = set()
+    for state in (getattr(index, "states", None) or {}).values():
+        owners = {getattr(state, "owner", None)} | {who for _, who in getattr(state, "owner_changes", ())}
+        if tag in owners:
+            out |= {int(p) for p in getattr(state, "provinces", ()) if str(p).isdigit()}
+    return out
 
 
 # --- what Track 3 calls ---------------------------------------------------------------------------
 
-#: Baked order name -> the live op that carries it, and how its arguments map.
+#: Baked order name -> the live op that carries it (live_routes.ROUTES is the full table).
 ORDER_OPS = {
     "steer_research": "research",
     "change_law": "change_law",
-    "steer_production": "steer_production",
+    "steer_production": "steer",
     "set_front_order": "front_order",
     "queue_construction": "construction",
     "diplomacy_act": "diplomacy",
 }
 
 
-def order_to_op(order: dict) -> tuple[str, dict]:
+def order_to_op(order: dict, op_table_: dict[str, dict] | None = None) -> tuple[str, dict]:
     """A baked order (``{"name", "arguments"}``) as ``(op name, op args)``, or OpError when no
-    live op carries it (deliver() then compiles it into the plan for the next launch)."""
-    name = order.get("name")
+    live op carries it. The route table (live_routes) first; otherwise any installed op
+    (``op_table_``) whose ``order`` is the order's name, its arguments passed through."""
+    from . import live_routes
+
+    name = str(order.get("name"))
     args = dict(order.get("arguments") or {})
-    op = ORDER_OPS.get(name)
-    if op is None:
-        raise OpError(f"{name!r} has no live op (live ops: {', '.join(sorted(ORDER_OPS))})")
+    route = live_routes.route(name)
+    if isinstance(route, live_routes.Hidden):
+        installed = [n for n, spec in (op_table_ or {}).items() if spec.get("order") == name]
+        if not installed:
+            raise OpError(f"{name!r} has no live route: {route.reason}")
+        op = installed[0]
+        names = [a[0] for a in op_table_[op].get("args") or []]
+        return op, {k: v for k, v in args.items() if k in names}
+    op = route.op
     if name == "steer_research":
         return op, {"technology": args.get("technology"), "level": args.get("level", "first")}
-    if name == "steer_production":
-        if args.get("kind") != "equipment":
-            raise OpError("steer_production goes live only for kind=equipment")
-        return op, {"id": args.get("id"), "level": args.get("level")}
+    if name.startswith("steer_") and op == "steer":
+        area = name.removeprefix("steer_")
+        return op, {"pair": steer_pair(area, str(args.get("kind")), args.get("id")),
+                    "level": args.get("level")}
     if name == "queue_construction":
         return op, {"state": args.get("state"), "building": args.get("building"),
+                    "count": int(args.get("count", 1))}
+    if name == "queue_province_building":
+        return op, {"province": args.get("province"), "building": args.get("building"),
                     "count": int(args.get("count", 1))}
     if name == "set_front_order":
         return op, {"state": args.get("state"), "order": args.get("order")}
     if name == "diplomacy_act":
         return op, {"action": args.get("action"), "target": args.get("target")}
-    return op, args
+    if name == "set_ai_directive":          # weight: the mod's directive blocks have fixed weights
+        return op, {"directive": args.get("directive"), "target": args.get("target")}
+    if name == "set_ai_posture":
+        return op, {"posture": args.get("posture"), "theater": args.get("theater")}
+    if name == "clear_ai_directives":
+        return op, {}
+    if name == "set_region_order":
+        return op, {"region": args.get("region"), "order": args.get("order")}
+    if name == "production_target":
+        return op, {"family": args.get("equipment"),
+                    "factories": 0 if args.get("clear") else args.get("factories")}
+    if name == "construction_target":
+        return op, {"building": args.get("building"),
+                    "count": 0 if args.get("clear") else args.get("count")}
+    names = [a[0] for a in ((op_table_ or {}).get(op) or {}).get("args") or []]
+    return op, ({k: v for k, v in args.items() if k in names} if names else args)
+
+
+def normalise_order(order: dict, index) -> dict:
+    """``order`` with the names a model writes resolved to the ids the live tables hold: a state
+    name to its id (the console's resolver, identifiers.resolve_state), a strategic region name
+    to its id, a tag in upper case, an equipment id to its family (production_target) or its
+    steer category (``infantry``, ``infantry_equipment_1`` -> ``infantry``). Unchanged where
+    nothing fits; the encode then names what is wrong."""
+    from . import steering
+
+    name = str((order or {}).get("name"))
+    args = dict((order or {}).get("arguments") or {})
+    if index is not None:
+        if "state" in args and not str(args["state"]).strip().isdigit():
+            resolve = getattr(index, "resolve_state", None)
+            found = resolve(str(args["state"])) if resolve else None
+            if found is not None:
+                args["state"] = str(found.id)
+        if "region" in args and args["region"] not in (None, "") \
+                and not str(args["region"]).strip().isdigit():
+            rid = region_id(index, str(args["region"]))
+            if rid is not None:
+                args["region"] = rid
+        if name == "production_target" and args.get("equipment"):
+            lookup = getattr(index, "equipment_archetype", None)
+            family = lookup(str(args["equipment"])) if lookup else None
+            if family:
+                args["equipment"] = family
+    if "region" in args and str(args.get("region")).strip().isdigit():
+        args["region"] = int(str(args["region"]).strip())
+    for key in ("target", "theater"):
+        if isinstance(args.get(key), str):
+            args[key] = args[key].strip().upper()
+    if name.startswith("steer_") and args.get("id"):
+        area = name.removeprefix("steer_")
+        args["id"] = steering.normalise(area, str(args.get("kind")), str(args["id"]))
+        spec = steering.spec_for(area, str(args.get("kind")))
+        if spec is not None and spec.source == "tag":
+            args["id"] = str(args["id"]).strip().upper()
+    return {**order, "arguments": args}
+
+
+def region_id(index, text: str) -> int | None:
+    """The strategic region a name means (case-insensitive), or None."""
+    try:
+        from .air_navy import region_map
+
+        names = region_map(index)[1]
+    except Exception:  # noqa: BLE001
+        return None
+    wanted = text.strip().lower()
+    for rid, label in names.items():
+        if str(label).strip().lower() == wanted:
+            return int(rid)
+    return None
 
 
 def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
-                 modules: Sequence[str] = DOMAIN_MODULES) -> list[Path]:
+                 modules: Sequence[str] = DOMAIN_MODULES, plan: dict | None = None,
+                 target_tags: Sequence[str] | None = None) -> list[Path]:
     """Everything ``--live-channel`` needs in the installed mod: the switch on, the per-country
     op tables compiled through the baked compiler (``channel``: baked.offline_channel or the
     session's console channel), and the number tables. Call under baked._INSTALL_LOCK."""
     from .modgen import write_live_config
 
-    tables = Tables.from_index(channel.index)
+    try:
+        from .air_navy import bind_index
+
+        bind_index(channel.index)       # the region ops check sea against land (their leaves)
+    except Exception:  # noqa: BLE001
+        pass
+    per_tag, provinces = {}, {}
+    for tag in tags:
+        per_tag[tag.upper()], domains = live_tables(channel.index, tag, target_tags=target_tags,
+                                                     plan=plan)
+        provinces[tag.upper()] = domains["province"]
     ops = all_ops(baked_body_fn(channel), modules=modules)
-    written = install(mod_dir, tags, tables, ops, states=states)
+    written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces})
     written.append(write_live_config(mod_dir, True))
     return written
 
@@ -655,9 +1170,13 @@ def uninstall_live(mod_dir: Path) -> list[Path]:
     return removed
 
 
-def load_installed(mod_dir: Path) -> tuple[Tables, dict[str, dict]]:
-    """The tables and op table an install wrote (llmb_mb_tables.json)."""
-    raw = json.loads((Path(mod_dir) / TABLES_FILE).read_text(encoding="utf-8"))
+def load_installed(mod_dir: Path, tag: str | None = None) -> tuple[Tables, dict[str, dict]]:
+    """The tables and op table an install wrote (``llmb_mb_tables_<TAG>.json`` when ``tag`` has
+    one, else llmb_mb_tables.json)."""
+    path = Path(mod_dir) / TABLES_FILE
+    if tag is not None and (Path(mod_dir) / tables_file(tag)).exists():
+        path = Path(mod_dir) / tables_file(tag)
+    raw = json.loads(path.read_text(encoding="utf-8"))
     ops = raw.pop("ops", {})
     return Tables.from_json(json.dumps(raw)), ops
 
@@ -668,6 +1187,13 @@ def encode_installed(op_name: str, args: dict, tables: Tables,
     spec = op_table_.get(op_name)
     if spec is None:
         raise OpError(f"no live op {op_name!r} in this install")
-    stub = LiveOp(op_name, tuple(Arg(n, t, 20 if t == "count" else 0) for n, t in spec["args"]),
+    stub = LiveOp(op_name, tuple(_stub_arg(a) for a in spec["args"]),
                   op=spec["op"], repeat=spec.get("repeat"))
     return encode(op_name, args, [stub], tables)
+
+
+def _stub_arg(row) -> Arg:
+    name, table = row[0], row[1]
+    limit = row[2] if len(row) > 2 else (20 if table == "count" else 0)
+    optional = bool(row[3]) if len(row) > 3 else False
+    return Arg(name, table, limit, optional)

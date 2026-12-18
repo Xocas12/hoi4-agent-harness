@@ -480,6 +480,10 @@ class Perception:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._last_stamp: tuple | None = None
+        #: ``fn(info)`` after each batch (live_rules.LiveRules.on_batch, #349): ``info`` has the
+        #: newest stamp, the own state numbers, the evt kinds and ctl states the batch carried.
+        #: Only line kinds this reader already reads (no war or intelb numbers: fog).
+        self.listeners: list[Callable[[dict], None]] = []
 
     # -- interest -----------------------------------------------------------------------------
 
@@ -515,6 +519,8 @@ class Perception:
         near: dict[tuple[str, str], list[int]] = {}  # (from, to) of an interest tag -> states
         held: dict[tuple[str, str], list[int]] = {}  # (from, to) of states we own, others hold
         events: list[tuple[str, Alert]] = []
+        evts: set[str] = set()
+        ctl_states: list[int] = []
         stamp = None
         count = 0
         with self._lock:
@@ -539,6 +545,7 @@ class Perception:
                         state = int(f.get("state", ""))
                     except ValueError:
                         continue
+                    ctl_states.append(state)
                     to, frm = f.get("to", "").upper(), f.get("from", "").upper()
                     owner = f.get("owner", "").upper()
                     if frm == me:
@@ -551,10 +558,14 @@ class Perception:
                         near.setdefault((frm, to), []).append(state)
                 elif kind == b"evt":
                     f = _fields(raw, kend + 1)
+                    evts.add(f.get("kind", ""))
                     if f.get("kind") == CORE_LOST and f.get("other", "").upper() == me:
                         cores.setdefault(f.get("tag", "?").upper(), []).append(f.get("detail", "?"))
                     elif (got := self._event(f, interest, line_stamp)) is not None:
                         events.append(got)
+                elif kind == b"focus":
+                    if raw.find(b"|tag=" + me.encode() + b"|", kend) >= 0:
+                        evts.add("focus")
                 elif kind == b"state" or kind == b"army":
                     mark = b"|tag=" + me.encode()
                     tail = raw.find(mark, kend)
@@ -611,6 +622,14 @@ class Perception:
             self.stats.busy_s += spent
             self.stats.worst_batch_s = max(self.stats.worst_batch_s, spent)
         alerts = [a for _lane, a in filed]
+        if self.listeners and count:
+            info = {"stamp": stamp, "numbers": dict(self.situation.numbers), "evts": sorted(evts),
+                    "ctl": ctl_states}
+            for fn in list(self.listeners):
+                try:
+                    fn(info)
+                except Exception:  # noqa: BLE001 - a listener must never stop the reader
+                    pass
         if any(lane in ("urgent", "wake") for lane, _a in filed):
             if any(lane == "urgent" for lane, _a in filed):
                 self.urgent.set()

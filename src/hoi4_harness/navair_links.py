@@ -148,6 +148,8 @@ def live_op(name: str, args_schema: dict, effect_body: Callable[[str, dict], str
     try:
         from . import mb_ops  # type: ignore[attr-defined]
 
-        return mb_ops.LiveOp(name, args_schema, effect_body)
+        # the order name the op carries (an_air_mission -> air_mission): mb_ops.order_to_op's
+        # fallback for an installed op, and the docs (#349)
+        return mb_ops.LiveOp(name, args_schema, effect_body, order=name.removeprefix("an_"))
     except Exception:  # noqa: BLE001
         return LiveOp(name, args_schema, effect_body)

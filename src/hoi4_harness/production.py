@@ -489,12 +489,115 @@ def _targets(plan: dict, index) -> list[tuple[str, str, int, int | None]]:
     return sorted(set(out), key=lambda t: (t[0], t[1], t[3] or 0, t[2]))
 
 
+#: Countries whose live channel is installed (baked.install_live_for, #349): their production and
+#: construction targets are written as range bands, so a value the live op sets mid-game (op 21 /
+#: 22) is held at the band it falls in; the files are read only at launch.
+LIVE_TAGS: set[str] = set()
+#: The band edges (factories, or buildings): a value is held at the largest edge at or below it.
+#: The launch plan's own values are added, so they stay exact.
+BAND_EDGES = (1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 125, 150, 200,
+              250, 300)
+BUILDING_EDGES = BAND_EDGES + (400, 500, 750, 1000, 1500, 2000)
+
+
+def band_edges(edges, exact=()) -> list[int]:
+    return sorted({int(e) for e in edges} | {int(v) for v in exact if int(v) >= 1})
+
+
+def held_at(value: int, edges) -> int:
+    """The value a band holds for ``value`` (0: below the lowest edge, i.e. off)."""
+    below = [e for e in edges if e <= int(value)]
+    return below[-1] if below else 0
+
+
+def _bands(tag: str, variable: str, block: str, strategy: str, edges: list[int]) -> list[str]:
+    """One block per band: on while ``lo - 0.5 < variable < next - 0.5``, so exactly one is on for
+    any value from the lowest edge up (check_variable compares fixed-point values)."""
+    out = []
+    for i, lo in enumerate(edges):
+        enable = f"check_variable = {{ {variable} > {lo - 0.5:g} }}"
+        if i + 1 < len(edges):
+            enable += f" check_variable = {{ {variable} < {edges[i + 1] - 0.5:g} }}"
+        out += [f"{block}_b{lo} = {{",
+                f"\tallowed = {{ original_tag = {tag} }}",
+                f"\tenable = {{ {enable} }}",
+                "\tabort_when_not_enabled = yes",
+                f"\tai_strategy = {{ {strategy} value = {lo} }}",
+                "}", ""]
+    return out
+
+
+def live_families(index) -> list[str]:
+    """The land equipment families production_target can name (mb_ops' prod.families table)."""
+    from .mb_ops import _land_families
+
+    return sorted(_land_families(index))
+
+
+#: The state buildings a live country gets bands for, by their ``common/buildings`` ids (the ids
+#: construction_target takes and building_target reads; not the catalog's abstract names).
+LIVE_BUILDINGS = ("industrial_complex", "arms_factory", "dockyard", "infrastructure", "air_base",
+                  "anti_air_building", "radar_station", "synthetic_refinery", "fuel_silo",
+                  "rocket_site", "nuclear_reactor", "energy_infrastructure",
+                  "industrial_infrastructure")
+
+
+def live_buildings(index=None, plan: dict | None = None) -> list[str]:
+    """The buildings op 22 (build.buildings) and the bands name: :data:`LIVE_BUILDINGS` that the
+    playset has as state buildings, plus every building a construction_target of the plan names.
+    The op table and the band file are written from this one list, so they cannot disagree."""
+    known = files.buildings(index) if index is not None else {}
+    out = [b for b in LIVE_BUILDINGS
+           if not known or (b in known and not known[b].provincial)]
+    for name, building, _value, _loc in _targets(plan, index):
+        if name == "construction_target" and building not in out:
+            out.append(building)
+    return out
+
+
+def band_text(index, tag: str, plan: dict) -> list[str]:
+    """The range bands of every live family and building (#349)."""
+    targets = _targets(plan, index)
+    exact_pt = [v for n, _b, v, _loc in targets if n == "production_target"]
+    exact_bt = [v for n, _b, v, _loc in targets if n == "construction_target"]
+    out = ["# Live channel (#349): every family and building as range bands, so a target set in the",
+           "# running game is held at its band (exactly one block of a family or building is on).", ""]
+    edges = band_edges(BAND_EDGES, exact_pt)
+    for family in live_families(index):
+        out += _bands(tag, production_variable(family), f"llmb_{tag}_pt_{family}",
+                      f"type = equipment_production_min_factories_archetype id = {family}", edges)
+    edges = band_edges(BUILDING_EDGES, exact_bt)
+    for building in live_buildings(index, plan):
+        out += _bands(tag, target_variable(building), f"llmb_{tag}_bt_{building}",
+                      f"type = building_target id = {building}", edges)
+    return out
+
+
 @hooks.mod_files
 def strategies(index, tag, plan, refused):
     """One ai_strategy block per target the plan names, on while the country's variable holds it
     (only one value of a building or family is ever on: the game adds the values of active
-    strategies with the same type and id)."""
+    strategies with the same type and id). A live country (LIVE_TAGS) gets range bands for every
+    family and building instead (#349)."""
     tag = tag.upper()
+    if tag in LIVE_TAGS:
+        live = [(n, b, v, loc) for n, b, v, loc in _targets(plan, index)
+                if n == "construction_level_target"]
+        out = [hooks.patched_header("production", tag).replace("# PATCHED", "# WRITTEN"),
+               f"# The baked plan's construction and production targets for {tag} (production.py).",
+               ""] + band_text(index, tag, plan)
+        for _name, building, value, location in live:
+            variable = level_variable(building, location)
+            block = f"llmb_{tag}_blt_{building}_{location}_{value}"
+            strategy = f"type = building_level_target id = {building} target = {location} value = {value}"
+            out += [f"{block} = {{",
+                    f"\tallowed = {{ original_tag = {tag} }}",
+                    f"\tenable = {{ check_variable = {{ var = {variable} value = {value} "
+                    "compare = equals } }",
+                    "\tabort_when_not_enabled = yes",
+                    f"\tai_strategy = {{ {strategy} }}",
+                    "}", ""]
+        return {strategy_file(tag): "\n".join(out)}
     targets = _targets(plan, index)
     if not targets:
         return {}

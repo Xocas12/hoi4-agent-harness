@@ -261,7 +261,7 @@ def test_session_serves_two_countries_from_one_log_and_one_locate(tmp_path):
     assert ack.ok == mb_ops.OK_RAN
     assert game.vm.ops_run == [("SOV", 1), ("GER", 5), ("GER", 5), ("GER", 5)]   # count 3 loops
     refused = s.deliver_order("SOV", {"name": "hire_advisor", "arguments": {}})
-    assert isinstance(refused, NotReady) and "no live op" in refused.reason
+    assert isinstance(refused, NotReady) and "no live route" in refused.reason
     stats = s.stats()
     assert stats["SOV"]["acks"] == 2 and stats["GER"]["acks"] == 2               # echo + order
     metrics = json.loads((tmp_path / "run" / "memchannel-metrics.json").read_text(encoding="utf-8"))

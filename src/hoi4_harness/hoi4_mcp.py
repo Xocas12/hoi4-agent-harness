@@ -102,7 +102,8 @@ def local(host, toolset: str = "plan") -> Server:
     """A server over a ToolHost in this process (tests, and ``--game-dir``)."""
     from . import tools
 
-    specs = tools.order_specs(host.tag) if toolset == "plan" else tools.chat_specs(host.tag)
+    on = bool(getattr(host, "channel_on", False))
+    specs = tools.order_specs(host.tag, on) if toolset == "plan" else tools.chat_specs(host.tag, on)
 
     def call(name: str, args: dict) -> tuple[str, bool]:
         outcome = host.call(name, args)

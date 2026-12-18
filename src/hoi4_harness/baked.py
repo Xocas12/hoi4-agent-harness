@@ -60,6 +60,17 @@ def effects_file(tag: str) -> str:
 def on_actions_file(tag: str) -> str:
     return f"common/on_actions/llm_bridge_plan_{tag.upper()}.txt"
 FLAG_PREFIX = "llmb_plan_"
+#: The flag op 26 sets to switch a launch-plan rule off (mb_ops.plan_off_flag), followed by the
+#: rule's :func:`plan_version`.
+PLAN_OFF_PREFIX = "llmb_plan_off_"
+
+
+def plan_version(rule: dict, rid: str | None = None) -> str:
+    """``<rule id>_<digest of its condition, orders and repeat>``: the version of a plan rule op 26
+    switches off. Keyed on content, so the flag a save keeps for a switched-off version never
+    stops a later version that reuses the id (#349 review: nothing clears the flag)."""
+    rid = str(rid if rid is not None else rule.get("id"))
+    return f"{rid}_{_digest([rule.get('when'), list(rule.get('do') or []), rule.get('every_weeks')])}"
 
 #: The orders a plan may hold: the console channel's, minus those that need a live game.
 ACTIONS = (
@@ -311,33 +322,49 @@ DELIVER_TIMEOUT_S = 30.0
 
 @dataclass(frozen=True)
 class Delivered:
-    """How one order went. ``channel``: ``live`` (the mailbox carried it) or ``plan`` (it goes into
-    the plan the game reads at the next launch). ``pending``: sent live, no ack, not taken back:
-    it may still run, so it is NOT put in the plan (it would run twice). ``text`` is what the
-    model and the person are told."""
+    """How one order went. ``channel``: ``live`` (the mailbox carried it), ``queued`` (waiting for
+    the live channel to be ready: #349; it is in the plan too, marked ``queued``, so a relaunch
+    still runs it) or ``plan`` (it goes into the plan the game reads at the next launch).
+    ``pending``: sent live, no ack, not taken back: it may still run, so it is NOT put in the
+    plan (it would run twice). ``text`` is what the model and the person are told."""
 
     channel: str
     ok: bool
     pending: bool = False
     text: str = ""
+    #: The live queue's item id (channel ``queued``).
+    item: str | None = None
+    #: The game's own guard refused it (Ack ok=2: political power, or the order's condition):
+    #: a live rule that fired keeps it and tries again later (#349 review).
+    guard: bool = False
 
     @property
     def live(self) -> bool:
         return self.channel == "live"
 
 
-class Delivery:
-    """``deliver(order)`` for one country: the live channel when ``--live-channel`` is set and the
-    memchannel session is ready() for the tag, otherwise the plan (the fallback), logged with
-    its reason in ``<run_dir>/deliver.jsonl``.
+#: Seconds Delivery.deliver waits for the ack when the channel is ready and the queue empty
+#: (#349: the responder's apply must not hold the plan lock for the 30 s an ack may take).
+QUICK_ACK_S = 3.0
 
-    Fallback rules (memchannel.Session): NotReady, a retracted Timeout or an Ack with ok != 1
-    fall back to the plan; a Timeout that was not retracted never does (the game may still run
-    it). ``session`` is a memchannel.Session or a callable returning one (None while the game's
-    memory is not attached yet)."""
+
+class Delivery:
+    """``deliver(order)`` for one country: the live channel when ``--live-channel`` is set, the
+    order kind has a live route (live_routes) and the memchannel session is ready() for the tag;
+    queued while the channel is not ready yet (``queue=True``, #349); otherwise the plan, logged
+    with its reason in ``<run_dir>/deliver.jsonl``.
+
+    Fallback rules (memchannel.Session): a permanent NotReady, a retracted Timeout or an Ack with
+    ok != 1 fall back to the plan; a transient NotReady queues (with a queue); a Timeout that was
+    not retracted never falls back (the game may still run it). ``session`` is a
+    memchannel.Session or a callable returning one (None while the game's memory is not
+    attached yet). ``listeners``: ``fn(item, Delivered)`` for each queued order that settled
+    later (the responder updates the plan and tells the model)."""
 
     def __init__(self, tag: str, session=None, *, enabled: bool = False, run_dir: Path | None = None,
-                 timeout_s: float = DELIVER_TIMEOUT_S, log=None, clock=time.time):
+                 timeout_s: float = DELIVER_TIMEOUT_S, log=None, clock=time.time,
+                 queue: bool = False, index=None, quick_s: float = QUICK_ACK_S,
+                 start: bool = True):
         self.tag = tag.upper()
         self._session = session
         self.enabled = enabled
@@ -346,10 +373,28 @@ class Delivery:
         self._log = log or (lambda message: None)
         self.clock = clock
         self.history: list[dict] = []
+        self.index = index
+        self.quick_s = quick_s
+        self.listeners: list = []
+        self.probe_listeners: list = []
+        #: item id -> the Delivered a queued order settled to (read by the quick path).
+        self._settled: dict[str, Delivered] = {}
+        self.queue = None
+        if queue and enabled:
+            from .live_queue import LiveQueue
+
+            self.queue = LiveQueue(self.tag, lambda: self.session, run_dir=self.run_dir,
+                                   settle=self._settle, on_drop=self._dropped, timeout_s=timeout_s,
+                                   clock=clock)
+            if start:
+                self.queue.start()
 
     @property
     def session(self):
-        return self._session() if callable(self._session) else self._session
+        session = self._session() if callable(self._session) else self._session
+        if session is not None and self.index is not None and getattr(session, "index", 1) is None:
+            session.index = self.index
+        return session
 
     def why_not_live(self) -> str | None:
         """None when an order can go live now, else the reason it cannot."""
@@ -372,8 +417,19 @@ class Delivery:
     def live_ready(self) -> bool:
         return self.why_not_live() is None
 
-    def deliver(self, order: dict) -> Delivered:
+    def deliver(self, order: dict, rule: str | None = None) -> Delivered:
+        from . import live_routes
+
         name = str((order or {}).get("name") or "?")
+        if not self.enabled:
+            why = "the live channel is off (no --live-channel)"
+            return self._done(order, self._plan(name, why), why)
+        found = live_routes.route_order(name, (order or {}).get("arguments"))
+        if isinstance(found, live_routes.Hidden):
+            why = f"{name} has no live route: {found.reason}"
+            return self._done(order, self._plan(name, why), why)
+        if self.queue is not None:
+            return self._enqueue(order, rule)
         why = self.why_not_live()
         if why is not None:
             return self._done(order, self._plan(name, why), why)
@@ -383,37 +439,146 @@ class Delivery:
             result = self.session.deliver_order(self.tag, order, timeout_s=self.timeout_s)
         except Exception as exc:  # noqa: BLE001
             result = memchannel.NotReady(f"{type(exc).__name__}: {exc}")
+        out, why, _final = self._outcome(name, result)
+        return self._done(order, out, why)
+
+    # --- the queue (#349) ----------------------------------------------------------------------
+
+    def _enqueue(self, order: dict, rule: str | None) -> Delivered:
+        name = str((order or {}).get("name") or "?")
+        why = self.why_not_live()
+        empty = len(self.queue) == 0
+        item = self.queue.put_order(order, rule)
+        if why is None and empty:
+            # Ready and nothing ahead: the drainer posts it now; wait a little for the ack.
+            result = self.queue.wait(item, self.quick_s)
+            if result is not None:
+                return self._settled.pop(item.id, None) or self._outcome(name, result)[0]
+        state = why or "posting"
+        age = self._channel_age()
+        text = (f"{name} queued: goes live when the channel is ready ({state}"
+                f"{f', {age:.0f}s' if age is not None else ''})")
+        out = Delivered("queued", True, text=text, item=item.id)
+        self._row(order, out, why or "waiting for the ack", channel="queued", item=item)
+        return out
+
+    def _channel_age(self) -> float | None:
+        session = self.session
+        try:
+            ch = session.channels.get(self.tag) if session is not None else None
+            since = getattr(ch, "state_since", None)
+            return (ch.clock() - since) if since is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _outcome(self, name: str, result) -> tuple[Delivered, str, bool]:
+        """``(Delivered, why, final)``: final False = a transient failure (retry when queued)."""
+        from . import memchannel
+
         if isinstance(result, memchannel.Ack):
             if result.ok == 1:
                 hours = f", {result.game_hours} game hour(s)" if result.game_hours is not None else ""
-                out = Delivered("live", True, text=f"{name} delivered live: the game ran it "
-                                f"(ack after {result.wall_s:.1f} s{hours})")
-                return self._done(order, out, "")
+                return Delivered("live", True, text=f"{name} delivered live: the game ran it "
+                                 f"(ack after {result.wall_s:.1f} s{hours})"), "", True
             why = ("the game's guard said no (political power, or the order's own condition)"
                    if result.ok == 2 else "the game did not know the op or one of its arguments")
-            return self._done(order, self._plan(name, why), why)
+            out = self._plan(name, why)
+            if result.ok == 2:
+                out = replace(out, guard=True)
+            return out, why, True
         if isinstance(result, memchannel.Timeout):
             if result.retracted:
                 why = f"no ack in {result.wall_s:.0f} s and the op was taken back"
-                return self._done(order, self._plan(name, why), why)
+                return self._plan(name, why), why, False
             out = Delivered("live", False, pending=True,
                             text=f"{name} was sent live but not acknowledged in {result.wall_s:.0f} s; "
                                  "the game may still run it, so it was NOT put in the plan as well")
-            return self._done(order, out, result.reason)
+            return out, result.reason, True
         why = getattr(result, "reason", None) or f"unexpected result {result!r}"
-        return self._done(order, self._plan(name, why), why)
+        return self._plan(name, why), why, not getattr(result, "transient", False)
+
+    def _settle(self, item, result) -> bool:
+        """The live queue's callback: one post's result. False: retry later (transient)."""
+        if item.kind != "order":
+            final = not (getattr(result, "transient", False) and not hasattr(result, "ok"))
+            from . import memchannel
+
+            if isinstance(result, memchannel.Timeout) and result.retracted:
+                final = False
+            if final:
+                self._row({"name": item.op, "arguments": item.args}, None, getattr(result, "reason", ""),
+                          channel="probe", item=item, result=result)
+                for fn in list(self.probe_listeners):
+                    try:
+                        fn(item, result)
+                    except Exception:  # noqa: BLE001
+                        pass
+            return final
+        name = str((item.order or {}).get("name") or "?")
+        out, why, final = self._outcome(name, result)
+        if not final:
+            return False
+        self._row(item.order, out, why, channel="dequeued", item=item)
+        self._done(item.order, out, why)
+        self._settled[item.id] = out
+        for fn in list(self.listeners):
+            try:
+                fn(item, out)
+            except Exception:  # noqa: BLE001 - a listener must never stop the drainer
+                pass
+        return True
+
+    def _dropped(self, item, why: str) -> None:
+        out = Delivered("superseded", True, text=f"{(item.order or {}).get('name')} dropped from the "
+                                                 f"live queue: {why}", item=item.id)
+        self._row(item.order or {"name": item.op}, out, why, channel="superseded", item=item)
+        if item.kind == "order":
+            for fn in list(self.listeners):
+                try:
+                    fn(item, out)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def probe(self, op: str, args: dict, key: str, rule: str | None = None):
+        """Queue a condition probe (lowest priority). None without a queue."""
+        if self.queue is None:
+            return None
+        return self.queue.put_probe(op, args, key, rule)
+
+    def close(self) -> None:
+        if self.queue is not None:
+            self.queue.stop()
 
     @staticmethod
     def _plan(name: str, why: str) -> Delivered:
         return Delivered("plan", True, text=f"{name} goes into the plan: it takes effect at the "
                                             f"next launch, not now ({why})")
 
-    def _done(self, order: dict, out: Delivered, why: str) -> Delivered:
-        row = {"ts": self.clock(), "tag": self.tag, "order": order, "channel": out.channel,
-               "ok": out.ok, "pending": out.pending, "why": why}
-        self.history.append(row)
-        if out.channel == "plan":
-            self._log(f"deliver {self.tag}: fallback to the plan: {why}")
+    def _row(self, order, out: Delivered | None, why: str, *, channel: str, item=None,
+             result=None) -> None:
+        """One row of deliver.jsonl for the queue's steps (queued, dequeued, probe)."""
+        row = {"ts": self.clock(), "tag": self.tag, "order": order, "channel": channel,
+               "ok": None if out is None else out.ok, "why": why}
+        if item is not None:
+            row.update(item=item.id, rule=item.rule, wait_s=round(self.clock() - (item.t or self.clock()), 3))
+        if result is not None:
+            row.update(result=type(result).__name__, ack_ok=getattr(result, "ok", None))
+        session = self.session if channel != "queued" else None
+        if order and session is not None:
+            try:
+                from .mb_ops import normalise_order, order_to_op
+
+                if channel == "probe":
+                    op_name, args = order.get("name"), order.get("arguments") or {}
+                else:
+                    norm = normalise_order(order, getattr(session, "index", None))
+                    op_name, args = order_to_op(norm, session.tables_for(self.tag)[1])
+                row["op"], row["args"] = session.encode(self.tag, op_name, args)
+            except Exception:  # noqa: BLE001 - the numbers are a help in the log, never a blocker
+                pass
+        self._write(row)
+
+    def _write(self, row: dict) -> None:
         if self.run_dir is not None:
             try:
                 self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -421,6 +586,14 @@ class Delivery:
                     handle.write(json.dumps(row, default=str) + "\n")
             except OSError:
                 pass
+
+    def _done(self, order: dict, out: Delivered, why: str) -> Delivered:
+        row = {"ts": self.clock(), "tag": self.tag, "order": order, "channel": out.channel,
+               "ok": out.ok, "pending": out.pending, "why": why}
+        self.history.append(row)
+        if out.channel == "plan":
+            self._log(f"deliver {self.tag}: fallback to the plan: {why}")
+        self._write(row)
         return out
 
 
@@ -432,12 +605,22 @@ def live_eligible(rule: dict) -> bool:
 
 def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Delivered]]:
     """Each order of an always-rule through ``delivery``. Returns the rule left for the plan (its
-    orders that fell back; marked ``"delivered": "live"`` when none did) and the results."""
-    results = [delivery.deliver(o) for o in rule.get("do") or []]
-    left = [o for o, r in zip(rule.get("do") or [], results, strict=True) if r.channel == "plan"]
+    orders that fell back, and those queued, marked ``"queued": <item id>``; the rule is marked
+    ``"delivered": "live"`` when every order went live) and the results."""
+    orders = rule.get("do") or []
+    results = [delivery.deliver(o, rule.get("id")) for o in orders]
+    left = []
+    for order, result in zip(orders, results, strict=True):
+        if result.channel == "plan":
+            left.append(order)
+        elif result.channel == "queued":
+            left.append({**order, "queued": result.item})
     if not left:
         return {**rule, "delivered": "live"}, results
-    return {**rule, "do": left}, results
+    out = {**rule, "do": left}
+    if any(o.get("queued") for o in left):
+        out["queued"] = True
+    return out, results
 
 
 def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=None,
@@ -451,13 +634,26 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
 
     mod_dir = Path(mod_dir)
     with _INSTALL_LOCK, FileLock(mod_dir / ".llmb_install"):
-        written = mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states)
+        written = mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states, plan=plan)
         folder = mod_dir / "common" / "scripted_effects"
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
         stub.write_text(mb_ops.dispatch_tags_text(tags), encoding="utf-8", newline="\n")
-        written += _write_live_files(mod_dir, tag, index if index is not None
-                                     else getattr(channel, "index", None), plan)
+        index = index if index is not None else getattr(channel, "index", None)
+        written += _write_live_files(mod_dir, tag, index, plan)
+        # The production and construction targets as range bands (production.LIVE_TAGS), so ops
+        # 21 and 22 can move them in the running game; every later plan install keeps the bands.
+        from . import production
+
+        production.LIVE_TAGS.add(tag.upper())
+        try:
+            for rel, text in production.strategies(index, tag, plan or {"rules": []}, []).items():
+                path = mod_dir / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+                written.append(path)
+        except Exception:  # noqa: BLE001 - without the bands the targets keep the plan's exact blocks
+            pass
     return written
 
 
@@ -654,7 +850,9 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
         all_done = " ".join(f"has_country_flag = {d}" for d in done_flags)
         block = ([f"\t# {rid}: {note}"] if note else [f"\t# {rid}"]) + [
             "\tif = {",
-            f"\t\tlimit = {{ NOT = {{ has_country_flag = {flag} }} {limit} }}",
+            # plan_off: op 26 (mb_ops) drops a launch-plan rule in a running game (#349)
+            f"\t\tlimit = {{ NOT = {{ has_country_flag = {flag} }} "
+            f"NOT = {{ has_country_flag = {PLAN_OFF_PREFIX}{plan_version(rule, rid)} }} {limit} }}",
             f"\t\tif = {{ limit = {{ NOT = {{ has_country_flag = {flag}_on }} }} "
             f"{_set_flag(flag + '_on', days - 1 if days else None)} "
             f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={rid}" }}',

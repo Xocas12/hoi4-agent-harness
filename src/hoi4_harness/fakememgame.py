@@ -140,6 +140,10 @@ class Country:
     vars: dict[str, int] = field(default_factory=dict)        # name -> value address
     arena: int = 0                                             # next free node address
     pp: float = 500.0
+    #: What the condition op (mb_ops op 25) asks about, as the test sets it (#349).
+    wars: set[str] = field(default_factory=set)
+    focuses: set[str] = field(default_factory=set)
+    controls: set[int] = field(default_factory=set)
 
 
 class ScriptVM:
@@ -385,6 +389,16 @@ class ScriptVM:
             return value == "yes"
         if key == "has_political_power":
             return {">": country.pp > float(value), "<": country.pp < float(value)}[op]
+        if key == "has_war":
+            return bool(country.wars) == (value == "yes")
+        if key == "has_war_with":
+            return str(value) in country.wars
+        if key == "has_completed_focus":
+            return str(value) in country.focuses
+        if key == "controls_state":
+            return int(value) in country.controls
+        if key == "country_exists":
+            return str(value) in self.countries
         if key == "llm_bridge_is_harness":
             return (not country.is_ai) or "llmb_harness" in country.flags
         if key in self.triggers and value == "yes":
