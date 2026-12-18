@@ -830,6 +830,12 @@ def cmd_baked(args: argparse.Namespace) -> int:
     elif note.exists():
         instructions = note.read_text(encoding="utf-8")
     game_log = (user / "logs" / "game.log") if user else None
+    if user:
+        # From here a save must belong to this session's game (world.fits): a stale autosave of
+        # another campaign in the folder is never the AI's picture of the world (rehearsal 12-18).
+        from . import world as W
+
+        W.begin_campaign(game_log)
     # The live lines, the own country and the save's world, built once: the plan's read of the
     # newest save is kept for the chat (it takes about two minutes on a 74 MB save).
     from .world_file import TREE_ROOT

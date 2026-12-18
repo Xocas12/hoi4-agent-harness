@@ -500,6 +500,13 @@ def published(me: str) -> tuple[dict, str] | None:
         return _published.get(me.upper())
 
 
+def withdraw(me: str) -> None:
+    """Take back the ledger published for ``me``: its save turned out not to be this campaign's
+    (world.WorldObserver drops it), so nothing gates by that save's intel any more."""
+    with _lock:
+        _published.pop(me.upper(), None)
+
+
 def forget() -> None:
     with _lock:
         _published.clear()

@@ -1957,6 +1957,10 @@ class WorldFile:
         world = observer.world
         path = getattr(world, "path", None)
         held = getattr(observer, "_key", None)
+        if world is None and self._save_key is not None:
+            # The observer dropped the save it held: not this campaign's (world.fits). Its public
+            # half and ledger go with it, so no page or alert repeats another game's world.
+            self._public, self._ledger, self._save_key = None, {}, None
         if path is not None:
             try:
                 stat = Path(path).stat()

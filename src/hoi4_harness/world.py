@@ -1954,22 +1954,123 @@ def _date_key(date: str | None) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", date or "")[:3]) or (0,)
 
 
-def newest_save(save_dir: Path, game_date: str | None, player: str | None = None) -> Path | None:
-    """The newest text save that belongs to this moment of this campaign: written last, not more
-    than LOG_LAG_DAYS after the game's date (the log's date trails the game by up to one telemetry
-    tick), not more than STALE_DAYS before it, and (when known) the same player."""
+#: A game.log line of the AI mod, with its game date: ``[12:00:01][1939.8.15.12]: LLMB|...``.
+_LOG_DATE = re.compile(r"\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})[.\d]*\]: LLMB\|")
+
+
+class Campaign:
+    """The running session, so a save left in the folder by another campaign is never read as
+    this one's (rehearsal 12-18: the game was loaded at 1939-08-15, the newest file was a stale
+    1940-04-27 autosave, and the chat said Poland was already finished).
+
+    ``started``: when the session began (epoch seconds); a save last written before it is from
+    before this game ran. ``log_path``: game.log, the truth for the date: ``loaded()`` is the game
+    date the current game was loaded at (the first LLMB line of the last load in the log)."""
+
+    def __init__(self, log_path: Path | None, started: float | None = None):
+        self.log_path = Path(log_path) if log_path else None
+        self.started = time.time() if started is None else float(started)
+        self._offset = 0
+        self._last: tuple[int, ...] | None = None
+        self._loaded: str | None = None
+        self._lock = threading.Lock()
+
+    def loaded(self) -> str | None:
+        """The game date the game shown by the log was loaded at, or None while the log holds no
+        line written in this session (an old game.log from the last launch is not this game)."""
+        if self.log_path is None:
+            return None
+        with self._lock:
+            try:
+                stat = self.log_path.stat()
+            except OSError:
+                return None
+            if stat.st_mtime < self.started:
+                self._offset, self._last, self._loaded = 0, None, None
+                return None
+            if stat.st_size < self._offset:            # the game rewrote the log: a new launch
+                self._offset, self._last, self._loaded = 0, None, None
+            try:
+                with open(self.log_path, "rb") as fh:
+                    fh.seek(self._offset)
+                    data = fh.read()
+            except OSError:
+                return self._loaded
+            cut = data.rfind(b"\n") + 1                  # a half-written line waits for the next look
+            self._offset += cut
+            for y, m, d in _LOG_DATE.findall(data[:cut].decode("utf-8", "replace")):
+                day = (int(y), int(m), int(d))
+                if self._last is None or day < self._last:
+                    # The first line of the log, or the date went back: a save was loaded.
+                    self._loaded = f"{day[0]:04d}-{day[1]:02d}-{day[2]:02d}"
+                self._last = day
+            return self._loaded
+
+
+#: The running session (begin_campaign), or None: then saves are judged by date alone.
+CAMPAIGN: Campaign | None = None
+
+
+def begin_campaign(log_path: Path | None, started: float | None = None) -> Campaign:
+    """Mark the start of a play session: from now on a save must belong to it (save_fits)."""
+    global CAMPAIGN
+    CAMPAIGN = Campaign(log_path, started)
+    return CAMPAIGN
+
+
+def end_campaign() -> None:
+    global CAMPAIGN
+    CAMPAIGN = None
+
+
+def _same_day(a: str | None, b: str | None) -> bool:
+    return bool(a and b) and _date_key(a)[:3] == _date_key(b)[:3]
+
+
+def fits(saved: str | None, mtime: float | None, game_date: str | None,
+         campaign: Campaign | None = None) -> bool:
+    """Whether a save dated ``saved`` and last written at ``mtime`` can be this moment of the
+    running campaign.
+
+    With a session (``campaign``): a save written before the session began is only this game's
+    when its date is the date the log shows the game was loaded at ("Continue" / "Load"), and it
+    may not be dated after the log's date at all. A save written during the session may run up to
+    LOG_LAG_DAYS ahead of the log (the log's date moves on a telemetry tick). Without a session
+    only the date bounds apply. Either way not more than STALE_DAYS before the game's date."""
+    fresh = True
+    if campaign is not None:
+        fresh = mtime is not None and mtime >= campaign.started
+        if not fresh and not _same_day(saved, campaign.loaded()):
+            return False
+    if game_date and saved:
+        gap = _days(saved, game_date)
+        ahead = LOG_LAG_DAYS if fresh else 0
+        if gap is None or gap < -ahead or gap > STALE_DAYS:
+            return False
+    return True
+
+
+def _head(path: Path) -> str | None:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4096).decode("utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def newest_save(save_dir: Path, game_date: str | None, player: str | None = None,
+                campaign: Campaign | None = None) -> Path | None:
+    """The newest text save that belongs to this moment of this campaign: written last, and
+    fits() the game's date and the running session (``campaign``, by default CAMPAIGN), and
+    (when known) the same player."""
     if save_dir is None or not Path(save_dir).is_dir():
         return None
     from .adapters.savegame import save_files
 
-    candidates = [p for p, _ in save_files(Path(save_dir))]
-    for path in candidates[:6]:
-        try:
-            with path.open("rb") as handle:
-                head = handle.read(4096).decode("utf-8", errors="replace")
-        except OSError:
-            continue
-        if not head.startswith("HOI4txt"):
+    campaign = campaign if campaign is not None else CAMPAIGN
+    for path, mtime in save_files(Path(save_dir))[:6]:
+        head = _head(path)
+        if head is None or not head.startswith("HOI4txt"):
             continue
         match = re.search(r'\bdate="?([\d.]+)', head)
         saved = sg.save_date(match.group(1)) if match else None
@@ -1977,10 +2078,8 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
             who = re.search(r'\bplayer="?(\w+)', head)
             if who and who.group(1) != player:
                 continue
-        if game_date and saved:
-            gap = _days(saved, game_date)
-            if gap is None or gap < -LOG_LAG_DAYS or gap > STALE_DAYS:
-                continue
+        if not fits(saved, mtime, game_date, campaign):
+            continue
         return path
     return None
 
@@ -2111,6 +2210,17 @@ class WorldObserver:
         known = state.date and not (state.date == "1936-01-01" and not state.known("date"))
         path = newest_save(self.save_dir, state.date if known else None, self.player)
         if path is None:
+            if self.world is not None and not fits(self.world.date, self._key[1] if self._key else None,
+                                                   state.date if known else None, CAMPAIGN):
+                # The save read before no longer fits (read while the date was unknown, or the
+                # log moved back past it): the picture goes, rather than tell the model a
+                # different campaign's world (rehearsal 12-18).
+                self.world, self._key = None, None
+                self.ledger = {}
+                self._pic_memo = None
+                from . import fog
+
+                fog.withdraw(self.me)
             return self.world
         key = (str(path), path.stat().st_mtime)
         if key != self._key:

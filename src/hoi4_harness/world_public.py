@@ -1210,6 +1210,7 @@ class WorldWatch:
             date = None
         path = newest_save(self.save_dir, date)
         if path is None:
+            self._drop_if_foreign(date)
             from .adapters.savegame import save_files
 
             try:
@@ -1217,8 +1218,14 @@ class WorldWatch:
             except OSError:
                 files = []
             if files:
-                self._failed(f"no save of this campaign to read: the newest, {files[0][0].name}, is "
-                             "binary (set save_as_binary=no) or from another date")
+                why = (f"no save of this campaign to read: the newest, {files[0][0].name}, is "
+                       "binary (set save_as_binary=no) or from another date")
+                if self._good is None:
+                    # Nothing of this game read yet: the text stays None (the model works from
+                    # the log alone) rather than a note that reads as a save being there (#355).
+                    self.error = why
+                else:
+                    self._failed(why)
             return False
         try:
             stat = path.stat()
@@ -1305,6 +1312,25 @@ class WorldWatch:
                 listener(path)
             except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
                 self.listener_error = f"{type(exc).__name__}: {exc}"
+        return True
+
+    def _drop_if_foreign(self, date: str | None) -> bool:
+        """Forget the save read before when it no longer fits this campaign (world.fits): read
+        while the date was unknown, it may be another campaign's (rehearsal 12-18). Until a save
+        of this game is read, the model works from the log alone: no text, no screens."""
+        from . import world as W
+
+        with self._lock:
+            world, seen = self._world, self._seen
+        if world is None or W.fits(getattr(world, "date", None), seen[1] if seen else None, date,
+                                   W.CAMPAIGN):
+            return False
+        with self._lock:
+            self._world = self._path = self._data = self._decoded = self._seen = None
+            self.text, self._good, self.sections, self._facts = None, None, {}, None
+            self._land, self._news, self._holdings = [], [], {}
+            self._completed, self._current = [], None
+        self.cache.clear_except(None)
         return True
 
     def _failed(self, error: str) -> None:
