@@ -194,7 +194,7 @@ class Session:
                  live_channel: bool = False, start: str = "1936", hook_docs: bool = False,
                  kill: Callable[[int], None] = kill_pid,
                  clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep, find_games=None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         self.spectate, self.chat_model, self.live_channel = spectate, chat_model, live_channel
         from .baked import start_text
@@ -220,6 +220,11 @@ class Session:
         self.hook_game_pid: int | None = None
         #: The helper's status file: its ``spawned`` row names the game before any rewrite does.
         self.hook_status: Path | None = None
+        #: The session's pids.json (#354): the game rows the responders' live channel attaches to.
+        from .session_pids import GamePids, list_processes
+
+        self.game_pids = GamePids(self.dir / "pids.json", since=time.time(),
+                                  find=find_games or list_processes)
 
     # --- steps -----------------------------------------------------------------------------
 
@@ -339,6 +344,10 @@ class Session:
         # The responders install into, and read, this session's user folder, not one they look up
         # again (#335): a lookup that disagreed wrote a dry run's plan into the real folder.
         env["HOI4_USER_DIR"] = str(self.user_dir)
+        # No game yet: the responders' live channel waits for the row launch() and its watcher
+        # write (#354). Only a hoi4.exe created from now on can be this session's game.
+        self.game_pids.since = time.time()
+        self.game_pids.reset()
         for tag in self.ais:                       # one responder per AI country
             run_dir = self.dir / tag.lower()
             run_dir.mkdir(parents=True, exist_ok=True)
@@ -352,7 +361,8 @@ class Session:
                 + ["--llm-tags", ",".join(self.ais),
                    "--game-dir", str(self.game_dir), "--model", self.model, "--start", self.start,
                    "--chat-model", self.chat_model, "--run-dir", str(run_dir), "--chat",
-                   "--chat-file", str(self.chat), "--mod-dir", str(self.mod_dir)]
+                   "--chat-file", str(self.chat), "--mod-dir", str(self.mod_dir),
+                   "--pid-file", str(self.game_pids.path)]
                 + (["--live-channel"] if self.live_channel else []),
                 stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags)
             self.children.append(child)
@@ -401,8 +411,15 @@ class Session:
     def launch(self) -> None:
         if self.launch_game and self.hook_docs:
             self.launch_hooked()
+            if self.hook_game_pid:
+                self.game_pids.record(self.hook_game_pid)
         elif self.launch_game:
-            self.spawn([str(self.game_dir / GAME_EXE), *GAME_ARGS], cwd=str(self.game_dir))
+            game = self.spawn([str(self.game_dir / GAME_EXE), *GAME_ARGS], cwd=str(self.game_dir))
+            if isinstance(getattr(game, "pid", None), int):
+                self.game_pids.record(game.pid)
+        # Kept current while the session runs: a game started another way (--no-launch, the
+        # launcher), one that exits (dead) and a relaunch (a new live row) (#354).
+        self.game_pids.start()
         names = ", ".join(self.ais)
         self.out(
             ("\nHearts of Iron IV is starting.\n" if self.launch_game
@@ -469,6 +486,7 @@ class Session:
             sleep(poll)
 
     def finish(self) -> None:
+        self.game_pids.stop()
         self.stop_hooked_game()
         for child in self.children:
             try:

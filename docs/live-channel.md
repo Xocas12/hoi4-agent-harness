@@ -108,6 +108,12 @@ any failure -> backoff 10, 20, 40, 80, 160 s, then every 300 s; reset when ready
   responder's `LiveLink` checks the process (GetExitCodeProcess) on every poll and `pids.json`
   every 5 s; when the game has exited or is no longer the live row, it closes the handle and
   attaches to the game `pids.json` names now (newest PID first, exited ones skipped).
+- **Which pids.json.** The overnight rig's `<rig>/pids.json`, or, under `play-ai`, the session's
+  own `runs/play-.../pids.json` (#354, `session_pids.py`): play-ai writes the game it launched
+  there, or the newest `hoi4.exe` created after the session started, keeps it current across an
+  exit and a relaunch, and passes it to each responder with `--pid-file`. With no live game row
+  for a minute the responder says `live channel <TAG>: waiting for the game's process (no live
+  game row in <file>)`, once per wait.
 
 **One scan per game.** The locate holds `memcells-<pid>.lock` and writes
 `memcells-<pid>-<process creation time>.json` next to the rig's `pids.json`. Every other

@@ -92,9 +92,17 @@ AI.
   ```
 
 - What it says binds nobody. If the talk changes its mind it revises its plan, and **a revised
-  plan runs from the next launch**, not at once: the live channel that would carry it into a
-  running game does not attach yet (#324). To apply it: save, quit, run the same command again,
-  click **Continue**.
+  plan runs from the next launch**, not at once. To apply it: save, quit, run the same command
+  again, click **Continue**. With `--live-channel` (a text, non-ironman save) orders go into the
+  running game instead ([live-channel.md](live-channel.md)).
+- How the live channel finds the game (#354): play-ai keeps `runs/play-<you>-vs-<ais>/pids.json`
+  and passes it to every LLM country's responder (`--pid-file`). It lists the game play-ai
+  launched (the hooked game's PID, or the process it started) and, for a game started some other
+  way, the newest `hoi4.exe` created after the session started; a game that was already running
+  is never listed. A game that exits is marked `dead` and a relaunch gets a new `live` row, so
+  the responders follow it. If no live game row turns up for a minute, each responder's
+  `chat.out` says so once: `live channel GER: waiting for the game's process (no live game row
+  in ...pids.json)`.
 
 ## Stopping
 
