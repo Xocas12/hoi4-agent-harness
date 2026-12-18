@@ -17,16 +17,24 @@ quiet. In the 12-17 run (GER and POL, four game years) not one chat line was sen
   ``per_month`` such lines per game month, ``per_turn`` from one turn, and ``gap_s`` real seconds
   between two turns' lines. chat_policy's pair cap and credits still apply on top.
 
-The counts are kept in ``<run_dir>/initiative.json`` so a restarted responder does not start over.
+Only lines that were really sent count: ``admit`` picks what the budget allows, the caller sends
+those, and ``record`` counts the ones the channel delivered, so a line chat_policy refuses does
+not use up the month. The speak thread, the plan-job thread and the chat thread all use one
+Initiative: hold ``lock`` across admit, send and record so two of them cannot both pass the gap.
+
+The counts are kept in ``<run_dir>/initiative.json`` (written atomically) so a restarted
+responder does not start over.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
+from .chat import _norm
 from .chat_policy import _MONTH_START, _game_day  # noqa: F401 - _MONTH_START for the tests
 
 #: Game days between two diplomacy checks, and to the first one.
@@ -90,6 +98,8 @@ class Initiative:
         #: Real times of own-initiative turns, and [real time, game month] of lines sent.
         self.turns: list[float] = []
         self.sent: list[list] = []
+        #: Held across admit, send and record by whoever sends (several threads share this).
+        self.lock = threading.RLock()
         self._load()
 
     # --- state ---------------------------------------------------------------------------------
@@ -108,12 +118,15 @@ class Initiative:
     def _save(self) -> None:
         if self.path is None:
             return
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"checked": self.checked, "turns": self.turns[-50:],
-                                             "sent": self.sent[-100:]}), encoding="utf-8")
-        except OSError:
-            pass
+        from .world_file import write_atomic
+
+        with self.lock:
+            text = json.dumps({"checked": self.checked, "turns": self.turns[-50:],
+                               "sent": self.sent[-100:]})
+            try:
+                write_atomic(self.path, text)
+            except OSError:
+                pass
 
     # --- the cadence -----------------------------------------------------------------------------
 
@@ -129,11 +142,12 @@ class Initiative:
         day = game_day(date)
         if day is None:
             return False
-        if self.checked is None:
-            # The first check comes first_days after the first date seen.
-            self.checked = day - self.every_days + self.first_days
-            self._save()
-        return day - self.checked >= self.every_days or day < self.checked   # a reload went back
+        with self.lock:
+            if self.checked is None:
+                # The first check comes first_days after the first date seen.
+                self.checked = day - self.every_days + self.first_days
+                self._save()
+            return day - self.checked >= self.every_days or day < self.checked   # a reload went back
 
     def due(self, date, key=()) -> list[str] | None:
         """The reasons for an own-initiative turn now, or None. ``key``: key events just seen."""
@@ -148,11 +162,12 @@ class Initiative:
         return reasons
 
     def mark_turn(self, date) -> None:
-        self.turns = [t for t in self.turns if self.clock() - t < 3600] + [self.clock()]
-        day = game_day(date)
-        if day is not None:
-            self.checked = day
-        self._save()
+        with self.lock:
+            self.turns = [t for t in self.turns if self.clock() - t < 3600] + [self.clock()]
+            day = game_day(date)
+            if day is not None:
+                self.checked = day
+            self._save()
 
     # --- the message budget ----------------------------------------------------------------------
 
@@ -163,35 +178,47 @@ class Initiative:
     def admit(self, messages, date, replies_to=()) -> tuple[list, list[tuple[str, str, str]]]:
         """``(kept, held)``: the messages the budget lets through now, and ``(to, text, reason)``
         for each one held back. A message to a party in ``replies_to`` is a reply: always kept.
-        The kept own-initiative lines are counted (call before sending)."""
-        replies_to = set(replies_to)
-        kept, refused = [], []
-        now = self.clock()
-        last = max((t for t, _m in self.sent), default=None)
-        if last is not None and now - last < self.gap_s:
-            room = 0
-            why = f"you spoke on your own {int(now - last)} s ago; give the others a moment"
-        else:
-            room = min(self.per_turn, self.month_left(date))
-            why = (f"you have said enough on your own this game month ({self.per_month} lines)"
-                   if self.month_left(date) <= 0 else
-                   f"at most {self.per_turn} lines of your own at a time")
-        counted = False
-        replies = {str(p).lower() for p in replies_to}
-        for item in messages or []:
-            if not isinstance(item, dict):
-                kept.append(item)                  # the channel refuses it with its reason
-                continue
-            to = str(item.get("to") or "")
-            if to.lower() in replies:
-                kept.append(item)
-            elif room > 0:
-                kept.append(item)
-                room -= 1
-                self.sent.append([now, game_month(date)])
-                counted = True
+        Addresses are compared the way the channel reads them ("player" is "person"). Nothing is
+        counted here: pass what the channel really sent to ``record``."""
+        with self.lock:
+            kept, refused = [], []
+            now = self.clock()
+            last = max((t for t, _m in self.sent), default=None)
+            if last is not None and now - last < self.gap_s:
+                room = 0
+                why = f"you spoke on your own {int(now - last)} s ago; give the others a moment"
             else:
-                refused.append((to, str(item.get("text") or ""), f"not sent: {why}"))
-        if counted:
-            self._save()
-        return kept, refused
+                room = min(self.per_turn, self.month_left(date))
+                why = (f"you have said enough on your own this game month ({self.per_month} lines)"
+                       if self.month_left(date) <= 0 else
+                       f"at most {self.per_turn} lines of your own at a time")
+            replies = _replies(replies_to)
+            for item in messages or []:
+                if not isinstance(item, dict):
+                    kept.append(item)                  # the channel refuses it with its reason
+                    continue
+                to = str(item.get("to") or "")
+                if _norm(to) in replies:
+                    kept.append(item)
+                elif room > 0:
+                    kept.append(item)
+                    room -= 1
+                else:
+                    refused.append((to, str(item.get("text") or ""), f"not sent: {why}"))
+            return kept, refused
+
+    def record(self, sent_to, date, replies_to=()) -> int:
+        """Count the lines the channel really sent (``sent_to``: their addressees) that the
+        country started, i.e. not to a party in ``replies_to``. Returns how many were counted."""
+        with self.lock:
+            replies = _replies(replies_to)
+            now, month = self.clock(), game_month(date)
+            own = [to for to in sent_to if _norm(str(to or "")) not in replies]
+            self.sent += [[now, month] for _to in own]
+            if own:
+                self._save()
+            return len(own)
+
+
+def _replies(replies_to) -> set[str]:
+    return {_norm(str(p)) for p in replies_to or ()}

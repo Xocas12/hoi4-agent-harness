@@ -112,30 +112,133 @@ def test_323_key_events_are_the_news_players_talk_about():
 # --- the message budget ---------------------------------------------------------------------------
 
 
+def _admit_and_send(i, msgs, date, replies_to=()):
+    """admit, then record every kept line as sent (a channel that refuses nothing)."""
+    kept, held = i.admit(msgs, date, replies_to)
+    i.record([m["to"] for m in kept], date, replies_to)
+    return kept, held
+
+
 def test_323_rate_limit_per_turn_per_month_and_gap(tmp_path):
     clock = Clock()
     i = Initiative("GER", tmp_path, per_month=3, per_turn=2, gap_s=60, clock=clock)
     msgs = [{"to": "POL", "text": "a"}, {"to": "global", "text": "b"}, {"to": "ITA", "text": "c"}]
-    kept, held = i.admit(msgs, "1939-09-01")
+    kept, held = _admit_and_send(i, msgs, "1939-09-01")
     assert [m["text"] for m in kept] == ["a", "b"] and [h[0] for h in held] == ["ITA"]
     assert "at most 2 lines" in held[0][2]
     clock.t += 10
-    kept, held = i.admit([{"to": "POL", "text": "d"}], "1939-09-02")
+    kept, held = _admit_and_send(i, [{"to": "POL", "text": "d"}], "1939-09-02")
     assert kept == [] and "give the others a moment" in held[0][2]          # the wall-clock gap
     clock.t += 100
-    kept, _ = i.admit([{"to": "POL", "text": "e"}, {"to": "POL", "text": "f"}], "1939-09-03")
+    kept, _ = _admit_and_send(i, [{"to": "POL", "text": "e"}, {"to": "POL", "text": "f"}], "1939-09-03")
     assert [m["text"] for m in kept] == ["e"]                               # month: 3 of 3
     clock.t += 100
-    kept, held = i.admit([{"to": "POL", "text": "g"}], "1939-09-20")
+    kept, held = _admit_and_send(i, [{"to": "POL", "text": "g"}], "1939-09-20")
     assert kept == [] and "this game month" in held[0][2]
     assert i.due("1939-09-20", ["war: x"]) is None                          # and no turn offered
     # a reply to whoever wrote is never held, even with the month spent
-    kept, held = i.admit([{"to": "person", "text": "h"}], "1939-09-21", replies_to=["person"])
+    kept, held = _admit_and_send(i, [{"to": "person", "text": "h"}], "1939-09-21", ["person"])
     assert [m["text"] for m in kept] == ["h"] and held == []
     # a new month opens the budget again; the counts survive a restart
     clock.t += 100
     again = Initiative("GER", tmp_path, per_month=3, per_turn=2, gap_s=60, clock=clock)
     assert again.month_left("1939-09-25") == 0 and again.month_left("1939-10-01") == 3
+
+
+def test_323_a_reply_addressed_as_player_or_human_is_still_a_reply(tmp_path):
+    # The channel reads "player", "human" and "me" as the person: so must the budget, or a reply
+    # to the person is charged as speaking first and, with the month spent, never sent.
+    i = Initiative("GER", None, per_month=0)
+    msgs = [{"to": to, "text": "hi"} for to in ("player", "Human", "me", "person")]
+    kept, held = i.admit(msgs, "1939-09-01", ["person"])
+    assert [m["to"] for m in kept] == ["player", "Human", "me", "person"] and held == []
+    assert i.record(["player", "Human"], "1939-09-01", ["person"]) == 0
+    # and "all" / "everyone" is the global channel
+    kept, held = i.admit([{"to": "everyone", "text": "x"}], "1939-09-01", ["global"])
+    assert len(kept) == 1 and held == []
+
+
+def test_323_a_reply_to_player_reaches_the_person_with_the_budget_spent(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, person="ENG", llm=("GER",))
+
+    def chat(text, session, **_):
+        return {"messages": [{"to": "player", "text": "No."}], "wants_plan_change": False}
+
+    ger = w.responder("GER", chat, initiative=Initiative("GER", None, per_month=0))
+    w.log.post("person", "GER", "Leave Poland alone.")
+    result = ger.tick()["chat"]
+    assert [(m.message.to, m.message.text) for m in result.sent] == [("person", "No.")]
+    assert result.refused == []
+
+
+def test_323_only_lines_really_sent_use_the_budget(tmp_path, monkeypatch):
+    # A line chat_policy refuses (here: every line, as if the pair cap were hit) must not use up
+    # the month, or a country can spend its whole budget and say nothing.
+    w = World(tmp_path, monkeypatch, person="ENG", llm=("GER",))
+
+    def plan(text, session, **_):
+        return {"rules": [], "summary": "hold", "messages": [
+            {"to": "ITA", "text": "Join me."}, {"to": "HUN", "text": "Need help?"}]}
+
+    init = Initiative("GER", None, per_month=2, gap_s=0)
+    ger = w.responder("GER", quiet, plan, initiative=init)
+    from hoi4_harness.chat import Refused
+
+    monkeypatch.setattr(ger.chat, "send_many", lambda tag, msgs, *a, **k: [
+        Refused(m["to"], m["text"], "pair limit") for m in msgs])
+    for _ in range(3):
+        ger.queue_plan("check")
+        result = ger.run_pending_job()
+        assert result.sent == [] and {r.reason for r in result.refused} == {"pair limit"}
+    assert init.month_left(ger._date()) == 2 and init.sent == []
+
+
+def test_323_concurrent_senders_cannot_both_pass_the_gap(tmp_path, monkeypatch):
+    # The speak, plan-job and chat threads share one Initiative. Two of them sending at once must
+    # not both pass the gap and per-turn checks.
+    w = World(tmp_path, monkeypatch, person="ENG", llm=("GER",))
+    init = Initiative("GER", tmp_path, per_turn=2, gap_s=60)
+    ger = w.responder("GER", quiet, initiative=init)
+    from hoi4_harness.chat import Sent
+
+    gate = threading.Barrier(2, timeout=5)
+    real_admit = init.admit
+
+    def admit(*a, **k):
+        out = real_admit(*a, **k)
+        try:
+            gate.wait(timeout=0.5)       # without the lock both threads are here at once
+        except threading.BrokenBarrierError:
+            pass
+        return out
+
+    monkeypatch.setattr(init, "admit", admit)
+    monkeypatch.setattr(ger.chat, "send_many", lambda tag, msgs, *a, **k: [
+        Sent(SimpleNamespace(to=m["to"], text=m["text"])) for m in msgs])
+    sent = []
+
+    def go(to):
+        s, _r = ger._send_own([{"to": to, "text": "a"}, {"to": to, "text": "b"}], [])
+        sent.extend(s)
+
+    threads = [threading.Thread(target=go, args=(to,)) for to in ("ITA", "HUN")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(sent) == 2 and len(init.sent) == 2
+
+
+def test_323_state_file_is_written_atomically(tmp_path, monkeypatch):
+    calls = []
+    import hoi4_harness.world_file as wf
+
+    real = wf.write_atomic
+    monkeypatch.setattr(wf, "write_atomic", lambda path, text, *a: calls.append(path) or real(path, text))
+    i = Initiative("GER", tmp_path)
+    i.record(["POL"], "1939-09-01")
+    assert calls == [tmp_path / "initiative.json"]
+    assert Initiative("GER", tmp_path).month_left("1939-09-02") == ini.PER_MONTH - 1
 
 
 # --- the prompts ------------------------------------------------------------------------------------

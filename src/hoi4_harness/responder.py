@@ -577,8 +577,13 @@ class Responder:
         next prompt carries."""
         from .chat import Refused
 
-        kept, held = self.initiative.admit(messages or [], self._date(), replies_to)
-        sent, refused = self._send(kept)
+        date = self._date()
+        # One lock across admit, send and record: the speak, plan-job and chat threads all send
+        # through here, and only a line the channel really sent uses up the budget.
+        with self.initiative.lock:
+            kept, held = self.initiative.admit(messages or [], date, replies_to)
+            sent, refused = self._send(kept)
+            self.initiative.record([s.message.to for s in sent], date, replies_to)
         refused += [Refused(to, text, reason) for to, text, reason in held]
         self.feedback += [f"to {r.to}: {r.reason}" for r in refused]
         return sent, refused
