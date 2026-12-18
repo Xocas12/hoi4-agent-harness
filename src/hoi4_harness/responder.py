@@ -67,6 +67,14 @@ TREE_MIN_S = 1.0
 TICK_S = 1.0
 #: The reasons one queued plan job keeps; later ones are counted, and the situation lists them all.
 MAX_REASONS = 12
+#: ``<run_dir>/timeline.jsonl``: wall-clock marks of the reaction loop (alerts, wake, plan turn
+#: start, decision, applied, probe acks), read by scripts/live_check.py's speed test.
+TIMELINE_FILE = "timeline.jsonl"
+#: ``<run_dir>/probe-ops.jsonl``: harmless ops (``echo``) the rig asks this responder to post
+#: through its live channel, one JSON object per line with an ``id``; answered in the timeline.
+PROBE_OPS_FILE = "probe-ops.jsonl"
+#: The only ops a probe may ask for: they change nothing in the game.
+PROBE_OPS = ("echo", "noop")
 HOLDING_LINE = "Give me a moment, I'm looking into it and will answer properly shortly."
 
 _EVT = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|kind=(?P<k>\d+)")
@@ -202,6 +210,8 @@ class Responder:
         self._consumer: threading.Thread | None = None
         self._tier_sid: dict[str, object] = {}
         self._stopping = threading.Event()
+        self._probe_offset = 0
+        self._probe_lock = threading.Lock()
         self.tree_dir.mkdir(parents=True, exist_ok=True)
         self.run_dir.mkdir(parents=True, exist_ok=True)
         compile_fn = self._compile
@@ -354,6 +364,66 @@ class Responder:
 
     def _date(self) -> str | None:
         return getattr(self.news, "date", None)
+
+    def mark(self, kind: str, **fields) -> None:
+        """One wall-clock mark in ``<run_dir>/timeline.jsonl`` (never raises)."""
+        row = {"ts": round(time.time(), 3), "tag": self.tag, "kind": kind, "date": self._date(), **fields}
+        try:
+            with self._probe_lock, (self.run_dir / TIMELINE_FILE).open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, default=str) + "\n")
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def probe_ops(self) -> list[dict]:
+        """New rows of ``probe-ops.jsonl``: each is posted (in a thread) through the live channel
+        and its ack, or why not, marked as ``probe_ack``. Only PROBE_OPS are ever posted."""
+        path = self.run_dir / PROBE_OPS_FILE
+        try:
+            with path.open("rb") as handle:
+                handle.seek(self._probe_offset)
+                data = handle.read()
+        except OSError:
+            return []
+        end = data.rfind(b"\n")
+        if end < 0:
+            return []
+        self._probe_offset += end + 1
+        rows = []
+        for line in data[:end].decode("utf-8", "replace").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and str(row.get("tag", self.tag)).upper() == self.tag:
+                rows.append(row)
+        for row in rows:
+            self.mark("probe_seen", id=row.get("id"), op=row.get("op"))
+            if self.threaded:
+                threading.Thread(target=self._post_probe, args=(row,), daemon=True,
+                                 name=f"probe-op-{self.tag}").start()
+            else:
+                self._post_probe(row)
+        return rows
+
+    def _post_probe(self, row: dict) -> None:
+        op = str(row.get("op") or "echo")
+        if op not in PROBE_OPS:
+            self.mark("probe_ack", id=row.get("id"), op=op, ok=False, why=f"{op} is not a probe op")
+            return
+        why = self.delivery.why_not_live()
+        if why is not None:
+            self.mark("probe_ack", id=row.get("id"), op=op, ok=False, why=why)
+            return
+        sent = time.time()
+        try:
+            got = self.delivery.session.post(self.tag, op, {}, timeout_s=self.delivery.timeout_s)
+        except Exception as exc:  # noqa: BLE001 - a probe never stops the responder
+            self.mark("probe_ack", id=row.get("id"), op=op, ok=False, sent=sent,
+                      why=f"{type(exc).__name__}: {exc}")
+            return
+        self.mark("probe_ack", id=row.get("id"), op=op, sent=round(sent, 3), result=type(got).__name__,
+                  ok=getattr(got, "ok", None) == 1, wall_s=getattr(got, "wall_s", None),
+                  game_hours=getattr(got, "game_hours", None), seq=getattr(got, "seq", None))
 
     def _push(self, text: str, kind: str, severity: str = "info", audience: str = "spectate") -> None:
         try:
@@ -678,6 +748,8 @@ class Responder:
             + "\n\nThe chat (newest last):\n" + ("\n".join(self._history()) or "(empty)")
             + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}")
         images = self._images()
+        self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
+                  alerts=[getattr(a, "ident", "") for a in job.alerts[:12]])
         try:
             # Tier A is cut for the process that answers: a month change between building it and
             # ask would otherwise start a fresh process and hand it only the diff.
@@ -691,6 +763,8 @@ class Responder:
             self._tier_after("plan", None, failed=True)
             raise
         self._tier_after("plan", reply)
+        self.mark("decided", timed_out=bool(getattr(reply, "timed_out", False)),
+                  error=bool(getattr(reply, "is_error", False)), seconds=getattr(reply, "elapsed_s", None))
         self.turns.append({"role": "plan", "prompt": prompt, "reasons": list(job.reasons),
                            "timed_out": getattr(reply, "timed_out", False)})
         if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
@@ -706,6 +780,7 @@ class Responder:
         calls = [f"{name}: {'refused' if out.is_error else 'ok'}" for name, _a, out in self.plan_host.calls
                  if name not in ("plan", "look")]
         result.applied = self.apply(self.plan_host, "plan job")
+        self.mark("applied", applied=[str(a)[:160] for a in (result.applied or [])][:12])
         if answer.get("summary"):
             with self._plan_lock:
                 self.plan = {**self.plan, "summary": str(answer["summary"])}
@@ -839,6 +914,8 @@ class Responder:
         """Alerts from the fast path's lanes: debounce, tell the spectators, queue the plan job
         now; an urgent one also asks the tick for a speak-first turn (``kick``)."""
         notes = [a for a in alerts if a.severity < alerts_mod.WAKE]
+        if alerts:
+            self.mark("alerts", idents=[a.ident for a in alerts][:20], fast=True)
         for a in notes:
             self._push(f"{self.tag}: {a.text}", a.kind, "info", "spectate")
         with self._wake_lock:
@@ -848,6 +925,7 @@ class Responder:
             urgent = [a for a in woke if a.severity >= alerts_mod.URGENT or a.kind == "relations"]
             self._urgent += urgent
         if woke:
+            self.mark("wake", idents=[a.ident for a in woke][:20], fast=True)
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,
                            "urgent" if a.severity >= alerts_mod.URGENT else "warn", "spectate")
@@ -901,6 +979,11 @@ class Responder:
                              and not any(a is w for w in woke)])
             fast_urgent, self._urgent = self._urgent, []
         out["woke"] = woke
+        if found:
+            self.mark("alerts", idents=[a.ident for a in found][:20])
+        if woke:
+            self.mark("wake", idents=[a.ident for a in woke][:20])
+        self.probe_ops()
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,
