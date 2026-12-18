@@ -24,11 +24,20 @@ mode; exclusive fullscreen hides every other window.
 Messages go through chat.py, the same files ``hoi4-harness chat`` and the baked plan's
 ``--chat`` read and write. Unread markers persist in ``overlay_seen.json``. Nothing is typed into
 the game, ever.
+
+An overlay ends with its session (#374): play-ai passes ``--parent-pid`` (the overlay exits once
+that process is gone) and its ``pids.json`` (the overlay follows only that session's game). The
+overlay follows one game, the first window it attaches to, never another HOI4 window that shows
+up later; in a session it exits when that game exits. Started by hand, it may move to a game
+started again, but once no game window has been there for ``LINGER_S`` it exits.
 """
 
 from __future__ import annotations
 
+import json
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,6 +53,11 @@ COLUMN = 150
 #: (clear of the game's bottom-left army and event bars at 1080p and below).
 MARGIN_X, MARGIN_BOTTOM = 14, 190
 GAME_TITLE = "Hearts of Iron IV"
+#: A hand-started overlay waits this long for a game after its game window has gone (#374).
+LINGER_S = 600.0
+#: In a session, how long the overlay waits for its pids.json to name a relaunch after its game
+#: exits (the list is refreshed every 2 s, play-ai looks for a game every 5 s; #374).
+RELAUNCH_GRACE_S = 20.0
 
 # HOI4's own palette: dark olive panels, brass borders, parchment text.
 BG, PANEL, BORDER, TEXT, DIM, THEIRS, MINE = ("#14150f", "#1f2118", "#a88d4f", "#e6dcc3",
@@ -242,6 +256,93 @@ def start_channel(arg: str | None) -> str:
     return arg.strip().upper() if len(arg.strip()) == 3 else arg.strip()
 
 
+class Lifetime:
+    """Which game window the overlay follows, and when it should end (#374). Pure: the probes
+    come in from outside.
+
+    ``parent_alive``: None when started by hand, else whether the session's process (play-ai)
+    still runs. ``session_games``: the live game PIDs of the session's pids.json (#354), or None.
+    ``alive(pid)``: whether a process still runs. ``step`` takes the HOI4 windows on screen as
+    (hwnd, pid) pairs, returns the window to follow (or None), and sets ``reason`` once the
+    overlay should exit."""
+
+    def __init__(self, *, parent_alive: Callable[[], bool] | None = None,
+                 session_games: Callable[[], list[int]] | None = None,
+                 alive: Callable[[int], bool] = lambda pid: True,
+                 clock: Callable[[], float] = time.monotonic, linger_s: float = LINGER_S):
+        self.parent_alive, self.session_games, self.alive = parent_alive, session_games, alive
+        self.clock, self.linger_s = clock, float(linger_s)
+        self.pid: int | None = None              # the game process followed, once bound
+        self.gone_since: float | None = None
+        self.reason: str | None = None
+
+    @property
+    def session(self) -> bool:
+        return self.parent_alive is not None
+
+    def pick(self, windows: list[tuple[int, int]]) -> tuple[int, int] | None:
+        """A game window this overlay may follow: with a session pid file, only a game it lists
+        as live (none listed yet: none, not whichever HOI4 window is there); otherwise the first."""
+        if self.session_games is not None:
+            allowed = set(self.session_games() or [])
+            windows = [w for w in windows if w[1] in allowed]
+        return windows[0] if windows else None
+
+    def _bind(self, found: tuple[int, int]) -> int:
+        self.pid, self.gone_since = found[1], None
+        self.alive(self.pid)            # the process handle is taken now, while its window is up
+        return found[0]
+
+    def step(self, windows: list[tuple[int, int]]) -> int | None:
+        if self.reason:
+            return None
+        if self.parent_alive is not None and not self.parent_alive():
+            self.reason = "the session that started this overlay has ended"
+            return None
+        if self.pid is None:                     # not attached yet: wait for a game
+            found = self.pick(windows)
+            return self._bind(found) if found else None
+        for hwnd, pid in windows:
+            if pid == self.pid:
+                self.gone_since = None
+                return hwnd
+        if self.alive(self.pid):                 # still running, no window this moment
+            return None
+        gone = self.pid
+        if self.gone_since is None:
+            self.gone_since = self.clock()
+        if self.session:                         # a relaunch the session lists, else the end
+            if self.session_games is not None:
+                found = self.pick(windows)
+                if found and found[1] != gone:
+                    return self._bind(found)
+                # A relaunch the list already names, its window not up yet: wait for it. Not
+                # named yet: the list is refreshed every few seconds, so wait a little.
+                if any(p != gone and self.alive(p) for p in self.session_games() or []):
+                    return None
+                if self.clock() - self.gone_since < RELAUNCH_GRACE_S:
+                    return None
+            self.reason = f"its game (pid {gone}) has exited"
+            return None
+        if self.clock() - self.gone_since >= self.linger_s:
+            self.reason = f"no game window for {self.linger_s / 60:.0f} min after its game closed"
+            return None
+        found = self.pick(windows)
+        return self._bind(found) if found else None
+
+
+def read_session_games(path: Path) -> list[int]:
+    """The live game PIDs of a session's pids.json (session_pids.GamePids rows)."""
+    try:
+        rows = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    return [int(r["pid"]) for r in rows if isinstance(r, dict) and r.get("role", "game") == "game"
+            and r.get("status") == "live" and isinstance(r.get("pid"), int)]
+
+
 # --- Windows -------------------------------------------------------------------------------
 
 
@@ -253,10 +354,11 @@ class Win:  # pragma: no cover - needs Windows
         self.ct, self.wt = ctypes, wintypes
         self.user32 = ctypes.windll.user32
 
-    def find_game(self) -> int | None:
-        """The game's top-level window. Its title carries the renderer ("Hearts of Iron IV
-        (DirectX 11)"), so it is matched by prefix, not exactly (live 12-16)."""
-        found: list[int] = []
+    def find_games(self) -> list[tuple[int, int]]:
+        """Every visible game window, as (hwnd, the pid of the process that owns it). Its title
+        carries the renderer ("Hearts of Iron IV (DirectX 11)"), so it is matched by prefix, not
+        exactly (live 12-16)."""
+        found: list[tuple[int, int]] = []
         ct, user32 = self.ct, self.user32
         proc = ct.WINFUNCTYPE(ct.c_bool, self.wt.HWND, self.wt.LPARAM)
 
@@ -265,12 +367,29 @@ class Win:  # pragma: no cover - needs Windows
                 buf = ct.create_unicode_buffer(256)
                 user32.GetWindowTextW(hwnd, buf, 256)
                 if is_game_title(buf.value):
-                    found.append(int(hwnd))
-                    return False
+                    pid = self.wt.DWORD()
+                    user32.GetWindowThreadProcessId(hwnd, ct.byref(pid))
+                    found.append((int(hwnd), int(pid.value)))
             return True
 
         user32.EnumWindows(proc(visit), 0)
-        return found[0] if found else None
+        return found
+
+    def process_alive(self, pid: int) -> bool:
+        """Whether ``pid`` still runs. The handle is kept, so a PID Windows hands to a new process
+        after this one exits is not mistaken for it."""
+        handles = self.__dict__.setdefault("_handles", {})
+        kernel32 = self.ct.windll.kernel32
+        kernel32.OpenProcess.restype = self.wt.HANDLE
+        kernel32.WaitForSingleObject.argtypes = [self.wt.HANDLE, self.wt.DWORD]
+        if pid not in handles:
+            SYNCHRONIZE, QUERY_LIMITED = 0x00100000, 0x1000
+            handles[pid] = kernel32.OpenProcess(SYNCHRONIZE | QUERY_LIMITED, False, int(pid))
+        handle = handles[pid]
+        if not handle:
+            return False
+        WAIT_TIMEOUT = 0x102
+        return kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
 
     def rect(self, hwnd: int) -> Rect | None:
         r = self.wt.RECT()
@@ -332,10 +451,13 @@ class Win:  # pragma: no cover - needs Windows
 
 
 class Overlay:  # pragma: no cover - needs a display
-    def __init__(self, model: ChatModel, win: Win, channel: str = GLOBAL):
+    def __init__(self, model: ChatModel, win: Win, channel: str = GLOBAL,
+                 lifetime: Lifetime | None = None):
         import tkinter as tk
 
         self.tk, self.model, self.win = tk, model, win
+        self.lifetime = lifetime or Lifetime(alive=win.process_alive)
+        self.game: int | None = None             # the window followed (Lifetime binds it)
         self.current = channel
         self.expanded: set[int] = set()
         self.folded = False
@@ -412,6 +534,7 @@ class Overlay:  # pragma: no cover - needs a display
 
         # Folded until the game's clock moves: the open panel covers the Load screen (#366).
         self.start = StartFold()
+        self.game = self.lifetime.step(self.win.find_games())   # tick() ends it if it must
         self.set_folded(True, by_hand=False)     # placed on the game window when there is one
         if not self.placed:
             root.update_idletasks()
@@ -512,9 +635,8 @@ class Overlay:  # pragma: no cover - needs a display
     def back_to_game(self) -> None:
         self.typing = False
         self._show_hint()
-        game = self.win.find_game()
-        if game:
-            self.win.activate(game)
+        if self.game:
+            self.win.activate(self.game)
 
     # --- the loop ----------------------------------------------------------------------
 
@@ -573,7 +695,7 @@ class Overlay:  # pragma: no cover - needs a display
             model.mark_read(self.current)
 
     def place(self) -> None:
-        game = self.win.find_game()
+        game = self.game
         rect = self.win.rect(game) if game else None
         if rect is None:
             return
@@ -589,7 +711,11 @@ class Overlay:  # pragma: no cover - needs a display
 
     def tick(self) -> None:
         try:
-            game = self.win.find_game()
+            game = self.game = self.lifetime.step(self.win.find_games())
+            if self.lifetime.reason:             # the overlay ends with its session (#374)
+                print(f"chat overlay: exiting: {self.lifetime.reason}", file=sys.stderr)
+                self.root.destroy()
+                return
             if game and game != getattr(self, "owner", None):
                 inner = int(self.root.winfo_id())
                 self.win.attach(int(self.win.user32.GetParent(inner)) or inner, game)
@@ -621,9 +747,11 @@ class Overlay:  # pragma: no cover - needs a display
 
 
 def run(tag: str | None = None, chat_path: Path | None = None,
-        spectate: bool | None = None) -> int:  # pragma: no cover - display
+        spectate: bool | None = None, parent_pid: int | None = None,
+        pid_file: Path | None = None, linger_s: float = LINGER_S) -> int:  # pragma: no cover - display
     """``tag``: the channel to open on (None or "global": Everyone). ``spectate``: None reads
-    HOI4_CHAT_SPECTATE (play_session sets it for ``--spectate``)."""
+    HOI4_CHAT_SPECTATE (play_session sets it for ``--spectate``). ``parent_pid``: exit once that
+    process is gone; ``pid_file``: follow only that session's game (#374)."""
     if sys.platform != "win32":
         print("chat-overlay: the overlay follows the game window with Windows calls; use "
               "hoi4-harness chat-gui elsewhere", file=sys.stderr)
@@ -631,7 +759,14 @@ def run(tag: str | None = None, chat_path: Path | None = None,
     from .chat_gui import default_model
 
     model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json")
-    overlay = Overlay(model, Win(), start_channel(tag))
+    win = Win()
+    parent_alive = None
+    if parent_pid:
+        win.process_alive(parent_pid)            # the handle is taken now, while it surely runs
+        parent_alive = lambda: win.process_alive(parent_pid)  # noqa: E731
+    lifetime = Lifetime(parent_alive=parent_alive, alive=win.process_alive, linger_s=linger_s,
+                        session_games=(lambda: read_session_games(pid_file)) if pid_file else None)
+    overlay = Overlay(model, win, start_channel(tag), lifetime)
     overlay.root.mainloop()
     return 0
 

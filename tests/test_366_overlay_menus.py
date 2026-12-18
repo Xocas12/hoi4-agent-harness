@@ -165,8 +165,11 @@ class _Win:
     def __init__(self):
         self.front = 1
 
-    def find_game(self):
-        return 1
+    def find_games(self):
+        return [(1, 100)]
+
+    def process_alive(self, pid):
+        return True
 
     def rect(self, hwnd):
         return Rect(0, 0, 1920, 1080)
