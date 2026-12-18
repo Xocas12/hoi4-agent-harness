@@ -1085,6 +1085,9 @@ def normalise_order(order: dict, index) -> dict:
     if name.startswith("steer_") and args.get("id"):
         area = name.removeprefix("steer_")
         args["id"] = steering.normalise(area, str(args.get("kind")), str(args["id"]))
+        spec = steering.spec_for(area, str(args.get("kind")))
+        if spec is not None and spec.source == "tag":
+            args["id"] = str(args["id"]).strip().upper()
     return {**order, "arguments": args}
 
 

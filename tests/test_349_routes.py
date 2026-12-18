@@ -77,6 +77,9 @@ def test_349_steer_production_infantry_and_min_factories_encode(ger):
     _n, (_op, numbers) = encode(ger, {"name": "steer_production",
                                       "arguments": {"kind": "military_share", "level": "more"}})
     assert tables.value("steer.pairs", numbers[0]) == "production.military_share:-"
+    _n, (_op, numbers) = encode(ger, {"name": "steer_market",
+                                      "arguments": {"kind": "buy_from", "id": "sov", "level": "more"}})
+    assert tables.value("steer.pairs", numbers[0]) == "market.buy_from:SOV"
 
 
 @needs_game
