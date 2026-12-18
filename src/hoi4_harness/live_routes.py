@@ -184,53 +184,111 @@ def channel_on() -> bool:
     return _CHANNEL["on"]
 
 
-_LEVER_LINE = re.compile(r"^(\s*-?\s*Levers?: )(.*)$")
+#: A ``Levers:`` / ``Lever:`` list: at the start of a line or after text (dlc/decisions_missions.md:
+#: "Decisions taken so far: 3. Lever: take_decision ...").
+_LEVER_LINE = re.compile(r"^(\s*-?\s*|.*?[.;:]\s+)(Levers?: )(.*)$")
+#: A ``## Levers`` heading: its ``- `` bullets are levers too (spy, air and navy pages).
+_LEVER_HEADING = re.compile(r"^\s*#+\s*Levers?\b")
+_HEADING = re.compile(r"^\s*#")
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
 
-def _split_top(text: str) -> list[str]:
-    """``text`` cut at the commas and semicolons outside parentheses."""
+def _split_top(text: str, seps: str = ",;") -> list[str]:
+    """``text`` cut at ``seps`` outside parentheses and braces."""
     out, depth, start = [], 0, 0
     for i, ch in enumerate(text):
-        if ch == "(":
+        if ch in "({[":
             depth += 1
-        elif ch == ")":
+        elif ch in ")}]":
             depth = max(depth - 1, 0)
-        elif ch in ",;" and depth == 0:
+        elif ch in seps and depth == 0:
             out.append(text[start:i])
             start = i + 1
     out.append(text[start:])
     return [p.strip() for p in out if p.strip()]
 
 
+def _head_kinds(item: str, kinds: set[str]) -> list[str]:
+    """The order kinds an item offers: its first word when that is a kind, and the kinds named
+    with it before the item's arguments or text (``set_region_order / steer_navy: ...``)."""
+    head = re.split(r"[:{(]", item, maxsplit=1)[0]
+    words = _WORD.findall(head.replace("`", ""))
+    if not words or words[0] not in kinds:
+        return []
+    return [w for w in words if w in kinds]
+
+
+def _filter_items(items: list[str], kinds: set[str]) -> tuple[list[str], list[str]]:
+    """``(kept, gone)``: an item whose kinds are all hidden goes; one that mixes live and hidden
+    kinds stays and its hidden kinds are named as gone too."""
+    kept, gone = [], []
+    for item in items:
+        offered = _head_kinds(item, kinds)
+        hidden_ = [k for k in offered if not is_live(k)]
+        if hidden_ and len(hidden_) == len(offered):
+            gone += hidden_
+            continue
+        gone += hidden_
+        kept.append(item)
+    return kept, gone
+
+
+def _merge_prose(parts: list[str], kinds: set[str]) -> list[str]:
+    """Parts of a bullet cut at ``;``: one that does not start with an order kind is the
+    previous one's text, not an item of its own."""
+    out: list[str] = []
+    for part in parts:
+        first = _WORD.match(part.replace("`", ""))
+        if out and not (first and first.group(0) in kinds):
+            out[-1] = f"{out[-1]}; {part}"
+        else:
+            out.append(part)
+    return out
+
+
 def filter_levers(text: str, kinds=None) -> str:
-    """``text`` (a page) with the order kinds that have no live route taken out of its
-    ``Levers:`` / ``Lever:`` lines, and the reason named, so a page never offers what the channel
-    refuses. ``kinds``: the known order kinds (tools.kinds); a word that is not one stays."""
+    """``text`` (a page) with the order kinds that have no live route taken out of what it offers,
+    and the reason named, so a page never offers what the channel refuses. Two shapes are levers:
+    a ``Levers:`` / ``Lever:`` list (at the start of a line or after a sentence), and the ``- ``
+    bullets under a ``## Levers`` heading (#349 review: spy, air and navy pages). ``kinds``: the
+    known order kinds (tools.kinds); a word that is not one stays."""
     if kinds is None:
         from .tools import kinds as all_kinds
 
         kinds = set(all_kinds(include_refused=True))
     kinds = set(kinds)
     out = []
+    in_section = False
     for line in text.split("\n"):
-        m = _LEVER_LINE.match(line)
-        if not m:
+        if _HEADING.match(line):
+            in_section = bool(_LEVER_HEADING.match(line))
             out.append(line)
             continue
-        head, body = m.group(1), m.group(2)
-        tail = "." if body.rstrip().endswith(".") else ""
-        kept, gone = [], []
-        for item in _split_top(body.rstrip().rstrip(".")):
-            word = item.split()[0].strip("`") if item.split() else ""
-            if word in kinds and not is_live(word):
-                gone.append(word)
-            else:
-                kept.append(item)
+        bullet = re.match(r"^(\s*-\s+)(.*)$", line) if in_section else None
+        m = None if bullet else _LEVER_LINE.match(line)
+        if bullet:
+            lead, body = bullet.group(1), bullet.group(2)
+            tail = "." if body.rstrip().endswith(".") else ""
+            kept, gone = _filter_items(_merge_prose(_split_top(body.rstrip().rstrip("."), ";"),
+                                                    kinds), kinds)
+            sep = "; "
+        elif m:
+            lead, body = m.group(1) + m.group(2), m.group(3)
+            tail = "." if body.rstrip().endswith(".") else ""
+            kept, gone = _filter_items(_split_top(body.rstrip().rstrip(".")), kinds)
+            sep = ", "
+        else:
+            out.append(line)
+            continue
         if not gone:
             out.append(line)
             continue
         names = ", ".join(dict.fromkeys(gone))
-        note = f"not while the game runs: {names} (no live route)"
-        out.append(f"{head}{', '.join(kept)}{tail} ({note})" if kept else
-                   f"{head}none while the game runs ({names}: no live route)")
+        if kept:
+            out.append(f"{lead}{sep.join(kept)}{tail} (not while the game runs: {names}; no "
+                       "live route)")
+        elif bullet:
+            out.append(f"{lead}not while the game runs: {names} (no live route)")
+        else:
+            out.append(f"{lead}none while the game runs ({names}: no live route)")
     return "\n".join(out)

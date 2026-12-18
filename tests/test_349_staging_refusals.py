@@ -264,3 +264,107 @@ def test_349_chat_once_does_not_promise_a_relaunch_when_the_channel_is_on(tmp_pa
     log.post("person", "GER", "and now")
     baked.chat_once(client, FakeChannel(), chat, "GER", "POL", {"rules": []}, None)
     assert "next time the game is launched" in client.asked[-1]
+
+
+# --- review of #383: what the rendered pages offer, and provinces only occupied -------------------
+
+
+def _offered(page: str) -> set[str]:
+    """The hidden kinds a filtered page still offers: a word of a lever line or a ``## Levers``
+    bullet, outside the notes the filter adds."""
+    import re
+
+    known = set(tools.kinds(include_refused=True))
+    offered, section = set(), False
+    for line in page.split("\n"):
+        if line.lstrip().startswith("#"):
+            section = line.lstrip("# ").startswith("Lever")
+            continue
+        if not ((section and line.lstrip().startswith("- ")) or re.search(r"\bLevers?: ", line)):
+            continue
+        line = re.sub(r"\(not while the game runs: [^)]*\)|not while the game runs: [a-z_, ]+"
+                      r"|none while the game runs \([^)]*\)", "", line)
+        offered |= {w for w in re.findall(r"[a-z_]+", line) if w in known and not live_routes.is_live(w)}
+    return offered
+
+
+def _rendered_pages(monkeypatch) -> dict[str, str]:
+    import test_t9a_navy_air as t9a
+    import test_t9b_spy_dlc as t9b
+    from hoi4_harness import air_page, dlc_page, navy_page, spy_page
+
+    monkeypatch.setattr(air_navy, "region_map", lambda index: (t9a.PROVINCES, t9a.NAMES, t9a.SEA))
+    air_navy._PICTURE.clear()
+    pages = {"espionage": spy_page.render(t9b._ctx(t9b.SPY_SAVE)),
+             "decisions": dlc_page.decisions_page(t9b._ctx(t9b.DLC_SAVE, tag="TST")),
+             "air": air_page.render(t9a.ctx()), "navy": navy_page.render(t9a.ctx())}
+    for name, page in pages.items():
+        assert "Lever" in page, name
+    return pages
+
+
+def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
+    """Review of #383: the spy page's ``## Levers`` bullets (spy_mission, spy_operation,
+    take_decision), the air page's (steer_air) and the decisions page's mid-line "Lever:
+    take_decision" reached the model unfiltered."""
+    pages = _rendered_pages(monkeypatch)
+    raw = {name: _offered(page) for name, page in pages.items()}
+    assert {"spy_mission", "spy_operation", "take_decision"} <= raw["espionage"]
+    assert "steer_air" in raw["air"] and "take_decision" in raw["decisions"]
+    for name, page in pages.items():
+        out = live_routes.filter_levers(page)
+        assert _offered(out) == set(), (name, _offered(out))
+    spy = live_routes.filter_levers(pages["espionage"])
+    assert "- not while the game runs: spy_mission (no live route)" in spy
+    assert "- recruit_operative: recruit as soon as" in spy
+    air = live_routes.filter_levers(pages["air"])
+    assert "- set_region_order air_superiority (not while the game runs: steer_air; no live route)" in air
+    assert "- air_mission {mission, region, level more|much_more|avoid|clear}: raises" in air
+    navy = live_routes.filter_levers(pages["navy"])
+    assert "- coast_defense {region, level} (not while the game runs: naval_blockade" in navy
+    dec = live_routes.filter_levers(pages["decisions"])
+    assert "Decisions taken so far: " in dec and "Lever: none while the game runs (take_decision" in dec
+
+
+class _Index:
+    def __init__(self, owners):
+        self.states = {str(i): SimpleNamespace(owner=tag, provinces=[str(p) for p in provs],
+                                               owner_changes=())
+                       for i, (tag, provs) in enumerate(owners, 1)}
+
+
+def test_349_an_occupied_province_the_game_refuses_is_not_promised_for_a_relaunch():
+    """Review of #383: the domain now holds POL's provinces, but the compiled leaf builds only
+    ``if is_owned_by = GER``. An occupied Polish province encodes, the game acks ok=2, and the
+    model must not hear "goes into the plan: it takes effect at the next launch"."""
+    from hoi4_harness import memchannel
+
+    order = {"name": "queue_province_building",
+             "arguments": {"province": 11, "building": "supply_hub", "count": 1}}
+    delivery = baked.Delivery("GER", index=_Index([("GER", [1, 2]), ("POL", [10, 11])]))
+    refused = memchannel.Ack(seq=1, op=mb_ops.OP_PROVINCE_BUILDING, args=(11, 1, 1), ok=2,
+                             wall_s=0.3, game_hours=4)
+    out, why, final = delivery._outcome("queue_province_building", refused, order)
+    assert final and out.ok is False and out.guard is True
+    assert "takes effect at the next launch" not in out.text and "goes into the plan" not in out.text
+    assert "owns" in out.text and "peace" in out.text and "not GER's at launch" in out.text
+    own = {**order, "arguments": {**order["arguments"], "province": 2}}
+    out_own, _why, _ = delivery._outcome("queue_province_building", refused, own)
+    assert out_own.ok is False and "no free slot" in out_own.text
+    assert "takes effect at the next launch" not in out_own.text
+    # other kinds keep the plan wording
+    other, _w, _f = delivery._outcome("set_front_order", refused, {"name": "set_front_order"})
+    assert other.ok is True and other.guard is True
+
+
+@needs_game
+def test_349_a_polish_province_leaf_is_guarded_by_ownership():
+    """The premise of the test above, on the real compile: a leaf for a Polish province in GER's
+    table builds only if GER owns it, so occupation alone gets ok=2."""
+    channel = baked.offline_channel(INSTALL, "GER")
+    polish = sorted(mb_ops._own_provinces(channel.index, "POL")
+                    - mb_ops._own_provinces(channel.index, "GER"))[0]
+    got = baked.compile_order("GER", {"name": "queue_province_building", "arguments": {
+        "province": polish, "building": "supply_hub", "count": 1}}, channel)
+    assert got.get("accepted"), got
+    assert "is_owned_by = GER" in "\n".join(got.get("lines") or [])

@@ -318,7 +318,8 @@ ACTIONS += [
             "coastal_fortification, naval_base (a port province) or supply_hub. Province ids are "
             "on inspect_world view=state. It queues construction that your civilian factories "
             "then build, under the game's own slot rule for that province (what is already "
-            "queued counts); count is the levels (1 to 10). Railways are not offered: they run "
+            "queued counts); count is the levels (1 to 10). Only in a province you own: one you "
+            "occupy is yours once a peace hands it over. Railways are not offered: they run "
             "between two provinces on a path the screen picks."
         ),
         parameters=_schema(

@@ -1027,7 +1027,10 @@ def province_domain(index, tag: str, *, person: str | None = None,
     about: GER's supply hubs in Poland, rehearsal 1), the tags the plan's directives name, then
     the countries that share a strategic region with ``tag``, most shared provinces first (a
     country that does not fit whole is skipped, a smaller one after it may still fit). A province
-    of a country left out is refused live and named as gained after launch."""
+    of a country left out is refused live and named as gained after launch. Being in the domain
+    only lets the order encode: the compiled leaf still builds only ``if is_owned_by = <tag>``,
+    so a province occupied but not handed over at a peace is refused by the game (Ack ok=2) and
+    Delivery says so instead of promising a relaunch (#349 review)."""
     tag = tag.upper()
     own = _own_provinces(index, tag)
     order: list[str] = []

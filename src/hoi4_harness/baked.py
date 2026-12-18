@@ -439,7 +439,7 @@ class Delivery:
             result = self.session.deliver_order(self.tag, order, timeout_s=self.timeout_s)
         except Exception as exc:  # noqa: BLE001
             result = memchannel.NotReady(f"{type(exc).__name__}: {exc}")
-        out, why, _final = self._outcome(name, result)
+        out, why, _final = self._outcome(name, result, order)
         return self._done(order, out, why)
 
     # --- the queue (#349) ----------------------------------------------------------------------
@@ -453,7 +453,7 @@ class Delivery:
             # Ready and nothing ahead: the drainer posts it now; wait a little for the ack.
             result = self.queue.wait(item, self.quick_s)
             if result is not None:
-                return self._settled.pop(item.id, None) or self._outcome(name, result)[0]
+                return self._settled.pop(item.id, None) or self._outcome(name, result, order)[0]
         state = why or "posting"
         age = self._channel_age()
         text = (f"{name} queued: goes live when the channel is ready ({state}"
@@ -471,7 +471,7 @@ class Delivery:
         except Exception:  # noqa: BLE001
             return None
 
-    def _outcome(self, name: str, result) -> tuple[Delivered, str, bool]:
+    def _outcome(self, name: str, result, order: dict | None = None) -> tuple[Delivered, str, bool]:
         """``(Delivered, why, final)``: final False = a transient failure (retry when queued)."""
         from . import memchannel
 
@@ -480,6 +480,9 @@ class Delivery:
                 hours = f", {result.game_hours} game hour(s)" if result.game_hours is not None else ""
                 return Delivered("live", True, text=f"{name} delivered live: the game ran it "
                                  f"(ack after {result.wall_s:.1f} s{hours})"), "", True
+            if result.ok == 2 and name == "queue_province_building":
+                out, why = self._province_refused(order)
+                return out, why, True
             why = ("the game's guard said no (political power, or the order's own condition)"
                    if result.ok == 2 else "the game did not know the op or one of its arguments")
             out = self._plan(name, why)
@@ -515,7 +518,7 @@ class Delivery:
                         pass
             return final
         name = str((item.order or {}).get("name") or "?")
-        out, why, final = self._outcome(name, result)
+        out, why, final = self._outcome(name, result, item.order)
         if not final:
             return False
         self._row(item.order, out, why, channel="dequeued", item=item)
@@ -548,6 +551,35 @@ class Delivery:
     def close(self) -> None:
         if self.queue is not None:
             self.queue.stop()
+
+    def _province_refused(self, order: dict | None) -> tuple[Delivered, str]:
+        """The game's guard refused a province building (Ack ok=2). The compiled leaf builds only
+        ``if is_owned_by = <tag>`` and a slot is free, and the live table also holds the person's
+        and the neighbours' provinces (mb_ops.province_domain): one of those is owned only after
+        a peace hands it over, never while it is merely occupied. Not a plan fallback that
+        "takes effect at the next launch" (play-ai never relaunches, #349 review); a live rule
+        holding it still retries once a game day (live_rules.RETRY_HOURS), which succeeds once a
+        peace transfers it."""
+        args = (order or {}).get("arguments") or {}
+        province = args.get("province")
+        own = None
+        if self.index is not None:
+            try:
+                from .mb_ops import _own_provinces
+
+                own = int(province) in _own_provinces(self.index, self.tag)
+            except Exception:  # noqa: BLE001 - no index or an odd id: the general wording
+                own = None
+        if own is False:
+            why = (f"the game refused it: it builds only in a province {self.tag} owns, and "
+                   f"province {province} was not {self.tag}'s at launch. Occupying a province "
+                   "does not make it yours; it is yours once a peace hands it over")
+        else:
+            why = (f"the game refused it: province {province} has no free slot for it, or it is "
+                   f"not {self.tag}'s (occupied provinces count only once a peace hands them over)")
+        text = (f"queue_province_building not built: {why}. It will not happen while that holds; "
+                "a live rule that fired it tries again once a game day")
+        return Delivered("plan", False, text=text, guard=True), why
 
     @staticmethod
     def _plan(name: str, why: str) -> Delivered:
