@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import alerts as alerts_mod
-from . import baked, chat_facts, tools, war_ledger
+from . import baked, chat_facts, surrender, tools, war_ledger
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import PLAYER_MAX_CHARS, REPEAT_LINES, bot_speak, drop_repeats, repeated_phrase, tidy
 from .frontreport import HISTORY_FILE as FRONT_HISTORY_FILE
@@ -238,7 +238,8 @@ DEALS = (
     "you can drop it later). Military access or docking rights: one side asks, the other accepts. "
     "Help: volunteers or lend-lease. What the game cannot do: there is no negotiated or white "
     "peace, and no border or state changes hands by agreement; a war ends only when one side "
-    "capitulates and a peace conference splits what it held. A demand for a state is a threat, "
+    "capitulates and a peace conference splits what it held (or by a Conditional Surrender, "
+    "below). A demand for a state is a threat, "
     "not a trade. Asked for any of that, say no, or bluff knowing you can't deliver. A deal you mean "
     "to keep needs a planning turn (wants_plan_change), or it never happens. Never name a "
     "directive or an order in the chat.")
@@ -620,6 +621,7 @@ class Responder:
             "setup in the chat: the others only see a player.\n"
             + UNSEEN_FACTS_RULE + "\n"
             + DEALS + "\n"
+            + surrender.system_text() + "\n"
             f"Chat: a message goes to {'person, ' if self.person else ''}global (everyone reads it), "
             "a country tag (a private line) or faction:<id> (your faction's members), at most "
             f"{PLAYER_MAX_CHARS} characters. Talk binds nothing, what you do counts; others may bluff "

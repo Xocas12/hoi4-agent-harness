@@ -588,17 +588,20 @@ class Perception:
                 elif kind in (b"war", b"divend"):
                     if _mine(raw, kend, me):
                         f = _fields(raw, kend + 1)
-                        # Only who and whether there is a front: never ``divs`` or ``surr``.
+                        # Who, whether there is a front, and the surrender progress the war
+                        # screen shows everyone (#394): never ``divs``.
                         self.ledger.line(kind.decode(), {"tag": f.get("tag", ""),
                                                          "enemy": f.get("enemy", ""),
-                                                         "border": f.get("border", "")},
+                                                         "border": f.get("border", ""),
+                                                         "surr": f.get("surr")},
                                          _iso(line_stamp or stamp or self._last_stamp))
                 elif kind == b"state" or kind == b"army":
                     if not _mine(raw, kend, me):
                         continue
                     f = _fields(raw, kend + 1)
                     if kind == b"state":
-                        self.ledger.line("state", {"tag": me}, _iso(line_stamp or stamp or self._last_stamp))
+                        self.ledger.line("state", {"tag": me, "surr": f.get("surr")},
+                                         _iso(line_stamp or stamp or self._last_stamp))
                         for key, _label, _fmt in TRACKED:
                             try:
                                 self.situation.numbers[key] = float(f[key])
@@ -792,7 +795,8 @@ class Perception:
             return 0
         f = _fields(raw, kend + 1)
         if kind == b"war":
-            f = {"tag": f.get("tag", ""), "enemy": f.get("enemy", ""), "border": f.get("border", "")}
+            f = {"tag": f.get("tag", ""), "enemy": f.get("enemy", ""), "border": f.get("border", ""),
+                 "surr": f.get("surr")}           # for the Conditional Surrender lines (#394)
         self.ledger.line(kind.decode(), f, _iso(_stamp(raw)))
         return 1
 

@@ -106,7 +106,20 @@ STRATEGIES: dict[str, tuple[tuple[str, int], ...]] = {
         "military_access", "docking_rights", "air_base_access", "call_allies")),
     "refuse_requests": tuple((f"diplo_action_acceptance:{a}", -1000) for a in (
         "military_access", "docking_rights", "air_base_access", "call_allies")),
+    # Held (#394): written only while config.SURRENDER_SWITCH is on (catalog.SURRENDER_DIRECTIVES
+    # joins AI_DIRECTIVES). UNPROVEN: no vanilla file uses target = peace_proposal; the name is the
+    # loc key's (DIPLOMACY_PEACE_PROPOSAL_*). +/-100, not 1000: the acceptance value is shown to
+    # the other side on the tooltip (DR_STRATEGY_ACCEPTANCE / _RELUCTANCE), and a +/-1000 term
+    # would tell the person the answer before the AI's own reasons (the DIPLOMACY_ACCEPT_
+    # CONDITIONAL_SURRENDER_* terms of 00_defines.lua run -20 to +20 per unit) are read. Starting
+    # values, to calibrate (docs/peace-surrender-live-tests.md, test C).
+    "offer_conditional_surrender": (("diplo_action_desire:peace_proposal", 100),),
+    "accept_surrender": (("diplo_action_acceptance:peace_proposal", 100),),
+    "refuse_surrender": (("diplo_action_acceptance:peace_proposal", -100),),
 }
+#: Directives without the Expert AI boost: a +/-10000 term would decide the answer outright and
+#: show it on the tooltip.
+NO_STRONG = frozenset({"offer_conditional_surrender", "accept_surrender", "refuse_surrender"})
 
 #: The extra weight each directive gets while the global flag ``llmb_strong_directives`` is
 #: set (``effect <TAG> llm_bridge_strong_directives``, sent by the harness when the base AI is
@@ -241,6 +254,8 @@ def _strategies(tags: tuple[str, ...]) -> str:
                 out.append(f"\tai_strategy = {{ {_strategy_body(kind, tag, value)} }}")
             out.append("}")
             out.append("")
+            if directive in NO_STRONG:
+                continue
             # The boost follows the directive's sign: a veto gets stronger, never flipped.
             out += _strong_block(flag, [_strategy_body(kind, tag,
                                                        STRONG_BOOST if value > 0 else -STRONG_BOOST)

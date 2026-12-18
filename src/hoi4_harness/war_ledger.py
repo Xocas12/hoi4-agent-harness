@@ -18,9 +18,12 @@ against us" when Italy had declared on Greece and GER came in on Italy's side. A
 age against the ledger's day ("since 1941-05-26, 6 weeks ago"): GER called six weeks "a couple
 weeks back" and two months "a few weeks back".
 
-Fog: it reads the ``war`` lines' ``tag``, ``enemy`` and ``border`` only (never ``divs``: the enemy's
-exact division count, nor ``surr``), and ``evt`` lines, which name countries. Capitulations are
-news to everyone in HoI4, and the mod only logs those that touch a harness country.
+Fog: it reads the ``war`` lines' ``tag``, ``enemy``, ``border`` and ``surr`` only (never ``divs``:
+the enemy's exact division count), and ``evt`` lines, which name countries. Capitulations are
+news to everyone in HoI4, and the mod only logs those that touch a harness country. ``surr`` (the
+enemy's surrender progress) and the state line's own ``surr`` feed only the Conditional Surrender
+lines (surrender.py, #394): the war screen shows every participant's surrender progress to every
+player (waroverview_l_english.yml ``SURRENDER``).
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ import threading
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import date as _date
+
+from . import surrender
 
 #: Listed first in a list of countries, so ENG never hides among thirteen dominions.
 MAJORS = ("ENG", "FRA", "SOV", "USA", "GER", "ITA", "JAP")
@@ -216,6 +221,11 @@ class WarLedger:
         self._declared: dict[str, str] = {}
         #: Enemy -> how the war began (a HOW value), from the first evt 1 or 21 naming us both.
         self.how: dict[str, str] = {}
+        #: Surrender progress (0-1): our own from the state line, each enemy's from its war line;
+        #: and the person's tag (cli.py sets it), for the Conditional Surrender lines (#394).
+        self.own_surr: float | None = None
+        self.enemy_surr: dict[str, float | None] = {}
+        self.person: str | None = None
         self._lock = threading.Lock()
 
     # -- feeding ------------------------------------------------------------------------------
@@ -232,6 +242,8 @@ class WarLedger:
             if kind == "state" and tag == me:
                 self._close(complete=False)
                 self._open = _Tick(day)
+                if "surr" in f:
+                    self.own_surr = _progress(f.get("surr"))
             elif kind == "war" and tag == me:
                 enemy = f.get("enemy", "").upper()
                 if not enemy:
@@ -241,6 +253,8 @@ class WarLedger:
                 border = {"1": True, "0": False}.get(f.get("border", ""))
                 self._open.enemies[enemy] = border
                 self.since.setdefault(enemy, day)
+                if "surr" in f:
+                    self.enemy_surr[enemy] = _progress(f.get("surr"))
             elif kind == "divend" and tag == me:
                 self._close(complete=True)
             elif kind == "evt":
@@ -324,10 +338,17 @@ class WarLedger:
             if self.enemies is None and not self._declared and not self.capitulated:
                 if self._open is None or not self._open.enemies:
                     return ""
-            return "\n".join(block(self.tag, enemies=self._current(), since=self.since,
-                                   capitulated=self.capitulated, allies=self.allies,
-                                   world=list(self.world), complete=self.complete,
-                                   today=self.day or None, how=self.how))
+            lines = block(self.tag, enemies=self._current(), since=self.since,
+                          capitulated=self.capitulated, allies=self.allies,
+                          world=list(self.world), complete=self.complete,
+                          today=self.day or None, how=self.how)
+            fighting = [t for t in self._current() if t not in self.capitulated and t != self.tag]
+            extra = surrender.ledger_lines(self.tag, own=self.own_surr, enemies=self.enemy_surr,
+                                           since=self.since, today=self.day or None,
+                                           fighting=fighting, person=self.person)
+            if extra:
+                lines[-1:-1] = extra          # before the closing rule
+            return "\n".join(lines)
 
 
 def front_lines(history, fighting: dict, today: str) -> list[str]:
@@ -378,6 +399,14 @@ def with_fronts(text: str, lines: list[str]) -> str:
         return text
     head, _sep, rule = text.rpartition("\n")
     return "\n".join([head, *lines, rule]) if head else text
+
+
+def _progress(value: str | None) -> float | None:
+    """The mod's ``surr`` (0-100, ``[?llmb_surr]``) as 0-1; None when the game did not expand it."""
+    try:
+        return max(0.0, float(value)) / 100.0
+    except (TypeError, ValueError):
+        return None
 
 
 def _days(earlier: str, later: str) -> int:
