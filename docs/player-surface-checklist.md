@@ -23,8 +23,8 @@ do not count, because that mode may not use them. The LLM sees the game in two w
 
 1. **Plan time (before launch):** the system prompt, the `baked.reference()` sheet (focus ids and
    prerequisites, law ids, advisors with slot and cost, decision ids, equipment ids, battalions and
-   support companies, the states owned at the 1936 start, technology ids), and, for a game already
-   in progress, the latest `|state|` line (`baked.plan_request`). **`make_plan` calls `ask` without a
+   support companies, the states owned at the 1936 start, technology ids). A plan is only ever
+   written for a new game, from its bookmark (#384): a game in progress keeps its plan. **`make_plan` calls `ask` without a
    `lookup`, so the plan is written without any save view at all.**
 2. **Chat time (game running):** `baked.chat_once` → `ask_looking`. The prompt holds the plan, the
    latest state line (`baked.latest_state`: pp, stab, ws, civ, mil, doc, owned, mp, techs, built_*,

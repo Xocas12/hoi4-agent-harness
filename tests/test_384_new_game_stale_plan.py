@@ -181,3 +181,125 @@ def test_384_baked_new_plans_from_the_bookmark_only(tmp_path, monkeypatch, capsy
     assert code == 0
     assert asked["request"] == "" and asked["world"] is None
     assert reads == []
+
+
+# --- review of #386 ---------------------------------------------------------------------------
+
+def test_384_new_keeps_the_replaced_plan_as_a_bak_and_says_so(tmp_path, monkeypatch):
+    """#327's .bak survives the set-aside: the replaced plan is copied back beside the new one."""
+    user, matchup = rehearsal3(tmp_path)
+    recording(monkeypatch, tmp_path)
+    s, said = session(user, new=True)
+    s.plans()
+    bak = matchup / "ger" / (baked.PLAN_FILE + ".bak")
+    assert json.loads(bak.read_text(encoding="utf-8"))["rules"] == OLD_IDS
+    assert any(str(bak) in line and "previous plan (for the 1939 start)" in line for line in said)
+
+
+def test_384_another_bookmark_without_new_sets_the_last_game_aside(tmp_path, monkeypatch):
+    """No --new, but GER's saved plan is for 1936 and this game is 1939: a new game all the same,
+    so the chat and the run-dir history of the 1936 game leave the folder."""
+    user, matchup = rehearsal3(tmp_path)
+    plan = json.loads((matchup / "ger" / "baked_plan.json").read_text(encoding="utf-8"))
+    plan["start"] = "1936"
+    (matchup / "ger" / "baked_plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    prompts, reads = recording(monkeypatch, tmp_path)
+    s, said = session(user, new=False)
+    s.plans()
+    asides = [p for p in matchup.parent.iterdir() if p.name.startswith("play-hai-vs-ger.old-")]
+    assert len(asides) == 1, "a game for another bookmark kept the last game's files"
+    old = asides[0]
+    assert "the 1939 start, not the 1936 one" in (old / "SET_ASIDE.txt").read_text(encoding="utf-8")
+    assert not (matchup / "chat.jsonl").exists()
+    for name in COUNTRY_FILES:
+        assert not (matchup / "ger" / name).exists(), name
+        assert (old / "ger" / name).exists(), name
+    assert (matchup / "ger" / "instructions.txt").exists()
+    assert any("written for the 1936 start, not 1939" in line for line in said)
+    assert (matchup / "ger" / (baked.PLAN_FILE + ".bak")).is_file()
+    assert baked.saved_start(matchup / "ger") == "1939"
+    assert reads == [] and "already in progress" not in "\n".join(prompts)
+
+
+def test_384_continue_for_the_same_bookmark_moves_nothing(tmp_path, monkeypatch):
+    user, matchup = rehearsal3(tmp_path)
+    prompts, _ = recording(monkeypatch, tmp_path)
+    s, said = session(user, new=False)
+    s.plans()
+    assert prompts == []
+    assert not [p for p in matchup.parent.iterdir() if ".old-" in p.name]
+    assert json.loads((matchup / "chat.jsonl").read_text(encoding="utf-8")) == OLD_CHAT
+    assert any("kept its plan from last time" in line for line in said)
+
+
+def test_384_a_file_that_could_not_be_moved_is_named(tmp_path, monkeypatch):
+    """chat.jsonl held open by an orphaned overlay: it stays, and the console says so."""
+    from hoi4_harness import matchup_aside
+
+    user, matchup = rehearsal3(tmp_path)
+    recording(monkeypatch, tmp_path)
+    real = matchup_aside._move
+    monkeypatch.setattr(matchup_aside, "_move",
+                        lambda src, dest, attempts: False if src.name == "chat.jsonl"
+                        else real(src, dest, attempts))
+    s, said = session(user, new=True)
+    s.plans()
+    assert (matchup / "chat.jsonl").exists()
+    warned = [line for line in said if "could not be moved" in line]
+    assert warned and "chat.jsonl" in warned[0]
+
+
+def _baked_cli(tmp_path, monkeypatch, user, run_dir, *extra):
+    from hoi4_harness import cli, paths
+
+    asked = {}
+    monkeypatch.setattr(paths, "find_game_dir", lambda *a, **k: user)
+    monkeypatch.setattr(claude_cli, "ClaudeCliClient", lambda **kw: object())
+    monkeypatch.setattr(baked, "offline_channel", lambda *a: channel())
+    monkeypatch.setattr(baked.GameSight, "build", classmethod(lambda cls, *a, **kw: None))
+
+    def make_plan(client, channel, tag, player, **kw):
+        asked.update(kw)
+        return {"rules": []}, SimpleNamespace(rules=[], refused=[])
+
+    monkeypatch.setattr(baked, "make_plan", make_plan)
+    monkeypatch.setattr(baked, "install", lambda *a: [])
+    code = cli.main(["baked", "--tag", "GER", "--player", "HAI", "--game-dir", str(tmp_path / "game"),
+                     "--mod-dir", str(user / "mod" / "llm_bridge"), "--run-dir", str(run_dir),
+                     "--start", "1939", *extra])
+    return code, asked
+
+
+def test_384_baked_new_sets_the_run_dirs_last_game_aside(tmp_path, monkeypatch, capsys):
+    user, matchup = rehearsal3(tmp_path)
+    run_dir = matchup / "ger"
+    code, asked = _baked_cli(tmp_path, monkeypatch, user, run_dir, "--new")
+    assert code == 0 and asked["request"] == ""
+    asides = [p for p in matchup.iterdir() if p.name.startswith("ger.old-")]
+    assert len(asides) == 1
+    for name in COUNTRY_FILES:
+        assert not (run_dir / name).exists(), name
+        assert (asides[0] / name).read_text(encoding="utf-8") == f"rehearsal 3 {name}\n"
+    assert json.loads((asides[0] / "baked_plan.json").read_text())["rules"] == OLD_IDS
+    assert (run_dir / "instructions.txt").read_text() == "play it straight"
+    assert str(asides[0]) in capsys.readouterr().out
+
+
+def test_384_baked_same_bookmark_without_new_keeps_the_run_dir(tmp_path, monkeypatch):
+    user, matchup = rehearsal3(tmp_path)
+    run_dir = matchup / "ger"
+    code, asked = _baked_cli(tmp_path, monkeypatch, user, run_dir)
+    assert code == 0 and asked == {}                 # kept its plan
+    assert not [p for p in matchup.iterdir() if ".old-" in p.name]
+    assert (run_dir / "chat_refused.jsonl").exists()
+
+
+def test_384_docs_say_new_is_a_new_game():
+    from pathlib import Path
+
+    docs = Path(__file__).resolve().parents[1] / "docs"
+    assert "plan afresh from where the game" not in (docs / "play-ai.md").read_text(encoding="utf-8")
+    assert ".old-<time>" in (docs / "play-ai.md").read_text(encoding="utf-8")
+    assert "throw away last time's plan" not in (docs / "play-vs-llm.md").read_text(encoding="utf-8")
+    assert not hasattr(baked, "plan_request")         # the mid-game replan path is gone
+    assert "given how the game stands" not in (play_session.__doc__ or "")

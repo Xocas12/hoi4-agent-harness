@@ -84,6 +84,8 @@ def test_349_an_evt_line_brings_a_recheck_within_the_hour_and_the_day_is_a_backs
     rig.rules.tick()
     assert len(rig.probes) == 2 and rig.probes[-1][0] == "capitulated:POL"
     rig.rules.answer("capitulated:POL", 2)
+    rig.rules.tick()                                  # judged with (an unjudged one never ages)
+    assert len(rig.probes) == 2
     rig.lines("[12:00:00][1939.9.2.4]: LLMB|v5|mb|b|tag=GER|b=5")
     rig.rules.tick()
     assert len(rig.probes) == 3                       # 24 game hours later: asked again
@@ -170,7 +172,7 @@ def test_349_the_responder_holds_a_conditional_rule_and_sends_its_orders_when_it
                           "refused": []})()
     report = r.apply(host, "test")
     assert any(live_rules_text in line for line in report
-               for live_rules_text in ("conditional: the harness checks it",))
+               for live_rules_text in ("conditional: judged live by the harness",))
     assert r.plan["rules"][0]["live"] is True and r.live_rules.held("spend")
     r.live_rules.on_batch({"stamp": (1939, 9, 1, 3), "numbers": {"pp": 200.0}})
     r.tick()

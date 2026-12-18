@@ -171,7 +171,8 @@ def test_undated_lines_count_by_the_wall_clock(tmp_path):
 def test_m1_a_moving_game_date_does_not_reset_the_counters(tmp_path):
     """Review 12-16: both counters reset on every new game day, a game day passes in ~20 s and a
     reply takes 100 s or more, so the cap almost never stopped a loop. Here the date moves 5 days
-    a reply and a reply takes 100 s: the pair still stops at the cap, the credits at two."""
+    a reply and a reply takes 100 s: the pair still stops at the cap. The credits keep a shorter
+    wall window (CREDIT_WINDOW_SECONDS, audit 12-18): five lines 20 s apart still stop at two."""
     policy, log = setup(tmp_path, daily_credits=99)
     texts = iter(["Why the divisions?", "Exercises.", "Fifty is no exercise.", "We disagree.",
                   "Then so be it, Berlin.", "Moscow is warned."])
@@ -184,7 +185,7 @@ def test_m1_a_moving_game_date_does_not_reset_the_counters(tmp_path):
     credits, _ = setup(tmp_path / "credits")
     sent = 0
     for n, to in enumerate(["ITA", "JAP", "ENG", "USA", "FRA"]):
-        credits.clock.t += 100
+        credits.clock.t += 20
         sent += post_if_ok(credits, credits.log, "SOV", to, f"line {n} to {to}, all different",
                            _game_day_str(5 * n))[0]
     assert sent == DAILY_CREDITS

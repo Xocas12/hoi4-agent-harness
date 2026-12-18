@@ -80,7 +80,6 @@ def test_321_baked_no_person_passes_no_person_to_the_plan_and_the_tree(tmp_path,
     monkeypatch.setattr(paths, "find_game_dir", lambda *a, **k: user)
     monkeypatch.setattr(claude_cli, "ClaudeCliClient", lambda **kw: object())
     monkeypatch.setattr(baked, "offline_channel", lambda *a: FakeChannel())
-    monkeypatch.setattr(baked, "plan_request", lambda *a: "")
     monkeypatch.setattr(baked.GameSight, "build",
                         classmethod(lambda cls, *a, **kw: seen.setdefault("sight", kw) and None))
 

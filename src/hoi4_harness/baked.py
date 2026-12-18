@@ -439,7 +439,7 @@ class Delivery:
             result = self.session.deliver_order(self.tag, order, timeout_s=self.timeout_s)
         except Exception as exc:  # noqa: BLE001
             result = memchannel.NotReady(f"{type(exc).__name__}: {exc}")
-        out, why, _final = self._outcome(name, result)
+        out, why, _final = self._outcome(name, result, order)
         return self._done(order, out, why)
 
     # --- the queue (#349) ----------------------------------------------------------------------
@@ -453,7 +453,7 @@ class Delivery:
             # Ready and nothing ahead: the drainer posts it now; wait a little for the ack.
             result = self.queue.wait(item, self.quick_s)
             if result is not None:
-                return self._settled.pop(item.id, None) or self._outcome(name, result)[0]
+                return self._settled.pop(item.id, None) or self._outcome(name, result, order)[0]
         state = why or "posting"
         age = self._channel_age()
         text = (f"{name} queued: goes live when the channel is ready ({state}"
@@ -471,7 +471,7 @@ class Delivery:
         except Exception:  # noqa: BLE001
             return None
 
-    def _outcome(self, name: str, result) -> tuple[Delivered, str, bool]:
+    def _outcome(self, name: str, result, order: dict | None = None) -> tuple[Delivered, str, bool]:
         """``(Delivered, why, final)``: final False = a transient failure (retry when queued)."""
         from . import memchannel
 
@@ -480,6 +480,9 @@ class Delivery:
                 hours = f", {result.game_hours} game hour(s)" if result.game_hours is not None else ""
                 return Delivered("live", True, text=f"{name} delivered live: the game ran it "
                                  f"(ack after {result.wall_s:.1f} s{hours})"), "", True
+            if result.ok == 2 and name == "queue_province_building":
+                out, why = self._province_refused(order)
+                return out, why, True
             why = ("the game's guard said no (political power, or the order's own condition)"
                    if result.ok == 2 else "the game did not know the op or one of its arguments")
             out = self._plan(name, why)
@@ -515,7 +518,7 @@ class Delivery:
                         pass
             return final
         name = str((item.order or {}).get("name") or "?")
-        out, why, final = self._outcome(name, result)
+        out, why, final = self._outcome(name, result, item.order)
         if not final:
             return False
         self._row(item.order, out, why, channel="dequeued", item=item)
@@ -549,8 +552,46 @@ class Delivery:
         if self.queue is not None:
             self.queue.stop()
 
+    def _province_refused(self, order: dict | None) -> tuple[Delivered, str]:
+        """The game's guard refused a province building (Ack ok=2). The compiled leaf builds only
+        ``if is_owned_by = <tag>`` and a slot is free, and the live table also holds the person's
+        and the neighbours' provinces (mb_ops.province_domain): one of those is owned only after
+        a peace hands it over, never while it is merely occupied. Not a plan fallback that
+        "takes effect at the next launch" (play-ai never relaunches, #349 review); a live rule
+        holding it still retries once a game day (live_rules.RETRY_HOURS), which succeeds once a
+        peace transfers it."""
+        args = (order or {}).get("arguments") or {}
+        province = args.get("province")
+        own = None
+        if self.index is not None:
+            try:
+                from .mb_ops import _own_provinces
+
+                own = int(province) in _own_provinces(self.index, self.tag)
+            except Exception:  # noqa: BLE001 - no index or an odd id: the general wording
+                own = None
+        if own is False:
+            why = (f"the game refused it: it builds only in a province {self.tag} owns, and "
+                   f"province {province} was not {self.tag}'s at launch. Occupying a province "
+                   "does not make it yours; it is yours once a peace hands it over")
+        else:
+            why = (f"the game refused it: province {province} has no free slot for it, or it is "
+                   f"not {self.tag}'s (occupied provinces count only once a peace hands them over)")
+        text = (f"queue_province_building not built: {why}. It will not happen while that holds; "
+                "a live rule that fired it tries again once a game day")
+        return Delivered("plan", False, text=text, guard=True), why
+
     @staticmethod
     def _plan(name: str, why: str) -> Delivered:
+        from .mb_ops import NOT_LIVE_PROVINCE
+
+        if NOT_LIVE_PROVINCE in str(why):
+            # Rehearsal 1: GER's supply hubs in Norway went "into the plan" with ok=true, and
+            # play-ai never relaunches during a match, so they never happened.
+            return Delivered("plan", False, text=f"{name} is not live: {why}. It stays in the plan "
+                                                 "for a relaunch only, so it will not happen "
+                                                 "while this game runs; use a province of the "
+                                                 "live table instead")
         return Delivered("plan", True, text=f"{name} goes into the plan: it takes effect at the "
                                             f"next launch, not now ({why})")
 
@@ -624,7 +665,8 @@ def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Deli
 
 
 def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=None,
-                     plan: dict | None = None) -> list[Path]:
+                     plan: dict | None = None, person: str | None = None,
+                     first=()) -> list[Path]:
     """``mb_ops.install_live`` for one country, keeping every other country's op tables: the tag
     dispatch is rewritten from the op files present (each responder installs only its own).
     Then the domain files the live MIO and project ops need (written once: a file another
@@ -634,7 +676,8 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
 
     mod_dir = Path(mod_dir)
     with _INSTALL_LOCK, FileLock(mod_dir / ".llmb_install"):
-        written = mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states, plan=plan)
+        written = mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states, plan=plan,
+                                      person=person, first=first)
         folder = mod_dir / "common" / "scripted_effects"
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
@@ -1396,20 +1439,6 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
     return plan, compiled
 
 
-def plan_request(game_log: Path | None, tag: str, run_dir: Path, start: str | None = None) -> str:
-    """What to ask for: a fresh game's plan, or, when this matchup has been played before (a plan
-    is saved, for this ``start``), a plan for the game as it stands, keeping the earlier rule ids'
-    meaning."""
-    before = load(run_dir, start)
-    current = latest_state(game_log, tag) if before else None
-    if not current:
-        return ""
-    return (f"Write {tag}'s plan. The game is already in progress: {tag}'s latest state line is "
-            f"{current}. Rule ids of the plan in force before (an order kept unchanged under the same "
-            "id stays done in the save; a changed or new order runs): "
-            f"{', '.join(r.get('id', '') for r in before.get('rules', []))}.")
-
-
 def game_context(user_dir: Path | None, game_dir: Path, index, tag: str, player: str,
                  game_log: Path | None, sight: GameSight | None = None, *, person: bool = True):
     """``(text, lookup)`` for a plan written while a game is in progress: the live picture, the
@@ -1482,14 +1511,29 @@ def merge_rules(rules: list, changed: list, drop) -> list:
     return out
 
 
+#: What a chat prompt says about when a revised plan acts: by the launch, or (the live channel on)
+#: within seconds, but still only once the harness says it ran.
+REVISION_TEXT = {
+    False: ("A revised plan takes effect the next time the game is launched, not now: until then "
+            "the game runs the plan in force, so never tell the other player a revised order is "
+            "done or filed (say you have ordered it, or will). "),
+    True: ("A revised plan goes to the running game through the live channel, usually within a "
+           "second or two, and a rule with a condition is judged live once it holds; it is not "
+           "done until the harness says it ran, so never tell the other player a revised order is "
+           "done or filed (say you have ordered it, or will). "),
+}
+
+
 def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir: Path | None,
               log_path: Path | None = None, run_dir: Path | None = None,
               instructions: str | None = None, sheet: str = "",
               world: str | None = None, lookup=None, live=None, notes: list[str] | None = None,
-              sight: GameSight | None = None) -> tuple[dict, str | None]:
+              sight: GameSight | None = None, channel_on: bool = False) -> tuple[dict, str | None]:
     """Answer the person's new messages; rewrite the plan if the model chose to. ``notes`` is the
     game news since the last prompt; ``sight`` (GameSight) gives the live lines, the save's world
     and the views, and the first answer after a restart waits for the first read of the save.
+    ``channel_on``: the live channel is configured, so the prompt does not say a revision waits
+    for the next launch (#349).
 
     Returns the plan in force and the reply sent (None when there was nothing new)."""
     new = chat.new()
@@ -1521,9 +1565,8 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
         + "The chat (newest last):\n" + "\n".join(history)
         + "\n\nReply as yourself, a player in this game talking to another player. What you say, "
         "what you promise, whether you keep it, and whether you change your plan is your call. "
-        "A revised plan takes effect the next time the game is launched, not now: until then the "
-        "game runs the plan in force, so never tell the other player a revised order is done or "
-        "filed (say you have ordered it, or will). To change your plan, send only the rules you add "
+        + REVISION_TEXT[bool(channel_on)]
+        + "To change your plan, send only the rules you add "
         "or change (a rule with the id of one in force replaces it) and the ids of any you drop; "
         "every other rule stays as it is. Reply with one JSON object: "
         '{"reply": "your message", "rules": [...] (only rules you add or change), '
