@@ -71,15 +71,26 @@ ACTIONS = (
     "set_front_order",
 )
 # set_production is not offered: it is planned against a probe state with no factories, so in a
-# plan it is always refused ("0 free"); add_production_line compiles (#330).
+# plan it is always refused ("0 free"). A plan sets production with production_target
+# (production.py: the AI's own min-factories strategy, which it keeps), not add_production_line,
+# whose lines the AI removed within days in every measured run (#330).
 #: Descriptions that fit a plan better than the console catalog's (the prompt and the plan tools).
 DESCRIPTIONS = {
     "add_production_line": (
-        "open a production line for an equipment (infantry_equipment_1) or one of your designs, "
-        "with the game's add_equipment_production effect, once the technology that unlocks it is "
-        "researched. It adds a line even when one for that equipment exists, so give the rule no "
-        "every_weeks unless you want more lines. factories is the number requested; the line gets "
-        "the factories that are free, and the game's AI keeps running production around it."),
+        "open one production line now for an equipment (infantry_equipment_1), with the game's "
+        "add_equipment_production effect, once the technology that unlocks it is researched. The "
+        "line is the AI's to keep: it runs your production and removed such lines within days in "
+        "the runs measured. To set what you produce, use production_target, which the AI keeps; "
+        "this is only a head start for it. It adds a line even when one for that equipment exists, "
+        "so give the rule no every_weeks. factories is the number requested; the line gets the "
+        "factories that are free."),
+}
+#: Orders a plan cannot hold, and what to use instead (the refusal says so, #330).
+INSTEAD = {
+    "set_production": ("use production_target (equipment, factories): the AI that runs your "
+                       "production keeps that many factories on the equipment's family. "
+                       "set_production edits a line on the production screen, which a plan has no "
+                       "access to"),
 }
 #: Orders the plan adds itself (no console form): the national focus path (focus_steer.py).
 FOCUS_ORDER = "set_focus_path"
@@ -222,7 +233,8 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
         except baked_effects.OrderError as exc:
             raise PlanError(f"{name} {json.dumps(args)}: {exc}") from None
     if name not in ACTIONS:
-        raise PlanError(f"{name!r} is not an order a plan can hold")
+        instead = f": {INSTEAD[name]}" if name in INSTEAD else ""
+        raise PlanError(f"{name!r} is not an order a plan can hold{instead}")
     from .adapters.console import Refused
 
     call = ActionCall(name=name, arguments=dict(args))
@@ -1107,7 +1119,8 @@ holds; once every order has run, the rule is done. A
 rule with "every_weeks": N runs again every N weeks while its condition holds (keep building, keep
 adjusting). Orders that cost political power wait until {tag} can pay. The game's AI carries out what
 you steer and runs what you leave alone (battle plans, division moves), so steer as much as you can:
-focus path, research, production lines, templates, construction, laws, advisors, diplomacy, fronts.
+focus path, research, production (production_target), templates, construction, laws, advisors,
+diplomacy, fronts.
 A revised plan reaches the running game only when the harness says so (the live channel); otherwise
 it runs from the next launch.
 
