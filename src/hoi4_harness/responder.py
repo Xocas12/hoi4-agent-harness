@@ -1400,9 +1400,31 @@ class Responder:
 # --- the live channel, attached once the game runs --------------------------------------------
 
 
+def _session_alive(session) -> bool:
+    alive = getattr(session, "alive", None)
+    try:
+        return True if alive is None else bool(alive())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _close_session(session) -> None:
+    close = getattr(session, "close", None)
+    if close is not None:
+        try:
+            close()
+        except Exception:  # noqa: BLE001 - best effort
+            pass
+
+
 class LiveLink:
     """Attach memchannel.Session to the game the rig started (its ``game`` row in pids.json),
-    then keep polling it in a thread so ``ready()`` comes true. ``session`` is None until then."""
+    then keep polling it in a thread so ``ready()`` comes true. ``session`` is None until then.
+
+    The cells are found once per game, not once per responder (#324): the session's locate runs
+    in its own thread, holds ``memcells-<pid>.lock`` next to the pid file, and writes
+    ``memcells-<pid>-<create time>.json`` there; every other responder on the same game (and a
+    restarted one) loads that file, checks the cells and is attached in about a millisecond."""
 
     def __init__(self, tag: str, *, pid_files, save_dir: Path, game_log: Path, mod_dir: Path,
                  run_dir: Path, save: Path | None = None, poll_s: float = 0.05,
@@ -1417,6 +1439,8 @@ class LiveLink:
         self._log = log or (lambda message: None)
         self.session = None
         self.error: str | None = None
+        self._pid: int | None = None
+        self._checked = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -1426,6 +1450,27 @@ class LiveLink:
         saves = sorted(self.save_dir.glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
         return saves[-1] if saves else None
 
+    def _say_status(self) -> None:
+        """One output line per state change (locating, ending discovery, ready, backing off...)."""
+        ch = getattr(self.session, "channels", {}).get(self.tag)
+        state = getattr(ch, "state", None)
+        if state is not None and state != getattr(self, "_said", None):
+            self._said = state
+            self._log(f"live channel {self.tag}: {self.status()}")
+
+    def cache_dir(self) -> Path:
+        """Where every responder of this rig shares the found cells: the pid file's folder."""
+        return self.pid_files[0].parent if self.pid_files else self.run_dir
+
+    def status(self) -> str:
+        """The channel's state for people: "not attached: ..." or the session's own status."""
+        if self.session is None:
+            return f"not attached: {self.error or 'starting'}"
+        try:
+            return self.session.status(self.tag)
+        except Exception as exc:  # noqa: BLE001
+            return f"status failed: {type(exc).__name__}: {exc}"
+
     def attach(self) -> bool:
         from . import memchannel
 
@@ -1434,17 +1479,47 @@ class LiveLink:
             self.error = "no live game in the pid files yet"
             return False
         starter = self._starter or memchannel.Session.start
-        try:
-            self.session = starter(pid=pids[-1], pid_files=self.pid_files, save=self._save(),
-                                   game_log=self.game_log, tags=[self.tag], mod_dir=self.mod_dir,
-                                   run_dir=self.run_dir)
-        except Exception as exc:  # noqa: BLE001 - refused or failed: the plan path stays
-            self.error = f"{type(exc).__name__}: {exc}"
-            self._log(f"live channel {self.tag}: not attached: {self.error}")
-            return False
-        self.error = None
-        self._log(f"live channel {self.tag}: attached to PID {pids[-1]}")
-        return True
+        extra = {} if self._starter else {"cache_dir": self.cache_dir()}
+        # newest PID first; a row still marked live for a game that has exited is skipped
+        for pid in reversed(pids):
+            try:
+                session = starter(pid=pid, pid_files=self.pid_files, save=self._save(),
+                                  game_log=self.game_log, tags=[self.tag], mod_dir=self.mod_dir,
+                                  run_dir=self.run_dir, **extra)
+            except Exception as exc:  # noqa: BLE001 - refused or failed: the plan path stays
+                self.error = f"{type(exc).__name__}: {exc}"
+                continue
+            if not _session_alive(session):
+                self.error = f"PID {pid} has exited"
+                _close_session(session)
+                continue
+            self.session, self._pid, self._checked = session, pid, time.monotonic()
+            self.error = None
+            self._log(f"live channel {self.tag}: attached to PID {pid}")
+            return True
+        self._log(f"live channel {self.tag}: not attached: {self.error}")
+        return False
+
+    def _detach(self, why: str) -> None:
+        self.error = why
+        self._log(f"live channel {self.tag}: detaching: {why}")
+        _close_session(self.session)
+        self.session = None
+        self._said = None
+
+    def _game_gone(self) -> str | None:
+        """Why the attached game is no longer the one to talk to: the process exited (a dead
+        game reads as empty memory, so the channel alone would back off against it forever),
+        or, checked every 5 s, pids.json no longer lists it as the live game (a relaunch)."""
+        from . import memchannel
+
+        if not _session_alive(self.session):
+            return f"the game (PID {self._pid}) has exited"
+        if time.monotonic() - self._checked >= 5.0:
+            self._checked = time.monotonic()
+            if self._pid is not None and self._pid not in memchannel.allowed_pids(self.pid_files):
+                return f"PID {self._pid} is no longer the live game in pids.json"
+        return None
 
     def run(self) -> None:
         while not self._stop.is_set():
@@ -1453,11 +1528,14 @@ class LiveLink:
                     self._stop.wait(5.0)
                     continue
             try:
+                gone = self._game_gone()
+                if gone is not None:
+                    self._detach(gone)
+                    continue
                 self.session.poll()
+                self._say_status()
             except Exception as exc:  # noqa: BLE001 - a dead game: attach again
-                self.error = f"{type(exc).__name__}: {exc}"
-                self._log(f"live channel {self.tag}: poll failed, detaching: {self.error}")
-                self.session = None
+                self._detach(f"poll failed: {type(exc).__name__}: {exc}")
             self._stop.wait(self.poll_s)
 
     def start(self) -> LiveLink:

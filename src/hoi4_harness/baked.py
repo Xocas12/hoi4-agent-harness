@@ -360,7 +360,11 @@ class Delivery:
             return "the live channel is not attached to the game yet"
         try:
             if not session.ready(self.tag):
-                return "the live channel is still finding its cells in the game's memory"
+                status = getattr(session, "status", None)
+                what = status(self.tag) if callable(status) else "finding its cells in the game's memory"
+                # e.g. "locating (12 s)", "ending discovery", "game paused",
+                # "backing off: <reason>, retry in 40 s", "write breaker until 21:40"
+                return f"the live channel is not ready: {what}"
         except Exception as exc:  # noqa: BLE001 - a broken channel is a fallback, not a crash
             return f"the live channel failed ({type(exc).__name__}: {exc})"
         return None

@@ -1,19 +1,27 @@
-"""A fake hoi4.exe for the live mailbox: process memory plus a small interpreter of the mod's
-own generated script, so memchannel.py is tested against what the mod actually says.
+"""A fake hoi4.exe for the live mailbox: process memory laid out the way the 1.17+ engine lays
+out script variables, plus a small interpreter of the mod's own generated script, so
+memchannel.py is tested against what the mod actually says and what the game's memory holds.
 
-* :class:`FakeMemory` is a ProcessMemory (regions, read, write) over bytearrays: one heap where
-  country variables live, noise regions with planted decoys (static values inside the mailbox
-  ranges, cells that wander inside them, a copy that lags one hour behind a register), and a
-  read-only region that ``regions()`` does not offer (the real one skips non-RW pages too).
+* :class:`FakeMemory` is a ProcessMemory (regions, read, write) over bytearrays. Reads behave
+  as ReadProcessMemory does: a range that runs into a decommitted page comes back short.
+* Every country variable is a heap node as measured live on 2026-12-18 (docs/live-channel.md):
+  ``[8 bytes of pointer][name, NUL-padded to 16][size u64][capacity u64 = 15][value i64 x100000]``.
+  A country's nodes are allocated together in its own arena, as the live game's were.
 * :class:`ScriptVM` runs scripted effects parsed from the mod's files (modcontext.script.parse):
   set/add/subtract/multiply/modulo variables, if/else_if/else, check_variable, tag, NOT/OR/AND,
   has_variable, flags, log with ``[?var]`` and ``[THIS.GetTag]``, country_event with an hours
   delay (fired one hour early, as 1.20 does), for_loop_effect, and calls of other scripted
-  effects. Every variable lives in FakeMemory in the chosen encoding, so a helper's write is
-  what the script reads next hour.
-* A country's variable map rehashes when it grows past a power of two: every variable moves and
-  the old cells keep their last value, the nasty case for a scanner. ``reload()`` is a save and
-  load: new addresses and on_startup again.
+  effects. Every variable lives in FakeMemory, so a helper's write is what the script reads
+  next hour.
+* :class:`FakeGame` adds what made the 12-17 run fail and what a live game does: thousands of
+  copies of the names with garbage after them, full-header copies far from any beacon (the
+  script parse copies seen live), a game rate in hours per (virtual) second, scans that take
+  virtual time while the game runs on, game.log lines that reach the reader 0.4-4 s late and in
+  bursts, pause, a reload that frees every node and allocates new ones elsewhere, and a page
+  decommitted in the middle of a scan. ``io_s`` makes every read and write call cost wall time
+  (a PC under load: 12-18, ten guarded writes took 0.86 s while the game ran 4 hours a second),
+  and ``scan_s_normal`` models the locate worker's priority: a scan runs at ``scan_s`` until the
+  worker is raised to normal priority (:meth:`FakeGame.set_priority`), then at ``scan_s_normal``.
 
 Unknown effects or triggers are recorded in ``vm.unknown`` (a test asserts none for the mailbox).
 """
@@ -22,11 +30,11 @@ from __future__ import annotations
 
 import random
 import re
+import struct
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .memchannel import ENCODINGS, decode, encode
 from .modcontext.script import parse
 
 MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
@@ -35,23 +43,45 @@ FILES = ("common/scripted_effects/llm_bridge_mailbox.txt",
          "common/scripted_effects/llm_bridge_hourly_plan.txt",
          "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt")
 HEAP_BASE = 0x2_0000_0000
+HEAP_SIZE = 8 << 20
+#: Each country's arena (its variable nodes) starts at HEAP_BASE + ARENA0 + n * ARENA_STEP.
+ARENA0, ARENA_STEP = 1 << 20, 1 << 20
+NODE = 48
+SCALE = 100_000
+PAGE = 4096
+
+
+def node_bytes(name: str, value: float, scale: int = SCALE, rng: random.Random | None = None) -> bytes:
+    """One variable node: 8 bytes of pointer, the std::string, the i64 value."""
+    rng = rng or random.Random(0)
+    pointer = struct.pack("<Q", 0x0000_01E7_0000_0000 + rng.randrange(1 << 28) * 16)
+    if len(name) <= 15:
+        text = name.encode("ascii").ljust(16, b"\0") + struct.pack("<QQ", len(name), 15)
+    else:                                   # a long name lives on the heap: a pointer, cap 31
+        text = struct.pack("<QQQQ", 0x0000_01E7_0000_0000 + rng.randrange(1 << 28) * 16, 0, len(name), 31)
+    return pointer + text + struct.pack("<q", int(round(value * scale)))
 
 
 class FakeMemory:
-    def __init__(self, seed: int = 1, heap_size: int = 1 << 20, noise_regions: int = 3,
+    def __init__(self, seed: int = 1, heap_size: int = HEAP_SIZE, noise_regions: int = 3,
                  noise_size: int = 1 << 20, pid: int = 4242):
         self.pid = pid
         self.image = "C:\\Games\\HOI4\\hoi4.exe"
+        self.create_time = 133_000_000_000_000_000 + pid
         self.rng = random.Random(seed)
         self.blocks: list[tuple[int, bytearray, bool]] = []     # (base, data, readwrite)
-        self.heap = bytearray(heap_size)
+        self.heap = bytearray(self.rng.randbytes(heap_size))
         self.blocks.append((HEAP_BASE, self.heap, True))
         for i in range(noise_regions):
             data = bytearray(self.rng.randbytes(noise_size))
             self.blocks.append((0x1_0000_0000 + i * 0x1000_0000, data, True))
         self.blocks.append((0x3_0000_0000, bytearray(noise_size), False))
+        #: page addresses decommitted since regions() was called: reads stop short there
+        self.holes: set[int] = set()
         self.on_read: Callable[[int], None] | None = None
+        self.on_write: Callable[[], None] | None = None
         self.reads = 0
+        self.read_bytes = 0
         self.writes: list[tuple[int, bytes]] = []
 
     def regions(self) -> list[tuple[int, int]]:
@@ -64,23 +94,42 @@ class FakeMemory:
         raise ValueError(f"no memory at {address:#x}")
 
     def read(self, address: int, size: int) -> bytes:
+        """As ReadProcessMemory: the bytes up to the first page that cannot be read."""
         self.reads += 1
-        data, off = self._find(address, size)
+        try:
+            data, off = self._find(address, size)
+        except ValueError:
+            return b""
+        if self.holes:
+            page = address - address % PAGE
+            while page < address + size:
+                if page in self.holes:
+                    size = max(0, page - address)
+                    break
+                page += PAGE
         out = bytes(data[off:off + size])
+        self.read_bytes += len(out)
         if self.on_read is not None:
-            self.on_read(size)
+            self.on_read(len(out))
         return out
 
     def write(self, address: int, data: bytes) -> None:
+        if any((address + i) - (address + i) % PAGE in self.holes for i in (0, len(data) - 1)):
+            raise ValueError(f"write into a decommitted page at {address:#x}")
         block, off = self._find(address, len(data))
         block[off:off + len(data)] = data
         self.writes.append((address, bytes(data)))
+        if self.on_write is not None:
+            self.on_write()
 
-    def plant(self, region: int, offset: int, value: float, encoding: str) -> int:
-        base, data, _ = self.blocks[region]
-        raw = encode(value, encoding)
-        data[offset:offset + len(raw)] = raw
-        return base + offset
+    def poke(self, address: int, data: bytes) -> None:
+        """The game's own store (not counted as a helper write)."""
+        block, off = self._find(address, len(data))
+        block[off:off + len(data)] = data
+
+    def peek(self, address: int, size: int) -> bytes:
+        block, off = self._find(address, size)
+        return bytes(block[off:off + size])
 
 
 @dataclass
@@ -88,19 +137,18 @@ class Country:
     tag: str
     is_ai: bool = True
     flags: set[str] = field(default_factory=set)
-    vars: dict[str, int] = field(default_factory=dict)        # name -> address
-    capacity: int = 16
+    vars: dict[str, int] = field(default_factory=dict)        # name -> value address
+    arena: int = 0                                             # next free node address
     pp: float = 500.0
 
 
 class ScriptVM:
     """Runs the mod's scripted effects for one or more countries over FakeMemory."""
 
-    def __init__(self, mem: FakeMemory, encoding: str = "i32x1000", texts: Iterable[str] = (),
-                 start_hour: int = 0, start_date: tuple[int, int, int] = (1941, 5, 1)):
+    def __init__(self, mem: FakeMemory, texts: Iterable[str] = (), scale: int = SCALE,
+                 start_hour: int = 0, start_date: tuple[int, int, int] = (1939, 9, 1)):
         self.mem = mem
-        self.encoding = encoding
-        self.width = ENCODINGS[encoding][2]
+        self.scale = scale
         self.effects: dict[str, list] = {}
         self.triggers: dict[str, list] = {}
         for text in texts:
@@ -112,10 +160,14 @@ class ScriptVM:
         self.queue: list[tuple[int, str, str]] = []           # (fire hour, tag, event id)
         self.events: dict[str, str] = {}                      # event id -> immediate effect name
         self.countries: dict[str, Country] = {}
-        self._free = 64
         self.temps: dict[str, float] = {}
-        self.rehashes = 0
         self.ops_run: list[tuple[str, int]] = []
+        self._arena_next = HEAP_BASE + ARENA0
+        #: Every country's nodes in one arena, allocated in the order the script creates them
+        #: (two harness countries set up in the same every_country pass): their mailbox nodes
+        #: then sit side by side, within a few KB of each other's beacons.
+        self.shared_arena = False
+        self._shared: Country | None = None
 
     # --- loading ---------------------------------------------------------------------------
 
@@ -127,36 +179,38 @@ class ScriptVM:
     def event(self, event_id: str, effect: str) -> None:
         self.events[event_id] = effect
 
-    # --- memory-backed variables -------------------------------------------------------------
+    # --- memory-backed variables: one node each, in the country's arena --------------------------
 
-    def _alloc(self, country: Country) -> int:
-        for _ in range(1000):
-            slot = self.mem.rng.randrange(64, len(self.mem.heap) // 16 - 1)
-            address = HEAP_BASE + slot * 16
-            if address not in {a for c in self.countries.values() for a in c.vars.values()}:
-                return address
-        raise RuntimeError("fake heap full")
+    def new_arena(self, country: Country) -> None:
+        """A fresh place for the country's nodes (a game start, or a load)."""
+        top = HEAP_BASE + len(self.mem.heap) - ARENA_STEP
+        if self._arena_next > top:
+            self._arena_next = HEAP_BASE + ARENA0 // 2
+        country.arena = self._arena_next + self.mem.rng.randrange(0, 4096) * 16
+        self._arena_next += ARENA_STEP
 
     def _insert(self, country: Country, name: str) -> int:
-        if len(country.vars) + 1 > country.capacity:
-            country.capacity *= 2
-            self.rehash(country)
-        address = self._alloc(country)
+        owner = country
+        if self.shared_arena:
+            if self._shared is None:
+                self._shared = Country("---")
+                self.new_arena(self._shared)
+            owner = self._shared
+        if not owner.arena:
+            self.new_arena(owner)
+        node = owner.arena + self.mem.rng.randrange(0, 24) * 16       # small allocator gaps
+        owner.arena = node + NODE
+        self.mem.poke(node, node_bytes(name, 0, self.scale, self.mem.rng))
+        address = node + 8 + 32
         country.vars[name] = address
-        self.mem.write(address, encode(0, self.encoding))
-        self.mem.writes.pop()
         return address
 
-    def rehash(self, country: Country) -> None:
-        """Every variable moves; the old cells keep their last value (left behind)."""
-        self.rehashes += 1
-        for name, old in list(country.vars.items()):
-            value = self.mem.read(old, self.width)
-            self.mem.reads -= 1
-            new = self._alloc(country)
-            country.vars[name] = new
-            self.mem.write(new, value)
-            self.mem.writes.pop()
+    def free(self, country: Country) -> None:
+        """A load frees every node: the allocator writes its free-list pointers over the name."""
+        for address in country.vars.values():
+            self.mem.poke(address - 32, self.mem.rng.randbytes(16))
+        country.vars.clear()
+        self.new_arena(country)
 
     def get(self, country: Country, name: str) -> float:
         if name in self.temps:
@@ -164,8 +218,7 @@ class ScriptVM:
         address = country.vars.get(name)
         if address is None:
             return 0.0
-        data, off = self.mem._find(address, self.width)
-        return decode(bytes(data[off:off + self.width]), self.encoding)
+        return struct.unpack("<q", self.mem.peek(address, 8))[0] / self.scale
 
     def set(self, country: Country, name: str, value: float, temp: bool = False) -> None:
         if temp:
@@ -174,9 +227,7 @@ class ScriptVM:
         address = country.vars.get(name)
         if address is None:
             address = self._insert(country, name)
-        data, off = self.mem._find(address, self.width)
-        raw = encode(value, self.encoding)
-        data[off:off + len(raw)] = raw
+        self.mem.poke(address, struct.pack("<q", int(round(value * self.scale))))
 
     # --- time --------------------------------------------------------------------------------
 
@@ -357,117 +408,219 @@ class FakeGame:
     """The mod's mailbox and hourly chain running over FakeMemory, with a growing game.log.
 
     ``tags``: the harness countries. ``live``: whether the installed mailbox switch is on.
-    ``hours_per_mb``: game hours that pass per MB the helper reads (a slow scan at speed)."""
+    Time: ``t`` is virtual wall time in seconds. ``rate``: game hours per second while not
+    paused (None: the game moves only by :meth:`advance`). ``scan_s``: the virtual seconds one
+    pass over every region takes (reads cost time in proportion to their size, and the game runs
+    on meanwhile); ``scan_s_normal``: the same once the locate worker runs at normal priority
+    (default: ``scan_s``). ``io_s``: the virtual seconds every read or write call costs.
+    ``log_lag``: (low, high) seconds a line takes to reach the reader; with ``bursts`` the game
+    also holds lines back and flushes them together."""
 
-    def __init__(self, tags=("SOV",), *, encoding: str = "i32x1000", seed: int = 1, live: bool = True,
-                 extra_texts: Iterable[str] = (), hours_per_mb: float = 0.0, decoys: bool = True,
-                 mod_dir: Path = MOD):
+    def __init__(self, tags=("SOV",), *, seed: int = 1, live: bool = True,
+                 extra_texts: Iterable[str] = (), decoys: bool = True, mod_dir: Path = MOD,
+                 rate: float | None = None, scan_s: float = 0.0,
+                 log_lag: tuple[float, float] | None = None, bursts: bool = False,
+                 shared_arena: bool = False, io_s: float = 0.0, scan_s_normal: float | None = None):
         self.mem = FakeMemory(seed=seed)
         from . import modgen
 
         texts = mod_texts(mod_dir, extra_texts)
-        self.vm = ScriptVM(self.mem, encoding, texts)
+        self.vm = ScriptVM(self.mem, texts)
+        self.vm.shared_arena = shared_arena
         self.vm.load(modgen.mailbox_config(live))
         self.vm.event("llmb_hour.1", "llm_bridge_hour_fire")
         for tag in tags:
-            self.vm.countries[tag] = Country(tag, is_ai=True, flags={"llmb_harness"})
+            country = Country(tag, is_ai=True, flags={"llmb_harness"})
+            self.vm.countries[tag] = country
+            self.vm.new_arena(country)
+        self.t = 0.0
+        self.rate = rate
+        self.paused = False
         self._carry = 0.0
-        self.hours_per_mb = hours_per_mb
-        self.mem.on_read = self._on_read if hours_per_mb else None
+        total = sum(size for _, size in self.mem.regions())
+        self.per_byte = scan_s / total if scan_s else 0.0
+        self.per_byte_normal = self.per_byte if scan_s_normal is None else scan_s_normal / total
+        self.priorities: list[int] = []
+        self.io_s = io_s
+        self.mem.on_read = self._on_read
+        self.mem.on_write = self._on_write
+        self.log_lag = log_lag
+        self.bursts = bursts
+        self._stamped = 0
+        self._release: list[float] = []
         self._log_pos = 0
-        self.lagging: list[tuple[int, str, str]] = []           # (address, tag, register)
-        self.wandering: list[int] = []
+        self.lrng = random.Random(seed * 7919 + 1)
+        self.decoy_nodes: list[int] = []
+        self.decommit_at: int | None = None           # read bytes after which a page goes away
+        self.decommitted: list[int] = []
         if decoys:
-            self._plant_decoys(tags, encoding)
+            self._plant_decoys()
         self.startup()
+        self._stamp()
 
-    def _plant_decoys(self, tags, encoding) -> None:
+    # --- decoys --------------------------------------------------------------------------------
+
+    def _plant_decoys(self) -> None:
+        """What the live 12-18 game held besides the real nodes: thousands of name copies with
+        garbage after them (aligned and not), and full-header copies far from any beacon,
+        some of them beacons with a value inside a slot's range."""
         from . import modgen
+        from .varnodes import CELL_NAMES
 
         rng = self.mem.rng
-        width = ENCODINGS[encoding][2]
-        for tag in tags:
-            slot = modgen.mb_slot(tag)
-            d0 = modgen.DISC_BASE + modgen.DISC_SLOT * slot
-            b0 = modgen.BEACON_BASE + modgen.BEACON_SLOT * slot
-            for region in (1, 2, 3):
-                for _ in range(40):          # static values in every register's range
-                    value = d0 + rng.randrange(modgen.DISC_STRIDE,
-                                               modgen.DISC_STRIDE * len(modgen.MB_REGISTERS))
-                    self.mem.plant(region, rng.randrange(0, (1 << 20) // width - 1) * width, value, encoding)
-                for _ in range(10):
-                    self.mem.plant(region, rng.randrange(0, (1 << 20) // width - 1) * width,
-                                   b0 + rng.randrange(0, 1000), encoding)
-                for _ in range(5):           # cells that wander inside the ranges every hour
-                    self.wandering.append(self.mem.plant(
-                        region, rng.randrange(0, (1 << 20) // width - 1) * width, d0 + 13, encoding))
-            for register in ("llmb_mb_op", "llmb_mb_a3", "llmb_mb_spare", "llmb_mb_beacon"):
-                address = self.mem.plant(2, rng.randrange(0, (1 << 20) // width - 1) * width, 0, encoding)
-                self.lagging.append((address, tag, register))
-        # the same values in the read-only region: never offered by regions()
-        self.mem.plant(4, 64, modgen.DISC_BASE + 13, encoding)
+        noise = [i for i, (_, _, rw) in enumerate(self.mem.blocks) if rw][1:]
+        names = [*CELL_NAMES, "llmb_mb_k", "llmb_mb_base", "llmb_mb_ok", "llmb_mb_dh"]
+        for name in names:
+            raw = name.encode("ascii")
+            for _ in range(120):
+                base, data, _ = self.mem.blocks[rng.choice(noise)]
+                off = rng.randrange(0, len(data) - 64)
+                data[off:off + len(raw) + 1] = raw + b"\0"
+            for _ in range(4):                       # full header, unaligned
+                base, data, _ = self.mem.blocks[rng.choice(noise)]
+                off = rng.randrange(0, (len(data) - 64) // 8) * 8 + rng.choice((1, 2, 4, 5))
+                data[off:off + 40] = node_bytes(name, rng.randrange(0, 50), SCALE, rng)[8:]
+            for _ in range(3):                       # full header, aligned, far from any beacon
+                base, data, _ = self.mem.blocks[rng.choice(noise)]
+                off = rng.randrange(0, (len(data) - 64) // 8) * 8
+                data[off:off + 40] = node_bytes(name, rng.randrange(0, 50), SCALE, rng)[8:]
+                self.decoy_nodes.append(base + off + 32)
+        for tag in self.vm.countries:                # static beacons inside the slot's range
+            b0 = modgen.BEACON_BASE + modgen.BEACON_SLOT * modgen.mb_slot(tag)
+            for _ in range(2):
+                base, data, _ = self.mem.blocks[rng.choice(noise)]
+                off = rng.randrange(0, (len(data) - 64) // 8) * 8
+                data[off:off + 40] = node_bytes("llmb_mb_beacon", b0 + rng.randrange(1000), SCALE, rng)[8:]
+                self.decoy_nodes.append(base + off + 32)
+
+    # --- time ------------------------------------------------------------------------------------
+
+    def set_priority(self, level: int) -> None:
+        """The locate worker's thread priority (memchannel.Locator ``set_priority``): -1 below
+        normal, 0 normal. At normal the scan reads at ``scan_s_normal``."""
+        self.priorities.append(level)
+        if level >= 0:
+            self.per_byte = self.per_byte_normal
+
+    def _on_write(self) -> None:
+        if self.io_s:
+            self.run(self.io_s)
 
     def _on_read(self, size: int) -> None:
-        self._carry += size / (1 << 20) * self.hours_per_mb
-        while self._carry >= 1:
-            self._carry -= 1
-            self.advance(1)
+        if self.per_byte or self.io_s:
+            self.run(size * self.per_byte + self.io_s)
+        if self.decommit_at is not None and self.mem.read_bytes >= self.decommit_at:
+            self.decommit_at = None
+            base, data, _ = self.mem.blocks[2]
+            page = base + (len(data) // 2) - (len(data) // 2) % PAGE
+            self.mem.holes.add(page)
+            self.decommitted.append(page)
+
+    def run(self, seconds: float) -> None:
+        """Let ``seconds`` of wall time pass: the game advances at ``rate`` unless paused."""
+        self.t += seconds
+        if self.rate and not self.paused:
+            self._carry += seconds * self.rate
+            whole = int(self._carry)
+            if whole:
+                self._carry -= whole
+                self.advance(whole)
+
+    def advance(self, hours: int = 1) -> None:
+        on_read, self.mem.on_read = self.mem.on_read, None
+        on_write, self.mem.on_write = self.mem.on_write, None
+        try:
+            for _ in range(hours):
+                self.vm.advance(1)
+                if self.vm.hour % 24 == 0:
+                    self.daily()
+        finally:
+            self.mem.on_read = on_read
+            self.mem.on_write = on_write
+        self._stamp()
+
+    def _stamp(self) -> None:
+        """Give each new log line the virtual time it reaches the reader."""
+        prev = self._release[-1] if self._release else 0.0
+        for _ in range(self._stamped, len(self.vm.log)):
+            at = self.t
+            if self.log_lag:
+                lo, hi = self.log_lag
+                at += self.lrng.uniform(lo, hi)
+                if self.bursts and self.lrng.random() < 0.05:
+                    at += hi                          # the game holds a batch back, then flushes
+            prev = max(prev, at)                      # lines never overtake each other
+            self._release.append(prev)
+        self._stamped = len(self.vm.log)
+
+    def clock(self) -> Callable[[], float]:
+        return lambda: self.t
+
+    def sleeper(self, hours_per_call: int | None = None) -> Callable[[float], None]:
+        """A ``sleep`` for memchannel: with a rate, wall time passes and the game follows; without
+        one, ``hours_per_call`` game hours pass per call (default 1) and the clock moves too."""
+        def sleep(seconds: float) -> None:
+            if self.rate:
+                self.run(seconds)
+            else:
+                self.t += seconds
+                if not self.paused:
+                    self.advance(hours_per_call or 1)
+        return sleep
+
+    def new_lines(self) -> list[str]:
+        """The lines that have reached the reader by now (game.log as LogFollower sees it)."""
+        end = self._log_pos
+        while end < len(self.vm.log) and self._release[end] <= self.t:
+            end += 1
+        out = self.vm.log[self._log_pos:end]
+        self._log_pos = end
+        return out
+
+    # --- the game --------------------------------------------------------------------------------
 
     def startup(self) -> None:
         """on_startup for every harness country (new game or a load)."""
         for tag in self.vm.countries:
             self.vm.run(tag, "llm_bridge_mb_startup")
             self.vm.run(tag, "llm_bridge_hour_start")
+        self._stamp()
 
     def daily(self) -> None:
         for tag in self.vm.countries:
             self.vm.run(tag, "llm_bridge_hour_watchdog")
 
-    def advance(self, hours: int = 1) -> None:
-        from . import modgen
-
-        for _ in range(hours):
-            # the lagging copies hold what their register held an hour ago
-            snapshot = [(a, self.vm.get(self.vm.countries[t], r)) for a, t, r in self.lagging]
-            on_read, self.mem.on_read = self.mem.on_read, None
-            self.vm.advance(1)
-            if self.vm.hour % 24 == 0:
-                self.daily()
-            for address, value in snapshot:
-                self.mem.write(address, encode(value, self.vm.encoding))
-                self.mem.writes.pop()
-            for address in self.wandering:
-                tag = next(iter(self.vm.countries))
-                d0 = modgen.DISC_BASE + modgen.DISC_SLOT * modgen.mb_slot(tag)
-                value = d0 + self.mem.rng.randrange(modgen.DISC_STRIDE,
-                                                    modgen.DISC_STRIDE * len(modgen.MB_REGISTERS))
-                self.mem.write(address, encode(value, self.vm.encoding))
-                self.mem.writes.pop()
-            self.mem.on_read = on_read
-
-    def new_lines(self) -> list[str]:
-        out = self.vm.log[self._log_pos:]
-        self._log_pos = len(self.vm.log)
-        return out
-
-    def reload(self) -> None:
-        """Save and load: every variable at a new address, on_startup again."""
+    def reload(self, *, keep_old: bool = False) -> None:
+        """Save and load: every node is freed (its name overwritten, unless ``keep_old``: the
+        old nodes then stay intact and frozen) and the variables come back at new addresses
+        with the values they had. A load does not run on_startup (12-16 game.log)."""
         for country in self.vm.countries.values():
-            self.vm.rehash(country)
-        self.startup()
+            values = {name: self.vm.get(country, name) for name in country.vars}
+            if keep_old:
+                country.vars = {}
+                self.vm.new_arena(country)
+            else:
+                self.vm.free(country)
+            for name, value in values.items():
+                self.vm.set(country, name, value)
+
+    def pause(self) -> None:
+        self.paused = True
+
+    def resume(self) -> None:
+        self.paused = False
 
     def grow(self, tag: str, n: int) -> None:
-        """Other mod code adds ``n`` new country variables (may rehash the map)."""
+        """Other mod code adds ``n`` new country variables (nodes; the old ones do not move)."""
         country = self.vm.countries[tag]
         for i in range(n):
-            self.vm.set(country, f"llmb_other_{len(country.vars)}_{i}", 1)
+            self.vm.set(country, f"llmb_x{len(country.vars)}_{i}", 1)
 
-    def sleeper(self, hours_per_call: int = 1) -> Callable[[float], None]:
-        """A ``sleep`` for memchannel that lets ``hours_per_call`` game hours pass."""
-        def sleep(_seconds: float) -> None:
-            self.advance(hours_per_call)
-        return sleep
+    def cells(self, tag: str) -> dict[str, int]:
+        from .varnodes import CELL_NAMES
 
-    def clock(self) -> Callable[[], float]:
-        """A clock in game hours (wall time stands still otherwise)."""
-        return lambda: float(self.vm.hour)
+        country = self.vm.countries[tag]
+        return {name: country.vars[name] for name in CELL_NAMES}
+
+    def value(self, tag: str, name: str) -> float:
+        return self.vm.get(self.vm.countries[tag], name)

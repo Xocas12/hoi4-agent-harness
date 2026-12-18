@@ -1,161 +1,76 @@
 """The live mailbox helper (memchannel.py) against a fake hoi4.exe that runs the mod's own
-generated mailbox script (fakememgame.py): discovery, compare-before-write, re-search, refusals."""
+generated mailbox script over memory laid out as the game lays out variables (fakememgame.py):
+attach, posts, ops, refusals. The #324 scenarios have their own files (test_324_*.py)."""
 
 from __future__ import annotations
 
 import json
 import os
 import statistics
+import struct
 import sys
 from pathlib import Path
 
 import pytest
 
-from hoi4_harness import mb_ops, memchannel, modgen
+from hoi4_harness import mb_ops, memchannel, modgen, varnodes
 from hoi4_harness.fakememgame import FakeGame, FakeMemory
-from hoi4_harness.memchannel import BEACON, REGISTERS, MemChannel, NotReady, Refused
+from hoi4_harness.memchannel import MemChannel, NotReady, Refused
+from memgame_helpers import acks, channel, ready, session, session_ready
 
 
-def channel(game: FakeGame, tag: str = "SOV", run_dir=None, **kw) -> MemChannel:
-    return MemChannel(game.mem, tag, game.new_lines, run_dir, clock=game.clock(),
-                      sleep=game.sleeper(1), **kw)
-
-
-def real_cells(game: FakeGame, tag: str = "SOV") -> dict[str, int]:
-    country = game.vm.countries[tag]
-    return {r: country.vars[r] for r in REGISTERS}
-
-
-@pytest.mark.parametrize("encoding", sorted(memchannel.ENCODINGS))
-def test_discovery_converges_to_the_one_real_address_per_register(encoding, tmp_path):
-    game = FakeGame(("SOV", "GER"), encoding=encoding, seed=7)
+def test_attach_finds_exactly_the_cells_the_script_writes(tmp_path):
+    game = FakeGame(("SOV", "GER"), seed=7, rate=2.0)
     game.advance(3)
     ch = channel(game, run_dir=tmp_path)
-    assert ch.discover(timeout_s=200)
-    assert ch.cells == real_cells(game)                 # exactly the cells the script writes
-    # an i64 cell is found through its low half (a 4-byte write is right for both widths)
-    assert ch.encoding == {"i64x1000": "i32x1000"}.get(encoding, encoding)
-    assert ch.stats.searches == 1 and ch.stats.failed_searches == 0
-    # the decoys (static, wandering, lagging copies, read-only region) were all there
-    assert len(game.lagging) == 8 and len(game.wandering) == 30
+    ready(game, ch)
+    assert ch.cells == game.cells("SOV") and ch.scale == 100000
+    assert ch.locator.locates == 1 and ch.metrics["backoffs"] == 0
+    assert game.decoy_nodes and not set(game.decoy_nodes) & set(ch.cells.values())
     assert game.vm.unknown == []
 
 
-def test_slow_scan_still_converges(tmp_path):
-    """A full scan that takes 8 game hours (k moves while it reads) still finds every cell."""
-    game = FakeGame(("SOV",), seed=3, hours_per_mb=2.0)
+def test_writes_only_ever_touch_the_found_cells_and_are_journalled(tmp_path):
+    game = FakeGame(("SOV",), seed=11, rate=2.0)
     game.advance(2)
     ch = channel(game, run_dir=tmp_path)
-    start = game.vm.hour
-    assert ch.discover(timeout_s=300)
-    assert ch.cells == real_cells(game)
-    assert game.vm.hour - start >= 8
-
-
-def test_writes_only_ever_touch_the_discovered_cells(tmp_path):
-    game = FakeGame(("SOV",), seed=11)
-    game.advance(2)
-    ch = channel(game, run_dir=tmp_path)
-    assert ch.discover(timeout_s=200)
+    ready(game, ch)
     for i in range(20):
         assert isinstance(ch.post(1, [i]), memchannel.Ack)
-    cells = set(real_cells(game).values())
+    cells = set(game.cells("SOV").values())
     assert game.mem.writes and {address for address, _ in game.mem.writes} <= cells
     rows = [json.loads(x) for x in (tmp_path / "memchannel.jsonl").read_text().splitlines()]
     writes = [r for r in rows if r["kind"] == "write"]
     assert len(writes) == len(game.mem.writes)          # every write is journalled
-    assert {r["kind"] for r in rows} >= {"scan", "refine", "read", "write", "ready", "ack"}
+    assert {r["kind"] for r in rows} >= {"locate", "attached", "state", "write", "post", "ack"}
+    assert "read" not in {r["kind"] for r in rows}      # one row per round, not one per read
 
 
-def test_two_hundred_echo_posts_all_acked_within_two_game_hours(tmp_path):
-    game = FakeGame(("SOV", "GER"), seed=5)
+def test_two_hundred_echo_posts_all_acked_within_two_game_hours():
+    game = FakeGame(("SOV", "GER"), seed=5, rate=2.0)
     game.advance(2)
-    ch = channel(game, run_dir=tmp_path)
-    assert ch.discover(timeout_s=200)
+    ch = channel(game)
+    ready(game, ch)
     hours = []
     for i in range(200):
         ack = ch.post(1, [1000 + i, i % 7])
         assert isinstance(ack, memchannel.Ack), ack
         assert ack.ok == 1 and ack.op == 1 and ack.args[:2] == (1000 + i, i % 7)
         hours.append(ack.game_hours)
-    assert ch.stats.acks == 200 and ch.stats.timeouts == 0
+    assert ch.metrics["acks"] == 201 and ch.metrics["timeouts"] == 0     # 200 + the echo
     assert sorted(hours)[int(len(hours) * 0.99) - 1] <= 2
     assert statistics.median(hours) <= 1
 
 
-def test_a_stale_cell_refuses_the_write_and_searches_again(tmp_path):
-    game = FakeGame(("SOV",), seed=13)
-    game.advance(2)
-    ch = channel(game, run_dir=tmp_path)
-    assert ch.discover(timeout_s=200)
-    assert isinstance(ch.post(1, [1]), memchannel.Ack)
-    # something else changes a0 behind our back
-    country = game.vm.countries["SOV"]
-    game.vm.set(country, "llmb_mb_a0", 77)
-    writes_before = len(game.mem.writes)
-    got = ch.post(1, [2])
-    assert isinstance(got, NotReady) and "expected" in got.reason
-    assert len(game.mem.writes) == writes_before        # nothing was written
-    assert ch.stats.stale_refusals == 1 and ch.state == "searching"
-
-
-def test_a_rehash_is_caught_by_the_beacon_and_the_channel_finds_the_cells_again(tmp_path):
-    game = FakeGame(("SOV",), seed=17)
-    game.advance(2)
-    ch = channel(game, run_dir=tmp_path)
-    assert ch.discover(timeout_s=200)
-    old = dict(ch.cells)
-    before = game.vm.rehashes
-    game.grow("SOV", 80)                                # other variables: the map rehashes
-    assert game.vm.rehashes > before
-    game.advance(1)
-    got = ch.post(1, [5])
-    assert isinstance(got, NotReady) and "beacon" in got.reason
-    assert ch.stats.beacon_mismatches == 1
-    # the old cells still hold the stale values: a write there would have done nothing
-    assert ch.discover(timeout_s=300)
-    assert ch.cells == real_cells(game) and ch.cells != old
-    # first discovery, then the beacon alone, then the rediscovery it asked for; none failed
-    assert ch.stats.searches == 3 and ch.stats.failed_searches == 0
-    assert any("|mb|redisc|" in line for line in game.vm.log)
-    assert isinstance(ch.post(1, [6]), memchannel.Ack)
-
-
-def test_save_and_load_restarts_discovery_and_the_channel_follows(tmp_path):
-    game = FakeGame(("SOV",), seed=19)
-    game.advance(2)
-    ch = channel(game, run_dir=tmp_path)
-    assert ch.discover(timeout_s=200)
-    assert isinstance(ch.post(1, [1]), memchannel.Ack)
-    game.reload()                                        # new addresses, on_startup again
-    game.advance(1)
-    ch.poll()
-    assert ch.state == "searching" and "loaded" in ch.reason
-    assert ch.discover(timeout_s=200)
-    assert ch.cells == real_cells(game)
-    ack = ch.post(1, [9])
-    assert isinstance(ack, memchannel.Ack) and ack.seq == 1    # seq restarts with the registers
-
-
-def test_three_failed_searches_disable_the_channel(tmp_path):
-    game = FakeGame(("SOV",), seed=23)
-    game.advance(2)
-    # a channel that looks for an encoding the game does not use never finds a cell
-    ch = channel(game, run_dir=tmp_path, encodings=("f64",))
-    assert not ch.discover(timeout_s=200)
-    assert ch.state == "disabled" and ch.stats.failed_searches == 3
-    assert not ch.ready()
-    assert isinstance(ch.post(1, [1]), NotReady)
-    assert game.mem.writes == []
-
-
-def test_the_switch_off_mod_writes_nothing_and_the_channel_never_gets_ready():
-    game = FakeGame(("SOV",), seed=29, live=False)
+def test_the_switch_off_mod_writes_nothing_and_the_channel_backs_off_but_never_disables():
+    game = FakeGame(("SOV",), seed=29, live=False, rate=2.0)
     game.advance(48)
     assert not any("|mb|" in line for line in game.vm.log)
     ch = channel(game)
-    assert not ch.discover(timeout_s=20)
-    assert ch.state == "searching" and game.mem.writes == []
+    with pytest.raises(AssertionError):
+        ready(game, ch, limit_s=200)
+    assert ch.state == "backoff" and game.mem.writes == []
+    assert ch.metrics["backoffs"] >= 3 and not hasattr(ch, "disabled")
 
 
 def test_the_hourly_chain_ticks_once_an_hour_and_the_watchdog_restarts_it():
@@ -193,10 +108,10 @@ def test_generated_ops_run_through_the_dispatch(tmp_path):
                       cost=lambda tag, a: 9999.0),
     ]
     extra = [mb_ops.dispatch_text("SOV", ops, tables), mb_ops.dispatch_tags_text(["SOV"])]
-    game = FakeGame(("SOV",), seed=41, extra_texts=extra)
+    game = FakeGame(("SOV",), seed=41, extra_texts=extra, rate=2.0)
     game.advance(2)
     ch = channel(game, run_dir=tmp_path)
-    assert ch.discover(timeout_s=200)
+    ready(game, ch)
     op, args = mb_ops.encode("research", {"technology": "tech_e"}, ops, tables)
     ack = ch.post(op, args)
     assert ack.ok == mb_ops.OK_RAN and game.vm.ops_run == [("SOV", 14)]
@@ -208,13 +123,14 @@ def test_generated_ops_run_through_the_dispatch(tmp_path):
     assert game.vm.unknown == []
 
 
-def test_arguments_outside_a_four_byte_cell_are_refused():
-    game = FakeGame(("SOV",), seed=43)
+def test_arguments_outside_what_the_op_tables_can_mean_are_refused():
+    game = FakeGame(("SOV",), seed=43, rate=2.0)
     game.advance(2)
     ch = channel(game)
-    assert ch.discover(timeout_s=200)
+    ready(game, ch)
     assert isinstance(ch.post(1, [-1]), NotReady)
     assert isinstance(ch.post(1, [memchannel.MAX_CELL + 1]), NotReady)
+    assert "4-byte" not in ch.post(0, []).reason
 
 
 # --- opening a game -------------------------------------------------------------------------
@@ -277,36 +193,29 @@ def test_a_country_without_a_slot_is_refused():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="ReadProcessMemory is Windows only")
-def test_win_process_scans_and_writes_its_own_memory():
+def test_win_process_finds_a_node_in_its_own_memory_and_writes_8_bytes():
     import ctypes
-    import time
 
-    value = modgen.DISC_BASE + modgen.DISC_SLOT * modgen.mb_slot("SOV") + 13 * 4 + 3
-    buf = (ctypes.c_int32 * 4)(0, value * 1000, 0, 0)
-    address = ctypes.addressof(buf) + 4
+    node = varnodes.node_pattern("llmb_mb_beacon") + struct.pack("<q", 1_005_321 * 100000)
+    buf = ctypes.create_string_buffer(b"\x11" * 8 + node + b"\x22" * 8, 56)
+    value = ctypes.addressof(buf) + 8 + 32
     proc = memchannel.WinProcess.open(os.getpid())
+    ro = memchannel.WinProcess.open(os.getpid(), read_only=True)
     try:
-        assert proc.image.lower().endswith(("python.exe", "pytest.exe", "python3.exe")) or proc.image
+        assert proc.create_time > 0
         regions = proc.regions()
-        assert any(base <= address < base + size for base, size in regions)
-        base, size = next((b, s) for b, s in regions if b <= address < b + s)
-        started = time.perf_counter()
-        hits = memchannel.scan_buffer(proc.read(base, size), base, [(value, value + 1)], ("i32x1000",))
-        assert (address, "i32x1000", float(value)) in hits
-        assert memchannel.decode(proc.read(address, 4), "i32x1000") == value
-        proc.write(address, memchannel.encode(7, "i32x1000"))
-        assert buf[1] == 7000
-        # whole-process scan speed, for the night's budget (reported, not asserted tight)
-        total, started = 0, time.perf_counter()
-        for b, s in regions:
-            data = proc.read(b, min(s, memchannel.CHUNK))
-            total += len(data)
-            memchannel.scan_buffer(data, b, [(200000.0, 400000.0)], ("i32x1000",))
-        seconds = time.perf_counter() - started
-        print(f"scanned {total / 1e6:.0f} MB in {seconds:.2f} s")
-        assert total > 0
+        base, size = next((b, s) for b, s in regions if b <= value < b + s)
+        hits = varnodes.find_nodes(proc, ["llmb_mb_beacon"], [(base, size)])["llmb_mb_beacon"]
+        assert value in [n.addr for n in hits]
+        assert varnodes.guard(proc, value, "llmb_mb_beacon") == 1_005_321 * 100000
+        proc.write(value, memchannel.encode(1_005_322, 100000))
+        assert struct.unpack("<q", buf.raw[40:48])[0] == 1_005_322 * 100000
+        assert buf.raw[48:56] == b"\x22" * 8                     # the neighbour is untouched
+        with pytest.raises(memchannel.ChannelError):
+            ro.write(value, memchannel.encode(1, 100000))
     finally:
         proc.close()
+        ro.close()
 
 
 def test_log_follower_reads_only_new_complete_lines(tmp_path):
@@ -324,17 +233,7 @@ def test_log_follower_reads_only_new_complete_lines(tmp_path):
     assert follow() == ["new"]
 
 
-def test_beacon_and_disc_values_fit_a_32_bit_fixed_point_variable():
-    top_slot = len(modgen.MB_SLOT_TAGS)
-    biggest = max(modgen.BEACON_BASE + modgen.BEACON_SLOT * top_slot + modgen.BEACON_SLOT,
-                  modgen.DISC_BASE + modgen.DISC_SLOT * top_slot + modgen.DISC_STRIDE * len(REGISTERS))
-    assert biggest * 1000 < 2 ** 31
-    # slot ranges never overlap: one country's values are never another's
-    assert modgen.DISC_STRIDE * len(REGISTERS) < modgen.DISC_SLOT
-    assert BEACON == REGISTERS[0]
-
-
-def test_session_serves_two_countries_from_one_log_and_delivers_baked_orders(tmp_path):
+def test_session_serves_two_countries_from_one_log_and_one_locate(tmp_path):
     t = mb_ops.Tables(tags=("GER", "SOV"), technologies=("t0", "t1", "t2", "t3", "t4", "t5"),
                       laws=("war_economy",), equipment=("infantry_equipment",),
                       buildings=("civilian_factory",), diplomacy=("guarantee",), states=(64, 219))
@@ -348,70 +247,61 @@ def test_session_serves_two_countries_from_one_log_and_delivers_baked_orders(tmp
     mb_ops.install(mod, ["SOV", "GER"], t, mb_ops.core_ops(body))
     extra = [(mod / mb_ops.ops_file(tag)).read_text(encoding="utf-8") for tag in ("SOV", "GER")]
     extra.append((mod / mb_ops.DISPATCH_TAGS_FILE).read_text(encoding="utf-8"))
-    game = FakeGame(("SOV", "GER"), seed=47, extra_texts=extra)
+    game = FakeGame(("SOV", "GER"), seed=47, extra_texts=extra, rate=2.0)
     game.advance(2)
-    session = memchannel.Session(game.mem, ["SOV", "GER"], game.new_lines, mod, tmp_path / "run",
-                                 clock=game.clock(), sleep=game.sleeper(1))
-    for _ in range(60):
-        session.poll()
-        if session.ready():
-            break
-        game.advance(1)
-    assert session.ready("SOV") and session.ready("GER")
-    ack = session.deliver_order("SOV", {"name": "steer_research",
-                                        "arguments": {"technology": "t5", "level": "first"}})
+    s = session(game, ("SOV", "GER"), tmp_path / "run", mod_dir=mod)
+    session_ready(game, s)
+    assert s.locator.locates == 1                        # one scan served both countries
+    ack = s.deliver_order("SOV", {"name": "steer_research",
+                                  "arguments": {"technology": "t5", "level": "first"}})
     assert isinstance(ack, memchannel.Ack) and ack.ok == mb_ops.OK_RAN
-    ack = session.deliver_order("GER", {"name": "queue_construction",
-                                        "arguments": {"state": "219", "building": "civilian_factory",
-                                                      "count": 3}})
+    ack = s.deliver_order("GER", {"name": "queue_construction",
+                                  "arguments": {"state": "219", "building": "civilian_factory",
+                                                "count": 3}})
     assert ack.ok == mb_ops.OK_RAN
     assert game.vm.ops_run == [("SOV", 1), ("GER", 5), ("GER", 5), ("GER", 5)]   # count 3 loops
-    refused = session.deliver_order("SOV", {"name": "hire_advisor", "arguments": {}})
+    refused = s.deliver_order("SOV", {"name": "hire_advisor", "arguments": {}})
     assert isinstance(refused, NotReady) and "no live op" in refused.reason
-    stats = session.stats()
-    assert stats["SOV"]["acks"] == 1 and stats["GER"]["acks"] == 1
+    stats = s.stats()
+    assert stats["SOV"]["acks"] == 2 and stats["GER"]["acks"] == 2               # echo + order
+    metrics = json.loads((tmp_path / "run" / "memchannel-metrics.json").read_text(encoding="utf-8"))
+    assert metrics["channels"]["SOV"]["state"] == "ready" and metrics["locates"] == 1
 
 
-def _session(game, tmp_path, tags=("SOV",)):
-    return memchannel.Session(game.mem, list(tags), game.new_lines, None, tmp_path / "run",
-                              clock=game.clock(), sleep=game.sleeper(1))
-
-
-def test_stage_watch_survives_a_rehash_and_a_reload_without_writing_orders(tmp_path):
+def test_stage_watch_survives_a_reload_without_writing_orders(tmp_path):
     import random
 
-    game = FakeGame(("SOV",), seed=53)
+    game = FakeGame(("SOV",), seed=53, rate=4.0)
     game.advance(2)
-    session = _session(game, tmp_path)
-    events = {80: lambda: game.grow("SOV", 80), 200: game.reload}
+    s = session(game, ("SOV",), tmp_path / "run")
+    events = {80: game.reload, 200: lambda: game.reload(keep_old=True)}
+    sleep = game.sleeper()
 
-    def sleep(_s):
-        game.advance(1)
-        action = events.pop(game.vm.hour, None)
-        if action:
-            action()
+    def tick(seconds):
+        sleep(seconds)
+        for hour in [h for h in events if game.vm.hour >= h]:
+            events.pop(hour)()
 
-    report = memchannel.run_stage(session, "watch", tag="SOV", hours=300, clock=game.clock(),
-                                  sleep=sleep, rng=random.Random(1))
+    report = memchannel.run_stage(s, "watch", tag="SOV", hours=300, clock=game.clock(),
+                                  sleep=tick, rng=random.Random(1))
     assert report["passed"], report
-    assert report["game_hours"] >= 300 and report["beacon_checks"] > 250
-    assert report["mismatches"] == 1                     # the rehash; the reload shows as a disc line
-    assert report["searches"] == 4 and report["failed_searches"] == 0
-    # read-only stage: the only writes are the discovery marks (done, rediscover)
-    values = {memchannel.decode(d, "i32x1000") for _, d in game.mem.writes}
-    assert values <= {float(modgen.MB_DONE), float(modgen.MB_REDISCOVER)}
+    assert report["game_hours"] >= 300 and report["refinds"] == 2
+    # a watch posts nothing: the only writes are the end of discovery and the echoes
+    ops = [v for v in (memchannel.decode(d, 100000) for _, d in game.mem.writes)]
+    assert set(ops) - {float(modgen.MB_DONE)} and all(v == int(v) for v in ops)
+    assert not any("|op=" in line and "|op=1|" not in line for line in acks(game))
 
 
 def test_stage_echo_two_hundred_posts(tmp_path):
     import random
 
-    game = FakeGame(("SOV", "GER"), seed=59)
+    game = FakeGame(("SOV", "GER"), seed=59, rate=2.0, log_lag=(0.4, 1.0))
     game.advance(2)
-    session = _session(game, tmp_path, ("SOV", "GER"))
-    report = memchannel.run_stage(session, "echo", tag="SOV", posts=200, clock=game.clock(),
-                                  sleep=game.sleeper(1), rng=random.Random(2))
+    s = session(game, ("SOV", "GER"), tmp_path / "run")
+    report = memchannel.run_stage(s, "echo", tag="SOV", posts=200, clock=game.clock(),
+                                  sleep=game.sleeper(), rng=random.Random(2))
     assert report["passed"], report
-    assert report["acks"] == 200 and report["p99_hours"] <= 2 and report["bad"] == []
+    assert report["acks"] == 200 and report["p95_wall_s"] <= 5 and report["bad"] == []
 
 
 def test_cli_refuses_a_pid_outside_pids_json(tmp_path, capsys):

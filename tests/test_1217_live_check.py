@@ -357,3 +357,10 @@ def test_1217_chat_latency_with_and_without_a_person(lc):
             {"ts": 3.5, "from": "GER", "to": "ENG", "text": "y"}]
     got = lc.chat_metrics(rows, ["GER", "POL"], person="ENG")
     assert got["rig(as ENG)->GER"]["p50"] == 2.5 and got["rig(as ENG)->POL"]["misses"] == 0
+
+
+def test_launch_takes_a_disk_floor_for_the_preflight(lc):
+    args = lc.build_parser().parse_args(["launch", "--speed", "2", "--min-disk-gb", "8"])
+    assert args.min_disk_gb == 8.0
+    default = lc.build_parser().parse_args(["launch", "--speed", "2"])
+    assert default.min_disk_gb == lc.ov.DISK_NEEDED_GB
