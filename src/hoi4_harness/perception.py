@@ -664,11 +664,15 @@ class Perception:
         now = self.clock()
         if now - self._date_written_at < DATE_WRITE_S:
             return
+        self._date_written_at = now
         try:
-            self.date_sink(date)
+            ok = self.date_sink(date)
         except Exception:  # noqa: BLE001 - a failed write must not stop the reader
-            return
-        self._date_written, self._date_written_at = date, now
+            ok = False
+        # A failed write (False, or a raise) is tried again on a later poll, a wall second on:
+        # remembering it as written would leave the file stale for as long as the game is paused.
+        if ok is not False:
+            self._date_written = date
 
     @property
     def dating(self) -> bool:

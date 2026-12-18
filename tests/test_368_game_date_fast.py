@@ -143,3 +143,29 @@ def test_368_start_perception_wires_the_writer_and_the_overlay_reads_it(tmp_path
     finally:
         p.stop()
         ger._stopping.set()
+
+
+def test_368_a_failed_write_is_tried_again_while_the_game_is_paused(tmp_path, monkeypatch):
+    # Windows: a reader can hold game_date.json through every replace() retry. The reader thread
+    # must not count that date as written, or the file stays stale for the whole pause.
+    import hoi4_harness.chat as chat_mod
+
+    log, _game, clock, p = _rig(tmp_path)
+    real = chat_mod._atomic_write
+    held = {"on": True}
+
+    def flaky(path, text):
+        if held["on"]:
+            raise PermissionError("held by a reader")
+        real(path, text)
+
+    monkeypatch.setattr(chat_mod, "_atomic_write", flaky)
+    p.feed([_line("1940-10-25")])                        # the write fails, perception lives on
+    assert not log.game_date_path.exists()
+    held["on"] = False
+    clock.now += 0.5
+    p.feed([])
+    assert not log.game_date_path.exists()               # retries keep the wall-second throttle
+    clock.now += 0.6
+    p.feed([])                                           # paused, no new lines: tried again
+    assert _row(log)["date"] == "1940-10-25"

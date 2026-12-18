@@ -384,16 +384,17 @@ class ChatLog:
     def game_date_path(self) -> Path:
         return self.path.parent / GAME_DATE_FILE
 
-    def set_game_date(self, date: str | None, game_log=None) -> None:
+    def set_game_date(self, date: str | None, game_log=None) -> bool:
         """The game date the responders read from the log now (written when it changes).
         ``game_log``: the game.log it came from; a line posted later is stamped with that log's
         date at the moment of posting (#350), not with the date the responder last wrote here,
-        which stands still while a chat turn runs."""
+        which stands still while a chat turn runs. False when the write failed (a reader held
+        the file through every retry), so a caller that writes only on a change can try again."""
         if not date:
-            return
+            return False
         key = (date, str(game_log) if game_log else None)
         if key == self._date_written:
-            return
+            return True
         row = {"date": date, "ts": self.clock()}
         if game_log:
             row["log"] = str(game_log)
@@ -401,7 +402,8 @@ class ChatLog:
             _atomic_write(self.game_date_path, json.dumps(row))
             self._date_written = key
         except OSError:
-            pass
+            return False
+        return True
 
     def game_date(self) -> str | None:
         """The game date now: game.log's newest stamp when the responders named their log, or

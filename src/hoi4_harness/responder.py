@@ -826,16 +826,17 @@ class Responder:
         self._write_game_date(date)
         return date
 
-    def _write_game_date(self, date: str | None, fallback: bool = True) -> None:
+    def _write_game_date(self, date: str | None, fallback: bool = True) -> bool:
         """game_date.json: the perception thread writes it once it has read a stamp (#368); the
-        tick and ``_now_date`` (``fallback``) only until then, or with no perception at all."""
+        tick and ``_now_date`` (``fallback``) only until then, or with no perception at all.
+        False when the write did not happen, so the perception thread tries again later."""
         perception = self.perception
         if fallback and perception is not None and getattr(perception, "dating", False):
-            return
+            return True
         try:
-            self.chat.log.set_game_date(date, game_log=self._game_log())
+            return self.chat.log.set_game_date(date, game_log=self._game_log()) is not False
         except (AttributeError, OSError):
-            pass
+            return False
 
     def mark(self, kind: str, **fields) -> None:
         """One wall-clock mark in ``<run_dir>/timeline.jsonl`` (never raises)."""
