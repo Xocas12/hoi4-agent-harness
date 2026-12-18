@@ -154,7 +154,7 @@ def test_order_tool_says_when_it_takes_effect():
     assert "150 political power" in out.text and "not staged" in out.text
     assert "takes effect at next launch, rule checked hourly" in out.text
     live = host(live=lambda: True).call("change_law", {"law": "war_economy"})
-    assert "takes effect within ~1 game hour" in live.text
+    assert "takes effect within a second or two" in live.text
 
 
 def test_compile_refusal_comes_back_in_the_loop():

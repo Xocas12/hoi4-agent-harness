@@ -487,7 +487,7 @@ def test_air_mission_works_through_the_region_weight():
     ({"mission": "strategic_bombing", "region": "9"}, "is a sea region"),
     ({"mission": "port_strike", "region": "33"}, "is land"),
     ({"mission": "training", "region": "33"}, "trains idle wings"),
-    ({"mission": "cas", "region": "Karelia"}, "not a strategic region id"),
+    ({"mission": "cas", "region": "Narnia"}, "not a strategic region id"),   # a name resolves (#349)
     ({"mission": "cas", "region": "33", "level": "lots"}, "level is one of"),
 ])
 def test_air_mission_refuses_what_the_ai_cannot_be_told(args, why):

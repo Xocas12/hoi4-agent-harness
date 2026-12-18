@@ -28,7 +28,7 @@ def installed(tmp_path_factory):
     mod = tmp_path_factory.mktemp("mod")
     channel = baked.offline_channel(INSTALL, "GER")
     baked.use_channel("GER", channel)
-    mb_ops.install_live(mod, ["GER"], channel, plan=PLAN)
+    mb_ops.install_live(mod, ["GER"], channel, plan=PLAN, person="POL", first=["POL"])  # widest
     files = {rel: (mod / rel).read_text(encoding="utf-8")
              for rel in (mb_ops.ops_file("GER"), mb_ops.sub_file("GER"), mb_ops.DISPATCH_TAGS_FILE)}
     return SimpleNamespace(mod=mod, channel=channel, files=files)

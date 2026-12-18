@@ -916,9 +916,13 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     link = None
     if args.live_channel and user is not None:
         try:
+            # the opponent's provinces go into the province-building table (#349): the person's
+            # country, or in a --no-person run the other LLM country
+            rival = person or (player if player and player != "NONE" else None)
             # the person's country and the other models' first in the war_between pairs
             first = [t for t in (person, *llm_tags) if t and t != tag]
-            for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, first=first):
+            for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
+                                               first=first):
                 say(f"wrote {path}")
         except Exception as exc:  # noqa: BLE001 - without the tables every order waits for a launch
             say(f"live channel: install failed ({type(exc).__name__}: {exc}); orders go into the plan")

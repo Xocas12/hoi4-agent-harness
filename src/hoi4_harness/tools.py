@@ -16,7 +16,7 @@ the same loop:
 * the kinds that always refuse (``CANNOT_DO``) are not tools; their reasons are one
   reference file (``cannot_do_text()``), and ``declare_war`` is gone from ``diplomacy_act``.
 
-A result never says an order ran. It says when it can: within about a game hour on the live
+A result never says an order ran. It says when it can: within a second or two on the live
 channel, otherwise at the next launch (the rule is then checked every game hour).
 
 The MCP server (hoi4_mcp.py) runs in its own process, started by ``claude.exe``; it forwards each
@@ -193,6 +193,7 @@ def kinds(include_refused: bool = False) -> list[str]:
 
 def order_schema(kind: str) -> dict:
     """The kind's parameters as a JSON Schema: overrides applied, removed values taken out."""
+    kind = strip_tool_prefix(kind)
     sources = _sources()
     if kind not in sources:
         raise KeyError(kind)
@@ -413,9 +414,20 @@ def _cannot_do_reason(kind: str) -> str:
     return order.description
 
 
+_TOOL_PREFIX = re.compile(r"^mcp__[A-Za-z0-9_-]+?__(?=[A-Za-z])")
+
+
+def strip_tool_prefix(kind):
+    """``kind`` without a leading ``mcp__<server>__``: the model sees its tools as
+    ``mcp__hoi4__production_target`` and now and then writes that as an order kind (rehearsal 1,
+    nine production_target refusals in one turn). Anything that is not a string comes back as is."""
+    return _TOOL_PREFIX.sub("", kind.strip()) if isinstance(kind, str) else kind
+
+
 def validate(kind: str, args) -> list[str]:
     """Why ``args`` cannot be an order of ``kind`` (empty: the shape is right; the compile still
     checks the values against the game). Every message names the field and the expected shape."""
+    kind = strip_tool_prefix(kind)
     sources = _sources()
     if kind in CANNOT_DO:
         return [f"{kind} cannot be ordered: {_cannot_do_reason(kind)} (reference/cannot_do.md)"]
@@ -440,8 +452,8 @@ def validate(kind: str, args) -> list[str]:
 # --- tool specs ------------------------------------------------------------------------------
 
 def _timing(live: bool) -> str:
-    return ("takes effect within ~1 game hour (live channel)" if live
-            else "takes effect at next launch, rule checked hourly")
+    return ("takes effect within a second or two, a few game hours at high speed (live channel)"
+            if live else "takes effect at next launch, rule checked hourly")
 
 
 def timing_text(kind: str | None, *, channel_on: bool, ready: bool, conditional: bool = False) -> str:
@@ -646,6 +658,7 @@ class ToolHost:
     def _call(self, name: str, args) -> Outcome:
         if not isinstance(args, dict):
             return Outcome(f"{name}: arguments must be an object", True)
+        name = strip_tool_prefix(name)
         handlers = {"add_rule": self._add_rule, "drop_rule": self._drop_rule, "plan": self._plan,
                     "look": self._look, "say": self._say, "check_order": self._check_order}
         if name in handlers:
@@ -663,7 +676,7 @@ class ToolHost:
         """``(accepted, text, data)`` for one ``{name, arguments}``: validated, then compiled."""
         if not isinstance(order, dict) or not isinstance(order.get("name"), str):
             return False, 'an order is {"name": <kind>, "arguments": {...}}', {}
-        kind, args = order["name"], order.get("arguments")
+        kind, args = strip_tool_prefix(order["name"]), order.get("arguments")
         if args is None:
             args = {}
         if self.channel_on:
@@ -1088,12 +1101,27 @@ def _domain_cannot_do() -> list[str]:
     return out
 
 
-def orders_text(tag: str) -> str:
+def orders_text(tag: str, live: bool = False) -> str:
+    """reference/orders.md. ``live``: the live channel is configured, so only the kinds with a
+    live route are listed, and the others are named with their reason at the end (#349)."""
+    from . import live_routes
+
     lines = [f"# Orders {tag} can give", "",
              "Each is {name, arguments}; put orders in a rule (add_rule). `?` marks an optional "
              "field.", ""]
+    if live:
+        lines += ["The game is running with the live channel: these orders reach it within a "
+                  "second or two. The orders listed at the end cannot reach a running game and "
+                  "are refused.", ""]
     for kind in kinds():
-        lines += [f"## {kind}", f"`{kind} {shape(order_schema(kind))}`", "", _description(kind), ""]
+        if live and not live_routes.is_live(kind):
+            continue
+        lines += [f"## {kind}", f"`{kind} {shape(order_schema(kind))}`", "",
+                  _description(kind, live), ""]
+    if live:
+        lines += ["## Not available while the game runs", ""]
+        lines += [f"- {k}: {why}" for k, why in sorted(live_routes.hidden(kinds()).items())]
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -1113,11 +1141,12 @@ def _write(path: Path, text: str) -> Path:
     return path
 
 
-def write_reference(tree_dir: str | Path, tag: str) -> list[Path]:
-    """reference/cannot_do.md, reference/orders.md, reference/conditions.md in the tree."""
+def write_reference(tree_dir: str | Path, tag: str, live: bool = False) -> list[Path]:
+    """reference/cannot_do.md, reference/orders.md, reference/conditions.md in the tree
+    (``live``: the live channel is configured; orders.md offers only the live kinds)."""
     root = Path(tree_dir) / "reference"
     return [_write(root / "cannot_do.md", cannot_do_text()),
-            _write(root / "orders.md", orders_text(tag.upper())),
+            _write(root / "orders.md", orders_text(tag.upper(), live)),
             _write(root / "conditions.md", conditions_text())]
 
 

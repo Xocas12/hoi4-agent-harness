@@ -199,7 +199,7 @@ tests read it. A kind not in the table is hidden ("no live route yet").
 | set_ai_directive, set_ai_posture, clear_ai_directives | 17, 18, 19 | weight is ignored live (the mod's blocks have fixed weights) |
 | set_region_order | 20 | region by id or name |
 | production_target, construction_target | 21, 22 | the number travels as a `value` argument copied into `llmb_pt_<family>` / `llmb_bt_<building>`; the strategy file is written as range bands (below). Buildings by their `common/buildings` ids (industrial_complex, arms_factory, anti_air_building, radar_station, ...: `production.LIVE_BUILDINGS` that the playset has, plus any the plan names), the same list for op 22's table and the bands |
-| queue_province_building | 24 | provinces of the states the country owns in history at install; others are refused. The body runs in the state's scope, so its "ran" mark sets the country's `llmb_mb_ok` through `<TAG> = { ... }` |
+| queue_province_building | 24 | provinces of the states the country owns in history at install, then whole countries while they fit in 300 more provinces (`mb_ops.province_domain`): the person's country (or the other LLM country with `--no-person`), the tags the plan's directives name, then the countries sharing a strategic region with it, most shared provinces first. For GER vs POL (1.20 playset) that adds 281 provinces: POL 149, DEN 29, LAT 29, EST 24, LIT 23 and the 27 of CZE that GER does not own in history; ITA (272) does not fit. The op file goes from 11.17 to 11.80 MB (about 2.2 KB per province; budget 12 MB). A province outside (rehearsal 1's supply hubs in Norway, 9204 and 11078) is refused live, and the model is told "not live, a province gained after launch: ... it will not happen while this game runs", not a plan fallback with ok=true. The body runs in the state's scope, so its "ran" mark sets the country's `llmb_mb_ok` through `<TAG> = { ... }` |
 | air_mission, naval_invasion_priority, naval_mission_priority, coast_defense, navy_reflex, invasion_sea_control, recruit_operative | 100+ | the domain ops; `region` travels as its id (`region` / `sea_region` tables); a missing optional argument travels as 0 |
 | design_equipment, edit_template, design_division_template | hidden | list arguments do not fit 8 numbers |
 | peace_aims, answer_events, naval_blockade, construction_level_target, set_focus_path, say | hidden | their files are read at launch, or the combinations are too many |
@@ -276,8 +276,37 @@ How much the early stop saves on the live game depends on where the live beacon 
 order, which the fake does not model; the locate rows' `beacon_where` measure it.
 
 A re-find after a load searches the old beacon's memory first (a few seconds); with the cache
-after a harness restart it is under a second plus the echo. Delivery latency (post to ack) is at
-most one game hour plus the log's lag; the live number is measured by the `echo` stage below.
+after a harness restart it is under a second plus the echo.
+
+**Measured live, rehearsals 1-3 (12-18, GER with the game running, `runs/ger/memchannel.jsonl`).**
+The read-only 19-21 s above does not hold with the game running at speed: the locate that found
+the beacon took 195.4 s (R1), 227.6 s (R2, 0.035 GB/s) and 112.3 s (R3, 0.069 GB/s with 18 chunk
+failures, after the #373 priority raise at 27 s); locates that find nothing run at 0.4-0.6 GB/s.
+From the first mailbox line to ready: 197.6 s (R1), 231.4 s (R2), and in R3 979.8 s, of which
+864.6 s was waiting for the first GER line while the person was in the menus. So expect **2-4
+minutes from the first mailbox line to ready** on this PC; orders made meanwhile queue and go out
+once it is ready.
+
+**Delivery latency (post to ack), model orders, non-echo acks:**
+
+| run | acks | wall median | wall max | game hours median | p90 | max | over 1 game hour |
+|---|---|---|---|---|---|---|---|
+| R1 (POL vs GER) | 31 | 0.28 s | 2.0 s | 4 | 13 | 34 | 23 |
+| R2 (HAI vs GER) | 34 | 0.23 s | 2.4 s | 3.5 | 8 | 34 | 24 |
+| R3 | 35 | 0.25 s | 1.7 s | 4 | 9 | 32 | 31 |
+
+The design bound of "one game hour plus the log's lag" holds only at low speed: the wall time is a
+quarter of a second, and at the speeds played that is several game hours. The model is told "live:
+within a second or two (a few game hours at high speed)" (`live_routes.LIVE_TEXT`), and a
+conditional rule is "judged live by the harness" and goes out the same way once it holds
+(`CONDITIONAL_TEXT`).
+
+**What the model is offered.** With the channel on, the tool list, `reference/orders.md` and the
+tree pages' `Levers:` lines offer only the kinds with a live route (`live_routes.filter_levers`);
+the hidden ones are named with their reason. Order kinds written with the tool prefix
+(`mcp__hoi4__production_target`, rehearsal 1) are read without it, and a region named rather than
+numbered (air_mission over "Southern England", rehearsal 3) is resolved at staging the same way
+the live encoder does.
 
 ## Live validation
 
@@ -293,8 +322,10 @@ Read-only first, on the match's game or any game:
    <rig>/pids.json --save <save> --log <game.log> --mod <rig mod> --run <dir> --tag GER`, then
    the same with `echo --posts 50`. Pass: every ack echoes its arguments and the wall p95 is under
    5 s (`memchannel-echo.json`). Then turn on `--live-channel` for the match.
-3. **During the match.** Watch `runs/<tag>/memchannel-metrics.json`: ready in under 60 s,
+3. **During the match.** Watch `runs/<tag>/memchannel-metrics.json`: ready (below),
    `bytes_lost` about 0, no breaker trips; the responder output says `live channel <TAG>: ready`.
+   "Ready" means within about 2-4 minutes of the country's first mailbox line (measured above),
+   not 60 s; the time spent in the menus before that line does not count.
 
 ## Remaining risks
 

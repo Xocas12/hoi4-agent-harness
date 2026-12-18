@@ -199,8 +199,9 @@ class Tables:
                 raise OpError(f"{value!r} is not a {what} id") from None
             pool = self.ids(table)
             if pool and ident not in pool:
-                why = (" (captured after launch, or not the country's: the live table holds the "
-                       "provinces it owned at launch)" if table == "province" else "")
+                why = (f": {NOT_LIVE_PROVINCE} (the live table holds the provinces of the "
+                       "country, the person's country and the nearest neighbours at launch)"
+                       if table == "province" else "")
                 raise OpError(f"{what} {ident} is not in the live table{why}")
             return ident
         if table in ("count", VALUE_TABLE):
@@ -936,11 +937,13 @@ def uninstall(mod_dir: Path) -> list[Path]:
 
 
 def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
-                plan: dict | None = None, first: Sequence[str] = ()) -> tuple[Tables, dict]:
+                plan: dict | None = None, person: str | None = None,
+                first: Sequence[str] = ()) -> tuple[Tables, dict]:
     """``(tables, domains)`` for one country's install: the playset tables plus everything the
-    #349 ops index, and the province domain of the province-building op (the provinces of the
-    states the country owns in the history files, at any date). ``first``: the person's country
-    (and the other models'), whose war_between pairs op 25 can ask before the other majors'."""
+    #349 ops index, and the province domain of the province-building op (:func:`province_domain`:
+    the country's own provinces, then the person's country and the nearest neighbours').
+    ``first``: the person's country (and the other models'), whose war_between pairs op 25 can
+    ask before the other majors'."""
     from dataclasses import replace
 
     from . import live_rules, modgen, steering
@@ -980,7 +983,7 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
     # the launched version of each rule (op 26 switches that version off, not the id)
     rules = tuple(plan_version(r) for r in (plan or {}).get("rules") or []
                   if isinstance(r, dict) and r.get("id") and r.get("delivered") != "live")
-    provinces = _own_provinces(index, tag)
+    provinces = province_domain(index, tag, person=person, plan=plan)
     extra = dict(base.extra)
     extra.update({
         "steer.pairs": tuple(pairs),
@@ -1008,6 +1011,73 @@ def _land_families(index) -> set[str]:
     kinds = getattr(index, "equipment_archetype_types", None)
     return {f for f in families if re.fullmatch(r"[A-Za-z0-9_]+", f)
             and not any(t in SEA_AIR_TYPES for t in (kinds(f) if kinds else ()))}
+
+
+#: Why a province order cannot go live (Tables.number); Delivery reads it to tell the model the
+#: order will not happen during this game, rather than a plan fallback reported as ok (#349).
+NOT_LIVE_PROVINCE = "not live, a province gained after launch"
+#: Provinces besides its own that a country's province-building op holds. Each one costs about
+#: 2.2 KB of op script (measured on 1.20: POL's 151 added 0.34 MB to GER's 11.17 MB, and GER
+#: with POL and its neighbours, 281 more, is 11.80 MB, against the 12 MB budget of
+#: docs/live-channel.md).
+EXTRA_PROVINCES = 300
+
+
+def province_domain(index, tag: str, *, person: str | None = None,
+                    plan: dict | None = None) -> set[int]:
+    """The provinces op 24 can build in: the states ``tag`` owns in the history files, then whole
+    countries while they fit in :data:`EXTRA_PROVINCES`: the person's country (the war a match is
+    about: GER's supply hubs in Poland, rehearsal 1), the tags the plan's directives name, then
+    the countries that share a strategic region with ``tag``, most shared provinces first (a
+    country that does not fit whole is skipped, a smaller one after it may still fit). A province
+    of a country left out is refused live and named as gained after launch. Being in the domain
+    only lets the order encode: the compiled leaf still builds only ``if is_owned_by = <tag>``,
+    so a province occupied but not handed over at a peace is refused by the game (Ack ok=2) and
+    Delivery says so instead of promising a relaunch (#349 review)."""
+    tag = tag.upper()
+    own = _own_provinces(index, tag)
+    order: list[str] = []
+    if person:
+        order.append(person.upper())
+    for rule in (plan or {}).get("rules") or []:
+        for item in (rule.get("do") or []) if isinstance(rule, dict) else []:
+            target = (item.get("arguments") or {}).get("target") if isinstance(item, dict) else None
+            if isinstance(target, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2}", target.strip()):
+                order.append(target.strip().upper())
+    order += _neighbours(index, own, tag)
+    out = set(own)
+    seen = {tag}
+    for other in order:
+        if other in seen:
+            continue
+        seen.add(other)
+        more = _own_provinces(index, other) - out
+        if more and len(out) - len(own) + len(more) <= EXTRA_PROVINCES:
+            out |= more
+    return out
+
+
+def _neighbours(index, own: set[int], tag: str) -> list[str]:
+    """The owners of the provinces in the strategic regions ``own`` touches, most first."""
+    try:
+        from .air_navy import region_map
+
+        prov_region = region_map(index)[0]
+    except Exception:  # noqa: BLE001 - no map files: no neighbours
+        return []
+    regions = {prov_region.get(p) for p in own} - {None}
+    if not regions:
+        return []
+    counts: dict[str, int] = {}
+    for state in (getattr(index, "states", None) or {}).values():
+        owner = getattr(state, "owner", None)
+        if not owner or owner == tag:
+            continue
+        shared = sum(1 for p in getattr(state, "provinces", ()) if str(p).isdigit()
+                     and prov_region.get(int(p)) in regions)
+        if shared:
+            counts[owner] = counts.get(owner, 0) + shared
+    return sorted(counts, key=lambda t: (-counts[t], t))
 
 
 def _own_provinces(index, tag: str) -> set[int]:
@@ -1140,7 +1210,8 @@ def region_id(index, text: str) -> int | None:
 
 def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
                  modules: Sequence[str] = DOMAIN_MODULES, plan: dict | None = None,
-                 target_tags: Sequence[str] | None = None, first: Sequence[str] = ()) -> list[Path]:
+                 target_tags: Sequence[str] | None = None, person: str | None = None,
+                 first: Sequence[str] = ()) -> list[Path]:
     """Everything ``--live-channel`` needs in the installed mod: the switch on, the per-country
     op tables compiled through the baked compiler (``channel``: baked.offline_channel or the
     session's console channel), and the number tables. Call under baked._INSTALL_LOCK."""
@@ -1155,7 +1226,7 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
     per_tag, provinces = {}, {}
     for tag in tags:
         per_tag[tag.upper()], domains = live_tables(channel.index, tag, target_tags=target_tags,
-                                                     plan=plan, first=first)
+                                                     plan=plan, person=person, first=first)
         provinces[tag.upper()] = domains["province"]
     ops = all_ops(baked_body_fn(channel), modules=modules)
     written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces})
