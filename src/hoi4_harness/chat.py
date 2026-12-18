@@ -59,6 +59,33 @@ LOCK_STALE_SECONDS = 10.0
 GAME_DATE_FILE = "game_date.json"
 
 
+#: A game.log line's stamp: ``[time][1939.08.16.12]...`` (the game date at the line).
+_LOG_STAMP = re.compile(rb"(?m)^\[[^\]\n]*\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})")
+#: How much of game.log's end log_date reads: the game writes several lines every in-game day.
+LOG_TAIL_BYTES = 256 * 1024
+
+
+def log_date(path) -> str | None:
+    """The game date of the newest stamped line in game.log ``path`` ("1939-08-16"), read from
+    the file's end at this moment; None without a file or a stamped line (#350).
+
+    The responder's own date moves on only between its turns, and a chat turn takes 30 to 60
+    seconds: on 12-18 a reply was stamped two or more game days before the date at sending."""
+    try:
+        with Path(path).open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - LOG_TAIL_BYTES))
+            data = handle.read()
+    except (OSError, TypeError, ValueError):
+        return None
+    stamps = _LOG_STAMP.findall(data)
+    if not stamps:
+        return None
+    y, m, d = (int(x) for x in stamps[-1])
+    return f"{y:04d}-{m:02d}-{d:02d}"
+
+
 def _day(date) -> int | None:
     """A game date ("1939-08-16", "1939.8.16.12") as a comparable day number, or None."""
     parts = re.findall(r"\d+", str(date or ""))
@@ -248,7 +275,7 @@ class ChatLog:
         self.path = Path(path) if path else default_path()
         self.clock = clock
         self._cache = None
-        self._date_written: str | None = None
+        self._date_written: tuple | None = None
 
     def messages(self) -> list[Message]:
         """Every whole record, oldest first. The parse is cached by the file's size and time, and
@@ -340,20 +367,34 @@ class ChatLog:
     def game_date_path(self) -> Path:
         return self.path.parent / GAME_DATE_FILE
 
-    def set_game_date(self, date: str | None) -> None:
-        """The game date the responders read from the log now (written when it changes)."""
-        if not date or date == self._date_written:
+    def set_game_date(self, date: str | None, game_log=None) -> None:
+        """The game date the responders read from the log now (written when it changes).
+        ``game_log``: the game.log it came from; a line posted later is stamped with that log's
+        date at the moment of posting (#350), not with the date the responder last wrote here,
+        which stands still while a chat turn runs."""
+        if not date:
             return
+        key = (date, str(game_log) if game_log else None)
+        if key == self._date_written:
+            return
+        row = {"date": date, "ts": self.clock()}
+        if game_log:
+            row["log"] = str(game_log)
         try:
-            _atomic_write(self.game_date_path, json.dumps({"date": date, "ts": self.clock()}))
-            self._date_written = date
+            _atomic_write(self.game_date_path, json.dumps(row))
+            self._date_written = key
         except OSError:
             pass
 
     def game_date(self) -> str | None:
+        """The game date now: game.log's newest stamp when the responders named their log, or
+        the date they last wrote."""
         row = _read_json(self.game_date_path, {})
-        date = row.get("date") if isinstance(row, dict) else None
-        return str(date) if date else None
+        if not isinstance(row, dict):
+            return None
+        date = row.get("date")
+        fresh = log_date(row["log"]) if row.get("log") else None
+        return fresh or (str(date) if date else None)
 
     def _stamp(self, frm: str, date: str | None) -> str | None:
         """The date a line is stamped with (under the chat lock): the sender's game date, or the

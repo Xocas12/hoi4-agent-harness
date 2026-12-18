@@ -88,3 +88,57 @@ def tidy(text: str, limit: int = PLAYER_MAX_CHARS) -> str:
     if dropped:                     # otherwise the line goes out as written ("?" included)
         text = " ".join(p for p in kept if p)
     return cut_text(text, limit)
+
+
+# --- refrains (#350) ---------------------------------------------------------------------------
+#
+# On 12-18 GER ended almost every reply with the same refrain: "your side of the deal still
+# stands", "your side of the deal still holds", "that deal still holds if you hold it". The person
+# noticed ("you keep saying 'that deal only works if you hold it'"). A phrase of REPEAT_WORDS words
+# or more from one of the sender's last REPEAT_LINES lines may not come back: the responder sends
+# such a line to the model once to say it another way, then drops the sentence that still repeats.
+
+#: The shortest phrase that counts as a repeat, in words.
+REPEAT_WORDS = 5
+#: How many of the sender's own latest lines a new line is checked against.
+REPEAT_LINES = 5
+
+
+def _words(sentence: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", (sentence or "").lower().replace("’", "'"))
+
+
+def _sentences(text: str) -> list[str]:
+    return [p.strip() for p in _SENTENCE.findall(" ".join((text or "").split())) if p.strip()]
+
+
+def _phrases(text: str, n: int = REPEAT_WORDS) -> set[tuple[str, ...]]:
+    """Every run of ``n`` words inside one sentence of ``text``."""
+    out = set()
+    for sentence in _sentences(text):
+        words = _words(sentence)
+        out |= {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
+    return out
+
+
+def repeated_phrase(text: str, earlier) -> str | None:
+    """The first phrase of REPEAT_WORDS words in ``text`` that one of the lines in ``earlier``
+    already used (None when there is none)."""
+    seen = set()
+    for line in earlier or ():
+        seen |= _phrases(line)
+    if not seen:
+        return None
+    for sentence in _sentences(text):
+        words = _words(sentence)
+        for i in range(len(words) - REPEAT_WORDS + 1):
+            if tuple(words[i:i + REPEAT_WORDS]) in seen:
+                return " ".join(words[i:i + REPEAT_WORDS])
+    return None
+
+
+def drop_repeats(text: str, earlier) -> str:
+    """``text`` without the sentences that repeat a phrase from ``earlier`` ("" when every
+    sentence does)."""
+    kept = [s for s in _sentences(text) if repeated_phrase(s, earlier) is None]
+    return " ".join(kept)

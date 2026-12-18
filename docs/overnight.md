@@ -187,7 +187,7 @@ Every harness process the rig starts gets this environment:
 - `HOI4_USER_DIR=<rig>/hoi4user`: `paths.find_game_dir()` and `find_in_game_dir()` return only
   that folder, and a missing one is a miss, never a fall-back to the person's folder;
 - `HOI4_HARNESS_HOME=<rig>/harness-home`;
-- `HOI4_CHAT=<rig>/harness-home/chat.jsonl`;
+- `HOI4_CHAT=<rig>/harness-home/chat.jsonl` (a new one per run: starting the responders moves the last run's file to `chat-<when>.jsonl` beside it, #350);
 - `HOI4_TREE_ROOT=<rig>/world` and `HOI4_WORLD_FILE_DIR=<rig>/world-file`;
 - `ANTHROPIC_API_KEY` removed.
 
