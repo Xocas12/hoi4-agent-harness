@@ -24,7 +24,9 @@ def test_on_actions_the_mod_hooks_are_found_in_the_install():
         "on_paradrop", "on_peaceconference_ended", "on_peaceconference_started", "on_puppet",
         "on_release_as_free", "on_release_as_puppet", "on_ruling_party_change", "on_startup",
         "on_state_control_changed", "on_war_relation_added",
-        "on_weekly", *track_9b])
+        "on_weekly", *track_9b,
+        # the world diplomacy watch (llm_bridge_world_on_actions.txt)
+        "on_create_faction", "on_faction_formed", "on_offer_join_faction"])
     assert report.on_actions_missing == []
     # Listed in common/on_actions/_documentation.md though no vanilla file defines it: accepted,
     # and reported apart.

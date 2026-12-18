@@ -1,0 +1,88 @@
+# LLM Bridge -- the world's diplomacy (scripted_effects/llm_bridge_world.txt has the line format
+# and the cost). Several files may define the same on_action; the game runs every block
+# (llm_bridge_front_reflex_on_actions.txt and llm_bridge_on_actions.txt both hook
+# on_state_control_changed).
+#
+# Hooks, all in common/on_actions/_documentation.md (1.20), scopes from vanilla's own comments:
+#   on_daily, on_weekly             ROOT the ticking country (General)
+#   on_create_faction               ROOT the creator, FROM "the one that joins the faction"
+#                                   (00_on_actions.txt:559)
+#   on_offer_join_faction           ROOT the leader, FROM "country getting invited"
+#                                   (00_on_actions.txt:590); fires on add_to_faction, which
+#                                   on_join_faction does not (00_on_actions.txt:649)
+#   on_join_faction                 ROOT the joiner, FROM the leader (00_on_actions.txt:649)
+#   on_leave_faction                ROOT the leaver, FROM the leader (00_on_actions.txt:511)
+#   on_faction_formed               ROOT the founding country (00_on_actions.txt:916 sends it a
+#                                   news event)
+#   on_peaceconference_started/_ended  ROOT a winner, FROM a loser (_documentation.md:27-28)
+#
+# A faction hook may fire before membership is updated (an offer still to be answered); the
+# check then sees no change and the next daily poll prints it, a day late at most.
+on_actions = {
+	on_daily = {
+		effect = {
+			llm_bridge_wd_faction_check = yes
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				llm_bridge_wd_relations = yes
+				llm_bridge_wd_encircled_check = yes
+			}
+		}
+	}
+
+	on_weekly = {
+		effect = {
+			if = {
+				limit = { NOT = { llm_bridge_is_harness = yes } llm_bridge_wd_watched = yes }
+				llm_bridge_wd_relations = yes
+			}
+		}
+	}
+
+	on_create_faction = {
+		effect = {
+			llm_bridge_wd_faction_check = yes
+			FROM = { llm_bridge_wd_faction_check = yes }
+		}
+	}
+	on_offer_join_faction = {
+		effect = {
+			llm_bridge_wd_faction_check = yes
+			FROM = { llm_bridge_wd_faction_check = yes }
+		}
+	}
+	on_join_faction = {
+		effect = {
+			llm_bridge_wd_faction_check = yes
+			FROM = { llm_bridge_wd_faction_check = yes }
+		}
+	}
+	on_leave_faction = {
+		effect = {
+			llm_bridge_wd_faction_check = yes
+			FROM = { llm_bridge_wd_faction_check = yes }
+		}
+	}
+	on_faction_formed = {
+		effect = {
+			llm_bridge_wd_faction_check = yes
+		}
+	}
+
+	# Why rehearsal 5 logged no peace conference (#390): the hook was right, nothing fired
+	# for GER because no war of GER's ended. A conference opens only when a whole side is out; the
+	# eight countries that capitulated to GER stayed at war with it (surr=100 on the last war
+	# lines of 1942.06.30) while ENG fought on. The one conference of that game, China's on
+	# 1942.02.14 (seven annexations and a puppet on one tick), had no harness country in it and
+	# the old limit dropped it. Kinds 34/35 in llm_bridge_on_actions.txt stay for the player's own.
+	on_peaceconference_started = {
+		effect = {
+			llm_bridge_wd_peace_started = yes
+		}
+	}
+	on_peaceconference_ended = {
+		effect = {
+			llm_bridge_wd_peace_ended = yes
+		}
+	}
+}

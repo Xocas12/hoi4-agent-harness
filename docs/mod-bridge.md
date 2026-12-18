@@ -52,6 +52,25 @@ state line on every tick (see "Telemetry cadence" below), and the reader keeps a
 `n` of them arrived: see
 [unit-orders.md](unit-orders.md).
 
+The world's diplomacy comes as one `diplo` line per change (#390,
+`scripted_effects/llm_bridge_world.txt`, read by `hoi4_harness.world_diplo`):
+
+```
+LLMB|v5|diplo|k=faction_join|tag=HUN|other=GER|on=1
+LLMB|v5|diplo|k=guarantee|tag=ENG|other=ROM|on=1
+LLMB|v5|diplo|k=peace|tag=JAP|other=CHI|on=0
+LLMB|v5|diplo|k=encircled|tag=GER|other=|on=1
+```
+
+`k` is `faction_join`, `faction_leave`, `faction_create`, `guarantee`, `nap`, `access`,
+`lendlease`, `peace` or `encircled`; `tag` is the actor and `other` the counterpart (the faction
+leader, the guaranteed, the country giving access, the receiver, the loser); `on` is 1 when the
+relation starts and 0 when it ends. Faction membership is polled daily for every country (events
+and focuses join with `add_to_faction`, which fires no `on_join_faction`); guarantees, pacts,
+access and lend-lease have no on_action in 1.20 and are polled daily for the harness countries and
+weekly for the majors and the harness countries' neighbours; peace conferences come from their
+hooks world-wide, one line per loser. `supply_low` is reserved: 1.20 has no supply trigger.
+
 Rules the parser holds to, all of them tested in
 [`tests/test_logtail.py`](../tests/test_logtail.py):
 

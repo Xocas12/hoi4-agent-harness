@@ -43,4 +43,9 @@ on_actions = {
 	on_assume_faction_leadership = { }
 	on_leave_faction = { }
 	on_coup_succeeded = { }
+	# The world diplomacy watch (llm_bridge_world_on_actions.txt); vanilla 1.20 defines each in
+	# 00_on_actions.txt (:560, :591, :917).
+	on_create_faction = { }
+	on_offer_join_faction = { }
+	on_faction_formed = { }
 }

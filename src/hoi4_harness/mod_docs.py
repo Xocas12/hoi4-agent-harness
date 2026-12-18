@@ -115,6 +115,10 @@ def defined_names(files: Iterable[tuple[str, str]]) -> set[str]:
 def _is_scope(key: str) -> bool:
     if key.isdigit() or re.fullmatch(r"[A-Z][A-Z0-9]{2}", key):
         return True                           # a state id or a country tag
+    if re.fullmatch(r"var:\w+", key):
+        # a scope held in a variable: vanilla common/scripted_effects/00_scripted_effects.txt:938
+        # `var:country_to_initiate = { ... }`
+        return True
     return all(part in SCOPES for part in key.split("."))
 
 
