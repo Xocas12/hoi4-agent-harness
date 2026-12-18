@@ -17,6 +17,12 @@ player does, with civilian factories over time; nothing is built by script):
   least N of this building";
 * ``construction_level_target``: ``ai_strategy`` ``building_level_target``, "build this building
   in this state (or province) up to level N", queued before the AI's other construction.
+* ``production_target``: ``ai_strategy`` ``equipment_production_min_factories_archetype``, "keep
+  at least N factories producing this equipment family" (#342). It is how a plan sets its
+  production: the AI that runs the country assigns the factories itself and keeps them there.
+  A line opened by script (``add_production_line``) is the AI's to keep or not, and in the runs
+  measured with ``scripts/contested_report.py`` it removed them within days (CHI 1939: both lines,
+  after 8 days and after 1 day).
 
 Each target is a block in ``common/ai_strategy/llmb_<TAG>_production.txt``, enabled while a
 country variable equals the target's value (``check_variable`` with ``compare = equals``, the
@@ -36,7 +42,7 @@ from __future__ import annotations
 
 import re
 
-from . import hooks
+from . import hooks, steering
 from . import industry_files as files
 from . import industry_save as save
 
@@ -377,22 +383,102 @@ def construction_level_target(args, tag, index):
     return [f"set_variable = {{ {variable} = {level} }}"]
 
 
+MAX_FACTORIES = 300
+#: Equipment ``type`` values of ships, planes and convoys. Across 1.20's common/ai_strategy,
+#: equipment_production_min_factories_archetype is used only on land families, missiles and
+#: transport_plane_equipment; ships, planes and convoys are steered by type
+#: (equipment_production_min_factories id = convoy, 8 uses), which steer_production min_factories
+#: compiles to. small_plane_airframe is the family of fighters, CAS and naval bombers alike.
+SEA_AIR_TYPES = frozenset({
+    "convoy", "screen_ship", "capital_ship", "submarine", "carrier", "support_ship",
+    "fighter", "heavy_fighter", "interceptor", "cas", "tactical_bomber", "strategic_bomber",
+    "naval_bomber", "scout_plane", "maritime_patrol_plane", "suicide"})
+
+
+def production_variable(archetype: str) -> str:
+    return f"llmb_pt_{archetype}"
+
+
+def _family(args, index) -> str:
+    """The equipment family (archetype) an equipment id or a family id names."""
+    ident = str(args.get("equipment") or "").strip()
+    lookup = getattr(index, "equipment_archetype", None)
+    if not _ID.match(ident):
+        raise hooks.OrderError(f"{ident!r} is not an equipment id (e.g. infantry_equipment_1, "
+                               "medium_tank_chassis_2, or a family such as artillery_equipment)")
+    if lookup is None:
+        raise hooks.OrderError("production_target needs the playset's equipment files to find the "
+                               "equipment's family, and none were read")
+    family = lookup(ident)
+    if not family or not _ID.match(family):
+        raise hooks.OrderError(f"there is no equipment {ident!r} in this playset (ids are those of "
+                               "common/units/equipment, e.g. infantry_equipment_1)")
+    kinds = getattr(index, "equipment_archetype_types", None)
+    sea_air = [t for t in (kinds(family) if kinds else ()) if t in SEA_AIR_TYPES]
+    if sea_air:
+        steer = next((t for t in sea_air if t in steering.EQUIPMENT), None)
+        raise hooks.OrderError(
+            f"{family} is a ship, plane or convoy family ({', '.join(sea_air)}): the game's own AI "
+            "files use this strategy only for land equipment, missiles and transport planes, so "
+            "nothing shows it holds factories on ships, planes or convoys. "
+            + (f"Use steer_production kind=min_factories id={steer} (the AI's own way to keep "
+               "factories on that type), and steer_production kind=units for the mix."
+               if steer else "Use steer_production kind=units for the mix."))
+    return family
+
+
+@hooks.order("production_target",
+             "Keep at least `factories` military factories producing a land equipment family "
+             "(guns, artillery, support, trucks, tanks and their tank destroyer, SPG and SPAA "
+             "chassis, missiles, transport planes). The game's AI, which runs your production, "
+             "assigns them itself and keeps them there, opening a line if there is none, and builds "
+             "the newest version of the family you have researched (it cannot build what is not "
+             "researched). Name the family or any equipment of it: infantry_equipment_1 and "
+             "infantry_equipment are the same target, as are medium_tank_destroyer_equipment_1 and "
+             "medium_tank_destroyer_chassis. Ships, planes and convoys are refused: steer them with "
+             "steer_production kind=min_factories (id=convoy, cas, fighter, screen_ship, ...) and "
+             "kind=units. It stands until a later production_target "
+             "for the same family replaces it (clear: true drops it). The game does not check how "
+             "many factories you own: keep the sum of your targets below your military factories. "
+             "This is how a plan sets production; use add_production_line only for a one-off line "
+             "(the AI often removes those within days).",
+             {"type": "object", "properties": {
+                 "equipment": {"type": "string", "description": (
+                     "a land equipment id (infantry_equipment_1, medium_tank_chassis_2, "
+                     "medium_tank_destroyer_equipment_1, artillery_equipment_1) or its family "
+                     "(infantry_equipment, medium_tank_chassis, medium_tank_destroyer_chassis)")},
+                 "factories": {"type": "integer", "minimum": 1, "maximum": MAX_FACTORIES},
+                 "clear": {"type": "boolean"}},
+              "required": ["equipment"]})
+def production_target(args, tag, index):
+    family = _family(args, index)
+    if args.get("clear"):
+        return [f"set_variable = {{ {production_variable(family)} = 0 }}"]
+    factories = _whole(args.get("factories"), 1, MAX_FACTORIES, "factories")
+    return [f"set_variable = {{ {production_variable(family)} = {factories} }}"]
+
+
 def strategy_file(tag: str) -> str:
     return f"common/ai_strategy/llmb_{tag.upper()}_production.txt"
 
 
 def _targets(plan: dict, index) -> list[tuple[str, str, int, int | None]]:
-    """``(order, building, value, location)`` of every target in the plan that compiles."""
+    """``(order, building or equipment family, value, location)`` of every target in the plan
+    that compiles."""
     out = []
     for rule in (plan or {}).get("rules") or []:
         for action in (rule or {}).get("do") or []:
             if not isinstance(action, dict):
                 continue
             name, args = action.get("name"), action.get("arguments") or {}
-            if name not in ("construction_target", "construction_level_target") or args.get("clear"):
+            if name not in ("construction_target", "construction_level_target",
+                            "production_target") or args.get("clear"):
                 continue
             try:
-                if name == "construction_target":
+                if name == "production_target":
+                    production_target(args, "", index)
+                    out.append((name, _family(args, index), int(args["factories"]), None))
+                elif name == "construction_target":
                     construction_target(args, "", index)
                     out.append((name, str(args["building"]), int(args["count"]), None))
                 else:
@@ -405,16 +491,22 @@ def _targets(plan: dict, index) -> list[tuple[str, str, int, int | None]]:
 
 @hooks.mod_files
 def strategies(index, tag, plan, refused):
-    """One ai_strategy block per target the plan names, on while the country's variable holds it."""
+    """One ai_strategy block per target the plan names, on while the country's variable holds it
+    (only one value of a building or family is ever on: the game adds the values of active
+    strategies with the same type and id)."""
     tag = tag.upper()
     targets = _targets(plan, index)
     if not targets:
         return {}
     out = [hooks.patched_header("production", tag).replace("# PATCHED", "# WRITTEN"),
-           f"# The baked plan's construction targets for {tag} (production.py). Each block is on",
-           "# while the country variable holds its value; the plan's orders set the variables.", ""]
+           f"# The baked plan's construction and production targets for {tag} (production.py).",
+           "# Each block is on while the country variable holds its value; the plan's orders set the",
+           "# variables.", ""]
     for name, building, value, location in targets:
-        if name == "construction_target":
+        if name == "production_target":
+            variable, block = production_variable(building), f"llmb_{tag}_pt_{building}_{value}"
+            strategy = f"type = equipment_production_min_factories_archetype id = {building} value = {value}"
+        elif name == "construction_target":
             variable, block = target_variable(building), f"llmb_{tag}_bt_{building}_{value}"
             strategy = f"type = building_target id = {building} value = {value}"
         else:

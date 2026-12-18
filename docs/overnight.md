@@ -59,10 +59,10 @@ mod (which deletes what a stack installed) and starts its own responders. Each c
 `hoi4-harness baked --tag T --chat` (the responder, `src/hoi4_harness/responder.py`). That one
 process runs:
 
-- **The chat.** A haiku session answers direct and faction lines, with a typing indicator and a
-  holding line to the person when it is slow.
-- **The plan jobs.** Sonnet runs in the background, with the plan tools. Its follow-up line says
-  what was delivered live, what waits for the next launch, and what was refused.
+- **The chat.** A haiku session answers direct and faction lines, with a typing indicator; a
+  quick session answers when it is slow, within 60 s (#338).
+- **The plan jobs.** Sonnet runs in the background, with the plan tools. What it delivered live,
+  what waits for the next launch and what was refused goes to the log, not the chat.
 - **The wakes.** These are the world tree's alerts, the navy, air, spy and DLC line detectors,
   and evt/ctl lines that touch the country, debounced 10 minutes.
 - **The world tree** in `<rig>/world/<TAG>_vs_<PLAYER>/`, rebuilt from the responder's own save

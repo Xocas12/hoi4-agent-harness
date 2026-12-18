@@ -127,12 +127,20 @@ def check_docs_path(docs: Path, real_roots: Iterable[Path] | None = None) -> str
     text = str(docs).replace("/", "\\")
     if len(text) + len(str(GAME_SUBDIR)) + 2 > MAX_DOCS_CHARS:
         raise HookError(f"{text} is too long for the game's path buffer")
-    mine = _norm(docs)
-    for real in (real_documents_roots() if real_roots is None else real_roots):
+    real = overlapping(docs, real_documents_roots() if real_roots is None else real_roots)
+    if real is not None:
+        raise HookError(f"{text} overlaps the person's Documents folder {real}")
+    return text
+
+
+def overlapping(path: Path, roots: Iterable[Path]) -> Path | None:
+    """The first of ``roots`` that ``path`` is, is inside, or contains; None when none is."""
+    mine = _norm(Path(path))
+    for real in roots:
         theirs = _norm(Path(real))
         if mine == theirs or mine.startswith(theirs + os.sep) or theirs.startswith(mine + os.sep):
-            raise HookError(f"{text} overlaps the person's Documents folder {real}")
-    return text
+            return Path(real)
+    return None
 
 
 def _junction_target(path: Path) -> str | None:

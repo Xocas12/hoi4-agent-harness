@@ -1,5 +1,5 @@
 """Track 3's responder (responder.py) with fake model sessions: who wakes, who is answered, the
-loop guards, the holding line, the plan job and its follow-up, alert wakes, and a headless game
+loop guards, the quick answer to a slow turn, the plan job and its report, alert wakes, and a headless game
 of two LLM countries and a person (docs/chat.md, docs/baked-plan.md)."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from hoi4_harness import baked, memchannel
 from hoi4_harness.agent.llm.claude_session import Reply
 from hoi4_harness.chat import AlertFeed, ChatChannel, ChatLog, Factions, Typing
 from hoi4_harness.chat_policy import Policy
-from hoi4_harness.responder import HOLDING_LINE, Responder
+from hoi4_harness.responder import Responder
 from test_baked_plan import FakeChannel
 
 DIRECTIVE = {"name": "set_ai_directive", "arguments": {"directive": "protect", "target": "FIN"}}
@@ -65,7 +65,8 @@ class World:
 
         def factory(role, system_file, cwd, schema, mcp_config):
             # The speak-first session (#323) is a chat model: it gets the chat script.
-            sessions[role] = FakeSession(role, chat if role in ("chat", "speak") else plan)
+            # ... and so is the quick session that answers a slow chat turn (#338).
+            sessions[role] = FakeSession(role, chat if role in ("chat", "speak", "quick") else plan)
             sessions[role].system = system_file.read_text(encoding="utf-8")
             return sessions[role]
 
@@ -174,20 +175,20 @@ def test_a_refused_line_comes_back_to_the_model_in_the_same_turn(tmp_path, monke
     assert result.refused == [] and sov.feedback == []
 
 
-def test_a_slow_answer_sends_a_holding_line_and_queues_the_plan_job(tmp_path, monkeypatch):
+def test_a_slow_answer_is_given_by_the_quick_session_not_a_holding_line(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch)
 
-    def slow(text, session, *, hold_s=None, on_hold=None):
-        assert hold_s is not None and on_hold is not None
-        on_hold()                                     # the session's hold timer fired
-        return Reply(timed_out=True, held=True)
+    def slow(text, session, **_):
+        if session.role == "quick":
+            return {"messages": [{"to": "person", "text": "finland? not today"}],
+                    "wants_plan_change": False}
+        return Reply(timed_out=True)
 
     sov = w.responder("SOV", slow)
     w.log.post("person", "SOV", "Will you attack Finland?")
     result = sov.tick()["chat"]
-    assert result.timed_out and result.queued_plan
-    assert [line for line in w.lines() if line[0] == "SOV"] == [("SOV", "person", HOLDING_LINE)]
-    assert sov._job is not None and sov._job.reply_to == ["person"]
+    assert result.timed_out and not result.queued_plan and sov._job is None
+    assert [line for line in w.lines() if line[0] == "SOV"] == [("SOV", "person", "finland? not today")]
 
 
 # --- the plan job -------------------------------------------------------------------------------
@@ -201,12 +202,12 @@ class AlwaysLive:
         return memchannel.Ack(1, 101, (), 1, 0.3, 1)
 
 
-def test_wants_plan_change_runs_a_plan_job_whose_follow_up_reports_the_real_results(tmp_path,
+def test_wants_plan_change_runs_a_plan_job_whose_report_goes_to_the_log_not_the_chat(tmp_path,
                                                                                        monkeypatch):
     w = World(tmp_path, monkeypatch)
 
     def chat(text, session, **_):
-        return {"messages": [{"to": "person", "text": "Let me think about Finland."}],
+        return {"messages": [{"to": "person", "text": "finland, hm. maybe."}],
                 "wants_plan_change": True}
 
     def plan(text, session, **_):
@@ -217,15 +218,16 @@ def test_wants_plan_change_runs_a_plan_job_whose_follow_up_reports_the_real_resu
         host.call("add_rule", {"id": "later", "when": {"at_war": True}, "do": [DIRECTIVE]})
         return {"rules": [], "summary": "Guard Finland.", "messages": []}
 
-    sov = w.responder("SOV", chat, plan, live=AlwaysLive())
+    logged: list[str] = []
+    sov = w.responder("SOV", chat, plan, live=AlwaysLive(), log=logged.append)
     w.log.post("person", "SOV", "Protect Finland for me?")
     assert sov.tick()["chat"].queued_plan
     result = sov.run_pending_job()
-    follow = [line for line in w.lines() if line[0] == "SOV"][-1]
-    assert follow[1] == "person" and follow[2].startswith("Update on my orders:")
-    assert "rule guard_fin: set_ai_directive delivered live" in follow[2]
-    assert "rule later: goes into the plan; it takes effect at the next launch" in follow[2]
-    assert "refused: rule bad" in follow[2]
+    assert [line for line in w.lines() if line[0] == "SOV"] == [("SOV", "person", "finland, hm. maybe.")]
+    report = [line for line in logged if "plan job (asked by person)" in line][-1]
+    assert "rule guard_fin: set_ai_directive delivered live" in report
+    assert "rule later: goes into the plan; it takes effect at the next launch" in report
+    assert "refused: rule bad" in report
     assert sov.plan["summary"] == "Guard Finland."
     rules = {r["id"]: r for r in sov.plan["rules"]}
     assert rules["guard_fin"]["delivered"] == "live" and "delivered" not in rules["later"]
@@ -233,8 +235,8 @@ def test_wants_plan_change_runs_a_plan_job_whose_follow_up_reports_the_real_resu
     assert {r["id"] for r in saved["rules"]} == {"guard_fin", "later"}
     assert (tmp_path / "mod" / baked.effects_file("SOV")).exists()
     assert result.applied and sov.plan_host.staged == {}
-    logged = (sov.run_dir / "deliver.jsonl").read_text(encoding="utf-8")
-    assert '"channel": "live"' in logged and '"order"' in logged
+    delivered = (sov.run_dir / "deliver.jsonl").read_text(encoding="utf-8")
+    assert '"channel": "live"' in delivered and '"order"' in delivered
     assert "Your planning turn reported" in sov._feedback_text()
 
 
@@ -327,10 +329,11 @@ def test_headless_session_two_llms_and_a_person(tmp_path, monkeypatch):
         sov.run_pending_job()
         ger.run_pending_job()
     lines = w.lines()
-    # the person was answered by SOV, and told what the plan job really did
+    # the person was answered by SOV; what the plan job did is not chat (#338)
     to_person = [t for f, to, t in lines if f == "SOV" and to == "person"]
     assert to_person[0] == "SOV hears you, ENG."
-    assert any("help_eng: set_ai_directive delivered live" in t for t in to_person)
+    assert not any("help_eng" in t or "Update on my orders" in t for t in to_person)
+    assert any(r["id"] == "help_eng" for r in sov.plan["rules"])
     # the LLM-LLM talk stopped at the pair cap (an act resets it once: the plan job)
     pair = [x for x in lines if {x[0], x[1]} == {"SOV", "GER"}]
     assert 1 <= len(pair) <= 6

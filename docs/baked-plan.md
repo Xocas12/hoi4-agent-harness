@@ -52,6 +52,15 @@ technologies) so it names real ids, and steers as much as the game allows withou
 - Research, production, army, navy, air, spending and intelligence steering; production lines;
   division templates; construction and province buildings; laws, advisors, decisions; occupation
   laws; AI directives, postures, front and region orders.
+- **Production** (#342): `production_target {equipment, factories}` keeps at least that many
+  factories on the equipment's family through the AI's own `equipment_production_min_factories_archetype`
+  strategy (docs/features/production.md), so the AI that runs production keeps them there. It
+  takes land families (tank destroyer, SPG and SPAA chassis such as `medium_tank_destroyer_chassis`
+  included) and refuses ships, planes and convoys, which the game's own AI steers by type:
+  `steer_production kind=min_factories id=convoy` (or `cas`, `fighter`, `screen_ship`).
+  `set_production` cannot be in a plan (it edits a line on the production screen; a plan has none),
+  and is refused with that advice. `add_production_line` opens one line now, which the AI may
+  remove: in the runs measured with `scripts/contested_report.py` it did, within days.
 - **Repeating rules** (`"every_weeks": N`): the rule's flags expire, so it runs again every N weeks
   while its condition holds.
 
@@ -82,10 +91,17 @@ With `--chat`, the command stays and answers the chat (docs/chat.md): `hoi4-harn
   tree (`world_file.TREE_ROOT`, `HOI4_TREE_ROOT`). It has the chat tools over MCP and answers with
   the chat schema. Only lines addressed to the country or to its faction wake it. The prompt names
   the sender: the person, or which LLM country.
-- **Plan jobs:** when the chat asks for one (`wants_plan_change`), when an answer is too slow (a
-  holding line goes to the person), or when something happens, a sonnet session (`--plan-model`)
-  runs in the background with the plan tools. Its follow-up line to whoever asked says what was
-  delivered, what waits for the next launch, and what was refused, taken from the tool results.
+- **A bounded reply (#338):** a line from the person gets one back within 60 s (`REPLY_BOUND_S`).
+  The chat roles run without extended thinking, the chat process is kept started, and when a
+  chat turn runs out of time, fails or sends the person nothing, a quick session (no tools, no
+  MCP) answers from the prompt. Nothing goes out while the model drafts: the typing indicator
+  shows it. A line in the harness's words (order status, rule ids, "give me a moment") is refused
+  back to the model (`chat_voice.py`), and a line is tidied to a chat line's length. Measured
+  with `scripts/chat_smoke.py` on haiku, no game: 9 of 9 answered, median 4.6 s, max 14.1 s.
+- **Plan jobs:** when the chat asks for one (`wants_plan_change`) or when something happens, a
+  sonnet session (`--plan-model`) runs in the background with the plan tools. What it delivered,
+  what waits for the next launch and what was refused goes to the harness log (and the next chat
+  prompt), never to the chat.
 - **Wakes:** the world tree's alerts, the navy, air, spy and DLC line detectors, and evt/ctl lines
   that touch the country or the other players. Each is debounced for 10 minutes.
 - **Delivery:** a rule with no condition goes through the live memory channel when

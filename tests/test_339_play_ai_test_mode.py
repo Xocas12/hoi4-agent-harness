@@ -64,7 +64,7 @@ def test_339_user_dir_is_used_for_everything(cli_run, tmp_path, monkeypatch):
     user.mkdir(parents=True)
     for name in FOLDER_ENV:                       # folders of their own: dropped
         monkeypatch.setenv(name, str(tmp_path / "elsewhere"))
-    code, seen = cli_run.run("--user-dir", str(user))
+    code, seen = cli_run.run("--user-dir", str(user), "--no-launch")
     assert code == 0
     assert seen["user_dir"] == user.resolve()
     runs = user.resolve() / "harness-runs"
@@ -81,7 +81,7 @@ def test_339_user_dir_is_used_for_everything(cli_run, tmp_path, monkeypatch):
 def test_339_user_dir_keeps_an_explicit_runs_folder(cli_run, tmp_path):
     user = tmp_path / "u"
     user.mkdir()
-    code, seen = cli_run.run("--user-dir", str(user), "--runs", str(tmp_path / "r"))
+    code, seen = cli_run.run("--user-dir", str(user), "--runs", str(tmp_path / "r"), "--no-launch")
     assert code == 0 and seen["run_root"] == tmp_path / "r"
 
 

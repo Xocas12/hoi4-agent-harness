@@ -955,8 +955,21 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         # The test mode (#339): this folder for everything play-ai and what it starts write and
         # read, the harness's own small files and the session folder included.
         user_dir = Path(args.user_dir).resolve()
+        if not (args.hook_docs or args.no_launch):
+            # An unhooked game would use the real Documents folder while the harness read PATH.
+            print("Cannot start: --user-dir launches the game only with --hook-docs (without it the "
+                  "game would use the real Documents folder); add --hook-docs, or --no-launch for "
+                  "a dry run", file=sys.stderr)
+            return 1
         if not user_dir.is_dir():
             print(f"Cannot start: --user-dir {user_dir} is not a folder", file=sys.stderr)
+            return 1
+        from .docs_hook import HookError
+
+        try:
+            play_session.check_user_dir(user_dir)
+        except HookError as exc:
+            print(f"Cannot start: --user-dir {exc}", file=sys.stderr)
             return 1
         if not args.runs:
             runs = user_dir / "harness-runs"
@@ -2666,7 +2679,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="where sessions are kept (runs; with --user-dir, <user-dir>/harness-runs)")
     play_ai.add_argument("--user-dir", dest="user_dir", metavar="PATH",
                          help="test mode: this Hearts of Iron IV user folder for everything play-ai writes "
-                              "and reads, instead of the one in Documents (docs/play-vs-llm.md)")
+                              "and reads, instead of the one in Documents; needs --hook-docs or "
+                              "--no-launch, and a folder outside Documents (docs/play-vs-llm.md)")
     play_ai.add_argument("--hook-docs", dest="hook_docs", action="store_true",
                          help="test mode, with --user-dir: launch the game under the Frida Documents hook "
                               "so it uses --user-dir, not the real Documents folder")
@@ -3154,13 +3168,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _safe_output() -> None:
-    """Never die printing: on Windows a redirected stdout is cp1252, and one Cyrillic word in a
-    model's chat reply killed the chat responder mid-game (12-16)."""
-    for stream in (sys.stdout, sys.stderr):
+def _safe_output(streams=None) -> None:
+    """Never die printing, and print what the chat says: on Windows a redirected or piped stdout
+    (Git Bash, a pipe, a file) is cp1252. One Cyrillic word in a model's chat reply killed the
+    chat responder mid-game (12-16), and with errors="replace" alone ``hoi4-harness chat``
+    printed "Poznań" as "Pozna?" (12-18, #338; the chat file had it right). A stream that is not a
+    console is written as UTF-8; a console (UTF-16 under the hood) keeps its own encoding."""
+    for stream in streams if streams is not None else (sys.stdout, sys.stderr):
         try:
-            stream.reconfigure(errors="replace")
-        except (AttributeError, ValueError):
+            console = stream.isatty()
+        except (AttributeError, ValueError, OSError):
+            console = False
+        try:
+            if console:
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
             pass
 
 
