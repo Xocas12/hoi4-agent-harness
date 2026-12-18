@@ -96,6 +96,9 @@ DISK_NEEDED_GB = 12.0
 SPEND_CAP_ENV = "HOI4_SPEND_CAP_USD"
 LOG_STALL_S = 600.0
 WATCH_EVERY_S = 15.0
+#: The responders' models (``baked --chat-model/--plan-model``), the same for every country:
+#: each responder runs its chat on the first and its plan jobs on the second (#321).
+CHAT_MODEL, PLAN_MODEL = "haiku", "sonnet"
 #: S9 kills the game only after the autosave's size and mtime have held still this long.
 SAVE_SETTLE_S = 30.0
 KILL_WAIT_S = 60.0
@@ -181,6 +184,13 @@ class Rig:
         # The ``world`` view's own builder (world_file_view.default_out_dir) also writes inside
         # the rig, never under %LOCALAPPDATA% (12-17 review).
         env["HOI4_WORLD_FILE_DIR"] = str(self.root / "world-file")
+        # The children run ``python -m hoi4_harness.cli``: put this checkout's src first, so they
+        # run the code that launched them and not whatever copy is installed (an editable install
+        # of an older checkout had no ``baked`` command on 12-17, #321).
+        src = REPO / "src"
+        rest = [p for p in env.get("PYTHONPATH", "").split(os.pathsep)
+                if p and Path(p).resolve() != src.resolve()]
+        env["PYTHONPATH"] = os.pathsep.join([str(src), *rest])
         return env
 
     @property
@@ -769,7 +779,7 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
 
     def __init__(self, game_dir: Path = DEFAULT_GAME_DIR):
         self.game_dir = Path(game_dir)
-        self._children: list[subprocess.Popen] = []
+        self._children: dict[int, subprocess.Popen] = {}
         from hoi4_harness.rival.safety import system_input_watch
 
         self._watch = system_input_watch()
@@ -807,16 +817,33 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
 
         return wmi_launch(self.game_dir, ["-gdpr-compliant", native.DEBUG_FLAG, *extra])
 
-    def image_of(self, pid: int) -> str | None:
+    @staticmethod
+    def _tasklist_row(pid: int) -> tuple[bool, str | None]:
+        """(whether tasklist ran, the image listed for ``pid`` or None)."""
         out = _quiet(["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV", "/NH"])
         if out is None or out.returncode != 0:
-            return None
+            return False, None
         for line in out.stdout.splitlines():
             if line.startswith('"'):
                 cells = line.split('","')
                 if len(cells) > 1 and cells[1].strip('"') == str(int(pid)):
-                    return cells[0].strip('"')
-        return None
+                    return True, cells[0].strip('"')
+        return True, None
+
+    def image_of(self, pid: int) -> str | None:
+        return self._tasklist_row(pid)[1]
+
+    def exited(self, pid: int) -> bool | None:
+        """True only when ``pid`` has certainly exited; None when that cannot be told.
+
+        A child this rig started is asked through its Popen handle. For any other PID a
+        tasklist that ran and listed no such process means exited; a tasklist that failed or
+        timed out (a loaded machine) says nothing, unlike ``image_of``'s None (#321)."""
+        proc = self._children.get(int(pid))
+        if proc is not None:
+            return proc.poll() is not None
+        ran, image = self._tasklist_row(pid)
+        return (image is None) if ran else None
 
     def kill(self, pid: int, tree: bool = False) -> bool:
         from hoi4_harness.campaign.restart import kill_pid
@@ -882,7 +909,7 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
         flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
         proc = subprocess.Popen(argv, env=env, cwd=str(cwd), stdout=handle, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, creationflags=flags)
-        self._children.append(proc)
+        self._children[proc.pid] = proc
         return proc.pid
 
     def windows_of(self, pid: int) -> list[int]:
@@ -1682,6 +1709,12 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+def _tail(path: Path, n: int) -> str:
+    """The last ``n`` non-blank lines of a text file ("" when it cannot be read)."""
+    lines = [line for line in (_read_text(path) or "").splitlines() if line.strip()]
+    return "\n".join(lines[-n:])
+
+
 def _set_rig_setting(rig: Rig, key: str, value: str | None) -> None:
     """Set (or, with None, drop) a top-level key in the RIG's settings.txt only."""
     path = rig.user / "settings.txt"
@@ -1960,7 +1993,8 @@ def baseline_verdict(metrics: dict, tags: Sequence[str], max_errors: int = 20) -
 
 
 def responder_argv(rig: Rig, tag: str, player: str | None, *, llm_tags: Sequence[str],
-                   game_dir: Path, live_channel: bool = False, send_map: bool = False) -> list[str]:
+                   game_dir: Path, live_channel: bool = False, send_map: bool = False,
+                   chat_model: str = CHAT_MODEL, plan_model: str = PLAN_MODEL) -> list[str]:
     """``baked --chat`` for one LLM country, as the rig runs it (Track 3's responder): the chat,
     the plan jobs, the wakes, the world tree in the rig (HOI4_TREE_ROOT), and with
     ``live_channel`` the live memory channel, attached only to a game in the rig's pids.json."""
@@ -1971,7 +2005,8 @@ def responder_argv(rig: Rig, tag: str, player: str | None, *, llm_tags: Sequence
              "--chat", "--game-dir", str(game_dir),
              "--run-dir", str(rig.root / "runs" / tag.lower()),
              "--mod-dir", str(rig.user / "mod" / "llm_bridge"),
-             "--pid-file", str(rig.pids)]
+             "--pid-file", str(rig.pids),
+             "--chat-model", chat_model, "--plan-model", plan_model]
     if live_channel:
         argv.append("--live-channel")
     if send_map:
@@ -1981,13 +2016,15 @@ def responder_argv(rig: Rig, tag: str, player: str | None, *, llm_tags: Sequence
 
 def start_responder(rig: Rig, ops, book: PidBook, tag: str, player: str | None, *,
                     llm_tags: Sequence[str], game_dir: Path, live_channel: bool = False,
-                    send_map: bool = False, spend_cap_usd: float | None = None) -> int:
+                    send_map: bool = False, spend_cap_usd: float | None = None,
+                    chat_model: str = CHAT_MODEL, plan_model: str = PLAN_MODEL) -> int:
     """Start one responder in the rig's environment and book its PID (teardown kills it)."""
     env = rig.env()
     if spend_cap_usd:
         env[SPEND_CAP_ENV] = f"{spend_cap_usd:g}"
     argv = responder_argv(rig, tag, player, llm_tags=llm_tags, game_dir=game_dir,
-                          live_channel=live_channel, send_map=send_map)
+                          live_channel=live_channel, send_map=send_map, chat_model=chat_model,
+                          plan_model=plan_model)
     rig.evidence.mkdir(parents=True, exist_ok=True)
     pid = ops.start_child(argv, env, REPO, rig.evidence / f"baked-{tag.upper()}.out")
     book.add(pid, "responder", Path(sys.executable).name)
@@ -2038,7 +2075,8 @@ def run_stack(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], None
     player = None if args.no_person else (args.vs or "").upper() or None
     pid = start_responder(rig, ops, book, args.tag, player, llm_tags=tags, game_dir=args.game_dir,
                           live_channel=args.live_channel, send_map=args.send_map,
-                          spend_cap_usd=args.spend_cap_usd)
+                          spend_cap_usd=args.spend_cap_usd, chat_model=args.chat_model,
+                          plan_model=args.plan_model)
     log(f"stack: responder {args.tag.upper()} (vs {player or 'no person'}) pid {pid}; log "
         f"{rig.evidence / ('baked-' + args.tag.upper() + '.out')}; tree {rig.world}")
     if args.overlay:
@@ -2204,6 +2242,8 @@ class Night:
         self.relaunches: list[dict] = []
         self.watchdog_failures: list[str] = []
         self.shot_failures: list[str] = []
+        #: Each responder's PID by tag (start_responders), so a wait can tell a dead one.
+        self.responder_pids: dict[str, int] = {}
         #: No launch after this time: every launch (relaunches included) first waits for
         #: IDLE_NEEDED_S of no input, and gives up when the night ends.
         self.until: dt.datetime | None = (_clock_time(ops.now(), args.until)
@@ -2320,7 +2360,10 @@ class Night:
             pid = start_responder(self.rig, self.ops, self.book, tag, player, llm_tags=llm_tags,
                                   game_dir=self.args.game_dir,
                                   live_channel=getattr(self.args, "live_channel", False),
-                                  spend_cap_usd=getattr(self.args, "spend_cap_usd", None))
+                                  spend_cap_usd=getattr(self.args, "spend_cap_usd", None),
+                                  chat_model=getattr(self.args, "chat_model", CHAT_MODEL),
+                                  plan_model=getattr(self.args, "plan_model", PLAN_MODEL))
+            self.responder_pids[tag.upper()] = pid
             self.log(f"rig: responder {tag} (vs {player}) pid {pid}")
 
     def responders_ready(self) -> list[str]:
@@ -2329,11 +2372,37 @@ class Night:
         return [tag for tag in self.responder_tags()
                 if "chat open:" in (_read_text(self.rig.evidence / f"baked-{tag}.out") or "")]
 
+    def responders_gone(self) -> list[str]:
+        """The started responders whose process has certainly exited. A process list that
+        could not be read counts as still running: a responder booked 'exited' by mistake would
+        be skipped by teardown's kill_all and keep its claude sessions spending (#321)."""
+        return [tag for tag, pid in self.responder_pids.items() if self.ops.exited(pid) is True]
+
     def wait_responders(self, cap_s: float = RESPONDER_READY_S) -> list[str]:
-        """Wait (at most ``cap_s``) until every responder is ready; the tags that are not."""
+        """Wait (at most ``cap_s``) until every responder is ready; the tags that are not.
+        A responder that exited before it was ready never will be: once every responder is
+        either ready or gone, the wait ends and each dead one's output tail is logged (#321)."""
         want = set(self.responder_tags())
-        _wait(self.ops, cap_s, WATCH_EVERY_S, lambda: want <= set(self.responders_ready()))
-        return sorted(want - set(self.responders_ready()))
+
+        def settled() -> bool:
+            ready = set(self.responders_ready())
+            if want <= ready:
+                return True
+            return bool(self.responder_pids) and want - ready <= set(self.responders_gone())
+
+        _wait(self.ops, cap_s, WATCH_EVERY_S, settled)
+        not_ready = sorted(want - set(self.responders_ready()))
+        gone = set(self.responders_gone())
+        for tag in not_ready:
+            if tag not in gone:
+                continue
+            pid = self.responder_pids[tag]
+            self.book.mark(pid, "exited")
+            out = self.rig.evidence / f"baked-{tag}.out"
+            tail = _tail(out, 15) or "(no output)"
+            self.log(f"rig: responder {tag} (pid {pid}) exited before its chat opened; "
+                     f"last lines of {out}:\n{tail}")
+        return not_ready
 
     def install_problems(self) -> list[str]:
         """What the game would miss at launch: each responder's plan file and, with
@@ -2992,6 +3061,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--min-disk-gb", type=float, default=DISK_NEEDED_GB)
     run.add_argument("--live-channel", action="store_true",
                      help="the responders deliver through the live memory channel (Track 5)")
+    _model_args(run)
 
     stack = sub.add_parser("stack", help="start one LLM country's whole stack in the rig "
                                          "(responder + world tree + live channel; docs/overnight.md)")
@@ -3005,7 +3075,15 @@ def build_parser() -> argparse.ArgumentParser:
     stack.add_argument("--spectate", action="store_true", help="the overlay shows LLM-LLM lines")
     stack.add_argument("--spend-cap-usd", type=float)
     stack.add_argument("--min-disk-gb", type=float, default=DISK_NEEDED_GB)
+    _model_args(stack)
     return parser
+
+
+def _model_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--chat-model", default=CHAT_MODEL,
+                   help="every responder's chat model (the same for each country)")
+    p.add_argument("--plan-model", default=PLAN_MODEL,
+                   help="every responder's plan-job model (the same for each country)")
 
 
 def real_user_dir(explicit: Path | None) -> Path:
