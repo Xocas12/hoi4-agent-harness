@@ -64,7 +64,8 @@ class World:
         sessions = {}
 
         def factory(role, system_file, cwd, schema, mcp_config):
-            sessions[role] = FakeSession(role, chat if role == "chat" else plan)
+            # The speak-first session (#323) is a chat model: it gets the chat script.
+            sessions[role] = FakeSession(role, chat if role in ("chat", "speak") else plan)
             sessions[role].system = system_file.read_text(encoding="utf-8")
             return sessions[role]
 
@@ -78,6 +79,7 @@ class World:
                       session_factory=factory, typing=self.typing, feed=self.feed,
                       factions=self.factions, mcp=False, threaded=False, **kw)
         r.chat_session.host, r.plan_session.host = r.chat_host, r.plan_host
+        r.speak_session.host = None
         return r
 
     def lines(self):
@@ -270,7 +272,7 @@ def test_a_war_line_wakes_the_plan_job_and_a_speak_turn_once(tmp_path, monkeypat
     news.pending = ["[10:00:00][1939.09.01.01] LLMB|v5|evt|tag=GER|other=SOV|kind=1|"]
     out = sov.tick()
     assert [a.kind for a in out["woke"]] == ["relations"] and out["woke"][0].severity == 3
-    assert out["speak"] is not None and "GER declared war on SOV" in sov.chat_session.prompts[0]
+    assert out["speak"] is not None and "GER declared war on SOV" in sov.speak_session.prompts[0]
     assert sov._job is not None and "GER declared war on SOV" in sov._job.reasons[0]
     news.pending = ["[10:00:05][1939.09.01.02] LLMB|v5|evt|tag=GER|other=SOV|kind=1|"]
     assert sov.tick()["woke"] == []                    # debounced
@@ -337,7 +339,10 @@ def test_headless_session_two_llms_and_a_person(tmp_path, monkeypatch):
     assert ("SOV", "GER") not in shown and ("GER", "SOV") not in shown
     assert ("SOV", "GER") in [(m.frm, m.to) for m in w.log.visible_to("person", spectate=True)]
     # a war line wakes both, once each
-    calls_before = len(sov.chat_session.prompts) + len(ger.chat_session.prompts)
+    def calls():
+        return sum(len(r.chat_session.prompts) + len(r.speak_session.prompts) for r in (sov, ger))
+
+    calls_before = calls()
     for n in news.values():
         n.pending = ["[11:00:00][1939.09.03.01] LLMB|v5|evt|tag=SOV|other=GER|kind=1|"]
     sov.tick()
@@ -346,13 +351,15 @@ def test_headless_session_two_llms_and_a_person(tmp_path, monkeypatch):
         n.pending = ["[11:00:01][1939.09.03.02] LLMB|v5|evt|tag=SOV|other=GER|kind=1|"]
     sov.tick()
     ger.tick()
-    offers = [p for r in (sov, ger) for p in r.chat_session.prompts if "Nobody wrote to you" in p]
-    assert len(offers) == 2 and all("declared war" in p for p in offers)   # one each, debounced
-    assert len(sov.chat_session.prompts) + len(ger.chat_session.prompts) <= calls_before + 2
-    # what they said went out, or was refused by the daily allowance and told to the model
+    # once each (debounced); a country whose line allowance is spent is not asked (the call
+    # would buy nothing) and keeps the war for its next turn to speak first (#323)
     for r in (sov, ger):
-        said = [x for x in w.lines() if x[0] == r.tag and x[1] == "global"]
-        assert said or any("daily limit" in f for f in r.feedback)
+        offers = [p for p in r.speak_session.prompts if "declared war" in p]
+        assert len(offers) == 1 or (offers == [] and any("declared war" in k for k in r.pending_key))
+        if offers:
+            assert (r.tag, "global", f"{r.tag} will defend itself.") in w.lines()
+    assert any("declared war" in p for r in (sov, ger) for p in r.speak_session.prompts)
+    assert calls() <= calls_before + 2
     assert sov._job is not None and ger._job is not None   # the war queued each one's plan job
     # nothing is still drafting, and nobody wrote to itself
     assert w.typing.now() == [] and all(f != t for f, t, _ in w.lines())

@@ -878,7 +878,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     from .chat import ChatChannel, ChatLog
     from .chat_policy import Policy
     from .players import RunMark
-    from .responder import LiveLink, Responder, default_session_factory
+    from .responder import TICK_S, LiveLink, Responder, default_session_factory
 
     def say(line: str) -> None:
         print(line, flush=True)
@@ -903,13 +903,19 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     if sight is not None:
         news.events = sight.own.events
         sight.start()
+    from .perception import Perception
+
+    # The fast path (perception.py): game.log every 25 ms, wakes from their own thread, so a lost
+    # core state reaches the plan job within a game hour even at speed 5. Starts at the log's end.
+    perception = Perception(game_log, tag) if game_log else None
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
                           session_factory=default_session_factory(args.chat_model, args.plan_model, say,
                                                                   tag=tag),
                           instructions=instructions, send_map=args.send_map,
-                          live=bool(args.live_channel), log=say)
+                          live=bool(args.live_channel), log=say, perception=perception)
+    responder.start_perception()
     to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"
     say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
     with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
@@ -920,7 +926,9 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                 except Exception as exc:          # a failed call must not end the chat
                     say(f"chat: {type(exc).__name__}: {exc}")
                     time.sleep(10)
-                time.sleep(2.0)
+                # An urgent fast wake (responder.kick) runs the next tick at once (its speak-first
+                # turn); otherwise every TICK_S, which is also how fresh the tree's pages are.
+                responder.kick.wait(TICK_S)
         except KeyboardInterrupt:
             return 0
         finally:
@@ -938,7 +946,23 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         print(f"created {play_session.make_shortcut()}")
         return 0
     game_dir = Path(args.game_dir) if args.game_dir else find_install()
-    user_dir = paths.find_game_dir()
+    runs = Path(args.runs) if args.runs else Path("runs")
+    if args.hook_docs and not args.user_dir:
+        print("Cannot start: --hook-docs needs --user-dir (the folder the hooked game uses)",
+              file=sys.stderr)
+        return 1
+    if args.user_dir:
+        # The test mode (#339): this folder for everything play-ai and what it starts write and
+        # read, the harness's own small files and the session folder included.
+        user_dir = Path(args.user_dir).resolve()
+        if not user_dir.is_dir():
+            print(f"Cannot start: --user-dir {user_dir} is not a folder", file=sys.stderr)
+            return 1
+        if not args.runs:
+            runs = user_dir / "harness-runs"
+        play_session.use_user_dir(user_dir, runs.resolve())
+    else:
+        user_dir = paths.find_game_dir()
     if game_dir is None or user_dir is None:
         print("Cannot start: Hearts of Iron IV was not found (pass --game-dir)", file=sys.stderr)
         return 1
@@ -952,10 +976,11 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         tag, _, text = item.partition(":")
         told[tag.strip().upper()] = text.strip()
     session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
-                                   run_root=Path(args.runs), model=args.model, instructions=told,
+                                   run_root=runs, model=args.model, instructions=told,
                                    new=args.new, spectate=args.spectate,
                                    chat_model=args.chat_model, live_channel=args.live_channel,
-                                   start=args.start)
+                                   start=args.start, hook_docs=args.hook_docs,
+                                   launch_game=not args.no_launch)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -2637,7 +2662,16 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--live-channel", dest="live_channel", action="store_true",
                          help="deliver orders through the live memory channel (Track 5)")
     play_ai.add_argument("--game-dir", dest="game_dir")
-    play_ai.add_argument("--runs", default="runs", help="where sessions are kept (runs)")
+    play_ai.add_argument("--runs", default=None,
+                         help="where sessions are kept (runs; with --user-dir, <user-dir>/harness-runs)")
+    play_ai.add_argument("--user-dir", dest="user_dir", metavar="PATH",
+                         help="test mode: this Hearts of Iron IV user folder for everything play-ai writes "
+                              "and reads, instead of the one in Documents (docs/play-vs-llm.md)")
+    play_ai.add_argument("--hook-docs", dest="hook_docs", action="store_true",
+                         help="test mode, with --user-dir: launch the game under the Frida Documents hook "
+                              "so it uses --user-dir, not the real Documents folder")
+    play_ai.add_argument("--no-launch", dest="no_launch", action="store_true",
+                         help="every step but launching the game (a dry run)")
     play_ai.add_argument("--shortcut", action="store_true",
                          help="put a 'Play HOI4 vs AI' shortcut on the desktop and stop")
     play_ai.add_argument("--pause-at-end", dest="pause_at_end", action="store_true",

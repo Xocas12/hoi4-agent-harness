@@ -17,6 +17,11 @@ AI countries), it:
 Nothing is typed into the game. Everything of a session is in ``runs/play-<you>-vs-<ais>/``;
 running the same matchup again reuses the plans, so a saved game can be continued (``--new``
 asks the models for fresh plans, given how the game stands).
+
+The test mode (#339): ``--user-dir PATH`` makes PATH the user folder for everything (cli.py also
+moves the session folder and the harness's own files under it), and ``--hook-docs`` launches
+the game under the Frida Documents hook (``docs_hook.py``), its Documents a folder whose
+``Paradox Interactive/Hearts of Iron IV`` is PATH, so the game never sees the real folder.
 """
 
 from __future__ import annotations
@@ -38,6 +43,64 @@ GAME_EXE = "hoi4.exe"
 READY_CAP_S = 300.0
 #: What ``baked --chat`` prints once its plan is installed and its chat is open (cli._baked_chat).
 READY_LINE = "chat open:"
+#: The game's command line, hooked or not.
+GAME_ARGS = ("-gdpr-compliant",)
+
+
+class LaunchRefused(RuntimeError):
+    """The game was not started (or was killed at once): the session ends without playing."""
+
+
+def hook_docs_folder(user_dir: Path, *, real_roots=None, make_junction=None) -> Path:
+    """The Documents folder the hooked game is given (#339): its ``Paradox Interactive/Hearts of
+    Iron IV`` is ``user_dir``. A user folder already at that place has its grandparent; any other
+    gets ``<user_dir>-docs`` beside it, with a junction to ``user_dir``. HookError for a folder
+    that overlaps the person's Documents (docs_hook.check_docs_path)."""
+    from . import docs_hook
+
+    user_dir = Path(user_dir).resolve()
+    tail = [part.lower() for part in docs_hook.GAME_SUBDIR.parts]
+    if [part.lower() for part in user_dir.parts[-2:]] == tail:
+        docs = user_dir.parents[1]
+        docs_hook.check_docs_path(docs, real_roots)
+        return docs
+    docs = user_dir.parent / f"{user_dir.name}-docs"
+    docs_hook.check_docs_path(docs, real_roots)
+    docs_hook.ensure_docs(docs, user_dir, make_junction=make_junction)
+    return docs
+
+
+#: Variables that point the harness at a log, save or console folder of their own: the test mode
+#: drops them, so everything is read from its user folder (#339).
+FOLDER_ENV = ("HOI4_SAVE_DIR", "HOI4_LOG_PATH", "HOI4_CONSOLE_DIR")
+
+
+def use_user_dir(user_dir: Path, runs: Path, environ=None) -> None:
+    """The test mode (#339): ``user_dir`` for this process and everything it starts (the
+    responders and the overlay inherit the environment): the user folder outright
+    (``HOI4_USER_DIR``), the harness's own small files (``HOI4_HARNESS_HOME``, unless set) under
+    it, the LLM's world view (``HOI4_TREE_ROOT``) and the run folder under ``runs``."""
+    from .paths import USER_DIR_ENV
+
+    environ = os.environ if environ is None else environ
+    environ[USER_DIR_ENV] = str(user_dir)
+    environ.setdefault("HOI4_HARNESS_HOME", str(Path(user_dir) / "harness-home"))
+    environ.setdefault("HOI4_TREE_ROOT", str(Path(runs) / "world"))
+    environ.setdefault("HOI4_RUN_DIR", str(runs))
+    for name in FOLDER_ENV:
+        environ.pop(name, None)
+
+
+def kill_pid(pid: int) -> None:
+    """End ``pid`` and its children (the hooked game, before its helper)."""
+    if sys.platform != "win32":
+        try:
+            os.kill(int(pid), 9)
+        except OSError:
+            pass
+        return
+    subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True, timeout=30,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 @functools.cache
@@ -102,7 +165,10 @@ class Session:
                  new: bool = False, out: Callable[[str], None] = print,
                  running: Callable[[], bool] | None = None, spawn=subprocess.Popen,
                  launch_game: bool = True, spectate: bool = False, chat_model: str = "haiku",
-                 live_channel: bool = False, start: str = "1936"):
+                 live_channel: bool = False, start: str = "1936", hook_docs: bool = False,
+                 kill: Callable[[int], None] = kill_pid,
+                 clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         self.spectate, self.chat_model, self.live_channel = spectate, chat_model, live_channel
         from .baked import start_text
@@ -122,6 +188,10 @@ class Session:
         #: tag -> (responder process, its chat.out, the size of chat.out before it started).
         self.responders: dict[str, tuple[subprocess.Popen, Path, int]] = {}
         self.backup: str | None = None
+        #: Test mode (#339): the game starts under the Documents hook; its report and the game's pid.
+        self.hook_docs, self.kill, self.clock, self.sleep = hook_docs, kill, clock, sleep
+        self.hook: dict | None = None
+        self.hook_game_pid: int | None = None
 
     # --- steps -----------------------------------------------------------------------------
 
@@ -138,6 +208,15 @@ class Session:
         except Exception:  # noqa: BLE001
             problems.append("Claude Code was not found: install it and sign in once "
                             "(https://claude.com/claude-code), then try again")
+        if self.hook_docs:
+            if importlib.util.find_spec("frida") is None:
+                problems.append("--hook-docs needs the frida package (pip install frida)")
+            from .docs_hook import HookError
+
+            try:
+                hook_docs_folder(self.user_dir)
+            except HookError as exc:
+                problems.append(f"--hook-docs: {exc}")
         return problems
 
     def prepare_playset(self) -> None:
@@ -287,11 +366,14 @@ class Session:
         return late
 
     def launch(self) -> None:
-        if self.launch_game:
-            self.spawn([str(self.game_dir / GAME_EXE), "-gdpr-compliant"], cwd=str(self.game_dir))
+        if self.launch_game and self.hook_docs:
+            self.launch_hooked()
+        elif self.launch_game:
+            self.spawn([str(self.game_dir / GAME_EXE), *GAME_ARGS], cwd=str(self.game_dir))
         names = ", ".join(self.ais)
         self.out(
-            "\nHearts of Iron IV is starting.\n"
+            ("\nHearts of Iron IV is starting.\n" if self.launch_game
+             else "\n--no-launch: the game was not started; this is what the person would read.\n")
             + (f"  New game: Single Player -> {self.start} -> {self.me}.   A saved game: Continue (or "
                "Load).\n"
                if self.me else "  Only LLM countries play: start or load a game as an observer.\n")
@@ -299,6 +381,42 @@ class Session:
             + f"  From a terminal: hoi4-harness chat --chat \"{self.chat}\" --to {self.ais[0]} \"...\"\n"
             "  Click the panel's title to switch country. They may write to you first.\n"
             "  When you are done, save and quit the game: this window then tidies up.\n")
+
+    def launch_hooked(self) -> None:
+        """Start the game through the Documents hook's helper (docs_hook.py), as the overnight rig
+        and live_check do. LaunchRefused, the game killed, unless the helper reports a rewrite of
+        the Documents folder within its timeout: an unhooked game would use the real folder."""
+        from . import docs_hook
+
+        docs = hook_docs_folder(self.user_dir)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        status = self.dir / f"hook-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+        argv = docs_hook.helper_argv(docs_hook.helper_python(sys.executable), docs=docs, status=status,
+                                     game_dir=self.game_dir, args=list(GAME_ARGS), src=REPO / "src")
+        helper = self.spawn(argv, cwd=str(REPO / "src"),
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.children.append(helper)
+        got = docs_hook.wait_for_rewrite(status, clock=self.clock, sleep=self.sleep)
+        self.hook = got.to_json() | {"status_file": str(status), "docs": str(docs)}
+        self.hook_game_pid = int(got.game_pid) if got.game_pid else None
+        if not got.rewrites:
+            why = "; ".join(got.errors) or ("the helper killed the game" if got.killed_no_rewrite
+                                            else "no rewrite reported")
+            self.stop_hooked_game()
+            raise LaunchRefused(f"the Documents hook did not report a rewrite ({why}): the game was "
+                                f"stopped. The hook's record: {status}")
+        self.out(f"Hearts of Iron IV runs under the Documents hook: its Documents folder is {docs}.")
+
+    def stop_hooked_game(self) -> None:
+        """The hooked game first, its helper after: a helper that detaches first would leave the
+        game asking Windows for the real Documents folder. Only while a game runs: a pid that
+        exited may have been given to another process."""
+        if self.hook_game_pid and self.running():
+            try:
+                self.kill(self.hook_game_pid)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            self.hook_game_pid = None
 
     def wait(self, poll: float = 5.0, sleep: Callable[[float], None] = time.sleep) -> None:
         started = time.time()
@@ -308,6 +426,7 @@ class Session:
             sleep(poll)
 
     def finish(self) -> None:
+        self.stop_hooked_game()
         for child in self.children:
             try:
                 child.terminate()
@@ -321,7 +440,7 @@ class Session:
                              lister=live.list_processes, out=lambda line: None)
             except live.SetupError as exc:     # in words, with the command that finishes it (#331)
                 self.out(f"Your game settings were NOT put back: {exc}\nWhen the game is closed, run:\n"
-                         f"  {restore_command(self.backup)}")
+                         f"  {restore_command(self.backup, self.user_dir)}")
             else:
                 self.out("Your game settings and mods are back as they were.")
         self.out(f"Plans and chats are kept in {self.dir}: play the same countries again to "
@@ -343,19 +462,24 @@ class Session:
             last = self.last_backup()
             if last:
                 self.out("Your last session's backup is " + last + ". To put your playset back:\n  "
-                         + restore_command(last) + "\nthen start again.")
+                         + restore_command(last, self.user_dir) + "\nthen start again.")
             return 1
+        code = 0
         try:
             self.plans()
             self.start_helpers()
             self.wait_ready()
             self.launch()
-            self.wait()
+            if self.launch_game:
+                self.wait()
+        except LaunchRefused as exc:
+            self.out(f"Cannot start the game: {exc}")
+            code = 1
         except KeyboardInterrupt:
             self.out("Stopped.")
         finally:
             self.finish()
-        return 0
+        return code
 
 
     def last_backup(self) -> str | None:
@@ -371,9 +495,11 @@ class Session:
         return max(found)[1] if found else None
 
 
-def restore_command(backup: str) -> str:
-    """The command that puts the person's playset back from ``backup`` (scripts/live_setup.py)."""
-    return f'python "{REPO / "scripts" / "live_setup.py"}" restore --apply --backup {backup}'
+def restore_command(backup: str, user_dir: Path | None = None) -> str:
+    """The command that puts the person's playset back from ``backup`` (scripts/live_setup.py),
+    in ``user_dir`` when given: the folder the session prepared, not one found again (#339)."""
+    where = f' --user-dir "{user_dir}"' if user_dir is not None else ""
+    return f'python "{REPO / "scripts" / "live_setup.py"}" restore --apply --backup {backup}{where}'
 
 
 def game_running() -> bool:

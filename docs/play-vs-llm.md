@@ -129,6 +129,29 @@ Under `C:\dev\hoi4-play\runs\play-<you>-vs-<llm>\`: `session.json` (countries, b
 `<llm>/chat.out` (the LLM process's log), `overlay.err`. The LLM's view of the world is under
 `C:\dev\hoi4-play\runs\world\`.
 
+## Test mode (rehearsals, not for the game itself)
+
+To run this exact flow without touching the real `Documents/Paradox Interactive/Hearts of Iron IV`
+(#339). Without these options `play-ai` behaves exactly as above.
+
+| Option | What it does |
+|---|---|
+| `--user-dir PATH` | PATH is the user folder for everything: the mod install, the playset and its backup, the logs and saves the LLM reads, the responders and the chat panel (`HOI4_USER_DIR`), the harness's own files (`PATH/harness-home`, unless `HOI4_HARNESS_HOME` is set) and the session folder (`PATH/harness-runs`, unless `--runs` is given). The restore command it prints names PATH. |
+| `--hook-docs` | with `--user-dir` only: starts `hoi4.exe` under the Frida Documents hook (`docs_hook.py`, as `scripts/live_check.py` and the overnight rig do), so the game's Documents is a folder whose `Paradox Interactive/Hearts of Iron IV` is PATH: PATH's grandparent when PATH already ends in those two folders, else `<PATH>-docs` beside it with a junction to PATH. A folder overlapping the real Documents is refused; no rewrite reported within 30 s and the game is stopped and the session ends. At the end (or Ctrl+C) the game is stopped before the hook helper. Needs `pip install frida`. |
+| `--no-launch` | every step but starting the game: a dry run of the playset, the plans and the chat processes |
+
+A test folder needs only the files `prepare` edits, copied (never moved) from the real one:
+
+```
+mkdir "C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV"
+copy "%USERPROFILE%\OneDrive\Documents\Paradox Interactive\Hearts of Iron IV\dlc_load.json" "C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV\"
+copy "...\settings.txt" and "...\pdx_settings.txt" the same way
+hoi4-harness play-ai --me POL --ai GER --start 1939 --model haiku ^
+  --user-dir "C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV" --no-launch
+```
+
+Replace `--no-launch` with `--hook-docs` for the full flow with the game window.
+
 ## What was checked (12-18, without the game)
 
 - `play-ai`, `baked`, `chat` and `chat-overlay` start and show their help.
