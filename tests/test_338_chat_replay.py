@@ -123,10 +123,10 @@ def replay(tmp_path, monkeypatch):
     # The game's date as the harness reads it: GER's lagging reading never sets it back.
     write_date, dates_seen = w.log.set_game_date, []
 
-    def harness_date(date, _write=write_date):
+    def harness_date(date, _write=write_date, game_log=None):
         if date:
             dates_seen.append(date)
-            _write(max(dates_seen, key=_day))
+            _write(max(dates_seen, key=_day), game_log=game_log)
     w.log.set_game_date = harness_date
     for i, line in enumerate(person):
         state["i"] = i
