@@ -72,6 +72,7 @@ from .initiative import (
     fresh,
     key_events_dated,
 )
+from .world_file import NO_PICTURE, poll_tree
 
 #: A chat answer is due in this many seconds (the person is waiting). Past it the quick session
 #: answers (QUICK_DEADLINE_S). Nothing is sent while the model drafts: the typing indicator is
@@ -963,12 +964,19 @@ class Responder:
                 if self.perception is not None:
                     text = self.perception.tier.push(role, text, self._session_id(role))
                 parts.append(text)
+            if not index:
+                parts.append(NO_PICTURE)
         else:
             if war:
                 parts.append(self.perception.tier.push(role, war, self._session_id(role)))
+            # A tree held aside until the load date is known comes back first when it is this
+            # game's (#376); the folder holds no other campaign's INDEX.md.
+            poll_tree(self.tree_dir)
             index = self.tree_dir / "INDEX.md"
             if index.exists():
                 parts.append("Read INDEX.md first (it is in your working folder).")
+            else:
+                parts.append(NO_PICTURE)
         return "\n\n".join(parts)
 
     def _session_for(self, role: str):

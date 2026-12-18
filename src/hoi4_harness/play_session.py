@@ -357,6 +357,11 @@ class Session:
             elif (run_dir / "instructions.txt").exists():
                 told = (run_dir / "instructions.txt").read_text(encoding="utf-8")
             plan = None if self.new else baked.load(run_dir, self.start)
+            if self.new:
+                # A new game starts a new world tree: the last one is moved aside, not read (#376).
+                from .world_file import TREE_ROOT, set_aside
+
+                set_aside(TREE_ROOT(tag, other), "a new game (play-ai --new)")
             was = baked.saved_start(run_dir)
             if plan is None and not self.new and was is not None and was != self.start:
                 self.out(f"{tag}'s saved plan was written for the {was} start, not {self.start}: "

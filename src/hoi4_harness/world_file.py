@@ -1548,6 +1548,280 @@ def TREE_ROOT(tag: str, player: str) -> Path:  # noqa: N802 - the name the progr
     return base / f"{tag.upper()}_vs_{player.upper()}"
 
 
+# --- one campaign's tree (#376) -----------------------------------------------------------------
+#
+# The tree is kept per matchup, so it outlives the session and the campaign: on 12-18 a new game
+# loaded at 1939-08-15 found rehearsal 2's 1940-10-24 tree in its folder, and GER told everyone
+# France was down. The rule is the one #359 applies to saves (world.fits): a tree built before
+# the session began is this game's only when its date is the date the log shows the game was
+# loaded at. Any other is moved aside (never deleted) before a reader runs; one that cannot be
+# judged yet (no line of this game in the log) is held aside until it can, and comes back when it
+# turns out to be this game's (Continue). The model sessions work in the tree's folder, so moving
+# the files out is what keeps them from reading the old ones, not only hiding them here.
+
+#: What a tree folder holds that is not about a game: the reference docs (tools.write_reference).
+TREE_KEEP = frozenset({"reference"})
+#: The note left in a folder set aside.
+ASIDE_NOTE = "SET_ASIDE.txt"
+#: How many set-aside trees of one folder are kept (the oldest beyond this are deleted): each is
+#: a full tree, and every new game sets one aside.
+KEEP_ASIDE = 5
+#: A held tree's note starts its reason with this; a verdict appends a line starting JUDGED_MARK.
+#: One with no verdict was never judged (the session ended first) and is taken back next time.
+HELD_MARK = "held:"
+JUDGED_MARK = "Judged: "
+#: What a prompt says while the tree has no build of this game.
+NO_PICTURE = ("No world picture yet: the world file is built from this game's first save and log "
+              "lines and has none of this game yet. Go by the live lines above; nothing from an "
+              "earlier game is this game's.")
+_GATES: dict[str, TreeGate] = {}
+_GATES_LOCK = threading.Lock()
+
+
+def _tree_children(out: Path) -> list[Path]:
+    try:
+        return [p for p in Path(out).iterdir() if p.name not in TREE_KEEP and p.name != ASIDE_NOTE]
+    except OSError:
+        return []
+
+
+def _tree_built(out: Path) -> float | None:
+    """When the tree in ``out`` was last built: the newest of its state file and its index."""
+    times = []
+    for name in (STATE_FILE, INDEX):
+        try:
+            times.append((Path(out) / name).stat().st_mtime)
+        except OSError:
+            pass
+    return max(times) if times else None
+
+
+def tree_span(out: Path) -> tuple[str, str]:
+    """The game dates the tree in ``out`` covers: the save it was last built from (its oldest
+    source) and the newest date it was built to; ('', '') when it says none. A tree with no
+    state file is judged by its index's date alone."""
+    try:
+        state = json.loads((Path(out) / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = None
+    dates: list[str] = []
+    first = ""
+    if isinstance(state, dict):
+        dates = [iso(state.get(k)) for k in ("date", "log_date", "save_date")]
+        first = iso(state.get("save_date"))
+    else:
+        try:
+            head = (Path(out) / INDEX).read_text(encoding="utf-8")[:400]
+        except OSError:
+            head = ""
+        found = re.search(r"game date (\d{4}-\d{2}-\d{2})", head)
+        dates = [found.group(1)] if found else []
+    dates = [d for d in dates if d]
+    last = max(dates) if dates else ""
+    return (first or (min(dates) if dates else "")), last
+
+
+def tree_date(out: Path) -> str:
+    """The newest game date the tree in ``out`` was built to ('' when it says none)."""
+    return tree_span(out)[1]
+
+
+def tree_verdict(out: Path, campaign) -> bool | None:
+    """Whether the tree in ``out`` may be read in ``campaign`` (world.Campaign): True when it is
+    empty, was built during the session, or is this game's by Campaign.holds (a Continue/Load of
+    the campaign it was built in, or the same run of the game with the harness restarted); False
+    when it was built before the session to any other date (another campaign, or an earlier save
+    of this one); None while the log shows no line of this game yet (the load date is unknown)."""
+    if not _tree_children(out):
+        return True
+    built = _tree_built(out)
+    if built is not None and built >= campaign.started:
+        return True
+    return campaign.holds(*tree_span(out))
+
+
+def set_aside(out: Path, why: str, attempts: int = 5) -> Path | None:
+    """Move everything of the tree in ``out`` but its reference docs into a new sibling folder
+    ``<name>.old-<time>`` with a note saying why, and return that folder (None when there was
+    nothing to move). The folder itself stays: a model session may have it as its working folder,
+    and Windows will not rename a folder in use."""
+    out = Path(out)
+    children = _tree_children(out)
+    if not children:
+        return None
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dest = out.parent / f"{out.name}.old-{stamp}"
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = out.parent / f"{out.name}.old-{stamp}-{n}"
+    dest.mkdir(parents=True)
+    failed = []
+    for child in children:
+        for attempt in range(attempts):
+            try:
+                os.replace(child, dest / child.name)
+                break
+            except OSError:
+                if attempt + 1 == attempts:
+                    failed.append(child.name)
+                else:
+                    time.sleep(0.1 * (attempt + 1))
+    note = (f"Set aside {time.strftime('%Y-%m-%d %H:%M:%S')} from {out}: {why}\n"
+            f"The tree was built to game date {tree_date(dest) or 'unknown'}. Nothing was deleted; "
+            "move the files back to use it again.\n")
+    if failed:
+        note += f"Could not move (in use): {', '.join(failed)}\n"
+    write_atomic(dest / ASIDE_NOTE, note)
+    _prune_aside(out, keep=dest)
+    return dest
+
+
+def _asides(out: Path) -> list[Path]:
+    """The folders set aside from ``out``, oldest first."""
+    out = Path(out)
+    try:
+        found = [p for p in out.parent.iterdir()
+                 if p.is_dir() and p.name.startswith(out.name + ".old-")]
+    except OSError:
+        return []
+
+    def when(p: Path) -> float:
+        try:
+            return (p / ASIDE_NOTE).stat().st_mtime
+        except OSError:
+            return p.stat().st_mtime if p.exists() else 0.0
+
+    return sorted(found, key=lambda p: (when(p), p.name))
+
+
+def _prune_aside(out: Path, keep: Path | None = None) -> None:
+    """Delete the oldest set-aside trees of ``out`` beyond KEEP_ASIDE (never ``keep``, nor one
+    still held and not judged: that may be this campaign's)."""
+    import shutil
+
+    old = [p for p in _asides(out) if p != keep]
+    extra = len(old) + (1 if keep is not None else 0) - KEEP_ASIDE
+    for path in old:
+        if extra <= 0:
+            break
+        if _unjudged(path):
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        extra -= 1
+
+
+def _unjudged(aside: Path) -> bool:
+    try:
+        note = (Path(aside) / ASIDE_NOTE).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return f": {HELD_MARK}" in note and JUDGED_MARK not in note
+
+
+def _restore(out: Path, aside: Path) -> bool:
+    """Move a held tree back into ``out``, unless ``out`` has been built since (then the held one
+    stays aside, as one that was not this game's)."""
+    out, aside = Path(out), Path(aside)
+    if _tree_children(out):
+        return False
+    out.mkdir(parents=True, exist_ok=True)
+    for child in _tree_children(aside):
+        try:
+            os.replace(child, out / child.name)
+        except OSError:
+            return False
+    (aside / ASIDE_NOTE).unlink(missing_ok=True)
+    try:
+        aside.rmdir()
+    except OSError:
+        pass
+    return True
+
+
+class TreeGate:
+    """One tree folder in one campaign: what ``begin_tree`` decided, and a held tree waiting for
+    the load date (``poll``)."""
+
+    def __init__(self, out: Path, campaign):
+        self.out, self.campaign = Path(out), campaign
+        #: Where the old tree went (None: nothing was moved).
+        self.aside: Path | None = None
+        #: The tree is held aside until the load date says whose it is.
+        self.held = False
+        self.lock = threading.Lock()
+
+    def poll(self) -> bool:
+        """Judge a held tree once the log shows the load date; True when it was this game's and
+        is back in its folder just now (a WorldFile that has not built yet reloads its state)."""
+        if not self.held:
+            return False
+        with self.lock:
+            if not self.held or self.aside is None:
+                return False
+            verdict = tree_verdict(self.aside, self.campaign)
+            if verdict is None:
+                return False
+            self.held = False
+            if verdict and _restore(self.out, self.aside):
+                self.aside = None
+                return True
+            try:
+                with open(self.aside / ASIDE_NOTE, "a", encoding="utf-8") as fh:
+                    fh.write(JUDGED_MARK
+                         + (f"not this game's: the game was loaded at {self.campaign.loaded()}.\n"
+                            if not verdict else "this game's, but a new tree was built first.\n"))
+            except OSError:
+                pass
+            return False
+
+
+def begin_tree(out: Path, campaign=None, *, new: bool = False) -> TreeGate | None:
+    """Claim the tree folder ``out`` for the running campaign (``campaign``, by default
+    world.CAMPAIGN) before anything reads it: a tree of another campaign is set aside, one that
+    cannot be judged yet is held aside (TreeGate.poll), ``new`` (a new game) sets any tree aside.
+    Called once per session (cli baked) and by every WorldFile; the same campaign gets the same
+    gate. None without a campaign and without ``new``: nothing to judge by."""
+    if campaign is None:
+        from . import world as W
+
+        campaign = W.CAMPAIGN
+    if campaign is None and not new:
+        return None
+    key = os.path.normcase(str(Path(out).absolute()))
+    with _GATES_LOCK:
+        gate = _GATES.get(key)
+        if gate is not None and gate.campaign is campaign and not new:
+            return gate
+        gate = _GATES[key] = TreeGate(out, campaign)
+        if not new and not _tree_children(out):
+            # A tree held aside by an earlier session that ended before the game's load date was
+            # in its log was never judged: it comes back here and is judged now, so a Continue
+            # after a launch that never got going does not lose its campaign's tree.
+            held = [p for p in _asides(out) if _unjudged(p)]
+            if held:
+                _restore(out, held[-1])
+        if new:
+            gate.aside = set_aside(out, "a new game (--new)")
+            return gate
+        verdict = tree_verdict(out, campaign)
+        if verdict is False:
+            gate.aside = set_aside(out, f"built to {tree_date(out) or 'an unknown date'} before this "
+                                        f"session; the game was loaded at {campaign.loaded()}")
+        elif verdict is None:
+            gate.aside = set_aside(out, f"{HELD_MARK} built before this session, and the game's load "
+                                        "date was not in the log yet (comes back if it matches)")
+            gate.held = gate.aside is not None
+        return gate
+
+
+def poll_tree(out: Path) -> None:
+    """Judge the held tree of ``out`` now, if there is one (the responder, before it looks)."""
+    gate = _GATES.get(os.path.normcase(str(Path(out).absolute())))
+    if gate is not None:
+        gate.poll()
+
+
 # --- every section ------------------------------------------------------------------------------
 
 
@@ -1807,9 +2081,35 @@ class WorldFile:
         self._last: tuple | None = None
         self._lock = threading.RLock()
         self._stop = threading.Event()
+        # Before the state is read: a tree of another campaign is moved aside first (#376).
+        self._gate = begin_tree(self.out)
         self._state = self._load_state()
 
     # -- reading ---------------------------------------------------------------------------
+
+    def _admit(self) -> None:
+        """Before any read: the tree on disk is this campaign's (#376). A campaign begun after
+        this object was made claims the folder again (and drops what this object held of the old
+        one); a held tree whose load date is now known comes back, and a tree that has not built
+        yet reloads its state from it."""
+        import sys
+
+        W = sys.modules.get(__package__ + ".world")
+        campaign = getattr(W, "CAMPAIGN", None)
+        gate = self._gate
+        if campaign is not None and (gate is None or gate.campaign is not campaign):
+            gate = self._gate = begin_tree(self.out, campaign)
+            if gate is not None and gate.aside is not None:
+                with self._lock:
+                    self._state = self._fresh_state()
+                    self._texts, self._last, self._prev_ctx = {}, None, None
+                    self._section_cache = {}
+                    self.last = None
+            return
+        if gate is not None and gate.held and gate.poll():
+            with self._lock:
+                if self._last is None:
+                    self._state = self._load_state()
 
     def _load_state(self) -> dict:
         try:
@@ -1930,6 +2230,7 @@ class WorldFile:
         save when it is one this object has not read."""
         seconds = seconds if seconds is not None else {}
         started = time.time()
+        self._admit()
         if self._names is None:
             from . import world_public as WP
 
@@ -2303,6 +2604,7 @@ class WorldFile:
 
     def text(self) -> str | None:
         """The index, for the prompt; None before the first build."""
+        self._admit()
         with self._lock:
             return self._texts.get(INDEX) or self._disk(INDEX)
 
@@ -2315,6 +2617,7 @@ class WorldFile:
     def read_point(self) -> dict:
         """The cursor ``mark_read`` would set now. Take it when the prompt is built and pass it
         as ``at``, so changes filed while the turn runs stay unread."""
+        self._admit()
         with self._lock:
             state = self._state
             return {"n": state["serial"], "build": state["generation"], "date": state.get("date", ""),
@@ -2325,6 +2628,7 @@ class WorldFile:
         "changed since you last looked" starts again from here (or from ``at``, a ``read_point``
         taken when the prompt was built) for that role. Track 3 calls it after each reply, one
         mark per role; the view never marks by itself."""
+        self._admit()
         with self._lock:
             state = self._state
             state["cursors"][role or self.reader] = dict(at) if at is not None else self.read_point()
@@ -2336,6 +2640,7 @@ class WorldFile:
     def index_text(self, role: str | None = None) -> str:
         """INDEX.md as ``role`` would read it (its own "changed since you last looked"), at most
         INDEX_CHARS (6,000) characters; '' before the first build."""
+        self._admit()
         with self._lock:
             if self._last is None:
                 return self.text() or ""
@@ -2347,6 +2652,7 @@ class WorldFile:
     def changes_since(self, role: str | None = None, limit: int = 60) -> str:
         """The change-log entries ``role`` has not been marked as having read, newest first, as
         Markdown lines ('' when nothing changed). Does not move the mark (``mark_read`` does)."""
+        self._admit()
         with self._lock:
             cursor = self._state["cursors"].get(role or self.reader) or {}
             since = cursor.get("n", 0)
@@ -2421,6 +2727,7 @@ class WorldFile:
             self.error = (self.error + "; " if self.error else "") + f"maps: {type(exc).__name__}: {exc}"
 
     def paths(self) -> list[str]:
+        self._admit()
         with self._lock:
             if self._texts:
                 return sorted(self._texts)
