@@ -172,11 +172,49 @@ def _ours(clause: str, start: int, end: int, me: str) -> bool:
     return us(clause[:start]) or bool(agent and us(agent.group(1)))
 
 
+#: A clause that has another country start a war on us (rehearsal 5, 12-18: "greece just went to
+#: war against us", "greece just dragged themselves into this mess", when Italy had declared on
+#: Greece and GER came in on Italy's side). Only checked against our own declaration
+#: (``_we_started``): GER joining Italy's war on Greece is logged like ENG joining Poland's
+#: defence, so that line alone cannot say Greece did not start it.
+_ON_US = re.compile(
+    r"\b(?:went to war (?:against|with|on) (?:us|me)|declared (?:war )?on (?:us|me)|"
+    r"attacked (?:us|me)|jumped (?:on|at) (?:us|me)|came (?:at|for) (?:us|me)|"
+    r"dragged (?:themselves|itself|themself) in(?:to)?|started (?:a|the) war (?:on|with|against) "
+    r"(?:us|me))\b", re.I)
+
+
+def _we_started(tag: str, me: str, facts_lines: list[str]) -> bool:
+    """Some event of ``facts_lines`` says we (``me``) declared war on ``tag``: our declaration's
+    news line, or the State of the war's "you declared war on them" beside it. Only a declaration
+    (kind 1) says who started a war: the kind 21 line ("GER and ENG at war (GER on the attacking
+    side)", "your side is the attacker") names the sides, not who joined, and ENG joining POL's
+    defence is logged as GER attacking ENG (#389 review), so "britain declared on us over poland"
+    is not the war turned around. A line that does not say who started a war backs neither
+    reading, and the check lets it be (the #387 guard's "war" kind still asks for a line about the
+    war at all)."""
+    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in NAMES.get(tag, ())]
+    direct = re.compile(rf"\b{me} declared war on {tag}\b")
+    ours = re.compile(r"you declared war on them")
+    return any(direct.search(seg) or (ours.search(seg) and any(w.search(seg) for w in words))
+               for line in facts_lines for seg in _segments(line))
+
+
 def _clause_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
     """(the country as written, the claim kind) for each unbacked claim of one clause: a country
     named in the clause paired with an event verb in the same clause, unless an annexation or a
     declaration is our own deed (``_ours``). A fall is checked whoever caused it: the State of the
-    war lists every capitulation, ours included, for good."""
+    war lists every capitulation, ours included, for good. A country said to have started a war
+    on us (``_ON_US``) when a line shows our side started it is the war turned around (kind
+    "on_us")."""
+    if on_us := _ON_US.search(clause):
+        # Only who the clause says started it, named before the verb: "britain and france declared
+        # on us over poland" says nothing of who started the war with Poland (#389 review).
+        out = [(clause[a:b], "on_us") for a, b, named in sorted(_spans(clause))
+               if b <= on_us.start() and (others := [t for t in named if t != me])
+               and any(_we_started(t, me, facts_lines) for t in others)]
+        if out:
+            return out
     kinds = []
     for kind, verb in _VERBS.items():
         m = verb.search(clause)
@@ -239,6 +277,10 @@ def note(claims: list[tuple[str, str]]) -> str:
     """The send-back reason for a line with these unbacked claims."""
     what = {"fall": "fell or capitulated", "annex": "annexed or grabbed something",
             "war": "joined a war or declared one"}
+    turned = [w for w, k in claims if k == "on_us"]
+    if turned:
+        return (f'you said "{turned[0]}" started the war with you, but what you were shown says '
+                "you declared war on them: say it the right way round, or drop it")
     said = "; ".join(f'"{w}" {what[k]}' for w, k in claims[:3])
     return (f"you said {said}, but nothing you were shown (the State of the war, its Lately "
             "elsewhere line, the news) says that happened in this game: hedge it as something you "
@@ -275,3 +317,107 @@ def hedge(text: str) -> str:
     if not text:
         return text
     return "not sure but i heard " + text[0].lower() + text[1:]
+
+
+# --- talk about our own next operations (rehearsal 5) --------------------------------------------
+
+#: Words that put an operation of ours in the future. Rehearsal 5 (12-18), to everyone, the person
+#: included: "denmark and norway first, benelux right behind" (on 1940-06-06; those wars began in
+#: January and February) and "the east is coming into focus sooner than i thought" (two days
+#: after GER declared on the USSR).
+_NEXT = re.compile(
+    r"\b(?:next|right behind|(?:coming )?into focus|up next|on deck|lined up|after that|coming for|"
+    r"going after|(?:gonna|going to|i'?ll|we'?ll) (?:hit|take|attack|invade|go after|deal with|"
+    r"turn on)|heading (?:for|into)|turn(?:ing)? (?:east|west|on))\b", re.I)
+#: "next" as a time ("next month") or a place ("next to us"), not a target.
+_NEXT_TIME = re.compile(r"next\s+(?:month|week|year|time|turn|day|spring|summer|autumn|fall|winter)\b",
+                        re.I)
+_NEXT_TO = re.compile(r"next\s+(?:to|door)\b", re.I)
+#: _NEXT phrases that are an act with a subject ("coming for", "going after", "heading into"): with
+#: another country as the subject the act is theirs, not ours (#389 review: "the soviets are coming
+#: for warsaw", "italy is heading into greece now").
+_ACT = re.compile(r"^(?:coming for|going after|gonna|going to|heading|turn)", re.I)
+#: A first-person subject: the act is ours ("we'll hit", "i'm going after", "let's turn on").
+_WE = re.compile(r"\b(?:we|i|let)(?:['’](?:ll|re|m|ve|d|s))?\b", re.I)
+#: The words between a country and the act that keep it the act's subject: "the soviets are
+#: coming for", "italy is now heading into", "the brits just went going after".
+_AUX = re.compile(r"^(?:\s*(?:['’]s|['’]re|is|are|was|were|will|be|been|has|have|had|just|now|"
+                  r"already|also|still|really|clearly|probably|finally|seem|seems|look|looks|"
+                  r"might|may|could|must)\b)*\s*$", re.I)
+#: Directions a player names an enemy by.
+REGIONS: dict[str, tuple[str, ...]] = {"the east": ("SOV",), "eastern front": ("SOV",)}
+#: A question or a denial names no operation: "are you next?", "i'm not going after sweden".
+_ASKED_OR_DENIED = re.compile(r"\?\s*$|\b(?:not|never|no)\b|n['’]t\b", re.I)
+
+
+def named_tags(text: str, me: str) -> list[str]:
+    """The countries ``text`` names (by name, adjective, tag or REGIONS), ``me`` left out."""
+    me = me.upper()
+    tags: list[str] = []
+    for _words, ts in mentions(text):
+        tags += [t for t in ts if t != me and t not in tags]
+    for name, ts in REGIONS.items():
+        if _pattern(name).search(text):
+            tags += [t for t in ts if t != me and t not in tags]
+    return tags
+
+
+def _spans(text: str) -> list[tuple[int, int, tuple[str, ...]]]:
+    """(start, end, tags) of each country ``mentions`` finds in ``text``."""
+    out: list[tuple[int, int, tuple[str, ...]]] = []
+    for pattern, tags, _name in _MENTIONS:
+        for m in pattern.finditer(text or ""):
+            if not any(a < m.end() and m.start() < b for a, b, _t in out):
+                out.append((m.start(), m.end(), tags))
+    for m in re.finditer(r"\b([A-Z]{3})\b", text or ""):
+        if m.group(1) in NAMES and not any(a < m.end() and m.start() < b for a, b, _t in out):
+            out.append((m.start(), m.end(), (m.group(1),)))
+    return out
+
+
+def _ours_next(sentence: str, me: str) -> bool:
+    """Some ``_NEXT`` phrase of ``sentence`` speaks of an operation of ours: not "next" as a time
+    without us as the subject ("romania is coming in on our side next month") or as a place ("next
+    to us"), and not an act ("coming for", "heading into") whose subject is another country ("the
+    soviets are coming for warsaw")."""
+    spans = [(a, b) for a, b, tags in _spans(sentence) if any(t != me for t in tags)]
+    for m in _NEXT.finditer(sentence):
+        rest = sentence[m.start():]
+        if _NEXT_TO.match(rest):
+            continue
+        if _NEXT_TIME.match(rest) and not _WE.search(sentence):
+            continue
+        if _ACT.match(m.group(0)):
+            before = re.split(r"[,;:—–]", sentence[:m.start()])[-1]
+            off = m.start() - len(before)
+            if any(off <= a and b <= m.start() and _AUX.match(sentence[b:m.start()]) for a, b in spans):
+                continue
+        return True
+    return False
+
+
+def plan_talk(text: str, me: str, begun) -> list[tuple[str, str, tuple[str, ...]]]:
+    """``(sentence, kind, tags)`` for each sentence of ``text`` that speaks of an operation of
+    ours as still to come (``_NEXT`` beside a country or a region, ``_ours_next``). ``kind``
+    "stale": every country it names is in ``begun`` (at war with us or beaten already), so it is
+    not to come; "next": it names one we are not at war with, our next operation for whoever reads
+    it."""
+    me = me.upper()
+    begun = {t.upper() for t in begun}
+    out = []
+    for sentence in _sentences(text):
+        if not _NEXT.search(sentence) or _ASKED_OR_DENIED.search(sentence):
+            continue
+        if not _ours_next(sentence, me):
+            continue
+        tags = named_tags(sentence, me)
+        if tags:
+            kind = "stale" if all(t in begun for t in tags) else "next"
+            out.append((sentence.strip(), kind, tuple(tags)))
+    return out
+
+
+def drop_sentences(text: str, sentences) -> str:
+    """``text`` without ``sentences`` (as ``plan_talk`` returned them). '' when nothing is left."""
+    gone = {s.strip() for s in sentences}
+    return " ".join(s.strip() for s in _sentences(text) if s.strip() not in gone).strip()

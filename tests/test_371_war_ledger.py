@@ -109,7 +109,7 @@ def test_371_chat_and_quick_prompts_carry_the_live_war_block_with_no_world_tree(
     r.chat_turn()
     for prompt in (r.chat_session.prompts[-1], r.quick_session.prompts[-1]):
         war = prompt.split("## State of the war (live from the game log)", 1)[1]
-        assert "ENG, AST, BRM" in war and "POL 1939-10-19" in war and "FRA (since 1939-08-31)" in war
+        assert "ENG, AST, BRM" in war and "POL 1939-10-19" in war and "FRA (since 1939-08-31, " in war
 
 
 def test_371_speak_and_plan_prompts_carry_the_live_war_block(tmp_path, monkeypatch):
@@ -166,7 +166,7 @@ def test_371_a_harness_started_mid_game_backfills_the_ledger(tmp_path):
     assert p.war_text() == ""
     p.backfill()
     text = p.war_text()
-    assert "ENG" in text and "POL 1939-10-19" in text and "FRA (since 1939-08-31)" in text
+    assert "ENG" in text and "POL 1939-10-19" in text and "FRA (since 1939-08-31, " in text
 
 
 # --- (4) the rule -----------------------------------------------------------------------------------

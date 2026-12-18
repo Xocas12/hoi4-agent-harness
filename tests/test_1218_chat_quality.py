@@ -304,7 +304,7 @@ def test_362_speak_prompt_dates_each_reason(tmp_path, monkeypatch):
     prompt = ger.speak_prompt([baked.dated_text(("1940-10-09", "war: ITA declared war on GRE"))],
                               [("1940-10-10", "war: MNT entered a war against GRE")])
     assert "- [1940-10-09] war: ITA declared war on GRE" in prompt
-    assert "[1940-10-10] war: MNT entered a war against GRE" in prompt
+    assert "[1940-10-10, 4 days ago] war: MNT entered a war against GRE" in prompt
     assert "Today is 1940-10-14: anything dated weeks before today is old news" in prompt
 
 

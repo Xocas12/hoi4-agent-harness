@@ -38,8 +38,12 @@ its neighbour or at that neighbour's capitulation: two own lines had spent the c
 events aged out before the window freed.
 
 The person can ask for quiet: a chat answer's ``quiet_days`` (``set_quiet``) holds back every
-own-initiative line and speak turn for that many game days; replies still go out. ``TALK`` holds
-the presets of ``play-ai --talk``.
+own-initiative line and speak turn for that many game days, and for at least QUIET_MIN_WALL_S
+real seconds unless the person writes to the country again first (``person_spoke``); replies
+still go out, and ``quiet_days`` 0 lifts it. Rehearsal 5 (12-18): GER said "got it, keeping
+quiet." and spoke unprompted two real minutes later ("yeah ok i'm back"): at speed the 30 game
+days ran out in under a minute. After a quiet the person has not lifted, the first own line may
+not announce the return (``RETURN``). ``TALK`` holds the presets of ``play-ai --talk``.
 """
 
 from __future__ import annotations
@@ -90,6 +94,18 @@ TALK = {
 }
 #: The most game days a chat answer's ``quiet_days`` may ask for.
 QUIET_MAX_DAYS = 60
+#: However fast the game runs, a quiet the person asked for holds this many real seconds (or until
+#: the person writes again): at speed 5 a game month passes in 20 to 40 s (rehearsal 5, 12-18).
+QUIET_MIN_WALL_S = 900.0
+#: An own line after a quiet that announces the return ("yeah ok i'm back", rehearsal 5): a player
+#: who was asked to shut up just talks again when there is something to say, or stays quiet.
+#: The quiet has to be ours ("i've been quiet", "we went quiet"), not the front's ("the western
+#: front has been quiet for weeks", #389 review).
+RETURN = re.compile(
+    r"\b(?:i'?m back|i am back|back again|we'?re back|"
+    r"(?:i|we)(?:'ve|'m|'re|'d)?(?:\s+(?:have|had|am|are))?\s+(?:been|kept|keeping|stayed|staying|"
+    r"went|gone|was|were)\s+(?:\w+\s+)?quiet|for (?:going|being|staying|keeping) (?:so )?quiet|"
+    r"my silence|breaking (?:my|the) silence|quiet'?s over|done being quiet)\b", re.I)
 
 
 def talk(level: str | None) -> tuple[dict, dict]:
@@ -193,6 +209,11 @@ class Initiative:
         self.sent: list[list] = []
         #: The game day until which the person asked for quiet (None: not asked).
         self.quiet_until: int | None = None
+        #: The real time (``clock``) until which that quiet holds whatever the game date.
+        self.quiet_wall_until: float | None = None
+        #: The game date the person asked for quiet on, until they write again or the first own
+        #: line after the quiet goes out (None: no quiet to come back from).
+        self.quiet_asked: str | None = None
         #: Held across admit, send and record by whoever sends (several threads share this).
         self.lock = threading.RLock()
         self._load()
@@ -211,6 +232,9 @@ class Initiative:
             self.sent = [[float(t), str(m)] for t, m in data.get("sent") or []]
             quiet = data.get("quiet_until")
             self.quiet_until = int(quiet) if quiet is not None else None
+            wall = data.get("quiet_wall_until")
+            self.quiet_wall_until = float(wall) if wall is not None else None
+            self.quiet_asked = data.get("quiet_asked")
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -222,7 +246,9 @@ class Initiative:
         with self.lock:
             text = json.dumps({"checked": self.checked, "turns": self.turns[-50:],
                                "sent": self.sent[-100:], "campaign": self.campaign,
-                               "quiet_until": self.quiet_until})
+                               "quiet_until": self.quiet_until,
+                               "quiet_wall_until": self.quiet_wall_until,
+                               "quiet_asked": self.quiet_asked})
             try:
                 write_atomic(self.path, text)
             except OSError:
@@ -240,21 +266,38 @@ class Initiative:
 
     # --- the person's "be quiet" -------------------------------------------------------------------
 
-    def set_quiet(self, date, days) -> int | None:
+    def set_quiet(self, date, days, wall_s: float = QUIET_MIN_WALL_S) -> int | None:
         """The person asked for quiet: no speak turn and no own line for ``days`` game days from
-        ``date`` (at most QUIET_MAX_DAYS; 0 ends a quiet asked earlier). Returns the last quiet
-        game day, or None."""
+        ``date`` (at most QUIET_MAX_DAYS) and at least ``wall_s`` real seconds, whichever ends
+        later; 0 ends a quiet asked earlier. Returns the last quiet game day, or None."""
         day = game_day(date)
         try:
             days = max(0, min(QUIET_MAX_DAYS, int(days)))
         except (TypeError, ValueError):
             return self.quiet_until
-        if day is None:
-            return self.quiet_until
         with self.lock:
-            self.quiet_until = day + days if days else None
+            if not days:
+                self.quiet_until = self.quiet_wall_until = self.quiet_asked = None
+            else:
+                # The wall minimum holds even when the date is unknown or stale (rehearsal 5 set
+                # the quiet from 1940-07-01 on a turn of 07-28: a month of it was already gone).
+                self.quiet_until = day + days if day is not None else self.quiet_until
+                self.quiet_wall_until = self.clock() + wall_s
+                self.quiet_asked = str(date or "?")
             self._save()
             return self.quiet_until
+
+    def person_spoke(self, date) -> None:
+        """The person wrote to the country again: the quiet's wall minimum is over (the game
+        days they asked for still hold until a ``quiet_days`` 0 lifts them), and so is the care
+        about how the first own line after the quiet reads: the person has written since, so
+        ``after_quiet`` must not say they have not (#389 review)."""
+        with self.lock:
+            if self.quiet_wall_until is None and self.quiet_asked is None:
+                return
+            self.quiet_wall_until = None
+            self.quiet_asked = None
+            self._save()
 
     def quiet_left(self, date) -> int:
         """Game days of quiet the person asked for still to run on ``date`` (0: none)."""
@@ -262,6 +305,33 @@ class Initiative:
         if self.quiet_until is None or day is None:
             return 0
         return max(0, self.quiet_until - day)
+
+    def quiet_wall_left(self) -> float:
+        """Real seconds of the quiet's wall minimum still to run (0: none)."""
+        if self.quiet_wall_until is None:
+            return 0.0
+        return max(0.0, self.quiet_wall_until - self.clock())
+
+    def quiet_reason(self, date) -> str:
+        """Why the country is quiet on ``date`` ('' when it is not): the game days the person
+        asked for, or the real minutes the quiet holds whatever the game's speed."""
+        days, wall = self.quiet_left(date), self.quiet_wall_left()
+        if not days and not wall:
+            return ""
+        if days:
+            return f"the person asked for quiet: {days} more game days"
+        return f"the person asked for quiet: {max(1, round(wall / 60))} more real minutes"
+
+    def hushed(self, date) -> bool:
+        """Whether the person's quiet holds on ``date``."""
+        return bool(self.quiet_reason(date))
+
+    def after_quiet(self, date) -> str | None:
+        """The date the person asked for quiet on, when that quiet is over but the person has not
+        written since and no own line has gone out after it; None otherwise."""
+        if self.quiet_asked is None or self.hushed(date):
+            return None
+        return self.quiet_asked
 
     def check_due(self, date) -> bool:
         """Whether the regular diplomacy check is due on game ``date``."""
@@ -274,6 +344,7 @@ class Initiative:
                 # further. Start the schedule and the budget over, rather than speak at once
                 # (#362: a stale file fired a turn the moment the game launched).
                 self.checked, self.turns, self.sent, self.quiet_until = None, [], [], None
+                self.quiet_wall_until = self.quiet_asked = None
             if self.checked is None:
                 # The first check comes first_days after the first date seen.
                 self.checked = day - self.every_days + self.first_days
@@ -287,7 +358,7 @@ class Initiative:
         for quiet: None."""
         key = list(key)
         regular = self.check_due(date)
-        if not (key or regular) or self.quiet_left(date) > 0:
+        if not (key or regular) or self.hushed(date):
             return None
         if reserved and key:
             if not self.turn_allowed(gap=False):
@@ -321,15 +392,17 @@ class Initiative:
         Addresses are compared the way the channel reads them ("player" is "person"). Nothing is
         counted here: pass what the channel really sent to ``record``. ``reserved``: a turn on a
         key event about the person's country: at least one own line passes the gap and the month
-        budget. While the person asked for quiet, only replies pass."""
+        budget. While the person asked for quiet, only replies pass; after it, an own line that
+        announces the return (RETURN) goes back to the model, until the person writes again."""
         with self.lock:
             kept, refused = [], []
             now = self.clock()
             last = max((t for t, _m in self.sent), default=None)
-            quiet = self.quiet_left(date)
-            if quiet > 0:
+            quiet = self.quiet_reason(date)
+            back = self.after_quiet(date)
+            if quiet:
                 room = 0
-                why = f"the person asked for quiet: {quiet} more game days"
+                why = quiet
             elif reserved:
                 room = max(1, min(self.per_turn, self.month_left(date)))
                 why = f"at most {room} lines of your own at a time"
@@ -349,6 +422,12 @@ class Initiative:
                 to = str(item.get("to") or "")
                 if _norm(to) in replies:
                     kept.append(item)
+                elif back and RETURN.search(str(item.get("text") or "")):
+                    # Not "not sent: ...": the send-back path gives it to the model once to fix.
+                    refused.append((to, str(item.get("text") or ""),
+                                    f"the person asked you to be quiet on {back} and has not "
+                                    "written since: don't announce you're back or mention the "
+                                    "quiet; just say what you have to say, or nothing"))
                 elif room > 0:
                     kept.append(item)
                     room -= 1
@@ -364,6 +443,8 @@ class Initiative:
             now, month = self.clock(), game_month(date)
             own = [to for to in sent_to if _norm(str(to or "")) not in replies]
             self.sent += [[now, month] for _to in own]
+            if own and self.after_quiet(date):
+                self.quiet_asked = None          # the first own line after the quiet is out
             if own:
                 self._save()
             return len(own)

@@ -11,6 +11,13 @@ whatever the tick does, and :func:`block` renders it as a short "State of the wa
 chat, quick, speak and plan prompts. The world file's INDEX renders the same block from the log
 reader's GameState (:func:`from_state`).
 
+Rehearsal 5 (12-18) put two more things in it. How each war began, from the ``evt`` lines: kind 1
+(on_declare_war) names the declarer, kind 21 (on_war_relation_added: ROOT the attacker's side,
+FROM the defender's) only the sides, not who joined. GER told its faction "greece just went to war
+against us" when Italy had declared on Greece and GER came in on Italy's side. And each date's
+age against the ledger's day ("since 1941-05-26, 6 weeks ago"): GER called six weeks "a couple
+weeks back" and two months "a few weeks back".
+
 Fog: it reads the ``war`` lines' ``tag``, ``enemy`` and ``border`` only (never ``divs``: the enemy's
 exact division count, nor ``surr``), and ``evt`` lines, which name countries. Capitulations are
 news to everyone in HoI4, and the mod only logs those that touch a harness country.
@@ -43,7 +50,10 @@ RELOAD_DAYS = 1
 RULE = ("Anyone not named here is not at war with you. What you know from history is not this game: "
         "say only what this shows, or hedge. What other countries did to each other (annexations, "
         "pacts, ultimatums, wars between them) you know only from the Lately elsewhere line and the "
-        "news: if it is not there, you have not seen it, so say you don't know or haven't heard.")
+        "news: if it is not there, you have not seen it, so say you don't know or haven't heard. "
+        "Who started a war is what its line here says (you declared, they declared, which side "
+        "attacks); where it says nothing, don't say who started it. Say how long ago something "
+        "was from the age given beside its date.")
 #: How many fronts the progress lines name, and the title they go under. They come from the front
 #: history the observer keeps from the saves (frontreport.py): the provinces of the enemy's land we
 #: hold and of ours it holds, so our own map, never an enemy number.
@@ -65,35 +75,84 @@ def _names(tags) -> str:
     return out + (f" and {len(tags) - NAMED} more" if len(tags) > NAMED else "")
 
 
-def _by_since(tags, since: dict[str, str]) -> str:
-    """``ENG, AST, CAN (since 1939-09-03); DEN (since 1940-01-28)``: one group per start date."""
-    groups: dict[str, list[str]] = {}
+#: The kind 21 news line (baked.GameNews, perception): the two sides of a war and which one attacks;
+#: who declared or who joined is not in the mod's line, so it is not said.
+WAR_SIDES = "war: {a} and {b} at war ({a} on the attacking side)"
+#: How a war of ours began, from the evt line that put the enemy on the list (``WarLedger.how``).
+#: Kind 21 names the sides only: the country that joined may be either one (ENG joined POL's
+#: defence and is logged as GER attacking ENG), so it says which side attacks, never who joined.
+HOW = {
+    ("1", "us"): "you declared war on them",
+    ("1", "them"): "they declared war on you",
+    ("21", "us"): "your side is the attacker",
+    ("21", "them"): "their side is the attacker, you defend",
+}
+
+
+def ago(day: str | None, today: str | None) -> str:
+    """How long before ``today`` game ``day`` was, in the words a player uses: "today", "3 days
+    ago", "6 weeks ago", "2 months ago"; '' when either date is unknown or ``day`` is later."""
+    if not day or not today:
+        return ""
+    try:
+        n = (_date.fromisoformat(str(today)[:10]) - _date.fromisoformat(str(day)[:10])).days
+    except ValueError:
+        return ""
+    if n < 0:
+        return ""
+    if n == 0:
+        return "today"
+    if n < 14:
+        return f"{n} day{'s' if n > 1 else ''} ago"
+    if n < 60:
+        return f"{round(n / 7)} weeks ago"
+    months = round(n / 30.44)
+    if months < 24:
+        return f"{months} months ago"
+    return f"{round(n / 365.25)} years ago"
+
+
+def with_age(day: str, today: str | None) -> str:
+    """``1941-05-26`` or ``1941-05-26, 6 weeks ago``."""
+    age = ago(day, today)
+    return f"{day}, {age}" if age else day
+
+
+def _by_since(tags, since: dict[str, str], today: str | None = None,
+              how: dict[str, str] | None = None) -> str:
+    """``ENG, AST, CAN (since 1939-09-03); DEN (since 1940-01-28)``: one group per start date
+    (and per way the war began, ``how``), each date with its age before ``today`` when given."""
+    groups: dict[tuple[str, str], list[str]] = {}
     for tag in tags:
-        groups.setdefault(since.get(tag) or "", []).append(tag)
+        groups.setdefault((since.get(tag) or "", (how or {}).get(tag, "")), []).append(tag)
     parts = []
-    for day in sorted(groups, key=lambda d: (d == "", d)):
-        names = _names(groups[day])
-        parts.append(f"{names} (since {day})" if day else f"{names} (start not in the log)")
+    for day, began in sorted(groups, key=lambda k: (k[0] == "", k)):
+        names = _names(groups[(day, began)])
+        what = f"since {with_age(day, today)}" if day else "start not in the log"
+        # ", " not "; ": chat_facts reads a "; " as the end of one event.
+        parts.append(f"{names} ({what}{', ' + began if began else ''})")
     return "; ".join(parts)
 
 
 def block(me: str, *, enemies: dict[str, bool | None], since: dict[str, str],
           capitulated: dict[str, str], allies: dict[str, str] | None = None,
           world: list[tuple[str, str]] | None = None, complete: bool = True,
-          title: str = TITLE) -> list[str]:
+          title: str = TITLE, today: str | None = None,
+          how: dict[str, str] | None = None) -> list[str]:
     """The State of the war lines.
 
     ``enemies``: tag -> shares a front (border) with us, None unknown. ``since``: tag -> the day
     the war began. ``capitulated``: tag -> the day it capitulated (any country; ``me`` for our
     own). ``allies``: tag -> the day it entered the war against one of our enemies. ``world``:
     (day, text) of map changes elsewhere. ``complete``: a whole day of war lines has been read,
-    so a country not listed is really not at war with us."""
+    so a country not listed is really not at war with us. ``today``: each date gets its age
+    before it. ``how``: tag -> how that war began (HOW)."""
     me = me.upper()
     lines = [title]
     beaten = {t: d for t, d in capitulated.items() if t != me}
     fighting = {t: b for t, b in enemies.items() if t not in beaten and t != me}
     if me in capitulated:
-        lines.append(f"- YOU capitulated on {capitulated[me]}")
+        lines.append(f"- YOU capitulated on {with_age(capitulated[me], today)}")
     if not fighting and not any(t in enemies for t in beaten):
         lines.append("- At peace: at war with nobody" if complete
                      else "- No war seen in the log yet (no complete day of telemetry read)")
@@ -103,9 +162,9 @@ def block(me: str, *, enemies: dict[str, bool | None], since: dict[str, str],
         front = [t for t, b in fighting.items() if b]
         rest = [t for t in fighting if t not in front]
         if front:
-            lines.append("  - front: " + _by_since(front, since))
+            lines.append("  - front: " + _by_since(front, since, today, how))
         if rest:
-            lines.append(("  - no front: " if front else "  - ") + _by_since(rest, since))
+            lines.append(("  - no front: " if front else "  - ") + _by_since(rest, since, today, how))
     if beaten:
         ours = {t: d for t, d in beaten.items() if t in enemies or t in since}
         friends = {t: d for t, d in beaten.items() if t not in ours and t in (allies or {})}
@@ -114,12 +173,13 @@ def block(me: str, *, enemies: dict[str, bool | None], since: dict[str, str],
                              ("Capitulated on your side", friends), ("Capitulated elsewhere", other)):
             if group:
                 lines.append(f"- {label}: " + ", ".join(
-                    f"{t} {group[t]}" for t in sorted(group, key=lambda t: (group[t], t))))
+                    f"{t} {with_age(group[t], today)}" for t in sorted(group, key=lambda t: (group[t], t))))
     side = {t: d for t, d in (allies or {}).items() if t not in enemies and t != me}
     if side and fighting:
-        lines.append("- Also fighting your enemies: " + _by_since(list(side), side))
+        lines.append("- Also fighting your enemies: " + _by_since(list(side), side, today))
     if world:
-        lines.append("- Lately elsewhere: " + "; ".join(f"{day} {text}" for day, text in world[-WORLD_KEPT:]))
+        lines.append("- Lately elsewhere: " + "; ".join(f"{with_age(day, today)} {text}"
+                                                       for day, text in world[-WORLD_KEPT:]))
     lines.append(RULE if complete else RULE.split(". ", 1)[1])
     return lines
 
@@ -154,6 +214,8 @@ class WarLedger:
         self._open: _Tick | None = None
         #: Enemies named by an evt (1, 21) -> the day, until a tick that began after it closes.
         self._declared: dict[str, str] = {}
+        #: Enemy -> how the war began (a HOW value), from the first evt 1 or 21 naming us both.
+        self.how: dict[str, str] = {}
         self._lock = threading.Lock()
 
     # -- feeding ------------------------------------------------------------------------------
@@ -193,6 +255,7 @@ class WarLedger:
         self.allies = {t: d for t, d in self.allies.items() if d <= day}
         self.world = deque(((d, t) for d, t in self.world if d <= day), maxlen=WORLD_KEPT)
         self._declared = {t: d for t, d in self._declared.items() if d <= day}
+        self.how = {t: h for t, h in self.how.items() if t in self.since}
         self.enemies, self.complete, self._open = None, False, None
         self.day = day
 
@@ -215,6 +278,8 @@ class WarLedger:
                 enemy = b if a == me else a
                 self.since.setdefault(enemy, day)
                 self._declared.setdefault(enemy, day)
+                # The mod prints evt 1 before evt 21 for the same war: the declaration wins.
+                self.how.setdefault(enemy, HOW[(code, "us" if a == me else "them")])
                 return
             # A third country entering a war against one of our enemies fights on our side (ITA
             # against ENG, 1940-04-04); so does one our enemy attacks.
@@ -261,7 +326,8 @@ class WarLedger:
                     return ""
             return "\n".join(block(self.tag, enemies=self._current(), since=self.since,
                                    capitulated=self.capitulated, allies=self.allies,
-                                   world=list(self.world), complete=self.complete))
+                                   world=list(self.world), complete=self.complete,
+                                   today=self.day or None, how=self.how))
 
 
 def front_lines(history, fighting: dict, today: str) -> list[str]:

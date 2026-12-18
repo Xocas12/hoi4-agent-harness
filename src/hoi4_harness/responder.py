@@ -69,6 +69,7 @@ from .initiative import (
     KEY_ALERT_KINDS,
     KEY_MAX_AGE_DAYS,
     NOTE_MAX_AGE_DAYS,
+    QUIET_MIN_WALL_S,
     Initiative,
     about_person,
     fresh,
@@ -79,7 +80,9 @@ from .world_file import NO_PICTURE, poll_tree
 
 #: The chat role's one line on ``quiet_days`` (initiative.set_quiet).
 QUIET_HINT = (" If the person asks you to be quiet or to stop talking, set quiet_days (1 to 60 game "
-              "days) and you will not speak first until then; you still answer when written to.")
+              f"days) and you will not speak first until then, and for at least "
+              f"{int(QUIET_MIN_WALL_S // 60)} real minutes unless they write to you again first; "
+              "you still answer when written to. Set quiet_days 0 when they say you may talk again.")
 
 #: A chat answer is due in this many seconds (the person is waiting). Past it the quick session
 #: answers (QUICK_DEADLINE_S). Nothing is sent while the model drafts: the typing indicator is
@@ -244,6 +247,17 @@ DEALS = (
 #: gap 5): the first speak turn of rehearsal 3 had only the summary and said "france down".
 SUMMARY_LABEL = ("Your plan's summary (what you intend; none of it has happened unless the State of "
                  "the war says so)")
+
+
+#: Rehearsal 5 (12-18, #388): unprompted lines the person read named GER's next operations, and
+#: those operations had already begun ("denmark and norway first, benelux right behind" four months
+#: after those declarations; "the east is coming into focus" two days after the USSR's). The #387
+#: rule ("never name your next operation") sat in the speak prompt only, beside a line about the
+#: person as an enemy; the plan job's lines had neither.
+NEXT_OPERATION_RULE = (
+    "Never name your own next operation or target, unless as a deliberate bluff, in a line {who} "
+    "can read: global (everyone){chan}. And never speak of a step of your plan as still to come "
+    "when the State of the war shows it under way or done.")
 
 
 def _drop_section(text: str, title: str) -> str:
@@ -1273,7 +1287,8 @@ class Responder:
             f"New messages for {self.tag}. {_today_line(today)}\n" + "\n".join(lines)
             + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
-            + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}")
+            + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}"
+            + self._plan_done_line(today))
         focus = self._answer_first(waking)
         tail = (f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
                 "the faction channel they used): whoever wrote to you gets a line back, short, as "
@@ -1358,8 +1373,8 @@ class Responder:
 
     def speak_prompt(self, reasons: list[str], notes=(), tree: str = "") -> str:
         visible = self.chat.log.visible_to(self.tag)
-        news = baked.since_you_looked(list(notes))
         today = self._now_date()
+        news = baked.since_you_looked(list(notes), today)
         return (
             f"Nobody wrote to you, but it is a moment to speak first. {_today_line(today)}"
             f"{_old_news_line(today)}\n"
@@ -1369,11 +1384,13 @@ class Responder:
                else "\n\nNobody has said anything in the chat yet. Someone has to go first.")
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}"
+            + self._plan_done_line(today)
             + ("\n\n" + tree if tree else "")
             + "\n\nSay what a player in your seat would say now, to whoever should hear it: "
               f"{self._audience()}. Don't repeat what you already said in the chat above. "
               + self._enemy_person_line()
-              + "Never name your own next operation or target, unless as a deliberate bluff. "
+              + self._after_quiet_line(today)
+              + self._next_operation_rule() + " "
               "messages [] only if there is really nothing worth saying. Reply with the JSON object.")
 
     def _person_relation(self) -> tuple[bool | None, str]:
@@ -1401,6 +1418,95 @@ class Responder:
             return ""
         return ("The person is your enemy: if you write to them, aim the line at them (a demand, a "
                 "threat or an offer about the war between you), not a rundown of the war elsewhere. ")
+
+    def _next_operation_rule(self) -> str:
+        if self.person:
+            return NEXT_OPERATION_RULE.format(
+                who="the person or an enemy", chan=", the person and any channel they are in")
+        return NEXT_OPERATION_RULE.format(who="an enemy", chan="")
+
+    def _after_quiet_line(self, today) -> str:
+        """After a quiet the person asked for and has not lifted (rehearsal 5: "yeah ok i'm back"
+        was GER's first line after "got it, keeping quiet.")."""
+        asked = self.initiative.after_quiet(today)
+        if not asked:
+            return ""
+        return (f"On {asked} the person asked you to stay quiet and has not written to you since: "
+                "don't announce you're back or mention the quiet, and write to them only for "
+                "something big. ")
+
+    def _plan_done_line(self, today) -> str:
+        """The steps of the plan the State of the war shows already under way or done, with
+        their age: the wars it names that began, the countries it names that capitulated. The
+        plan's summary is intent, and rehearsal 5 voiced it as future after the fact ("the east
+        is coming into focus", two days after the declaration on the USSR). '' when none."""
+        ledger = getattr(self.perception, "ledger", None) if self.perception is not None else None
+        if ledger is None:
+            return ""
+        rules = " ".join(str(r.get("id") or "").replace("_", " ")
+                         for r in self.plan.get("rules") or [] if isinstance(r, dict))
+        text = f"{self.plan.get('summary') or ''} {rules}"
+        named = chat_facts.named_tags(text, self.tag)
+        try:
+            since, beaten = dict(ledger.since), dict(ledger.capitulated)
+        except (AttributeError, TypeError):
+            return ""
+        done = []
+        for tag in named:
+            if tag in beaten:
+                done.append(f"{tag} capitulated {war_ledger.with_age(beaten[tag], today)}")
+            elif tag in since:
+                done.append(f"at war with {tag} since {war_ledger.with_age(since[tag], today)}")
+        if not done:
+            return ""
+        return ("\nSteps of that plan already under way or done (never speak of them as still to "
+                "come): " + "; ".join(done) + ".")
+
+    def _person_reads(self, to: str) -> bool:
+        """Whether the person can read a line to ``to``: to them, to global, or to a channel or
+        tag that is theirs."""
+        from .chat import _norm
+
+        if not self.person:
+            return False
+        to = _norm(str(to or ""))
+        if to in ("person", "global", "everyone", _norm(self.person)):
+            return True
+        if to.startswith(FACTION):
+            try:
+                return self.person in self.factions.members(to)
+            except (AttributeError, KeyError, TypeError):
+                return False
+        return False
+
+    def _plan_talk(self, text: str, to: str, own: bool, today=None) -> tuple[str, list[str], bool]:
+        """``(reason, sentences, stale)`` for a line that speaks of our operations as to come
+        (chat_facts.plan_talk): any line that calls a war already under way still to come
+        (``stale``), and an ``own`` line the person can read that names our next one. ('', [],
+        False) when neither."""
+        ledger = getattr(self.perception, "ledger", None) if self.perception is not None else None
+        if ledger is None:
+            return "", [], False
+        try:
+            fighting, beaten, since = ledger.fighting(), dict(ledger.capitulated), dict(ledger.since)
+        except (AttributeError, TypeError):
+            return "", [], False
+        found = chat_facts.plan_talk(text, self.tag, set(fighting) | set(beaten))
+        stale = [(s, tags) for s, kind, tags in found if kind == "stale"]
+        if stale:
+            what = ", ".join(dict.fromkeys(
+                f"{t} capitulated {war_ledger.with_age(beaten[t], today)}" if t in beaten
+                else f"at war with {t} since {war_ledger.with_age(since.get(t, ''), today)}"
+                for _s, tags in stale for t in tags))
+            return (f'you spoke of "{stale[0][0]}" as still to come, but the State of the war shows '
+                    f"it under way or done ({what}): say it as what is happening, or drop it",
+                    [s for s, _t in stale], True)
+        nxt = [s for s, kind, _tags in found if kind == "next"]
+        if nxt and own and self._person_reads(to):
+            return (f'"{nxt[0]}" names your next operation where the person (and every enemy) can '
+                    "read it: drop it, or send it again unchanged only if it is a deliberate bluff",
+                    nxt, False)
+        return "", [], False
 
     def _audience(self) -> str:
         who = []
@@ -1533,6 +1639,9 @@ class Responder:
                                 *(chat_facts.asserted(t) for t in self._heard())])
         # A player's line (#338): tidied (no sentence twice, cut at a sentence end), and refused
         # back to the model when it carries the harness's words or a holding stub.
+        from .chat import _norm
+
+        replies = {_norm(str(p)) for p in replies_to or ()}
         clean, voiced = [], []
         recent = self._own_recent()
         for item in messages or []:
@@ -1552,6 +1661,21 @@ class Responder:
                 if claims:
                     text = chat_facts.drop_unsupported(text, facts, self.tag) or chat_facts.hedge(text)
                     self._log(f"responder {self.tag}: cut or hedged what nothing shown backs {claims}")
+                to = str(item.get("to") or "")
+                why, said, stale = self._plan_talk(text, to, _norm(to) not in replies, date)
+                if why and not final:
+                    voiced.append(Refused(to, text, why))
+                    self._log(f"responder {self.tag}: sent back (plan talk): {text[:160]}")
+                    continue
+                if why and stale:
+                    # The second answer still calls it to come: the stale sentences go. A named
+                    # next operation sent again unchanged is taken for the bluff the rule allows.
+                    dropped, text = text, chat_facts.drop_sentences(text, said)
+                    self._log(f"responder {self.tag}: dropped what speaks of a war under way as to come")
+                    if not text:
+                        # Nothing left: say so, so the line is not lost without a word (#389 review).
+                        voiced.append(Refused(to, dropped, why))
+                        continue
                 phrase = repeated_phrase(text, recent)
                 if phrase and not final:
                     voiced.append(Refused(str(item.get("to") or ""), text,
@@ -1573,8 +1697,6 @@ class Responder:
             # to the first own lines: the line to the person goes first, so a line to global ahead
             # of it does not spend the credit and leave the person's line to the normal check
             # (PR #382 review).
-            from .chat import _norm
-
             def to_person(item) -> bool:
                 to = _norm(str(item.get("to") or "")) if isinstance(item, dict) else ""
                 return to == "person" or (self.person is not None and to == self.person)
@@ -1751,12 +1873,18 @@ class Responder:
 
     def _take_quiet(self, answer: dict, senders) -> None:
         """The person asked for quiet (``quiet_days`` in an answer to them): no speak turn and no
-        own line until then; replies still go out."""
-        if answer.get("quiet_days") is None or "person" not in senders:
+        own line until then, and for at least initiative.QUIET_MIN_WALL_S real seconds unless the
+        person writes again first; replies still go out. ``quiet_days`` 0 lifts it."""
+        if "person" not in senders:
+            return
+        if answer.get("quiet_days") is None:
+            self.initiative.person_spoke(self._now_date())
             return
         until = self.initiative.set_quiet(self._now_date(), answer.get("quiet_days"))
-        self.mark("quiet", days=answer.get("quiet_days"), until=until)
-        self._log(f"responder {self.tag}: quiet for {answer.get('quiet_days')} game days")
+        self.mark("quiet", days=answer.get("quiet_days"), until=until,
+                  wall_s=round(self.initiative.quiet_wall_left()))
+        self._log(f"responder {self.tag}: quiet for {answer.get('quiet_days')} game days "
+                  f"(and at least {round(self.initiative.quiet_wall_left() / 60)} real minutes)")
 
     def _fix_once(self, session, result: TurnResult, senders, deadline, shape=None,
                   reply_ids: dict | None = None, facts: str | None = None) -> None:
@@ -1896,7 +2024,8 @@ class Responder:
             + (("\n\nAlerts (most severe first):\n- " + "\n- ".join(a.line() for a in job.alerts[:20]))
                if job.alerts else "")
             + "\n\nThe chat (newest last):\n" + ("\n".join(self._history()) or "(empty)")
-            + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}")
+            + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}"
+            + self._plan_done_line(self._now_date()))
         images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
                   alerts=[getattr(a, "ident", "") for a in job.alerts[:12]])
@@ -1909,7 +2038,8 @@ class Responder:
                           + "\n\nRead what you need, check and stage your rules, and reply with the "
                             "JSON object. Put in messages whatever you would say to the others as a "
                             "player now (a deal, a warning, a request for help, a reaction to what "
-                            "woke you); [] if nothing. They are for other countries and your faction"
+                            "woke you); [] if nothing. " + self._next_operation_rule() + " They are for "
+                            "other countries and your faction"
                           + (": your chat turn answers the person, not this one."
                              if self.person and "person" not in job.reply_to else
                              "; a line to the person only answers what they asked for this turn."
@@ -2214,13 +2344,13 @@ class Responder:
         # 3, 12-18: GER said nothing at the war on its neighbour nor at its capitulation). Not
         # while the person asked for quiet.
         today = self._now_date()
-        hushed = self.initiative.quiet_left(today) > 0
+        hushed = self.initiative.hushed(today)
         keep = None if hushed else self._about_person
         self.pending_key = baked.collapse_wars(
             fresh(self.pending_key, today, KEY_MAX_AGE_DAYS, keep=keep))[-KEY_KEPT:]
         self.notes = fresh(self.notes, today, NOTE_MAX_AGE_DAYS)
         reserved = [] if hushed else [k for k in self.pending_key if self._about_person(k[1])]
-        reasons = (self.initiative.due(today, [baked.dated_text(k) for k in self.pending_key],
+        reasons = (self.initiative.due(today, [baked.dated_text(k, today) for k in self.pending_key],
                                        **({"reserved": True} if reserved else {}))
                    if self._may_speak(reserved=bool(reserved)) else None)
         if reasons:
