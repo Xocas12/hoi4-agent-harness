@@ -53,6 +53,7 @@ Useful extras:
 | `--new` | throw away last time's plan for this matchup and plan afresh |
 | `--ai GER,SOV` | more than one LLM country |
 | `--no-live-channel` | revised plans wait for the next launch instead of going into the running game (the live channel is on by default, #360) |
+| `--no-debrief` | no post-game debrief (see Stopping) |
 
 ## What you see
 
@@ -117,6 +118,24 @@ and mods back (`Your game settings and mods are back as they were.`) and says wh
 kept. To continue another day, run the same command and click **Continue**: the LLM keeps its plan
 and its chat (`--new` for a fresh plan).
 
+Then comes the debrief: each LLM country tells you, in its own voice, what it was really doing
+("gg - here is what I was really doing"): its plan, when and why it changed its mind, which orders
+reached the game, which threats were bluffs, and the lines it wanted to send but the chat limits
+held back. It is one call to the plan model per LLM country, after your settings are already back,
+and it waits at most 90 seconds; a failed or slow call prints `No debrief from GER: ...` and the
+session ends as usual. Ctrl+C skips it. The text is printed in the console (the chat panel is
+closed by then) and written to `runs/play-pol-vs-ger/debrief.md`. To run it again later, or after
+`--no-debrief`:
+
+```
+hoi4-harness debrief --run runs\play-pol-vs-ger
+```
+
+The fog of war still holds after the game: the LLM is given only what it saw (its plan, its
+timeline, the orders that went in, the chat lines it could read and the ones it held back), never
+the save or the game log, and is told to claim nothing those notes do not show. Its own chat lines
+are not taken as fact: some were bluffs.
+
 Do not close the console window with its X while you play: then nothing is tidied up. Ctrl+C in the
 console stops the LLM and tidies up, so use it only after the game is closed.
 
@@ -140,8 +159,8 @@ lists them; `... restore --apply --backup NAME` puts one back.
 
 Under `C:\dev\hoi4-play\runs\play-<you>-vs-<llm>\`: `session.json` (countries, backup name),
 `chat.jsonl` (this matchup's chat), `<llm>/baked_plan.json` (the plan and what was refused),
-`<llm>/chat.out` (the LLM process's log), `overlay.err`. The LLM's view of the world is under
-`C:\dev\hoi4-play\runs\world\`.
+`<llm>/chat.out` (the LLM process's log), `overlay.err`, `debrief.md` (the post-game debrief).
+The LLM's view of the world is under `C:\dev\hoi4-play\runs\world\`.
 
 ## Test mode (rehearsals, not for the game itself)
 

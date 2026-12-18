@@ -1,0 +1,242 @@
+{
+ "plan": {
+  "summary": "Poland's done and puppeted, France still grinding on the front with the offensive posture already flipped on since Poland fell. Opened two new fronts — Norway (ore route/coast) and tiny Luxembourg — both now set to offensive posture to finish them quick. Lost a few ships and planes to combat attrition but nothing structural. Noticed tank chassis and AA stocks running thin for the size of the war, so raised their guaranteed factory floors (chassis 30->40, new AA line at 15). Rest of the long game plan stands unchanged: rearmament focuses, war economy laws, Speer swap, advisor lineup, mobile warfare/battlefield support doctrines, U-boat convoy raiding against England, and the eventual pivot east against the Soviets once the focus line gets there.",
+  "rules": [
+   {
+    "id": "focus_path_master",
+    "when": {
+     "always": true
+    },
+    "why": "Economic/rearmament focuses first, panzer doctrine, then Danzig->France->Scandinavia, non-aggression pact to buy time with the USSR, then the eastern war focuses once the west is settled."
+   },
+   {
+    "id": "laws_initial",
+    "when": {
+     "always": true
+    },
+    "why": "Germany needs war-footing mobilization before Poland; retried hourly until the game lets it through."
+   },
+   {
+    "id": "laws_total_war",
+    "when": {
+     "at_war_with": "FRA"
+    },
+    "why": "Once fighting France escalate to full war economy and manpower mobilization."
+   },
+   {
+    "id": "advisors_core",
+    "when": {
+     "always": true
+    },
+    "why": "Industrial advisor, service chiefs and panzer theorist to boost production, doctrine and army leadership; retried until PP allows."
+   },
+   {
+    "id": "advisor_speer_switch",
+    "when": {
+     "at_war_with": "FRA"
+    },
+    "why": "Swap to Speer for wartime production once the big war is on."
+   },
+   {
+    "id": "research_priorities",
+    "when": {
+     "always": true
+    },
+    "why": "Infantry weapons, medium tank chassis, synthetic fuel, industry bonus and fighters first — the backbone of a blitzkrieg army and a self-sufficient economy."
+   },
+   {
+    "id": "doctrine_land",
+    "when": {
+     "always": true
+    },
+    "why": "Mobile warfare grand doctrine fits the panzer-doctrine focus path and blitzkrieg play."
+   },
+   {
+    "id": "doctrine_air",
+    "when": {
+     "always": true
+    },
+    "why": "Battlefield support doctrine backs CAS-heavy tactical air support for the army."
+   },
+   {
+    "id": "templates",
+    "when": {
+     "always": true
+    },
+    "why": "Standard 7/2 infantry division and a 4/4 panzer division as the core building blocks."
+   },
+   {
+    "id": "army_steer",
+    "when": {
+     "always": true
+    },
+    "why": "Push the AI to build lots of infantry and medium-armor divisions, keep fuel stocks healthy before offensives."
+   },
+   {
+    "id": "production_steer",
+    "when": {
+     "always": true
+    },
+    "why": "Favor military factories, infantry/tank/artillery equipment, medium tank chassis, fighters and CAS production."
+   },
+   {
+    "id": "construction_core_states",
+    "when": {
+     "always": true
+    },
+    "why": "A head start on the Ruhr/Bavaria/Silesia industrial core."
+   },
+   {
+    "id": "faction_axis",
+    "when": {
+     "always": true
+    },
+    "why": "Lead the Axis, keep Italy and Japan onside."
+   },
+   {
+    "id": "directives_initial",
+    "when": {
+     "always": true
+    },
+    "why": "Poland first, France next, stay friendly with the USSR for now, avoid provoking the US, build intelligence on our targets."
+   },
+   {
+    "id": "posture_poland",
+    "when": {
+     "at_war_with": "POL"
+    },
+    "why": "Press the attack hard against Poland for a fast campaign."
+   },
+   {
+    "id": "navy_minimal",
+    "when": {
+     "always": true
+    },
+    "why": "Keep the surface fleet in port, build U-boats and hunt British convoys instead of risking battleships."
+   },
+   {
+    "id": "pivot_east_prepare",
+    "when": {
+     "focus_done": "GER_treaty_with_the_ussr"
+    },
+    "why": "Start intelligence work on the USSR while the pact still holds, ahead of the eventual break."
+   },
+   {
+    "id": "pivot_east_invade",
+    "when": {
+     "focus_done": "GER_war_with_the_ussr"
+    },
+    "why": "Once the Barbarossa focus line is taken, pivot the whole AI directive set to the Soviet invasion while keeping the Axis ties and staying out of a US war."
+   },
+   {
+    "id": "posture_east",
+    "when": {
+     "at_war_with": "SOV"
+    },
+    "why": "Full offensive posture against the USSR once the invasion starts."
+   },
+   {
+    "id": "peace_poland",
+    "when": {
+     "capitulated": "POL"
+    },
+    "why": "Puppet Poland (General Government style) rather than fully annex, to save on partisans/compliance drag."
+   },
+   {
+    "id": "peace_france",
+    "when": {
+     "capitulated": "FRA"
+    },
+    "why": "Vichy-style puppet for France; keeps the war support light while we pivot east."
+   },
+   {
+    "id": "pp_spending",
+    "when": {
+     "always": true
+    },
+    "why": "Spend PP on advisors and industrial concerns, not on guarantees we don't need."
+   },
+   {
+    "id": "spending_xp",
+    "when": {
+     "always": true
+    },
+    "why": "Keep improving templates and unlocking doctrine sub-trees as xp comes in."
+   },
+   {
+    "id": "posture_france_hold",
+    "when": {
+     "all": [
+      {
+       "at_war_with": "FRA"
+      },
+      {
+       "not": {
+        "capitulated": "POL"
+       }
+      }
+     ]
+    },
+    "why": "France and the whole Commonwealth jumped in the moment I hit Poland. Hold the west defensively until Poland's done, avoid a two-front full offensive."
+   },
+   {
+    "id": "posture_france_offensive",
+    "when": {
+     "capitulated": "POL"
+    },
+    "why": "Once Poland capitulates, go full offensive west."
+   },
+   {
+    "id": "posture_norway",
+    "when": {
+     "at_war_with": "NOR"
+    },
+    "why": "Declared on Norway, push offensive there to secure the coast and ore route fast."
+   },
+   {
+    "id": "posture_luxembourg",
+    "when": {
+     "at_war_with": "LUX"
+    },
+    "why": "Luxembourg is tiny, steamroll it alongside the France campaign."
+   },
+   {
+    "id": "production_aa_boost",
+    "when": {
+     "always": true
+    },
+    "why": "AA stockpile running short (134 of 192 needed) with bombers overhead; give it a guaranteed factory floor."
+   },
+   {
+    "id": "supply_weser_ems",
+    "when": {
+     "always": true
+    },
+    "why": "Weser-Ems hub flagged as the weakest railway/supply link; bump its hub level to ease the supply alert."
+   },
+   {
+    "id": "air_superiority_england",
+    "when": {
+     "at_war_with": "ENG"
+    },
+    "why": "Northern England still reads as enemy-held air; push fighters to contest both halves ahead of any Sea Lion attempt."
+   },
+   {
+    "id": "production_targets_v2",
+    "when": {
+     "always": true
+    },
+    "why": "Replaces the old production_targets rule; chassis stockpile still short (180 of 300) so raised its floor from 40 to 50, kept the rest the same."
+   },
+   {
+    "id": "construction_targets_v2",
+    "when": {
+     "always": true
+    },
+    "why": "Replaces the old construction_targets rule; military factories (101) are well under what lines are asking for (178), raised the arms_factory floor from 90 to 110 (held at 100 for now)."
+   }
+  ]
+ },
+ "refused": [],
+ "start": "1939"
+}
