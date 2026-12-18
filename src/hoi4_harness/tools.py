@@ -167,7 +167,7 @@ def _sources() -> dict[str, tuple[str, dict]]:
     for name in baked.ACTIONS:
         spec = catalog.get(name)
         if spec is not None:
-            out[name] = (spec.description, spec.parameters)
+            out[name] = (baked.DESCRIPTIONS.get(name, spec.description), spec.parameters)
     for name, order in hooks.ORDERS.items():
         out[name] = (order.description, order.parameters)
     for name, order in baked_effects.ORDERS.items():
