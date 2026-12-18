@@ -67,9 +67,20 @@ ACTIONS = (
     "steer_production", "steer_army", "steer_spending", "steer_navy", "steer_air",
     "steer_intelligence", "steer_market", "set_region_order", "diplomacy_act", "take_decision",
     "change_law", "hire_advisor", "queue_construction", "fire_advisor", "set_occupation_law",
-    "design_division_template", "set_production", "add_production_line", "queue_province_building",
+    "design_division_template", "add_production_line", "queue_province_building",
     "set_front_order",
 )
+# set_production is not offered: it is planned against a probe state with no factories, so in a
+# plan it is always refused ("0 free"); add_production_line compiles (#330).
+#: Descriptions that fit a plan better than the console catalog's (the prompt and the plan tools).
+DESCRIPTIONS = {
+    "add_production_line": (
+        "open a production line for an equipment (infantry_equipment_1) or one of your designs, "
+        "with the game's add_equipment_production effect, once the technology that unlocks it is "
+        "researched. It adds a line even when one for that equipment exists, so give the rule no "
+        "every_weeks unless you want more lines. factories is the number requested; the line gets "
+        "the factories that are free, and the game's AI keeps running production around it."),
+}
 #: Orders the plan adds itself (no console form): the national focus path (focus_steer.py).
 FOCUS_ORDER = "set_focus_path"
 #: Which option the game's AI takes in an event window, by event (event_steer.py).
@@ -957,8 +968,9 @@ def write_hourly(mod_dir: Path) -> Path:
 # --- the model -------------------------------------------------------------------------
 
 
-def reference(index, tag: str, limit: int = 400) -> str:
-    """What the plan can name, from the playset: ids the model would otherwise guess."""
+def reference(index, tag: str, limit: int = 400, start: str | None = None) -> str:
+    """What the plan can name, from the playset: ids the model would otherwise guess. ``start``:
+    the bookmark, so the state list is the one on that date, not 1936's (#327)."""
     if index is None:
         return ""
     parts = []
@@ -1002,7 +1014,8 @@ def reference(index, tag: str, limit: int = 400) -> str:
     except Exception:  # noqa: BLE001
         pass
     try:
-        own = [st for st in index.states.values() if st.owner == tag]
+        on = START_DATES.get(str(start or "1936"))
+        own = [st for st in index.states.values() if st.owner_at(on) == tag]
         parts.append(f"States {tag} owns at the start (id name):\n" + ", ".join(
             f"{st.id} {st.name}" for st in sorted(own, key=lambda st: int(st.id))))
         parts.append("Technologies:\n" + ", ".join(sorted(index.technologies)))
@@ -1017,15 +1030,37 @@ def reference(index, tag: str, limit: int = 400) -> str:
     return "\n\n".join(parts)
 
 
+#: The game's two bookmarks (common/bookmarks/*.txt), as the plan prompt names them (#327).
+STARTS = {
+    "1936": "starting 1 January 1936 (the 1936 bookmark)",
+    "1939": "starting 14 August 1939 (the 1939 bookmark). The game sets up the historical situation "
+            "of that date: the annexations, focuses, laws and alliances of 1936 to 1939 are already "
+            "in place as they happened in history, so plan from August 1939, not from 1936",
+}
+
+#: The bookmarks' dates (common/bookmarks/*.txt), for the history blocks dated before them.
+START_DATES = {"1936": (1936, 1, 1), "1939": (1939, 8, 14)}
+
+
+def start_text(start: str | None) -> str:
+    """How the plan prompt names the start; an unknown start is refused, never guessed."""
+    key = str(start or "1936")
+    if key not in STARTS:
+        raise ValueError(f"start {start!r}: the game's bookmarks are {', '.join(STARTS)}")
+    return STARTS[key]
+
+
 def system_prompt(tag: str, player: str, instructions: str | None = None, sheet: str = "", *,
-                  person: bool = True) -> str:
+                  person: bool = True, start: str | None = None) -> str:
     """The plan prompt. ``person=False``: no person plays; ``player`` is another LLM-run country
-    (a ``--no-person`` run), and the prompt says so (#321)."""
+    (a ``--no-person`` run), and the prompt says so (#321). ``start``: the bookmark the game
+    starts from, "1936" or "1939" (#327)."""
     specs = []
     for name in ACTIONS:
         spec = catalog.get(name)
         if spec is not None:
-            specs.append(f"- {name}: {spec.description}\n  arguments: {json.dumps(spec.parameters)}")
+            text = DESCRIPTIONS.get(name, spec.description)
+            specs.append(f"- {name}: {text}\n  arguments: {json.dumps(spec.parameters)}")
     from . import baked_effects
 
     for name, order in baked_effects.ORDERS.items():
@@ -1056,7 +1091,7 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
                f"No person\nplays in this game. Play {tag} the way a good human player would: to win, "
                "by your own\njudgement. You are the player at the keyboard")
     ref = f"\n\nReference (ids from this game's files):\n{sheet}" if sheet else ""
-    return f"""You are a player in a game of Hearts of Iron IV 1.20 (vanilla), starting 1936.
+    return f"""You are a player in a game of Hearts of Iron IV 1.20 (vanilla), {start_text(start)}.
 {who}, not the country's
 leader: talk as a player talks about their game, never as a historical figure. The game as it stands
 decides who leads {tag} and which way it went (a coup, a civil war or another focus path changes
@@ -1091,12 +1126,12 @@ id to have it fire again.{ref}"""
 
 
 def ask(client, tag: str, player: str, request: str, instructions: str | None = None,
-        sheet: str = "", *, person: bool = True) -> dict:
+        sheet: str = "", *, person: bool = True, start: str | None = None) -> dict:
     """One model call; the JSON object it answered."""
     from .agent.llm.base import Msg
     from .agent.llm.claude_cli import extract_json
 
-    system = system_prompt(tag, player, instructions, sheet, person=person)
+    system = system_prompt(tag, player, instructions, sheet, person=person, start=start)
 
     def call(text: str):
         prose = getattr(client, "prose", None)
@@ -1122,15 +1157,16 @@ last_answer: dict = {}
 
 def make_plan(client, channel, tag: str, player: str, request: str = "",
               retries: int = 1, instructions: str | None = None, world: str | None = None,
-              lookup=None, *, person: bool = True) -> tuple[dict, Compiled]:
+              lookup=None, *, person: bool = True, start: str | None = None) -> tuple[dict, Compiled]:
     """Ask for a plan, compile it, and give the model one go at what was refused. With a game in
     progress, ``world`` and ``lookup`` (game_context) let it see the game before it writes.
     ``person=False``: ``player`` is another LLM country, not a person, so a ``say`` to the
     person is refused rather than sent to that country (#321)."""
     watch = (player,) if person else ()
     ask_text = (request or f"Write {tag}'s plan for this game.") + (f"\n\n{world}" if world else "")
-    sheet = reference(getattr(channel, "index", None), tag)
-    plan = ask_looking(client, tag, player, ask_text, instructions, sheet, lookup, person=person)
+    sheet = reference(getattr(channel, "index", None), tag, start=start)
+    plan = ask_looking(client, tag, player, ask_text, instructions, sheet, lookup, person=person,
+                       start=start)
     last_answer["plan"] = plan
     compiled = compile_plan(plan, tag, channel, watch)
     for _ in range(retries):
@@ -1139,16 +1175,17 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
         fix = (f"{ask_text}\n\nYour plan was:\n{json.dumps(plan)}\n\nThese parts could not be "
                "compiled and were left out:\n- " + "\n- ".join(compiled.refused)
                + "\n\nReply with the whole plan again, fixed.")
-        plan = ask(client, tag, player, fix, instructions, sheet, person=person)
+        plan = ask(client, tag, player, fix, instructions, sheet, person=person, start=start)
         last_answer["plan"] = plan
         compiled = compile_plan(plan, tag, channel, watch)
     return plan, compiled
 
 
-def plan_request(game_log: Path | None, tag: str, run_dir: Path) -> str:
+def plan_request(game_log: Path | None, tag: str, run_dir: Path, start: str | None = None) -> str:
     """What to ask for: a fresh game's plan, or, when this matchup has been played before (a plan
-    is saved), a plan for the game as it stands, keeping the earlier rule ids' meaning."""
-    before = load(run_dir)
+    is saved, for this ``start``), a plan for the game as it stands, keeping the earlier rule ids'
+    meaning."""
+    before = load(run_dir, start)
     current = latest_state(game_log, tag) if before else None
     if not current:
         return ""
@@ -2471,13 +2508,14 @@ def _open_looks(looks, lookup, seen: list[dict], log) -> None:
 
 
 def ask_looking(client, tag: str, player: str, request: str, instructions: str | None,
-                sheet: str, lookup, rounds: int = LOOK_ROUNDS, log=None, *, person: bool = True) -> dict:
+                sheet: str, lookup, rounds: int = LOOK_ROUNDS, log=None, *, person: bool = True,
+                start: str | None = None) -> dict:
     """``ask``, letting the model open views first (``lookup(view, id) -> dict``) for up to
     ``rounds`` rounds. Without ``lookup`` it is a plain ``ask``. A look asked for in the last
     round is still opened, and the model is asked once more for its answer with it: live 12-16
     a final-round look left the person with "..." for a reply. Each look is logged."""
     if lookup is None:
-        return ask(client, tag, player, request, instructions, sheet, person=person)
+        return ask(client, tag, player, request, instructions, sheet, person=person, start=start)
     log = log or _log
     seen: list[dict] = []
     data: dict = {}
@@ -2491,7 +2529,7 @@ def ask_looking(client, tag: str, player: str, request: str, instructions: str |
         if extra:
             text += ("\n\nYou asked to look once more; what you asked for is above. This is the "
                      "last call: answer now with the JSON object asked for, without \"look\".")
-        data = ask(client, tag, player, text, instructions, sheet, person=person)
+        data = ask(client, tag, player, text, instructions, sheet, person=person, start=start)
         looks = data.get("look") if isinstance(data, dict) else None
         if not looks or extra:
             return data
@@ -2499,17 +2537,38 @@ def ask_looking(client, tag: str, player: str, request: str, instructions: str |
     return data
 
 
-def save(run_dir: Path, plan: dict, compiled: Compiled) -> Path:
+def save(run_dir: Path, plan: dict, compiled: Compiled, start: str | None = None) -> Path:
+    """Write the plan file. ``start``: the bookmark the plan was written for; None keeps the one
+    the file already records (a revision during the game is for the same start)."""
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     path = run_dir / PLAN_FILE
+    if start is None:
+        start = saved_start(run_dir)
     path.write_text(json.dumps({"plan": plan, "rules": compiled.rules,
-                                "refused": compiled.refused}, indent=2), encoding="utf-8")
+                                "refused": compiled.refused, "start": str(start or "1936")},
+                               indent=2), encoding="utf-8")
     return path
 
 
-def load(run_dir: Path) -> dict | None:
+def saved_start(run_dir: Path) -> str | None:
+    """The bookmark the saved plan was written for: "1936" for a plan file from before starts
+    were recorded (every plan then was written for 1936), None without a plan file."""
     try:
-        return json.loads((Path(run_dir) / PLAN_FILE).read_text(encoding="utf-8"))["plan"]
-    except (OSError, ValueError, KeyError):
+        data = json.loads((Path(run_dir) / PLAN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
+    return str(data.get("start") or "1936") if isinstance(data, dict) else None
+
+
+def load(run_dir: Path, start: str | None = None) -> dict | None:
+    """The saved plan, or None. With ``start``, a plan written for another bookmark is None too:
+    a 1936 opening plan is not kept for a 1939 game."""
+    try:
+        data = json.loads((Path(run_dir) / PLAN_FILE).read_text(encoding="utf-8"))
+        plan = data["plan"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if start is not None and str(data.get("start") or "1936") != str(start):
+        return None
+    return plan

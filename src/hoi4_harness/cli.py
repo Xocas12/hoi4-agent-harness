@@ -840,26 +840,26 @@ def cmd_baked(args: argparse.Namespace) -> int:
                                    maps=bool(getattr(args, "maps", True)), person=person is not None)
              if user else None)
     baked.use_channel(tag, channel)
-    plan = None if args.new else baked.load(run_dir)
+    plan = None if args.new else baked.load(run_dir, args.start)
     if args.plan_file:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
         rival = (f"the person plays {player}" if person else
                  f"no person; the other LLM country is {player}")
         print(f"asking {args.model} for {tag}'s plan ({rival})...", flush=True)
-        request = baked.plan_request(game_log, tag, run_dir)
+        request = baked.plan_request(game_log, tag, run_dir, args.start)
         world = lookup = None
         if request:                               # a game in progress: look at it first
             world, lookup = baked.game_context(user, Path(args.game_dir), channel.index, tag, player,
                                                game_log, sight, person=person is not None)
         plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
                                          instructions=instructions, world=world, lookup=lookup,
-                                         person=person is not None)
+                                         person=person is not None, start=args.start)
     else:
         compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())
     for path in baked.install(compiled, mod_dir, tag):
         print(f"wrote {path}")
-    print(f"saved {baked.save(run_dir, plan, compiled)}")
+    print(f"saved {baked.save(run_dir, plan, compiled, args.start)}")
     print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
     for problem in compiled.refused:
         print(f"left out: {problem}")
@@ -878,7 +878,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     from .chat import ChatChannel, ChatLog
     from .chat_policy import Policy
     from .players import RunMark
-    from .responder import LiveLink, Responder, default_session_factory
+    from .responder import TICK_S, LiveLink, Responder, default_session_factory
 
     def say(line: str) -> None:
         print(line, flush=True)
@@ -903,13 +903,19 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     if sight is not None:
         news.events = sight.own.events
         sight.start()
+    from .perception import Perception
+
+    # The fast path (perception.py): game.log every 25 ms, wakes from their own thread, so a lost
+    # core state reaches the plan job within a game hour even at speed 5. Starts at the log's end.
+    perception = Perception(game_log, tag) if game_log else None
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
                           session_factory=default_session_factory(args.chat_model, args.plan_model, say,
                                                                   tag=tag),
                           instructions=instructions, send_map=args.send_map,
-                          live=bool(args.live_channel), log=say)
+                          live=bool(args.live_channel), log=say, perception=perception)
+    responder.start_perception()
     to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"
     say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
     with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
@@ -920,7 +926,9 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                 except Exception as exc:          # a failed call must not end the chat
                     say(f"chat: {type(exc).__name__}: {exc}")
                     time.sleep(10)
-                time.sleep(2.0)
+                # An urgent fast wake (responder.kick) runs the next tick at once (its speak-first
+                # turn); otherwise every TICK_S, which is also how fresh the tree's pages are.
+                responder.kick.wait(TICK_S)
         except KeyboardInterrupt:
             return 0
         finally:
@@ -954,7 +962,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
                                    run_root=Path(args.runs), model=args.model, instructions=told,
                                    new=args.new, spectate=args.spectate,
-                                   chat_model=args.chat_model, live_channel=args.live_channel)
+                                   chat_model=args.chat_model, live_channel=args.live_channel,
+                                   start=args.start)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -2625,6 +2634,8 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--tell", action="append", metavar="TAG:TEXT",
                          help="instructions for one AI before the game, e.g. 'SOV:be cautious'")
     play_ai.add_argument("--new", action="store_true", help="fresh plans instead of last time's")
+    play_ai.add_argument("--start", choices=("1936", "1939"), default="1936",
+                         help="the bookmark you will pick in the game (1936); the AIs plan from it")
     play_ai.add_argument("--no-person", dest="no_person", action="store_true",
                          help="only LLM countries play (--ai names them all)")
     play_ai.add_argument("--spectate", action="store_true",
@@ -2657,6 +2668,8 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--mod-dir", dest="mod_dir", help="the installed llm_bridge (default: found)")
     baked.add_argument("--plan-file", dest="plan_file", help="compile this plan instead of asking")
     baked.add_argument("--new", action="store_true", help="ask for a new plan even if one is saved")
+    baked.add_argument("--start", choices=("1936", "1939"), default="1936",
+                       help="the bookmark the game starts from (1936): a new plan is written for it")
     baked.add_argument("--chat", action="store_true", help="then answer the chat until Ctrl+C")
     baked.add_argument("--chat-file", dest="chat_file")
     baked.add_argument("--remove", action="store_true", help="remove the plan from the mod")

@@ -20,8 +20,8 @@ WRONG = [
     ("steer_research", {"technology": "x", "level": "more"}, "level"),
     ("steer_production", {"kind": "x", "level": "more"}, "kind"),
     ("set_front_order", {"state": "219", "order": "charge"}, "order"),
-    ("set_production", {"equipment": "x", "factories": 500}, "factories"),
-    ("set_production", {"equipment": "x", "factories": "many"}, "factories"),
+    ("add_production_line", {"equipment": "x", "factories": 500}, "factories"),
+    ("add_production_line", {"equipment": "x", "factories": "many"}, "factories"),
     ("queue_province_building", {"building": "naval_base", "province": 0}, "province"),
     ("change_law", {"law": "war_economy", "extra": 1}, "extra"),
     ("peace_aims", {}, "arguments"),
@@ -36,11 +36,12 @@ WRONG = [
 ]
 
 
-def test_there_are_57_kinds_and_every_one_is_a_tool():
+def test_there_are_56_kinds_and_every_one_is_a_tool():
     # 53 + Track 9a's coast_defense, naval_blockade, navy_reflex + Track 9b's
     # prefer_special_project. air_mission (9a) and recruit_operative, unlock_mio_trait,
     # attach_mio_policy (9b) left CANNOT_DO when they became real orders.
-    assert len(tools.kinds(include_refused=True)) == 57
+    # set_production left (#330): a plan can never compile it; add_production_line stays.
+    assert len(tools.kinds(include_refused=True)) == 56
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:
@@ -112,7 +113,7 @@ def test_the_checker_agrees_with_jsonschema():
 def test_coerce_fixes_harmless_mismatches_only():
     schema = tools.order_schema("set_front_order")
     assert tools.coerce({"state": 219, "order": "push"}, schema) == {"state": "219", "order": "push"}
-    prod = tools.order_schema("set_production")
+    prod = tools.order_schema("add_production_line")
     assert tools.coerce({"equipment": "x", "factories": "5"}, prod)["factories"] == 5
     assert tools.coerce({"equipment": "x", "factories": "five"}, prod)["factories"] == "five"
 
