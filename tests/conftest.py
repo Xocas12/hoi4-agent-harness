@@ -53,6 +53,13 @@ def _no_network_no_shared_cache(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_campaign_left_over(monkeypatch):
+    """A test that runs ``baked`` marks a play session (world.begin_campaign); it ends with the
+    test, so the next one's saves are judged by date alone again."""
+    monkeypatch.setattr("hoi4_harness.world.CAMPAIGN", None, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_display(monkeypatch):
     """The click geometry is read from the user's settings and the live window; a
     test pins it (or injects the readers) instead of depending on this machine."""
