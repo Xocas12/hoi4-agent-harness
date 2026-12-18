@@ -140,14 +140,21 @@ To run this exact flow without touching the real `Documents/Paradox Interactive/
 | `--hook-docs` | with `--user-dir` only: starts `hoi4.exe` under the Frida Documents hook (`docs_hook.py`, as `scripts/live_check.py` and the overnight rig do), so the game's Documents is a folder whose `Paradox Interactive/Hearts of Iron IV` is PATH: PATH's grandparent when PATH already ends in those two folders, else `<PATH>-docs` beside it with a junction to PATH. A folder overlapping the real Documents is refused; no rewrite reported within 30 s and the game is stopped and the session ends. At the end (or Ctrl+C) the game is stopped before the hook helper. Needs `pip install frida`. |
 | `--no-launch` | every step but starting the game: a dry run of the playset, the plans and the chat processes |
 
-A test folder needs only the files `prepare` edits, copied (never moved) from the real one:
+`--user-dir` alone is refused: it needs `--hook-docs` (the game started under the hook) or
+`--no-launch` (no game at all), because a game started without the hook would use the real
+Documents folder while the harness read PATH. A PATH that is, is inside, or contains the real
+Documents folder or the real user folder is refused too.
+
+A test folder needs only the files `prepare` edits, copied (never moved) from the real one. In cmd:
 
 ```
-mkdir "C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV"
-copy "%USERPROFILE%\OneDrive\Documents\Paradox Interactive\Hearts of Iron IV\dlc_load.json" "C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV\"
-copy "...\settings.txt" and "...\pdx_settings.txt" the same way
-hoi4-harness play-ai --me POL --ai GER --start 1939 --model haiku ^
-  --user-dir "C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV" --no-launch
+set REAL=%USERPROFILE%\OneDrive\Documents\Paradox Interactive\Hearts of Iron IV
+set TEST=C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV
+mkdir "%TEST%"
+copy "%REAL%\dlc_load.json" "%TEST%\"
+copy "%REAL%\settings.txt" "%TEST%\"
+copy "%REAL%\pdx_settings.txt" "%TEST%\"
+hoi4-harness play-ai --me POL --ai GER --start 1939 --model haiku --user-dir "%TEST%" --no-launch
 ```
 
 Replace `--no-launch` with `--hook-docs` for the full flow with the game window.
