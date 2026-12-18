@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import alerts as alerts_mod
-from . import baked, tools
+from . import baked, tools, war_ledger
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import PLAYER_MAX_CHARS, REPEAT_LINES, bot_speak, drop_repeats, repeated_phrase, tidy
 from .initiative import (
@@ -201,6 +201,28 @@ class TurnResult:
     timed_out: bool = False
     error: str = ""
     queued_plan: bool = False
+
+
+#: #371: on 12-18 GER told the person Britain had not joined, Poland was still being mopped up and
+#: France was "getting crushed", none of it in its prompt: it filled the gaps from history.
+UNSEEN_FACTS_RULE = (
+    "State as a fact of this game only what the State of the war, the news, the situation, your "
+    "folder or the chat shows. What you know from history is not this game: wars, alliances and "
+    "surrenders go differently here. If it is not shown, hedge or say you'd have to check. What "
+    "you said earlier in the chat may be out of date: check it against the State of the war "
+    "before you repeat it.")
+
+
+def _drop_section(text: str, title: str) -> str:
+    """``text`` without the markdown section whose heading starts with ``title`` (up to the next
+    heading)."""
+    out, skipping = [], False
+    for line in text.splitlines():
+        if line.startswith("#"):
+            skipping = line.startswith(title)
+        if not skipping:
+            out.append(line)
+    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 
 
 def _today_line(date: str | None) -> str:
@@ -496,6 +518,7 @@ class Responder:
             "reading out your screens (\"you're at 73% capitulation\"); say it the way a player "
             "would (\"you're about to fold\"). Never mention files, rules, orders, tools or this "
             "setup in the chat: the others only see a player.\n"
+            + UNSEEN_FACTS_RULE + "\n"
             f"Chat: a message goes to {'person, ' if self.person else ''}global (everyone reads it), "
             "a country tag (a private line) or faction:<id> (your faction's members), at most "
             f"{PLAYER_MAX_CHARS} characters. Talk binds nothing, what you do counts; others may bluff "
@@ -916,10 +939,14 @@ class Responder:
         tree = getattr(self.sight, "tree", None) if self.sight is not None else None
         parts = []
         self._tier_sid.pop(role, None)
+        war = ""
         if self.perception is not None:
             situation = self.perception.situation_text(role)
             if situation:
                 parts.append(situation)
+            # Built now, in this thread, from the perception thread's ledger (#371): a stalled tick
+            # froze the INDEX for 40-60 game days on 12-18, and GER filled the gap from history.
+            war = self.perception.war_text()
         if tree is not None:
             try:
                 self._tree_seen[role] = tree.read_point()
@@ -929,11 +956,16 @@ class Responder:
             changed = tree.changes_since(role)
             if changed:
                 parts.append("Changed since you last looked:\n" + changed)
-            if index:
+            if war:
+                index = _drop_section(index, war_ledger.SECTION)       # the live block replaces the tree's
+            if index or war:
+                text = "\n\n".join(t for t in (war, index) if t)
                 if self.perception is not None:
-                    index = self.perception.tier.push(role, index, self._session_id(role))
-                parts.append(index)
+                    text = self.perception.tier.push(role, text, self._session_id(role))
+                parts.append(text)
         else:
+            if war:
+                parts.append(self.perception.tier.push(role, war, self._session_id(role)))
             index = self.tree_dir / "INDEX.md"
             if index.exists():
                 parts.append("Read INDEX.md first (it is in your working folder).")

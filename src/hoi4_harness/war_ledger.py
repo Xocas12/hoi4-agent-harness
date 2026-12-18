@@ -1,0 +1,240 @@
+"""Who the country is at war with, who has capitulated and who joined in, read live from game.log.
+
+Rehearsal 2 (12-18): GER told the person "britain hasn't jumped in yet", "mopping up poland" a week
+after Poland capitulated, and "france is getting crushed" at 0% French surrender. No chat or quick
+prompt carried a summary of the war: ENG sat in a folded line past the INDEX's "Now" cut, every
+reader dropped the mod's capitulation line (it has no ``other=``), and the INDEX itself was frozen
+for 40-60 game days while the tick stalled. The model filled the gap from history.
+
+:class:`WarLedger` is fed by the perception thread (perception.py), which keeps up with the game
+whatever the tick does, and :func:`block` renders it as a short "State of the war" section for the
+chat, quick, speak and plan prompts. The world file's INDEX renders the same block from the log
+reader's GameState (:func:`from_state`).
+
+Fog: it reads the ``war`` lines' ``tag``, ``enemy`` and ``border`` only (never ``divs``: the enemy's
+exact division count, nor ``surr``), and ``evt`` lines, which name countries. Capitulations are
+news to everyone in HoI4, and the mod only logs those that touch a harness country.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections import deque
+from dataclasses import dataclass, field
+
+#: Listed first in a list of countries, so ENG never hides among thirteen dominions.
+MAJORS = ("ENG", "FRA", "SOV", "USA", "GER", "ITA", "JAP")
+#: Names in one list before the rest are counted.
+NAMED = 16
+#: Map changes elsewhere (annexations, subjects, faction joins) kept, newest last.
+WORLD_KEPT = 5
+#: The block's title. No date in it: the prompt says today's date, and a stable title lets the
+#: tier A diff resend the block only when something in it changed.
+SECTION = "## State of the war"
+TITLE = SECTION + " (live from the game log)"
+#: The rule every prompt that carries the block gives the model (#371).
+RULE = ("Anyone not named here is not at war with you. What you know from history is not this game: "
+        "say only what this shows, or hedge.")
+
+
+def _order(tags) -> list[str]:
+    tags = sorted(set(tags))
+    return [t for t in MAJORS if t in tags] + [t for t in tags if t not in MAJORS]
+
+
+def _names(tags) -> str:
+    tags = _order(tags)
+    out = ", ".join(tags[:NAMED])
+    return out + (f" and {len(tags) - NAMED} more" if len(tags) > NAMED else "")
+
+
+def _by_since(tags, since: dict[str, str]) -> str:
+    """``ENG, AST, CAN (since 1939-09-03); DEN (since 1940-01-28)``: one group per start date."""
+    groups: dict[str, list[str]] = {}
+    for tag in tags:
+        groups.setdefault(since.get(tag) or "", []).append(tag)
+    parts = []
+    for day in sorted(groups, key=lambda d: (d == "", d)):
+        names = _names(groups[day])
+        parts.append(f"{names} (since {day})" if day else f"{names} (start not in the log)")
+    return "; ".join(parts)
+
+
+def block(me: str, *, enemies: dict[str, bool | None], since: dict[str, str],
+          capitulated: dict[str, str], allies: dict[str, str] | None = None,
+          world: list[tuple[str, str]] | None = None, complete: bool = True,
+          title: str = TITLE) -> list[str]:
+    """The State of the war lines.
+
+    ``enemies``: tag -> shares a front (border) with us, None unknown. ``since``: tag -> the day
+    the war began. ``capitulated``: tag -> the day it capitulated (any country; ``me`` for our
+    own). ``allies``: tag -> the day it entered the war against one of our enemies. ``world``:
+    (day, text) of map changes elsewhere. ``complete``: a whole day of war lines has been read,
+    so a country not listed is really not at war with us."""
+    me = me.upper()
+    lines = [title]
+    beaten = {t: d for t, d in capitulated.items() if t != me}
+    fighting = {t: b for t, b in enemies.items() if t not in beaten and t != me}
+    if me in capitulated:
+        lines.append(f"- YOU capitulated on {capitulated[me]}")
+    if not fighting and not any(t in enemies for t in beaten):
+        lines.append("- At peace: at war with nobody" if complete
+                     else "- No war seen in the log yet (no complete day of telemetry read)")
+    else:
+        lines.append(f"- At war with {len(fighting)}" + ("" if complete else " (so far: a day "
+                                                          "of telemetry is not complete yet)"))
+        front = [t for t, b in fighting.items() if b]
+        rest = [t for t in fighting if t not in front]
+        if front:
+            lines.append("  - front: " + _by_since(front, since))
+        if rest:
+            lines.append(("  - no front: " if front else "  - ") + _by_since(rest, since))
+    if beaten:
+        ours = {t: d for t, d in beaten.items() if t in enemies or t in since}
+        friends = {t: d for t, d in beaten.items() if t not in ours and t in (allies or {})}
+        other = {t: d for t, d in beaten.items() if t not in ours and t not in friends}
+        for label, group in (("Capitulated to your side (beaten, no longer fighting)", ours),
+                             ("Capitulated on your side", friends), ("Capitulated elsewhere", other)):
+            if group:
+                lines.append(f"- {label}: " + ", ".join(
+                    f"{t} {group[t]}" for t in sorted(group, key=lambda t: (group[t], t))))
+    side = {t: d for t, d in (allies or {}).items() if t not in enemies and t != me}
+    if side:
+        lines.append("- Also fighting your enemies: " + _by_since(list(side), side))
+    if world:
+        lines.append("- Lately elsewhere: " + "; ".join(f"{day} {text}" for day, text in world[-WORLD_KEPT:]))
+    lines.append(RULE if complete else RULE.split(". ", 1)[1])
+    return lines
+
+
+@dataclass
+class _Tick:
+    day: str
+    enemies: dict[str, bool | None] = field(default_factory=dict)
+
+
+class WarLedger:
+    """The live war picture of one country, from the lines the perception thread reads.
+
+    The mod prints, every telemetry tick, a ``state`` line, then one ``war`` line per enemy, then
+    the ``div`` lines and always a ``divend``: a tick that reached its ``divend`` (or the next
+    ``state``) is complete, and its war lines are every war. A declaration (evt 1) or an entry
+    (evt 21) naming us puts the enemy on the list at once, a day before its war line."""
+
+    def __init__(self, tag: str):
+        self.tag = tag.upper()
+        #: The last complete tick's enemies (tag -> front), None before the first one.
+        self.enemies: dict[str, bool | None] | None = None
+        self.since: dict[str, str] = {}
+        self.capitulated: dict[str, str] = {}
+        self.allies: dict[str, str] = {}
+        self.world: deque[tuple[str, str]] = deque(maxlen=WORLD_KEPT)
+        self.day = ""
+        #: The last tick was closed by its ``divend``: its war lines were every war. A tick cut
+        #: short by the next ``state`` line (an older mod, a torn read) is used but not trusted to
+        #: say who we are *not* at war with.
+        self.complete = False
+        self._open: _Tick | None = None
+        #: Enemies named by an evt (1, 21) -> the day, until a tick that began after it closes.
+        self._declared: dict[str, str] = {}
+        self._lock = threading.Lock()
+
+    # -- feeding ------------------------------------------------------------------------------
+
+    def line(self, kind: str, f: dict[str, str], day: str) -> None:
+        """One mod line: ``kind`` (state, war, divend, evt, ...) and its fields, on game ``day``."""
+        with self._lock:
+            if day:
+                self.day = max(self.day, day)
+            me = self.tag
+            tag = f.get("tag", "").upper()
+            if kind == "state" and tag == me:
+                self._close(complete=False)
+                self._open = _Tick(day)
+            elif kind == "war" and tag == me:
+                enemy = f.get("enemy", "").upper()
+                if not enemy:
+                    return
+                if self._open is None:
+                    self._open = _Tick(day)
+                border = {"1": True, "0": False}.get(f.get("border", ""))
+                self._open.enemies[enemy] = border
+                self.since.setdefault(enemy, day)
+            elif kind == "divend" and tag == me:
+                self._close(complete=True)
+            elif kind == "evt":
+                self._event(f, day)
+
+    def _close(self, complete: bool) -> None:
+        if self._open is not None:
+            self.enemies = dict(self._open.enemies)
+            self.complete = complete
+            # A declaration on the tick's own day may have come after its war lines were printed.
+            self._declared = {t: d for t, d in self._declared.items() if d >= self._open.day}
+            self._open = None
+
+    def _event(self, f: dict[str, str], day: str) -> None:
+        me = self.tag
+        a, b, code = f.get("tag", "").upper(), f.get("other", "").upper(), f.get("kind", "")
+        if code == "2" and a:
+            self.capitulated.setdefault(a, day)
+            return
+        if code in ("1", "21") and a and b:
+            if me in (a, b):
+                enemy = b if a == me else a
+                self.since.setdefault(enemy, day)
+                self._declared.setdefault(enemy, day)
+                return
+            # A third country entering a war against one of our enemies fights on our side (ITA
+            # against ENG, 1940-04-04); so does one our enemy attacks.
+            known = self._current()
+            if b in known and a not in known:
+                self.allies.setdefault(a, day)
+            elif a in known and b not in known:
+                self.allies.setdefault(b, day)
+            return
+        text = {"23": "{a} annexed {b}", "24": "{a} became a subject of {b}",
+                "25": "{a} joined {b}'s faction"}.get(code)
+        if text and a and b:
+            self.world.append((day, text.format(a=a, b=b)))
+
+    def _current(self) -> dict[str, bool | None]:
+        known = dict(self.enemies or {})
+        if self._open is not None:
+            known.update(self._open.enemies)
+        for tag in self._declared:
+            known.setdefault(tag, None)
+        return known
+
+    # -- reading ------------------------------------------------------------------------------
+
+    def at_war_with(self, tag: str) -> bool | None:
+        """Whether we are at war with ``tag``: None before the first complete tick."""
+        with self._lock:
+            if tag.upper() in self._current():
+                return True
+            return False if self.complete else None
+
+    def text(self) -> str:
+        """The State of the war block; '' before the ledger has seen anything."""
+        with self._lock:
+            if self.enemies is None and not self._declared and not self.capitulated:
+                if self._open is None or not self._open.enemies:
+                    return ""
+            return "\n".join(block(self.tag, enemies=self._current(), since=self.since,
+                                   capitulated=self.capitulated, allies=self.allies,
+                                   world=list(self.world), complete=self.complete))
+
+
+def from_state(state, me: str, title: str) -> list[str]:
+    """The same block from the log reader's GameState (adapters/logtail.py) for the INDEX: its
+    ``wars`` and ``capitulations``. [] when the state has neither."""
+    wars = list(getattr(state, "wars", None) or [])
+    caps = dict(getattr(state, "capitulations", None) or {})
+    if not wars and not caps:
+        return []
+    enemies = {w.against.upper(): w.borders for w in wars}
+    since = {w.against.upper(): (w.since or "")[:10] for w in wars if w.since}
+    known = getattr(state, "known", None)
+    complete = bool(known("wars")) if callable(known) else True
+    return block(me, enemies=enemies, since=since, capitulated=caps, title=title, complete=complete)

@@ -675,9 +675,10 @@ class FakeGame:
             self._write(self._llmb("evt", tag=declarer, other=target, kind=1, detail=0))
 
     def capitulation(self, enemy: str) -> None:
-        """``enemy`` capitulates: the mod's ``on_capitulation`` line (kind 2)."""
+        """``enemy`` capitulates: the mod's ``on_capitulation`` line (kind 2), with no ``other``,
+        as the real mod writes it (12-18 rehearsal: ``evt|tag=POL|kind=2|detail=0``, #371)."""
         if self.visible:
-            self._write(self._llmb("evt", tag=enemy, other=self.country, kind=2, detail=0))
+            self._write(self._llmb("evt", tag=enemy, kind=2, detail=0))
 
     def player_capitulates(self, to: str = "") -> None:
         """The player's own country capitulates: the same ``on_capitulation`` line, but in

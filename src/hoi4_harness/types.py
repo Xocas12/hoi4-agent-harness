@@ -324,6 +324,9 @@ class GameState:
     stability: float = 0.0
     war_support: float = 0.0
     manpower: int = 0
+    #: Countries the log says capitulated (the mod's evt 2; enemies of the player, or the player
+    #: itself), tag -> the game day (#371).
+    capitulations: dict = field(default_factory=dict)
     #: The country's own surrender progress, 0-1 (100% is capitulation); None when unread.
     surrender_progress: float | None = None
     civilian_factories: int = 0
