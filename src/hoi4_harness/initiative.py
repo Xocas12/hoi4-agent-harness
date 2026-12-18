@@ -29,6 +29,17 @@ from the play session's ``session.json``): a file left by another campaign is ig
 Key events carry their game date (``key_events_dated``) and age out (``fresh``): on 12-18 Italy's
 mass declarations of April waited, undated, behind a shut speak path and reached the model in
 October as current news (#362).
+
+A key event about the person's country (``about_person``: a war declared by or on it, its
+capitulation, a front against it collapsing) has a reserved turn: it skips the month budget and
+the gap between turns here, and chat_policy's credits for one line, and it does not age out
+until a speak turn has used it. In rehearsal 3 (12-18) GER said nothing on its own at the war on
+its neighbour or at that neighbour's capitulation: two own lines had spent the credits, and the
+events aged out before the window freed.
+
+The person can ask for quiet: a chat answer's ``quiet_days`` (``set_quiet``) holds back every
+own-initiative line and speak turn for that many game days; replies still go out. ``TALK`` holds
+the presets of ``play-ai --talk``.
 """
 
 from __future__ import annotations
@@ -64,6 +75,42 @@ KEY_ALERT_KINDS = frozenset({
     "front_losing", "enemy_offensive"})
 #: News lines (baked.GameNews, the hooks' parsers) that are such news.
 _KEY_NOTE = re.compile(r"^war:|peace conference|joined .+ faction|annexed|became a subject", re.I)
+#: The war lines about a country itself: a declaration by or on it, a capitulation. Not "entered a
+#: war against", which every subject and ally of a belligerent logs once per enemy.
+_OWN_WAR = re.compile(r"^war: \S+ (?:declared war on|capitulated)", re.I)
+
+#: ``play-ai --talk``: how much an LLM country says on its own. ``initiative``: Initiative's
+#: keywords, ``policy``: chat_policy.Policy's. "normal" is the defaults.
+TALK = {
+    "quiet": {"initiative": {"every_days": 60, "per_month": 2, "per_turn": 1},
+              "policy": {"daily_credits": 1}},
+    "normal": {"initiative": {}, "policy": {}},
+    "chatty": {"initiative": {"every_days": 15, "per_month": 10, "per_turn": 3},
+               "policy": {"daily_credits": 4}},
+}
+#: The most game days a chat answer's ``quiet_days`` may ask for.
+QUIET_MAX_DAYS = 60
+
+
+def talk(level: str | None) -> tuple[dict, dict]:
+    """``(initiative keywords, policy keywords)`` for a ``--talk`` level (None: normal)."""
+    preset = TALK.get((level or "normal").lower())
+    if preset is None:
+        raise ValueError(f"unknown talk level {level!r} (one of {', '.join(TALK)})")
+    return dict(preset["initiative"]), dict(preset["policy"])
+
+
+def about_person(text, person) -> bool:
+    """Whether key event ``text`` is about the person's country ``person``: it names the tag and
+    is not a war line other than a declaration by or on it or a capitulation."""
+    person = str(person or "").upper()
+    text = str(text or "")
+    if not person or not re.search(rf"\b{re.escape(person)}\b", text):
+        return False
+    if text.lower().startswith("war:"):
+        return bool(_OWN_WAR.match(text))
+    return True
+
 
 def game_day(date) -> int | None:
     """A game date ("1939-09-01", "1939.9.1.12") as a day number, or None (chat_policy's)."""
@@ -106,18 +153,18 @@ def key_events(alerts=(), notes=()) -> list[str]:
     return [text for _date, text in key_events_dated(alerts, notes)]
 
 
-def fresh(items, today, max_days: int) -> list:
+def fresh(items, today, max_days: int, keep=None) -> list:
     """The ``(date, text)`` items at most ``max_days`` game days older than ``today`` (#362).
     An undated item, one dated after ``today`` (the fast path reads the log ahead of the tick),
-    or no ``today``: kept."""
+    no ``today``, or an item whose text ``keep(text)`` holds: kept."""
     now = game_day(today)
     if now is None:
         return list(items)
     out = []
     for item in items:
-        when, _text = _dated(item)
+        when, text = _dated(item)
         day = game_day(when)
-        if day is None or now - day <= max_days:
+        if day is None or now - day <= max_days or (keep is not None and keep(text)):
             out.append(item)
     return out
 
@@ -143,6 +190,8 @@ class Initiative:
         #: Real times of own-initiative turns, and [real time, game month] of lines sent.
         self.turns: list[float] = []
         self.sent: list[list] = []
+        #: The game day until which the person asked for quiet (None: not asked).
+        self.quiet_until: int | None = None
         #: Held across admit, send and record by whoever sends (several threads share this).
         self.lock = threading.RLock()
         self._load()
@@ -159,6 +208,8 @@ class Initiative:
             self.checked = data.get("checked")
             self.turns = [float(t) for t in data.get("turns") or []]
             self.sent = [[float(t), str(m)] for t, m in data.get("sent") or []]
+            quiet = data.get("quiet_until")
+            self.quiet_until = int(quiet) if quiet is not None else None
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -169,7 +220,8 @@ class Initiative:
 
         with self.lock:
             text = json.dumps({"checked": self.checked, "turns": self.turns[-50:],
-                               "sent": self.sent[-100:], "campaign": self.campaign})
+                               "sent": self.sent[-100:], "campaign": self.campaign,
+                               "quiet_until": self.quiet_until})
             try:
                 write_atomic(self.path, text)
             except OSError:
@@ -177,12 +229,38 @@ class Initiative:
 
     # --- the cadence -----------------------------------------------------------------------------
 
-    def turn_allowed(self) -> bool:
+    def turn_allowed(self, gap: bool = True) -> bool:
+        """Within the turns per hour, and (``gap``) ``turn_gap_s`` after the last turn."""
         now = self.clock()
         recent = [t for t in self.turns if now - t < 3600]
         if len(recent) >= self.turns_per_hour:
             return False
-        return not recent or now - max(recent) >= self.turn_gap_s
+        return not gap or not recent or now - max(recent) >= self.turn_gap_s
+
+    # --- the person's "be quiet" -------------------------------------------------------------------
+
+    def set_quiet(self, date, days) -> int | None:
+        """The person asked for quiet: no speak turn and no own line for ``days`` game days from
+        ``date`` (at most QUIET_MAX_DAYS; 0 ends a quiet asked earlier). Returns the last quiet
+        game day, or None."""
+        day = game_day(date)
+        try:
+            days = max(0, min(QUIET_MAX_DAYS, int(days)))
+        except (TypeError, ValueError):
+            return self.quiet_until
+        if day is None:
+            return self.quiet_until
+        with self.lock:
+            self.quiet_until = day + days if days else None
+            self._save()
+            return self.quiet_until
+
+    def quiet_left(self, date) -> int:
+        """Game days of quiet the person asked for still to run on ``date`` (0: none)."""
+        day = game_day(date)
+        if self.quiet_until is None or day is None:
+            return 0
+        return max(0, self.quiet_until - day)
 
     def check_due(self, date) -> bool:
         """Whether the regular diplomacy check is due on game ``date``."""
@@ -194,18 +272,26 @@ class Initiative:
                 # The date went back: a reload, or a state left by an earlier campaign that got
                 # further. Start the schedule and the budget over, rather than speak at once
                 # (#362: a stale file fired a turn the moment the game launched).
-                self.checked, self.turns, self.sent = None, [], []
+                self.checked, self.turns, self.sent, self.quiet_until = None, [], [], None
             if self.checked is None:
                 # The first check comes first_days after the first date seen.
                 self.checked = day - self.every_days + self.first_days
                 self._save()
             return day - self.checked >= self.every_days
 
-    def due(self, date, key=()) -> list[str] | None:
-        """The reasons for an own-initiative turn now, or None. ``key``: key events just seen."""
+    def due(self, date, key=(), reserved: bool = False) -> list[str] | None:
+        """The reasons for an own-initiative turn now, or None. ``key``: key events just seen.
+        ``reserved``: one of them is about the person's country, so the month budget and the gap
+        between turns do not hold it back (the turns per hour still do). While the person asked
+        for quiet: None."""
         key = list(key)
         regular = self.check_due(date)
-        if not (key or regular) or not self.turn_allowed() or self.month_left(date) <= 0:
+        if not (key or regular) or self.quiet_left(date) > 0:
+            return None
+        if reserved and key:
+            if not self.turn_allowed(gap=False):
+                return None
+        elif not self.turn_allowed() or self.month_left(date) <= 0:
             return None
         reasons = list(key)
         if regular:
@@ -227,16 +313,26 @@ class Initiative:
         month = game_month(date)
         return self.per_month - sum(1 for _t, m in self.sent if m == month)
 
-    def admit(self, messages, date, replies_to=()) -> tuple[list, list[tuple[str, str, str]]]:
+    def admit(self, messages, date, replies_to=(), reserved: bool = False
+              ) -> tuple[list, list[tuple[str, str, str]]]:
         """``(kept, held)``: the messages the budget lets through now, and ``(to, text, reason)``
         for each one held back. A message to a party in ``replies_to`` is a reply: always kept.
         Addresses are compared the way the channel reads them ("player" is "person"). Nothing is
-        counted here: pass what the channel really sent to ``record``."""
+        counted here: pass what the channel really sent to ``record``. ``reserved``: a turn on a
+        key event about the person's country: at least one own line passes the gap and the month
+        budget. While the person asked for quiet, only replies pass."""
         with self.lock:
             kept, refused = [], []
             now = self.clock()
             last = max((t for t, _m in self.sent), default=None)
-            if last is not None and now - last < self.gap_s:
+            quiet = self.quiet_left(date)
+            if quiet > 0:
+                room = 0
+                why = f"the person asked for quiet: {quiet} more game days"
+            elif reserved:
+                room = max(1, min(self.per_turn, self.month_left(date)))
+                why = f"at most {room} lines of your own at a time"
+            elif last is not None and now - last < self.gap_s:
                 room = 0
                 why = f"you spoke on your own {int(now - last)} s ago; give the others a moment"
             else:

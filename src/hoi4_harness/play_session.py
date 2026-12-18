@@ -333,13 +333,15 @@ class Session:
                  running: Callable[[], bool] | None = None, spawn=subprocess.Popen,
                  launch_game: bool = True, spectate: bool = False, chat_model: str = "haiku",
                  live_channel: bool = False, start: str | None = None, hook_docs: bool = False,
-                 kill: Callable[[int], None] = kill_pid,
+                 talk: str = "normal", kill: Callable[[int], None] = kill_pid,
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep, find_games=None, job=None,
                  free_bytes: Callable[[Path], int] | None = None,
                  debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         self.spectate, self.chat_model, self.live_channel = spectate, chat_model, live_channel
+        #: play-ai --talk, passed to every responder (initiative.TALK).
+        self.talk = talk or "normal"
         self.game_dir, self.user_dir = Path(game_dir), Path(user_dir)
         self.model, self.instructions, self.new = model, instructions or {}, new
         self.out, self.spawn, self.launch_game = out, spawn, launch_game
@@ -573,7 +575,8 @@ class Session:
                    "--chat-model", self.chat_model, "--run-dir", str(run_dir), "--chat",
                    "--chat-file", str(self.chat), "--mod-dir", str(self.mod_dir),
                    "--pid-file", str(self.game_pids.path)]
-                + (["--live-channel"] if self.live_channel else []),
+                + (["--live-channel"] if self.live_channel else [])
+                + (["--talk", self.talk] if self.talk != "normal" else []),
                 stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags)
             self.children.append(child)
             self.job.add(child)

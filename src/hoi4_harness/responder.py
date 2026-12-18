@@ -70,10 +70,16 @@ from .initiative import (
     KEY_MAX_AGE_DAYS,
     NOTE_MAX_AGE_DAYS,
     Initiative,
+    about_person,
     fresh,
     key_events_dated,
 )
+from .initiative import talk as talk_preset
 from .world_file import NO_PICTURE, poll_tree
+
+#: The chat role's one line on ``quiet_days`` (initiative.set_quiet).
+QUIET_HINT = (" If the person asks you to be quiet or to stop talking, set quiet_days (1 to 60 game "
+              "days) and you will not speak first until then; you still answer when written to.")
 
 #: A chat answer is due in this many seconds (the person is waiting). Past it the quick session
 #: answers (QUICK_DEADLINE_S). Nothing is sent while the model drafts: the typing indicator is
@@ -368,6 +374,25 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
     return make
 
 
+class _ReservedCredit:
+    """The chat policy, except that the first line it lets through skips the credit check: the
+    reserved credit of a speak turn on a key event about the person's country."""
+
+    def __init__(self, policy):
+        self._policy, self._left = policy, 1
+
+    def __getattr__(self, name):
+        return getattr(self._policy, name)
+
+    def check(self, *args, **kwargs):
+        if self._left <= 0:
+            return self._policy.check(*args, **kwargs)
+        ok, reason = self._policy.check(*args, reserved=True, **kwargs)
+        if ok:
+            self._left -= 1
+        return ok, reason
+
+
 class Responder:
     """One AI country's chat, plan jobs and wakes. ``tick()`` once every couple of seconds."""
 
@@ -381,7 +406,7 @@ class Responder:
                  plan_deadline_s: float = PLAN_DEADLINE_S, debounce_s: float = DEBOUNCE_SECONDS,
                  speak_deadline_s: float = SPEAK_DEADLINE_S, initiative: Initiative | None = None,
                  threaded: bool = True, live: bool = False, log: Callable[[str], None] | None = None,
-                 clock: Callable[[], float] = time.time, perception=None):
+                 clock: Callable[[], float] = time.time, perception=None, talk: str | None = None):
         self.tag = tag.upper()
         self.person = person.upper() if person else None
         self.llm_tags = [t.upper() for t in llm_tags if t and t.upper() != self.tag]
@@ -399,8 +424,10 @@ class Responder:
         self.chat_deadline_s, self.quick_deadline_s = chat_deadline_s, quick_deadline_s
         self.plan_deadline_s = plan_deadline_s
         self.speak_deadline_s = speak_deadline_s
+        # ``talk``: play-ai --talk (initiative.TALK); the policy's half is set where it is built.
         self.initiative = initiative or Initiative(self.tag, self.run_dir, clock=clock,
-                                                   campaign=_campaign_key(self.run_dir))
+                                                   campaign=_campaign_key(self.run_dir),
+                                                   **talk_preset(talk)[0])
         self.threaded = threaded
         self.live = live
         self._log = log or (lambda message: None)
@@ -428,6 +455,9 @@ class Responder:
         self._speak: list[str] | None = None
         self._speak_notes: list = []
         self.pending_key: list[tuple] = []
+        #: The key events about the person's country the queued speak turn spends its reserved
+        #: turn on: back to ``pending_key`` when that turn gets no answer.
+        self._speak_reserved: list[tuple] = []
         #: The chat thread (#361), the commit thread that applies what a chat turn staged, and
         #: whether a chat turn is running (no month rebuild of the chat sessions meanwhile).
         self._chat_thread: threading.Thread | None = None
@@ -595,6 +625,8 @@ class Responder:
                     "background and you need not mention it. Reply with the JSON object the schema "
                     "asks for: messages ([] only if there is really nothing to say), "
                     "wants_plan_change, and optionally rules/drop for a small change you are sure of.")
+                if self.person:
+                    body += QUIET_HINT
             else:
                 body += (
                     "You have no files and no tools in this turn: answer from the prompt alone, "
@@ -1205,8 +1237,10 @@ class Responder:
         while len(seen) > FACTS_SEEN_KEPT:
             del seen[next(iter(seen))]
 
-    def _send(self, messages, date: str | None = None, replies: dict | None = None) -> tuple[list, list]:
-        results = self.chat.send_many(self.tag, messages or [], self.policy, date or self._date(),
+    def _send(self, messages, date: str | None = None, replies: dict | None = None,
+              reserved: bool = False) -> tuple[list, list]:
+        policy = _ReservedCredit(self.policy) if reserved and self.policy is not None else self.policy
+        results = self.chat.send_many(self.tag, messages or [], policy, date or self._date(),
                                       self._faction_members(), replies=replies)
         sent = [r for r in results if r.ok]
         refused = [r for r in results if not r.ok]
@@ -1279,15 +1313,17 @@ class Responder:
 
     # --- speaking first (#323) -------------------------------------------------------------------
 
-    def queue_speak(self, reasons: list[str], notes=()) -> None:
+    def queue_speak(self, reasons: list[str], notes=(), reserved=()) -> None:
         """Offer a turn to speak first, in the background (``threaded``) or at the next
         ``run_pending_speak``. ``notes``: the news since the last one, for its prompt. Reasons
-        that arrive while one is queued join it."""
+        that arrive while one is queued join it. ``reserved``: the key events about the person's
+        country it is for (their line skips the budgets, see ``speak_turn``)."""
         with self._speak_lock:
             if self._speak is None:
                 self._speak = []
             self._speak += [r for r in reasons if r not in self._speak]
             self._speak_notes += list(notes)
+            self._speak_reserved += [k for k in reserved if k not in self._speak_reserved]
             running = self._speak_thread is not None and self._speak_thread.is_alive()
         if not self.threaded or running:
             return
@@ -1295,26 +1331,27 @@ class Responder:
                                               name=f"speak-{self.tag}")
         self._speak_thread.start()
 
-    def _take_speak(self) -> tuple[list[str] | None, list[str]]:
+    def _take_speak(self) -> tuple[list[str] | None, list[str], list[tuple]]:
         with self._speak_lock:
             reasons, self._speak = self._speak, None
             notes, self._speak_notes = self._speak_notes, []
-            return reasons, notes
+            reserved, self._speak_reserved = self._speak_reserved, []
+            return reasons, notes, reserved
 
     def _run_speaks(self) -> None:
         while True:
-            reasons, notes = self._take_speak()
+            reasons, notes, reserved = self._take_speak()
             if reasons is None:
                 return
             try:
-                self.speak_turn(reasons, notes)
+                self.speak_turn(reasons, notes, reserved)
             except Exception as exc:  # noqa: BLE001 - a failed turn must not end the responder
                 self._log(f"responder {self.tag}: speak turn failed: {type(exc).__name__}: {exc}")
 
     def run_pending_speak(self) -> TurnResult | None:
         """Run the queued speak-first turn in this thread (threaded=False, the tests)."""
-        reasons, notes = self._take_speak()
-        return self.speak_turn(reasons, notes) if reasons is not None else None
+        reasons, notes, reserved = self._take_speak()
+        return self.speak_turn(reasons, notes, reserved) if reasons is not None else None
 
     def speak_prompt(self, reasons: list[str], notes=(), tree: str = "") -> str:
         visible = self.chat.log.visible_to(self.tag)
@@ -1375,15 +1412,20 @@ class Responder:
         who += ["any other country by its tag", "global (everyone)"]
         return ", ".join(who)
 
-    def speak_turn(self, reasons: list[str], notes=()) -> TurnResult | None:
+    def speak_turn(self, reasons: list[str], notes=(), reserved=()) -> TurnResult | None:
         """Nobody wrote: the model may speak first, ask for a planning turn, or stay quiet. Runs
         on the speak session; never marks the chat read (a line that arrived meanwhile still wakes
         the chat turn). None when the initiative's message budget is spent.
 
         The date is the log's now, not the last tick's (#362: the tick's date stood still while
-        the tick blocked, and ``checked`` recorded 1940-07-26 for a turn on 1940-10-14)."""
+        the tick blocked, and ``checked`` recorded 1940-07-26 for a turn on 1940-10-14).
+
+        ``reserved``: the key events about the person's country this turn is for. Its lines get
+        the reserved credit (one line past the month budget, the gap and chat_policy's credits),
+        and a turn that got no answer puts them back to wait for the next one."""
         date = self._now_date()
-        if self.initiative.month_left(date) <= 0:
+        reserved = list(reserved or ())
+        if not reserved and self.initiative.month_left(date) <= 0:
             return None
         self.initiative.mark_turn(date)
         self.mark("speak", reasons=[str(r)[:160] for r in reasons[:12]], now=date)
@@ -1397,11 +1439,13 @@ class Responder:
                 reply = self.speak_session.ask(prompt, images, deadline_s=self.speak_deadline_s)
         except BaseException:
             self._tier_after("speak", None, failed=True)
+            self._keep_reserved(reserved)
             raise
         self._tier_after("speak", reply)
         self.turns.append({"role": "speak", "kind": "speak", "prompt": prompt, "senders": [],
                            "timed_out": getattr(reply, "timed_out", False)})
         if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
+            self._keep_reserved(reserved)
             result.timed_out = bool(getattr(reply, "timed_out", False))
             result.error = getattr(reply, "error", "") or ("timed out" if result.timed_out else "error")
             self._log(f"responder {self.tag}: speak turn: {result.error}")
@@ -1414,7 +1458,7 @@ class Responder:
             facts = "\n".join([facts, *(str(r) for r in reasons), baked.since_you_looked(list(notes))])
             self._seen(facts)
         result.sent, result.refused = self._send_own(answer.get("messages"), (), reply_ids={},
-                                                     facts=facts)
+                                                     facts=facts, reserved=bool(reserved))
         self._fix_once(self.speak_session, result, (), lambda: self.speak_deadline_s, reply_ids={},
                        facts=facts)
         if answer.get("wants_plan_change"):
@@ -1433,13 +1477,22 @@ class Responder:
         return [m.text for m in self.chat.log.visible_to(self.tag)[-HISTORY_LINES:]
                 if m.frm != self.tag]
 
+    def _keep_reserved(self, reserved) -> None:
+        """A speak turn for key events about the person got no answer: they wait for the next."""
+        known = {text for _d, text in self.pending_key}
+        self.pending_key = [k for k in reserved if k[1] not in known] + self.pending_key
+
+    def _about_person(self, text) -> bool:
+        return about_person(text, self.person)
+
     def _own_recent(self) -> list[str]:
         """This country's last REPEAT_LINES lines in the chat, to anyone (#350)."""
         mine = [m.text for m in self.chat.log.messages() if m.frm == self.tag]
         return mine[-REPEAT_LINES:]
 
     def _send_own(self, messages, replies_to, final: bool = False,
-                  reply_ids: dict | None = None, facts: str | None = None) -> tuple[list, list]:
+                  reply_ids: dict | None = None, facts: str | None = None,
+                  reserved: bool = False) -> tuple[list, list]:
         """Send ``messages`` through the initiative's budget (a line to a party in ``replies_to``
         is a reply and passes) and the chat policy. What was held back goes to the feedback the
         next prompt carries.
@@ -1457,7 +1510,10 @@ class Responder:
         ``facts`` (a chat, quick or speak turn: what its prompt showed): a line that says a
         country fell, annexed or joined a war with nothing in ``facts`` behind it (chat_facts.py)
         is sent back once like a repeat; with ``final`` the clause is dropped, or the line hedged
-        when nothing else is left, so the reply still goes out."""
+        when nothing else is left, so the reply still goes out.
+
+        ``reserved``: a speak turn on a key event about the person's country: one own line passes
+        the initiative's gap and month budget and chat_policy's credits."""
         from .chat import Refused
 
         date = self._now_date()
@@ -1508,12 +1564,13 @@ class Responder:
         # One lock across admit, send and record: the speak, plan-job and chat threads all send
         # through here, and only a line the channel really sent uses up the budget.
         with self.initiative.lock:
-            kept, held = self.initiative.admit(messages or [], date, replies_to)
+            kept, held = self.initiative.admit(messages or [], date, replies_to,
+                                               **({"reserved": True} if reserved else {}))
             # Only a party ``reply_ids`` names is answered: a plan job passes its ``reply_to``
             # for the budget but ``{}`` here, so its line to the person is still its own.
             marks = None if reply_ids is None else {p: reply_ids[p] for p in replies_to
                                                     if p in reply_ids}
-            sent, refused = self._send(kept, date, marks)
+            sent, refused = self._send(kept, date, marks, reserved=reserved)
             self.initiative.record([s.message.to for s in sent], date, replies_to)
         refused += [Refused(to, text, reason) for to, text, reason in held] + voiced
         self.feedback += [f"to {r.to}: {r.reason}" for r in refused]
@@ -1665,11 +1722,21 @@ class Responder:
             self.chat_host.reset()
         self.plan_news = []
         self._mark_read("chat")
+        self._take_quiet(answer, senders)
         if answer.get("wants_plan_change"):
             asked = "; ".join(f"{self._label(s)}" for s in senders) or "the game"
             self.queue_plan(f"you asked for a planning turn after talking with {asked}",
                             reply_to=senders)
             result.queued_plan = True
+
+    def _take_quiet(self, answer: dict, senders) -> None:
+        """The person asked for quiet (``quiet_days`` in an answer to them): no speak turn and no
+        own line until then; replies still go out."""
+        if answer.get("quiet_days") is None or "person" not in senders:
+            return
+        until = self.initiative.set_quiet(self._now_date(), answer.get("quiet_days"))
+        self.mark("quiet", days=answer.get("quiet_days"), until=until)
+        self._log(f"responder {self.tag}: quiet for {answer.get('quiet_days')} game days")
 
     def _fix_once(self, session, result: TurnResult, senders, deadline, shape=None,
                   reply_ids: dict | None = None, facts: str | None = None) -> None:
@@ -1726,6 +1793,7 @@ class Responder:
             return [], []
         answer = _parse_answer(reply) or {"messages": []}
         messages = _quick_messages(answer.get("messages"), owed)
+        self._take_quiet(answer, owed)
         if answer.get("wants_plan_change"):
             self.queue_plan(f"you asked for a planning turn after talking with {who}", reply_to=owed)
         result = TurnResult()
@@ -2115,16 +2183,24 @@ class Responder:
             if item[1] not in known:
                 known.add(item[1])
                 self.pending_key.append(item)
+        # A key event about the person's country (a war declared by or on it, its capitulation, a
+        # front against it collapsing) does not age out until a speak turn has used it, and that
+        # turn skips the credits and the month budget (rehearsal 3, 12-18: GER said nothing at
+        # the war on its neighbour nor at its capitulation). Not while the person asked for quiet.
         today = self._now_date()
+        hushed = self.initiative.quiet_left(today) > 0
+        keep = None if hushed else self._about_person
         self.pending_key = baked.collapse_wars(
-            fresh(self.pending_key, today, KEY_MAX_AGE_DAYS))[-KEY_KEPT:]
+            fresh(self.pending_key, today, KEY_MAX_AGE_DAYS, keep=keep))[-KEY_KEPT:]
         self.notes = fresh(self.notes, today, NOTE_MAX_AGE_DAYS)
-        reasons = (self.initiative.due(today, [baked.dated_text(k) for k in self.pending_key])
-                   if self._may_speak() else None)
+        reserved = [] if hushed else [k for k in self.pending_key if self._about_person(k[1])]
+        reasons = (self.initiative.due(today, [baked.dated_text(k) for k in self.pending_key],
+                                       **({"reserved": True} if reserved else {}))
+                   if self._may_speak(reserved=bool(reserved)) else None)
         if reasons:
             self.pending_key = []
             notes, self.notes = self.notes, []
-            self.queue_speak(reasons, notes)
+            self.queue_speak(reasons, notes, reserved)
             if not self.threaded:
                 out["speak"] = self.run_pending_speak()
         return out
@@ -2220,13 +2296,14 @@ class Responder:
             return False
         return not self._in_chat and not self._person_waiting()
 
-    def _may_speak(self) -> bool:
+    def _may_speak(self, reserved: bool = False) -> bool:
         """Not while a turn to speak first is queued or running, nor when the chat policy would
         refuse every line anyway (its credits are spent): the call would buy nothing. Nor, with a
         perception, before it has read a stamp of this game (audit chat-accuracy gap 5; it reads
         from the end of the log, so any stamp it has is this game's):
         rehearsal 3's first speak ran 1 s after launch with no war block and no date, and told
-        everyone "france down"."""
+        everyone "france down". With ``reserved`` (a key event about the person's country) the
+        credits are not asked: that turn's line has a credit of its own."""
         p = self.perception
         if p is not None and not getattr(p, "dating", True) \
                 and getattr(getattr(p, "situation", None), "stamp", None) is None:
@@ -2236,6 +2313,8 @@ class Responder:
                                                and self._speak_thread.is_alive())
         if busy:
             return False
+        if reserved:
+            return True
         try:
             return self.policy.day_count(self.tag, self._date()) < self.policy.daily_credits
         except (AttributeError, TypeError, OSError):

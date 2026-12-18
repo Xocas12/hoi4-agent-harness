@@ -910,9 +910,13 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
     log = ChatLog(Path(args.chat_file) if args.chat_file else None)
     chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
+    from .initiative import talk as talk_preset
+
+    talk = getattr(args, "talk", None) or "normal"
     # The session's LLM countries (play-ai passes them all): in a 1v1 the person's line to
     # everyone wakes this country. Not given (a hand-started run): it may not be alone, so no.
-    policy = Policy(run_dir, log, llm_tags=sorted({*llm_tags, tag}) if llm_tags else None)
+    policy = Policy(run_dir, log, llm_tags=sorted({*llm_tags, tag}) if llm_tags else None,
+                    **talk_preset(talk)[1])
     link = None
     if args.live_channel and user is not None:
         try:
@@ -955,7 +959,9 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           session_factory=default_session_factory(args.chat_model, args.plan_model, say,
                                                                   tag=tag),
                           instructions=instructions, send_map=args.send_map,
-                          live=bool(args.live_channel), log=say, perception=perception)
+                          live=bool(args.live_channel), log=say, perception=perception, talk=talk)
+    if talk != "normal":
+        say(f"talk: {talk}")
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
     responder.start_chat()
@@ -1047,7 +1053,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    new=args.new, spectate=args.spectate,
                                    chat_model=args.chat_model, live_channel=args.live_channel,
                                    start=args.start, hook_docs=args.hook_docs,
-                                   launch_game=not args.no_launch, debrief=args.debrief)
+                                   launch_game=not args.no_launch, debrief=args.debrief,
+                                   talk=getattr(args, "talk", None) or "normal")
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -2755,6 +2762,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="also see what the LLM countries say to each other (Overheard)")
     play_ai.add_argument("--chat-model", dest="chat_model", default="haiku",
                          help="the chat sessions' model (haiku)")
+    play_ai.add_argument("--talk", choices=("quiet", "normal", "chatty"), default="normal",
+                         help="how much the LLM countries say on their own (normal); replies to you "
+                              "and lines at a war on your country or its fall are not affected")
     play_ai.add_argument("--live-channel", dest="live_channel", action="store_true", default=True,
                          help="deliver orders into the running game through the live memory channel "
                               "(the default, #360)")
@@ -2815,6 +2825,8 @@ def build_parser() -> argparse.ArgumentParser:
                        "or @file); kept in the run folder. Without it the model plays by its own judgement")
     baked.add_argument("--chat-model", dest="chat_model", default="haiku",
                        help="the chat session's model (haiku)")
+    baked.add_argument("--talk", choices=("quiet", "normal", "chatty"), default="normal",
+                       help="how much the country says on its own (normal; play-ai --talk)")
     baked.add_argument("--plan-model", dest="plan_model", default="sonnet",
                        help="the background plan job's model (sonnet)")
     baked.add_argument("--live-channel", dest="live_channel", action="store_true",
