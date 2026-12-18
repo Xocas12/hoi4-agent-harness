@@ -76,13 +76,36 @@ any failure -> backoff 10, 20, 40, 80, 160 s, then every 300 s; reset when ready
 - Every write is 8 bytes at an 8-aligned address, after a 40-byte guard read of the node, and is
   read back. `seq` is written last and only while `seq == ack`. A read-back mismatch, or an ack
   line whose op or arguments differ from what was written, stops all writes for 10 minutes and
-  starts a re-find. An op not acked in time is taken back (op zeroed, `seq` reset) so it can
-  never run late.
+  starts a re-find. The mod rewriting `spare` itself during discovery (its hourly step, or
+  zeroing it on leaving discovery) between the write and the read-back is not a mismatch: the
+  write is tried again.
+- **No write before the beacon moves.** The first write after attaching (from a scan or from
+  the cache) and every write after the beacon has been still for 5 s (a pause, during which a
+  save may have been loaded) waits until the beacon cell changes. Nodes a load freed but left
+  intact pass the guard and the self-check, but their beacon never changes again, so they are
+  never written; the stale rules re-find instead. A post that waits for this writes nothing, so
+  its `NotReady` is a safe plan fallback.
+- **Taking back an op.** An op not acked in time is taken back (op zeroed, `seq` set back to
+  `ack`) so it can never run late. The mod's dispatch reads `op`, runs the op, and only then logs
+  the ack line (with `op` and `seq` as they are by then) and sets `ack = seq`; the helper's writes
+  race that from another process. So neither an `op=0` ack line nor `ack` reading the old seq
+  proves the op did not run. A retraction is claimed (`retracted=True`, plan fallback) only once
+  game.log has a `mb|b` line for the beacon hour read after the writes, or a later one, and no
+  `mb|ack` line of this country came after the post. An ack line for the post's seq with its
+  op is an `Ack`. Any other ack line, or no beacon line within 15 s, is a `Timeout` with
+  `retracted=False`: no fallback, because an order lost is better than an order run twice.
+- **A game that exits.** A dead process reads as empty memory, not as an error, so the
+  responder's `LiveLink` checks the process (GetExitCodeProcess) on every poll and `pids.json`
+  every 5 s; when the game has exited or is no longer the live row, it closes the handle and
+  attaches to the game `pids.json` names now (newest PID first, exited ones skipped).
 
 **One scan per game.** The locate holds `memcells-<pid>.lock` and writes
 `memcells-<pid>-<process creation time>.json` next to the rig's `pids.json`. Every other
 responder on the same game, and a restarted harness, loads that file and accepts it after the
 guard and the self-check (about 1 ms live), so the 12-17 run's per-country 8 GB scans are gone.
+A cache file another process is reading cannot be replaced on Windows; the save is retried, and
+if it still fails the locate's result is kept and only the cache is stale. A locate that waited
+for the lock is skipped only when the cache gained an entry for the slot that asked.
 
 **Files.** `runs/<tag>/memchannel.jsonl`: one row per locate, state change, write, post and ack
 (not one per read). `runs/<tag>/memchannel-metrics.json`, rewritten every 10 s and on each state
@@ -136,7 +159,14 @@ Read-only first, on the match's game or any game:
 - A game update that changes the node layout: the self-check fails, the channel backs off, the
   plan carries the orders. `mbprobe.py --names` shows what changed.
 - Two countries' mailboxes within 256 KB of each other: every name is ambiguous there, so both
-  are rejected (journalled) rather than guessed. Not seen live (1.2 GB apart).
+  are rejected (journalled) rather than guessed, and the orders go through the plan
+  (`tests/test_324_review.py` stages it with the fake's `shared_arena`). Not seen live (1.2 GB
+  apart: in the 12-18 game the second harness country got its mailbox a game day later, from the
+  daily watchdog). Two countries set up in the same `on_startup` pass would likely sit together.
+- An `op=0` ack line cannot be told from a real op whose line was logged after the op cell was
+  zeroed, so the rare dispatch inside the retraction's window ends as "may have run" (no
+  fallback). Logging the op the dispatch read (a temp copy at its start) would make that line
+  proof; that is a mod change and was not made.
 - A write racing the hourly tick: seq is written last, every write is read back, and the ack
   line must repeat what was written.
 - Scan load on the person's game: one locate per game (the cache), from one below-normal

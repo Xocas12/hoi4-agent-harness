@@ -157,6 +157,11 @@ class ScriptVM:
         self.temps: dict[str, float] = {}
         self.ops_run: list[tuple[str, int]] = []
         self._arena_next = HEAP_BASE + ARENA0
+        #: Every country's nodes in one arena, allocated in the order the script creates them
+        #: (two harness countries set up in the same every_country pass): their mailbox nodes
+        #: then sit side by side, within a few KB of each other's beacons.
+        self.shared_arena = False
+        self._shared: Country | None = None
 
     # --- loading ---------------------------------------------------------------------------
 
@@ -179,10 +184,16 @@ class ScriptVM:
         self._arena_next += ARENA_STEP
 
     def _insert(self, country: Country, name: str) -> int:
-        if not country.arena:
-            self.new_arena(country)
-        node = country.arena + self.mem.rng.randrange(0, 24) * 16     # small allocator gaps
-        country.arena = node + NODE
+        owner = country
+        if self.shared_arena:
+            if self._shared is None:
+                self._shared = Country("---")
+                self.new_arena(self._shared)
+            owner = self._shared
+        if not owner.arena:
+            self.new_arena(owner)
+        node = owner.arena + self.mem.rng.randrange(0, 24) * 16       # small allocator gaps
+        owner.arena = node + NODE
         self.mem.poke(node, node_bytes(name, 0, self.scale, self.mem.rng))
         address = node + 8 + 32
         country.vars[name] = address
@@ -400,12 +411,14 @@ class FakeGame:
     def __init__(self, tags=("SOV",), *, seed: int = 1, live: bool = True,
                  extra_texts: Iterable[str] = (), decoys: bool = True, mod_dir: Path = MOD,
                  rate: float | None = None, scan_s: float = 0.0,
-                 log_lag: tuple[float, float] | None = None, bursts: bool = False):
+                 log_lag: tuple[float, float] | None = None, bursts: bool = False,
+                 shared_arena: bool = False):
         self.mem = FakeMemory(seed=seed)
         from . import modgen
 
         texts = mod_texts(mod_dir, extra_texts)
         self.vm = ScriptVM(self.mem, texts)
+        self.vm.shared_arena = shared_arena
         self.vm.load(modgen.mailbox_config(live))
         self.vm.event("llmb_hour.1", "llm_bridge_hour_fire")
         for tag in tags:

@@ -37,6 +37,10 @@ Safety, every write:
   an ack line whose op or arguments differ from what was written, stops all writes for 10
   minutes (the write breaker) and starts a re-find;
 * seq is written last, and only while seq == ack (nothing pending);
+* nothing is written until the beacon cell has changed since the cells were attached and within
+  the last PAUSE_S (frozen nodes a load left intact never change);
+* a timed-out op is called retracted only when game.log proves no dispatch raced the take-back
+  (:meth:`MemChannel._retract`);
 * every decision goes to ``<run>/memchannel.jsonl`` (one row per round, not per read), and
   ``<run>/memchannel-metrics.json`` holds the state, the locate timings and the ack latencies.
 
@@ -208,8 +212,34 @@ def open_game(pid: int, *, pid_files: Iterable[Path], save: Path | None,
     process = (opener or WinProcess.open)(int(pid))
     image = getattr(process, "image", GAME_IMAGE)
     if str(image).lower().rsplit("\\", 1)[-1] != GAME_IMAGE:
+        close_process(process)               # a reused PID: never keep a handle to someone else
         raise Refused(f"PID {pid} is {image}, not {GAME_IMAGE}")
     return process
+
+
+def close_process(process) -> None:
+    """Close a ProcessMemory's handle if it has one (WinProcess); fakes have nothing to close."""
+    close = getattr(process, "close", None)
+    if close is not None:
+        try:
+            close()
+        except Exception:  # noqa: BLE001 - closing is best effort
+            pass
+
+
+def process_alive(process) -> bool:
+    """False once the process has exited (WinProcess.alive); a fake without ``alive`` is alive.
+
+    An exited process does not make reads fail: ReadProcessMemory returns nothing and
+    VirtualQueryEx lists no regions, so without this a dead game looks like a game whose
+    mailbox cannot be found, forever (#324 review)."""
+    alive = getattr(process, "alive", None)
+    if alive is None:
+        return True
+    try:
+        return bool(alive())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 class WinProcess:
@@ -251,10 +281,15 @@ class WinProcess:
                                                  ctypes.POINTER(wintypes.DWORD))
         k.GetProcessTimes.argtypes = (wintypes.HANDLE, *(ctypes.POINTER(wintypes.FILETIME),) * 4)
         k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
         handle = k.OpenProcess(cls.READ_ACCESS if read_only else cls.PROCESS_ACCESS, False, int(pid))
         if not handle:
             raise ChannelError(f"OpenProcess({pid}) failed: error {ctypes.get_last_error()}")
-        return cls(int(pid), handle, k, read_only)
+        try:
+            return cls(int(pid), handle, k, read_only)
+        except Exception:
+            k.CloseHandle(handle)
+            raise
 
     def _image(self) -> str:
         import ctypes
@@ -315,6 +350,18 @@ class WinProcess:
         if not self._k.WriteProcessMemory(self._h, ctypes.c_void_p(address), data, len(data),
                                           ctypes.byref(put)) or put.value != len(data):
             raise ChannelError(f"WriteProcessMemory at {address:#x} failed: error {ctypes.get_last_error()}")
+
+    def alive(self) -> bool:
+        """GetExitCodeProcess says STILL_ACTIVE (259). A closed handle is not alive."""
+        import ctypes
+        from ctypes import wintypes
+
+        if not self._h:
+            return False
+        code = wintypes.DWORD(0)
+        if not self._k.GetExitCodeProcess(self._h, ctypes.byref(code)):
+            return False
+        return code.value == 259
 
     def close(self) -> None:
         if self._h:
@@ -386,7 +433,21 @@ class CellCache:
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(body, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        # On Windows the replace fails (WinError 5) while another process has the cache open
+        # for reading (load): try a few times, then leave the old file (the caller already has
+        # its result; the cache only spares the next process a scan).
+        for attempt in range(5):
+            try:
+                os.replace(tmp, self.path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+                    raise
+                time.sleep(0.05 * (attempt + 1))
 
     def lock(self, wait_s: float, sleep: Callable[[float], None], clock: Callable[[], float]):
         """A held lock (call ``release()``), or None after ``wait_s`` (another process holds it)."""
@@ -509,7 +570,9 @@ class Locator:
                 rej = self.rejected.get(slot)
                 return "fail", (rej[1] if rej and rej[0] > floor else self.error
                                 or f"no beacon node for slot {slot} in the game's memory")
-            args = (slot if near is not None else None, near, floor)
+            # a first attach scans for every slot (one scan serves every country); a re-find
+            # (near given) only for its own; either way the result must hold the asker's slot
+            args = (slot if near is not None else None, near, floor, slot)
             if self.threaded:
                 self._thread = threading.Thread(target=self._run, args=args, daemon=True,
                                                 name="memchannel-locate")
@@ -524,14 +587,16 @@ class Locator:
             return "fail", (rej[1] if rej and rej[0] > floor else self.error
                             or f"no beacon node for slot {slot} in the game's memory")
 
-    def _run(self, slot: int | None, near: int | None, floor: float) -> None:
+    def _run(self, slot: int | None, near: int | None, floor: float, asking: int | None = None) -> None:
         if self.threaded:
             _below_normal_priority()
         lock = self.cache.lock(self.lock_wait_s, self.sleep, self.clock)
         try:
-            # someone may have located while this one waited for the lock
+            # someone may have located while this one waited for the lock: enough only when it
+            # found the slot that asked (another country's fresh entry is not an answer)
             fresh = {s: c for s, c in self.cache.load().items() if c.t > floor}
-            if fresh and (slot is None or slot in fresh):
+            need = asking if asking is not None else slot
+            if fresh and (need in fresh if need is not None else True):
                 with self._mutex:
                     self.found.update(fresh)
                     self.cache_loads += 1
@@ -544,8 +609,7 @@ class Locator:
             for cells in report.cells.values():
                 cells.t = now
             summary = report.summary()
-            if lock is not None:
-                self.cache.save(report.cells, drop=report.rejected, t=now)
+            # the result first: a cache that cannot be written must not throw a finished scan away
             with self._mutex:
                 self.locates += 1
                 self.found.update(report.cells)
@@ -556,6 +620,11 @@ class Locator:
                 self.reports = (self.reports + [summary])[-5:]
                 self.done_t = now
             self.note("locate", near=hex(near) if near else None, **summary)
+            if lock is not None:
+                try:
+                    self.cache.save(report.cells, drop=report.rejected, t=now)
+                except OSError as exc:
+                    self.note("cache_save_failed", why=f"{type(exc).__name__}: {exc}")
         except Exception as exc:  # noqa: BLE001 - a failed locate is a backoff, never a crash
             with self._mutex:
                 self.error = f"locate failed: {type(exc).__name__}: {exc}"
@@ -633,6 +702,9 @@ class MemChannel:
         self._attach_t0 = now
         self._beacon_raw: int | None = None
         self._beacon_at = now
+        #: The beacon cell has changed since the cells were attached. Frozen nodes a load left
+        #: intact (names and values in place) never change, so no write goes out before this.
+        self._moved = False
         self._log_at = now
         self._line_times: list[float] = []
         self._inconsistent: set[int] = set()
@@ -719,6 +791,7 @@ class MemChannel:
     def _drop_cells(self) -> None:
         self.cells, self.scale, self.pending = {}, None, None
         self._beacon_raw = None
+        self._moved = False
         self._inconsistent.clear()
         self._disc_tries, self._disc_b, self._seq_wait_b = 0, None, None
 
@@ -762,8 +835,10 @@ class MemChannel:
             self._refind(f"{name} no longer carries its name (freed or reused: a load?)")
         return raw
 
-    def _put(self, name: str, value: int) -> bool:
-        """Guard, write 8 bytes, read back. False (and the cells are re-found) on any mismatch."""
+    def _put(self, name: str, value: int, mod_may_write: Iterable[int] = ()) -> bool:
+        """Guard, write 8 bytes, read back. False (and the cells are re-found) on any mismatch,
+        except a read-back in ``mod_may_write`` (values the mod itself writes to this cell at
+        its tick): then False with no breaker and no re-find, and the caller tries again."""
         if self.breaker_on() or self._get(name) is None:
             return False
         want = encode(value, self.scale)
@@ -776,6 +851,10 @@ class MemChannel:
             return False
         back = guard(self.mem, address, name)
         self._note("write", reg=name, addr=hex(address), value=value)
+        if (back is not None and back != struct.unpack("<q", want)[0] and self.scale
+                and back % self.scale == 0 and back // self.scale in set(mod_may_write)):
+            self._note("overwritten_by_mod", reg=name, value=back // self.scale)
+            return False
         if back != struct.unpack("<q", want)[0]:
             self._trip(f"read-back of {name}: {back} != {struct.unpack('<q', want)[0]}")
             self._refind(f"read-back mismatch on {name}")
@@ -796,6 +875,8 @@ class MemChannel:
         it), so it counts toward a stale cell."""
         unjudged, self._unjudged = self._unjudged, []
         if raw != self._beacon_raw:
+            if self._beacon_raw is not None:
+                self._moved = True
             self._beacon_raw, self._beacon_at = raw, now
             self._h_ref = self._h_max
             self._inconsistent.clear()
@@ -810,6 +891,27 @@ class MemChannel:
     def _paused(self, now: float) -> bool:
         return now - self._beacon_at > PAUSE_S and now - self._log_at > PAUSE_S
 
+    def _beacon_live(self, now: float) -> bool:
+        """May the cells be written now? Only when the beacon cell has been seen to change since
+        the cells were attached, and changed within the last PAUSE_S.
+
+        Nodes a load freed but left intact pass every guard (name, slot, on, h agrees with the
+        beacon), but their beacon never changes again. Cells loaded from the cache, and cells
+        just back from a pause (a save loaded in the meantime: the game is still while it
+        loads), are therefore written only after a tick has moved the beacon (#324 review)."""
+        return self._moved and now - self._beacon_at <= PAUSE_S
+
+    def _stale_why(self, now: float) -> str | None:
+        """Why the beacon cell is no longer this country's live beacon, judged against game.log
+        (call right after _observe_beacon reported it still), or None."""
+        if len(self._inconsistent) >= 3:
+            return "the beacon stands still while game.log moves on"
+        recent = [t for t in self._line_times if t > now - STALE_RECENT_S]
+        if now - self._beacon_at > STALE_S and len(recent) >= 3:
+            return (f"the beacon has not moved for {now - self._beacon_at:.0f} s while game.log "
+                    "keeps moving")
+        return None
+
     def _watch(self, now: float) -> bool:
         """Is the attached beacon still this country's live beacon? Re-finds when not."""
         raw = self._get(BEACON)
@@ -819,13 +921,9 @@ class MemChannel:
             self._refind(f"the beacon holds {raw / self.scale:g}, outside slot {self.slot}'s range")
             return False
         if self._observe_beacon(raw, now):
-            if len(self._inconsistent) >= 3:
-                self._refind("the beacon stands still while game.log moves on")
-                return False
-            recent = [t for t in self._line_times if t > now - STALE_RECENT_S]
-            if now - self._beacon_at > STALE_S and len(recent) >= 3:
-                self._refind(f"the beacon has not moved for {now - self._beacon_at:.0f} s while "
-                             "game.log keeps moving")
+            why = self._stale_why(now)
+            if why is not None:
+                self._refind(why)
                 return False
         if now - self._last_guard >= GUARD_EVERY_S:
             self._last_guard = now
@@ -901,6 +999,7 @@ class MemChannel:
         self.cells, self.scale = dict(cells.addrs), cells.scale
         self._near = None
         self._beacon_raw, self._beacon_at = raws[BEACON], self.clock()
+        self._moved = False
         self._h_ref = self._h_max
         self._inconsistent.clear()
         self._unjudged = []
@@ -923,14 +1022,17 @@ class MemChannel:
             self._note("disc_ended", writes=self._disc_tries)
             self._set("echo", "checking the channel with an echo")
             return
-        if self.breaker_on():
+        if self.breaker_on() or not self._beacon_live(self.clock()):
             return
         if self._disc_b is None or self._hours_since(self._disc_b) >= 3:
             if self._disc_tries >= DISC_WRITES:
                 self._fail(f"the mod stayed in discovery after {DISC_WRITES} writes of spare = "
                            f"{modgen.MB_DONE}")
                 return
-            if self._put(SPARE, modgen.MB_DONE):
+            # the mod rewrites spare every discovery hour (llm_bridge_mb_disc_step) and zeroes it
+            # when it leaves discovery (llm_bridge_mb_to_run): an hour landing between the write
+            # and the read-back is the mod's own write, not corruption (#324 review)
+            if self._put(SPARE, modgen.MB_DONE, mod_may_write=_disc_spare_values(self.slot)):
                 self._disc_tries += 1
                 self._disc_b = self._beacon_raw
 
@@ -947,6 +1049,8 @@ class MemChannel:
                 elif self._hours_since(self._seq_wait_b) >= ACK_HOURS:
                     self._fail("seq != ack for 3 game hours (the mod is not dispatching)")
                 return
+            if not self._beacon_live(now):
+                return                           # not before a tick has shown the cells are live
             a0 = self.rng.randrange(1, MAX_CELL)
             err = self._begin(OP_ECHO, [a0, 0, 0, 0, 0, 0, 0, 0], echo=True)
             if err and self.state == "echo":
@@ -1003,8 +1107,18 @@ class MemChannel:
             self.pending = None
             return Timeout(p.seq, p.op, now - p.t0, "the ack node vanished (a load?)", retracted=False)
         beacon = guard(self.mem, self.cells[BEACON], BEACON)
-        if beacon is not None:
-            self._observe_beacon(beacon, now)
+        if beacon is not None and self._observe_beacon(beacon, now) and ack_raw != p.seq * self.scale:
+            why = self._stale_why(now)
+            if why is not None:
+                # a load moved the variables under the post: these cells are frozen copies, so
+                # nothing is written to them (no retraction); whether the op is in the save the
+                # game loaded is unknown, so no plan fallback either
+                self.pending = None
+                self.metrics["timeouts"] += 1
+                self._note("timeout", seq=p.seq, op=p.op, retracted=False, why=f"stale: {why}")
+                self._refind(why)
+                return Timeout(p.seq, p.op, now - p.t0, f"the cells went stale during the post "
+                               f"({why}); nothing was taken back", retracted=False)
         if ack_raw == p.seq * self.scale:
             if p.acked_at is None:
                 p.acked_at = now
@@ -1061,13 +1175,25 @@ class MemChannel:
 
     def _retract(self, p: _Pending, now: float) -> Ack | Timeout:
         """Take a timed-out op back so it can never run late (the plan fallback would run it
-        twice) nor run later with another post's arguments.
+        twice) nor run later with another post's arguments. ``retracted=True`` only when it is
+        proven the game did not run it.
 
-        1. zero the op cell (guarded, read back): from here a dispatch runs op 0, i.e. nothing;
-        2. read the ack cell: if it reached ``seq`` the game dispatched in the meantime; the
-           ack line says which op ran (the real one: an Ack; op 0: retracted);
-        3. else write seq back to ack and read ack again: a dispatch between 2 and 3 ran op 0;
-           seq is then set to ``seq`` again so nothing stays pending."""
+        The writes race the game thread: the mod's dispatch (llm_bridge_mb_tick) reads op, runs
+        the op's effect, THEN logs the ack line (op, seq read at that moment) and sets
+        ``ack = seq``. A dispatch already inside the effect when op is zeroed logs ``op=0``; one
+        inside it when seq is set back sets ack to the old seq. Neither the ack line's op nor
+        the ack cell proves a retraction (#324 review). So:
+
+        1. zero the op cell (guarded, read back): a dispatch that reads op from here runs op 0;
+        2. read the ack cell: at ``seq`` the game dispatched: go to 4; at ``prev``, 3;
+        3. write seq back to ``prev``; if ack reached ``seq`` meanwhile, seq is set to ``seq``
+           again so nothing stays pending;
+        4. read the beacon cell, then wait for a ``mb|b`` line at or past that hour: the tick
+           that logs it started after the writes, so every dispatch that could have raced them
+           has logged its ack line before it. Then: an ack line for ``seq`` with the posted op
+           is an Ack (it ran); no ack line at all since the post is a proven retraction; any
+           other ack line (op 0, seq set back) is not proven either way: Timeout, not
+           retracted (no fallback: an order lost beats an order run twice)."""
         wall = now - p.t0
         sc = self.scale
         got = self._get(OP)
@@ -1080,35 +1206,58 @@ class MemChannel:
         if not self._put(OP, 0):
             return Timeout(p.seq, p.op, wall, "could not take the op back", retracted=False)
         ack = self._get(ACK)
-        if ack == p.seq * sc:
-            deadline = self.clock() + LINE_GRACE_S
-            while True:
-                self._feed()
-                line = self._ack_line(p.seq, p.mark)
-                if line is not None:
-                    if line.int("op") == p.op:
-                        return self._acked(line, p, self.clock())
-                    self._note("timeout", seq=p.seq, op=p.op, retracted=True, why="dispatched as op 0")
-                    return Timeout(p.seq, p.op, wall, "retracted: the game ran op 0", retracted=True)
-                if self.clock() >= deadline:
-                    break
-                self.sleep(0.05)
-            self._note("timeout", seq=p.seq, op=p.op, retracted=False, why="ack cell moved, no line")
-            return Timeout(p.seq, p.op, wall, "the game dispatched but its ack line did not arrive: "
-                           "the op may have run", retracted=False)
-        if ack is None or ack != p.prev * sc:
-            self._note("timeout", seq=p.seq, op=p.op, retracted=False, why=f"ack cell holds {ack}")
-            if self.cells:
-                self._refind("the ack cell changed under the helper")
-            return Timeout(p.seq, p.op, wall, "the ack cell changed under the helper", retracted=False)
-        if not self._put(SEQ, p.prev):
-            return Timeout(p.seq, p.op, wall, "retracted (op zeroed); seq could not be reset",
-                           retracted=True)
-        again = self._get(ACK)
-        if again == p.seq * sc:                  # dispatched (op 0) between the read and the write
-            self._put(SEQ, p.seq)
-        self._note("timeout", seq=p.seq, op=p.op, retracted=True)
-        return Timeout(p.seq, p.op, wall, "no ack; retracted (it will not run)", retracted=True)
+        if ack != p.seq * sc:
+            if ack is None or ack != p.prev * sc:
+                self._note("timeout", seq=p.seq, op=p.op, retracted=False, why=f"ack cell holds {ack}")
+                if self.cells:
+                    self._refind("the ack cell changed under the helper")
+                return Timeout(p.seq, p.op, wall, "the ack cell changed under the helper", retracted=False)
+            if not self._put(SEQ, p.prev):
+                self._note("timeout", seq=p.seq, op=p.op, retracted=False, why="seq not reset")
+                return Timeout(p.seq, p.op, wall, "op zeroed but seq could not be set back: the game "
+                               "may still dispatch", retracted=False)
+            again = self._get(ACK)
+            if again == p.seq * sc:              # dispatched between the read and the write
+                self._put(SEQ, p.seq)
+        return self._settle(p, wall)
+
+    def _settle(self, p: _Pending, wall: float) -> Ack | Timeout:
+        """Step 4 of :meth:`_retract`: what the log proves about the taken-back op."""
+        b_raw = guard(self.mem, self.cells[BEACON], BEACON) if BEACON in self.cells else None
+        if b_raw is None or not self.scale:
+            self._note("timeout", seq=p.seq, op=p.op, retracted=False, why="no beacon to settle on")
+            return Timeout(p.seq, p.op, wall, "the op was taken back but the beacon could not be "
+                           "read to prove it did not run", retracted=False)
+        b_after = b_raw // self.scale
+        deadline = self.clock() + LINE_GRACE_S
+        while True:
+            self._feed()
+            since = [line for line in self.lines[p.mark:] if line.kind == "ack"]
+            ran = [line for line in since if line.int("seq") == p.seq and line.int("op") == p.op]
+            if ran:
+                return self._acked(ran[0], p, self.clock())
+            if self._b_line_reached(b_after):
+                if not since:
+                    self._note("timeout", seq=p.seq, op=p.op, retracted=True)
+                    return Timeout(p.seq, p.op, wall, "no ack; retracted (it will not run)", retracted=True)
+                self._note("timeout", seq=p.seq, op=p.op, retracted=False, why="dispatch raced the "
+                           "retraction", lines=[f"seq={x.int('seq')} op={x.int('op')} ok={x.int('ok')}"
+                                                for x in since][:4])
+                return Timeout(p.seq, p.op, wall, "the game dispatched while the op was being taken "
+                               "back: it may have run", retracted=False)
+            if self.clock() >= deadline:
+                break
+            self.sleep(0.05)
+        self._note("timeout", seq=p.seq, op=p.op, retracted=False, why="no beacon line to settle on")
+        return Timeout(p.seq, p.op, wall, "the op was taken back, but no game.log beacon line came to "
+                       "prove it did not run", retracted=False)
+
+    def _b_line_reached(self, b_after: int) -> bool:
+        """The newest ``mb|b`` line of this country is for the beacon hour ``b_after`` or later."""
+        for line in reversed(self.lines):
+            if line.kind == "b" and "b" in line.fields:
+                return 0 <= (line.int("b") - b_after) % modgen.BEACON_SLOT < AHEAD_LIMIT
+        return False
 
     def post(self, op: int, args: Sequence[int] = (), *, timeout_s: float = 30.0,
              step_s: float = 0.05) -> Ack | Timeout | NotReady:
@@ -1135,6 +1284,22 @@ class MemChannel:
             return NotReady("game paused")
         if self.pending is not None:
             return NotReady(f"op seq={self.pending.seq} is still pending")
+        # Not a byte before a tick shows the cells are live: after a pause (a save may have been
+        # loaded meanwhile, leaving these nodes freed but intact) the first write waits for the
+        # beacon to move; a frozen beacon never does, and the stale rules re-find (#324 review).
+        # Nothing is written while waiting, so NotReady here is a safe plan fallback.
+        deadline = self.clock() + timeout_s
+        while not self._beacon_live(self.clock()):
+            if self.clock() >= deadline:
+                return NotReady(f"the beacon has not moved for {self.clock() - self._beacon_at:.0f} s "
+                                "(waiting for a game hour before writing)")
+            self.sleep(step_s)
+            self._feed()
+            if not self._watch(self.clock()) or self.state != "ready":
+                return NotReady(f"the live channel is {self.status()}")
+            if self._paused(self.clock()):
+                self._set("paused", "game paused")
+                return NotReady("game paused")
         err = self._begin(int(op), args)
         if err is not None:
             return NotReady(err)
@@ -1170,6 +1335,15 @@ class MemChannel:
                  ack_wall_p50=_pct(m["ack_wall_s"], 0.5), ack_wall_p95=_pct(m["ack_wall_s"], 0.95),
                  ack_hours_p50=_pct(m["ack_hours"], 0.5), ack_hours_p95=_pct(m["ack_hours"], 0.95))
         return m
+
+
+def _disc_spare_values(slot: int) -> set[int]:
+    """What the mod writes to slot ``slot``'s spare register itself: its discovery values
+    (llm_bridge_mb_disc_step: DISC_BASE + DISC_SLOT*slot + k + DISC_STRIDE*i, i = spare's
+    register index, k = 0..DISC_STRIDE-1) and 0 (llm_bridge_mb_to_run)."""
+    i = REGISTERS.index(SPARE)
+    base = modgen.DISC_BASE + modgen.DISC_SLOT * slot + modgen.DISC_STRIDE * i
+    return {0, *range(base, base + modgen.DISC_STRIDE)}
 
 
 def _hour_number(line: MbLine) -> int | None:
@@ -1265,8 +1439,21 @@ class Session:
               opener: Callable[[int], ProcessMemory] | None = None, threaded: bool = True,
               **kw) -> Session:
         mem = open_game(pid, pid_files=pid_files, save=save, opener=opener)
-        return cls(mem, tags, LogFollower(game_log), mod_dir, run_dir, cache_dir=cache_dir,
-                   threaded=threaded, **kw)
+        try:
+            return cls(mem, tags, LogFollower(game_log), mod_dir, run_dir, cache_dir=cache_dir,
+                       threaded=threaded, **kw)
+        except Exception:
+            close_process(mem)
+            raise
+
+    def alive(self) -> bool:
+        """The game process is still running (a dead one reads as empty memory, not an error)."""
+        return process_alive(self.mem)
+
+    def close(self) -> None:
+        """Close the process handle (the session cannot be used afterwards)."""
+        with self.lock:
+            close_process(self.mem)
 
     def poll(self) -> dict[str, str]:
         with self.lock:

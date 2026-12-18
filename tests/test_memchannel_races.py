@@ -80,8 +80,10 @@ def test_a_late_ack_found_while_retracting_is_reported_as_an_ack(tmp_path):
     assert isinstance(ch.post(1, [6], timeout_s=50), Ack)
 
 
-def test_a_dispatch_after_the_op_is_zeroed_runs_nothing_and_counts_as_retracted(tmp_path):
-    """The hour ticks between zeroing the op and reading the ack cell: the game runs op 0."""
+def test_a_dispatch_after_the_op_is_zeroed_is_not_claimed_as_retracted(tmp_path):
+    """The hour ticks between zeroing the op and reading the ack cell: this fake game runs op 0,
+    but the real mod logs ``op=`` AFTER the op's effect, so an ``op=0`` line cannot prove the
+    real op did not run (#324 review): not retracted, and the op never runs again later."""
     game, ch = ready_channel(83, tmp_path)
     game.pause()
     real_write = game.mem.write
@@ -94,7 +96,7 @@ def test_a_dispatch_after_the_op_is_zeroed_runs_nothing_and_counts_as_retracted(
     game.mem.write = write
     got = ch.post(1, [3131], timeout_s=2.0)
     game.mem.write = real_write
-    assert isinstance(got, Timeout) and got.retracted, got
+    assert isinstance(got, Timeout) and not got.retracted and "may have run" in got.reason, got
     lines = [line for line in acks(game) if f"seq={got.seq}|" in line]
     assert len(lines) == 1 and "|op=0|" in lines[0] and "ok=0" in lines[0]
     game.resume()
