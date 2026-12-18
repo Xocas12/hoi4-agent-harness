@@ -52,6 +52,12 @@ technologies) so it names real ids, and steers as much as the game allows withou
 - Research, production, army, navy, air, spending and intelligence steering; production lines;
   division templates; construction and province buildings; laws, advisors, decisions; occupation
   laws; AI directives, postures, front and region orders.
+- **Production** (#342): `production_target {equipment, factories}` keeps at least that many
+  factories on the equipment's family through the AI's own `equipment_production_min_factories_archetype`
+  strategy (docs/features/production.md), so the AI that runs production keeps them there.
+  `set_production` cannot be in a plan (it edits a line on the production screen; a plan has none),
+  and is refused with that advice. `add_production_line` opens one line now, which the AI may
+  remove: in the runs measured with `scripts/contested_report.py` it did, within days.
 - **Repeating rules** (`"every_weeks": N`): the rule's flags expire, so it runs again every N weeks
   while its condition holds.
 

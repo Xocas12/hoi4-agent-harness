@@ -946,7 +946,36 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         print(f"created {play_session.make_shortcut()}")
         return 0
     game_dir = Path(args.game_dir) if args.game_dir else find_install()
-    user_dir = paths.find_game_dir()
+    runs = Path(args.runs) if args.runs else Path("runs")
+    if args.hook_docs and not args.user_dir:
+        print("Cannot start: --hook-docs needs --user-dir (the folder the hooked game uses)",
+              file=sys.stderr)
+        return 1
+    if args.user_dir:
+        # The test mode (#339): this folder for everything play-ai and what it starts write and
+        # read, the harness's own small files and the session folder included.
+        user_dir = Path(args.user_dir).resolve()
+        if not (args.hook_docs or args.no_launch):
+            # An unhooked game would use the real Documents folder while the harness read PATH.
+            print("Cannot start: --user-dir launches the game only with --hook-docs (without it the "
+                  "game would use the real Documents folder); add --hook-docs, or --no-launch for "
+                  "a dry run", file=sys.stderr)
+            return 1
+        if not user_dir.is_dir():
+            print(f"Cannot start: --user-dir {user_dir} is not a folder", file=sys.stderr)
+            return 1
+        from .docs_hook import HookError
+
+        try:
+            play_session.check_user_dir(user_dir)
+        except HookError as exc:
+            print(f"Cannot start: --user-dir {exc}", file=sys.stderr)
+            return 1
+        if not args.runs:
+            runs = user_dir / "harness-runs"
+        play_session.use_user_dir(user_dir, runs.resolve())
+    else:
+        user_dir = paths.find_game_dir()
     if game_dir is None or user_dir is None:
         print("Cannot start: Hearts of Iron IV was not found (pass --game-dir)", file=sys.stderr)
         return 1
@@ -960,10 +989,11 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         tag, _, text = item.partition(":")
         told[tag.strip().upper()] = text.strip()
     session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
-                                   run_root=Path(args.runs), model=args.model, instructions=told,
+                                   run_root=runs, model=args.model, instructions=told,
                                    new=args.new, spectate=args.spectate,
                                    chat_model=args.chat_model, live_channel=args.live_channel,
-                                   start=args.start)
+                                   start=args.start, hook_docs=args.hook_docs,
+                                   launch_game=not args.no_launch)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -2645,7 +2675,17 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--live-channel", dest="live_channel", action="store_true",
                          help="deliver orders through the live memory channel (Track 5)")
     play_ai.add_argument("--game-dir", dest="game_dir")
-    play_ai.add_argument("--runs", default="runs", help="where sessions are kept (runs)")
+    play_ai.add_argument("--runs", default=None,
+                         help="where sessions are kept (runs; with --user-dir, <user-dir>/harness-runs)")
+    play_ai.add_argument("--user-dir", dest="user_dir", metavar="PATH",
+                         help="test mode: this Hearts of Iron IV user folder for everything play-ai writes "
+                              "and reads, instead of the one in Documents; needs --hook-docs or "
+                              "--no-launch, and a folder outside Documents (docs/play-vs-llm.md)")
+    play_ai.add_argument("--hook-docs", dest="hook_docs", action="store_true",
+                         help="test mode, with --user-dir: launch the game under the Frida Documents hook "
+                              "so it uses --user-dir, not the real Documents folder")
+    play_ai.add_argument("--no-launch", dest="no_launch", action="store_true",
+                         help="every step but launching the game (a dry run)")
     play_ai.add_argument("--shortcut", action="store_true",
                          help="put a 'Play HOI4 vs AI' shortcut on the desktop and stop")
     play_ai.add_argument("--pause-at-end", dest="pause_at_end", action="store_true",
