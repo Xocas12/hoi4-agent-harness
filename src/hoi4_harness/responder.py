@@ -73,6 +73,9 @@ REPLY_TRIES = 3
 #: A chat turn's model calls: a file or two, and the structured answer (a call of its own). At 6
 #: a turn that opened three files ended in error_max_turns with no answer (12-18 smoke, #338).
 CHAT_MAX_TURNS = 8
+#: A turn to speak first has nobody waiting and reads more (the news, a file or three): at 8 the
+#: 12-18 smoke's speak turn ended in error_max_turns with nothing said.
+SPEAK_MAX_TURNS = 14
 #: A plan job's deadline: it reads the tree and checks orders, which takes minutes.
 PLAN_DEADLINE_S = 600.0
 PLAN_MAX_TURNS = 40
@@ -200,7 +203,8 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
                              # --json-schema answers through a tool call, a second turn: the quick
                              # session writes the JSON in its text instead (_parse_answer).
                              json_schema=None if quick else schema,
-                             max_turns=1 if quick else CHAT_MAX_TURNS if chat else PLAN_MAX_TURNS,
+                             max_turns=(1 if quick else SPEAK_MAX_TURNS if role == "speak"
+                                        else CHAT_MAX_TURNS if chat else PLAN_MAX_TURNS),
                              mcp_config=None if quick else mcp_config,
                              effort="low" if chat else "medium", log=log,
                              label=f"{tag} {role}".strip(), thinking=not chat)
