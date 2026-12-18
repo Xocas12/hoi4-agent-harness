@@ -261,3 +261,84 @@ def test_371_chat_and_plan_system_text_say_what_a_deal_can_mean(tmp_path, monkey
         assert "there is no negotiated or white peace" in text, role
         assert "capitulates and a peace conference" in text, role
         assert "volunteers or lend-lease" in text and "docking rights" in text, role
+
+
+# --- (7) the review of #387: whose deed, what counts as heard, one event per part, what was seen --------
+
+
+def test_371_our_own_annexation_is_not_a_claim_about_the_country_we_took():
+    for line in ("we swallowed czechoslovakia without a shot", "germany annexed austria",
+                 "austria was annexed by us back in 38", "we declared war on denmark"):
+        assert F.unsupported(line, FACTS, "GER") == [], line
+        assert F.drop_unsupported(line, FACTS, "GER") == line, line
+    # Someone else's deed with us as the object is still checked, and so is a fall.
+    assert F.unsupported("the soviets annexed latvia", FACTS, "GER") == [("latvia", "annex")]
+    assert F.unsupported("we knocked out denmark", FACTS, "GER") == [("denmark", "fall")]
+
+
+def test_371_a_question_or_denial_from_the_person_backs_nothing():
+    assert F.asserted("did the soviets annex latvia?") == ""
+    assert F.asserted("romania never joined anything lol") == ""
+    assert F.asserted("france folded. what now?") == "france folded."
+
+
+def test_371_a_news_line_backs_each_event_on_its_own():
+    news = ("Since you last looked (wars first, newest first): war: GER declared war on FRA; "
+            "POL capitulated; ITA annexed ALB.")
+    for line, claim in (("france capitulated", ("france", "fall")),
+                        ("italy capitulated", ("italy", "fall")),
+                        ("france annexed albania", ("france", "annex"))):
+        assert F.unsupported(line, news, "GER") == [claim], line
+    for line in ("poland capitulated", "italy annexed albania", "france declared war"):
+        assert F.unsupported(line, news, "GER") == [], line
+    # A part keeps its line's label: the second group of a war list is still a war.
+    facts = "  - no front: ENG, AST (since 1939-09-03); DEN (since 1940-01-28)"
+    assert F.unsupported("denmark declared war on us", facts, "GER") == []
+
+
+def test_371_the_persons_question_does_not_back_the_answer(tmp_path, monkeypatch):
+    def chat(text, session, **_):
+        if "were not sent" in text:
+            return {"messages": [{"to": "person", "text": "no clue honestly"}],
+                    "wants_plan_change": False}
+        return {"messages": [{"to": "person", "text": "yeah the soviets annexed latvia"}],
+                "wants_plan_change": False}
+
+    w, r, _p = _world(tmp_path, monkeypatch, chat)
+    w.log.post("person", "GER", "did the soviets annex latvia?")
+    result = r.chat_turn()
+    assert len(r.chat_session.prompts) == 2
+    assert [s.message.text for s in result.sent] == ["no clue honestly"]
+
+
+def test_371_what_the_plan_job_reported_backs_a_chat_line(tmp_path, monkeypatch):
+    def chat(text, session, **_):
+        return {"messages": [{"to": "person", "text": "italy joined us last week"}],
+                "wants_plan_change": False}
+
+    w, r, _p = _world(tmp_path, monkeypatch, chat)
+    r.plan_news = ["ITA joined GER's faction"]
+    w.log.post("person", "GER", "who's with you?")
+    result = r.chat_turn()
+    assert len(r.chat_session.prompts) == 1
+    assert [s.message.text for s in result.sent] == ["italy joined us last week"]
+
+
+def test_371_a_world_event_seen_earlier_still_backs_a_line_after_it_ages_out(tmp_path, monkeypatch):
+    def chat(text, session, **_):
+        line = ("yeah stalin swallowed latvia back in october" if "and up north" in text
+                else "the soviets annexed latvia")
+        return {"messages": [{"to": "person", "text": line}], "wants_plan_change": False}
+
+    w, r, p = _world(tmp_path, monkeypatch, chat)
+    p.ledger.world.append(("1939-10-20", "SOV annexed LAT"))
+    w.log.post("person", "GER", "anything new?")
+    r.chat_turn()
+    assert "SOV annexed LAT" in r.chat_session.prompts[0]
+    p.ledger.world.clear()                      # five newer events pushed it out
+    w.log.post("person", "GER", "and up north?")
+    n = len(r.chat_session.prompts)
+    result = r.chat_turn()
+    assert "SOV annexed LAT" not in r.chat_session.prompts[n]
+    assert len(r.chat_session.prompts) == n + 1
+    assert [s.message.text for s in result.sent] == ["yeah stalin swallowed latvia back in october"]

@@ -123,6 +123,9 @@ DEBOUNCE_SECONDS = 600.0
 HELD_BACK_KEPT = 20
 #: The chat lines a prompt carries (newest last).
 HISTORY_LINES = 20
+#: How many distinct lines of what earlier prompts showed a chat line may still lean on: a world
+#: event the session saw stays true after it ages out of Lately elsewhere (WORLD_KEPT).
+FACTS_SEEN_KEPT = 2000
 #: News lines kept for the next speak turn, and key events waiting for one.
 NOTES_KEPT = 200
 KEY_KEPT = 10
@@ -455,6 +458,9 @@ class Responder:
         #: Per role, the facts its last prompt showed (chat_facts.py checks a line against them),
         #: and the front history read for the progress lines (file mtime, FrontHistory).
         self._facts: dict[str, str] = {}
+        #: Every line any prompt showed this session (newest last, FACTS_SEEN_KEPT): the plan
+        #: job's reports and world events that have since left the Lately elsewhere line.
+        self._facts_seen: dict[str, None] = {}
         self._fronts: tuple | None = None
         self._stopping = threading.Event()
         self._probe_offset = 0
@@ -1024,6 +1030,7 @@ class Responder:
                 facts.pop(role, None)       # the model reads its folder: what it saw is not known
             else:
                 facts[role] = "\n".join(t for t in shown if t)
+                self._seen(*shown)
         return "\n\n".join(parts)
 
     def _front_lines(self) -> list[str]:
@@ -1134,7 +1141,21 @@ class Responder:
             lines.append("Not sent last time (fix or drop): " + "; ".join(self.feedback[-6:]))
         if self.plan_news:
             lines.append("Your planning turn reported: " + "; ".join(self.plan_news[-8:]))
+            self._seen(*self.plan_news[-8:])
         return "\n".join(lines)
+
+    def _seen(self, *texts: str) -> None:
+        """Remember the lines a prompt showed (chat_facts.py): a later line may repeat them."""
+        seen = getattr(self, "_facts_seen", None)
+        if seen is None:
+            return
+        for text in texts:
+            for line in str(text or "").splitlines():
+                if line.strip():
+                    seen.pop(line, None)
+                    seen[line] = None
+        while len(seen) > FACTS_SEEN_KEPT:
+            del seen[next(iter(seen))]
 
     def _send(self, messages, date: str | None = None, replies: dict | None = None) -> tuple[list, list]:
         results = self.chat.send_many(self.tag, messages or [], self.policy, date or self._date(),
@@ -1343,6 +1364,7 @@ class Responder:
         facts = self._facts.get("speak")
         if facts is not None:
             facts = "\n".join([facts, *(str(r) for r in reasons), baked.since_you_looked(list(notes))])
+            self._seen(facts)
         result.sent, result.refused = self._send_own(answer.get("messages"), (), reply_ids={},
                                                      facts=facts)
         self._fix_once(self.speak_session, result, (), lambda: self.speak_deadline_s, reply_ids={},
@@ -1392,9 +1414,12 @@ class Responder:
 
         date = self._now_date()
         if facts is not None:
-            # What others told us is what a player may repeat (VOICE); our own earlier lines are
-            # not evidence (rehearsal 2's Baltic claim came back in rehearsal 3).
-            facts = "\n".join([facts, *self._heard()])
+            # What others told us is what a player may repeat (VOICE), but only what they stated:
+            # a question or a denial backs nothing. Our own earlier lines are not evidence
+            # (rehearsal 2's Baltic claim came back in rehearsal 3). What earlier prompts showed
+            # is (the session saw it): the plan job's reports, events gone from Lately elsewhere.
+            facts = "\n".join([facts, *getattr(self, "_facts_seen", {}),
+                                *(chat_facts.asserted(t) for t in self._heard())])
         # A player's line (#338): tidied (no sentence twice, cut at a sentence end), and refused
         # back to the model when it carries the harness's words or a holding stub.
         clean, voiced = [], []

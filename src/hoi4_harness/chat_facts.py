@@ -130,16 +130,58 @@ def mentions(text: str) -> list[tuple[str, tuple[str, ...]]]:
     return out
 
 
+def _segments(line: str) -> list[str]:
+    """The events of one facts line: the news, "Lately elsewhere" and the war groups put several
+    on one line, joined by "; ". Each part keeps the line's label (the words before its first
+    ": "), so "- Capitulated elsewhere: POL ..." still says what its list is."""
+    parts = [p for p in line.split(";") if p.strip()]
+    if len(parts) < 2:
+        return [line]
+    label = parts[0].split(": ", 1)[0] + ": " if ": " in parts[0] else ""
+    return [parts[0]] + [label + p.strip() for p in parts[1:]]
+
+
 def _backed(tag: str, kind: str, facts_lines: list[str]) -> bool:
+    """Some one event of ``facts_lines`` names ``tag`` and carries a word that backs ``kind``. An
+    event, not a line: on one news line "GER declared war on FRA; POL capitulated" backs no fall
+    of France (12-18 review of #387)."""
     words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in NAMES.get(tag, ())]
     back = _BACKS[kind]
-    return any(back.search(line) and any(w.search(line) for w in words) for line in facts_lines)
+    # "ITA annexed ALB" says Albania fell, not Italy: the taker of an annexation did not fall.
+    taker = re.compile(rf"(?:\b{tag}\b|{'|'.join(re.escape(n) for n in NAMES.get(tag, ()))})"
+                       r"\s+(?:annex|puppet|took|subjugat)", re.I)
+    return any(back.search(seg) and any(w.search(seg) for w in words)
+               and not (kind == "fall" and taker.search(seg))
+               for line in facts_lines for seg in _segments(line))
+
+
+#: Words that make us the one who acted: "we swallowed czechoslovakia", "annexed by us".
+_US = re.compile(r"\b(?:we|we'?ve|we'?re|we'?d|i|i'?ve|i'?m|us|our|ours|my|me)\b", re.I)
+
+
+def _ours(clause: str, start: int, end: int, me: str) -> bool:
+    """The event verb at ``start``:``end`` of ``clause`` is our own deed: we (or our country by
+    name) are named before the verb, or after it as the agent ("annexed by us"). A country named
+    beside it is then the object, and our own deeds are not rumours to check."""
+    mine = [re.compile(rf"\b{me}\b")] + [_pattern(n) for n in NAMES.get(me, ())]
+
+    def us(text: str) -> bool:
+        return bool(_US.search(text)) or any(w.search(text) for w in mine)
+
+    agent = re.match(r"\s+by\s+(?:the\s+)?(\S+)", clause[end:], re.I)
+    return us(clause[:start]) or bool(agent and us(agent.group(1)))
 
 
 def _clause_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
     """(the country as written, the claim kind) for each unbacked claim of one clause: a country
-    named in the clause paired with an event verb in the same clause."""
-    kinds = [k for k, verb in _VERBS.items() if verb.search(clause)]
+    named in the clause paired with an event verb in the same clause, unless an annexation or a
+    declaration is our own deed (``_ours``). A fall is checked whoever caused it: the State of the
+    war lists every capitulation, ours included, for good."""
+    kinds = []
+    for kind, verb in _VERBS.items():
+        m = verb.search(clause)
+        if m and not (kind != "fall" and _ours(clause, m.start(), m.end(), me)):
+            kinds.append(kind)
     if not kinds:
         return []
     out = []
@@ -172,6 +214,13 @@ def _claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[str, s
 
 def _sentences(text: str) -> list[str]:
     return [s for s in _SENTENCE.findall(text or "") if s.strip()]
+
+
+def asserted(text: str) -> str:
+    """The sentences of ``text`` that state something: without its questions, hedges, negations
+    and predictions. What another player asked or denied backs no claim ("did the soviets annex
+    latvia?" is no evidence that they did)."""
+    return " ".join(s.strip() for s in _sentences(text) if not _NOT_A_CLAIM.search(s))
 
 
 def unsupported(text: str, facts: str, me: str) -> list[tuple[str, str]]:
