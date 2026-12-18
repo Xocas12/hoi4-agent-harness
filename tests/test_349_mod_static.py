@@ -68,8 +68,8 @@ def test_349_no_live_op_shows_the_player_anything(installed):
         assert token not in body, token
 
 
-def test_349_exactly_one_band_is_on_for_every_value_and_plan_values_are_exact(installed):
-    production.LIVE_TAGS.add("GER")
+def test_349_exactly_one_band_is_on_for_every_value_and_plan_values_are_exact(installed, monkeypatch):
+    monkeypatch.setattr(production, "LIVE_TAGS", {"GER"})
     files = production.strategies(installed.channel.index, "GER", PLAN, [])
     text = files[production.strategy_file("GER")]
     bands: dict[str, list[tuple[float, float | None, int]]] = {}

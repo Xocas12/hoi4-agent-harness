@@ -154,6 +154,62 @@ window that found each register, the scale, attaches, re-finds, backoffs, breake
 latency p50/p95 in wall seconds and game hours. The responder's output gets one line per state
 change (`live channel GER: ready`).
 
+## Which orders go live (#349)
+
+Every order kind the model can choose is either *live* (a mailbox op the mod runs within about a
+game hour) or *hidden* while `--live-channel` is configured, with the reason in the tool text. One
+table says which: `src/hoi4_harness/live_routes.py` (`ROUTES`); the tool list, the replies and the
+tests read it. A kind not in the table is hidden ("no live route yet").
+
+| Kind | Op | Notes |
+|---|---|---|
+| steer_research, change_law, set_front_order, queue_construction, diplomacy_act | 10, 11, 13, 14, 15 | the v1 ops; front orders now take exploit and careful, and a state by name |
+| every steer_* (production, army, spending, navy, air, intelligence, market) | 16 `steer` | `pair` indexes `steer.pairs` (`<area>.<kind>:<id>`, `-` for no id); region steers go through air_mission and set_region_order |
+| set_ai_directive, set_ai_posture, clear_ai_directives | 17, 18, 19 | weight is ignored live (the mod's blocks have fixed weights) |
+| set_region_order | 20 | region by id or name |
+| production_target, construction_target | 21, 22 | the number travels as a `value` argument copied into `llmb_pt_<family>` / `llmb_bt_<building>`; the strategy file is written as range bands (below) |
+| queue_province_building | 24 | provinces of the states the country owns in history at install; others are refused |
+| air_mission, naval_invasion_priority, naval_mission_priority, coast_defense, navy_reflex, invasion_sea_control, recruit_operative | 100+ | the domain ops; `region` travels as its id (`region` / `sea_region` tables); a missing optional argument travels as 0 |
+| design_equipment, edit_template, design_division_template | hidden | list arguments do not fit 8 numbers |
+| peace_aims, answer_events, naval_blockade, construction_level_target, set_focus_path, say | hidden | their files are read at launch, or the combinations are too many |
+| hire_advisor, take_decision, MIO orders, raids and the other P2 kinds | hidden | each needs a per-country table first |
+
+Ops 25 (`cond`) and 26 (`plan_off`) serve the live rules below. 23 and 27 are kept for the focus
+path. The per-country op file (`llm_bridge_mb_ops_<TAG>.txt`) holds every state: a state-scoped
+body that is the same for every state (a front order's flag switch) is written once in
+`llm_bridge_mb_sub_<TAG>.txt` and called. Measured for GER on the 1.20 playset: 11.2 MB (the
+budget is 12 MB; `llmb_mb_sizes.json` in the mod folder records each install). The number tables
+are per country too (`llmb_mb_tables_<TAG>.json`). The op tables are written at launch only:
+the responder never reinstalls them mid-run (a changed table would change what every op number
+means).
+
+**Production bands.** ai_strategy files are read at launch, so a live country's production and
+construction targets are written as range bands: for each family (and building), one block per
+edge {1,2,3,4,5,6,8,10,12,15,20,25,30,40,50,60,80,100,125,150,200,250,300} plus the launch
+plan's own values, on while `lo - 0.5 < llmb_pt_<f> < next - 0.5`. Exactly one block of a family
+is on, holding the largest edge at or below the value: the tool says "held at 40 (asked 45)".
+
+**Queue.** An order made while the channel is not ready (locating, ending discovery, echo
+pending, paused, backing off, breaker, waiting for the beacon, another op pending) is queued
+(`src/hoi4_harness/live_queue.py`, `runs/<tag>/live_queue.jsonl`) and posted once the channel is
+ready, one at a time, orders before condition probes. It is also in the plan, marked `queued`, so
+a relaunch still runs it; once acked ok=1 it is marked `delivered: live`. A permanent reason (no
+live route, an argument outside the installed tables, ack ok=0 or ok=2) leaves it a plan order
+and the model is told. A later order with the same target replaces a waiting one. A fresh launch
+clears the queue. `deliver.jsonl` rows carry `channel` = queued, dequeued, live, plan, probe or
+superseded, with `op`, `args` and `wait_s`. The responder waits at most 3 s for an ack.
+
+**Live rules.** A rule with a condition or a repeat added while the game runs is judged by the
+harness (`src/hoi4_harness/live_rules.py`, `runs/<tag>/live_rules.json`) and its orders go out
+through the queue when it fires; it is also in the plan, marked `live`, for a relaunch. Dates
+come from the newest line stamp, PP, stability and war support from the country's own `state`
+line; the other conditions are asked in the game with op 25 (ok=1 true, ok=2 false), only when
+an unknown condition decides the result, after a line that may have changed it (an `evt` war,
+capitulation, annexation or faction line, a `ctl` line for the state, the own `focus` line), or
+every 24 game hours, at most once per rule per game hour and 6 times per game day in all. Rules of
+the launch plan run in the mod and are never judged by the harness; dropping one posts op 26,
+which sets `llmb_plan_off_<id>`, a flag every compiled rule's limit checks.
+
 ## Time to attach
 
 Bound: **attach <= locate + 2 game hours (ending discovery) + echo (1 game hour + game.log's
