@@ -324,8 +324,12 @@ class Situation:
         self._n += 1
         self.changes.append((self._n, stamp, kind, text))
 
-    def mark(self, reader: str) -> None:
-        self.marks[reader] = _Mark(game_hour(self.stamp), self.stamp, dict(self.numbers), self._n)
+    def point(self) -> _Mark:
+        """Where the situation stands now, to mark as read once the reader has really had it."""
+        return _Mark(game_hour(self.stamp), self.stamp, dict(self.numbers), self._n)
+
+    def mark(self, reader: str, at: _Mark | None = None) -> None:
+        self.marks[reader] = at if at is not None else self.point()
 
     def text(self, reader: str, limit: int = 1200) -> str:
         """'Since you last looked (+N game hours)': the changes, then the own numbers that moved.
@@ -465,6 +469,7 @@ class Perception:
         self.stats = Stats()
         self.lanes = Lanes(bound, self.stats)
         self.situation = Situation(self.tag)
+        self._shown: dict[str, _Mark] = {}      # per reader: the point its last prompt showed
         self.tier = TierDiff()
         self.on_alert = on_alert
         self.poll_s = poll_s
@@ -655,12 +660,16 @@ class Perception:
         return self.lanes.take(minimum)
 
     def situation_text(self, reader: str) -> str:
+        """The situation for ``reader``'s next prompt. What it shows is what ``mark`` marks as
+        read: changes filed while the turn runs stay new for the next prompt."""
         with self._lock:
+            self._shown[reader] = self.situation.point()
             return self.situation.text(reader)
 
     def mark(self, reader: str) -> None:
+        """``reader``'s turn went through: the situation it was shown is read (nothing after it)."""
         with self._lock:
-            self.situation.mark(reader)
+            self.situation.mark(reader, self._shown.pop(reader, None))
 
     def summary(self) -> dict:
         s = self.stats

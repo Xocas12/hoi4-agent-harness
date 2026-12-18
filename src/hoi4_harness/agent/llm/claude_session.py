@@ -32,6 +32,7 @@ work), as long as they are inside the tree.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import queue
@@ -164,7 +165,9 @@ class ClaudeSession:
         self.starts = 0
         self.total_cost_usd = 0.0
         self.images_inline = True
-        self._lock = threading.Lock()
+        # Re-entrant: turn() holds it across building the caller's prompt and ask.
+        self._lock = threading.RLock()
+        self._settled = False
         self._requests = 0
         self._cost_seen = 0.0
 
@@ -303,6 +306,34 @@ class ClaudeSession:
         return {str(s.get("name")): str(s.get("status")) for s in self.init.get("mcp_servers") or []
                 if isinstance(s, dict)}
 
+    @contextlib.contextmanager
+    def turn(self):
+        """Hold the session for one turn whose prompt the caller builds for this very process (a
+        tier A diff keyed to it): the rebuilds that are due happen now, before the prompt is
+        built, and a month change while it is held waits for the next turn, as it does for a
+        running one. Without this a month change between building the prompt and ``ask`` handed
+        a fresh process a diff of a text it never saw."""
+        with self._lock:
+            self._settle()
+            self._settled = True
+            try:
+                yield self
+            finally:
+                self._settled = False
+
+    def _settle(self) -> None:
+        """The rebuilds due at the start of a turn: a month change that waited, a full context."""
+        if self._month_stale:
+            months, self._month_stale = self._month_stale, None
+            if self.proc is not None:
+                who = f" ({self.label})" if self.label else ""
+                self._log(f"claude session rebuilt: game month {months}{who}, "
+                          "after the turn that was running")
+                self.close()
+        if self.alive and self.needs_rebuild():
+            self._log(f"claude session rebuilt: context {self.context_tokens} tokens")
+            self.close()
+
     def needs_rebuild(self) -> bool:
         return self.context_tokens >= self.max_context_tokens
 
@@ -371,16 +402,8 @@ class ClaudeSession:
             self._log(f"claude session: {exc}")
             return Reply(is_error=True, error=str(exc))
         with self._lock:
-            if self._month_stale:
-                months, self._month_stale = self._month_stale, None
-                if self.proc is not None:
-                    who = f" ({self.label})" if self.label else ""
-                    self._log(f"claude session rebuilt: game month {months}{who}, "
-                              "after the turn that was running")
-                    self.close()
-            if self.alive and self.needs_rebuild():
-                self._log(f"claude session rebuilt: context {self.context_tokens} tokens")
-                self.close()
+            if not self._settled:         # inside turn() the caller settled before its prompt
+                self._settle()
             reply = self._ask(text, list(images), deadline_s, hold_s, on_hold)
             if (reply.is_error and images and self.images_inline
                     and "image" in (reply.error + reply.text).lower()):

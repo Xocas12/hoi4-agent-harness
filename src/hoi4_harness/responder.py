@@ -30,6 +30,7 @@ home are the rig's (``-userdir`` and HOI4_HARNESS_HOME).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import threading
@@ -195,6 +196,8 @@ class Responder:
         self._wake_lock = threading.RLock()
         self._urgent: list = []
         self._tree_lines: list[str] = []
+        self._tree_last: list = []                  # the last tree pass's alerts (they stand)
+        self._tree_seen: dict[str, dict] = {}       # per role: the tree's read point its prompt showed
         self._tree_at = float("-inf")
         self._consumer: threading.Thread | None = None
         self._tier_sid: dict[str, object] = {}
@@ -375,6 +378,10 @@ class Responder:
             if situation:
                 parts.append(situation)
         if tree is not None:
+            try:
+                self._tree_seen[role] = tree.read_point()
+            except AttributeError:
+                self._tree_seen.pop(role, None)
             index = tree.index_text(role)
             changed = tree.changes_since(role)
             if changed:
@@ -388,6 +395,15 @@ class Responder:
             if index.exists():
                 parts.append("Read INDEX.md first (it is in your working folder).")
         return "\n\n".join(parts)
+
+    def _turn_lock(self, role: str):
+        """The session's ``turn()`` (held across building the prompt and ``ask``, so the process
+        the tier A diff is keyed to is the one that gets it), or a no-op for a session without."""
+        session = self.chat_session if role == "chat" else self.plan_session
+        turn = getattr(type(session), "turn", None)
+        if turn is None:
+            return contextlib.nullcontext()
+        return session.turn()
 
     def _session_id(self, role: str):
         """Which model process a prompt goes to: tier A is sent as a diff only to the same live
@@ -429,8 +445,12 @@ class Responder:
             self.perception.mark(role)
         tree = getattr(self.sight, "tree", None) if self.sight is not None else None
         if tree is not None:
+            seen = self._tree_seen.pop(role, None)
             try:
-                tree.mark_read(role)
+                if seen is not None:
+                    tree.mark_read(role, at=seen)
+                else:
+                    tree.mark_read(role)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -483,16 +503,14 @@ class Responder:
                 senders.append(party)
         lines = [f"- {self._label(m.frm)} wrote to "
                  f"{'you' if m.to == self.tag else self._label(m.to)}: {m.text}" for m in waking]
-        tree = self._tree_text("chat")
-        prompt = (
+        head = (
             f"New messages for {self.tag} ({self._date() or 'date unknown'}):\n" + "\n".join(lines)
             + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
-            + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}"
-            + ("\n\n" + tree if tree else "")
-            + f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
-              "the faction channel they used), or stay quiet. Reply with the JSON object.")
-        return self._turn(prompt, senders, kind="reply")
+            + f"\n\nYour plan's summary: {self.plan.get('summary', '(none)')}")
+        tail = (f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
+                "the faction channel they used), or stay quiet. Reply with the JSON object.")
+        return self._turn(head, tail, senders, kind="reply")
 
     def speak_turn(self, reasons: list[str]) -> TurnResult | None:
         """Nobody wrote: something happened. The model may speak, act or ignore it."""
@@ -503,19 +521,20 @@ class Responder:
         self.speaks.append(now)
         visible = self.chat.log.visible_to(self.tag)
         self.chat.shown = visible[-1].id if visible else self.chat.seen
-        tree = self._tree_text("chat")
-        prompt = (
+        head = (
             f"Nobody wrote to you, but this happened ({self._date() or 'date unknown'}):\n- "
             + "\n- ".join(reasons[:20])
             + ("\n\nThe chat so far (newest last):\n" + "\n".join(self._history()) if visible
-               else "\n\nNobody has written in the chat yet.")
-            + ("\n\n" + tree if tree else "")
-            + "\n\nYou may write to someone, ask for a planning turn (wants_plan_change), or do "
+               else "\n\nNobody has written in the chat yet."))
+        tail = (
+            "\n\nYou may write to someone, ask for a planning turn (wants_plan_change), or do "
               "nothing (messages []). Most of the time a player stays quiet. Reply with the JSON "
               "object.")
-        return self._turn(prompt, [], kind="speak")
+        return self._turn(head, tail, [], kind="speak")
 
-    def _turn(self, prompt: str, senders: list[str], kind: str) -> TurnResult:
+    def _turn(self, head: str, tail: str, senders: list[str], kind: str) -> TurnResult:
+        """One chat turn: ``head`` + tier A + ``tail``. Tier A is built under the session's turn
+        lock, so the process it is keyed to is the one that answers."""
         result = TurnResult()
         to = senders[0] if senders else "global"
         if senders:
@@ -530,10 +549,14 @@ class Responder:
                 held["sent"] = True
                 self._send([{"to": "person", "text": HOLDING_LINE}])
 
+        images = self._images()
         try:
-            reply = self.chat_session.ask(prompt, self._images(), deadline_s=self.chat_deadline_s,
-                                          hold_s=self.hold_s if "person" in senders else None,
-                                          on_hold=hold)
+            with self._turn_lock("chat"):
+                tree = self._tree_text("chat")
+                prompt = head + ("\n\n" + tree if tree else "") + tail
+                reply = self.chat_session.ask(prompt, images, deadline_s=self.chat_deadline_s,
+                                              hold_s=self.hold_s if "person" in senders else None,
+                                              on_hold=hold)
             self._tier_after("chat", reply)
         except BaseException:
             self._tier_after("chat", None, failed=True)
@@ -647,18 +670,23 @@ class Responder:
         if job.more:
             job.reasons.append(f"and {job.more} more wakes while this turn was queued (see the situation)")
         rules = json.dumps(self.plan.get("rules") or [], ensure_ascii=False)
-        tree = self._tree_text("plan")
-        prompt = (
+        head = (
             f"Planning turn for {self.tag} ({self._date() or 'date unknown'}). Why now:\n- "
             + "\n- ".join(job.reasons)
             + (("\n\nAlerts (most severe first):\n- " + "\n- ".join(a.line() for a in job.alerts[:20]))
                if job.alerts else "")
             + "\n\nThe chat (newest last):\n" + ("\n".join(self._history()) or "(empty)")
-            + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}"
-            + ("\n\n" + tree if tree else "")
-            + "\n\nRead what you need, check and stage your rules, and reply with the JSON object.")
+            + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}")
+        images = self._images()
         try:
-            reply = self.plan_session.ask(prompt, self._images(), deadline_s=self.plan_deadline_s)
+            # Tier A is cut for the process that answers: a month change between building it and
+            # ask would otherwise start a fresh process and hand it only the diff.
+            with self._turn_lock("plan"):
+                tree = self._tree_text("plan")
+                prompt = (head + ("\n\n" + tree if tree else "")
+                          + "\n\nRead what you need, check and stage your rules, and reply with the "
+                            "JSON object.")
+                reply = self.plan_session.ask(prompt, images, deadline_s=self.plan_deadline_s)
         except BaseException:
             self._tier_after("plan", None, failed=True)
             raise
@@ -839,10 +867,13 @@ class Responder:
         self._tree_lines += lines
         now = time.monotonic()
         if self._tree_lines and now - self._tree_at < TREE_MIN_S:
-            return []
+            # Throttled: the tree's alerts are those of the last pass, still standing. [] here
+            # would read as "every condition ended" and re-wake each one on the next pass.
+            return list(self._tree_last)
         batch, self._tree_lines = self._tree_lines, []
         self._tree_at = now
-        return list(self.sight.on_log_lines(batch))
+        self._tree_last = list(self.sight.on_log_lines(batch))
+        return list(self._tree_last)
 
     def tick(self) -> dict:
         """One pass: the log tail (tree, detectors, wakes), the chat, the monthly offer."""
