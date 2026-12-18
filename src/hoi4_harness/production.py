@@ -18,7 +18,7 @@ player does, with civilian factories over time; nothing is built by script):
 * ``construction_level_target``: ``ai_strategy`` ``building_level_target``, "build this building
   in this state (or province) up to level N", queued before the AI's other construction.
 * ``production_target``: ``ai_strategy`` ``equipment_production_min_factories_archetype``, "keep
-  at least N factories producing this equipment family" (#330). It is how a plan sets its
+  at least N factories producing this equipment family" (#342). It is how a plan sets its
   production: the AI that runs the country assigns the factories itself and keeps them there.
   A line opened by script (``add_production_line``) is the AI's to keep or not, and in the runs
   measured with ``scripts/contested_report.py`` it removed them within days (CHI 1939: both lines,

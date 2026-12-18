@@ -52,7 +52,7 @@ technologies) so it names real ids, and steers as much as the game allows withou
 - Research, production, army, navy, air, spending and intelligence steering; production lines;
   division templates; construction and province buildings; laws, advisors, decisions; occupation
   laws; AI directives, postures, front and region orders.
-- **Production** (#330): `production_target {equipment, factories}` keeps at least that many
+- **Production** (#342): `production_target {equipment, factories}` keeps at least that many
   factories on the equipment's family through the AI's own `equipment_production_min_factories_archetype`
   strategy (docs/features/production.md), so the AI that runs production keeps them there.
   `set_production` cannot be in a plan (it edits a line on the production screen; a plan has none),

@@ -41,7 +41,7 @@ def test_there_are_57_kinds_and_every_one_is_a_tool():
     # prefer_special_project. air_mission (9a) and recruit_operative, unlock_mio_trait,
     # attach_mio_policy (9b) left CANNOT_DO when they became real orders.
     # set_production left (#330): a plan can never compile it; add_production_line stays, and
-    # production_target (#330) is how a plan sets production.
+    # production_target (#342) is how a plan sets production.
     assert len(tools.kinds(include_refused=True)) == 57
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}

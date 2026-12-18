@@ -73,7 +73,7 @@ ACTIONS = (
 # set_production is not offered: it is planned against a probe state with no factories, so in a
 # plan it is always refused ("0 free"). A plan sets production with production_target
 # (production.py: the AI's own min-factories strategy, which it keeps), not add_production_line,
-# whose lines the AI removed within days in every measured run (#330).
+# whose lines the AI removed within days in every measured run (#342).
 #: Descriptions that fit a plan better than the console catalog's (the prompt and the plan tools).
 DESCRIPTIONS = {
     "add_production_line": (
@@ -85,7 +85,7 @@ DESCRIPTIONS = {
         "so give the rule no every_weeks. factories is the number requested; the line gets the "
         "factories that are free."),
 }
-#: Orders a plan cannot hold, and what to use instead (the refusal says so, #330).
+#: Orders a plan cannot hold, and what to use instead (the refusal says so, #342).
 INSTEAD = {
     "set_production": ("use production_target (equipment, factories): the AI that runs your "
                        "production keeps that many factories on the equipment's family. "
