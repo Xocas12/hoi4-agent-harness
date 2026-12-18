@@ -460,3 +460,36 @@ def test_363_prompt_quotes_latest_line_and_own_last_line(tmp_path, monkeypatch):
         end = text[text.rindex("The latest line to answer"):]
         assert end.startswith('The latest line to answer, from the person (playing POL): "?"'), role
         assert "yeah barbarossa's real, moscow by winter" in end and "status update" in end, role
+
+
+def test_362_unreadable_log_keeps_the_last_log_date(tmp_path, monkeypatch):
+    """A failed read of game.log must not drop back to the tick's date, weeks behind at speed 5:
+    the initiative takes a date before ``checked`` for a reload and wipes its budget."""
+    w = World(tmp_path, monkeypatch, person="POL", llm=())
+    news = Dated("1940-07-26")
+    news.path = _game_log(tmp_path / "game.log", "1940-07-26", "1940-10-14")
+    ger = w.responder("GER", news=news)
+    ger.queue_speak(["it has been a while"])
+    ger.run_pending_speak()
+    sent = list(ger.initiative.sent)
+    monkeypatch.setattr(responder_mod, "log_date", lambda path: None)   # the game holds the file
+    assert ger._now_date() == "1940-10-14"
+    ger.initiative.due(ger._now_date())
+    assert ger.initiative.checked == ini.game_day("1940-10-14") and ger.initiative.sent == sent
+
+
+def test_363_plan_job_line_the_person_asked_for_is_own(tmp_path, monkeypatch):
+    """A plan job the person asked for may write to them, but its line is the country's own: it
+    never clears what the chat turn owes the person."""
+    w = World(tmp_path, monkeypatch, person="POL", llm=())
+
+    def plan(text, session, **_):
+        return {"rules": [], "summary": "hold",
+                "messages": [{"to": "person", "text": "orders are in, panzers move on kiev"}]}
+
+    ger = w.responder("GER", quiet, plan, initiative=Initiative("GER", None, gap_s=0))
+    ger.queue_plan("the person asked for a look", reply_to=["person"])
+    result = ger.run_pending_job()
+    assert [m.message.to for m in result.sent] == ["person"]
+    line = [m for m in w.log.messages() if m.frm == "GER" and m.to == "person"][-1]
+    assert line.own and line.reply_to is None

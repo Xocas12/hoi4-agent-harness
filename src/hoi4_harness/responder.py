@@ -814,7 +814,15 @@ class Responder:
         """The game date at this moment (#350): game.log's newest stamp, not the date of the last
         tick, which stands still for the 30-60 s a chat turn takes. Written to game_date.json
         too, so a line the person posts meanwhile gets it."""
-        date = (log_date(self._game_log()) if self._game_log() else None) or self._date()
+        date = log_date(self._game_log()) if self._game_log() else None
+        if date:
+            self._log_date_seen = date
+        else:
+            # A read that failed (the game holding the file, a half-written tail) keeps the last
+            # date read from the log rather than fall back to the tick's, which can be weeks
+            # behind at speed 5: the initiative reads a date before ``checked`` as a reload and
+            # starts its budget over (#362).
+            date = getattr(self, "_log_date_seen", None) or self._date()
         try:
             self.chat.log.set_game_date(date, game_log=self._game_log())
         except (AttributeError, OSError):
@@ -1249,7 +1257,10 @@ class Responder:
         # through here, and only a line the channel really sent uses up the budget.
         with self.initiative.lock:
             kept, held = self.initiative.admit(messages or [], date, replies_to)
-            marks = None if reply_ids is None else {p: reply_ids.get(p) for p in replies_to}
+            # Only a party ``reply_ids`` names is answered: a plan job passes its ``reply_to``
+            # for the budget but ``{}`` here, so its line to the person is still its own.
+            marks = None if reply_ids is None else {p: reply_ids[p] for p in replies_to
+                                                    if p in reply_ids}
             sent, refused = self._send(kept, date, marks)
             self.initiative.record([s.message.to for s in sent], date, replies_to)
         refused += [Refused(to, text, reason) for to, text, reason in held] + voiced
