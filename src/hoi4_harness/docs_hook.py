@@ -259,11 +259,20 @@ def wait_for_rewrite(path: Path, *, clock: Callable[[], float], sleep: Callable[
 # --- the helper ------------------------------------------------------------------------------------
 
 
+#: ``python -c`` program that puts ``argv[1]`` first on ``sys.path`` and runs this module from
+#: there: the helper imports the checkout that launched it, whatever its working directory,
+#: PYTHONPATH or installed copy (an editable install of an older checkout, 12-17).
+HELPER_BOOT = ("import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
+               "runpy.run_module('hoi4_harness.docs_hook',run_name='__main__',alter_sys=True)")
+
+
 def helper_argv(python: str | Path, *, docs: Path, status: Path, game_dir: Path, args: Sequence[str],
-                rewrite_timeout_s: float = REWRITE_TIMEOUT_S) -> list[str]:
-    """The helper's command line (the rig starts it detached, with no console)."""
-    return [str(python), "-m", "hoi4_harness.docs_hook", "run", "--docs", str(docs),
-            "--status", str(status), "--game-dir", str(game_dir),
+                rewrite_timeout_s: float = REWRITE_TIMEOUT_S, src: Path | None = None) -> list[str]:
+    """The helper's command line (the rig starts it detached, with no console). With ``src`` (a
+    checkout's ``src`` folder) the helper runs that checkout's copy of this module."""
+    head = ([str(python), "-c", HELPER_BOOT, str(src)] if src is not None
+            else [str(python), "-m", "hoi4_harness.docs_hook"])
+    return [*head, "run", "--docs", str(docs), "--status", str(status), "--game-dir", str(game_dir),
             "--rewrite-timeout", f"{rewrite_timeout_s:g}", "--", *args]
 
 

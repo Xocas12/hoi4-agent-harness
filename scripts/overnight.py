@@ -1488,8 +1488,10 @@ class _GameRun:
         status.parent.mkdir(parents=True, exist_ok=True)
         self.status_path = status
         python = docs_hook.helper_python(sys.executable)
+        # src: the helper imports this checkout, not an installed copy of another one.
         argv = docs_hook.helper_argv(python, docs=self.rig.docs, status=status,
-                                     game_dir=getattr(self.ops, "game_dir", DEFAULT_GAME_DIR), args=args)
+                                     game_dir=getattr(self.ops, "game_dir", DEFAULT_GAME_DIR), args=args,
+                                     src=REPO / "src")
         helper = self.ops.launch_hook(argv)
         if not helper:
             self.refused = "Windows did not start the hook helper"

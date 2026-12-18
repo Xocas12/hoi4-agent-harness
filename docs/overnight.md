@@ -94,8 +94,10 @@ and the launcher's `gameDataPath`; it finds its user folder through shell32's
 - the rig keeps `<rig>/docs`, holding one junction, `Paradox Interactive/Hearts of Iron IV` ->
   `<rig>/hoi4user` (made by `build` and before every hooked launch; an existing real folder or a
   junction elsewhere is refused, never deleted);
-- the launch starts a helper, `pythonw -m hoi4_harness.docs_hook run`, through WMI (no console,
-  not in this process tree) and books it in `pids.json` with role `hook`. The helper spawns
+- the launch starts a helper, `docs_hook run` under `pythonw`, through WMI (no console, not in
+  this process tree) and books it in `pids.json` with role `hook`. The helper imports the
+  launching checkout's `src` (put first on its `sys.path` by its command line), so a rig started
+  from any worktree hooks with that worktree's code, never an installed copy. The helper spawns
   hoi4.exe suspended with Frida, attaches an interceptor that rewrites the out buffer to
   `<rig>/docs` when `csidl & 0xff == 5` and the call succeeded, and only then resumes it. Every
   call is logged to `<rig>/hook/status-<time>.jsonl`; `SHGetFolderPathA` and

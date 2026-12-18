@@ -78,6 +78,8 @@ OWN_TOLERANCE = 0.05
 #: A tree whose INDEX is older than this many game hours than the log is stale.
 FRESH_HOURS = 24
 QUIZ_MODEL = "haiku"
+#: A failed install shows this many last lines of each responder's output.
+RESPONDER_TAIL = 15
 QUIZ_DEADLINE_S = 300.0
 QUIZ_MAX_TURNS = 16
 
@@ -916,13 +918,20 @@ def refresh_mod(rig: ov.Rig, repo_mod: Path | None = None) -> list[str]:
     return changed
 
 
+def responder_out(rig: ov.Rig, tag: str) -> Path:
+    """Where a responder's stdout and stderr go (overnight.start_responder)."""
+    return rig.evidence / f"baked-{tag.upper()}.out"
+
+
 def responders_alive(rig: ov.Rig, ops) -> list[int]:
     return [r["pid"] for r in ov.PidBook(rig.pids).live("responder") if ops.image_of(r["pid"])]
 
 
 def _night(rig: ov.Rig, ops, tags: Sequence[str], person: str | None, args, log) -> ov.Night:
     ns = argparse.Namespace(responder=[f"{t}:{person or 'none'}" for t in tags], live_channel=True,
-                            until=None, game_dir=args.game_dir, spend_cap_usd=args.spend_cap_usd)
+                            until=None, game_dir=args.game_dir, spend_cap_usd=args.spend_cap_usd,
+                            chat_model=getattr(args, "chat_model", ov.CHAT_MODEL),
+                            plan_model=getattr(args, "plan_model", ov.PLAN_MODEL))
     return ov.Night(rig, ops, ns, [], log=log)
 
 
@@ -968,10 +977,20 @@ def install(rig: ov.Rig, ops, args, *, real_user: Path, log: Callable[[str], Non
     log(f"live-check: mod refreshed ({len(changed)} file(s) differed); start save {name}")
     night = _night(rig, ops, tags, person, args, log)
     night.start_responders()
+    log("live-check: responder output in " + ", ".join(str(responder_out(rig, t)) for t in tags))
     not_ready = night.wait_responders(args.ready_s)
     problems = night.install_problems()
     if not_ready or problems:
+        # wait_responders already showed the output of each responder that died; show the rest
+        # (still starting, or running but its plan not installed) before they are stopped.
+        shown = set(night.responders_gone())
         night.book.kill_all(ops, roles=["responder"])
+        for tag in tags:
+            if tag.upper() in shown:
+                continue
+            out = responder_out(rig, tag)
+            log(f"live-check: responder {tag.upper()} output {out}, last lines:\n"
+                f"{ov._tail(out, RESPONDER_TAIL) or '(no output)'}")
         log(f"live-check: responders not ready {not_ready}; install problems {problems}: responders "
             "stopped, nothing launched")
         return 2
@@ -1164,6 +1183,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--save", type=Path, action="append",
                        help="only for a rig not built yet: its start save(s)")
         p.add_argument("--ready-s", type=float, default=ov.RESPONDER_READY_S)
+        ov._model_args(p)
 
     def launch_opts(p):
         install_opts(p)

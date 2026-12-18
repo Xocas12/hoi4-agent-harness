@@ -269,7 +269,7 @@ def test_p1_under_the_hook_passes_books_the_helper_and_kills_the_game_first(tmp_
     result = ov.run_probe("p1", rig, ops, real_user=real_user, cap_s=60, poll_s=5, log=lambda _: None)
     assert result.result == "PASS", result.reason
     argv = ops.hook_argv[0]
-    assert argv[1:4] == ["-m", "hoi4_harness.docs_hook", "run"]
+    assert argv[1:5] == ["-c", docs_hook.HELPER_BOOT, str(ov.REPO / "src"), "run"]      # this checkout
     assert Path(argv[argv.index("--docs") + 1]) == rig.docs
     game_args = argv[argv.index("--") + 1:]
     assert f"-userdir={rig.user.as_posix()}" in game_args and "-nosound" in game_args
