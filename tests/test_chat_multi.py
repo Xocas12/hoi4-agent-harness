@@ -73,8 +73,9 @@ def test_a_cut_message_is_marked_and_logged(tmp_path, caplog):
     log = ChatLog(tmp_path / "chat.jsonl")
     with caplog.at_level(logging.WARNING, logger="hoi4_harness.chat"):
         m = log.post("SOV", "person", "word " * 1000)
-    assert len(m.text) == MAX_CHARS and m.text.endswith(ELLIPSIS) and m.cut
-    assert "cut from 4999 to 2000" in caplog.text
+    # Cut at a word (#338: never inside one), marked and logged.
+    assert len(m.text) <= MAX_CHARS and m.text.endswith(" word" + ELLIPSIS) and m.cut
+    assert "cut from 4999 characters" in caplog.text
     raw = json.loads((tmp_path / "chat.jsonl").read_text(encoding="utf-8"))
     assert raw["cut"] is True
     short = log.post("SOV", "person", "x" * 1500)    # 800 used to cut this

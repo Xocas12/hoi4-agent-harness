@@ -124,7 +124,8 @@ class ClaudeSession:
                  cli: str | Sequence[str] | None = None, allowed_tools: Sequence[str] | None = None,
                  max_context_tokens: int = MAX_CONTEXT_TOKENS, interrupt_grace_s: float = 3.0,
                  popen: Callable[..., subprocess.Popen] | None = None,
-                 log: Callable[[str], None] | None = None, spend=None, label: str = ""):
+                 log: Callable[[str], None] | None = None, spend=None, label: str = "",
+                 thinking: bool = True):
         from ...spend import Ledger
 
         #: The run's shared spend cap (spend.py; HOI4_SPEND_CAP_USD): a spent cap answers every
@@ -135,6 +136,10 @@ class ClaudeSession:
         #: and a plan session, on different models, and the bare model name read as a per-country
         #: difference on 12-17 (#321).
         self.label = label
+        #: False: the model answers without extended thinking (``MAX_THINKING_TOKENS=0``). Haiku
+        #: thought for 10 to 20 s before a one-line chat reply even at ``--effort low`` (12-18
+        #: measurement, #338); without it the same reply took 1.6 to 2.2 s.
+        self.thinking = thinking
         self.system_file = Path(system_file) if system_file else None
         self.cwd = Path(cwd) if cwd else None
         self.tools = list(tools)
@@ -206,7 +211,9 @@ class ClaudeSession:
         # MCP tools are deferred behind ToolSearch by default, and ToolSearch is not among the
         # session's tools: live 12-16 the model never saw mcp__hoi4__* and claimed it had called
         # them. With tool search off they are in the tool list from the first turn.
-        extra = {"ENABLE_TOOL_SEARCH": "false"} if self.mcp_config is not None else None
+        extra = {"ENABLE_TOOL_SEARCH": "false"} if self.mcp_config is not None else {}
+        if not self.thinking:
+            extra["MAX_THINKING_TOKENS"] = "0"
         kwargs = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                       cwd=str(self.cwd) if self.cwd else None, env=clean_env(extra), bufsize=0)
         if sys.platform == "win32":
@@ -265,6 +272,22 @@ class ClaudeSession:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 pass
+
+    def warm(self) -> bool:
+        """Start the process now if it is not running (and do the rebuilds due first), so the
+        next ``ask`` does not wait for the CLI to open: 24 to 30 s with an MCP server, more than a
+        chat turn's deadline (12-18, #338). Never waits: a turn in progress is left alone. True
+        when it started a process."""
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            self._settle()
+            if self.alive:
+                return False
+            self.start()
+            return True
+        finally:
+            self._lock.release()
 
     def kill(self) -> None:
         proc, self.proc = self.proc, None

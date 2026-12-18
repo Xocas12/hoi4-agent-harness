@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +53,36 @@ CONTEXT_CHARS = 200
 FACTION = "faction:"
 #: A lock older than this is a crashed writer's, and is broken.
 LOCK_STALE_SECONDS = 10.0
+#: ``game_date.json`` beside the chat file: the game date the responders last read from the log.
+#: A line posted with no date (the person's, from the chat command, window or overlay) is stamped
+#: with it, so every line carries the game date at sending (#338: the person's lines had none).
+GAME_DATE_FILE = "game_date.json"
+
+
+def _day(date) -> int | None:
+    """A game date ("1939-08-16", "1939.8.16.12") as a comparable day number, or None."""
+    parts = re.findall(r"\d+", str(date or ""))
+    if len(parts) < 3:
+        return None
+    year, month, day = (int(x) for x in parts[:3])
+    return year * 400 + month * 32 + day if 1 <= month <= 12 else None
+
+
+def cut_text(text: str, limit: int = MAX_CHARS) -> str:
+    """``text`` cut to at most ``limit`` characters at a boundary a reader expects: the last whole
+    sentence when one ends in the last half, else the last whole word plus an ellipsis. Never in
+    the middle of a word (12-18: a 2,000-character line ended "...g"). Short text is unchanged."""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    ends = [m.end() for m in re.finditer(r"[.!?…](?:[\"')\]]*)(?=\s)", text[:limit + 1])]
+    if ends and ends[-1] >= limit // 2:
+        return text[:ends[-1]].rstrip()
+    room = text[:limit - len(ELLIPSIS)]
+    space = room.rfind(" ")
+    if space >= limit // 2:
+        room = room[:space]
+    return room.rstrip(" ,;:-–—") + ELLIPSIS
 
 
 def default_path() -> Path:
@@ -217,6 +248,7 @@ class ChatLog:
         self.path = Path(path) if path else default_path()
         self.clock = clock
         self._cache = None
+        self._date_written: str | None = None
 
     def messages(self) -> list[Message]:
         """Every whole record, oldest first. The parse is cached by the file's size and time, and
@@ -270,9 +302,9 @@ class ChatLog:
         frm, to = _norm(frm), _norm(to)
         cut = False
         if len(text) > MAX_CHARS:
-            log.warning("chat: a message from %s to %s was cut from %d to %d characters",
-                        frm, to, len(text), MAX_CHARS)
-            text, cut = text[:MAX_CHARS - 1].rstrip() + ELLIPSIS, True
+            log.warning("chat: a message from %s to %s was cut from %d characters",
+                        frm, to, len(text))
+            text, cut = cut_text(text, MAX_CHARS), True
         record_members: tuple[str, ...] = ()
         if to.startswith(FACTION):
             if members is None:
@@ -297,11 +329,45 @@ class ChatLog:
                 reason = check(self.messages())
                 if reason:
                     raise PolicyRefusal(reason)
+            record["date"] = self._stamp(frm, date)
             record["id"] = _last_id(self.path) + 1
             record["ts"] = self.clock()
             with self.path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
         return _record(record)
+
+    @property
+    def game_date_path(self) -> Path:
+        return self.path.parent / GAME_DATE_FILE
+
+    def set_game_date(self, date: str | None) -> None:
+        """The game date the responders read from the log now (written when it changes)."""
+        if not date or date == self._date_written:
+            return
+        try:
+            _atomic_write(self.game_date_path, json.dumps({"date": date, "ts": self.clock()}))
+            self._date_written = date
+        except OSError:
+            pass
+
+    def game_date(self) -> str | None:
+        row = _read_json(self.game_date_path, {})
+        date = row.get("date") if isinstance(row, dict) else None
+        return str(date) if date else None
+
+    def _stamp(self, frm: str, date: str | None) -> str | None:
+        """The date a line is stamped with (under the chat lock): the sender's game date, or the
+        harness's for a line that came with none, and never earlier than the sender's last line.
+        On 12-18 a reply was stamped 08-16 after a line sent on 08-22."""
+        date = date or self.game_date()
+        last = None
+        for m in reversed(self.messages()):
+            if m.frm == frm and _day(m.date) is not None:
+                last = m.date
+                break
+        if last is not None and (_day(date) is None or _day(date) < _day(last)):
+            return last
+        return date
 
     def visible_to(self, party: str, spectate: bool = False, person_tags=()) -> list[Message]:
         """What ``party`` reads, under multiplayer fog.
