@@ -942,6 +942,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception)
     responder.start_perception()
+    # #361: the chat turn on its own thread, so a reply never waits for a long tick.
+    responder.start_chat()
     to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"
     say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
     with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):

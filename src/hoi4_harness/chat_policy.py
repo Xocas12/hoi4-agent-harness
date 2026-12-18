@@ -14,7 +14,11 @@ restart of any process and two responders agree on it without talking.
   plan revised). Two LLMs that only talk stop after three lines; time or a deed opens the floor.
 * **Credits.** At most DAILY_CREDITS lines per country in the window. A reply to the person is
   exempt (a country always answers the human): a line to the person while the person has a line
-  to that country it has not answered yet. An unprompted line to the person counts.
+  to that country it has not answered yet. An unprompted line to the person counts, and it does
+  not answer for the reply (#363): a line the chat log marks ``own`` (a speak turn's, a plan
+  job's) never clears what the country owes the person. On 12-18 a plan job's line went out
+  right after the person's question, was taken for the answer, and the real answer was refused
+  with the daily limit.
 * **Repeats.** A line nearly identical (ratio above REPEAT_RATIO, normalised text) to the
   sender's previous line to the same recipient is refused.
 * **Wakes.** Global lines wake nobody; direct and faction lines do, except an LLM's bare
@@ -155,12 +159,14 @@ class Policy:
 
     def replies_to_person(self, sender: str, history) -> tuple[set[int], bool]:
         """``(ids, owes)``: the ids of ``sender``'s lines to the person that answered a line of the
-        person's, and whether the person has a line to ``sender`` still unanswered."""
+        person's, and whether the person has a line to ``sender`` still unanswered. A line marked
+        ``own`` (the sender started it) is never a reply (#363); an unmarked line (an older chat
+        file, a sender that does not mark) is read as before."""
         sender, replies, owes = _norm(sender), set(), False
         for m in history:
             if self._asked_by_person(m, sender):
                 owes = True
-            elif m.frm == sender and m.to == "person" and owes:
+            elif m.frm == sender and m.to == "person" and owes and not getattr(m, "own", False):
                 replies.add(m.id)
                 owes = False
         return replies, owes
@@ -184,9 +190,10 @@ class Policy:
                    and m.id not in self.exempt and self.in_window(m, game_date, now))
 
     def check(self, sender: str, to: str, text: str, game_date: str | None = None,
-              history=None) -> tuple[bool, str]:
+              history=None, own: bool = False) -> tuple[bool, str]:
         """``history``: the chat as read under the chat lock (``ChatLog.post``'s ``check``);
-        None reads it now."""
+        None reads it now. ``own``: the line is one the sender started, not a reply, so it gets
+        no reply exemption even while the person is owed one (#363)."""
         sender, to = _norm(sender), _norm(to)
         if sender == "person":
             return True, ""
@@ -197,7 +204,7 @@ class Policy:
                 > REPEAT_RATIO:
             reason = (f"repeat: nearly the same as your last line to {to} (#{previous[-1].id}); "
                       "say something new or nothing")
-        elif not (to == "person" and self.replies_to_person(sender, history)[1]) and \
+        elif not (to == "person" and not own and self.replies_to_person(sender, history)[1]) and \
                 self.day_count(sender, game_date, history) >= self.daily_credits:
             reason = (f"daily limit: {self.daily_credits} lines per {self._window_text()} "
                       "(replies to the person do not count); wait")

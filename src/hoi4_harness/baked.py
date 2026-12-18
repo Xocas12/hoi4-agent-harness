@@ -1634,6 +1634,11 @@ class GameNews:
         self.volunteers = week
 
     def read(self) -> list[str]:
+        return [text for _date, text in self.read_dated()]
+
+    def read_dated(self) -> list[tuple[str | None, str]]:
+        """``read()`` with each note's game date: the stamp of the line it came from (#362: an
+        undated note waited months for a speak turn and read as current news)."""
         if self.path is None:
             return []
         try:
@@ -1647,7 +1652,8 @@ class GameNews:
         except OSError:
             self.lines = []
             return []
-        notes = []
+        notes: list[str] = []
+        dated: list[tuple[str | None, str]] = []
         self.lines = chunk.decode("utf-8", "replace").splitlines()
         for line in self.lines:
             stamp = _STAMP.match(line)
@@ -1681,7 +1687,8 @@ class GameNews:
                 notes += hooks.notes(line, self.tag)
             if self._week_date is not None and stamp and self.date != self._week_date:
                 self._close_week(notes)
-        return notes
+            dated += [(self.date, n) for n in notes[len(dated):]]
+        return dated
 
 
 #: Real seconds between two offers to speak first, and in-game months of quiet that are news.
@@ -1707,15 +1714,71 @@ def time_to_speak(notes: list[str], month: tuple[int, int], last_month: tuple[in
 NOTES_SHOWN = 30
 
 
-def since_you_looked(notes: list[str] | None) -> str:
+#: A war line one actor repeats against many countries on one day (a mass declaration).
+_WAR_LINE = re.compile(r"^war: (?P<a>[A-Z0-9]{3}) (?P<verb>entered a war against|declared war on) "
+                       r"(?P<b>[A-Z0-9]{3})$")
+#: That many or more such lines from one actor on one date are one event.
+COLLAPSE_AT = 3
+
+
+def _pair(item) -> tuple[str | None, str]:
+    if isinstance(item, (tuple, list)) and len(item) == 2:
+        return item[0], str(item[1] or "")
+    return None, str(item or "")
+
+
+def collapse_wars(items) -> list:
+    """One line for a mass declaration (#362): COLLAPSE_AT or more "war: A entered a war against
+    X" (or "declared war on") lines with the same actor and date become "war: A entered wars
+    against 22 countries (ENG, FRA, POL, ...)", where the first of them stood. ``items``:
+    ``(date, text)`` pairs or strings; the result has the same shape. On 12-18 Italy's and its
+    subjects' 88 declarations of one April week filled the speak prompt's 30 news slots."""
+    items = list(items or [])
+    groups: dict[tuple, list[str]] = {}
+    for item in items:
+        date, text = _pair(item)
+        if m := _WAR_LINE.match(text):
+            groups.setdefault((date, m["a"], m["verb"]), []).append(m["b"])
+    out, done = [], set()
+    for item in items:
+        date, text = _pair(item)
+        m = _WAR_LINE.match(text)
+        key = (date, m["a"], m["verb"]) if m else None
+        if key is None or len(groups[key]) < COLLAPSE_AT:
+            out.append(item)
+            continue
+        if key in done:
+            continue
+        done.add(key)
+        others = list(dict.fromkeys(groups[key]))
+        verb = "entered wars against" if m["verb"].startswith("entered") else "declared war on"
+        shown = ", ".join(others[:4]) + (", ..." if len(others) > 4 else "")
+        line = f"war: {m['a']} {verb} {len(others)} countries ({shown})"
+        out.append((date, line) if isinstance(item, (tuple, list)) else line)
+    return out
+
+
+def dated_text(item) -> str:
+    """A news line or reason with its game date in front, ``[1940-10-09] war: ...`` (#362)."""
+    date, text = _pair(item)
+    day = re.findall(r"\d+", str(date or ""))
+    if len(day) >= 3:
+        return f"[{int(day[0]):04d}-{int(day[1]):02d}-{int(day[2]):02d}] {text}"
+    return text
+
+
+def since_you_looked(notes) -> str:
     """The news since the last prompt: wars first, then the rest, each newest first, up to
-    NOTES_SHOWN (live 12-16 the prompt kept the 30 oldest)."""
+    NOTES_SHOWN (live 12-16 the prompt kept the 30 oldest). ``notes``: strings or ``(date,
+    text)`` pairs; a dated one is shown with its date, and a mass declaration is one line."""
     if not notes:
         return ""
-    wars = [n for n in notes if n.startswith("war:")][::-1]
-    chosen = (wars + [n for n in notes if not n.startswith("war:")][::-1])[:NOTES_SHOWN]
+    notes = collapse_wars(notes)
+    wars = [n for n in notes if _pair(n)[1].startswith("war:")][::-1]
+    chosen = (wars + [n for n in notes if not _pair(n)[1].startswith("war:")][::-1])[:NOTES_SHOWN]
     more = len(notes) - len(chosen)
-    return ("Since you last looked (wars first, newest first): " + "; ".join(chosen)
+    return ("Since you last looked (wars first, newest first): "
+            + "; ".join(dated_text(n) for n in chosen)
             + (f"; and {more} older" if more else "") + ".")
 
 

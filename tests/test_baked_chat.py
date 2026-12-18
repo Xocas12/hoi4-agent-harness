@@ -358,7 +358,8 @@ def test_headless_session_two_llms_and_a_person(tmp_path, monkeypatch):
     # would buy nothing) and keeps the war for its next turn to speak first (#323)
     for r in (sov, ger):
         offers = [p for p in r.speak_session.prompts if "declared war" in p]
-        assert len(offers) == 1 or (offers == [] and any("declared war" in k for k in r.pending_key))
+        # pending_key holds (game date, text) pairs since #362
+        assert len(offers) == 1 or (offers == [] and any("declared war" in k[1] for k in r.pending_key))
         if offers:
             assert (r.tag, "global", f"{r.tag} will defend itself.") in w.lines()
     assert any("declared war" in p for r in (sov, ger) for p in r.speak_session.prompts)
