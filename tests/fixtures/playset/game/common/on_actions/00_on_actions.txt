@@ -43,4 +43,7 @@ on_actions = {
 	on_assume_faction_leadership = { }
 	on_leave_faction = { }
 	on_coup_succeeded = { }
+	# The conference hook of #394 (llm_bridge_on_actions.txt); vanilla 1.20 defines it in
+	# 05_lar, 12_wuw, 14_sea and 16_taog.
+	on_before_peace_conference_start = { }
 }

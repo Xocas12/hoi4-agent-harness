@@ -52,6 +52,14 @@ state line on every tick (see "Telemetry cadence" below), and the reader keeps a
 `n` of them arrived: see
 [unit-orders.md](unit-orders.md).
 
+Peace conferences (#394, `llm_bridge_on_actions.txt`): `evt` kind 39
+(`on_before_peace_conference_start`), 34 (started) and 35 (ended), each with ROOT a winner as `tag`
+and FROM a loser as `other`, only when a harness country is one of the two. The three hooks also
+count every call, every country's, in `global.llmb_pc_before/_started/_ended`, and once any of the
+three is above 0 each harness country prints them weekly:
+`LLMB|v5|pcn|tag=GER|before=8|started=8|ended=8`. A conference opens only when a whole war ends; a
+capitulation does not open one (rehearsal 5 had eight and no conference line).
+
 Rules the parser holds to, all of them tested in
 [`tests/test_logtail.py`](../tests/test_logtail.py):
 

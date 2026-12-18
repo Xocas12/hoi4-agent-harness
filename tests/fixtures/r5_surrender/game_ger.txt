@@ -1,0 +1,24 @@
+[14:48:57][1939.08.30.24]: LLMB|v5|war|tag=GER|enemy=ENG|divs=57|border=0|surr=0
+[14:49:04][1939.09.03.24]: LLMB|v5|state|date= 24:00, 3 September, 1939|tag=GER|pp=56.27052|stab=86.344|ws=92.319|civ=91|mil=75|doc=14|owned=170|mp=2745609|ai=1|techs=90|built_civ=0|built_mil=0|built_dock=0|built_infra=0|fuel_k=344.48196|max_fuel_k=427|convoys=96|cthreat=0|mp_k=2745.609|cas_k=1.021|cp=17.36491|avail_civ=0|cstates=35|ostates=1|rslots=5|surr=0.025
+[14:49:04][1939.09.03.24]: LLMB|v5|war|tag=GER|enemy=ENG|divs=57|border=0|surr=0
+[14:49:04][1939.09.03.24]: LLMB|v5|war|tag=GER|enemy=POL|divs=64|border=1|surr=8.563
+[14:49:04][1939.09.03.24]: LLMB|v5|war|tag=GER|enemy=BRM|divs=4|border=0|surr=0
+[14:49:04][1939.09.03.24]: LLMB|v5|divend|tag=GER|n=18
+[15:02:20][1941.05.26.24]: LLMB|v5|state|date= 24:00, 26 May, 1941|tag=GER|pp=92.45353|stab=100|ws=100|civ=149|mil=160|doc=25|owned=456|mp=444605|ai=1|techs=121|built_civ=0|built_mil=64|built_dock=0|built_infra=0|fuel_k=763.46285|max_fuel_k=956.5|convoys=1004|cthreat=0.327|mp_k=444.605|cas_k=258.641|cp=22.24399|avail_civ=0|cstates=89|ostates=55|rslots=5|surr=0
+[15:02:20][1941.05.26.24]: LLMB|v5|war|tag=GER|enemy=ENG|divs=99|border=0|surr=0
+[15:02:20][1941.05.26.24]: LLMB|v5|war|tag=GER|enemy=SOV|divs=265|border=1|surr=0
+[15:02:20][1941.05.26.24]: LLMB|v5|war|tag=GER|enemy=POL|divs=0|border=0|surr=100
+[15:02:20][1941.05.26.24]: LLMB|v5|war|tag=GER|enemy=BRM|divs=9|border=0|surr=0
+[15:02:20][1941.05.26.24]: LLMB|v5|divend|tag=GER|n=16
+[15:03:13][1941.06.30.24]: LLMB|v5|state|date= 24:00, 30 June, 1941|tag=GER|pp=17.08353|stab=100|ws=97.317|civ=152|mil=166|doc=25|owned=485|mp=448990|ai=1|techs=123|built_civ=0|built_mil=69|built_dock=0|built_infra=0|fuel_k=705.56946|max_fuel_k=1103|convoys=807|cthreat=0.45|mp_k=448.99|cas_k=358.696|cp=1.89952|avail_civ=0|cstates=100|ostates=66|rslots=5|surr=0
+[15:03:13][1941.06.30.24]: LLMB|v5|war|tag=GER|enemy=ENG|divs=101|border=0|surr=0
+[15:03:13][1941.06.30.24]: LLMB|v5|war|tag=GER|enemy=SOV|divs=308|border=1|surr=3.457
+[15:03:13][1941.06.30.24]: LLMB|v5|war|tag=GER|enemy=POL|divs=0|border=0|surr=100
+[15:03:13][1941.06.30.24]: LLMB|v5|war|tag=GER|enemy=BRM|divs=9|border=0|surr=0
+[15:03:13][1941.06.30.24]: LLMB|v5|divend|tag=GER|n=18
+[15:13:10][1942.06.30.24]: LLMB|v5|state|date= 24:00, 30 June, 1942|tag=GER|pp=23.27816|stab=93.823|ws=62.612|civ=161|mil=210|doc=25|owned=406|mp=2460726|ai=1|techs=143|built_civ=0|built_mil=103|built_dock=0|built_infra=0|fuel_k=682.71746|max_fuel_k=941.5|convoys=712|cthreat=0.066|mp_k=2460.726|cas_k=1338.632|cp=8.47382|avail_civ=0|cstates=83|ostates=49|rslots=5|surr=0
+[15:13:10][1942.06.30.24]: LLMB|v5|war|tag=GER|enemy=ENG|divs=129|border=0|surr=0
+[15:13:10][1942.06.30.24]: LLMB|v5|war|tag=GER|enemy=SOV|divs=228|border=1|surr=60.585
+[15:13:10][1942.06.30.24]: LLMB|v5|war|tag=GER|enemy=POL|divs=0|border=0|surr=100
+[15:13:10][1942.06.30.24]: LLMB|v5|war|tag=GER|enemy=BRM|divs=9|border=0|surr=23.24
+[15:13:10][1942.06.30.24]: LLMB|v5|divend|tag=GER|n=12
