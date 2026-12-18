@@ -154,7 +154,11 @@ class Timeout:
 
 @dataclass(frozen=True)
 class NotReady:
+    """Nothing was written. ``transient``: the channel may take it later (locating, paused,
+    backing off, another op pending: the order is queued, #349); False: it never will (no live
+    route, an argument outside the installed tables: the order stays a plan order)."""
     reason: str
+    transient: bool = True
 
 
 # --- encoding: int64 fixed point at the calibrated scale ---------------------------------------
@@ -1398,11 +1402,11 @@ class MemChannel:
             return NotReady(f"the live channel is {self.status()}")
         args = [int(a) for a in args] + [0] * (8 - len(args))
         if len(args) != 8:
-            return NotReady("at most 8 arguments")
+            return NotReady("at most 8 arguments", transient=False)
         # op 0 is what a retraction leaves in the op cell: never a real op
         if not 1 <= int(op) <= MAX_CELL or any(not 0 <= a <= MAX_CELL for a in args):
             return NotReady(f"op must be 1..{MAX_CELL} and arguments 0..{MAX_CELL} "
-                            "(what the mod's op tables can mean)")
+                            "(what the mod's op tables can mean)", transient=False)
         self._feed()
         if not self._watch(self.clock()) or self.state != "ready":
             return NotReady(f"the live channel is {self.status()}")
@@ -1526,8 +1530,13 @@ class Session:
     def __init__(self, mem: ProcessMemory, tags: Sequence[str], log: Callable[[], list[str]],
                  mod_dir: Path | None, run_dir: Path | None, *, clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep, cache_dir: Path | None = None,
-                 threaded: bool = False, rng: random.Random | None = None, **kw):
+                 threaded: bool = False, rng: random.Random | None = None, index=None, **kw):
         self.mem = mem
+        #: The playset index: names in an order (a state, a region) are resolved with it before
+        #: encoding (mb_ops.normalise_order, #349). Delivery sets it when it has one.
+        self.index = index
+        self.mod_dir = Path(mod_dir) if mod_dir is not None else None
+        self._tables: dict[str, tuple] = {}
         self.run_dir = Path(run_dir) if run_dir else None
         self.clock = clock
         #: One caller at a time: LiveLink's thread polls every 50 ms while the responder posts;
@@ -1621,18 +1630,43 @@ class Session:
         ch = self.channels.get(tag.upper())
         return ch.status() if ch is not None else f"not set up for {tag}"
 
-    def post(self, tag: str, op_name: str, args: dict, timeout_s: float = 30.0):
+    def tables_for(self, tag: str) -> tuple:
+        """``(tables, op table)`` of ``tag``'s install: its own file (#349) or the shared one."""
+        tag = tag.upper()
+        cache = self.__dict__.setdefault("_tables", {})
+        if tag not in cache:
+            got = (getattr(self, "tables", None), getattr(self, "op_table", None))
+            mod_dir = getattr(self, "mod_dir", None)
+            if mod_dir is not None:
+                from .mb_ops import load_installed, tables_file
+
+                if (mod_dir / tables_file(tag)).exists():
+                    try:
+                        got = load_installed(mod_dir, tag)
+                    except (OSError, ValueError):
+                        pass
+            cache[tag] = got
+        return cache[tag]
+
+    def encode(self, tag: str, op_name: str, args: dict) -> tuple[int, list[int]]:
+        """The numbers a post carries (OpError when it cannot be encoded)."""
         from .mb_ops import OpError, encode_installed
+
+        tables, op_table = self.tables_for(tag)
+        if tables is None:
+            raise OpError("no installed op tables (mb_ops.install_live was not run)")
+        return encode_installed(op_name, args, tables, op_table)
+
+    def post(self, tag: str, op_name: str, args: dict, timeout_s: float = 30.0):
+        from .mb_ops import OpError
 
         ch = self.channels.get(tag.upper())
         if ch is None:
-            return NotReady(f"no channel for {tag}")
-        if self.tables is None:
-            return NotReady("no installed op tables (mb_ops.install_live was not run)")
+            return NotReady(f"no channel for {tag}", transient=False)
         try:
-            op, numbers = encode_installed(op_name, args, self.tables, self.op_table)
+            op, numbers = self.encode(tag, op_name, args)
         except OpError as exc:
-            return NotReady(str(exc))
+            return NotReady(str(exc), transient=False)
         with self.lock:
             out = ch.post(op, numbers, timeout_s=timeout_s)
             self.write_metrics()
@@ -1643,12 +1677,13 @@ class Session:
         given, 2 a guard said no, 0 unknown op/index), NotReady or a retracted Timeout (the
         caller compiles it into the plan), or a Timeout that is not retracted (may still run:
         no fallback)."""
-        from .mb_ops import OpError, order_to_op
+        from .mb_ops import OpError, normalise_order, order_to_op
 
         try:
-            op_name, args = order_to_op(order)
+            order = normalise_order(order, getattr(self, "index", None))
+            op_name, args = order_to_op(order, self.tables_for(tag)[1])
         except OpError as exc:
-            return NotReady(str(exc))
+            return NotReady(str(exc), transient=False)
         return self.post(tag, op_name, args, timeout_s=timeout_s)
 
     def stats(self) -> dict[str, dict]:

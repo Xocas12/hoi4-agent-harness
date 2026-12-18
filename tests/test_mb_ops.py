@@ -82,7 +82,7 @@ def test_every_leaf_is_the_compiled_order_body():
     t = tables()
     text = mb_ops.dispatch_text("SOV", ops, t)
     for op in ops:
-        if op.op < 10:
+        if not 10 <= op.op <= 15:       # the v1 kinds; the #349 ops: tests/test_349_*.py
             continue
         branch = [a for a in op.args_schema if a.name != op.repeat]
         combos = 1
@@ -194,8 +194,11 @@ def test_install_and_uninstall(tmp_path):
     ops = mb_ops.core_ops(fake_body)
     written = mb_ops.install(tmp_path, ["SOV", "GER"], tables(), ops, states={"SOV": [64], "GER": [1, 2]})
     names = {p.name for p in written}
+    # #349: each country also gets its shared state-scoped bodies and its own number tables
     assert names == {"llm_bridge_mb_ops_SOV.txt", "llm_bridge_mb_ops_GER.txt",
-                     "llm_bridge_mb_dispatch_tags.txt", "llmb_mb_tables.json"}
+                     "llm_bridge_mb_sub_SOV.txt", "llm_bridge_mb_sub_GER.txt",
+                     "llm_bridge_mb_dispatch_tags.txt", "llmb_mb_tables.json",
+                     "llmb_mb_tables_SOV.json", "llmb_mb_tables_GER.json"}
     sov = (tmp_path / mb_ops.ops_file("SOV")).read_text(encoding="utf-8")
     assert '"state": "64"' in sov and '"state": "219"' not in sov
     saved = json.loads((tmp_path / mb_ops.TABLES_FILE).read_text(encoding="utf-8"))

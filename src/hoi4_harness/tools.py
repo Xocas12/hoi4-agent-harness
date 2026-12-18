@@ -208,8 +208,26 @@ def order_schema(kind: str) -> dict:
     return schema
 
 
-def _description(kind: str) -> str:
+#: What the model is told about a kind while the live channel is on (#349).
+LIVE_NOTES = {
+    "set_front_order": " Orders: push, exploit, attack, careful, probe, hold, reserve, invade, "
+                       "clear; the state by id or name.",
+    "steer_production": " id takes a category (infantry, armor, fighter, ...) or an equipment "
+                        "archetype (infantry_equipment_1 means infantry).",
+    "set_ai_directive": " While the game runs, weight is ignored: the directive has the mod's "
+                        "fixed weight.",
+    "production_target": " While the game runs the target is held at the nearest step at or "
+                         "below the number asked (1-6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, "
+                         "100, 125, 150, 200, 250, 300, and the launch plan's own numbers).",
+    "construction_target": " While the game runs the target is held at the nearest step at or "
+                           "below the number asked (as for production_target).",
+}
+
+
+def _description(kind: str, live: bool = False) -> str:
     description = _sources()[kind][0]
+    if live and kind in LIVE_NOTES:
+        description += LIVE_NOTES[kind]
     if kind == "diplomacy_act":
         description += (" (No declare_war: justify a war goal with justify_war_goal and let the "
                         "game's AI declare through set_ai_directive.)")
@@ -424,14 +442,46 @@ def _timing(live: bool) -> str:
             else "takes effect at next launch, rule checked hourly")
 
 
-def _meta_specs(tag: str) -> list[ToolSpec]:
+def timing_text(kind: str | None, *, channel_on: bool, ready: bool, conditional: bool = False) -> str:
+    """When an order (or a rule) takes effect, as the model is told: the route table's words
+    while the live channel is configured (live_routes.text), the launch otherwise."""
+    if not channel_on:
+        return _timing(False)
+    from . import live_routes
+
+    if kind is None:
+        return (live_routes.CONDITIONAL_TEXT if conditional
+                else live_routes.LIVE_TEXT if ready else live_routes.QUEUED_TEXT)
+    return live_routes.text(kind, conditional, ready=ready)
+
+
+def hidden_text(hidden: dict[str, str]) -> str:
+    if not hidden:
+        return ""
+    return (" Not available while the game runs: "
+            + "; ".join(f"{k} ({why})" for k, why in sorted(hidden.items())) + ".")
+
+
+def _meta_specs(tag: str, live: bool = False) -> list[ToolSpec]:
+    from . import live_routes
+
+    item = ORDER_ITEM
+    note = ""
+    if live:
+        # #349: while the live channel is configured, the kinds that cannot reach a running game
+        # are not offered (the list does not change while the channel locates: config, not state)
+        offered = [k for k in kinds() if live_routes.is_live(k)]
+        item = copy.deepcopy(ORDER_ITEM)
+        item["properties"]["name"] = {"type": "string", "enum": offered,
+                                      "description": "The order kind."}
+        note = hidden_text(live_routes.hidden(kinds()))
     return [
         ToolSpec("add_rule",
                  f"Add a rule to {tag}'s plan, or replace the rule with this id: when the condition "
                  "holds, the orders run (each order is {name, arguments}, as the order tools take "
                  "them). Every order is checked now; the rule is staged only if all of them "
                  "compile, otherwise the refusals come back for you to fix. A staged rule is not "
-                 "done: it takes effect when the game picks it up.",
+                 "done: it takes effect when the game picks it up." + note,
                  {"type": "object",
                   "properties": {"id": {"type": "string", "pattern": _RULE_ID,
                                         "description": "letters, digits and _, up to 40"},
@@ -439,7 +489,7 @@ def _meta_specs(tag: str) -> list[ToolSpec]:
                                  "every_weeks": {"type": "integer", "minimum": 1, "maximum": 52,
                                                  "description": "Run again every N weeks while the "
                                                                 "condition holds."},
-                                 "do": {"type": "array", "items": ORDER_ITEM, "minItems": 1},
+                                 "do": {"type": "array", "items": item, "minItems": 1},
                                  "why": {"type": "string"}},
                   "required": ["id", "do"], "additionalProperties": False}),
         ToolSpec("drop_rule", f"Take a rule out of {tag}'s plan by id.",
@@ -475,20 +525,25 @@ CHECK_ORDER = ToolSpec(
      "required": ["name"], "additionalProperties": False})
 
 
-def order_specs(tag: str) -> list[ToolSpec]:
+def order_specs(tag: str, live: bool = False) -> list[ToolSpec]:
     """The planner's tools: add_rule, drop_rule, plan, look, say, check_order, and one per order
-    kind (which checks and compiles the order; it does not stage it)."""
-    specs = _meta_specs(tag) + [CHECK_ORDER]
+    kind (which checks and compiles the order; it does not stage it). ``live``: the live channel
+    is configured, so the kinds with no live route are left out (live_routes)."""
+    from . import live_routes
+
+    specs = _meta_specs(tag, live) + [CHECK_ORDER]
     for kind in kinds():
-        specs.append(ToolSpec(kind, _description(kind) + " Checks the order and returns what it "
-                              "compiles to; it does not run it: put it in add_rule.",
+        if live and not live_routes.is_live(kind):
+            continue
+        specs.append(ToolSpec(kind, _description(kind, live) + " Checks the order and returns what "
+                              "it compiles to; it does not run it: put it in add_rule.",
                               order_schema(kind)))
     return specs
 
 
-def chat_specs(tag: str) -> list[ToolSpec]:
+def chat_specs(tag: str, live: bool = False) -> list[ToolSpec]:
     """The chat's tools: few, so the tool block stays small and the reply fast."""
-    return _meta_specs(tag)[:3] + [CHECK_ORDER]
+    return _meta_specs(tag, live)[:3] + [CHECK_ORDER]
 
 
 def to_mcp(specs: Iterable[ToolSpec]) -> list[dict]:
@@ -537,7 +592,8 @@ class ToolHost:
                  say_fn: Callable[[str, dict], dict] | None = None,
                  condition_fn: Callable[[object], object] | None = None,
                  live: bool | Callable[[], bool] = False, look_chars: int = 40000,
-                 log: Callable[[str], None] | None = None):
+                 log: Callable[[str], None] | None = None, channel_on: bool | None = None,
+                 rule_check: Callable[[dict], str | None] | None = None):
         self.tag = tag.upper()
         self.compile_fn = compile_fn
         self.plan_in_force = plan or {"rules": []}
@@ -546,6 +602,11 @@ class ToolHost:
         self.say_fn = say_fn
         self.condition_fn = condition_fn if condition_fn is not None else _baked_condition
         self.live = live
+        #: ``--live-channel`` is configured (#349): hidden kinds are refused and the timing text
+        #: is the route table's.
+        self.channel_on = bool(channel_on)
+        #: ``rule_check(rule) -> reason | None``: why a conditional rule cannot be held live.
+        self.rule_check = rule_check
         self.look_chars = look_chars
         self._log = log or (lambda message: None)
         self._lock = threading.Lock()
@@ -586,7 +647,7 @@ class ToolHost:
         handlers = {"add_rule": self._add_rule, "drop_rule": self._drop_rule, "plan": self._plan,
                     "look": self._look, "say": self._say, "check_order": self._check_order}
         if name in handlers:
-            meta = {s.name: s for s in _meta_specs(self.tag) + [CHECK_ORDER]}
+            meta = {s.name: s for s in _meta_specs(self.tag, self.channel_on) + [CHECK_ORDER]}
             errors = check(args, meta[name].parameters)
             if errors:
                 return Outcome(f"{name} refused: " + "; ".join(errors)
@@ -601,6 +662,13 @@ class ToolHost:
         kind, args = order["name"], order.get("arguments")
         if args is None:
             args = {}
+        if self.channel_on:
+            from . import live_routes
+
+            found = live_routes.route(kind)
+            if isinstance(found, live_routes.Hidden) and kind in _sources():
+                return False, (f"{kind} refused: not available while the game runs: "
+                               f"{found.reason}"), {"refused": True}
         if kind in _sources() and kind not in CANNOT_DO and isinstance(args, dict):
             args = coerce(args, order_schema(kind))
         errors = validate(kind, args)
@@ -626,8 +694,13 @@ class ToolHost:
         if not ok:
             self.refused.append(text)
             return Outcome(text + ". Nothing was staged.", True, data)
-        return Outcome(f"{text}. Checked only, not staged: put it in add_rule; it then "
-                       f"{_timing(self.is_live())}.", False, data)
+        return Outcome(f"{text}. Checked only, not staged: put it in add_rule; then "
+                       f"{self._when(kind)}.", False, data)
+
+    def _when(self, kind: str | None, conditional: bool = False) -> str:
+        if not self.channel_on:
+            return f"it {_timing(self.is_live())}"
+        return timing_text(kind, channel_on=True, ready=self.is_live(), conditional=conditional)
 
     def _check_order(self, args: dict) -> Outcome:
         return self._order_tool(args["name"], args.get("arguments") or {})
@@ -653,6 +726,16 @@ class ToolHost:
                            + "\nFix these and call add_rule again.", True,
                            {"refused": True, "problems": problems})
         rule = {k: args[k] for k in ("id", "when", "every_weeks", "why") if k in args}
+        conditional = bool(rule.get("every_weeks")) or rule.get("when", {"always": True}) not in (
+            {"always": True}, {}, None, [])
+        if self.channel_on and conditional and self.rule_check is not None:
+            why = self.rule_check({**rule, "do": compiled})
+            if why:
+                self.refused.append(f"rule {rid}: {why}")
+                return Outcome(f"rule {rid} refused, nothing was staged: {why}. While the game "
+                               "runs, a rule's condition is checked by the harness; use the "
+                               "conditions in reference/conditions.md.", True,
+                               {"refused": True, "problems": [why]})
         # the orders as checked; every_weeks as the whole number compile_plan demands (2.0 -> 2)
         rule["do"] = compiled
         if "every_weeks" in rule:
@@ -660,9 +743,14 @@ class ToolHost:
         self.staged[rid] = rule
         if rid in self.dropped:
             self.dropped.remove(rid)
+        if self.channel_on:
+            kinds_ = sorted({o["name"] for o in compiled})
+            when = self._when(kinds_[0] if len(kinds_) == 1 else None, conditional)
+            tail = f"\nIt is not done yet: {when}."
+        else:
+            tail = f"\nIt is not done yet: it {_timing(self.is_live())}."
         return Outcome(f"rule {rid} staged ({len(accepted)} order(s)):\n- " + "\n- ".join(accepted)
-                       + f"\nIt is not done yet: it {_timing(self.is_live())}.", False,
-                       {"staged": rid})
+                       + tail, False, {"staged": rid})
 
     def stage(self, answer: dict) -> list[Outcome]:
         """Stage a structured answer's ``rules`` and ``drop`` (CHAT_SCHEMA / PLAN_SCHEMA) through
@@ -696,6 +784,9 @@ class ToolHost:
         self.staged.pop(rid, None)
         if rid in known and rid not in self.dropped:
             self.dropped.append(rid)
+        if self.channel_on:
+            return Outcome(f"rule {rid} dropped now (live); what it already did stays.", False,
+                           {"dropped": rid})
         return Outcome(f"rule {rid} dropped; the game stops running it: it "
                        f"{_timing(self.is_live())}.", False, {"dropped": rid})
 
@@ -731,7 +822,11 @@ class ToolHost:
             lines.append("Refused this turn:\n  - " + "\n  - ".join(self.refused[-10:]))
         if plan.get("next_launch"):
             lines.append(f"Next launch: {plan['next_launch']}")
-        lines.append(f"Changes {_timing(self.is_live())}.")
+        if self.channel_on:
+            lines.append(f"Changes: {self._when(None)}; a rule with a condition or a repeat: "
+                         f"{self._when(None, True)}.")
+        else:
+            lines.append(f"Changes {_timing(self.is_live())}.")
         return Outcome("\n".join(lines), False, {"rules": len(plan.get("rules") or [])})
 
     def _look(self, args: dict) -> Outcome:
@@ -870,7 +965,9 @@ class ToolServer:
                 str(request.get("token") or ""), self.token):
             return {"text": "bad token", "is_error": True}
         if request.get("list"):
-            specs = order_specs(self.host.tag) if self.toolset == "plan" else chat_specs(self.host.tag)
+            on = self.host.channel_on
+            specs = (order_specs(self.host.tag, on) if self.toolset == "plan"
+                     else chat_specs(self.host.tag, on))
             return {"tools": to_mcp(specs)}
         outcome = self.host.call(str(request.get("name") or ""), request.get("arguments"))
         return {"text": outcome.text, "is_error": outcome.is_error}

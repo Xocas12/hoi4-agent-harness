@@ -1,0 +1,410 @@
+"""Rules with a condition or a repeat, in a running game (#349).
+
+A rule in the plan the game read at launch runs in the mod (baked.compile_plan, every game hour).
+A rule the model adds or changes later cannot: the mod's files are read only at launch. While the
+live channel is on, such a rule is held here and judged by the harness, and its orders go out
+through the live queue (live_queue) when it fires. It also goes into the plan, marked
+``"live": true``, so a relaunch carries it (the mod then runs it, and this file is reset).
+
+Ownership, so no rule fires twice: at install (a fresh launch) ``live_rules.json`` is reset and
+the launched rule ids recorded; a launched rule is never evaluated here. Dropping a launched rule
+posts op 26 (``plan_off``), which sets the flag its compiled limit checks.
+
+Where each condition's value comes from:
+
+* ``after``, ``before``: the game hour of the newest line stamp (perception);
+* ``pp_over``, ``stability_over``, ``war_support_over``: the country's own ``state`` line
+  (perception.TRACKED: own numbers, no fog question);
+* ``at_war``, ``at_war_with``, ``war_between``, ``capitulated``, ``exists``, ``faction_with``,
+  ``controls_state``, ``focus_done``, ``surrender_over``: op 25 (``cond``) asks the game, which
+  answers true (ok=1) or false (ok=2) for that one condition (baked.trigger's text).
+
+``all``, ``any`` and ``not`` combine in three values (true, false, unknown); a rule fires only on
+true. A probe goes out only for an unknown condition that decides the result, at most one per
+rule per game hour and :data:`PROBES_PER_DAY` per game day across all rules, and only after a
+line that may have changed it (an ``evt`` line: war, capitulation, annexation, faction, focus; a
+``ctl`` line for the state) or once every :data:`RECHECK_HOURS` game hours as a backstop.
+
+Fog: the harness learns only true or false for conditions in the vetted ``baked.CONDITIONS``
+vocabulary, and only the model's own top-bar numbers. Nothing reads the world tree or the save.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+RULES_FILE = "live_rules.json"
+#: The conditions the harness judges from the lines, and the state-line field each reads.
+LINE_ATOMS = {"pp_over": "pp", "stability_over": "stab", "war_support_over": "ws"}
+TIME_ATOMS = ("after", "before")
+#: The conditions op 25 asks the game.
+GAME_ATOMS = ("at_war", "at_war_with", "war_between", "capitulated", "exists", "faction_with",
+              "controls_state", "focus_done", "surrender_over")
+#: Steps surrender_over is asked in (op 25's table).
+SURRENDER_STEPS = tuple(round(i / 10, 1) for i in range(1, 10))
+#: Game hours an answer of the game stays good without a line that may have changed it.
+RECHECK_HOURS = 24
+PROBES_PER_DAY = 6
+#: war_between pairs: the countries of the first this-many target tags (the majors first).
+PAIR_TAGS = 20
+#: evt kinds that may change a game condition (perception's codes): war declared, capitulation,
+#: enters a war, annexed, puppeted, joins a faction; ``focus``: the own focus line.
+RELEVANT_EVTS = frozenset({"1", "2", "21", "23", "24", "25", "focus"})
+
+
+# --- op 25's table --------------------------------------------------------------------------------
+
+
+def cond_items(index, tag: str, targets: Iterable[str]) -> list[str]:
+    """Every condition op 25 can ask, as ``<atom>:<value>`` strings."""
+    targets = [t.upper() for t in targets]
+    items = ["at_war:yes", "at_war:no"]
+    for atom in ("at_war_with", "capitulated", "exists", "faction_with"):
+        items += [f"{atom}:{t}" for t in targets]
+    majors = targets[:PAIR_TAGS]
+    for i, a in enumerate(majors):
+        items += [f"war_between:{a}|{b}" for b in majors[i + 1:]]
+    items += [f"surrender_over:{step:g}" for step in SURRENDER_STEPS]
+    states = sorted(int(s) for s in (getattr(index, "states", None) or {}) if str(s).isdigit())
+    items += [f"controls_state:{s}" for s in states]
+    try:
+        focuses = sorted(index.focuses_for(tag.upper())) if hasattr(index, "focuses_for") else []
+    except Exception:  # noqa: BLE001 - no focus tree read: no focus_done probes
+        focuses = []
+    items += [f"focus_done:{f}" for f in focuses]
+    return items
+
+
+def item_atom(item: str) -> dict:
+    """The condition (``{atom: value}``) of one op 25 table entry."""
+    atom, _, value = str(item).partition(":")
+    if atom == "at_war":
+        return {"at_war": value == "yes"}
+    if atom == "war_between":
+        return {"war_between": value.split("|")}
+    if atom == "surrender_over":
+        return {"surrender_over": float(value)}
+    if atom == "controls_state":
+        return {"controls_state": int(value)}
+    return {atom: value}
+
+
+def atom_item(atom: str, value) -> str | None:
+    """The op 25 table entry asking ``{atom: value}``, or None when op 25 cannot ask it."""
+    if atom == "at_war":
+        return f"at_war:{'yes' if value else 'no'}"
+    if atom == "war_between":
+        if not isinstance(value, list) or len(value) != 2:
+            return None
+        a, b = sorted(str(v).upper() for v in value)
+        return f"war_between:{a}|{b}"
+    if atom == "surrender_over":
+        try:
+            step = round(float(value), 1)
+        except (TypeError, ValueError):
+            return None
+        return f"surrender_over:{step:g}" if abs(step - float(value)) < 1e-9 else None
+    if atom == "controls_state":
+        try:
+            return f"controls_state:{int(value)}"
+        except (TypeError, ValueError):
+            return None
+    if atom in ("at_war_with", "capitulated", "exists", "faction_with"):
+        return f"{atom}:{str(value).upper()}"
+    if atom == "focus_done":
+        return f"focus_done:{value}"
+    return None
+
+
+def _atoms(cond) -> list[tuple[str, object]]:
+    if isinstance(cond, list):
+        return [a for c in cond for a in _atoms(c)]
+    if not isinstance(cond, dict) or len(cond) != 1:
+        return []
+    (key, value), = cond.items()
+    if key in ("all", "any"):
+        return [a for c in (value or []) for a in _atoms(c)]
+    if key == "not":
+        return _atoms(value)
+    return [(key, value)]
+
+
+def refusal(rule: dict, items: Iterable[str] | None) -> str | None:
+    """Why the harness cannot judge ``rule``'s condition live, or None."""
+    known = set(items) if items is not None else None
+    for atom, value in _atoms(rule.get("when", {"always": True})):
+        if atom in LINE_ATOMS or atom in TIME_ATOMS or atom == "always":
+            continue
+        if atom not in GAME_ATOMS:
+            return f"{atom} is not a condition the live channel can check"
+        item = atom_item(atom, value)
+        if item is None:
+            hint = " (steps of 0.1 while the game runs)" if atom == "surrender_over" else ""
+            return f"{atom} {value!r} cannot be checked live{hint}"
+        if known is not None and item not in known:
+            return f"{atom} {value!r} is not in the live condition table"
+    return None
+
+
+# --- three-valued evaluation ----------------------------------------------------------------------
+
+
+def _date_hour(text: str) -> int | None:
+    from .perception import game_hour
+
+    try:
+        y, m, d = (int(p) for p in str(text).split("."))
+    except ValueError:
+        return None
+    return game_hour((y, m, d, 0))
+
+
+def evaluate(cond, facts: dict, answers: dict[str, bool]) -> tuple[bool | None, set[str]]:
+    """``(value, deciding)``: true, false or None (unknown), and the op 25 items whose unknown
+    answers could decide it (empty when the value is known or no probe can help)."""
+    if isinstance(cond, list):
+        return evaluate({"all": cond}, facts, answers) if cond else (True, set())
+    if not isinstance(cond, dict) or len(cond) != 1:
+        return None, set()
+    (key, value), = cond.items()
+    if key == "always":
+        return True, set()
+    if key in ("all", "any"):
+        parts = [evaluate(c, facts, answers) for c in (value or [])]
+        stop = key == "any"       # any: one true decides; all: one false decides
+        if any(v is stop for v, _ in parts):
+            return stop, set()
+        unknown = [need for v, need in parts if v is None]
+        if not unknown:
+            return (not stop), set()
+        return None, set().union(*unknown)
+    if key == "not":
+        v, need = evaluate(value, facts, answers)
+        return (None if v is None else not v), need
+    if key in TIME_ATOMS:
+        hour, at = facts.get("hour"), _date_hour(value)
+        if hour is None or at is None:
+            return None, set()
+        return (hour > at if key == "after" else hour < at), set()
+    if key in LINE_ATOMS:
+        have = facts.get(LINE_ATOMS[key])
+        if have is None:
+            return None, set()
+        return float(have) > float(value), set()
+    item = atom_item(key, value)
+    if item is None:
+        return None, set()
+    if item in answers:
+        return answers[item], set()
+    return None, {item}
+
+
+# --- the rules the harness holds ------------------------------------------------------------------
+
+
+class LiveRules:
+    """The rules added while the game runs, judged here.
+
+    ``fire(rule)``: send the rule's orders (through the live queue). ``probe(item, rule_id)``:
+    queue one op 25 post (the answer comes back through :meth:`answer`). ``plan_off(rule_id)``:
+    post op 26 for a launch-plan rule."""
+
+    def __init__(self, tag: str, run_dir: Path | None, *, fire: Callable[[dict], None],
+                 probe: Callable[[str, str], None], plan_off: Callable[[str], object] | None = None,
+                 items: Iterable[str] | None = None, log: Callable[[str], None] | None = None):
+        self.tag = tag.upper()
+        self.run_dir = Path(run_dir) if run_dir else None
+        self.fire_fn, self.probe_fn = fire, probe
+        self.plan_off_fn = plan_off or (lambda rid: None)
+        self.items = set(items) if items is not None else None
+        self._log = log or (lambda message: None)
+        self._lock = threading.RLock()
+        self.rules: dict[str, dict] = {}
+        self.state: dict[str, dict] = {}
+        self.launched: set[str] = set()
+        self.facts: dict = {}
+        #: item -> (answer, game hour it was given)
+        self.answers: dict[str, tuple[bool, int | None]] = {}
+        #: item -> the game hour from which its answer must be newer (a line may have changed it)
+        self.stale_from: dict[str, int] = {}
+        self._all_stale_from: int | None = None
+        self.asked: dict[str, int] = {}             # item -> hour its probe was queued
+        self.probes_by_day: dict[int, int] = {}
+        self.fired: list[tuple[str, int | None]] = []
+        self._load()
+
+    # --- storage ---------------------------------------------------------------------------------
+
+    def _path(self) -> Path | None:
+        return self.run_dir / RULES_FILE if self.run_dir else None
+
+    def _load(self) -> None:
+        path = self._path()
+        if path is None or not path.exists():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        self.launched = set(raw.get("launched") or [])
+        self.rules = dict(raw.get("rules") or {})
+        self.state = dict(raw.get("state") or {})
+
+    def save(self) -> None:
+        path = self._path()
+        if path is None:
+            return
+        body = {"tag": self.tag, "launched": sorted(self.launched), "rules": self.rules,
+                "state": self.state}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(body, indent=1, default=str), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+    @staticmethod
+    def reset_at_install(run_dir: Path | None, plan: dict | None, tag: str = "") -> None:
+        """A fresh launch: the plan the game just read runs every rule it holds (the ``live``
+        ones too), so the harness holds none, and records which ids the mod owns."""
+        if run_dir is None:
+            return
+        launched = sorted(str(r.get("id")) for r in (plan or {}).get("rules") or []
+                          if isinstance(r, dict) and r.get("id") and r.get("delivered") != "live")
+        path = Path(run_dir) / RULES_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"tag": tag.upper(), "launched": launched, "rules": {},
+                                    "state": {}}, indent=1), encoding="utf-8")
+
+    # --- the model's changes ----------------------------------------------------------------------
+
+    def held(self, rid: str) -> bool:
+        return rid in self.rules
+
+    def is_launched(self, rid: str) -> bool:
+        return rid in self.launched
+
+    def check(self, rule: dict) -> str | None:
+        """Why ``rule`` cannot be held live, or None."""
+        return refusal(rule, self.items)
+
+    def add(self, rule: dict) -> None:
+        rid = str(rule["id"])
+        with self._lock:
+            self.rules[rid] = dict(rule)
+            self.state[rid] = {"last_fire": None, "fired": False, "probed_at": None}
+            self.save()
+
+    def drop(self, rid: str) -> str:
+        """Drop a rule now: ``held`` (the harness stops judging it), ``launched`` (op 26 was
+        queued for the mod's copy) or ``unknown``."""
+        with self._lock:
+            if rid in self.rules:
+                self.rules.pop(rid)
+                self.state.pop(rid, None)
+                self.save()
+                return "held"
+        if rid in self.launched:
+            self.plan_off_fn(rid)
+            with self._lock:
+                self.launched.discard(rid)
+                self.save()
+            return "launched"
+        return "unknown"
+
+    # --- what the game's lines say -------------------------------------------------------------------
+
+    def on_batch(self, info: dict) -> None:
+        """perception's batch hook: the newest stamp, the own state numbers, and which evt kinds
+        and ctl states the batch carried (no foreign number is read: fog)."""
+        from .perception import game_hour
+
+        with self._lock:
+            hour = game_hour(info.get("stamp"))
+            if hour is not None:
+                self.facts["hour"] = hour
+            for key, value in (info.get("numbers") or {}).items():
+                if key in ("pp", "stab", "ws"):
+                    self.facts[key] = value
+            now = self.facts.get("hour")
+            if now is None:
+                return
+            if any(str(k) in RELEVANT_EVTS for k in info.get("evts") or ()):
+                # a war, capitulation, annexation, faction change or completed focus may change
+                # any game condition: every answer must be newer than this hour
+                self._all_stale_from = now
+            for state in info.get("ctl") or ():
+                self.stale_from[f"controls_state:{int(state)}"] = now
+
+    def answer(self, item: str, ok: int) -> None:
+        """op 25's ack: ok=1 true, ok=2 false (ok=0: the game did not know it: no answer)."""
+        with self._lock:
+            self.asked.pop(item, None)
+            if ok in (1, 2):
+                self.answers[item] = (ok == 1, self.facts.get("hour"))
+
+    def _known(self) -> dict[str, bool]:
+        hour = self.facts.get("hour")
+        out = {}
+        for item, (value, at) in self.answers.items():
+            if at is None or hour is None:
+                continue
+            floor = max(self.stale_from.get(item, -1), self._all_stale_from or -1)
+            if at < floor or hour - at >= RECHECK_HOURS:
+                continue
+            out[item] = value
+        return out
+
+    # --- judging ----------------------------------------------------------------------------------
+
+    def tick(self) -> list[str]:
+        """Judge every held rule once; fire the true ones; probe what decides the unknown ones.
+        Returns the ids fired."""
+        fired = []
+        with self._lock:
+            hour = self.facts.get("hour")
+            known = self._known()
+            for rid, rule in list(self.rules.items()):
+                st = self.state.setdefault(rid, {"last_fire": None, "fired": False, "probed_at": None})
+                weeks = rule.get("every_weeks")
+                if st.get("fired") and not weeks:
+                    continue
+                if weeks and st.get("last_fire") is not None:
+                    if hour is None or hour < st["last_fire"] + int(weeks) * 168:
+                        continue
+                value, deciding = evaluate(rule.get("when", {"always": True}), self.facts, known)
+                if value is True:
+                    st["fired"] = True
+                    st["last_fire"] = hour
+                    fired.append(rid)
+                    self.fired.append((rid, hour))
+                elif value is None and deciding and hour is not None:
+                    self._probe(rid, st, sorted(deciding), hour)
+            if fired:
+                self.save()
+        for rid in fired:
+            try:
+                self.fire_fn(self.rules[rid])
+            except Exception as exc:  # noqa: BLE001 - a failed send is logged, the rule stays fired
+                self._log(f"live rule {rid}: could not send its orders ({type(exc).__name__}: {exc})")
+        return fired
+
+    def _probe(self, rid: str, st: dict, items: list[str], hour: int) -> None:
+        if st.get("probed_at") is not None and hour - st["probed_at"] < 1:
+            return
+        day = hour // 24
+        for item in items:
+            if item in self.asked and hour - self.asked[item] < RECHECK_HOURS:
+                continue        # asked already, the answer is on its way
+            if self.probes_by_day.get(day, 0) >= PROBES_PER_DAY:
+                return
+            self.probes_by_day[day] = self.probes_by_day.get(day, 0) + 1
+            self.asked[item] = hour
+            st["probed_at"] = hour
+            self.probe_fn(item, rid)
+            return              # one probe per rule per game hour
