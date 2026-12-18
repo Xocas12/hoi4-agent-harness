@@ -1574,12 +1574,6 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
-def _tail(path: Path, n: int) -> str:
-    """The last ``n`` non-blank lines of a text file ("" when it cannot be read)."""
-    lines = [line for line in (_read_text(path) or "").splitlines() if line.strip()]
-    return "\n".join(lines[-n:])
-
-
 def _set_rig_setting(rig: Rig, key: str, value: str | None) -> None:
     """Set (or, with None, drop) a top-level key in the RIG's settings.txt only."""
     path = rig.user / "settings.txt"
@@ -1879,11 +1873,41 @@ def responder_argv(rig: Rig, tag: str, player: str | None, *, llm_tags: Sequence
     return argv
 
 
+def responder_out(rig: Rig, tag: str) -> Path:
+    return rig.evidence / f"baked-{tag.upper()}.out"
+
+
+def fresh_responder_out(path: Path, now: Callable[[], dt.datetime] = dt.datetime.now) -> int:
+    """Make room for a new responder's output (#325): a previous run's file is moved aside to
+    ``baked-<TAG>.<YYYYmmdd-HHMMSS>.out`` (kept for evidence), so readiness can never read an
+    old "chat open:" line. Returns the offset the new process's output starts at: 0, or the old
+    size when the file could not be moved (a previous responder still holds it open)."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return 0
+    if size == 0:
+        return 0
+    stamp = now().strftime("%Y%m%d-%H%M%S")
+    for n in range(100):
+        target = path.with_name(f"{path.stem}.{stamp}{'' if n == 0 else f'-{n}'}{path.suffix}")
+        if target.exists():
+            continue
+        try:
+            path.rename(target)
+            return 0
+        except OSError:
+            break
+    return size
+
+
 def start_responder(rig: Rig, ops, book: PidBook, tag: str, player: str | None, *,
                     llm_tags: Sequence[str], game_dir: Path, live_channel: bool = False,
                     send_map: bool = False, spend_cap_usd: float | None = None,
-                    chat_model: str = CHAT_MODEL, plan_model: str = PLAN_MODEL) -> int:
-    """Start one responder in the rig's environment and book its PID (teardown kills it)."""
+                    chat_model: str = CHAT_MODEL, plan_model: str = PLAN_MODEL,
+                    offsets: dict[str, int] | None = None) -> int:
+    """Start one responder in the rig's environment and book its PID (teardown kills it).
+    ``offsets[TAG]`` gets the byte offset where this process's output starts in its file."""
     env = rig.env()
     if spend_cap_usd:
         env[SPEND_CAP_ENV] = f"{spend_cap_usd:g}"
@@ -1891,7 +1915,11 @@ def start_responder(rig: Rig, ops, book: PidBook, tag: str, player: str | None, 
                           live_channel=live_channel, send_map=send_map, chat_model=chat_model,
                           plan_model=plan_model)
     rig.evidence.mkdir(parents=True, exist_ok=True)
-    pid = ops.start_child(argv, env, REPO, rig.evidence / f"baked-{tag.upper()}.out")
+    out = responder_out(rig, tag)
+    start = fresh_responder_out(out)
+    if offsets is not None:
+        offsets[tag.upper()] = start
+    pid = ops.start_child(argv, env, REPO, out)
     book.add(pid, "responder", Path(sys.executable).name)
     return pid
 
@@ -2109,6 +2137,8 @@ class Night:
         self.shot_failures: list[str] = []
         #: Each responder's PID by tag (start_responders), so a wait can tell a dead one.
         self.responder_pids: dict[str, int] = {}
+        #: Where each started responder's output begins in evidence/baked-<TAG>.out (#325).
+        self.responder_offsets: dict[str, int] = {}
         #: No launch after this time: every launch (relaunches included) first waits for
         #: IDLE_NEEDED_S of no input, and gives up when the night ends.
         self.until: dt.datetime | None = (_clock_time(ops.now(), args.until)
@@ -2227,15 +2257,31 @@ class Night:
                                   live_channel=getattr(self.args, "live_channel", False),
                                   spend_cap_usd=getattr(self.args, "spend_cap_usd", None),
                                   chat_model=getattr(self.args, "chat_model", CHAT_MODEL),
-                                  plan_model=getattr(self.args, "plan_model", PLAN_MODEL))
+                                  plan_model=getattr(self.args, "plan_model", PLAN_MODEL),
+                                  offsets=self.responder_offsets)
             self.responder_pids[tag.upper()] = pid
             self.log(f"rig: responder {tag} (vs {player}) pid {pid}")
 
+    def responder_output(self, tag: str) -> str:
+        """What the current responder process of ``tag`` has written: its file from the offset
+        recorded when it started (#325; an older run's output is never counted)."""
+        path = responder_out(self.rig, tag)
+        start = self.responder_offsets.get(tag.upper(), 0)
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(0, 2)
+                if fh.tell() < start:              # the file was replaced: all of it is new
+                    start = 0
+                fh.seek(start)
+                return fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+
     def responders_ready(self) -> list[str]:
         """The responders that have installed their plan (and live tables) and opened their chat:
-        ``baked --chat`` prints its "chat open:" line after both (cli._baked_chat)."""
-        return [tag for tag in self.responder_tags()
-                if "chat open:" in (_read_text(self.rig.evidence / f"baked-{tag}.out") or "")]
+        ``baked --chat`` prints its "chat open:" line after both (cli._baked_chat). Only the
+        current process's output counts (#325)."""
+        return [tag for tag in self.responder_tags() if "chat open:" in self.responder_output(tag)]
 
     def responders_gone(self) -> list[str]:
         """The started responders whose process has certainly exited. A process list that
@@ -2263,8 +2309,9 @@ class Night:
                 continue
             pid = self.responder_pids[tag]
             self.book.mark(pid, "exited")
-            out = self.rig.evidence / f"baked-{tag}.out"
-            tail = _tail(out, 15) or "(no output)"
+            out = responder_out(self.rig, tag)
+            lines = [line for line in self.responder_output(tag).splitlines() if line.strip()]
+            tail = "\n".join(lines[-15:]) or "(no output)"
             self.log(f"rig: responder {tag} (pid {pid}) exited before its chat opened; "
                      f"last lines of {out}:\n{tail}")
         return not_ready
