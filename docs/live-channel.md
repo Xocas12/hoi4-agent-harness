@@ -81,7 +81,9 @@ any failure -> backoff 10, 20, 40, 80, 160 s, then every 300 s; reset when ready
   game hours, or that a loaded save does not rerun on_startup.
 - A first attach's beacon pass stops once each slot of the session, and of every country seen
   logging mailbox lines (other responders' countries, so the shared cache still serves them),
-  has a beacon with its registers nearby that passes the self-check and moves. Each locate
+  has a beacon with its registers nearby that passes the self-check and moves. Any other slot
+  the stopped pass happened to reach is kept only if its beacon moves: its live node may lie
+  past the stop, behind a copy a load froze in place. Each locate
   row records where the wanted beacons sat in the scan (`beacon_where`), the wall time per read
   (`read_ms_p50`, `read_ms_p99`) and the process's CPU next to the worker's (`process_cpu_s`,
   `cpu_s`): GIL waits show as a busy process and an idle worker, a starved PC as both low.

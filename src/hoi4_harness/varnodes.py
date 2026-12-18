@@ -374,11 +374,11 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
         if wanted is None or not wanted <= got:
             beacons = []
     others = [n for n in CELL_NAMES if n != BEACON]
+    ended: list[bool] = []
+    stop_set = set(stop_for) if stop_for else set()
     if not beacons:
         where: list[dict] = []
         stop = None
-        ended: list[bool] = []
-        stop_set = set(stop_for) if stop_for else set()
         if stop_set:
             confirmed: set[int] = set()
             seen: set[int] = set()
@@ -447,8 +447,15 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
             continue
         passing.setdefault(slot, []).append(cells)
     for slot, options in passing.items():
-        if len(options) > 1:
+        # a pass that stopped early may have reached only a frozen copy of a slot it was not
+        # stopping for (its live node later in memory): keep that slot only if its beacon moves,
+        # else leave it out (no rejection either: nobody asked, and its own locate will look)
+        unconfirmed = bool(ended) and slot not in stop_set
+        if len(options) > 1 or unconfirmed:
             options = _moving(proc, options, clock, sleep, move_wait_s)
+            if unconfirmed and len(options) != 1:
+                note("locate_skip", slot=slot, why="the pass stopped early and its beacon did not move")
+                continue
             if len(options) != 1:
                 report.rejected[slot] = (f"{len(options)} beacons pass the self-check and "
                                          f"{'none' if not options else 'several'} moved")
@@ -457,6 +464,8 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
         report.cells[slot] = options[0]
         report.rejected.pop(slot, None)
     for slot, n in copies.items():
+        if ended and slot not in stop_set:
+            continue                                     # the live node may be past the stop
         if slot not in report.cells and slot not in report.rejected:
             report.rejected[slot] = (f"no live beacon node for slot {slot} ({n} node(s) named "
                                      f"{BEACON} without their registers nearby: copies)")

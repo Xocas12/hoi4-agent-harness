@@ -144,6 +144,22 @@ def test_370_early_stop_skips_a_frozen_copy_that_comes_first():
     assert report.cells[modgen.mb_slot("GER")].addrs == live
 
 
+def test_370_early_stop_does_not_report_a_frozen_copy_of_a_slot_it_did_not_stop_for():
+    """The pass stops for GER; SOV's frozen node (a load left it in place) comes before its live
+    one. The stopped pass must not hand that frozen node to the cache as SOV's cells."""
+    game = FakeGame(("GER", "SOV"), seed=1, rate=2.0)
+    game.advance(3)
+    game.reload(keep_old=True)
+    live = game.cells("SOV")
+    report = varnodes.locate_mailboxes(game.mem, None, stop_for=_slots("GER"),
+                                       clock=game.clock(), sleep=game.sleeper())
+    assert report.passes[0] == "beacon:all, stopped early"
+    sov = modgen.mb_slot("SOV")
+    assert sov not in report.rejected
+    if sov in report.cells:
+        assert report.cells[sov].addrs == live
+
+
 class _StalledMemory:
     """The game's memory, whose first read does not return until released."""
 
