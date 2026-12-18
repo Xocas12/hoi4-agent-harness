@@ -18,8 +18,9 @@ AI countries), it:
 
 Nothing is typed into the game. Everything of a session is in ``<runs>/play-<you>-vs-<ais>/``
 (``~/.hoi4-harness/play/runs`` unless --runs or --user-dir says otherwise, not the working folder);
-running the same matchup again reuses the plans, so a saved game can be continued (``--new``
-asks the models for fresh plans, given how the game stands).
+running the same matchup again reuses the plans, so a saved game can be continued. ``--new``
+starts a new game: the last game's chat, plans and history move to ``<folder>.old-<time>`` and
+the models plan from the bookmark alone (#384), as they do when ``--start`` names another bookmark.
 
 The test mode (#339): ``--user-dir PATH`` makes PATH the user folder for everything (cli.py also
 moves the session folder and the harness's own files under it), and ``--hook-docs`` launches
@@ -477,6 +478,33 @@ class Session:
 
         watch = (self.me,) if self.me else ()
 
+        # A country whose saved plan is for another bookmark starts a new game as surely as --new
+        # does (#384): either way the last game's chat, plans and history leave the matchup first,
+        # so no chat, speak or plan turn of the new game reads them.
+        was_by = {tag: baked.saved_start(self.dir / tag.lower()) for tag in self.ais}
+        moved = {tag: was for tag, was in was_by.items() if was is not None and was != self.start}
+        was = self.saved_start()
+        if not self.start_given and was is not None:
+            self.out(f"Continuing the plans written for the {self.start} start (pass --start to plan "
+                     "for another bookmark).")
+        if not self.new:
+            for tag, old in moved.items():
+                self.out(f"{tag}'s saved plan was written for the {old} start, not {self.start}: "
+                         "it writes a new one.")
+        aside = None
+        if self.new or moved:
+            from .matchup_aside import set_aside_matchup
+
+            why = ("a new game (play-ai --new)" if self.new else
+                   f"a new game: the {self.start} start, not the {next(iter(moved.values()))} one")
+            aside = set_aside_matchup(self.dir, why)
+            if aside is not None:
+                self.out(f"The last game's files in this matchup are set aside in {aside.folder}.")
+                if aside.failed:
+                    self.out("These could not be moved (in use, likely by a helper of an earlier "
+                             "session that is still running) and the new game will see them: "
+                             + ", ".join(aside.failed))
+
         def one(tag: str) -> str:
             other = self.me or next((t for t in self.ais if t != tag), "NONE")
             run_dir = self.dir / tag.lower()
@@ -493,24 +521,14 @@ class Session:
                 from .world_file import TREE_ROOT, set_aside
 
                 set_aside(TREE_ROOT(tag, other), "a new game (play-ai --new)")
-            was = baked.saved_start(run_dir)
-            if plan is None and not self.new and was is not None and was != self.start:
-                self.out(f"{tag}'s saved plan was written for the {was} start, not {self.start}: "
-                         "it writes a new one.")
             if plan is None:
                 from .agent.llm.claude_cli import ClaudeCliClient
 
+                # Every plan written here is a new game's, from its bookmark alone (#384): a saved
+                # plan for this bookmark is kept above, and any other was set aside with its game.
                 client = ClaudeCliClient(model=self.model, timeout_seconds=900)
-                request = baked.plan_request(self.user_dir / "logs" / "game.log", tag, run_dir,
-                                             self.start)
-                world = lookup = None
-                if request:                       # a game in progress: look at it first
-                    world, lookup = baked.game_context(self.user_dir, self.game_dir, channel.index,
-                                                       tag, other,
-                                                       self.user_dir / "logs" / "game.log",
-                                                       person=self.me is not None)
-                plan, compiled = baked.make_plan(client, channel, tag, other, request=request,
-                                                 instructions=told, world=world, lookup=lookup,
+                plan, compiled = baked.make_plan(client, channel, tag, other, request="",
+                                                 instructions=told, world=None, lookup=None,
                                                  person=self.me is not None, start=self.start)
                 verb = "wrote its plan"
             else:
@@ -518,19 +536,17 @@ class Session:
                 verb = "kept its plan from last time"
             baked.install(compiled, self.mod_dir, tag)
             saved = run_dir / baked.PLAN_FILE
-            if verb == "wrote its plan" and saved.exists():
+            replaced = aside.folder / tag.lower() / baked.PLAN_FILE if aside is not None else saved
+            if verb == "wrote its plan" and replaced.exists():
                 # The plan it replaces is kept (#327): a replan for the wrong bookmark is undone
-                # by copying it back.
-                shutil.copy2(saved, saved.with_name(saved.name + ".bak"))
-                self.out(f"{tag}'s previous plan (for the {was} start) is kept in "
-                         f"{saved.with_name(saved.name + '.bak')}.")
+                # by copying it back (with the rest of its game, from the set-aside folder).
+                bak = saved.with_name(saved.name + ".bak")
+                bak.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(replaced, bak)
+                self.out(f"{tag}'s previous plan (for the {was_by[tag]} start) is kept in {bak}.")
             baked.save(run_dir, plan, compiled, self.start)
             return f"{tag} {verb}: {len(compiled.rules)} rules. {plan.get('summary', '')}"
 
-        was = self.saved_start()
-        if not self.start_given and was is not None:
-            self.out(f"Continuing the plans written for the {self.start} start (pass --start to plan "
-                     "for another bookmark).")
         self.out("The AI countries are planning (a few minutes the first time)...")
         with ThreadPoolExecutor(max_workers=len(self.ais)) as pool:
             for line in pool.map(one, self.ais):

@@ -817,6 +817,19 @@ def cmd_baked(args: argparse.Namespace) -> int:
               "prepare --apply first", file=sys.stderr)
         return 1
     run_dir = Path(args.run_dir or f"runs/baked-{tag.lower()}")
+    was = baked.saved_start(run_dir)
+    if args.new or (was is not None and was != args.start and not args.plan_file):
+        # A new game (#384): the last one's timeline, chat refusals, live rules, front history and
+        # the rest of the run dir move aside before any reader opens them; its plan as well.
+        from .matchup_aside import KEEP_IN_COUNTRY, set_aside_matchup
+
+        aside = set_aside_matchup(run_dir, "a new game (baked --new)" if args.new else
+                                  f"a new game: the {args.start} start, not the {was} one",
+                                  keep=KEEP_IN_COUNTRY)
+        if aside is not None:
+            print(f"the last game's files in {run_dir} are set aside in {aside.folder}", flush=True)
+            if aside.failed:
+                print(f"could not be moved (in use): {', '.join(aside.failed)}", flush=True)
     channel = baked.offline_channel(Path(args.game_dir), tag)
     client = ClaudeCliClient(model=args.model, timeout_seconds=600)
     instructions = None
@@ -861,13 +874,10 @@ def cmd_baked(args: argparse.Namespace) -> int:
         rival = (f"the person plays {player}" if person else
                  f"no person; the other LLM country is {player}")
         print(f"asking {args.model} for {tag}'s plan ({rival})...", flush=True)
-        request = baked.plan_request(game_log, tag, run_dir, args.start)
-        world = lookup = None
-        if request:                               # a game in progress: look at it first
-            world, lookup = baked.game_context(user, Path(args.game_dir), channel.index, tag, player,
-                                               game_log, sight, person=person is not None)
-        plan, compiled = baked.make_plan(client, channel, tag, player, request=request,
-                                         instructions=instructions, world=world, lookup=lookup,
+        # A new game's plan, from the bookmark alone (#384): a saved plan for this bookmark is
+        # kept above, and any other was set aside with its game.
+        plan, compiled = baked.make_plan(client, channel, tag, player, request="",
+                                         instructions=instructions, world=None, lookup=None,
                                          person=person is not None, start=args.start)
     else:
         compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())
@@ -2752,7 +2762,8 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--model", default="sonnet", help="haiku, sonnet or opus (sonnet)")
     play_ai.add_argument("--tell", action="append", metavar="TAG:TEXT",
                          help="instructions for one AI before the game, e.g. 'SOV:be cautious'")
-    play_ai.add_argument("--new", action="store_true", help="fresh plans instead of last time's")
+    play_ai.add_argument("--new", action="store_true",
+                         help="a new game: set the last one's chat and plans aside, plan from the bookmark")
     play_ai.add_argument("--start", choices=("1936", "1939"), default=None,
                          help="the bookmark you will pick in the game; the AIs plan from it (default: "
                               "the saved plans' bookmark when continuing, else 1936)")
@@ -2815,7 +2826,8 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--run-dir", dest="run_dir")
     baked.add_argument("--mod-dir", dest="mod_dir", help="the installed llm_bridge (default: found)")
     baked.add_argument("--plan-file", dest="plan_file", help="compile this plan instead of asking")
-    baked.add_argument("--new", action="store_true", help="ask for a new plan even if one is saved")
+    baked.add_argument("--new", action="store_true",
+                       help="a new game: set the run dir's last game aside and plan from the bookmark")
     baked.add_argument("--start", choices=("1936", "1939"), default="1936",
                        help="the bookmark the game starts from (1936): a new plan is written for it")
     baked.add_argument("--chat", action="store_true", help="then answer the chat until Ctrl+C")

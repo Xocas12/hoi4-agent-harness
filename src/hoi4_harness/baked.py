@@ -1439,20 +1439,6 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
     return plan, compiled
 
 
-def plan_request(game_log: Path | None, tag: str, run_dir: Path, start: str | None = None) -> str:
-    """What to ask for: a fresh game's plan, or, when this matchup has been played before (a plan
-    is saved, for this ``start``), a plan for the game as it stands, keeping the earlier rule ids'
-    meaning."""
-    before = load(run_dir, start)
-    current = latest_state(game_log, tag) if before else None
-    if not current:
-        return ""
-    return (f"Write {tag}'s plan. The game is already in progress: {tag}'s latest state line is "
-            f"{current}. Rule ids of the plan in force before (an order kept unchanged under the same "
-            "id stays done in the save; a changed or new order runs): "
-            f"{', '.join(r.get('id', '') for r in before.get('rules', []))}.")
-
-
 def game_context(user_dir: Path | None, game_dir: Path, index, tag: str, player: str,
                  game_log: Path | None, sight: GameSight | None = None, *, person: bool = True):
     """``(text, lookup)`` for a plan written while a game is in progress: the live picture, the

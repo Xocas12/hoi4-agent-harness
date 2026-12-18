@@ -124,7 +124,9 @@ not run it twice. `--no-person --llm-tags SOV,GER` runs a country in a game with
 
 ## Notes
 
-- `--plan-file` compiles a plan you wrote; `--new` asks again even when `runs/baked-<tag>/` has one;
+- `--plan-file` compiles a plan you wrote; `--new` starts a new game: the run dir's last game
+  (plan, timeline, chat refusals, live rules and the rest, all but `instructions.txt`) moves to
+  `<run dir>.old-<time>` and a plan is written from the bookmark;
   `--remove` takes the plan out of the mod.
 - `scripts/live_setup.py prepare --apply` reinstalls the mod: run `baked` after it.
 - The game's AI still plays everything the plan does not steer (production, research order,

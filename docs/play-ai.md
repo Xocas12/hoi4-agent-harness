@@ -49,8 +49,9 @@ In the game, choose **Single Player > 1936 (or 1939 with `--start 1939`) > your 
 
 Save and quit the game. The window that started it stops the AI, puts your settings and mods
 back, and closes. To continue later, start again with the same countries and click
-**Continue**: the AIs keep their plans. Add `--new` to have them plan afresh from where the game
-stands.
+**Continue**: the AIs keep their plans and the chat. `--new` is for a new game, not a Continue: the
+AIs plan from the bookmark, and the last game's chat, plans and history are moved to a folder
+named `play-<you>-vs-<ais>.old-<time>` beside the session (nothing is deleted).
 
 ## Options
 
@@ -58,7 +59,7 @@ stands.
 hoi4-harness play-ai --me GER --ai SOV,ENG          # skip the questions
 hoi4-harness play-ai --model opus                   # haiku (fast), sonnet (default), opus (strongest)
 hoi4-harness play-ai --tell "SOV:play defensively"  # instructions for one AI, before the game
-hoi4-harness play-ai --new                          # fresh plans
+hoi4-harness play-ai --new                          # a new game: fresh plans, last game set aside
 hoi4-harness play-ai --start 1939                   # the bookmark you will pick; the AIs plan for it
 ```
 

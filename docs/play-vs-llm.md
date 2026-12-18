@@ -48,7 +48,9 @@ hoi4-harness play-ai --me GER --ai POL --start 1939
 `--start` is the bookmark you will pick in the game, `1936` or `1939`. The LLM writes its first plan
 for that date, so pick the same one in the menu. Without `--start`, a matchup with saved plans keeps
 their bookmark (a Continue), and a new one is planned for 1936. A plan saved for another bookmark
-is replaced only with an explicit `--start` or `--new`; the replaced plan is kept beside it as
+is replaced only with an explicit `--start` or `--new`. Either is a new game: the last game's chat,
+plans and history move to `play-<you>-vs-<ais>.old-<time>` beside the session folder (nothing is
+deleted, and the console names the folder), and the replaced plan is also kept as
 `baked_plan.json.bak`.
 
 play-ai checks the free space on the drive of your game folder: below 10 GB it warns, below 3 GB it
@@ -62,7 +64,7 @@ Useful extras:
 | `--model opus` | the model that writes the plan (`sonnet` by default; `haiku` is faster and weaker) |
 | `--chat-model sonnet` | the chat model (`haiku` by default; sonnet answers better and uses far more of the subscription: on 12-17 Sonnet chat sessions were $28 of a $30 night) |
 | `--talk quiet` / `--talk chatty` | how much the LLM says on its own (`normal` by default); see below |
-| `--new` | throw away last time's plan for this matchup and plan afresh |
+| `--new` | a new game: last time's chat, plans and history for this matchup are set aside (`<folder>.old-<time>`) and the LLM plans from the bookmark |
 | `--ai GER,SOV` | more than one LLM country |
 | `--no-live-channel` | revised plans wait for the next launch instead of going into the running game (the live channel is on by default, #360) |
 | `--no-debrief` | no post-game debrief (see Stopping) |
@@ -151,8 +153,8 @@ AI.
 Save and quit the game. The console notices the game is gone, stops the LLM, puts your settings
 and mods back (`Your game settings and mods are back as they were.`) and says where the session is
 kept. To continue another day, run the same command (or `play-ai --me POL --ai GER`, or the desktop
-shortcut) and click **Continue**: the LLM keeps its plan, its bookmark and its chat (`--new` for a
-fresh plan).
+shortcut) and click **Continue**: the LLM keeps its plan, its bookmark and its chat (`--new` only for a
+new game: it plans from the bookmark and sets this game's chat aside).
 
 Then comes the debrief: each LLM country tells you, in its own voice, what it was really doing
 ("gg - here is what I was really doing"): its plan, when and why it changed its mind, which orders
