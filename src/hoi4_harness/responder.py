@@ -263,6 +263,7 @@ class Responder:
         #: Chat turns that got no answer in a row, and when the next try may run (RETRY_S).
         self._chat_fails = 0
         self._chat_retry_at = float("-inf")
+        self._warm_at = float("-inf")
         self.notes: list[str] = []
         #: The reasons of the speak-first turn waiting to run (None: none queued).
         self._speak: list[str] | None = None
@@ -1327,6 +1328,8 @@ class Responder:
         waits for the CLI to open (24 to 30 s with the MCP server; 12-18 #338). A session busy in
         a turn, or one with no ``warm`` (a test double), is left alone. A new process gets tier A
         whole: its session id is new (perception.TierDiff)."""
+        if self.clock() < self._warm_at:
+            return
         for session in (self.chat_session, self.quick_session):
             warm = getattr(session, "warm", None)
             if warm is None:
@@ -1334,6 +1337,8 @@ class Responder:
             try:
                 warm()
             except Exception as exc:  # noqa: BLE001 - warming is a help, never a blocker
+                # Not again every tick: a missing CLI would log this once a second.
+                self._warm_at = self.clock() + RETRY_S
                 self._log(f"responder {self.tag}: could not start a session: {exc}")
 
     def _may_speak(self) -> bool:
