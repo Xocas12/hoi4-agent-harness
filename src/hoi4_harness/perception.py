@@ -48,7 +48,7 @@ from datetime import date as _date
 from pathlib import Path
 
 from .alerts import NOTE, URGENT, WAKE, Alert
-from .war_ledger import WarLedger
+from .war_ledger import WAR_SIDES, WarLedger
 
 #: Seconds between two reads of game.log by the perception thread. One game hour at the fastest
 #: speed 5 measured is 62 ms (16 game hours a second), so a read every 25 ms keeps the line ->
@@ -727,7 +727,7 @@ class Perception:
             return (lane, Alert("nuke", URGENT if lane == "urgent" else WAKE, me,
                                 f"{a} dropped a nuclear bomb", iso, f"evt|36|{a}|{stamp}"))
         if kind in RELATION_KINDS and (a in interest or b in interest):
-            text = {"21": f"war: {a} entered a war against {b}", "23": f"{a} annexed {b}",
+            text = {"21": WAR_SIDES.format(a=a, b=b), "23": f"{a} annexed {b}",
                     "24": f"{a} became a subject of {b}", "25": f"{a} joined {b}'s faction"}[kind]
             return ("wake", Alert("relations", WAKE, me, text, iso, f"evt|{kind}|{a}|{b}"))
         if kind == JUSTIFYING and me in (a, b):

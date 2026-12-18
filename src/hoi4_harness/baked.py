@@ -42,7 +42,7 @@ import types
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import hooks
+from . import hooks, war_ledger
 from .actions import catalog
 from .inbox import InboxError, to_script
 from .types import ActionCall, GameState
@@ -1630,7 +1630,10 @@ _WAR = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})(?:\|other=(?P<b>[A-Z
 _WAR_KINDS = {
     "1": "war: {a} declared war on {b}",
     "2": "war: {a} capitulated ({b} on the other side)",
-    "21": "war: {a} entered a war against {b}",
+    # on_war_relation_added: ROOT on the attacker's side, FROM on the defender's; not who joined
+    # (ENG joining POL's defence logs as GER/ENG). "entered a war against" read as a direction:
+    # rehearsal 5 (12-18) had GER say "greece just went to war against us". Neutral wording.
+    "21": war_ledger.WAR_SIDES,
     "23": "{a} annexed {b}",
     "24": "{a} became a subject of {b}",
     "25": "{a} joined {b}'s faction",
@@ -1760,9 +1763,11 @@ def time_to_speak(notes: list[str], month: tuple[int, int], last_month: tuple[in
 NOTES_SHOWN = 30
 
 
-#: A war line one actor repeats against many countries on one day (a mass declaration).
-_WAR_LINE = re.compile(r"^war: (?P<a>[A-Z0-9]{3}) (?P<verb>entered a war against|declared war on) "
-                       r"(?P<b>[A-Z0-9]{3})$")
+#: A war line one actor repeats against many countries on one day (a mass declaration): a
+#: declaration, a kind 21 line (WAR_SIDES), or the kind 21 line's older wording.
+_WAR_LINE = re.compile(r"^war: (?P<a>[A-Z0-9]{3}) (?:(?P<verb>entered a war against|declared war on) "
+                       r"(?P<b>[A-Z0-9]{3})|(?P<sides>and) (?P<b2>[A-Z0-9]{3}) at war "
+                       r"\((?P=a) on the attacking side\))$")
 #: That many or more such lines from one actor on one date are one event.
 COLLAPSE_AT = 3
 
@@ -1784,12 +1789,12 @@ def collapse_wars(items) -> list:
     for item in items:
         date, text = _pair(item)
         if m := _WAR_LINE.match(text):
-            groups.setdefault((date, m["a"], m["verb"]), []).append(m["b"])
+            groups.setdefault((date, m["a"], m["verb"] or m["sides"]), []).append(m["b"] or m["b2"])
     out, done = [], set()
     for item in items:
         date, text = _pair(item)
         m = _WAR_LINE.match(text)
-        key = (date, m["a"], m["verb"]) if m else None
+        key = (date, m["a"], m["verb"] or m["sides"]) if m else None
         if key is None or len(groups[key]) < COLLAPSE_AT:
             out.append(item)
             continue
@@ -1797,26 +1802,35 @@ def collapse_wars(items) -> list:
             continue
         done.add(key)
         others = list(dict.fromkeys(groups[key]))
-        verb = "entered wars against" if m["verb"].startswith("entered") else "declared war on"
         shown = ", ".join(others[:4]) + (", ..." if len(others) > 4 else "")
-        line = f"war: {m['a']} {verb} {len(others)} countries ({shown})"
+        if m["sides"]:
+            line = (f"war: {m['a']} at war with {len(others)} countries ({m['a']} on the "
+                    f"attacking side: {shown})")
+        else:
+            verb = "entered wars against" if m["verb"].startswith("entered") else "declared war on"
+            line = f"war: {m['a']} {verb} {len(others)} countries ({shown})"
         out.append((date, line) if isinstance(item, (tuple, list)) else line)
     return out
 
 
-def dated_text(item) -> str:
-    """A news line or reason with its game date in front, ``[1940-10-09] war: ...`` (#362)."""
+def dated_text(item, today: str | None = None) -> str:
+    """A news line or reason with its game date in front, ``[1940-10-09] war: ...`` (#362), and
+    with ``today`` its age too, ``[1940-10-09, 4 weeks ago] war: ...``: rehearsal 5 (12-18) said
+    "a couple weeks back" of six weeks when the model had to count from the date itself."""
     date, text = _pair(item)
     day = re.findall(r"\d+", str(date or ""))
     if len(day) >= 3:
-        return f"[{int(day[0]):04d}-{int(day[1]):02d}-{int(day[2]):02d}] {text}"
+        iso = f"{int(day[0]):04d}-{int(day[1]):02d}-{int(day[2]):02d}"
+        age = war_ledger.ago(iso, today)
+        return f"[{iso}{', ' + age if age else ''}] {text}"
     return text
 
 
-def since_you_looked(notes) -> str:
+def since_you_looked(notes, today: str | None = None) -> str:
     """The news since the last prompt: wars first, then the rest, each newest first, up to
     NOTES_SHOWN (live 12-16 the prompt kept the 30 oldest). ``notes``: strings or ``(date,
-    text)`` pairs; a dated one is shown with its date, and a mass declaration is one line."""
+    text)`` pairs; a dated one is shown with its date (and its age before ``today``), and a mass
+    declaration is one line."""
     if not notes:
         return ""
     notes = collapse_wars(notes)
@@ -1824,7 +1838,7 @@ def since_you_looked(notes) -> str:
     chosen = (wars + [n for n in notes if not _pair(n)[1].startswith("war:")][::-1])[:NOTES_SHOWN]
     more = len(notes) - len(chosen)
     return ("Since you last looked (wars first, newest first): "
-            + "; ".join(dated_text(n) for n in chosen)
+            + "; ".join(dated_text(n, today) for n in chosen)
             + (f"; and {more} older" if more else "") + ".")
 
 
@@ -1835,7 +1849,7 @@ def speak_up(client, chat, tag: str, player: str, plan: dict, notes: list[str], 
     history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-12:]
     request = (
         f"You play {tag}; the other player plays {player}. The game is at {date or 'an unknown date'}. "
-        + (since_you_looked(notes) + "\n\n" if notes
+        + (since_you_looked(notes, date) + "\n\n" if notes
            else "Nothing in particular happened for a while.\n\n")
         + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
         + (f"{world}\n\n" if world else "")

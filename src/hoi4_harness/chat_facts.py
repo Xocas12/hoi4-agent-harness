@@ -172,11 +172,43 @@ def _ours(clause: str, start: int, end: int, me: str) -> bool:
     return us(clause[:start]) or bool(agent and us(agent.group(1)))
 
 
+#: A clause that has another country start a war on us (rehearsal 5, 12-18: "greece just went to
+#: war against us", "greece just dragged themselves into this mess", when Italy had declared on
+#: Greece and GER came in on Italy's side).
+_ON_US = re.compile(
+    r"\b(?:went to war (?:against|with|on) (?:us|me)|declared (?:war )?on (?:us|me)|"
+    r"attacked (?:us|me)|jumped (?:on|at) (?:us|me)|came (?:at|for) (?:us|me)|"
+    r"dragged (?:themselves|itself|themself) in(?:to)?|started (?:a|the) war (?:on|with|against) "
+    r"(?:us|me))\b", re.I)
+
+
+def _we_started(tag: str, me: str, facts_lines: list[str]) -> bool:
+    """Some event of ``facts_lines`` says our side (``me``) started the war with ``tag``: our
+    declaration on it, our side attacking in a war line, or the State of the war's "you declared
+    war on them" / "your side is the attacker" beside it. A line that does not say who started a
+    war backs neither reading, and the check lets it be (the #387 guard's "war" kind still asks
+    for a line about the war at all)."""
+    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in NAMES.get(tag, ())]
+    direct = re.compile(rf"\b{me} declared war on {tag}\b|\b{me} and {tag} at war \({me} on the "
+                        rf"attacking side|\b{tag} and {me} at war \({me} on the attacking side")
+    ours = re.compile(r"you declared war on them|your side is the attacker")
+    return any(direct.search(seg) or (ours.search(seg) and any(w.search(seg) for w in words))
+               for line in facts_lines for seg in _segments(line))
+
+
 def _clause_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
     """(the country as written, the claim kind) for each unbacked claim of one clause: a country
     named in the clause paired with an event verb in the same clause, unless an annexation or a
     declaration is our own deed (``_ours``). A fall is checked whoever caused it: the State of the
-    war lists every capitulation, ours included, for good."""
+    war lists every capitulation, ours included, for good. A country said to have started a war
+    on us (``_ON_US``) when a line shows our side started it is the war turned around (kind
+    "on_us")."""
+    if _ON_US.search(clause):
+        out = [(words, "on_us") for words, named in mentions(clause)
+               if (others := [t for t in named if t != me])
+               and any(_we_started(t, me, facts_lines) for t in others)]
+        if out:
+            return out
     kinds = []
     for kind, verb in _VERBS.items():
         m = verb.search(clause)
@@ -239,6 +271,11 @@ def note(claims: list[tuple[str, str]]) -> str:
     """The send-back reason for a line with these unbacked claims."""
     what = {"fall": "fell or capitulated", "annex": "annexed or grabbed something",
             "war": "joined a war or declared one"}
+    turned = [w for w, k in claims if k == "on_us"]
+    if turned:
+        return (f'you said "{turned[0]}" started the war with you, but what you were shown says '
+                "your side started it (you declared, or your side is the attacker): say it the right "
+                "way round, or drop it")
     said = "; ".join(f'"{w}" {what[k]}' for w, k in claims[:3])
     return (f"you said {said}, but nothing you were shown (the State of the war, its Lately "
             "elsewhere line, the news) says that happened in this game: hedge it as something you "
@@ -275,3 +312,55 @@ def hedge(text: str) -> str:
     if not text:
         return text
     return "not sure but i heard " + text[0].lower() + text[1:]
+
+
+# --- talk about our own next operations (rehearsal 5) --------------------------------------------
+
+#: Words that put an operation of ours in the future. Rehearsal 5 (12-18), to everyone, the person
+#: included: "denmark and norway first, benelux right behind" (on 1940-06-06; those wars began in
+#: January and February) and "the east is coming into focus sooner than i thought" (two days
+#: after GER declared on the USSR).
+_NEXT = re.compile(
+    r"\b(?:next|right behind|(?:coming )?into focus|up next|on deck|lined up|after that|coming for|"
+    r"going after|(?:gonna|going to|i'?ll|we'?ll) (?:hit|take|attack|invade|go after|deal with|"
+    r"turn on)|heading (?:for|into)|turn(?:ing)? (?:east|west|on))\b", re.I)
+#: Directions a player names an enemy by.
+REGIONS: dict[str, tuple[str, ...]] = {"the east": ("SOV",), "eastern front": ("SOV",)}
+#: A question or a denial names no operation: "are you next?", "i'm not going after sweden".
+_ASKED_OR_DENIED = re.compile(r"\?\s*$|\b(?:not|never|no)\b|n['’]t\b", re.I)
+
+
+def named_tags(text: str, me: str) -> list[str]:
+    """The countries ``text`` names (by name, adjective, tag or REGIONS), ``me`` left out."""
+    me = me.upper()
+    tags: list[str] = []
+    for _words, ts in mentions(text):
+        tags += [t for t in ts if t != me and t not in tags]
+    for name, ts in REGIONS.items():
+        if _pattern(name).search(text):
+            tags += [t for t in ts if t != me and t not in tags]
+    return tags
+
+
+def plan_talk(text: str, me: str, begun) -> list[tuple[str, str, tuple[str, ...]]]:
+    """``(sentence, kind, tags)`` for each sentence of ``text`` that speaks of an operation of
+    ours as still to come (``_NEXT`` beside a country or a region). ``kind`` "stale": every
+    country it names is in ``begun`` (at war with us or beaten already), so it is not to come;
+    "next": it names one we are not at war with, our next operation for whoever reads it."""
+    me = me.upper()
+    begun = {t.upper() for t in begun}
+    out = []
+    for sentence in _sentences(text):
+        if not _NEXT.search(sentence) or _ASKED_OR_DENIED.search(sentence):
+            continue
+        tags = named_tags(sentence, me)
+        if tags:
+            kind = "stale" if all(t in begun for t in tags) else "next"
+            out.append((sentence.strip(), kind, tuple(tags)))
+    return out
+
+
+def drop_sentences(text: str, sentences) -> str:
+    """``text`` without ``sentences`` (as ``plan_talk`` returned them). '' when nothing is left."""
+    gone = {s.strip() for s in sentences}
+    return " ".join(s.strip() for s in _sentences(text) if s.strip() not in gone).strip()
