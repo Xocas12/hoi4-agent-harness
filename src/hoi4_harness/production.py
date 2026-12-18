@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import re
 
-from . import hooks
+from . import hooks, steering
 from . import industry_files as files
 from . import industry_save as save
 
@@ -384,6 +384,15 @@ def construction_level_target(args, tag, index):
 
 
 MAX_FACTORIES = 300
+#: Equipment ``type`` values of ships, planes and convoys. Across 1.20's common/ai_strategy,
+#: equipment_production_min_factories_archetype is used only on land families, missiles and
+#: transport_plane_equipment; ships, planes and convoys are steered by type
+#: (equipment_production_min_factories id = convoy, 8 uses), which steer_production min_factories
+#: compiles to. small_plane_airframe is the family of fighters, CAS and naval bombers alike.
+SEA_AIR_TYPES = frozenset({
+    "convoy", "screen_ship", "capital_ship", "submarine", "carrier", "support_ship",
+    "fighter", "heavy_fighter", "interceptor", "cas", "tactical_bomber", "strategic_bomber",
+    "naval_bomber", "scout_plane", "maritime_patrol_plane", "suicide"})
 
 
 def production_variable(archetype: str) -> str:
@@ -404,25 +413,40 @@ def _family(args, index) -> str:
     if not family or not _ID.match(family):
         raise hooks.OrderError(f"there is no equipment {ident!r} in this playset (ids are those of "
                                "common/units/equipment, e.g. infantry_equipment_1)")
+    kinds = getattr(index, "equipment_archetype_types", None)
+    sea_air = [t for t in (kinds(family) if kinds else ()) if t in SEA_AIR_TYPES]
+    if sea_air:
+        steer = next((t for t in sea_air if t in steering.EQUIPMENT), None)
+        raise hooks.OrderError(
+            f"{family} is a ship, plane or convoy family ({', '.join(sea_air)}): the game's own AI "
+            "files use this strategy only for land equipment, missiles and transport planes, so "
+            "nothing shows it holds factories on ships, planes or convoys. "
+            + (f"Use steer_production kind=min_factories id={steer} (the AI's own way to keep "
+               "factories on that type), and steer_production kind=units for the mix."
+               if steer else "Use steer_production kind=units for the mix."))
     return family
 
 
 @hooks.order("production_target",
-             "Keep at least `factories` factories producing an equipment family (military factories; "
-             "dockyards for ships and convoys). The game's AI, which runs your production, assigns "
-             "them itself and keeps them there, opening a line if there is none, and builds the "
-             "newest version of the family you have researched (it cannot build what is not "
+             "Keep at least `factories` military factories producing a land equipment family "
+             "(guns, artillery, support, trucks, tanks and their tank destroyer, SPG and SPAA "
+             "chassis, missiles, transport planes). The game's AI, which runs your production, "
+             "assigns them itself and keeps them there, opening a line if there is none, and builds "
+             "the newest version of the family you have researched (it cannot build what is not "
              "researched). Name the family or any equipment of it: infantry_equipment_1 and "
-             "infantry_equipment are the same target. It stands until a later production_target "
+             "infantry_equipment are the same target, as are medium_tank_destroyer_equipment_1 and "
+             "medium_tank_destroyer_chassis. Ships, planes and convoys are refused: steer them with "
+             "steer_production kind=min_factories (id=convoy, cas, fighter, screen_ship, ...) and "
+             "kind=units. It stands until a later production_target "
              "for the same family replaces it (clear: true drops it). The game does not check how "
              "many factories you own: keep the sum of your targets below your military factories. "
              "This is how a plan sets production; use add_production_line only for a one-off line "
              "(the AI often removes those within days).",
              {"type": "object", "properties": {
                  "equipment": {"type": "string", "description": (
-                     "an equipment id (infantry_equipment_1, medium_tank_chassis_2, "
-                     "small_plane_airframe_1, ship_hull_light_1, convoy_1) or its family "
-                     "(infantry_equipment, medium_tank_chassis)")},
+                     "a land equipment id (infantry_equipment_1, medium_tank_chassis_2, "
+                     "medium_tank_destroyer_equipment_1, artillery_equipment_1) or its family "
+                     "(infantry_equipment, medium_tank_chassis, medium_tank_destroyer_chassis)")},
                  "factories": {"type": "integer", "minimum": 1, "maximum": MAX_FACTORIES},
                  "clear": {"type": "boolean"}},
               "required": ["equipment"]})

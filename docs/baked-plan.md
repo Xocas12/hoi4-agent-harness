@@ -54,7 +54,10 @@ technologies) so it names real ids, and steers as much as the game allows withou
   laws; AI directives, postures, front and region orders.
 - **Production** (#342): `production_target {equipment, factories}` keeps at least that many
   factories on the equipment's family through the AI's own `equipment_production_min_factories_archetype`
-  strategy (docs/features/production.md), so the AI that runs production keeps them there.
+  strategy (docs/features/production.md), so the AI that runs production keeps them there. It
+  takes land families (tank destroyer, SPG and SPAA chassis such as `medium_tank_destroyer_chassis`
+  included) and refuses ships, planes and convoys, which the game's own AI steers by type:
+  `steer_production kind=min_factories id=convoy` (or `cas`, `fighter`, `screen_ship`).
   `set_production` cannot be in a plan (it edits a line on the production screen; a plan has none),
   and is refused with that advice. `add_production_line` opens one line now, which the AI may
   remove: in the runs measured with `scripts/contested_report.py` it did, within days.
