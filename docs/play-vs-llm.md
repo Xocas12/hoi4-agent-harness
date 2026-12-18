@@ -116,7 +116,7 @@ console stops the LLM and tidies up, so use it only after the game is closed.
 | `Cannot start: Claude Code was not found` | install Claude Code and sign in once |
 | `GER's chat stopped before its chat opened` | play on (the plan runs); read `runs/play-pol-vs-ger/ger/chat.out`, fix, restart later |
 | No chat panel | borderless or windowed mode; then `runs/play-pol-vs-ger/overlay.err`; the terminal chat above works without the panel |
-| No answer after a minute | `runs/play-pol-vs-ger/ger/chat.out` shows what the chat process did |
+| No answer after a minute | it should not happen (a reply is due within 60 s, #338); `runs/play-pol-vs-ger/ger/chat.out` shows what the chat process did, and `ger/timeline.jsonl` has a `chat_reply` row per answer with `waited_s` |
 | The game crashes at the first week | the restore runs once the game is gone; note the time and keep `game.log` |
 
 Backups of the settings: `python C:/Users/joaqu/OneDrive/Desktop/hoi4-agent-harness/scripts/live_setup.py backups`
