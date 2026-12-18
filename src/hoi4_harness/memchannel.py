@@ -107,6 +107,13 @@ DISC_WRITES = 3
 #: took 234 s where the same game read at normal priority took 21.9 s.
 PROMOTE_AFTER_S = 10.0
 PROMOTE_PROJECTED_S = 60.0
+#: No scan while the mod has not logged for this country since the channel (re)started looking:
+#: its mailbox nodes do not exist before on_startup or the daily watchdog runs, so a scan at the
+#: main menu or the loading screen finds nothing (12-18 rehearsal 2: seven 7 GB scans from
+#: 08:12:48, the save launched at 08:25:03, and the failures had pushed the backoff to 300 s).
+#: Unless the rest of the mod has been logging dated LLMB lines for GATE_FALLBACK_S: a mod with
+#: the mailbox switch off, or an older one, still gets a scan and its normal backoff.
+GATE_FALLBACK_S = 60.0
 THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL = -1, 0
 
 
@@ -521,8 +528,9 @@ def _unlock(handle) -> None:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def _thread_priority(level: int) -> bool:
-    """Set the calling thread's priority (Windows; elsewhere nothing). True when it took.
+def _thread_priority(level: int, thread_id: int | None = None) -> bool:
+    """Set the calling thread's priority, or that of thread ``thread_id`` (Windows; elsewhere
+    nothing). True when it took.
 
     The handle types must be declared: with ctypes' default int, GetCurrentThread's pseudo
     handle (-2) is passed as a 32-bit int and SetThreadPriority fails with ERROR_INVALID_HANDLE.
@@ -538,7 +546,18 @@ def _thread_priority(level: int) -> bool:
         k.GetCurrentThread.argtypes = ()
         k.SetThreadPriority.argtypes = (wintypes.HANDLE, ctypes.c_int)
         k.SetThreadPriority.restype = wintypes.BOOL
-        return bool(k.SetThreadPriority(k.GetCurrentThread(), level))
+        if thread_id is None:
+            return bool(k.SetThreadPriority(k.GetCurrentThread(), level))
+        k.OpenThread.restype = wintypes.HANDLE
+        k.OpenThread.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = k.OpenThread(0x0020, False, thread_id)        # THREAD_SET_INFORMATION
+        if not handle:
+            return False
+        try:
+            return bool(k.SetThreadPriority(handle, level))
+        finally:
+            k.CloseHandle(handle)
     except (OSError, AttributeError):
         return False
 
@@ -571,6 +590,9 @@ class _Promoting:
         self.bytes = 0
         self.total = 0
         self.promoted = False
+        #: Wall seconds of each read call (the locate row's read_ms_p50 / p99).
+        self.read_s: list[float] = []
+        self._once = threading.Lock()
 
     def regions(self) -> list[tuple[int, int]]:
         got = self.mem.regions()
@@ -578,17 +600,35 @@ class _Promoting:
         return got
 
     def read(self, address: int, size: int) -> bytes:
+        r0 = time.perf_counter()
         data = self.mem.read(address, size)
+        self.read_s.append(time.perf_counter() - r0)
         self.bytes += len(data)
-        if not self.promoted and self.bytes and self.total:
-            spent = self.clock() - self.t0
-            if spent >= PROMOTE_AFTER_S and spent * self.total / self.bytes > PROMOTE_PROJECTED_S:
-                self.promoted = True
-                self.set_priority(THREAD_PRIORITY_NORMAL)
-                self.note("locate_priority", level="normal", after_s=round(spent, 3),
-                          gb_per_s=round(self.bytes / spent / 1e9, 4),
-                          projected_s=round(spent * self.total / self.bytes, 1))
+        self.check()
         return data
+
+    def check(self, set_priority: Callable[[int], None] | None = None, by: str = "read") -> bool:
+        """Promote once when the locate has run PROMOTE_AFTER_S and projects past
+        PROMOTE_PROJECTED_S, or has read nothing at all yet. Called after every read, and from
+        outside the worker (``by="timer"``, :meth:`Locator.nudge`): a worker starved before its
+        first read returns cannot promote itself (12-18: under 1 MB read after 20.7 s)."""
+        if self.promoted or not self.total:
+            return False
+        spent = self.clock() - self.t0
+        if spent < PROMOTE_AFTER_S:
+            return False
+        projected = spent * self.total / self.bytes if self.bytes else float("inf")
+        if projected <= PROMOTE_PROJECTED_S:
+            return False
+        with self._once:
+            if self.promoted:
+                return False
+            self.promoted = True
+        (set_priority or self.set_priority)(THREAD_PRIORITY_NORMAL)
+        self.note("locate_priority", level="normal", after_s=round(spent, 3), by=by,
+                  gb_per_s=round(self.bytes / spent / 1e9, 4),
+                  projected_s=round(projected, 1) if projected != float("inf") else None)
+        return True
 
 
 class Locator:
@@ -604,12 +644,22 @@ class Locator:
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  threaded: bool = False, note: Callable[..., None] | None = None,
                  lock_wait_s: float = 180.0, move_wait_s: float = 6.0,
-                 set_priority: Callable[[int], None] | None = None):
+                 set_priority: Callable[[int], None] | None = None, slots: Iterable[int] | None = None):
         self.mem = mem
+        #: The slots of the session's countries. A first attach's beacon pass stops once each of
+        #: these, and each slot whose country game.log shows logging mailbox lines (``saw``: the
+        #: other responders' countries, so the cache still serves them), has a confirmed live
+        #: beacon. None: the full pass.
+        self.slots = sorted(set(slots)) if slots is not None else None
+        self.logging: set[int] = set()
         #: The priority of the thread that runs a locate: below normal at the start of each
         #: locate, raised to normal when it starves (_Promoting). Default: the worker thread's
         #: real priority when threaded; a synchronous locator leaves its caller's thread alone.
         self.set_priority = set_priority or (_thread_priority if threaded else None)
+        #: Raise the running worker from outside it (nudge): an injected set_priority is used
+        #: as is; the default one targets the worker thread by its id.
+        self._promote_outside = set_priority or (self._worker_priority if threaded else None)
+        self._promoting: _Promoting | None = None
         self.cache = CellCache(cache_dir, getattr(mem, "pid", 0), getattr(mem, "create_time", 0))
         self.clock, self.sleep = clock, sleep
         self.threaded = threaded
@@ -628,7 +678,26 @@ class Locator:
     def busy(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def want(self, slot: int, newer_than: float | None = None, near: int | None = None):
+    def _worker_priority(self, level: int) -> bool:
+        thread = self._thread
+        return _thread_priority(level, thread.native_id) if thread is not None else False
+
+    def saw(self, slot: int) -> None:
+        """A country with mailbox slot ``slot`` logs mailbox lines: its mod is running."""
+        if slot:
+            self.logging.add(slot)
+
+    def nudge(self) -> bool:
+        """The promote check from outside the worker (MemChannel polls it while it locates)."""
+        prom = self._promoting
+        if prom is None or not self.busy() or self._promote_outside is None:
+            return False
+        return prom.check(self._promote_outside, by="timer")
+
+    def want(self, slot: int, newer_than: float | None = None, near: int | None = None,
+             scan: bool = True):
+        """``scan=False``: answer from what was found or cached, else ("wait", None) and no
+        scan is started (MemChannel's readiness gate)."""
         floor = -1e300 if newer_than is None else newer_than
         with self._mutex:
             if self.busy():
@@ -645,9 +714,16 @@ class Locator:
                 rej = self.rejected.get(slot)
                 return "fail", (rej[1] if rej and rej[0] > floor else self.error
                                 or f"no beacon node for slot {slot} in the game's memory")
-            # a first attach scans for every slot (one scan serves every country); a re-find
-            # (near given) only for its own; either way the result must hold the asker's slot
-            args = (slot if near is not None else None, near, floor, slot)
+            if not scan:
+                return "wait", None
+            # a first attach scans for every slot (one scan serves every country, and the cache
+            # every responder) and stops once the slots of the session and of every country seen
+            # logging are confirmed; a re-find (near given) only for its own; either way the
+            # result must hold the asker's slot
+            stop_for = None
+            if near is None and self.slots is not None:
+                stop_for = sorted(set(self.slots) | self.logging | {slot})
+            args = ([slot] if near is not None else None, near, floor, slot, stop_for)
             if self.threaded:
                 self._thread = threading.Thread(target=self._run, args=args, daemon=True,
                                                 name="memchannel-locate")
@@ -662,20 +738,25 @@ class Locator:
             return "fail", (rej[1] if rej and rej[0] > floor else self.error
                             or f"no beacon node for slot {slot} in the game's memory")
 
-    def _run(self, slot: int | None, near: int | None, floor: float, asking: int | None = None) -> None:
+    def _run(self, slots: list[int] | None, near: int | None, floor: float,
+             asking: int | None = None, stop_for: list[int] | None = None) -> None:
         mem = self.mem
         cpu0 = time.thread_time()
+        pcpu0 = time.process_time()
         priority = "unchanged"
         if self.set_priority is not None:
             took = self.set_priority(THREAD_PRIORITY_BELOW_NORMAL)
             priority = "below normal" if took is not False else "unchanged (SetThreadPriority failed)"
             mem = _Promoting(self.mem, self.clock, self.set_priority, self.note)
         lock = self.cache.lock(self.lock_wait_s, self.sleep, self.clock)
+        if isinstance(mem, _Promoting):
+            mem.t0 = self.clock()             # the scan's own time, not the wait for the lock
+            self._promoting = mem
         try:
             # someone may have located while this one waited for the lock: enough only when it
             # found the slot that asked (another country's fresh entry is not an answer)
             fresh = {s: c for s, c in self.cache.load().items() if c.t > floor}
-            need = asking if asking is not None else slot
+            need = asking if asking is not None else (slots[0] if slots else None)
             if fresh and (need in fresh if need is not None else True):
                 with self._mutex:
                     self.found.update(fresh)
@@ -683,8 +764,8 @@ class Locator:
                     self.done_t = self.clock()
                 return
             report = varnodes.locate_mailboxes(
-                mem, None if slot is None else [slot], near=near, clock=self.clock, sleep=self.sleep,
-                move_wait_s=self.move_wait_s, note=self.note)
+                mem, slots, near=near, clock=self.clock, sleep=self.sleep,
+                move_wait_s=self.move_wait_s, note=self.note, stop_for=stop_for)
             now = self.clock()
             for cells in report.cells.values():
                 cells.t = now
@@ -692,6 +773,13 @@ class Locator:
             # cpu_s far below scan_s: the worker waited (CPU starved, or the GIL held by the
             # responder's other threads); close to it: the reads themselves were slow
             summary["cpu_s"] = round(time.thread_time() - cpu0, 3)
+            # the whole responder's CPU over the same span: with cpu_s, GIL waits (the process
+            # busy, this thread not) apart from a CPU-starved process (both low)
+            summary["process_cpu_s"] = round(time.process_time() - pcpu0, 3)
+            if isinstance(mem, _Promoting) and mem.read_s:
+                summary["read_ms_p50"] = round(1000 * _pct(mem.read_s, 0.50), 3)
+                summary["read_ms_p99"] = round(1000 * _pct(mem.read_s, 0.99), 3)
+                summary["reads"] = len(mem.read_s)
             summary["priority"] = ("raised to normal" if isinstance(mem, _Promoting) and mem.promoted
                                    else priority)
             # the result first: a cache that cannot be written must not throw a finished scan away
@@ -716,6 +804,7 @@ class Locator:
                 self.done_t = self.clock()
             self.note("locate_error", why=self.error)
         finally:
+            self._promoting = None
             if lock is not None:
                 lock.release()
 
@@ -772,7 +861,7 @@ class MemChannel:
         self._log = log
         self.journal = Path(run_dir) / "memchannel.jsonl" if run_dir else None
         self.clock, self.sleep = clock, sleep
-        self.locator = locator or Locator(mem, clock=clock, sleep=sleep, note=self._note)
+        self.locator = locator or Locator(mem, clock=clock, sleep=sleep, note=self._note, slots=[self.slot])
         self.rng = rng or random.Random()
         self.echo_timeout_s = echo_timeout_s
         now = clock()
@@ -792,6 +881,17 @@ class MemChannel:
         self._near: int | None = None
         self._bad_checks = 0
         self._backoff_n = 0
+        #: The readiness gate (GATE_FALLBACK_S): this country's mailbox lines read so far, how
+        #: many had been read when the channel (re)started looking (a count, not a time: lines
+        #: read in the same poll as a re-find came before it), and since when the rest of the
+        #: mod has been logging while this country's lines were missing.
+        self._evidence_n = 0
+        self._gate_n = 0
+        self._chatter_from: float | None = None
+        self._chatter_at = -1e300
+        #: The last failure came from a locate that ran before this country's mod had logged:
+        #: its first line cuts that backoff short (once; the next locate has the evidence).
+        self._failed_blind = False
         self._attach_t0 = now
         self._beacon_raw: int | None = None
         self._beacon_at = now
@@ -825,10 +925,18 @@ class MemChannel:
             got = parse_mb(raw)
             if got is None and "LLMB|v5|click|" in raw:
                 self.clicks.append(raw)
+            if got is not None and got.tag != self.tag:
+                self.locator.saw(modgen.mb_slot(got.tag))
             if got is None or got.tag != self.tag:
+                if "LLMB|v5|" in raw and "][" in raw:          # the rest of the mod, dated
+                    if self._chatter_from is None:
+                        self._chatter_from = now
+                    self._chatter_at = now
                 continue
             new.append(got)
             self.lines.append(got)
+            self._evidence_n += 1
+            self.locator.saw(self.slot)
             self._log_at = now
             self._line_times = (self._line_times + [now])[-40:]
             stamp = _hour_number(got)
@@ -877,6 +985,8 @@ class MemChannel:
         self._drop_cells()
         self._newer_than = self.clock()
         self._attach_t0 = self.clock()
+        self._backoff_n = 0                   # a reload does not inherit an old failure chain
+        self._reset_gate()
         self._set("detached", f"re-finding: {why}")
 
     def _fail(self, why: str) -> None:
@@ -887,7 +997,9 @@ class MemChannel:
         if self.cells:
             self._near = self.cells.get(BEACON)
         self._drop_cells()
+        self._failed_blind = self._evidence_n == self._gate_n
         self._failed_at = self.clock()
+        self._reset_gate(chatter=False)       # the fallback's 60 s need not be waited again
         self.retry_at = self._failed_at + delay
         self._set("backoff", why)
 
@@ -914,6 +1026,8 @@ class MemChannel:
             return f"write breaker until {until}"
         if self.state in ("detached", "locating"):
             return f"locating ({now - self.since:.0f} s)"
+        if self.state == "waiting":
+            return f"waiting for {self.tag}'s mailbox lines in game.log ({now - self.since:.0f} s)"
         if self.state == "ending_disc":
             return "ending discovery"
         if self.state == "echo":
@@ -1051,13 +1165,20 @@ class MemChannel:
         self._feed()
         now = self.clock()
         if self.state == "backoff":
+            if self._failed_blind and self._evidence_n > self._gate_n:
+                # that locate ran before the mod made its nodes: its failure says nothing
+                self._failed_blind = False
+                self._backoff_n = 0
+                self._note("backoff_cut", why="the mod's first mailbox line since the failure",
+                           was_retry_in_s=round(self.retry_at - now, 3))
+                self.retry_at = now
             if now < self.retry_at:
                 return self.state
             # any locate that finished after the failure will do (another channel's included)
             self._newer_than = self._failed_at
             self._attach_t0 = now
             self._set("detached", "retrying after backoff")
-        if self.state in ("detached", "locating"):
+        if self.state in ("detached", "locating", "waiting"):
             self._locate_step()
             if self.state not in ("ending_disc", "echo"):
                 return self.state
@@ -1095,8 +1216,16 @@ class MemChannel:
                     self._attach(known, raws, "reverify")
                     return
                 self._note("reverify_failed", why=why)
-        status, got = self.locator.want(self.slot, self._newer_than, near=self._near)
+        # a located or cached result needs no gate; only a new scan waits for the mod's lines
+        status, got = self.locator.want(self.slot, self._newer_than, near=self._near,
+                                        scan=self._gate_open())
+        if status == "wait":
+            if self.state != "waiting":
+                self._set("waiting", f"no {self.tag} mailbox line in game.log yet: the mod has not "
+                          "made its nodes (the menu, a loading screen, a paused game)")
+            return
         if status == "pending":
+            self.locator.nudge()
             if self.state != "locating":
                 self._set("locating", "the locate is running")
             return
@@ -1119,6 +1248,25 @@ class MemChannel:
             return
         self._bad_checks = 0
         self._attach(cells, raws, cells.source)
+
+    def _reset_gate(self, chatter: bool = True) -> None:
+        self._gate_n = self._evidence_n
+        if chatter:
+            self._chatter_from = None
+
+    def _gate_open(self) -> bool:
+        """May a new scan start? Only once this country's mod has logged a mailbox line (any
+        kind: disc, run, b, ack, redisc) since the channel started looking (GATE_FALLBACK_S)."""
+        if self._evidence_n > self._gate_n:
+            return True
+        now = self.clock()
+        if (self._chatter_from is not None and now - self._chatter_from >= GATE_FALLBACK_S
+                and now - self._chatter_at <= PAUSE_S):
+            if self.state == "waiting":
+                self._note("gate_fallback", why=f"the mod has logged for {now - self._chatter_from:.0f} s "
+                           f"without a {self.tag} mailbox line")
+            return True
+        return False
 
     def _attach(self, cells: Cells, raws: dict[str, int], source: str) -> None:
         self.cells, self.scale = dict(cells.addrs), cells.scale
@@ -1558,7 +1706,8 @@ class Session:
                 pass
 
         self.locator = Locator(mem, cache_dir=cache_dir if cache_dir is not None else run_dir,
-                               clock=clock, sleep=sleep, threaded=threaded, note=note)
+                               clock=clock, sleep=sleep, threaded=threaded, note=note,
+                               slots=[s for t in tags if (s := modgen.mb_slot(t))])
         self.channels = {t.upper(): MemChannel(mem, t, self.fanout.reader(t), run_dir, clock=clock,
                                                sleep=sleep, locator=self.locator, rng=rng, **kw)
                          for t in tags}

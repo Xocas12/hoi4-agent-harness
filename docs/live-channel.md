@@ -55,7 +55,8 @@ be read are counted (`bytes_lost`). The mod is unchanged (v5): no magic values, 
 ## The channel
 
 ```
-detached -> locating (worker thread, off Session.lock)
+detached -> [no line of this country's since it started looking: waiting (no scan)]
+         -> locating (worker thread, off Session.lock)
          -> [disc == 1: ending_disc (spare = 9 once, wait for disc == 0)]
          -> echo (op 1, random a0; the ack line must repeat it) -> ready <-> paused
 ready -> re-find (the old beacon's memory first) on: a node that no longer carries its name,
@@ -63,8 +64,30 @@ ready -> re-find (the old beacon's memory first) on: a node that no longer carri
          (3 lines logged after it last moved with a value ahead of it, or 20 s still while lines
          keep arriving), no ack within 3 game hours (counted from the beacon read just after
          seq is written; an ack timeout first re-checks the located cells where they are, once)
-any failure -> backoff 10, 20, 40, 80, 160 s, then every 300 s; reset when ready
+any failure -> backoff 10, 20, 40, 80, 160 s, then every 300 s; reset when ready or on a
+         re-find; a failure of a locate that ran before this country's first mailbox line is
+         cut short by that line (once)
 ```
+
+- The readiness gate. A new scan starts only after this country's mod has logged a mailbox
+  line (`mb|disc`, `mb|run`, `mb|b`, `mb|ack`, any kind) since the channel (re)started looking
+  or last failed. The mailbox nodes do not exist before on_startup or the daily watchdog has
+  run, so a scan at the main menu or the loading screen can only fail; on 12-18 (rehearsal 2)
+  seven such 7 GB scans ran from 08:12:48, the save launched at 08:25:03 and the backoff they
+  had built up held the next locate until 08:29:11. Located or cached cells are used at once
+  and never wait. If the rest of the mod logs dated `LLMB` lines for 60 s and none are this
+  country's mailbox lines (the switch is off, an older mod), it scans anyway and backs off as
+  before. Any `mb|` kind opens the gate, so it does not matter that discovery ends after 720
+  game hours, or that a loaded save does not rerun on_startup.
+- A first attach's beacon pass stops once each slot of the session, and of every country seen
+  logging mailbox lines (other responders' countries, so the shared cache still serves them),
+  has a beacon with its registers nearby that passes the self-check and moves. Each locate
+  row records where the wanted beacons sat in the scan (`beacon_where`), the wall time per read
+  (`read_ms_p50`, `read_ms_p99`) and the process's CPU next to the worker's (`process_cpu_s`,
+  `cpu_s`): GIL waits show as a busy process and an idle worker, a starved PC as both low.
+- The promote-to-normal check also runs from the channel's poll, not only after a read
+  returns: a worker starved before its first read could not promote itself (12-18: under 1 MB
+  read after 20.7 s).
 
 - Nothing disables the channel for good. Only a refused game (a PID not in `pids.json`, an
   ironman or binary save) is permanent, and that is decided before the channel exists.
@@ -228,8 +251,9 @@ hours.
 
 ## Time to attach
 
-Bound: **attach <= locate + 2 game hours (ending discovery) + echo (1 game hour + game.log's
-lag)**. The locate does not depend on game speed.
+Bound: **attach <= game.log's lag (the first line opens the gate) + locate + 2 game hours
+(ending discovery) + echo (1 game hour + game.log's lag)**. The locate does not depend on game
+speed.
 
 Measured on the live 12-18 game (read-only, `scripts/mbprobe.py`, speed 1, about 2 game hours
 per second): the locate read 7.94 GB in **19.1 s** (0.42 GB/s; 5.2 MB lost to pages freed during
@@ -243,7 +267,11 @@ seconds from start to ready, both countries:
 
 | game hours per second | 0.3 | 1 | 3.2 | 10 | 40 |
 |---|---|---|---|---|---|
-| attach (s) | 32.7 | 31.9 | 34.0 | 34.3 | 35.7 |
+| attach (s), full beacon pass (before #370) | 34.1 | 32.2 | 34.0 | 34.3 | 35.7 |
+| attach (s), pass stops at the confirmed beacon (#370) | 23.9 | 18.0 | 17.2 | 18.8 | 18.9 |
+
+How much the early stop saves on the live game depends on where the live beacon sits in scan
+order, which the fake does not model; the locate rows' `beacon_where` measure it.
 
 A re-find after a load searches the old beacon's memory first (a few seconds); with the cache
 after a harness restart it is under a second plus the echo. Delivery latency (post to ack) is at

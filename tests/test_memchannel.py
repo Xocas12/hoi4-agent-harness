@@ -63,7 +63,7 @@ def test_two_hundred_echo_posts_all_acked_within_two_game_hours():
 
 
 def test_the_switch_off_mod_writes_nothing_and_the_channel_backs_off_but_never_disables():
-    game = FakeGame(("SOV",), seed=29, live=False, rate=2.0)
+    game = FakeGame(("SOV",), seed=29, live=False, rate=2.0, chatter=True)   # the rest of the mod logs (#370)
     game.advance(48)
     assert not any("|mb|" in line for line in game.vm.log)
     ch = channel(game)

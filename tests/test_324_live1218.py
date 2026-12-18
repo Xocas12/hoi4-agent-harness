@@ -53,7 +53,8 @@ def test_324_1218_discovery_timing_out_during_a_slow_locate_attaches_in_run_mode
     while the locate ran, so the channel attaches with disc = 0 and skips ending_disc."""
     game = _game()
     ch = channel(game, "GER", run_dir=tmp_path)
-    poll_until(game, ch.poll, lambda: ch.state not in ("detached", "locating"), limit_s=400)
+    ch.locator.slots = None            # the full pass 12-18 ran (#370 stops early): a 230 s locate
+    poll_until(game, ch.poll, lambda: ch.state not in ("detached", "locating", "waiting"), limit_s=400)
     assert ch.state == "echo"
     assert any("|mb|run|tag=GER|" in line and "dh=720" in line for line in game.vm.log)
     attached = [r for r in _journal(tmp_path) if r["kind"] == "attached"]

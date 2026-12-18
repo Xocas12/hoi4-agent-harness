@@ -89,7 +89,9 @@ def test_324_ending_discovery_and_the_echo_wait_for_an_unpause(tmp_path):
 def test_324_failures_back_off_and_recover_and_never_disable(tmp_path):
     """The mailbox switch is off at first (no beacon anywhere): the channel backs off 10, 20,
     40, 80, 160, then 300 s; once the switch is on it attaches at the next try."""
-    game = FakeGame(("SOV",), seed=19, live=False, rate=2.0)
+    # chatter: the rest of the mod logs, as a real game does (#370: without any LLMB line the
+    # channel waits and does not scan at all)
+    game = FakeGame(("SOV",), seed=19, live=False, rate=2.0, chatter=True)
     game.advance(3)
     ch = channel(game, run_dir=tmp_path)
     delays = []

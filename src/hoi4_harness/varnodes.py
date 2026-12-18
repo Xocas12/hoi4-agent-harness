@@ -150,9 +150,14 @@ def clip(regions: Iterable[tuple[int, int]], lo: int, hi: int) -> list[tuple[int
 
 def find_nodes(proc: Readable, names: Iterable[str], regions: Iterable[tuple[int, int]] | None = None,
                *, stats: ReadStats | None = None, near: tuple[int, int] | None = None,
-               chunk: int | None = None) -> dict[str, list[Node]]:
+               chunk: int | None = None, where: list[dict] | None = None,
+               stop: Callable[[dict[str, list[Node]]], bool] | None = None) -> dict[str, list[Node]]:
     """Every 8-aligned node of ``names`` in ``regions`` (default: ``proc.regions()``), read in
-    ``chunk`` pieces that overlap by :data:`OVERLAP` bytes. ``near=(lo, hi)`` clips the regions."""
+    ``chunk`` pieces that overlap by :data:`OVERLAP` bytes. ``near=(lo, hi)`` clips the regions.
+
+    ``where``: gets one row per node found, where it sat in the scan (the bytes read before its
+    chunk, the region's index, base and size). ``stop(found so far)``: asked after every chunk
+    that found a node; True ends the pass there."""
     chunk = chunk or CHUNK                           # read at call time (tests shrink it)
     names = list(dict.fromkeys(names))
     wanted = {node_pattern(n): n for n in names}
@@ -162,12 +167,17 @@ def find_nodes(proc: Readable, names: Iterable[str], regions: Iterable[tuple[int
     regions = list(proc.regions() if regions is None else regions)
     if near is not None:
         regions = clip(regions, *near)
-    for base, size in regions:
+    stopped = False
+    for index, (base, size) in enumerate(regions):
+        if stopped:
+            break
         stats.bytes_enumerated += size
         offset = 0
         while offset < size:
             n = min(chunk, size - offset)
             extra = min(OVERLAP, size - offset - n)
+            before = stats.bytes_read
+            had = sum(len(v) for v in out.values())
             for addr, data in read_robust(proc, base + offset, n + extra, stats):
                 # a header starting in the overlap belongs to the next chunk
                 limit = base + offset + n - addr
@@ -175,6 +185,17 @@ def find_nodes(proc: Readable, names: Iterable[str], regions: Iterable[tuple[int
             if extra:
                 stats.bytes_read -= extra            # counted once, by the next chunk
             offset += n
+            if sum(len(v) for v in out.values()) > had:
+                if where is not None:
+                    for name, nodes in out.items():
+                        for node in nodes:
+                            if base + offset - n <= node.addr - VALUE_OFFSET < base + offset:
+                                where.append({"name": name, "addr": hex(node.addr), "raw": node.raw,
+                                              "scanned_before": before, "region": index,
+                                              "region_base": hex(base), "region_size": size})
+                if stop is not None and stop(out):
+                    stopped = True
+                    break
     for name in out:
         out[name] = sorted(set(out[name]), key=lambda node: node.addr)
     return out
@@ -282,6 +303,8 @@ class LocateReport:
     scan_s: float = 0.0
     beacons: int = 0
     passes: list[str] = field(default_factory=list)
+    #: Where each beacon in a wanted slot's range sat in the scan (find_nodes ``where``).
+    beacon_where: list[dict] = field(default_factory=list)
 
     def summary(self) -> dict:
         gb = self.stats.bytes_read / 1e9
@@ -291,7 +314,8 @@ class LocateReport:
                 "chunk_failures": self.stats.chunk_failures, "beacon_nodes": self.beacons,
                 "passes": self.passes, "found": sorted(self.cells),
                 "rejected": {str(k): v for k, v in self.rejected.items()},
-                "windows": {str(s): c.windows for s, c in self.cells.items()}}
+                "windows": {str(s): c.windows for s, c in self.cells.items()},
+                "beacon_where": self.beacon_where[:16]}
 
 
 def _registers_near(proc: Readable, regions: list[tuple[int, int]], beacon: int, names: Sequence[str],
@@ -319,7 +343,8 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
                      near: int | None = None, near_span: int = 64 << 20,
                      clock: Callable[[], float] = time.monotonic,
                      sleep: Callable[[float], None] = time.sleep,
-                     move_wait_s: float = 6.0, note: Callable[..., None] | None = None) -> LocateReport:
+                     move_wait_s: float = 6.0, note: Callable[..., None] | None = None,
+                     stop_for: Iterable[int] | None = None) -> LocateReport:
     """Find every wanted slot's mailbox cells (default: every slot whose beacon is found).
 
     1. beacon pass: the beacon's 32-byte header over all memory (``near`` given: first only the
@@ -329,7 +354,12 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
        one pass over all memory for whatever is still missing; a name with 0 or several nodes
        is a miss;
     3. the self-check (:func:`check_cells`); a slot with several beacons that pass is settled
-       by which one moves within ``move_wait_s``, else rejected."""
+       by which one moves within ``move_wait_s``, else rejected.
+
+    ``stop_for``: the full beacon pass ends once each of these slots has a beacon whose
+    registers are all nearby, that passes the self-check and that moves. A
+    country has one live node; copies lack the registers nearby and the nodes a load froze in
+    place do not move, so a beacon that does all three is the one the full pass would pick."""
     note = note or (lambda *a, **k: None)
     started = clock()
     report = LocateReport()
@@ -343,16 +373,43 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
         got = {c[0] for b in beacons if (c := classify_beacon(b.raw, wanted)) is not None}
         if wanted is None or not wanted <= got:
             beacons = []
+    others = [n for n in CELL_NAMES if n != BEACON]
     if not beacons:
-        beacons = find_nodes(proc, [BEACON], regions, stats=report.stats)[BEACON]
-        report.passes.append("beacon:all")
+        where: list[dict] = []
+        stop = None
+        ended: list[bool] = []
+        stop_set = set(stop_for) if stop_for else set()
+        if stop_set:
+            confirmed: set[int] = set()
+            seen: set[int] = set()
+
+            def stop(found: dict[str, list[Node]]) -> bool:
+                for node in found[BEACON]:
+                    if node.addr in seen:
+                        continue
+                    seen.add(node.addr)
+                    got = classify_beacon(node.raw, stop_set)
+                    if got is None or got[0] in confirmed:
+                        continue
+                    regs, at, missing = _registers_near(proc, regions, node.addr, others, report.stats)
+                    if missing:
+                        continue
+                    cells = Cells(got[0], got[1], {BEACON: node.addr, **regs}, {BEACON: "beacon", **at})
+                    if check_cells(proc, cells)[0] and _moving(proc, [cells], clock, sleep, move_wait_s):
+                        confirmed.add(got[0])
+                if stop_set <= confirmed:
+                    ended.append(True)
+                    return True
+                return False
+        beacons = find_nodes(proc, [BEACON], regions, stats=report.stats, where=where, stop=stop)[BEACON]
+        report.passes.append("beacon:all, stopped early" if ended else "beacon:all")
+        report.beacon_where = [w for w in where if classify_beacon(w["raw"], wanted) is not None]
     by_slot: dict[int, list[tuple[Node, int]]] = {}
     for node in beacons:
         got = classify_beacon(node.raw, wanted)
         if got is not None:
             by_slot.setdefault(got[0], []).append((node, got[1]))
     report.beacons = sum(len(v) for v in by_slot.values())
-    others = [n for n in CELL_NAMES if n != BEACON]
     pending: list[tuple[int, Node, int, dict[str, int], dict[str, str], list[str]]] = []
     for slot, nodes in sorted(by_slot.items()):
         for node, scale in nodes:
