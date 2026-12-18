@@ -34,7 +34,7 @@ Then it:
 - lets each AI country write its plan (a few minutes the first time);
 - opens the chat panel and starts Hearts of Iron IV.
 
-In the game, choose **Single Player > 1936 > your country**, or **Continue** for a saved game.
+In the game, choose **Single Player > 1936 (or 1939 with `--start 1939`) > your country**, or **Continue** for a saved game.
 
 ## While you play
 
@@ -59,7 +59,11 @@ hoi4-harness play-ai --me GER --ai SOV,ENG          # skip the questions
 hoi4-harness play-ai --model opus                   # haiku (fast), sonnet (default), opus (strongest)
 hoi4-harness play-ai --tell "SOV:play defensively"  # instructions for one AI, before the game
 hoi4-harness play-ai --new                          # fresh plans
+hoi4-harness play-ai --start 1939                   # the bookmark you will pick; the AIs plan for it
 ```
+
+The step-by-step for one evening, with what to do when something breaks:
+[play-vs-llm.md](play-vs-llm.md).
 
 Without `--tell`, each AI plays by its own judgement.
 

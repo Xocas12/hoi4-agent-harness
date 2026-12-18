@@ -1,0 +1,722 @@
+"""The fast perception path: game.log line -> alert in tens of milliseconds, at any game speed.
+
+At speed 5 the game runs 7-16 game hours a wall second (docs/perception.md has the numbers), so
+the responder's 2-second tick was 14-32 game hours late before it read a line, and a chat turn
+(up to 25 s) held every wake behind it: a lost core state reached the model a game day or more
+after it fell. This module is the part that must keep up with the game:
+
+* :class:`LogTail` reads only the bytes game.log grew by since the last read (never a re-scan),
+  keeps a line still being written for the next read, starts over on a new or shrunk log, and
+  hands on only the mod's lines (``LLMB|v``), as bytes.
+* :class:`Perception` classifies one *batch* (everything one read found) at a time, coalesces
+  what belongs together (twelve ``ctl`` lines of one encirclement are one alert listing twelve
+  states, not twelve wakes), and files every alert into one of three priority **lanes**:
+  ``urgent`` (a war on us, a capitulation on our side, a lost core state, a landing or a drop
+  on us, a nuke), ``wake`` (other states lost or taken, relations), ``note``. The lanes are
+  bounded; an alert that does not fit is dropped *and counted* (``stats.dropped``), and the next
+  alert taken says how many went, so nothing is lost silently. Urgent alerts are never dropped:
+  past the bound they are merged into one summary alert.
+* :class:`Situation` keeps, per reader ("chat", "plan"), what changed since that reader last
+  looked, measured in game hours: states lost and taken, wars, capitulations, landings and the
+  own top-bar numbers then and now. It is a few hundred characters and is rebuilt on every
+  batch, so the model's wake prompt starts from it instead of re-reading the whole tree.
+* :class:`TierDiff` sends a persistent model session only the sections of tier A that changed
+  since the last prompt it got (the session still holds the rest), and the whole text again
+  whenever the session was restarted.
+
+A thread (:meth:`Perception.start`) polls every ``POLL_S`` (25 ms) and sets ``wakeup`` when
+something reaches the wake or urgent lane; the responder's consumer thread takes the lanes in
+priority order and queues the plan job at once, whatever the chat turn is doing.
+
+Fog: this reads what every player of that country sees: its own exact numbers (the ``state``
+and ``army`` lines), map control (``ctl``, the political map), and events that name countries
+(``evt``). The ``war`` line's enemy division count and the ``intelb`` buckets are foreign
+numbers and are never read here; they stay with the tree, which bands them through fog.py.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import date as _date
+from pathlib import Path
+
+from .alerts import NOTE, URGENT, WAKE, Alert
+
+#: Seconds between two reads of game.log by the perception thread. One game hour at the fastest
+#: speed 5 measured is 62 ms (16 game hours a second), so a read every 25 ms keeps the line ->
+#: alert lag well under an hour of game time.
+POLL_S = 0.025
+#: Bytes read per step, so a huge backlog (the first read of a long log) stays bounded in memory.
+CHUNK = 4 << 20
+#: How much of the log's start identifies it (a new game.log has a different head).
+HEAD_BYTES = 256
+#: The lanes, most urgent first.
+LANES = ("urgent", "wake", "note")
+#: How many alerts each lane holds before it drops (and counts) the oldest.
+LANE_BOUND = {"urgent": 64, "wake": 256, "note": 256}
+#: States named in one coalesced alert; the rest are counted.
+STATES_NAMED = 12
+#: Changes the situation keeps per reader (the oldest go first, counted).
+SITUATION_KEPT = 400
+
+#: evt kinds (adapters/logtail.EVENT_CODES; the mod's llm_bridge_on_actions.txt).
+WAR_DECLARED, CAPITULATION, CORE_LOST = "1", "2", "27"
+ENEMY_LANDING, ENEMY_PARADROP, NUKE = "30", "32", "36"
+#: Who enters a war, annexes, puppets, joins a faction (with ``other`` the far side).
+RELATION_KINDS = frozenset({"21", "23", "24", "25"})
+JUSTIFYING = "22"
+#: The state line's numbers the situation follows (own numbers only: no fog question).
+TRACKED = (("pp", "PP", "{:.0f}"), ("stab", "stability", "{:.0f}%"), ("ws", "war support", "{:.0f}%"),
+           ("mp_k", "manpower", "{:,.0f}k"), ("cstates", "states controlled", "{:.0f}"))
+
+
+def game_hour(stamp: tuple | None) -> int | None:
+    """(year, month, day, hour) -> hours since year 1, for differences in game hours."""
+    if stamp is None:
+        return None
+    try:
+        return _date(stamp[0], stamp[1], stamp[2]).toordinal() * 24 + stamp[3]
+    except (ValueError, IndexError):
+        return None
+
+
+def stamp_text(stamp: tuple | None) -> str:
+    if stamp is None:
+        return "?"
+    y, m, d, h = stamp
+    return f"{y:04d}-{m:02d}-{d:02d} {h:02d}:00"
+
+
+def _stamp(raw: bytes) -> tuple | None:
+    """The engine's ``[HH:MM:SS][Y.M.D.H]`` prefix, read without a regex (this runs per line)."""
+    if not raw.startswith(b"["):
+        return None
+    start = raw.find(b"][", 1)
+    end = raw.find(b"]", start + 2) if start > 0 else -1
+    if end < 0:
+        return None
+    parts = raw[start + 2:end].split(b".")
+    if len(parts) != 4:
+        return None
+    try:
+        return tuple(int(p) for p in parts)
+    except ValueError:
+        return None
+
+
+def _fields(raw: bytes, start: int) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for chunk in raw[start:].decode("utf-8", "replace").rstrip("\r").split("|"):
+        key, sep, value = chunk.partition("=")
+        if sep and not value.startswith("["):        # an unexpanded token is unread, never zero
+            out[key] = value.strip()
+    return out
+
+
+# --- reading ---------------------------------------------------------------------------------------
+
+
+def open_shared(path: Path):
+    """``path`` opened for reading in binary, unbuffered, never in the writer's way: on Windows
+    with FILE_SHARE_READ | WRITE | DELETE, so the game can still truncate, replace or delete its
+    log while the handle is held (Python's own open() does not share delete)."""
+    if sys.platform != "win32":
+        return open(path, "rb", buffering=0)  # noqa: SIM115 - held by LogTail, closed there
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                       wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    generic_read, share_all, open_existing, normal = 0x80000000, 0x7, 3, 0x80
+    handle = create(str(path), generic_read, share_all, None, open_existing, normal, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise OSError(ctypes.get_last_error(), "CreateFileW failed", str(path))
+    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    return os.fdopen(fd, "rb", buffering=0)
+
+
+class LogTail:
+    """The mod's lines game.log gained since the last read, as bytes, oldest first.
+
+    Reads only the new bytes; a partial last line waits for the next read; a log that shrank,
+    was replaced (another file at the path) or whose head changed (the game restarted) is read
+    again from its start. The handle stays open between reads: opening a file another process
+    is writing costs about 10 ms on Windows (the virus scanner looks at it again each time),
+    reading from a held handle about 0.1 ms. It is opened sharing delete, so it never blocks
+    the game (:func:`open_shared`)."""
+
+    def __init__(self, path: Path, from_end: bool = True):
+        self.path = Path(path)
+        self._fh = None
+        self._ident: tuple | None = None
+        self._offset = 0
+        self._rest = b""
+        self._head = b""
+        self.bytes_read = 0
+        self.lines_read = 0
+        self.restarts = 0
+        if from_end:
+            try:
+                self._open()
+                self._offset = os.fstat(self._fh.fileno()).st_size
+            except OSError:
+                self.close()
+
+    def _open(self) -> None:
+        self.close()
+        self._fh = open_shared(self.path)
+        st = os.fstat(self._fh.fileno())
+        self._ident = (st.st_dev, st.st_ino)
+        self._head = self._fh.read(HEAD_BYTES)
+
+    def close(self) -> None:
+        if self._fh is not None:
+            try:
+                self._fh.close()
+            except OSError:
+                pass
+        self._fh = None
+
+    def read(self) -> list[bytes]:
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            self.close()                  # gone: the next file at the path is a new log
+            return []
+        try:
+            if self._fh is None or (st.st_dev, st.st_ino) != self._ident:
+                known = self._fh is not None or bool(self._head)
+                self._open()
+                if known:                 # another file at the path: a new log, from its start
+                    self._offset, self._rest = 0, b""
+                    self.restarts += 1
+            size = st.st_size
+            if size == self._offset:
+                return []
+            self._fh.seek(0)
+            head = self._fh.read(HEAD_BYTES)
+            if size < self._offset or (self._head and not head.startswith(self._head)):
+                self._offset, self._rest = 0, b""        # truncated or rewritten in place
+                self.restarts += 1
+            self._head = head
+            self._fh.seek(self._offset)
+            out: list[bytes] = []
+            while self._offset < size:
+                data = self._fh.read(min(CHUNK, size - self._offset))
+                if not data:
+                    break
+                self._offset += len(data)
+                self.bytes_read += len(data)
+                data = self._rest + data
+                *lines, self._rest = data.split(b"\n")
+                self.lines_read += len(lines)
+                out += [line for line in lines if b"LLMB|v" in line]
+            return out
+        except OSError:
+            self.close()
+            return []
+
+
+# --- the lanes ---------------------------------------------------------------------------------------
+
+
+@dataclass
+class Stats:
+    batches: int = 0
+    lines: int = 0
+    alerts: dict = field(default_factory=lambda: dict.fromkeys(LANES, 0))
+    dropped: dict = field(default_factory=lambda: dict.fromkeys(LANES, 0))
+    merged_urgent: int = 0
+    #: Wall seconds spent classifying, and the longest single batch.
+    busy_s: float = 0.0
+    worst_batch_s: float = 0.0
+
+
+class Lanes:
+    """Three bounded queues, taken most urgent first. Full: the oldest alert of that lane goes
+    and is counted; the count is reported with the next take, so a drop is never silent. The
+    urgent lane never drops: past its bound the overflow becomes one summary alert."""
+
+    def __init__(self, bound: dict | None = None, stats: Stats | None = None):
+        self.bound = dict(bound or LANE_BOUND)
+        self.stats = stats or Stats()
+        self._q: dict[str, deque] = {lane: deque() for lane in LANES}
+        self._unreported = dict.fromkeys(LANES, 0)
+        self._lock = threading.Lock()
+
+    def put(self, lane: str, alert: Alert) -> None:
+        with self._lock:
+            q = self._q[lane]
+            self.stats.alerts[lane] += 1
+            if len(q) < self.bound[lane]:
+                q.append(alert)
+                return
+            if lane == "urgent":
+                last = q[-1]
+                self.stats.merged_urgent += 1
+                text = last.text if last.key.startswith("merged|") else f"{last.text}; and more"
+                q[-1] = Alert(last.kind, URGENT, last.tag, text, alert.game_date,
+                              "merged|" + (last.key.split("|", 1)[-1] if last.key.startswith("merged|")
+                                           else last.ident))
+                return
+            q.popleft()
+            q.append(alert)
+            self.stats.dropped[lane] += 1
+            self._unreported[lane] += 1
+
+    def take(self, minimum: int = WAKE) -> list[Alert]:
+        """Every queued alert at ``minimum`` severity or more, most urgent first; lanes below the
+        minimum stay queued. Drops since the last take come first, as a note of their own."""
+        with self._lock:
+            out: list[Alert] = []
+            for lane in LANES:
+                q = self._q[lane]
+                if q and q[0].severity >= minimum:
+                    out += list(q)
+                    q.clear()
+            lost = {lane: n for lane, n in self._unreported.items() if n}
+            self._unreported = dict.fromkeys(LANES, 0)
+        if lost:
+            text = ("perception dropped " + ", ".join(f"{n} {lane} alert(s)" for lane, n in lost.items())
+                    + " (lane full: the game ran faster than they were taken); the situation lists them")
+            out.insert(0, Alert("perception_dropped", NOTE, "", text, out[0].game_date if out else "",
+                                "perception_dropped"))
+        return out
+
+    def pending(self) -> dict[str, int]:
+        with self._lock:
+            return {lane: len(q) for lane, q in self._q.items()}
+
+
+# --- the situation since a reader's last look -----------------------------------------------------------
+
+
+@dataclass
+class _Mark:
+    hour: int | None
+    stamp: tuple | None
+    numbers: dict
+    n: int
+
+
+class Situation:
+    """What changed since each reader last looked, from the same batches as the alerts."""
+
+    def __init__(self, tag: str):
+        self.tag = tag
+        self.changes: deque[tuple[int, tuple | None, str, str]] = deque(maxlen=SITUATION_KEPT)
+        self._n = 0
+        self.stamp: tuple | None = None
+        self.numbers: dict[str, float] = {}
+        self.marks: dict[str, _Mark] = {}
+
+    def add(self, stamp: tuple | None, kind: str, text: str) -> None:
+        self._n += 1
+        self.changes.append((self._n, stamp, kind, text))
+
+    def point(self) -> _Mark:
+        """Where the situation stands now, to mark as read once the reader has really had it."""
+        return _Mark(game_hour(self.stamp), self.stamp, dict(self.numbers), self._n)
+
+    def mark(self, reader: str, at: _Mark | None = None) -> None:
+        self.marks[reader] = at if at is not None else self.point()
+
+    def text(self, reader: str, limit: int = 1200) -> str:
+        """'Since you last looked (+N game hours)': the changes, then the own numbers that moved.
+        '' before the first batch."""
+        if self.stamp is None:
+            return ""
+        mark = self.marks.get(reader)
+        since_n = mark.n if mark else 0
+        new = [c for c in self.changes if c[0] > since_n]
+        oldest = self.changes[0][0] if self.changes else since_n + 1
+        lost = max(0, oldest - since_n - 1)
+        span = ""
+        if mark is not None and mark.hour is not None and game_hour(self.stamp) is not None:
+            span = f" (+{game_hour(self.stamp) - mark.hour} game hours since {stamp_text(mark.stamp)})"
+        head = f"Situation now {stamp_text(self.stamp)}{span}:"
+        lines = []
+        order = {"urgent": 0, "wake": 1, "note": 2}
+        for _n, stamp, _kind, text in sorted(new, key=lambda c: (order.get(c[2], 3), -c[0])):
+            lines.append(f"- [{stamp_text(stamp)}] {text}")
+        moved = []
+        before = mark.numbers if mark else {}
+        for key, label, fmt in TRACKED:
+            now = self.numbers.get(key)
+            if now is None:
+                continue
+            was = before.get(key)
+            if was is None:
+                moved.append(f"{label} {fmt.format(now)}")
+            elif abs(now - was) > 1e-9:
+                moved.append(f"{label} {fmt.format(was)} -> {fmt.format(now)}")
+        if not lines and not moved:
+            return head + " nothing changed."
+        out = [head]
+        used = len(head)
+        for n, line in enumerate(lines):
+            if used + len(line) + 1 > limit - 160:
+                out.append(f"- +{len(lines) - n} more (look changes)")
+                break
+            out.append(line)
+            used += len(line) + 1
+        if lost:
+            out.append(f"- +{lost} older changes no longer kept")
+        if moved:
+            out.append("Your numbers: " + "; ".join(moved))
+        return "\n".join(out)
+
+
+# --- tier A, the changed sections only ---------------------------------------------------------------
+
+
+def _sections(text: str) -> list[tuple[str, str]]:
+    """Text cut at its section titles (a line starting '#' or ending ':' with no indent)."""
+    out: list[tuple[str, list[str]]] = []
+    for line in text.splitlines():
+        if line.startswith("#") or (line.endswith(":") and not line.startswith((" ", "-"))) or not out:
+            out.append((line.strip("# :") or "top", [line]))
+        else:
+            out[-1][1].append(line)
+    return [(title, "\n".join(body)) for title, body in out]
+
+
+class TierDiff:
+    """Per reader: the tier A text last sent, and the session it went to. ``push`` returns the
+    whole text the first time and after the session restarted; otherwise only the sections that
+    changed, with one line naming the ones that did not."""
+
+    def __init__(self):
+        self._sent: dict[str, tuple[object, dict[str, str]]] = {}
+        self.full = 0
+        self.diffs = 0
+        self.chars_saved = 0
+        self._lock = threading.Lock()      # the chat turn and a plan job push from two threads
+
+    def push(self, reader: str, text: str, session_id: object = None) -> str:
+        if not text:
+            return text
+        with self._lock:
+            return self._push(reader, text, session_id)
+
+    def _push(self, reader: str, text: str, session_id: object) -> str:
+        sections = _sections(text)
+        current = dict(sections)
+        last = self._sent.get(reader)
+        self._sent[reader] = (session_id, current)
+        if last is None or session_id is None or last[0] != session_id:
+            self.full += 1
+            return text
+        before = last[1]
+        changed = [body for title, body in sections if before.get(title) != body]
+        same = [title for title, _ in sections if before.get(title) == current[title]]
+        if not changed:
+            out = "Tier A: nothing changed since your last prompt (you have it above)."
+        else:
+            out = ("Tier A, the sections that changed since your last prompt (the others are as "
+                   "you have them" + (": " + ", ".join(same[:12]) if same else "") + "):\n"
+                   + "\n".join(changed))
+        self.diffs += 1
+        self.chars_saved += max(0, len(text) - len(out))
+        return out
+
+    def forget(self, reader: str | None = None) -> None:
+        """The next push to ``reader`` (every reader: None) is the whole text."""
+        with self._lock:
+            if reader is None:
+                self._sent.clear()
+            else:
+                self._sent.pop(reader, None)
+
+    def rekey(self, reader: str, session_id: object) -> None:
+        """The whole text last pushed reached ``session_id`` (a process started by that turn), so
+        the next push to the same process can be a diff."""
+        with self._lock:
+            last = self._sent.get(reader)
+            if last is not None and last[0] is None:
+                self._sent[reader] = (session_id, last[1])
+
+
+# --- the classifier ----------------------------------------------------------------------------------
+
+
+class Perception:
+    """One harness country's fast path over game.log (see the module docstring).
+
+    ``interest`` returns the tags whose wars and map changes concern this country (itself, the
+    person, the other LLM countries, its faction); it is asked at most every few seconds."""
+
+    def __init__(self, log_path: Path | None, tag: str, *,
+                 interest: Callable[[], Iterable[str]] | None = None, from_end: bool = True,
+                 bound: dict | None = None, clock: Callable[[], float] = time.monotonic,
+                 on_alert: Callable[[list[Alert]], None] | None = None, poll_s: float = POLL_S):
+        self.tag = tag.upper()
+        self.tail = LogTail(Path(log_path), from_end=from_end) if log_path is not None else None
+        self._interest_fn = interest or (lambda: {self.tag})
+        self._interest: set[str] = {self.tag}
+        self._interest_at = -1e9
+        self.clock = clock
+        self.stats = Stats()
+        self.lanes = Lanes(bound, self.stats)
+        self.situation = Situation(self.tag)
+        self._shown: dict[str, _Mark] = {}      # per reader: the point its last prompt showed
+        self.tier = TierDiff()
+        self.on_alert = on_alert
+        self.poll_s = poll_s
+        #: Set when an alert reaches the wake or urgent lane; ``urgent`` only for the urgent lane.
+        self.wakeup = threading.Event()
+        self.urgent = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self._last_stamp: tuple | None = None
+
+    # -- interest -----------------------------------------------------------------------------
+
+    def set_interest(self, fn: Callable[[], Iterable[str]]) -> None:
+        self._interest_fn, self._interest_at = fn, -1e9
+
+    def interest(self) -> set[str]:
+        now = self.clock()
+        if now - self._interest_at > 5.0:
+            try:
+                self._interest = {t.upper() for t in self._interest_fn() if t} | {self.tag}
+            except Exception:  # noqa: BLE001 - a failed lookup keeps the last set
+                pass
+            self._interest_at = now
+        return self._interest
+
+    # -- one batch ------------------------------------------------------------------------------
+
+    def poll(self) -> list[Alert]:
+        """Read what game.log gained and classify it; the alerts filed (every lane)."""
+        if self.tail is None:
+            return []
+        return self.feed(self.tail.read())
+
+    def feed(self, lines: Iterable[bytes | str]) -> list[Alert]:
+        """Classify one batch: coalesce, file into the lanes, update the situation."""
+        started = time.perf_counter()
+        me = self.tag
+        interest = self.interest()
+        lost: dict[str, list[int]] = {}             # taker -> own states lost (not cores)
+        cores: dict[str, list[str]] = {}            # taker -> core states lost (names)
+        taken: dict[str, list[int]] = {}            # from -> states we took
+        near: dict[tuple[str, str], list[int]] = {}  # (from, to) of an interest tag -> states
+        held: dict[tuple[str, str], list[int]] = {}  # (from, to) of states we own, others hold
+        events: list[tuple[str, Alert]] = []
+        stamp = None
+        count = 0
+        with self._lock:
+            for raw in lines:
+                if isinstance(raw, str):
+                    raw = raw.encode("utf-8", "replace")
+                at = raw.find(b"LLMB|v5|")
+                if at < 0:
+                    continue
+                count += 1
+                line_stamp = _stamp(raw)
+                if line_stamp is not None:
+                    stamp = line_stamp
+                kstart = at + 8
+                kend = raw.find(b"|", kstart)
+                if kend < 0:
+                    continue
+                kind = raw[kstart:kend]
+                if kind == b"ctl":
+                    f = _fields(raw, kend + 1)
+                    try:
+                        state = int(f.get("state", ""))
+                    except ValueError:
+                        continue
+                    to, frm = f.get("to", "").upper(), f.get("from", "").upper()
+                    owner = f.get("owner", "").upper()
+                    if frm == me:
+                        lost.setdefault(to, []).append(state)
+                    elif to == me:
+                        taken.setdefault(frm, []).append(state)
+                    elif owner == me:          # ours, held by someone else, changing hands
+                        held.setdefault((frm, to), []).append(state)
+                    elif {to, frm, owner} & interest:
+                        near.setdefault((frm, to), []).append(state)
+                elif kind == b"evt":
+                    f = _fields(raw, kend + 1)
+                    if f.get("kind") == CORE_LOST and f.get("other", "").upper() == me:
+                        cores.setdefault(f.get("tag", "?").upper(), []).append(f.get("detail", "?"))
+                    elif (got := self._event(f, interest, line_stamp)) is not None:
+                        events.append(got)
+                elif kind == b"state" or kind == b"army":
+                    mark = b"|tag=" + me.encode()
+                    tail = raw.find(mark, kend)
+                    end = tail + len(mark)
+                    if tail < 0 or raw[end:end + 1] not in (b"|", b"", b"\r"):
+                        continue
+                    f = _fields(raw, kend + 1)
+                    if kind == b"state":
+                        for key, _label, _fmt in TRACKED:
+                            try:
+                                self.situation.numbers[key] = float(f[key])
+                            except (KeyError, ValueError):
+                                pass
+                        if "mp_k" not in f and "mp" in f:
+                            try:
+                                self.situation.numbers["mp_k"] = float(f["mp"]) / 1000
+                            except ValueError:
+                                pass
+            if stamp is not None:
+                self._last_stamp = stamp
+                self.situation.stamp = stamp
+            stamp = stamp or self._last_stamp
+            iso = _iso(stamp)
+            filed: list[tuple[str, Alert]] = []
+            for taker, names in cores.items():
+                filed.append(("urgent", Alert(
+                    "core_lost", URGENT, me, f"{taker} took {_list(names)} - your core "
+                    f"state{'s' if len(names) > 1 else ''}", iso, f"core|{taker}|{','.join(names)}")))
+            for taker, states in lost.items():
+                filed.append(("wake", Alert(
+                    "control", WAKE, me, f"lost {len(states)} state{'s' if len(states) > 1 else ''} to "
+                    f"{taker}: {_list(states)} (yours)", iso, f"ctl|{me}|{taker}|{_ids(states)}")))
+            for frm, states in taken.items():
+                filed.append(("wake", Alert(
+                    "control", WAKE, me, f"took {len(states)} state{'s' if len(states) > 1 else ''} "
+                    f"from {frm}: {_list(states)}", iso, f"ctl|{frm}|{me}|{_ids(states)}")))
+            for (frm, to), states in held.items():
+                filed.append(("wake", Alert(
+                    "control", WAKE, me, f"{to} took {len(states)} state{'s' if len(states) > 1 else ''} "
+                    f"you own from {frm}: {_list(states)}", iso, f"ctl|{frm}|{to}|{_ids(states)}")))
+            for (frm, to), states in near.items():
+                filed.append(("wake", Alert(
+                    "control", WAKE, me, f"{to} took {len(states)} state{'s' if len(states) > 1 else ''} "
+                    f"from {frm}: {_list(states)}", iso, f"ctl|{frm}|{to}|{_ids(states)}")))
+            filed += events
+            order = {lane: n for n, lane in enumerate(LANES)}
+            filed.sort(key=lambda item: order[item[0]])
+            for lane, alert in filed:
+                self.lanes.put(lane, alert)
+                self.situation.add(stamp, lane, alert.text)
+            self.stats.batches += 1
+            self.stats.lines += count
+            spent = time.perf_counter() - started
+            self.stats.busy_s += spent
+            self.stats.worst_batch_s = max(self.stats.worst_batch_s, spent)
+        alerts = [a for _lane, a in filed]
+        if any(lane in ("urgent", "wake") for lane, _a in filed):
+            if any(lane == "urgent" for lane, _a in filed):
+                self.urgent.set()
+            self.wakeup.set()
+            if self.on_alert is not None:
+                try:
+                    self.on_alert(alerts)
+                except Exception:  # noqa: BLE001 - a consumer must never stop the reader
+                    pass
+        return alerts
+
+    def _event(self, f: dict[str, str], interest: set[str], stamp) -> tuple[str, Alert] | None:
+        me = self.tag
+        a, b, kind = f.get("tag", "").upper(), f.get("other", "").upper(), f.get("kind", "")
+        detail = f.get("detail", "")
+        iso = _iso(stamp)
+        if kind == WAR_DECLARED and (a in interest or b in interest):
+            lane = "urgent" if me in (a, b) else "wake"
+            return (lane, Alert("relations", URGENT if lane == "urgent" else WAKE, me,
+                                f"war: {a} declared war on {b}", iso, f"evt|1|{a}|{b}"))
+        if kind == CAPITULATION and (a in interest or b in interest):
+            lane = "urgent" if a in interest or me == b else "wake"
+            return (lane, Alert("relations", URGENT if lane == "urgent" else WAKE, me,
+                                f"war: {a} capitulated ({b} on the other side)", iso, f"evt|2|{a}|{b}"))
+        if kind in (ENEMY_LANDING, ENEMY_PARADROP) and b == me:
+            what = "landed by sea" if kind == ENEMY_LANDING else "dropped paratroopers"
+            return ("urgent", Alert("landing", URGENT, me, f"{a} {what} in your state {detail}", iso,
+                                    f"evt|{kind}|{a}|{detail}"))
+        if kind == NUKE:
+            lane = "urgent" if a in interest else "wake"
+            return (lane, Alert("nuke", URGENT if lane == "urgent" else WAKE, me,
+                                f"{a} dropped a nuclear bomb", iso, f"evt|36|{a}|{stamp}"))
+        if kind in RELATION_KINDS and (a in interest or b in interest):
+            text = {"21": f"war: {a} entered a war against {b}", "23": f"{a} annexed {b}",
+                    "24": f"{a} became a subject of {b}", "25": f"{a} joined {b}'s faction"}[kind]
+            return ("wake", Alert("relations", WAKE, me, text, iso, f"evt|{kind}|{a}|{b}"))
+        if kind == JUSTIFYING and me in (a, b):
+            return ("wake", Alert("relations", WAKE, me, f"{a} is justifying a war goal against {b}",
+                                  iso, f"evt|22|{a}|{b}"))
+        return None
+
+    # -- consumers ----------------------------------------------------------------------------
+
+    def take(self, minimum: int = WAKE) -> list[Alert]:
+        self.wakeup.clear()
+        self.urgent.clear()
+        return self.lanes.take(minimum)
+
+    def situation_text(self, reader: str) -> str:
+        """The situation for ``reader``'s next prompt. What it shows is what ``mark`` marks as
+        read: changes filed while the turn runs stay new for the next prompt."""
+        with self._lock:
+            self._shown[reader] = self.situation.point()
+            return self.situation.text(reader)
+
+    def mark(self, reader: str) -> None:
+        """``reader``'s turn went through: the situation it was shown is read (nothing after it)."""
+        with self._lock:
+            self.situation.mark(reader, self._shown.pop(reader, None))
+
+    def summary(self) -> dict:
+        s = self.stats
+        return {"batches": s.batches, "lines": s.lines, "alerts": dict(s.alerts),
+                "dropped": dict(s.dropped), "merged_urgent": s.merged_urgent,
+                "busy_ms": round(s.busy_s * 1000, 1), "worst_batch_ms": round(s.worst_batch_s * 1000, 2),
+                "pending": self.lanes.pending(), "tier_full": self.tier.full, "tier_diffs": self.tier.diffs}
+
+    # -- the thread -----------------------------------------------------------------------------
+
+    def start(self) -> Perception:
+        if self._thread is None or not self._thread.is_alive():
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._run, name=f"perception-{self.tag}", daemon=True)
+            self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(2.0)
+        if self.tail is not None:
+            self.tail.close()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.poll()
+            except Exception:  # noqa: BLE001 - one bad read must not end the fast path
+                pass
+            self._stop.wait(self.poll_s)
+
+
+def _iso(stamp: tuple | None) -> str:
+    if stamp is None:
+        return ""
+    try:
+        return _date(stamp[0], stamp[1], stamp[2]).isoformat()
+    except ValueError:
+        return ""
+
+
+def _ids(states: list) -> str:
+    return ",".join(str(s) for s in sorted(set(states), key=str))
+
+
+def _list(items: list) -> str:
+    unique = list(dict.fromkeys(items))
+    named = ", ".join(str(s) for s in unique[:STATES_NAMED])
+    return named + (f" and {len(unique) - STATES_NAMED} more" if len(unique) > STATES_NAMED else "")

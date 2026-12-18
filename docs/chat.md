@@ -51,6 +51,15 @@ Spectate mode is a debug view (`HOI4_CHAT_SPECTATE=1`, or `run(spectate=True)`):
 
 A headless three-party test (`tests/test_chat_session.py`) runs two fake responders that always answer: with the policy the pair stops at 3 lines; without it they talk until the round limit.
 
+## Speaking first (`initiative.py`, #323)
+
+An LLM country does not only answer. Each responder offers its model a turn to speak first:
+
+- **When:** on a key event (a war declared on or by it or someone it watches, a capitulation, a faction or subject change, a peace conference, a big battle: breakthrough, collapse, pocket, enemy offensive, a losing front), and on a regular diplomacy check every 30 game days (the first 3 game days after the responder sees its first date). A key event that comes while the budget is shut waits for the next turn.
+- **Where:** a third session per country (the chat model, `GER speak` in the logs), in the background with a 120 s deadline, so a reply to the person never waits behind it. It has no order tools; it can ask for a planning turn. The 12-17 run had none of this: its speak turns ran on the 25 s reply deadline, 14 of them timed out (11 POL, 3 GER), the 8 that finished sent nothing, and nobody said a word in four game years.
+- **Who else speaks first:** a plan job's `messages`, and a reply turn's line to anyone other than who wrote. All of them go through the same `send_many` path as a reply, so a line to another LLM country lands in its inbox and wakes it.
+- **Budgets:** at most 6 turns to speak first per real hour, 90 s apart; at most 5 lines a country starts per game month, 2 from one turn, 60 s of real time between two turns' lines. A reply to whoever wrote is never counted. A turn is not offered while the policy's credits are spent. Lines held back go to the model's next prompt as "not sent". The counts live in `<run_dir>/initiative.json`. The policy above still applies to every line.
+
 ## The overlay (`hoi4-harness chat-overlay`)
 
 A HOI4-styled panel (olive, brass, parchment, Georgia) owned by the game window, placed at its lower left, hidden whenever the game is not in front, and never typing into the game. It reads `chat_gui.ChatModel`, the same model as the chat window:

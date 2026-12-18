@@ -17,11 +17,11 @@ Each step can be run on its own. Each prints JSON and exits 0 only on PASS.
 | command | what it does | writes |
 |---|---|---|
 | `hashes` | SHA-256 of the real `dlc_load.json`, `settings.txt`, `pdx_settings.txt`, `launcher-v2.sqlite` | nothing |
-| `preflight [--isolation install-json\|userdir] [--min-idle S] [--idle-until HH:MM] [--spend-cap-usd X] [--min-disk-gb G] [--no-claude-check]` | Phase 0 | `<rig>/phase0/` (hashes and copies of the real files); undoes a swap a crashed run left in the install |
+| `preflight [--isolation hook\|install-json\|userdir] [--min-idle S] [--idle-until HH:MM] [--spend-cap-usd X] [--min-disk-gb G] [--no-claude-check]` | Phase 0 | `<rig>/phase0/` (hashes and copies of the real files); undoes a swap a crashed run left in the install |
 | `build [--save PATH ...] [--autosave MONTHLY]` | makes `<rig>/hoi4user` | the rig only |
-| `probe p1` ... `probe p7 [--isolation ...] [--variant V] [--cap S] [--min-idle S]` | one launch-option probe, launch to kill; with install-json the swap is made before it and put back after | `<rig>/launch-options.json` |
+| `probe p1` ... `probe p7 [--isolation ...] [--variant V] [--cap S] [--min-idle S]` | one launch-option probe, launch to kill; under the hook (default) the helper is killed after the game; with install-json the swap is made before it and put back after | `<rig>/launch-options.json` |
 | `teardown` | kills the recorded PIDs, puts the install's `launcher-settings.json` back, re-hashes and restores, writes `report.md` | the rig; restores real files only if they changed |
-| `run [--isolation install-json\|userdir] [...]` | Phase 0, P, 1, 2-3, then teardown in `finally` | the rig; the install's `launcher-settings.json` for the night |
+| `run [--isolation hook\|install-json\|userdir] [...]` | Phase 0, P, 1, 2-3, then teardown in `finally` | the rig; the install's `launcher-settings.json` for the night |
 | `stack --tag T [--vs P \| --no-person] [--llm-tags A,B] [--live-channel] [--send-map] [--overlay] [--spectate] [--spend-cap-usd X]` | one LLM country's whole stack in the rig (below) | the rig only |
 
 The person's folder is found the way the harness finds it, ignoring `HOI4_USER_DIR`. Pass
@@ -87,10 +87,77 @@ the cap, no further call is made, and the CLI also gets the remainder as `--max-
 
 ## Isolation
 
-`--isolation install-json` (the default on this machine) points the install's
-`launcher-settings.json` at the rig for the night; `--isolation userdir` relies on `-userdir` alone,
-which HOI4 1.20.2.1 ignores (12-17, below). `-userdir` is passed either way. The swap is described
-in the 12-17 section.
+`--isolation hook` is the default since 12-17. HOI4 1.20.2.1 ignores `-userdir`, `userdir.txt`
+and the launcher's `gameDataPath`; it finds its user folder through shell32's
+`SHGetFolderPathW(CSIDL_PERSONAL)` plus `Paradox Interactive/Hearts of Iron IV`. Under the hook
+(`src/hoi4_harness/docs_hook.py`):
+
+- the rig keeps `<rig>/docs`, holding one junction, `Paradox Interactive/Hearts of Iron IV` ->
+  `<rig>/hoi4user` (made by `build` and before every hooked launch; an existing real folder or a
+  junction elsewhere is refused, never deleted);
+- the launch starts a helper, `docs_hook run` under `pythonw`, through WMI (no console, not in
+  this process tree) and books it in `pids.json` with role `hook`. The helper imports the
+  launching checkout's `src` (put first on its `sys.path` by its command line), so a rig started
+  from any worktree hooks with that worktree's code, never an installed copy. The helper spawns
+  hoi4.exe suspended with Frida, attaches an interceptor that rewrites the out buffer to
+  `<rig>/docs` when `csidl & 0xff == 5` and the call succeeded, and only then resumes it. Every
+  call is logged to `<rig>/hook/status-<time>.jsonl`; `SHGetFolderPathA` and
+  `SHGetKnownFolderPath` are logged, never rewritten;
+- the launch is refused unless the helper reports a rewrite within 30 s: the game is killed at
+  once, then the helper. The helper also kills its game if no rewrite comes;
+- the helper stays attached for the game's whole life (detaching unloads the hook). The teardown
+  kills every other role first and the hook last, and leaves the hook alone while a game it
+  could not kill still runs;
+- nothing is written to the install. `-userdir` is still passed, as the marker that tells a rig
+  hoi4.exe from the person's, and `-nosound` always.
+
+P1 stays the gate: no other probe and no `live_check.py launch` launches without a recorded P1
+PASS, and `live_check.py` wants that PASS under the hook (`evidence.isolation == "hook"`). P1 now
+also fails when the real `logs/system.log` moves. Measured 12-17 11:07: `probe p1 --isolation
+hook` PASS in 6.3 s, one rewrite, the rig's logs written, the real `system.log`/`game.log`
+mtimes and the tracked files' hashes unchanged; `probe p2` (90 s cap) reached "Launching
+SINGLEPLAYER-game, Start-date 1941.5.1.1" about 80 s after the launch, in the rig, with the real
+folder untouched (P2 itself FAILED on its cap: the save loads in about 80 s and the daily lines
+come later, so give `-continuelastsave` checks at least 300 s).
+
+`--isolation install-json` points the install's `launcher-settings.json` at the rig for the
+night (measured not to isolate, 12-17); `--isolation userdir` relies on `-userdir` alone. The
+swap is described in the 12-17 section.
+
+## Live check (`scripts/live_check.py`)
+
+LLM countries (GER and POL by default, no person; `--tags`, `--person TAG`) in a hooked rig game,
+and two tests. From a save the owner made in the rig's own game:
+
+    python scripts/overnight.py --rig <rig> probe p1                         # the gate (hook is the default)
+    python scripts/live_check.py --rig <rig> use-save <NAME>                 # (a) the start save
+    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 install      # (b) plans + live tables
+    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 launch --speed 2   # (c)
+    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 see          # (d)
+    python scripts/live_check.py --rig <rig> --spend-cap-usd 30 speed --speeds 2,3,4 --minutes 10
+    python scripts/live_check.py --rig <rig> stop
+
+or `all --speeds 1,2,3 --minutes 10` for install, launch, see, speed and stop in one go.
+
+`use-save` takes `<rig>/hoi4user/save games/<NAME>[.hoi4]` (a bare name only; text, not ironman)
+as the start save: a pristine copy in `<rig>/start-saves`, rig.json's `start_save` and
+`continue_game.json`. `install` refuses while any hoi4.exe runs, refreshes the rig's mod (the
+saves are not touched), puts the start save back and starts `baked --chat --live-channel
+--no-person` per country (Haiku chat, Sonnet plan, the spend cap in `HOI4_SPEND_CAP_USD`); it is
+ready only when every plan file, live op table and the mailbox switch are in the mod, otherwise
+the responders are stopped again. `launch` needs a P1 PASS recorded under the hook, runs the
+install first when its responders are not running, takes a fresh Phase 0 snapshot (preflight
+`--isolation hook`) and launches under the hook with `-continuelastsave -start_speed=<n>` (plus
+P3's hands-off argument with no person). `see` waits until the game has run 2 game days, then
+checks per country the tree's freshness, every registered page, the live fronts (no "live
+none"), a fog leak scan (`fog_audit.scan` against the save) and the maps, and asks a 12-question
+quiz through a real `ClaudeSession` that can read only the tree; the truth comes from game.log and
+the save, foreign numbers scored against the band `fog.show` gives the reader's intel. `speed`
+times event line -> tree and alert -> wake -> decision -> live ack -> next state line, plus
+harmless `echo` ops the rig asks each responder to post (`<run>/probe-ops.jsonl`, answered in
+`<run>/timeline.jsonl`), and the chat reply latency; p50/p90 in wall seconds and game hours. Each
+speed other than the running game's relaunches it from the start save (the responders keep
+running). Evidence: `<rig>/live-check/{see,speed-<n>,stop-*}.{json,md}`.
 
 The game starts as
 `hoi4.exe -gdpr-compliant -debug_mode -userdir=<rig>/hoi4user ...`, through `native.launch_isolated`.

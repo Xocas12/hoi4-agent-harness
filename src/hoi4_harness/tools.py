@@ -128,8 +128,9 @@ RULE_SCHEMA = {
         "why": {"type": "string"}},
     "required": ["id", "do"]}
 MESSAGES = {"type": "array", "items": {
-    "type": "object", "properties": {"to": {"type": "string", "description": "A tag, or "
-                                                                             "\"person\""},
+    "type": "object", "properties": {"to": {"type": "string", "description": "A country tag, "
+                                                                             "\"person\", \"global\" "
+                                                                             "or faction:<id>"},
                                      "text": {"type": "string"}},
     "required": ["to", "text"]}}
 #: A chat answer: what to say and to whom, whether a plan job should run, and small rule edits.
@@ -152,6 +153,14 @@ PLAN_SCHEMA = {
         "summary": {"type": "string"},
         "messages": MESSAGES},
     "required": ["rules", "summary"]}
+#: A turn to speak first (#323): what to say and to whom, and whether a plan job should run.
+#: No rules here: the speak turn has no order tools, a plan job stages orders.
+SPEAK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "messages": MESSAGES,
+        "wants_plan_change": {"type": "boolean"}},
+    "required": ["messages", "wants_plan_change"]}
 
 
 # --- the order kinds -------------------------------------------------------------------------
@@ -167,7 +176,7 @@ def _sources() -> dict[str, tuple[str, dict]]:
     for name in baked.ACTIONS:
         spec = catalog.get(name)
         if spec is not None:
-            out[name] = (spec.description, spec.parameters)
+            out[name] = (baked.DESCRIPTIONS.get(name, spec.description), spec.parameters)
     for name, order in hooks.ORDERS.items():
         out[name] = (order.description, order.parameters)
     for name, order in baked_effects.ORDERS.items():

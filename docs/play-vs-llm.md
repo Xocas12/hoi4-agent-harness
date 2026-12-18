@@ -1,0 +1,166 @@
+# Runbook: you play one country, an LLM plays another
+
+The exact steps for a single-player game where you play, say, Poland in 1939 and an LLM plays
+Germany (or the other way round). The command is `hoi4-harness play-ai`; how it works is in
+[play-ai.md](play-ai.md) and [baked-plan.md](baked-plan.md). Checked on this PC on 12-18 against a
+temp copy of a user folder, without starting the game (see "What was checked" at the end).
+
+## Before you start (once)
+
+1. **Use current code.** `hoi4-harness` runs the checkout it was installed from
+   (`C:/Users/joaqu/OneDrive/Desktop/hoi4-agent-harness`, an editable install). Bring it up to
+   date; nothing needs reinstalling:
+
+   ```
+   git -C C:/Users/joaqu/OneDrive/Desktop/hoi4-agent-harness pull --ff-only
+   hoi4-harness play-ai --help
+   ```
+
+   The help must list `--start`. If it does not, the checkout is older than this runbook, and
+   play-ai on that code stops at its second step (#334).
+2. **Claude Code** is signed in: `claude --version` answers. The LLM runs on the subscription.
+3. **The game** is closed, and so is the Paradox launcher. Video mode **borderless** or
+   **windowed** (Settings > Video), or the chat panel cannot sit on top of the game.
+
+## Start
+
+From a plain folder outside OneDrive (the plans, chat and the LLM's world view are written under
+the folder you start from):
+
+```
+mkdir C:\dev\hoi4-play
+cd C:\dev\hoi4-play
+hoi4-harness play-ai --me POL --ai GER --start 1939
+```
+
+The reverse, you as Germany against an LLM Poland:
+
+```
+hoi4-harness play-ai --me GER --ai POL --start 1939
+```
+
+`--start` is the bookmark you will pick in the game, `1936` or `1939` (default 1936). The LLM writes
+its first plan for that date, so pick the same one in the menu. A plan saved for the other
+bookmark is not reused: the console says so and the LLM writes a new one.
+
+Useful extras:
+
+| Option | What it does |
+|---|---|
+| `--tell "GER:take Danzig but avoid war with France until 1940"` | an instruction to one LLM, before the game; without it the LLM plays by its own judgement |
+| `--model opus` | the model that writes the plan (`sonnet` by default; `haiku` is faster and weaker) |
+| `--chat-model sonnet` | the chat model (`haiku` by default; sonnet answers better and uses far more of the subscription: on 12-17 Sonnet chat sessions were $28 of a $30 night) |
+| `--new` | throw away last time's plan for this matchup and plan afresh |
+| `--ai GER,SOV` | more than one LLM country |
+
+## What you see
+
+In the console window:
+
+1. `Your game settings are backed up (<name>); the playset is now vanilla plus the AI mod.` Your own
+   mods are off for the session and come back at the end. Keep the backup name.
+2. `The AI countries are planning (a few minutes the first time)...`, then
+   `GER wrote its plan: N rules. <summary>`. Two to five minutes.
+3. A short wait while the LLM's chat process opens (about 30 s). If it fails you get
+   `GER's chat stopped before its chat opened: you can play, but GER will not answer the chat`
+   with its last lines; the plan still runs in the game.
+4. `Hearts of Iron IV is starting.` with what to click, and the terminal command for the chat. The
+   game starts directly, without the launcher.
+
+In the game: **Single Player**, the **1939** bookmark, your country, then play as usual. Do not
+tick Ironman: the LLM reads the game from text saves, and Ironman saves are binary. Leave autosave
+on; each autosave refreshes the LLM's view of the world.
+
+Nothing of the harness shows in the game except the chat panel: no console, no typed keys. The LLM
+plays through its plan, which the game's own AI carries out (focus path, research, production,
+laws, advisors, diplomacy, fronts). Battle plans and moving single divisions stay with the game's
+AI.
+
+## Talking to the LLM
+
+- The **chat panel** sits at the lower left of the game window. **Ctrl+Enter** (or click its
+  bottom line), type, **Enter** to send, **Esc** back to the map. Click the panel's title to pick
+  a country; Everyone is global chat.
+- A reply takes about 10 to 30 seconds. A long question can get a short "give me a moment" first.
+- It may write to you first when something happens (a war, a capitulation); if it stays quiet,
+  write to it (#323).
+- From a terminal, the console prints the exact command, for example:
+
+  ```
+  hoi4-harness chat --chat "C:\dev\hoi4-play\runs\play-pol-vs-ger\chat.jsonl" --to GER "Danzig stays Polish."
+  hoi4-harness chat --chat "C:\dev\hoi4-play\runs\play-pol-vs-ger\chat.jsonl" --follow
+  ```
+
+- What it says binds nobody. If the talk changes its mind it revises its plan, and **a revised
+  plan runs from the next launch**, not at once: the live channel that would carry it into a
+  running game does not attach yet (#324). To apply it: save, quit, run the same command again,
+  click **Continue**.
+
+## Stopping
+
+Save and quit the game. The console notices the game is gone, stops the LLM, puts your settings
+and mods back (`Your game settings and mods are back as they were.`) and says where the session is
+kept. To continue another day, run the same command and click **Continue**: the LLM keeps its plan
+and its chat (`--new` for a fresh plan).
+
+Do not close the console window with its X while you play: then nothing is tidied up. Ctrl+C in the
+console stops the LLM and tidies up, so use it only after the game is closed.
+
+## If something breaks
+
+| You see | Do |
+|---|---|
+| `Cannot start: dlc_load.json already enables llm_bridge ...` | the last session was not tidied up. Run the restore command it prints (it names the backup), then start again |
+| `Your game settings were NOT put back: ...` | close the game, then run the restore command it prints |
+| `Cannot start: Hearts of Iron IV is running` | close the game and the launcher |
+| `Cannot start: Claude Code was not found` | install Claude Code and sign in once |
+| `GER's chat stopped before its chat opened` | play on (the plan runs); read `runs/play-pol-vs-ger/ger/chat.out`, fix, restart later |
+| No chat panel | borderless or windowed mode; then `runs/play-pol-vs-ger/overlay.err`; the terminal chat above works without the panel |
+| No answer after a minute | `runs/play-pol-vs-ger/ger/chat.out` shows what the chat process did |
+| The game crashes at the first week | the restore runs once the game is gone; note the time and keep `game.log` |
+
+Backups of the settings: `python C:/Users/joaqu/OneDrive/Desktop/hoi4-agent-harness/scripts/live_setup.py backups`
+lists them; `... restore --apply --backup NAME` puts one back.
+
+## Where things are
+
+Under `C:\dev\hoi4-play\runs\play-<you>-vs-<llm>\`: `session.json` (countries, backup name),
+`chat.jsonl` (this matchup's chat), `<llm>/baked_plan.json` (the plan and what was refused),
+`<llm>/chat.out` (the LLM process's log), `overlay.err`. The LLM's view of the world is under
+`C:\dev\hoi4-play\runs\world\`.
+
+## Test mode (rehearsals, not for the game itself)
+
+To run this exact flow without touching the real `Documents/Paradox Interactive/Hearts of Iron IV`
+(#339). Without these options `play-ai` behaves exactly as above.
+
+| Option | What it does |
+|---|---|
+| `--user-dir PATH` | PATH is the user folder for everything: the mod install, the playset and its backup, the logs and saves the LLM reads, the responders and the chat panel (`HOI4_USER_DIR`), the harness's own files (`PATH/harness-home`, unless `HOI4_HARNESS_HOME` is set) and the session folder (`PATH/harness-runs`, unless `--runs` is given). The restore command it prints names PATH. |
+| `--hook-docs` | with `--user-dir` only: starts `hoi4.exe` under the Frida Documents hook (`docs_hook.py`, as `scripts/live_check.py` and the overnight rig do), so the game's Documents is a folder whose `Paradox Interactive/Hearts of Iron IV` is PATH: PATH's grandparent when PATH already ends in those two folders, else `<PATH>-docs` beside it with a junction to PATH. A folder overlapping the real Documents is refused; no rewrite reported within 30 s and the game is stopped and the session ends. At the end (or Ctrl+C) the game is stopped before the hook helper. Needs `pip install frida`. |
+| `--no-launch` | every step but starting the game: a dry run of the playset, the plans and the chat processes |
+
+A test folder needs only the files `prepare` edits, copied (never moved) from the real one:
+
+```
+mkdir "C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV"
+copy "%USERPROFILE%\OneDrive\Documents\Paradox Interactive\Hearts of Iron IV\dlc_load.json" "C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV\"
+copy "...\settings.txt" and "...\pdx_settings.txt" the same way
+hoi4-harness play-ai --me POL --ai GER --start 1939 --model haiku ^
+  --user-dir "C:\dev\hoi4-test\docs\Paradox Interactive\Hearts of Iron IV" --no-launch
+```
+
+Replace `--no-launch` with `--hook-docs` for the full flow with the game window.
+
+## What was checked (12-18, without the game)
+
+- `play-ai`, `baked`, `chat` and `chat-overlay` start and show their help.
+- The session against a temp user folder, end to end except the game window: settings backed up,
+  playset vanilla plus llm_bridge, a haiku 1939 plan for GER (18 rules with none refused; on a second run 13, with two orders naming a technology and a state that do not exist left out, none for production), the
+  chat process ready in 24 to 30 s, a chat reply in 20 s, settings restored byte for byte.
+- `scripts/live_setup.py prepare --apply` and `restore --apply` on a temp user folder.
+- The unit tests for each step (`tests/test_play_session.py`, `test_live_setup.py`,
+  `test_baked_plan.py`, `test_baked_chat.py`, `test_chat_overlay.py`, and #327 to #335).
+
+Not checked: the panel over a real game window, and a real game reading the compiled plan (both
+ran on 12-17 in the overnight rig, not through `play-ai`).

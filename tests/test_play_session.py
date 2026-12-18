@@ -55,6 +55,7 @@ def test_a_session_plans_starts_helpers_launches_and_tidies_up(tmp_path, monkeyp
     monkeypatch.setattr(play_session, "_live_setup", lambda: SimpleNamespace(
         restore=lambda *a, **k: restored.append(k["backup_name"]), list_processes=lambda: []))
     monkeypatch.setattr(play_session.Session, "wait", lambda self, **k: None)
+    monkeypatch.setattr(play_session.Session, "wait_ready", lambda self, **k: [])
 
     assert session.run() == 0
     run_dir = tmp_path / "runs" / "play-ger-vs-sov" / "sov"

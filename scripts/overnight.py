@@ -17,8 +17,11 @@ What it never does, by construction:
   is put back from the copies. The ``live_setup`` fallback (only when probe P1 fails) records the
   backup it makes and restores exactly that one, never "the newest".
 * **Leave the game install changed.** The one write to the install folder, approved by the owner
-  on 12-17 because HOI4 1.20.2.1 ignores ``-userdir``: with ``--isolation install-json`` (the
-  default) ``launcher-settings.json``'s ``gameDataPath`` names the rig's user folder for the night.
+  on 12-17 because HOI4 1.20.2.1 ignores ``-userdir``: with ``--isolation install-json``
+  ``launcher-settings.json``'s ``gameDataPath`` names the rig's user folder for the night. The
+  default, ``--isolation hook``, writes nothing to the install: a Frida helper (docs_hook.py,
+  role ``hook`` in pids.json) answers the game's SHGetFolderPathW(CSIDL_PERSONAL) with
+  ``<rig>/docs``, a junction to ``<rig>/hoi4user``; it is killed after the game.
   The original bytes are kept in ``<rig>/phase0`` and written back at teardown, on Ctrl+C,
   SIGTERM, any exception and at interpreter exit; a run that died anyway is undone by the next
   preflight (``C:/dev/hoi4-overnight/install-swap.json``). A failed restore is exit 3 and the
@@ -61,7 +64,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-from hoi4_harness import native, paths  # noqa: E402
+from hoi4_harness import docs_hook, native, paths  # noqa: E402
 
 GAME_IMAGE = "hoi4.exe"
 LAUNCHER_IMAGES = ("Paradox Launcher.exe", "dowser.exe")
@@ -80,6 +83,8 @@ IDLE_NEEDED_S = 600.0
 RESPONDER_READY_S = 1800.0
 RESUME_IDLE_S = 600.0
 PROBE_CAP_S = 600.0
+#: ``--isolation hook``: the launch is refused unless the helper reports a rewrite this soon.
+HOOK_REWRITE_S = docs_hook.REWRITE_TIMEOUT_S
 MEMORY_CAP_GB = 20.0
 #: Phase 0's free-disk minimum; ``--min-disk-gb`` overrides it. C: has about 19 GB free, and the
 #: rig plus daily text autosaves of about 88 MB each needs far less (the 20 GB game private-memory
@@ -111,6 +116,8 @@ class Rig:
     #: The live_setup fallback only (probe P1 failed): the game runs in the person's own
     #: folder, prepared and backed up first. Never set otherwise.
     user_override: Path | None = None
+    #: How a launch lands in the rig's user folder (ISOLATIONS); main() sets it from --isolation.
+    isolation: str = "userdir"
 
     @property
     def fallback(self) -> bool:
@@ -123,6 +130,16 @@ class Rig:
     @property
     def home(self) -> Path:
         return self.root / "harness-home"
+
+    @property
+    def docs(self) -> Path:
+        """``--isolation hook``: the Documents folder the hooked game is given. Holds one junction,
+        ``Paradox Interactive/Hearts of Iron IV`` -> ``hoi4user``."""
+        return self.root / "docs"
+
+    @property
+    def hook_dir(self) -> Path:
+        return self.root / "hook"
 
     @property
     def chat(self) -> Path:
@@ -311,7 +328,10 @@ DEFAULT_GAME_DATA_PATH = "%USER_DOCUMENTS%/Paradox Interactive/Hearts of Iron IV
 #: Beside the rig folders: names the swapped install while a night holds it, so a crashed run is
 #: found and put back by the next preflight.
 SWAP_POINTER = RIG_BASE / "install-swap.json"
-ISOLATIONS = ("install-json", "userdir")
+ISOLATIONS = ("hook", "install-json", "userdir")
+#: The default since 12-17: the game's SHGetFolderPathW(CSIDL_PERSONAL) answered by a Frida hook
+#: (docs_hook.py). Nothing is written to the install.
+DEFAULT_ISOLATION = "hook"
 #: The exit code of a run, probe or teardown that could not put the install's file back.
 EXIT_INSTALL_NOT_RESTORED = 3
 _GAME_DATA_PATH = re.compile(rb'("gameDataPath"\s*:\s*")((?:[^"\\]|\\.)*)(")')
@@ -687,7 +707,30 @@ class PidBook:
 
 
 #: Roles killed with their process tree (taskkill /T).
-TREE_ROLES = ("responder", "overlay")
+#: The hook helper is one too: Frida's spawn makes the game its child, and the helper is only
+#: killed once its games are gone (kill_in_order).
+TREE_ROLES = ("responder", "overlay", "hook")
+#: The Frida helper of ``--isolation hook``: killed only after every game is gone (a game whose
+#: hook is gone would get the person's real Documents on its next call).
+HOOK_ROLE = "hook"
+
+
+def kill_in_order(book: PidBook, ops, *, first: Iterable[str] | None = None,
+                  wait_s: float = KILL_WAIT_S) -> dict:
+    """``first`` (default: every role but the hook; the games among them), then the hook
+    helpers. One result in ``kill_all``'s shape; ``order`` names the two passes."""
+    others = sorted(set(first) if first is not None else {r["role"] for r in book.live()} - {HOOK_ROLE})
+    first = book.kill_all(ops, roles=others, wait_s=wait_s)
+    games_left = [pid for pid in first["still_running"]
+                  if any(r["pid"] == pid and r["role"] == "game" for r in book.entries())]
+    if games_left:
+        # The hook stays while its game runs: the next teardown retries both.
+        second = {"killed": [], "still_running": [r["pid"] for r in book.live(HOOK_ROLE)],
+                  "reused_not_killed": [], "gone_already": []}
+    else:
+        second = book.kill_all(ops, roles=[HOOK_ROLE], wait_s=wait_s)
+    return {key: first[key] + second[key] for key in first} | {
+        "order": [others, [HOOK_ROLE]], "hook_kept_for_running_game": bool(games_left)}
 
 
 def _started_after(ops, row: dict, slack_s: float = 5.0) -> bool:
@@ -750,6 +793,23 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
 
     def launch(self, user_dir: Path, extra: Sequence[str]) -> int | None:
         return native.launch_isolated(self.game_dir, user_dir, extra)
+
+    def launch_hook(self, argv: list[str]) -> int | None:
+        """``--isolation hook``: start the Frida helper (``docs_hook run``) through WMI, so it
+        belongs to no console and outlives this process; it spawns the game. The helper's PID."""
+        from hoi4_harness.campaign.restart import _ps_quote
+
+        if sys.platform != "win32":
+            return None
+        command = subprocess.list2cmdline(argv)
+        script = (f"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
+                  f"@{{CommandLine={_ps_quote(command)}; CurrentDirectory={_ps_quote(str(REPO / 'src'))}}}; "
+                  "if ($r.ReturnValue -eq 0) { $r.ProcessId } else { exit 1 }")
+        out = _quiet(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script])
+        try:
+            return int(out.stdout.strip()) if out is not None and out.returncode == 0 else None
+        except ValueError:
+            return None
 
     def launch_real(self, extra: Sequence[str]) -> int | None:
         """The live_setup fallback: the person's own folder (prepared and backed up first)."""
@@ -1195,6 +1255,8 @@ def build_rig(rig: Rig, *, real_user: Path, repo_mod: Path, saves: Sequence[Path
                 "start_date": save_header(user / "save games" / copied[0]).get("date"),
                 "autosave": autosave, "nosound": nosound,
                 "mod_files": sum(1 for p in installed.rglob("*") if p.is_file())}
+    if rig.isolation == "hook":
+        manifest["docs_junction"] = str(docs_hook.ensure_docs(rig.docs, user))
     _write_json(rig.root / "rig.json", manifest)
     return manifest
 
@@ -1293,6 +1355,16 @@ def preflight(rig: Rig, ops, *, real_user: Path, need_idle_s: float = IDLE_NEEDE
         except (OSError, RuntimeError) as exc:
             ok, detail = False, f"{type(exc).__name__}: {exc}"
         checks.append(Check("install_swap_stale", ok, detail))
+    if isolation == "hook":
+        found = importlib.util.find_spec("frida") is not None
+        checks.append(Check("hook_frida", found, "frida importable: the game's Documents folder is "
+                            "answered by the hook (docs_hook.py)" if found else
+                            "frida is not installed (pip install frida): --isolation hook cannot run"))
+        try:
+            docs_hook.check_docs_path(rig.docs)
+            checks.append(Check("hook_docs_path", True, f"{rig.docs} (junction to {rig.user} at launch)"))
+        except docs_hook.HookError as exc:
+            checks.append(Check("hook_docs_path", False, str(exc)))
     if isolation == "install-json":
         if game_dir is None:
             checks.append(Check("install_settings_snapshot", False,
@@ -1367,7 +1439,7 @@ class ProbeResult:
 
 
 PROBES = {
-    "p1": ("the rig's user folder isolates (install-json swap or -userdir)", []),
+    "p1": ("the rig's user folder isolates (hook, install-json swap or -userdir)", []),
     "p2": ("-continuelastsave loads the save with no input", ["-continuelastsave"]),
     "p3": ("-hands_off (or -human_ai) makes the player country AI", ["-continuelastsave", "-hands_off"]),
     "p4": ("-start_speed= (or -auto_run=) runs the clock with no input",
@@ -1385,14 +1457,60 @@ class _GameRun:
         self.rig, self.ops, self.book, self.args, self.real = rig, ops, book, args, real
         self.pid: int | None = None
         self.launched_wall = 0.0
+        #: ``--isolation hook``: the helper's report (docs_hook.Status) and why a launch was refused.
+        self.hook: dict = {}
+        self.refused: str | None = None
+
+    @property
+    def hooked(self) -> bool:
+        return not self.real and self.rig.isolation == "hook"
 
     def start(self) -> int | None:
         self.launched_wall = self.ops.wall()
         self.launched_at = self.ops.clock()
         self.before = {pid for pid, _ in self.ops.game_processes()}
+        if self.hooked:
+            return self._start_hooked()
         self.pid = self.ops.launch_real(self.args) if self.real else self.ops.launch(self.rig.user, self.args)
         if self.pid:
             self.book.add(self.pid, "game", GAME_IMAGE)
+        return self.pid
+
+    def _start_hooked(self) -> int | None:
+        """The helper spawns the game under the hook. Refused (the game killed at once, then the
+        helper) unless the helper reports a rewrite of CSIDL_PERSONAL within HOOK_REWRITE_S."""
+        docs_hook.ensure_docs(self.rig.docs, self.rig.user)
+        args = native.isolated_args(self.rig.user, self.args)
+        if "-nosound" not in args:
+            args.append("-nosound")
+        self.args_used = args
+        status = self.rig.hook_dir / f"status-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+        status.parent.mkdir(parents=True, exist_ok=True)
+        self.status_path = status
+        python = docs_hook.helper_python(sys.executable)
+        # src: the helper imports this checkout, not an installed copy of another one.
+        argv = docs_hook.helper_argv(python, docs=self.rig.docs, status=status,
+                                     game_dir=getattr(self.ops, "game_dir", DEFAULT_GAME_DIR), args=args,
+                                     src=REPO / "src")
+        helper = self.ops.launch_hook(argv)
+        if not helper:
+            self.refused = "Windows did not start the hook helper"
+            return None
+        # The image Windows reports (a venv's pythonw.exe redirector starts the base one).
+        self.book.add(helper, HOOK_ROLE, self.ops.image_of(helper) or python.name)
+        got = docs_hook.wait_for_rewrite(status, clock=self.ops.clock, sleep=self.ops.sleep,
+                                         timeout_s=HOOK_REWRITE_S)
+        if got.game_pid:
+            self.book.add(int(got.game_pid), "game", GAME_IMAGE)
+        self.hook = got.to_json() | {"status_file": str(status), "helper_pid": helper}
+        if not got.rewrites:
+            why = "; ".join(got.errors) or ("the helper killed the game: no rewrite"
+                                            if got.killed_no_rewrite else "no rewrite reported")
+            self.refused = (f"the hook did not report a Documents rewrite within {HOOK_REWRITE_S:.0f} s "
+                            f"({why}): the game was killed")
+            self.hook["kill"] = kill_in_order(self.book, self.ops, first=["game"])
+            return None
+        self.pid = int(got.game_pid)
         return self.pid
 
     def adopt(self) -> list[int]:
@@ -1415,6 +1533,8 @@ class _GameRun:
         return any(self.ops.image_of(pid) is not None for pid in self.pids())
 
     def close(self) -> dict:
+        if self.hooked:
+            return kill_in_order(self.book, self.ops, first=["game"])
         return self.book.kill_all(self.ops, roles=["game"])
 
 
@@ -1489,6 +1609,8 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
         return result
     real_log = Path(real_user) / "logs" / "game.log"
     real_log_mtime = _mtime(real_log)
+    real_system_log = Path(real_user) / "logs" / "system.log"
+    real_system_mtime = _mtime(real_system_log)
     autosave_was = None
     if not rig.fallback:
         # A probe's game must not rewrite the start save (it is killed at any moment).
@@ -1512,9 +1634,11 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
     rig.write_state(launched_since_snapshot=True)
     try:
         if not game.start():
-            result.reason = "Windows did not start hoi4.exe"
+            result.reason = game.refused or "Windows did not start hoi4.exe"
             return result
-        log(f"rig: {name.upper()} launched pid {game.pid} with {' '.join(args) or '(userdir only)'}")
+        log(f"rig: {name.upper()} launched pid {game.pid} with {' '.join(args) or '(userdir only)'}"
+            + (f" under the hook (helper pid {game.hook.get('helper_pid')}, "
+               f"{game.hook.get('rewrites')} rewrite(s))" if game.hooked else ""))
         verdict = _PROBE_CHECKS[name](rig, ops, game, cap_s, poll_s, real_log, real_log_mtime,
                                       p7_script=p7_script)
         result.result, result.reason, result.evidence = verdict
@@ -1522,6 +1646,15 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
         result.result, result.reason = "ERROR", f"{type(exc).__name__}: {exc}"
     finally:
         result.evidence["kill"] = game.close()
+        if game.hooked:
+            result.evidence["isolation"] = "hook"
+            result.evidence["hook"] = game.hook
+            status = getattr(game, "status_path", None)
+            if status is not None:
+                # After the kill: the helper's last rows (detached, exit) are in.
+                final = docs_hook.summarize(docs_hook.read_events(status))
+                result.evidence["hook"].update(rewrites=final.rewrites, calls=final.calls,
+                                               unhandled=final.unhandled, exited=final.exited)
         settings = _read_text(rig.user / "settings.txt")
         result.evidence["volume_zero_after"] = volume_is_zero(settings)
         if name == "p6" and not rig.fallback:
@@ -1535,6 +1668,10 @@ def run_probe(name: str, rig: Rig, ops, *, real_user: Path, cap_s: float = PROBE
         result.evidence["real_files"] = guarded
         if not rig.fallback:
             result.evidence["real_game_log_mtime_unchanged"] = _mtime(real_log) == real_log_mtime
+            result.evidence["real_system_log_mtime_unchanged"] = _mtime(real_system_log) == real_system_mtime
+            if not result.evidence["real_system_log_mtime_unchanged"] and result.result == "PASS":
+                result.result = "FAIL"
+                result.reason = "the real logs/system.log changed: the game wrote the person's folder"
         if not guarded["unchanged"]:
             result.result = "FAIL"
             result.reason = (f"the real playset changed ({guarded['changed']}); "
@@ -2292,7 +2429,8 @@ class Night:
     def wait_responders(self, cap_s: float = RESPONDER_READY_S) -> list[str]:
         """Wait (at most ``cap_s``) until every responder is ready; the tags that are not.
         A responder that exited before it was ready never will be: once every responder is
-        either ready or gone, the wait ends and each dead one's output tail is logged (#321)."""
+        either ready or gone, the wait ends and each dead one's output tail is logged (#321);
+        ``tails_shown`` then holds the tags whose tail was logged."""
         want = set(self.responder_tags())
 
         def settled() -> bool:
@@ -2304,11 +2442,13 @@ class Night:
         _wait(self.ops, cap_s, WATCH_EVERY_S, settled)
         not_ready = sorted(want - set(self.responders_ready()))
         gone = set(self.responders_gone())
+        self.tails_shown = set()
         for tag in not_ready:
             if tag not in gone:
                 continue
             pid = self.responder_pids[tag]
             self.book.mark(pid, "exited")
+            self.tails_shown.add(tag)
             out = responder_out(self.rig, tag)
             lines = [line for line in self.responder_output(tag).splitlines() if line.strip()]
             tail = "\n".join(lines[-15:]) or "(no output)"
@@ -2560,7 +2700,7 @@ def teardown(rig: Rig, ops, *, real_user: Path, tags: Sequence[str] = (), log: C
     registry rows, clears typing.json. Leaves the rig folder."""
     out: dict = {}
     book = PidBook(rig.pids)
-    out["kill"] = book.kill_all(ops)
+    out["kill"] = kill_in_order(book, ops)
     out["hoi4_closed"] = not any(ops.image_of(r["pid"]) for r in book.entries()
                                  if r["role"] == "game" and r["status"] in ("live", "still-running"))
     # install-json: the install's launcher-settings.json goes back as soon as no rig game runs.
@@ -2767,7 +2907,8 @@ def _run_night(rig: Rig, ops, args, *, real_user: Path, log: Callable[[str], Non
         with KeepAwake(log=log):
             rig.root.mkdir(parents=True, exist_ok=True)
             idle_until = _clock_time(ops.now(), args.idle_until) if args.idle_until else None
-            isolation = getattr(args, "isolation", "install-json")
+            isolation = getattr(args, "isolation", DEFAULT_ISOLATION)
+            rig.isolation = isolation
             install = _install_dir(ops)
             checks = preflight(rig, ops, real_user=real_user, idle_until=idle_until,
                                check_claude=not args.no_claude_check,
@@ -2912,11 +3053,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--game-dir", type=Path, default=DEFAULT_GAME_DIR)
     sub = parser.add_subparsers(dest="command", required=True)
     isolation = argparse.ArgumentParser(add_help=False)
-    isolation.add_argument("--isolation", choices=ISOLATIONS, default="install-json",
-                           help="install-json (default on this machine): the install's "
-                                "launcher-settings.json names the rig's user folder for the night and is "
-                                "put back at teardown (owner's approval 12-17; HOI4 1.20.2.1 ignores "
-                                "-userdir). userdir: -userdir alone. -userdir is passed either way")
+    isolation.add_argument("--isolation", choices=ISOLATIONS, default=DEFAULT_ISOLATION,
+                           help="hook (default): the game is spawned under a Frida hook that answers "
+                                "SHGetFolderPathW(CSIDL_PERSONAL) with <rig>/docs, whose Paradox folder is "
+                                "a junction to the rig's user folder (docs_hook.py; nothing written to "
+                                "the install). install-json: the install's launcher-settings.json names "
+                                "the rig's user folder for the night (12-17; measured not to work). "
+                                "userdir: -userdir alone. -userdir is passed either way")
 
     pre = sub.add_parser("preflight", help="Phase 0 checks; JSON out; exit 0 only if all pass",
                          parents=[isolation])
@@ -3047,6 +3190,7 @@ def _cli_probe(rig: Rig, ops, args, *, real_user: Path, out: Callable[[str], Non
 def main(argv: list[str] | None = None, *, ops=None, out: Callable[[str], None] = print) -> int:
     args = build_parser().parse_args(argv)
     rig = Rig(args.rig) if args.rig else default_rig()
+    rig.isolation = getattr(args, "isolation", DEFAULT_ISOLATION)
     real_user = real_user_dir(args.real_user_dir)
     if native._norm(rig.user) == native._norm(real_user):
         raise SystemExit("overnight: the rig folder is the person's own folder")
