@@ -48,6 +48,7 @@ from .domain_glue import (  # noqa: F401 - re-exported for Track 3
     save_text_of,
     view_context,
 )
+from .world_news import iso_day
 
 PAGE = "espionage.md"
 
@@ -345,7 +346,10 @@ def detect_lines(lines, tag: str) -> list:
             words = text.format_map(_Default(row))
         except (ValueError, IndexError):
             words = text
-        out.append(Alert(f"spy_{kind}", sev, tag, words, row.get("date", ""),
+        # The mod's date is [GetDateText] (" 1:00, 18 December, 1939"): ISO for the alert's
+        # game date, or a speak reason read "[0001-00-21] NOR captured one of your operatives"
+        # (rehearsal 5; world_news.iso_day).
+        out.append(Alert(f"spy_{kind}", sev, tag, words, iso_day(row.get("date", "")) or row.get("date", ""),
                          f"{tag}:spy:{kind}:{row.get('other', '')}:{row.get('date', '')}"))
     return out
 
