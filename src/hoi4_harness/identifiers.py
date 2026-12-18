@@ -353,6 +353,9 @@ class IdentifierIndex:
     _archetypes: set[str] = field(default_factory=set, repr=False)
     #: equipment -> its ``archetype`` (the family the AI's production strategies name).
     _equipment_archetype: dict[str, str] = field(default_factory=dict, repr=False)
+    #: archetype -> its ``type`` values (infantry, armor, fighter, screen_ship, convoy, ...), the
+    #: derived families of ``duplicate_archetypes`` (small_plane_cas_airframe) included.
+    _archetype_types: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False)
     _advisor_tokens: dict[str, str] = field(default_factory=dict, repr=False)
     _mod_context: object | None = field(default=None, repr=False)
     _designers: object | None = field(default=None, repr=False)
@@ -546,11 +549,22 @@ class IdentifierIndex:
             active: set[str] = set()
             archetypes: set[str] = set()
             family: dict[str, str] = {}
+            types: dict[str, tuple[str, ...]] = {}
             for path in self.playset.layered("common/units/equipment"):
-                for block in _as_list(_parse(path).get("equipments")):
+                parsed = _parse(path)
+                # x_tank_chassis.txt / x_plane_airframes.txt: families derived from an archetype
+                # (medium_tank_destroyer_chassis, small_plane_cas_airframe). They have no
+                # is_archetype, but equipment names them as its archetype and the game's own AI
+                # strategies target them (GER.txt: medium_tank_destroyer_chassis).
+                for block in _as_list(parsed.get("duplicate_archetypes")):
+                    for key, body in (block.items() if isinstance(block, dict) else []):
+                        if isinstance(body, dict):
+                            types[key] = _type_values(body)
+                for block in _as_list(parsed.get("equipments")):
                     for key, body in (block.items() if isinstance(block, dict) else []):
                         if isinstance(body, dict) and str(_first(body.get("is_archetype"))) == "yes":
                             archetypes.add(key)
+                            types[key] = _type_values(body)
                         if isinstance(body, dict) and str(_first(body.get("is_archetype"))) != "yes":
                             found.add(key)
                             if str(_first(body.get("active"))) == "yes":
@@ -562,6 +576,7 @@ class IdentifierIndex:
             self._equipment_active = active
             self._archetypes = archetypes
             self._equipment_archetype = family
+            self._archetype_types = types
         return self._equipment
 
     def equipment_archetypes(self) -> set[str]:
@@ -573,9 +588,15 @@ class IdentifierIndex:
         """The archetype of an equipment (``medium_tank_chassis_2`` -> ``medium_tank_chassis``), an
         archetype itself, or None when the playset has neither."""
         self.equipment_types()
-        if equipment in self._archetypes:
+        if equipment in self._archetypes or equipment in self._archetype_types:
             return equipment
         return self._equipment_archetype.get(equipment)
+
+    def equipment_archetype_types(self, archetype: str) -> tuple[str, ...]:
+        """The ``type`` values of an archetype (``small_plane_cas_airframe`` -> ``("cas",)``),
+        empty when the playset does not say."""
+        self.equipment_types()
+        return self._archetype_types.get(archetype, ())
 
     def sub_units(self) -> dict[str, SubUnit]:
         """The land battalions and support companies of ``common/units``, by id."""
@@ -1034,6 +1055,14 @@ def _as_list(value) -> list:
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
+
+
+def _type_values(body: dict) -> tuple[str, ...]:
+    """An equipment's ``type``: one word or a list (``type = { armor anti_tank }``)."""
+    value = body.get("type")
+    if isinstance(value, dict):
+        value = value.get("_items")
+    return tuple(str(v) for v in _as_list(value) if isinstance(v, str))
 
 
 def _first(value):
