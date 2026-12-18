@@ -458,6 +458,9 @@ class Responder:
         #: The key events about the person's country the queued speak turn spends its reserved
         #: turn on: back to ``pending_key`` when that turn gets no answer.
         self._speak_reserved: list[tuple] = []
+        #: Reserved key events a speak turn gave back (``_keep_reserved``, the speak thread); the
+        #: tick moves them into ``pending_key`` under ``_speak_lock``.
+        self._returned_key: list[tuple] = []
         #: The chat thread (#361), the commit thread that applies what a chat turn staged, and
         #: whether a chat turn is running (no month rebuild of the chat sessions meanwhile).
         self._chat_thread: threading.Thread | None = None
@@ -1478,9 +1481,13 @@ class Responder:
                 if m.frm != self.tag]
 
     def _keep_reserved(self, reserved) -> None:
-        """A speak turn for key events about the person got no answer: they wait for the next."""
-        known = {text for _d, text in self.pending_key}
-        self.pending_key = [k for k in reserved if k[1] not in known] + self.pending_key
+        """A speak turn for key events about the person got no answer: they wait for the next.
+        Runs on the speak thread: it hands them to the tick (``_returned_key``, under the speak
+        lock), which alone writes ``pending_key``, so neither side's update is lost."""
+        if not reserved:
+            return
+        with self._speak_lock:
+            self._returned_key += [k for k in reserved if k not in self._returned_key]
 
     def _about_person(self, text) -> bool:
         return about_person(text, self.person)
@@ -1561,6 +1568,19 @@ class Responder:
                 recent = (recent + [text])[-REPEAT_LINES:]
             clean.append(item)
         messages = clean
+        if reserved:
+            # The reserved credit goes to the first line the policy lets through, and admit's room
+            # to the first own lines: the line to the person goes first, so a line to global ahead
+            # of it does not spend the credit and leave the person's line to the normal check
+            # (PR #382 review).
+            from .chat import _norm
+
+            def to_person(item) -> bool:
+                to = _norm(str(item.get("to") or "")) if isinstance(item, dict) else ""
+                return to == "person" or (self.person is not None and to == self.person)
+
+            messages = ([m for m in messages if to_person(m)]
+                        + [m for m in messages if not to_person(m)])
         # One lock across admit, send and record: the speak, plan-job and chat threads all send
         # through here, and only a line the channel really sent uses up the budget.
         with self.initiative.lock:
@@ -2177,16 +2197,22 @@ class Responder:
         # NOTE_MAX_AGE_DAYS, counted from the log's date now, and a mass declaration is one line.
         # An urgent alert (from the fast path or this pass) counts as one too, as it did before.
         urgent = [a for a in fast_urgent + woke if a.severity >= alerts_mod.URGENT]
+        with self._speak_lock:
+            back, self._returned_key = self._returned_key, []
+        if back:
+            known = {text for _d, text in self.pending_key}
+            self.pending_key = [k for k in back if k[1] not in known] + self.pending_key
         known = {text for _d, text in self.pending_key}
         for item in key_events_dated(fast_urgent + woke, news, self._date()) + [
                 (a.game_date or self._date(), a.text) for a in urgent]:
             if item[1] not in known:
                 known.add(item[1])
                 self.pending_key.append(item)
-        # A key event about the person's country (a war declared by or on it, its capitulation, a
-        # front against it collapsing) does not age out until a speak turn has used it, and that
-        # turn skips the credits and the month budget (rehearsal 3, 12-18: GER said nothing at
-        # the war on its neighbour nor at its capitulation). Not while the person asked for quiet.
+        # A key event about the person's country (a war declared by or on it, or its capitulation;
+        # not the front alerts of that war, which come every few days) does not age out until a
+        # speak turn has used it, and that turn skips the credits and the month budget (rehearsal
+        # 3, 12-18: GER said nothing at the war on its neighbour nor at its capitulation). Not
+        # while the person asked for quiet.
         today = self._now_date()
         hushed = self.initiative.quiet_left(today) > 0
         keep = None if hushed else self._about_person

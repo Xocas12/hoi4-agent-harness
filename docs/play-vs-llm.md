@@ -106,9 +106,10 @@ AI.
   placeholders: one message, when it is ready.
 - It may write to you first when something happens (a war, a capitulation); if it stays quiet,
   write to it (#323).
-- A war declared by or on your country, your capitulation, or one of its fronts against you
-  collapsing gets a turn to say something even if it has just spoken: such a moment skips the
-  message budget for one line and waits until it has had that turn (only the cap of six
+- A war declared by or on your country, or your capitulation, gets a turn to say something even
+  if it has just spoken: such a moment skips the message budget for one line (its line to you, if
+  it writes one) and waits until it has had that turn. The front news of that war (breakthroughs,
+  pockets, build-ups) does not: it goes through the normal budget (only the cap of six
   own-initiative turns per real hour, or your asking for quiet, holds it back).
 - `--talk` sets how much it says on its own; replies to you are never limited by it.
 

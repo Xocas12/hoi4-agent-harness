@@ -214,18 +214,93 @@ def test_380_a_speak_turn_that_gets_no_answer_keeps_the_person_event(tmp_path, m
     assert w.lines()[-1] == ("GER", "person", "poland's done")
 
 
-def test_380_about_person_reads_declarations_capitulations_and_fronts():
+def test_380_about_person_reads_declarations_and_capitulations():
     about_person = ini.about_person
     assert about_person("war: GER declared war on POL", "POL")
     assert about_person("war: POL declared war on GER", "POL")
     assert about_person("war: POL capitulated", "POL")
     assert about_person("war: POL capitulated (GER on the other side)", "POL")
-    assert about_person("Sector Warsaw against POL is collapsing: own divisions 20 -> 9.", "POL")
-    assert about_person("The POL front is losing: losing 3 to 1.", "POL")
     assert not about_person("war: SLO entered a war against POL", "POL")      # a co-belligerent
     assert not about_person("war: GER declared war on ENG", "POL")
     assert not about_person("war: GER declared war on POLAND", "POL")
     assert not about_person("war: GER declared war on POL", None)
+
+
+def test_380_front_alerts_of_the_war_on_the_person_reserve_nothing():
+    """PR #382 review: the front alerts of a war on the person name its tag every few game days.
+    Each one reserving a turn let the country speak past every budget for the whole war."""
+    about_person = ini.about_person
+    for text in ("Breakthrough against POL at Warsaw",
+                 "Enemy build-up at Lodz: 12 POL divisions seen",
+                 "Pocket forming at Krakow against POL",
+                 "Sector Warsaw against POL is collapsing: own divisions 20 -> 9.",
+                 "The POL front is losing: losing 3 to 1.",
+                 "GER is justifying a war goal against POL",
+                 "peace conference: GER and SOV divide POL",
+                 "POL joined the Allies faction"):
+        assert not about_person(text, "POL"), text
+
+
+def test_380_news_naming_the_person_waits_for_credits_like_any_other(tmp_path, monkeypatch):
+    """With the credits spent, a run of key news that names POL but is no war declaration on it
+    nor its capitulation gets no speak turn: it waits for the credits as before."""
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _speaks_to_person, start=1_797_584_000.0)
+    news.set("1939-09-05")
+    ger.tick()
+    w.log.post("GER", "global", "france down, who's next?", "1939-09-05", own=True)
+    w.log.post("GER", "ITA", "nice work in yugoslavia", "1939-09-05", own=True)
+    for text in ("peace conference: GER and SOV divide POL", "POL joined the Allies faction",
+                 "SLO annexed part of POL"):
+        clock.t += ini.TURN_GAP_S + 1
+        news.notes = [text]
+        assert ger.tick().get("speak") is None, text
+    assert not [line for line in w.lines() if line[0] == "GER" and line[1] == "person"]
+
+
+def test_380_the_reserved_credit_goes_to_the_line_to_the_person(tmp_path, monkeypatch):
+    """PR #382 review: a war turn answering [global, person] with the credits spent spent the
+    reserved credit on the global line, and the line to the person was refused."""
+    def script(text, session, **_):
+        if session.role == "speak":
+            return {"messages": [{"to": "global", "text": "the reich marches east"},
+                                 {"to": "person", "text": "danzig was always ours. here we come"}],
+                    "wants_plan_change": False}
+        return {"messages": [], "wants_plan_change": False}
+
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, script, start=1_797_584_000.0)
+    news.set("1939-08-30")
+    ger.tick()
+    w.log.post("GER", "global", "france down, who's next?", "1939-08-30", own=True)
+    w.log.post("GER", "ITA", "nice work in yugoslavia", "1939-08-30", own=True)
+    news.notes = ["war: GER declared war on POL"]
+    out = ger.tick()
+    assert out.get("speak") is not None
+    assert ("GER", "person", "danzig was always ours. here we come") in w.lines()
+    assert [s.message.to for s in out["speak"].sent] == ["person"]
+
+
+def test_380_an_event_given_back_mid_tick_is_not_lost(tmp_path, monkeypatch):
+    """PR #382 review: the speak thread gave a reserved event back by rewriting ``pending_key``
+    while the tick was between reading it and assigning it, and the tick's write dropped it."""
+    from hoi4_harness import responder as responder_mod
+
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _speaks_to_person, start=1_797_584_000.0)
+    real_fresh = responder_mod.fresh
+    calls = []
+
+    def racing_fresh(items, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:          # the speak thread lands between the tick's read and write
+            ger._keep_reserved([("1939-10-10", "war: POL capitulated")])
+        return real_fresh(items, *args, **kwargs)
+
+    monkeypatch.setattr(responder_mod, "fresh", racing_fresh)
+    news.set("1939-10-10")
+    ger.tick()
+    clock.t += ini.TURN_GAP_S + 1
+    out = ger.tick()
+    assert out.get("speak") is not None, "the capitulation given back mid-tick was lost"
+    assert "POL capitulated" in ger.speak_session.prompts[-1]
 
 
 # --- gap 4: --talk and quiet_days -----------------------------------------------------------------------

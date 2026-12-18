@@ -30,8 +30,8 @@ Key events carry their game date (``key_events_dated``) and age out (``fresh``):
 mass declarations of April waited, undated, behind a shut speak path and reached the model in
 October as current news (#362).
 
-A key event about the person's country (``about_person``: a war declared by or on it, its
-capitulation, a front against it collapsing) has a reserved turn: it skips the month budget and
+A key event about the person's country (``about_person``: a war declared by or on it, or its
+capitulation; not the front alerts of that war) has a reserved turn: it skips the month budget and
 the gap between turns here, and chat_policy's credits for one line, and it does not age out
 until a speak turn has used it. In rehearsal 3 (12-18) GER said nothing on its own at the war on
 its neighbour or at that neighbour's capitulation: two own lines had spent the credits, and the
@@ -101,15 +101,16 @@ def talk(level: str | None) -> tuple[dict, dict]:
 
 
 def about_person(text, person) -> bool:
-    """Whether key event ``text`` is about the person's country ``person``: it names the tag and
-    is not a war line other than a declaration by or on it or a capitulation."""
+    """Whether key event ``text`` is one that reserves a turn: a war line declaring war by or on
+    the person's country ``person``, or its capitulation. Nothing else, however often it names
+    the tag: the front alerts of a war on the person (breakthroughs, build-ups, pockets, a sector
+    collapsing) come every few game days, and each one reserving a turn would let the country
+    talk past every budget for the whole war (PR #382 review)."""
     person = str(person or "").upper()
     text = str(text or "")
     if not person or not re.search(rf"\b{re.escape(person)}\b", text):
         return False
-    if text.lower().startswith("war:"):
-        return bool(_OWN_WAR.match(text))
-    return True
+    return bool(_OWN_WAR.match(text))
 
 
 def game_day(date) -> int | None:
