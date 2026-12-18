@@ -981,7 +981,9 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         print(f"created {play_session.make_shortcut()}")
         return 0
     game_dir = Path(args.game_dir) if args.game_dir else find_install()
-    runs = Path(args.runs) if args.runs else Path("runs")
+    # Not the working folder (cwd): a Continue from another folder, or from the desktop shortcut,
+    # must find the same session, and a OneDrive checkout must not hold the live world tree.
+    runs = Path(args.runs) if args.runs else play_session.default_runs_root()
     if args.hook_docs and not args.user_dir:
         print("Cannot start: --hook-docs needs --user-dir (the folder the hooked game uses)",
               file=sys.stderr)
@@ -1011,6 +1013,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         play_session.use_user_dir(user_dir, runs.resolve())
     else:
         user_dir = paths.find_game_dir()
+        runs = runs.resolve()
+        play_session.use_runs_root(runs)
     if game_dir is None or user_dir is None:
         print("Cannot start: Hearts of Iron IV was not found (pass --game-dir)", file=sys.stderr)
         return 1
@@ -1019,6 +1023,15 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         me = None
     elif not me or not ais:
         me, ais = play_session.ask_countries(load_countries(game_dir))
+    print(f"Sessions are kept in {runs} (the LLM's world view in {os.environ.get('HOI4_TREE_ROOT')}).")
+    if not args.runs and not args.user_dir:
+        # The cwd-relative folder play-ai used before: say so rather than start over silently.
+        old_runs = Path.cwd() / "runs"
+        name = play_session.matchup_name(me, ais)
+        if (old_runs / name).is_dir() and old_runs.resolve() != runs.resolve():
+            print(f"A session for this matchup is also in {old_runs / name}, from running play-ai in "
+                  f"{Path.cwd()}. This run does not use it. To continue that one, add "
+                  f'--runs "{old_runs}" (it is not moved).')
     told = {}
     for item in args.tell or []:
         tag, _, text = item.partition(":")
@@ -2703,8 +2716,9 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--tell", action="append", metavar="TAG:TEXT",
                          help="instructions for one AI before the game, e.g. 'SOV:be cautious'")
     play_ai.add_argument("--new", action="store_true", help="fresh plans instead of last time's")
-    play_ai.add_argument("--start", choices=("1936", "1939"), default="1936",
-                         help="the bookmark you will pick in the game (1936); the AIs plan from it")
+    play_ai.add_argument("--start", choices=("1936", "1939"), default=None,
+                         help="the bookmark you will pick in the game; the AIs plan from it (default: "
+                              "the saved plans' bookmark when continuing, else 1936)")
     play_ai.add_argument("--no-person", dest="no_person", action="store_true",
                          help="only LLM countries play (--ai names them all)")
     play_ai.add_argument("--spectate", action="store_true",
@@ -2718,7 +2732,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="no live channel: a revised plan runs from the next launch")
     play_ai.add_argument("--game-dir", dest="game_dir")
     play_ai.add_argument("--runs", default=None,
-                         help="where sessions are kept (runs; with --user-dir, <user-dir>/harness-runs)")
+                         help="where sessions are kept (~/.hoi4-harness/play/runs; with --user-dir, "
+                              "<user-dir>/harness-runs)")
     play_ai.add_argument("--user-dir", dest="user_dir", metavar="PATH",
                          help="test mode: this Hearts of Iron IV user folder for everything play-ai writes "
                               "and reads, instead of the one in Documents; needs --hook-docs or "
