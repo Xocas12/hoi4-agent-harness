@@ -1705,7 +1705,8 @@ class LiveLink:
 
     def __init__(self, tag: str, *, pid_files, save_dir: Path, game_log: Path, mod_dir: Path,
                  run_dir: Path, save: Path | None = None, poll_s: float = 0.05,
-                 starter=None, log: Callable[[str], None] | None = None):
+                 starter=None, log: Callable[[str], None] | None = None,
+                 quiet_s: float = 60.0, clock: Callable[[], float] = time.monotonic):
         self.tag = tag.upper()
         self.pid_files = [Path(p) for p in pid_files]
         self.save_dir, self.game_log = Path(save_dir), Path(game_log)
@@ -1720,6 +1721,11 @@ class LiveLink:
         self._checked = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        #: With no live game row for ``quiet_s``, one line says so (#354): a session whose pid file
+        #: never names the game used to wait without a word. Once per wait.
+        self.quiet_s, self._clock = quiet_s, clock
+        self._waiting_since: float | None = None
+        self._said_waiting = False
 
     def _save(self) -> Path | None:
         if self.save is not None:
@@ -1754,7 +1760,16 @@ class LiveLink:
         pids = sorted(memchannel.allowed_pids(self.pid_files))
         if not pids:
             self.error = "no live game in the pid files yet"
+            now = self._clock()
+            if self._waiting_since is None:
+                self._waiting_since = now
+            elif not self._said_waiting and now - self._waiting_since >= self.quiet_s:
+                self._said_waiting = True
+                files = ", ".join(str(p) for p in self.pid_files) or "(no pid file)"
+                self._log(f"live channel {self.tag}: waiting for the game's process "
+                          f"(no live game row in {files})")
             return False
+        self._waiting_since, self._said_waiting = None, False
         starter = self._starter or memchannel.Session.start
         extra = {} if self._starter else {"cache_dir": self.cache_dir()}
         # newest PID first; a row still marked live for a game that has exited is skipped
