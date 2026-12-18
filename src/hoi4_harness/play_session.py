@@ -51,11 +51,33 @@ class LaunchRefused(RuntimeError):
     """The game was not started (or was killed at once): the session ends without playing."""
 
 
-def hook_docs_folder(user_dir: Path, *, real_roots=None, make_junction=None) -> Path:
+def real_user_roots() -> list[Path]:
+    """The person's own folders a test-mode user folder must stay out of (#339): their Documents
+    folders and every place the game's real user folder may be (paths.default_game_dirs, which
+    ignores ``HOI4_USER_DIR``)."""
+    from . import docs_hook, paths
+
+    return [*docs_hook.real_documents_roots(), *paths.default_game_dirs()]
+
+
+def check_user_dir(user_dir: Path, real_roots=None) -> None:
+    """HookError when ``user_dir`` is, is inside, or contains one of the person's own folders:
+    the test mode would then write into the real Documents (#339)."""
+    from . import docs_hook
+
+    real = docs_hook.overlapping(Path(user_dir).resolve(),
+                                 real_user_roots() if real_roots is None else real_roots)
+    if real is not None:
+        raise docs_hook.HookError(f"{user_dir} overlaps your own folder {real}: use a folder "
+                                  "outside Documents, with copies of the files")
+
+
+def hook_docs_folder(user_dir: Path, *, real_roots=None, make_junction=None, create: bool = True) -> Path:
     """The Documents folder the hooked game is given (#339): its ``Paradox Interactive/Hearts of
     Iron IV`` is ``user_dir``. A user folder already at that place has its grandparent; any other
-    gets ``<user_dir>-docs`` beside it, with a junction to ``user_dir``. HookError for a folder
-    that overlaps the person's Documents (docs_hook.check_docs_path)."""
+    gets ``<user_dir>-docs`` beside it, with a junction to ``user_dir`` (made only with
+    ``create``: the pre-flight check makes nothing). HookError for a folder that overlaps the
+    person's Documents (docs_hook.check_docs_path), or a junction that cannot be made."""
     from . import docs_hook
 
     user_dir = Path(user_dir).resolve()
@@ -66,7 +88,11 @@ def hook_docs_folder(user_dir: Path, *, real_roots=None, make_junction=None) -> 
         return docs
     docs = user_dir.parent / f"{user_dir.name}-docs"
     docs_hook.check_docs_path(docs, real_roots)
-    docs_hook.ensure_docs(docs, user_dir, make_junction=make_junction)
+    if create:
+        try:
+            docs_hook.ensure_docs(docs, user_dir, make_junction=make_junction)
+        except OSError as exc:
+            raise docs_hook.HookError(f"could not make {docs / docs_hook.GAME_SUBDIR}: {exc}") from exc
     return docs
 
 
@@ -192,6 +218,8 @@ class Session:
         self.hook_docs, self.kill, self.clock, self.sleep = hook_docs, kill, clock, sleep
         self.hook: dict | None = None
         self.hook_game_pid: int | None = None
+        #: The helper's status file: its ``spawned`` row names the game before any rewrite does.
+        self.hook_status: Path | None = None
 
     # --- steps -----------------------------------------------------------------------------
 
@@ -214,7 +242,7 @@ class Session:
             from .docs_hook import HookError
 
             try:
-                hook_docs_folder(self.user_dir)
+                hook_docs_folder(self.user_dir, create=False)
             except HookError as exc:
                 problems.append(f"--hook-docs: {exc}")
         return problems
@@ -388,9 +416,13 @@ class Session:
         the Documents folder within its timeout: an unhooked game would use the real folder."""
         from . import docs_hook
 
-        docs = hook_docs_folder(self.user_dir)
+        try:
+            docs = hook_docs_folder(self.user_dir)
+        except docs_hook.HookError as exc:
+            raise LaunchRefused(f"--hook-docs: {exc}") from exc
         self.dir.mkdir(parents=True, exist_ok=True)
         status = self.dir / f"hook-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+        self.hook_status = status
         argv = docs_hook.helper_argv(docs_hook.helper_python(sys.executable), docs=docs, status=status,
                                      game_dir=self.game_dir, args=list(GAME_ARGS), src=REPO / "src")
         helper = self.spawn(argv, cwd=str(REPO / "src"),
@@ -410,13 +442,19 @@ class Session:
     def stop_hooked_game(self) -> None:
         """The hooked game first, its helper after: a helper that detaches first would leave the
         game asking Windows for the real Documents folder. Only while a game runs: a pid that
-        exited may have been given to another process."""
+        exited may have been given to another process. Before the wait for a rewrite has returned
+        (Ctrl+C, a timeout), the pid is the one the helper's ``spawned`` row names."""
+        if self.hook_game_pid is None and self.hook_status is not None:
+            from . import docs_hook
+
+            pid = docs_hook.summarize(docs_hook.read_events(self.hook_status)).game_pid
+            self.hook_game_pid = int(pid) if pid else None
         if self.hook_game_pid and self.running():
             try:
                 self.kill(self.hook_game_pid)
             except (OSError, subprocess.SubprocessError):
                 pass
-            self.hook_game_pid = None
+        self.hook_game_pid, self.hook_status = None, None    # once: a later call kills nothing
 
     def wait(self, poll: float = 5.0, sleep: Callable[[float], None] = time.sleep) -> None:
         started = time.time()

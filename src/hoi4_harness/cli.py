@@ -955,8 +955,21 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         # The test mode (#339): this folder for everything play-ai and what it starts write and
         # read, the harness's own small files and the session folder included.
         user_dir = Path(args.user_dir).resolve()
+        if not (args.hook_docs or args.no_launch):
+            # An unhooked game would use the real Documents folder while the harness read PATH.
+            print("Cannot start: --user-dir launches the game only with --hook-docs (without it the "
+                  "game would use the real Documents folder); add --hook-docs, or --no-launch for "
+                  "a dry run", file=sys.stderr)
+            return 1
         if not user_dir.is_dir():
             print(f"Cannot start: --user-dir {user_dir} is not a folder", file=sys.stderr)
+            return 1
+        from .docs_hook import HookError
+
+        try:
+            play_session.check_user_dir(user_dir)
+        except HookError as exc:
+            print(f"Cannot start: --user-dir {exc}", file=sys.stderr)
             return 1
         if not args.runs:
             runs = user_dir / "harness-runs"
@@ -2666,7 +2679,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="where sessions are kept (runs; with --user-dir, <user-dir>/harness-runs)")
     play_ai.add_argument("--user-dir", dest="user_dir", metavar="PATH",
                          help="test mode: this Hearts of Iron IV user folder for everything play-ai writes "
-                              "and reads, instead of the one in Documents (docs/play-vs-llm.md)")
+                              "and reads, instead of the one in Documents; needs --hook-docs or "
+                              "--no-launch, and a folder outside Documents (docs/play-vs-llm.md)")
     play_ai.add_argument("--hook-docs", dest="hook_docs", action="store_true",
                          help="test mode, with --user-dir: launch the game under the Frida Documents hook "
                               "so it uses --user-dir, not the real Documents folder")
