@@ -557,7 +557,15 @@ class ClaudeSession:
         if event.get("is_error") or (subtype and subtype != "success"):
             reply.is_error = True
             errors = event.get("errors")
-            reply.error = (str(errors) if errors else subtype or str(result or ""))[:400]
+            # An API error comes as is_error with subtype "success": the reason is in ``result``
+            # (rehearsal 6, 12-19: "chat turn failed: success" hid it).
+            if errors:
+                why = str(errors)
+            elif subtype in ("", "success") and result:
+                why = str(result)
+            else:
+                why = subtype or str(result or "")
+            reply.error = why[:400]
         structured = event.get("structured_output")
         if isinstance(structured, dict):
             reply.structured = structured

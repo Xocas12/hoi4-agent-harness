@@ -108,6 +108,10 @@ def test_a_full_lane_drops_the_oldest_and_says_so_and_urgent_is_never_dropped():
         p.feed([ctl(200 + n, "SOV", "GER", hour=n + 1)])     # five batches of 'took a state'
     for n in range(4):
         p.feed([evt("GER", "SOV", 27, detail=f"core{n}", hour=n + 6)])
+    # A 27 that ends a batch waits for its ctl in the next one (#400 review); nothing comes, so
+    # the last one is read once its hold is over.
+    p._clock = lambda: 1e12
+    p.feed([])
     assert p.stats.dropped == {"urgent": 0, "wake": 3, "note": 0}
     assert p.stats.merged_urgent == 2
     taken = p.take()
@@ -185,7 +189,8 @@ def test_a_fast_wake_queues_the_plan_job_while_the_tick_never_runs(tmp_path, mon
     p = P.Perception(None, "SOV")
     r = w.responder("SOV", news=news, perception=p)
     r.perception.set_interest(r.interest)
-    p.feed([ctl(400, "GER", "SOV"), evt("GER", "SOV", 27, "Kiev")])
+    # The mod's order: the 27, then its ctl (a 27 that ends a batch waits for the next, #400).
+    p.feed([evt("GER", "SOV", 27, "Kiev"), ctl(400, "GER", "SOV")])
     woke = r.fast_wake(p.take())
     assert [a.kind for a in woke] == ["core_lost", "control"]
     assert r._job is not None and "GER took Kiev - your core state" in r._job.reasons[0]

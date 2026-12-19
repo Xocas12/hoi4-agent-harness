@@ -958,6 +958,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     if sight is not None:
         news.events = sight.own.events
         sight.start()
+    elif getattr(channel, "index", None) is not None:
+        # No sight (no Documents folder): the event titles still come from the game files, so a
+        # World News window reads "'Second Vienna Award' (news.15)", not a bare id (rehearsal 6).
+        from .event_steer import Events
+
+        news.events = Events(channel.index, tag)
     from .perception import Perception
 
     # The fast path (perception.py): game.log every 25 ms, wakes from their own thread, so a lost

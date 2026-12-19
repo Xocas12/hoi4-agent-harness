@@ -30,6 +30,26 @@ says how many more there are and of what kind; nothing is dropped without a coun
 for KEEP_DAYS by rank (a faction join for a year, a minor news window for six weeks), counted from
 the newest day read.
 
+Rehearsal 6 (12-19, #398, tests/test_r6_world_news.py): GER said "haven't heard anything" of its own
+military access through Bulgaria, its guarantee of Finland and its pact with Finland, the Second
+Vienna Award and the Soviet-Japanese pact. Every one was in the feed, ranked below 14 faction
+moves and peace conferences of minors that each held a top slot for a year, and the pact with
+Finland had aged out after 180 days though it was still in force. So:
+
+* the country's own relations in force (guarantees, pacts, access, lend-lease, its faction) are a
+  block of their own, "Your standing relations", that never ages out: only an ``on=0`` line ends
+  one (STANDING_SHOWN of them, the rest counted);
+* a faction move or a treaty ranks by who is in it: two majors as a war of majors, one major or
+  the country itself as a faction change, minors only as a treaty (kept 180 days);
+* the newest NEWS_SHOWN news windows always show, whatever outranks them;
+* one join is one item (the ``diplo`` line, the news window and the join request), and one peace
+  conference is one item that says who won, who annexed the loser and what the country gained;
+* a pact signed by two countries at war with the same enemy, or in one faction, is the mod's
+  trigger reading allies, not a pact (FRA and POL, 1939-09-03), and a guarantee that ends with
+  the guarantor at war beside the guaranteed country says so;
+* the rule no longer tells the model to deny what it was counted in "+N more", and a chat turn
+  can pull every kept item about the countries the person named (``asked_about``).
+
 Fog: every line read here is something every player sees: a World News window, a declaration of
 war, a faction join, a government falling. No foreign number is read.
 """
@@ -51,6 +71,19 @@ SHOWN = 14
 #: Of those, the country's own events and the tick's notes shown at most (OWN_KINDS).
 OWN_SHOWN = 4
 OWN_KINDS = frozenset({"own", "note"})
+#: The newest news windows always shown, whatever outranks them (rehearsal 6: the Second Vienna
+#: Award was item 38 of 47 a month later).
+NEWS_SHOWN = 3
+#: The country's own relations in force: their own block, never aged out (rehearsal 6).
+STANDING = "Your standing relations (in force now, however long ago they began):"
+#: Rehearsal 6 had 15 at 1941-04-03 (5 faction members, 5 pacts and guarantees, 3 access, 2
+#: lend-lease); lend-lease goes last.
+STANDING_SHOWN = 20
+STANDING_KINDS = ("faction", "treaty", "access")
+#: The other items' sub-heading when the standing block is there.
+RECENT = "What happened lately:"
+#: Days within which two lines are one join or one peace conference.
+SAME_DAYS = 3
 #: Items kept at most (the oldest of the least important go first, counted in ``dropped``).
 KEPT = 400
 #: Ranks, most important first.
@@ -69,8 +102,9 @@ KIND_NAMES = {
 RELOAD_DAYS = 1
 #: The one rule the section carries.
 RULE = ("This is what every player saw of the world (pop-ups, World News windows, declarations). "
-        "What other countries did that is not here or in the State of the war, you have not seen: "
-        "say you haven't heard.")
+        "What is counted in a '+N more' line you did see, it is just not listed: if asked about it, "
+        "say you'd have to check, not that you never heard. What other countries did that is neither "
+        "here, nor counted, nor in the State of the war, you have not seen: don't confirm it.")
 
 _STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{1,2})\.(?P<d>\d{1,2})")
 _KIND = re.compile(r"LLMB\|v\d+\|(?P<k>[a-z_]+)\|(?P<rest>.*)$")
@@ -155,6 +189,8 @@ class Item:
     #: line about the same relation replaces the item instead of adding one (review of #392:
     #: a weekly ``supply_low`` filled the section).
     state: bool = False
+    #: A relation's line said it started (``on=1``) or ended (``on=0``).
+    on: bool = True
 
 
 def _iso(y, m, d) -> str:
@@ -208,6 +244,31 @@ def _major(*tags) -> bool:
     return any(t in MAJORS for t in tags)
 
 
+def _faction_rank(me: str, *tags) -> int:
+    """A faction move ranks as one when a major or the country itself is in it; minors' moves
+    are a treaty's (rehearsal 6: LUX, HOL, INS, BEL and COG joining ENG's faction held top slots
+    for a year)."""
+    return R_FACTION if me in tags or _major(*tags) else R_TREATY
+
+
+def _title_tags(title: str) -> tuple[str, ...]:
+    """The countries a news title names (for ``asked_about``); () without a title."""
+    if not title:
+        return ()
+    from .chat_facts import mentions
+
+    return tuple(dict.fromkeys(t for _w, tags in mentions(title) for t in tags))
+
+
+def _news_tags(events, ident: str, title: str) -> tuple[str, ...]:
+    """The countries a World News window is about, for ``asked_about``: the ones its title names,
+    then the ones its description names. "Second Vienna Award" names no country; its text says
+    "German arbitration", "Hungarian rule" and [ROM.GetNameDef] (review of #400: a question about
+    HUN and ROM was told nothing named them). Not the line's tag: that is whoever answered first."""
+    desc = _title(events, ident, "", "desc")
+    return tuple(dict.fromkeys(_title_tags(title) + _title_tags(desc)))
+
+
 def _names_major(title: str) -> bool:
     """A news title names a major by its English name ("Germany Breaks Molotov-Ribbentrop Pact")."""
     from .chat_facts import mentions
@@ -217,16 +278,18 @@ def _names_major(title: str) -> bool:
 
 # --- event titles ---------------------------------------------------------------------------
 
-def _title(events, ident: str, tag: str) -> str:
+def _title(events, ident: str, tag: str, field: str = "title") -> str:
     """The event's English title with its scripted names filled in where the line says them
-    (``[SOV.GetNameDefCap]`` -> SOV, ``[Root.GetName]`` -> the line's country); '' unknown."""
+    (``[SOV.GetNameDefCap]`` -> SOV, ``[Root.GetName]`` -> the line's country); '' unknown.
+    ``field="desc"``: its description, the same way."""
     if events is None:
         return ""
     try:
         event = events.catalog.get(ident)
-        if event is None or not event.title:
+        key = getattr(event, field, None) if event is not None else None
+        if not key:
             return ""
-        raw = events._texts([event]).get(event.title, "") or ""
+        raw = events._texts([event]).get(key, "") or ""
     except Exception:  # noqa: BLE001 - a title is a help, never a blocker
         return ""
 
@@ -274,14 +337,18 @@ def event_item(ident: str, n: int, tag: str, me: str, events=None, day: str = ""
     if ident == "news.289":
         words = (NEWS_289_MINE if tag == me else {}).get(n) or NEWS_289.get(n, NEWS_289[4])
         text = words.format(t=tag) + f" (news.289{': ' + repr(title) if title else ''})"
-        return Item(day, "faction", text, R_FACTION, f"ev|{ident}|{tag}|{day}", (tag,))
+        # Options 2 and 4 are a join that touches neither the country nor its friends. The line's
+        # country is whoever answered first (see below), so only the harness country's own counts.
+        rank = R_FACTION if n in (1, 3, 5) and tag == me else R_TREATY
+        return Item(day, "faction", text, rank, f"ev|{ident}|{tag}|{day}", (tag,))
     if ident in FACTION_JOIN_NEWS:
         joiner, leader = FACTION_JOIN_NEWS[ident]
         return Item(day, "faction", f"{_who(joiner, me)} joined {_whose(leader, me)} faction ({ident})",
-                    R_FACTION, f"join|{joiner}|{leader}", (joiner, leader))
+                    _faction_rank(me, joiner, leader), f"join|{joiner}|{leader}", (joiner, leader))
     if title and _JOIN_TITLE.search(title) and _is_news(events, ident):
         return Item(day, "faction", f"news: '{title}' ({ident}): a country joined a faction",
-                    R_FACTION, f"ev|{ident}|{day}")
+                    R_FACTION if _names_major(title) else R_TREATY, f"ev|{ident}|{day}",
+                    _news_tags(events, ident, title))
     if tag == me:
         # Its own windows, worded as before (event_steer.Events.line).
         text = (events.line(ident, n, tag) if events is not None
@@ -301,7 +368,7 @@ def event_item(ident: str, n: int, tag: str, me: str, events=None, day: str = ""
     # higher when its title names a major.
     shown = f"'{title}' ({ident})" if title else ident
     rank = R_GOVERNMENT if title and _names_major(title) else R_NEWS
-    return Item(day, "news", f"news: {shown}", rank, f"ev|{ident}|{day}")
+    return Item(day, "news", f"news: {shown}", rank, f"ev|{ident}|{day}", _news_tags(events, ident, title))
 
 
 # --- one line -------------------------------------------------------------------------------
@@ -346,13 +413,26 @@ def parse(line: str, me: str, events=None) -> list[Item]:
             **{"is": "are" if a == me else "is", "has": "have" if a == me else "has"})
         if f.get("k") == "faction_create" and b and on:
             text += f" with {_who(b, me)}"
-        group = what[2]
+        group, k = what[2], f.get("k")
         rank = _DIPLO_RANK[group]
+        mine = me in (a, b)
         if group == "supply":
             rank = R_FACTION if a == me and on else R_NEWS
-        elif group == "access" and me in (a, b):
-            rank = R_TREATY
-        return [Item(day, group, text, rank, f"diplo|{f.get('k')}|{a}|{b}", (a, b), state=True)]
+        elif group == "access" and mine:
+            # Its own: in force, the standing block; ended, news (a lend-lease stopped is churn).
+            rank = R_NEWS if k == "lendlease" and not on else R_FACTION
+        elif k == "lendlease":
+            # Others' lend-lease is churn: 8 of the 14 lines at 1939-09-20 in rehearsal 6.
+            rank = R_NEWS
+        elif group == "treaty":
+            rank = (R_FACTION if mine else R_WAR_MAJOR if a in MAJORS and b in MAJORS
+                    else R_FACTION if _major(a, b) else R_TREATY)
+        elif group == "faction":
+            rank = _faction_rank(me, a, b)
+        # A join and a leave of one pair are one relation: its latest line replaces the other.
+        key = f"join|{a}|{b}" if k in ("faction_join", "faction_leave") else f"diplo|{k}|{a}|{b}"
+        return [Item(day, group, text, rank, key, (a, b) if b else (a,), state=True,
+                     on=on and k != "faction_leave")]
     if kind != "evt":
         return []
     b, code = f.get("other", "").upper(), f.get("kind", "")
@@ -422,6 +502,18 @@ class WorldNews:
         self.day = ""
         self.dropped = _Dropped()
         self._lock = threading.Lock()
+        #: Who leads the faction each country is in, and the pairs at war, as the lines told it:
+        #: what tells a pact from two allies (``_judge``). Approximate (the game start is silent).
+        self._leader: dict[str, str] = {}
+        self._wars: set[frozenset] = set()
+        #: Pact keys dropped as allies' (their ``on=0`` is dropped too).
+        self._muted: set[str] = set()
+        #: Peace conferences: item key -> {loser, day, winners, annexed, gained, held, ended}.
+        self._confs: dict[str, dict] = {}
+        #: The states the country controls that another country owns, by owner (its ctl lines):
+        #: what it held of a loser going into a conference. Peace terms move ownership and print
+        #: no ctl line for a state already held (review of #400).
+        self._occupied: dict[str, set[str]] = {}
 
     def _events(self):
         if self.events is None and self.events_fn is not None:
@@ -435,11 +527,28 @@ class WorldNews:
         """Read one game.log line; the new items it made."""
         if "LLMB|v" not in (line or ""):
             return []
-        items = [it for it in parse(line, self.tag, self._events()) if it.kind not in LEDGER_KINDS]
+        if "|ctl|" in line:
+            with self._lock:
+                self._ctl(line)
+            return []
+        items = parse(line, self.tag, self._events())
         if not items:
             return []
+        out = []
         with self._lock:
-            return [it for it in items if self._add(it)]
+            for it in items:
+                self._track(it)
+                if _conference_part(it):
+                    got = self._conference(it)
+                    if got is not None:
+                        out.append(got)
+                    continue
+                if it.kind in LEDGER_KINDS:
+                    continue
+                it = self._judge(it)
+                if it is not None and self._add(it):
+                    out.append(it)
+        return out
 
     def note(self, day: str | None, text: str) -> Item | None:
         """A news note the tick read (the plugins' parsers: justifications, spies, volunteers, the
@@ -455,10 +564,182 @@ class WorldNews:
             return None
         iso = iso_day(day) or self.day
         with self._lock:
+            if m := _PEACE_NOTE.match(text):
+                # The peace plugin's note of evt 34/35/39 (peace.peace_news): part of the one
+                # conference item, not a line of its own beside it.
+                code = "35" if m["what"] == "ended" else "34"
+                return self._conference(Item(iso, "peace", text, R_FACTION,
+                                             f"peace|{code}|{m['a']}|{m['b']}|{iso}", (m["a"], m["b"])))
             if any(it.text == text for it in self.items.values()):
                 return None
             item = Item(iso, "note", text, R_OWN, f"note|{text}")
             return item if self._add(item, reload=False) else None
+
+    # -- who is with whom --------------------------------------------------------------------
+
+    def _track(self, it: Item) -> None:
+        """Faction membership and the pairs at war, from every line (the ledger's kinds too)."""
+        parts = it.key.split("|")
+        head = parts[0]
+        if head == "war" and len(it.tags) == 2 or it.key.startswith("evt|21|"):
+            self._wars.add(frozenset(it.tags))
+        elif it.key.startswith("evt|23|"):            # the annexed country is gone
+            gone = it.tags[1]
+            self._wars = {w for w in self._wars if gone not in w}
+            self._leader.pop(gone, None)
+        elif it.key.startswith("evt|25|") or head == "join":
+            a, b = it.tags[0], it.tags[-1]
+            if it.on:
+                self._leader[a] = b
+            elif self._leader.get(a) == b:
+                del self._leader[a]
+        elif it.key.startswith("diplo|faction_create|"):
+            a = it.tags[0]
+            if it.on:
+                self._leader[a] = a
+            else:
+                self._leader = {k: v for k, v in self._leader.items() if v != a and k != a}
+        elif it.key.startswith("diplo|at_peace|"):
+            self._wars = {w for w in self._wars if it.tags[0] not in w}
+
+    def _lead(self, tag: str) -> str | None:
+        return self._leader.get(tag) or (tag if tag in self._leader.values() else None)
+
+    def _enemies(self, tag: str) -> set[str]:
+        return {t for w in self._wars if tag in w for t in w if t != tag}
+
+    def _allied(self, a: str, b: str) -> bool:
+        """In one faction, or at war with the same enemy."""
+        lead = self._lead(a)
+        return bool(lead and lead == self._lead(b)) or bool(self._enemies(a) & self._enemies(b))
+
+    def _guaranteed(self, a: str, b: str, day: str) -> bool:
+        """A guarantee between the pair logged within a day: a treaty signed with the pact (the
+        Tripartite Pact's mutual guarantees and pact, GER and ITA 1941-08-19), so a real one."""
+        for key in (f"diplo|guarantee|{a}|{b}", f"diplo|guarantee|{b}|{a}"):
+            it = self.items.get(key)
+            if it is not None and it.on and abs(_days(it.day, day)) <= 1:
+                return True
+        return False
+
+    def _judge(self, it: Item) -> Item | None:
+        """A pact between allies is no news (the mod's trigger reads allies as a pact: FRA and POL
+        at war with GER on 1939-09-03, BUL the day it joined GER's faction); a guarantee ended by
+        the guarantor going to war beside the guaranteed country says so."""
+        if it.key.startswith("diplo|nap|") and len(it.tags) == 2:
+            if it.on and self._allied(*it.tags) and not self._guaranteed(*it.tags, it.day):
+                self._muted.add(it.key)
+                return None
+            if not it.on and it.key in self._muted:
+                self._muted.discard(it.key)
+                return None
+        if it.key.startswith("diplo|guarantee|") and not it.on and len(it.tags) == 2:
+            a, b = it.tags
+            if self._enemies(a) & self._enemies(b):
+                it.text += (f": {_who(a, self.tag)} {'are' if a == self.tag else 'is'} at war on "
+                            f"{_whose(b, self.tag)} side")
+        return it
+
+    # -- peace conferences -------------------------------------------------------------------
+
+    def _conference(self, it: Item) -> Item | None:
+        """One peace conference, from evt 34/35, the ``diplo`` peace lines and evt 23 of the same
+        days: who won, who annexed the loser, and what the country itself gained (rehearsal 6:
+        "you (a winner) and GRE (a loser)" twice, ITA's annexation of GRE elsewhere, nothing of
+        what GER got, which was nothing; GER said "we both carved up greece")."""
+        parts = it.key.split("|")
+        annex = it.key.startswith("evt|23|")
+        winner, loser = it.tags[0], it.tags[1]
+        ended = (parts[1] == "35") if parts[0] == "peace" else (not it.on)
+        conf = self._find_conf(loser, it.day)
+        if conf is None:
+            if annex:
+                return None                     # an annexation without a conference: the ledger's
+            key = f"conf|{loser}|{it.day}"
+            conf = self._confs[key] = {"key": key, "loser": loser, "day": it.day, "winners": [],
+                                       "annexed": [], "gained": set(), "ended": False,
+                                       "held": set(self._occupied.get(loser, ()))}
+        if annex:
+            if winner not in conf["annexed"]:
+                conf["annexed"].append(winner)
+            self._wars = {w for w in self._wars if loser not in w}
+        else:
+            if winner not in conf["winners"]:
+                conf["winners"].append(winner)
+            if ended:
+                conf["ended"] = True
+                self._wars.discard(frozenset((winner, loser)))
+        return self._conf_item(conf)
+
+    def _find_conf(self, loser: str, day: str) -> dict | None:
+        for conf in self._confs.values():
+            if conf["loser"] == loser and abs(_days(conf["day"], day)) <= SAME_DAYS:
+                return conf
+        return None
+
+    def _ctl(self, line: str) -> None:
+        """A state changing hands: counted as the country's gain at a conference it won, and kept
+        as a state it holds of another owner."""
+        m = _KIND.search(line)
+        if not m or m["k"] != "ctl":
+            return
+        f = _fields(m["rest"])
+        state, owner = f.get("state", "?"), f.get("owner", "").upper()
+        if f.get("from", "").upper() == self.tag:
+            for held in self._occupied.values():
+                held.discard(state)
+        if f.get("to", "").upper() != self.tag:
+            return
+        if owner and owner != self.tag:
+            self._occupied.setdefault(owner, set()).add(state)
+        if not self._confs:
+            return
+        conf = self._find_conf(f.get("from", "").upper(), line_day(line) or self.day)
+        if conf is not None and self.tag in conf["winners"]:
+            conf["gained"].add(f.get("state", "?"))
+            self._conf_item(conf)
+
+    def _conf_item(self, conf: dict) -> Item | None:
+        me, loser = self.tag, conf["loser"]
+        winners = conf["winners"] or ["?"]
+        text = (f"peace conference over {_who(loser, me)}: "
+                f"winner{'s' if len(winners) > 1 else ''} {', '.join(_who(w, me) for w in winners)}")
+        if not conf["ended"]:
+            text += " (under way)"
+        for a in conf["annexed"]:
+            text += f"; {_who(a, me)} annexed {_who(loser, me)}"
+        if me in winners and conf["ended"] and me not in conf["annexed"]:
+            # Only states that changed hands print a ctl line: the ones the country held of the
+            # loser going in may have become its own with no line (review of #400).
+            n, held = len(conf["gained"]), len(conf.get("held", ()) - conf["gained"])
+            if held:
+                text += (f"; you held {held} of {_whose(loser, me)} states going in (the log does "
+                         "not say which you kept)")
+                if n:
+                    text += f" and were handed {n} more"
+            else:
+                text += f"; you gained {n} state{'s' if n > 1 else ''}" if n else "; you gained no state"
+        tags = tuple(dict.fromkeys((loser, *conf["winners"], *conf["annexed"])))
+        rank = R_FACTION if me in tags or _major(*tags) else R_TREATY
+        known = self.items.get(conf["key"])
+        if known is not None:
+            changed = known.text != text
+            known.text, known.rank, known.tags = text, rank, tags
+            return known if changed else None
+        item = Item(conf["day"], "peace", text, rank, conf["key"], tags)
+        return item if self._add(item) else None
+
+    # -- keeping ---------------------------------------------------------------------------
+
+    def _standing(self, it: Item) -> bool:
+        """The country's own relation in force: shown in its own block, never aged out."""
+        return it.state and it.on and it.kind in STANDING_KINDS and self.tag in it.tags
+
+    def _echo(self, item: Item) -> bool:
+        """A join request or a news.289 'a country joined your faction': the same join as a
+        ``join`` item of ours within SAME_DAYS (rehearsal 6: HUN's join came three ways)."""
+        return item.key.startswith("req|") or (item.key.startswith(f"ev|news.289|{self.tag}|")
+                                               and item.rank == R_FACTION)
 
     def _add(self, item: Item, reload: bool = True) -> bool:
         if item.day:
@@ -471,12 +752,17 @@ class WorldNews:
             if known.text == item.text:
                 return False
             self.items[item.key] = item
+            if item.key.startswith("join|") and self.tag in item.tags:
+                self._drop_echoes(item.day)
             return True
         if known is not None:
             # The same window again (an ace promoted 79 times): counted, dated by the newest.
             if item.kind == "own":
                 known.count += 1
                 known.day = max(known.day, item.day)
+            return False
+        joins = [it for it in self.items.values() if it.key.startswith("join|") and self.tag in it.tags]
+        if self._echo(item) and any(abs(_days(it.day, item.day)) <= SAME_DAYS for it in joins):
             return False
         # The same words within a few days: DEN's ruling party logged three times one evening is
         # one change; three countries joining a faction one after another are counted (x3).
@@ -492,31 +778,44 @@ class WorldNews:
                     other.day = max(other.day, item.day)
                 return False
         self.items[item.key] = item
+        if item.key.startswith("join|") and self.tag in item.tags:
+            self._drop_echoes(item.day)
         self._expire()
         return True
 
+    def _drop_echoes(self, day: str) -> None:
+        for k, it in list(self.items.items()):
+            if self._echo(it) and abs(_days(it.day, day)) <= SAME_DAYS:
+                del self.items[k]
+
     def _rewind(self, day: str) -> None:
         self.items = {k: it for k, it in self.items.items() if not it.day or it.day <= day}
+        self._confs = {k: c for k, c in self._confs.items() if k in self.items}
         self.day = day
 
     def _expire(self) -> None:
         if self.day:
-            old = [k for k, it in self.items.items()
-                   if it.day and _days(it.day, self.day) > KEEP_DAYS.get(it.rank, 60)]
+            old = [k for k, it in self.items.items() if it.day and not self._standing(it)
+                   and _days(it.day, self.day) > KEEP_DAYS.get(it.rank, 60)]
             for k in old:
                 del self.items[k]
+                self._confs.pop(k, None)
         if len(self.items) > KEPT:
-            order = sorted(self.items.items(), key=lambda kv: (-kv[1].rank, kv[1].day))
+            order = sorted(((k, it) for k, it in self.items.items() if not self._standing(it)),
+                           key=lambda kv: (-kv[1].rank, kv[1].day))
             for k, it in order[:len(self.items) - KEPT]:
                 self.dropped.by_kind[it.kind] = self.dropped.by_kind.get(it.kind, 0) + 1
                 del self.items[k]
+                self._confs.pop(k, None)
 
     def current(self, today: str | None = None) -> list[Item]:
-        """The items the section would show, most important first then newest, ledger kinds out."""
+        """The items the section would show, most important first then newest, ledger kinds out;
+        the country's standing relations whatever their age."""
         today = iso_day(today) or self.day
         with self._lock:
             items = [it for it in self.items.values() if it.kind not in LEDGER_KINDS
-                     and not (today and it.day and _days(it.day, today) > KEEP_DAYS.get(it.rank, 60))]
+                     and (self._standing(it) or not (
+                         today and it.day and _days(it.day, today) > KEEP_DAYS.get(it.rank, 60)))]
         return sorted(items, key=lambda it: (it.rank, _neg(it.day), it.text))
 
     def text(self, today: str | None = None, shown: int = SHOWN) -> str:
@@ -526,16 +825,34 @@ class WorldNews:
             return ""
         today = iso_day(today) or self.day or None
         lines = [TITLE]
+        standing = sorted((it for it in items if self._standing(it)),
+                          key=lambda it: (STANDING_KINDS.index(it.kind), "|lendlease|" in it.key,
+                                          _neg(it.day), it.text))
+        items = [it for it in items if not self._standing(it)]
+        if standing:
+            lines.append(STANDING)
+            lines += [self._row(it, today) for it in standing[:STANDING_SHOWN]]
+            if len(standing) > STANDING_SHOWN:
+                lines.append(f"- +{len(standing) - STANDING_SHOWN} more standing relations")
+            if items:
+                lines.append(RECENT)
         # The country's own events and notes: at most OWN_SHOWN, so they never crowd out what the
         # rest of the world did (review of #392: 12 of 14 lines were its own losses and focuses).
         own = [it for it in items if it.kind in OWN_KINDS]
         first = {id(it) for it in own[:OWN_SHOWN]}
         visible = [it for it in items if it.kind not in OWN_KINDS or id(it) in first]
-        for it in visible[:shown]:
-            when = it.day + (f", {ago(it.day, today)}" if ago(it.day, today) else "") if it.day else ""
-            times = f" (x{it.count})" if it.count > 1 else ""
-            lines.append(f"- {'[' + when + '] ' if when else ''}{it.text}{times}")
-        rest = visible[shown:] + own[OWN_SHOWN:]
+        top = visible[:shown]
+        # The newest news windows, whatever outranks them (rehearsal 6).
+        newest = sorted((it for it in visible if it.kind == "news"), key=lambda it: _neg(it.day))
+        missing = [it for it in newest[:NEWS_SHOWN] if all(it is not x for x in top)]
+        if missing:
+            keep = [it for it in visible if all(it is not x for x in missing)][:shown - len(missing)]
+            chosen = {id(it) for it in keep + missing}
+            top = [it for it in visible if id(it) in chosen]
+        chosen = {id(it) for it in top}
+        for it in top:
+            lines.append(self._row(it, today))
+        rest = [it for it in visible if id(it) not in chosen] + own[OWN_SHOWN:]
         if rest:
             counts: dict[str, int] = {}
             for it in rest:
@@ -548,6 +865,60 @@ class WorldNews:
             lines.append(f"- ({gone} older items no longer kept)")
         lines.append(RULE)
         return "\n".join(lines)
+
+    @staticmethod
+    def _row(it: Item, today: str | None) -> str:
+        when = it.day + (f", {ago(it.day, today)}" if ago(it.day, today) else "") if it.day else ""
+        times = f" (x{it.count})" if it.count > 1 else ""
+        return f"- {'[' + when + '] ' if when else ''}{it.text}{times}"
+
+    def asked_about(self, text: str, today: str | None = None, per_tag: int = 8) -> str:
+        """Every kept item about the countries ``text`` names (the person's line), newest first:
+        what a chat turn adds under the section so a question about BUL finds BUL's items even
+        when they are counted, not listed. '' when the text names no country."""
+        from .chat_facts import mentions
+
+        tags = list(dict.fromkeys(t for _w, ts in mentions(text or "") for t in ts if t != self.tag))
+        if not tags:
+            return ""
+        today = iso_day(today) or self.day or None
+        items = sorted(self.current(today), key=lambda it: (_neg(it.day), it.text))
+        out = [f"Asked about {', '.join(tags)} (every item of the World news that names "
+               f"{'it' if len(tags) == 1 else 'them'}, newest first):"]
+        shown: set[str] = set()
+        # News windows whose title and text name no country: they may be about it (review of
+        # #400: never "nothing names it" while such a window is in the section).
+        blind = [it for it in items if it.kind == "news" and not it.tags]
+        for tag in tags:
+            word = re.compile(rf"\b{tag}\b")
+            hits = [it for it in items if tag in it.tags or word.search(it.text)]
+            new = [it for it in hits if it.key not in shown]
+            out += [self._row(it, today) for it in new[:per_tag]]
+            shown.update(it.key for it in new[:per_tag])
+            if not hits and blind:
+                rest = [it for it in blind[:per_tag] if it.key not in shown]
+                out.append(f"- {tag}: no item names it, but "
+                           + ("these news windows don't say whose they are:" if rest else
+                              "the news windows above that don't say whose they are may be about it"))
+                out += [self._row(it, today) for it in rest]
+                shown.update(it.key for it in rest)
+            elif not hits:
+                out.append(f"- {tag}: nothing in the World news names it (see the State of the war)")
+            elif not new:
+                out.append(f"- {tag}: in the items above")
+            elif len(new) > per_tag:
+                out.append(f"- {tag}: +{len(new) - per_tag} older")
+        return "\n".join(out)
+
+
+#: The peace plugin's note (peace.peace_news), raw tags.
+_PEACE_NOTE = re.compile(r"^peace conference (?P<what>began|ended|is about to begin): "
+                         r"(?P<a>[A-Z][A-Z0-9]{2}) \(a winner\) and (?P<b>[A-Z][A-Z0-9]{2}) \(a loser\)$")
+
+
+def _conference_part(it: Item) -> bool:
+    """An item that is part of a peace conference (evt 34/35, the diplo peace line, evt 23)."""
+    return len(it.tags) == 2 and (it.key.startswith(("peace|34|", "peace|35|", "diplo|peace|", "evt|23|")))
 
 
 def _neg(day: str) -> int:
