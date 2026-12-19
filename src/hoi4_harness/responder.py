@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import alerts as alerts_mod
-from . import baked, chat_facts, surrender, tools, war_ledger
+from . import baked, chat_facts, surrender, tools, war_ledger, world_news
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import PLAYER_MAX_CHARS, REPEAT_LINES, bot_speak, drop_repeats, repeated_phrase, tidy
 from .frontreport import HISTORY_FILE as FRONT_HISTORY_FILE
@@ -73,6 +73,7 @@ from .initiative import (
     Initiative,
     about_person,
     fresh,
+    important,
     key_events_dated,
 )
 from .initiative import talk as talk_preset
@@ -225,9 +226,10 @@ UNSEEN_FACTS_RULE = (
     "surrenders go differently here. If it is not shown, hedge or say you'd have to check. What "
     "you said earlier in the chat may be out of date: check it against the State of the war "
     "before you repeat it. What other countries did to each other (annexations, pacts, wars "
-    "between them) you know only from the State of the war's Lately elsewhere line and the news; "
-    "if it is not there, say you haven't heard. A line that states such a thing with nothing shown "
-    "behind it comes back to you once.")
+    "between them, faction joins, new governments) you know only from the State of the war (its "
+    "Wars between other countries and Lately elsewhere lines) and the World news section, which "
+    "every prompt carries; if it is not there, say you haven't heard. A line that states such a "
+    "thing with nothing shown behind it comes back to you once.")
 
 #: What a deal can mean in this game (audit features gap 5a). Rehearsal play: the person as POL
 #: bargains first ("danzig for no war", later "white peace?"), and nothing told the chat model what
@@ -493,6 +495,13 @@ class Responder:
         #: the plan job from their own thread, whatever the chat turn is doing. None: the tick
         #: reads the evt/ctl lines itself, as before.
         self.perception = perception
+        #: What the rest of the world did (world_news.py), for every prompt kind: the fast path's
+        #: feed, or one the tick feeds from its own log lines when there is no fast path. Its
+        #: event titles come from the news reader's event catalogue.
+        self.world_news = (perception.world if perception is not None
+                           and isinstance(getattr(perception, "world", None), world_news.WorldNews)
+                           else world_news.WorldNews(tag))
+        self.world_news.events_fn = lambda: getattr(self.news, "events", None)
         #: Set when a fast wake wants the tick sooner (an urgent alert: the speak-first turn).
         self.kick = threading.Event()
         self._wake_lock = threading.RLock()
@@ -1086,6 +1095,12 @@ class Responder:
             if war and role != "plan" and hasattr(self, "_fronts"):   # the plan brief has the report
                 war = war_ledger.with_fronts(war, self._front_lines())
             shown.append(war)
+        # The World news (world_news.py): every prompt kind, not only the speak turn's (rehearsal
+        # 5: GER's 6 speak turns in 3 years were the only ones that heard of other countries).
+        world = self._world_text()
+        if world:
+            war = "\n\n".join(t for t in (war, world) if t)
+            shown.append(world)
         if tree is not None:
             try:
                 self._tree_seen[role] = tree.read_point()
@@ -1099,6 +1114,7 @@ class Responder:
                 shown.append(changed)
             if war:
                 index = _drop_section(index, war_ledger.SECTION)       # the live block replaces the tree's
+                index = _drop_section(index, world_news.SECTION)
             if index or war:
                 text = "\n\n".join(t for t in (war, index) if t)
                 if self.perception is not None:
@@ -1108,7 +1124,8 @@ class Responder:
                 parts.append(NO_PICTURE)
         else:
             if war:
-                parts.append(self.perception.tier.push(role, war, self._session_id(role)))
+                parts.append(self.perception.tier.push(role, war, self._session_id(role))
+                             if self.perception is not None else war)
             # A tree held aside until the load date is known comes back first when it is this
             # game's (#376); the folder holds no other campaign's INDEX.md.
             poll_tree(self.tree_dir)
@@ -1131,6 +1148,18 @@ class Responder:
                 facts[role] = "\n".join(t for t in shown if t)
                 self._seen(*shown)
         return "\n\n".join(parts)
+
+    def _world_text(self) -> str:
+        """The World news section for a prompt; '' when there is none (or on any error)."""
+        try:
+            ledger = getattr(self.perception, "ledger", None) if self.perception is not None else None
+            # The newest day either reader saw: the tick's date can stand still (#362).
+            days = [world_news.iso_day(d) for d in (getattr(ledger, "day", ""), self.world_news.day,
+                                                     self._now_date())]
+            return self.world_news.text(max(days) or None)
+        except Exception as exc:  # noqa: BLE001 - the news is a help, never a blocker
+            self._log(f"responder {self.tag}: world news: {type(exc).__name__}: {exc}")
+            return ""
 
     def _front_lines(self) -> list[str]:
         """How the fronts with the enemies we fight moved, from the front history in the run dir
@@ -2301,6 +2330,11 @@ class Responder:
             news += [(self._date(), n) for n in
                      (self.sight.watch.news() if hasattr(self.sight, "watch") else [])]
         self.notes = (self.notes + news)[-NOTES_KEPT:]
+        if self.perception is None:
+            for line in lines:
+                self.world_news.line(line)
+        for date, text in news:
+            self.world_news.note(date, text)
         found = self._new_standing(self._tree_pass(lines)) if self.sight is not None else []
         found += self.line_alerts(lines)
         with self._wake_lock:
@@ -2350,7 +2384,9 @@ class Responder:
         keep = None if hushed else self._about_person
         self.pending_key = baked.collapse_wars(
             fresh(self.pending_key, today, KEY_MAX_AGE_DAYS, keep=keep))[-KEY_KEPT:]
-        self.notes = fresh(self.notes, today, NOTE_MAX_AGE_DAYS)
+        # A key event among the news (a war between others, a faction join) stays until a speak
+        # turn reads it; the rest ages out (#362). Every prompt has the World news meanwhile.
+        self.notes = fresh(self.notes, today, NOTE_MAX_AGE_DAYS, keep=important)
         reserved = [] if hushed else [k for k in self.pending_key if self._about_person(k[1])]
         reasons = (self.initiative.due(today, [baked.dated_text(k, today) for k in self.pending_key],
                                        **({"reserved": True} if reserved else {}))

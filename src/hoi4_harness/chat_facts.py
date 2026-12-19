@@ -200,6 +200,48 @@ def _we_started(tag: str, me: str, facts_lines: list[str]) -> bool:
                for line in facts_lines for seg in _segments(line))
 
 
+#: A join that names a faction: "finland joined the allies", "japan joined the axis".
+_FACTION_WORD = re.compile(r"\b(?:allies|axis|comintern|faction|alliance)\b", re.I)
+
+
+def _did(tag: str, role: str, facts_lines: list[str]) -> bool:
+    """Some event of ``facts_lines`` has ``tag`` as the one who acted: named before "declar" for
+    a declaration, before "join"/"entered" for a faction join. Not just named beside a war word:
+    "Wars between other countries: SOV declared war on FIN" backs no "finland joined the allies"
+    and "ITA declared war on GRE" no "greece declared war on italy" (review of #392)."""
+    names = "|".join([rf"\b{tag}\b"] + [rf"(?<![\w.]){re.escape(n)}(?![\w])" for n in NAMES.get(tag, ())])
+    verb = r"declar" if role == "declare" else r"(?:join|entered)"
+    pattern = re.compile(rf"(?:{names})[^;]*?\b{verb}", re.I)
+    return any(pattern.search(seg.split(": ", 1)[-1])
+               for line in facts_lines for seg in _segments(line))
+
+
+def _subject_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
+    """The countries a clause says declared war on another country, or joined a faction, that no
+    event shows doing it (``_did``). A declaration on us is the older checks' (``_ON_US`` and the
+    "war" kind): ENG joining POL's defence is logged as a war, not as who declared (#389)."""
+    m = _VERBS["war"].search(clause)
+    if not m or _ours(clause, m.start(), m.end(), me):
+        return []
+    verb, after = m.group(0).lower(), clause[m.end():]
+    if verb.startswith("declar"):
+        mine = [re.compile(rf"\b{me}\b")] + [_pattern(n) for n in NAMES.get(me, ())]
+        if _US.search(after) or any(w.search(after) for w in mine) or not any(
+                b >= m.end() for _a, b, _t in _spans(clause)):
+            return []
+        role = "declare"
+    elif verb.startswith("join") and _FACTION_WORD.search(after):
+        role = "join"
+    else:
+        return []
+    out = []
+    for start, end, tags in sorted(_spans(clause)):
+        others = tuple(t for t in tags if t != me)
+        if end <= m.start() and others and not any(_did(t, role, facts_lines) for t in others):
+            out.append((clause[start:end], "war"))
+    return out
+
+
 def _clause_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
     """(the country as written, the claim kind) for each unbacked claim of one clause: a country
     named in the clause paired with an event verb in the same clause, unless an annexation or a
@@ -215,6 +257,8 @@ def _clause_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[s
                and any(_we_started(t, me, facts_lines) for t in others)]
         if out:
             return out
+    if strict := _subject_claims(clause, facts_lines, me):
+        return strict
     kinds = []
     for kind, verb in _VERBS.items():
         m = verb.search(clause)

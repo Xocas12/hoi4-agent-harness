@@ -77,8 +77,12 @@ NOTE_MAX_AGE_DAYS = 45
 KEY_ALERT_KINDS = frozenset({
     "relations", "breakthrough", "sector_collapsing", "army_collapsing", "pocket_forming",
     "front_losing", "enemy_offensive"})
-#: News lines (baked.GameNews, the hooks' parsers) that are such news.
-_KEY_NOTE = re.compile(r"^war:|peace conference|joined .+ faction|annexed|became a subject", re.I)
+#: News lines (baked.GameNews, the hooks' parsers) that are such news. A war between two other
+#: countries is one ("war: SOV declared war on FIN", diplomacy_claims), and so are the faction
+#: joins the news windows show (world_news.py), guarantees and pacts (the diplo lines).
+_KEY_NOTE = re.compile(r"^war:|peace conference|joined .+ faction|a country joined a faction|"
+                       r"asked to join your faction|left .+ faction|created a faction|annexed|"
+                       r"became a subject|non-aggression pact|guaranteed .+ independence", re.I)
 #: The war lines about a country itself: a declaration by or on it, a capitulation. Not "entered a
 #: war against", which every subject and ally of a belligerent logs once per enemy.
 _OWN_WAR = re.compile(r"^war: \S+ (?:declared war on|capitulated)", re.I)
@@ -162,6 +166,20 @@ def key_events_dated(alerts=(), notes=(), date=None) -> list[tuple[str | None, s
             seen.add(text)
             out.append((when, text))
     return out
+
+
+#: War notes that are not kept past NOTE_MAX_AGE_DAYS: every subject and ally of a belligerent
+#: logs "entered a war against" once per enemy, and #362 lets that flood age out unread.
+_ENTERED = re.compile(r"^war: \S+ entered (?:a war|wars) against", re.I)
+
+
+def important(text) -> bool:
+    """A news line that is a key event (``_KEY_NOTE``): it does not age out unread at
+    NOTE_MAX_AGE_DAYS (rehearsal 5: the SOV-FIN war waited behind a shut speak path and went).
+    Not the "entered a war against" lines (#362): a declaration says who started a war, those
+    lines only who joined one."""
+    text = str(text or "")
+    return bool(_KEY_NOTE.search(text)) and not _ENTERED.search(text)
 
 
 def key_events(alerts=(), notes=()) -> list[str]:

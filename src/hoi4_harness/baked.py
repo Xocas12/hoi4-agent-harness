@@ -42,7 +42,7 @@ import types
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import hooks, war_ledger
+from . import hooks, war_ledger, world_news
 from .actions import catalog
 from .inbox import InboxError, to_script
 from .types import ActionCall, GameState
@@ -1641,6 +1641,11 @@ _WAR_KINDS = {
 _VOL_BEGIN = re.compile(r"LLMB\|v\d+\|volbegin\|")
 _EVENT = re.compile(r"LLMB\|v\d+\|event\|id=(?P<id>[^|]+)\|opt=(?P<n>\d+)\|tag=(?P<tag>[A-Z0-9]{3})")
 _VOL = re.compile(r"LLMB\|v\d+\|vol\|from=(?P<a>[A-Z0-9]{3})\|to=(?P<b>[A-Z0-9]{3})\|n=(?P<n>\S+)")
+_DIPLO = re.compile(r"LLMB\|v\d+\|diplo\|")
+_GOVERNMENT = re.compile(r"LLMB\|v\d+\|evt\|tag=[A-Z0-9]{3}\|kind=38\|")
+#: Game days within which the same note again is the same news (DEN's ruling party logged three
+#: times one evening; the capitulation window beside the mod's own capitulation line).
+SAME_NOTE_DAYS = 3
 
 
 class GameNews:
@@ -1665,6 +1670,8 @@ class GameNews:
         #: The raw lines the last read() took (the responder's tail feeds them to the world
         #: tree, the line detectors and the wakes: game.log is read once).
         self.lines: list[str] = []
+        #: note text -> the day it was last made (SAME_NOTE_DAYS).
+        self._said: dict[str, str] = {}
 
     def _close_week(self, notes: list[str]) -> None:
         """A week's volunteer lines are complete: report what changed against the week before."""
@@ -1717,12 +1724,19 @@ class GameNews:
                         notes.append(f"your country moved on to the focus {m['id']}")
                     self.focus = m["id"]
             elif m := _EVENT.search(line):
-                hidden = (self.events is not None
-                          and getattr(self.events.catalog.get(m["id"]), "hidden", False))
-                if m["tag"] == self.tag and not hidden:   # a hidden event shows no window
-                    notes.append(self.events.line(m["id"], int(m["n"]), m["tag"])
-                                 if self.events is not None
-                                 else f"event {m['id']}: you took option {m['n']}")
+                # Every event line is a window this country saw (event_steer.py): its own events,
+                # and every other country's World News (rehearsal 5 dropped 42 of 200: the USSR
+                # occupying eastern Poland, the Vienna Award, the warlords capitulating). A hidden
+                # event shows no window (world_news.event_item returns None).
+                item = world_news.event_item(m["id"], int(m["n"]), m["tag"], self.tag, self.events,
+                                             self.date or "")
+                if item is not None:
+                    notes.append(item.text)
+            elif _DIPLO.search(line) or _GOVERNMENT.search(line):
+                # A ruling party changing anywhere (evt 38; logged, read by nothing before) and
+                # the mod's diplo lines (docs/llmb-diplo.md).
+                if text := world_news.note_text(line, self.tag, self.events):
+                    notes.append(text)
             elif _VOL_BEGIN.search(line):
                 self._close_week(notes)
                 self._week_date, self._week = self.date or "?", {}
@@ -1736,8 +1750,24 @@ class GameNews:
                 notes += hooks.notes(line, self.tag)
             if self._week_date is not None and stamp and self.date != self._week_date:
                 self._close_week(notes)
-            dated += [(self.date, n) for n in notes[len(dated):]]
-        return dated
+            for n in notes[len(dated):]:
+                dated.append((self.date, n))
+        return self._once(dated)
+
+    def _once(self, dated: list[tuple[str | None, str]]) -> list[tuple[str | None, str]]:
+        """The notes not made already within SAME_NOTE_DAYS game days."""
+        out = []
+        for date, text in dated:
+            day = world_news.iso_day(date)
+            last = self._said.get(text)
+            if last and day and 0 <= world_news._days(last, day) <= SAME_NOTE_DAYS:
+                continue
+            if day:
+                self._said[text] = day
+            out.append((date, text))
+        if len(self._said) > 2000:
+            self._said = dict(list(self._said.items())[-1000:])
+        return out
 
 
 #: Real seconds between two offers to speak first, and in-game months of quiet that are news.
@@ -1818,9 +1848,10 @@ def dated_text(item, today: str | None = None) -> str:
     with ``today`` its age too, ``[1940-10-09, 4 weeks ago] war: ...``: rehearsal 5 (12-18) said
     "a couple weeks back" of six weeks when the model had to count from the date itself."""
     date, text = _pair(item)
-    day = re.findall(r"\d+", str(date or ""))
-    if len(day) >= 3:
-        iso = f"{int(day[0]):04d}-{int(day[1]):02d}-{int(day[2]):02d}"
+    # world_news.iso_day reads the mod's [GetDateText] too: taking its numbers in order made
+    # " 1:00, 21 September, 1940" read [0001-00-21] (rehearsal 5).
+    iso = world_news.iso_day(date)
+    if iso:
         age = war_ledger.ago(iso, today)
         return f"[{iso}{', ' + age if age else ''}] {text}"
     return text
