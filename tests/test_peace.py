@@ -254,13 +254,14 @@ def test_no_save_is_an_error(game):
     assert "error" in peace.peace_view(hooks.ViewContext(index, "GER", "SOV", None), None)
 
 
-def test_the_order_sets_one_flag_value_per_set_of_aims(game):
+def test_the_order_sets_one_flag_per_set_of_aims(game):
     index, _save = game
     lines = peace.peace_aims({"take_states": [10, "Warsaw"]}, "GER", index)
     again = peace.peace_aims({"take_states": ["10", "11"]}, "GER", index)
     other = peace.peace_aims({"take_states": [10]}, "GER", index)
     assert lines == again and lines != other
-    assert lines[0].startswith(f"set_country_flag = {{ flag = {peace.FLAG} value = ")
+    n = peace.number(peace.aims({"take_states": [10, 11]}, "GER", index))
+    assert lines == [f"set_country_flag = {peace.FLAG}_{n}"]
 
 
 @pytest.mark.parametrize("args, why", [
@@ -294,7 +295,7 @@ def test_the_desires_are_gated_on_the_country_and_the_aims(game):
     top, end = doc.blocks(0, len(text), "peace_ai_desires")[0]
     entries = [name for name, _a, _b in _children(doc, top, end)]
     assert len(entries) == len(set(entries)) == 9      # the same aims twice are written once
-    gate = f"tag = GER has_country_flag = {{ flag = {peace.FLAG} value = {n} }}"
+    gate = f"tag = GER has_country_flag = {peace.FLAG}_{n}"
     assert text.count(gate) == 9
     assert (f"FROM = {{ tag = GER }} FROM.FROM.FROM = {{ state = 10 }} }}\n\t\tai_desire = {peace.WANT}"
             in text)
@@ -333,8 +334,9 @@ def test_a_plan_compiles_installs_and_drops_its_peace_file(plugged, tmp_path):
     assert rel in compiled.files and "state = 10" in compiled.files[rel]
     assert any("reparations" in r for r in compiled.refused)
     n = peace.number(peace.aims({"take_states": [10]}, "GER", index))
-    assert f"set_country_flag = {{ flag = {peace.FLAG} value = {n} }}" in \
-        compiled.files[baked.effects_file("GER")]
+    assert f"set_country_flag = {peace.FLAG}_{n}" in compiled.files[baked.effects_file("GER")]
+    assert f"clr_country_flag = {peace.FLAG}_{n}" in \
+        compiled.files["common/scripted_effects/llmb_GER_peace_clear.txt"]
     mod = tmp_path / "mod"
     baked.install(compiled, mod)
     assert (mod / rel).exists()

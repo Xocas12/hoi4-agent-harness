@@ -141,7 +141,7 @@ An audit (`C:/dev/audit-table.md`, outside the repo) walked 122 actions a player
 * **missing**: no faithful route known (no effect, no token with documented syntax, or the other side's answer), or
   built on another branch (the event rows 1, 2 and 4).
 
-Now: **43** covered, **33** steered only, **13** refused, **24** needs recording, **9** missing (122); rows 39 to 41 moved from needs recording to covered with the designers (`docs/designers.md`). Before: 35 covered, 21 steered only, 11 refused, 55 missing. Row 119 and row 48 are mixed rows: the seat route covers the part
+Now: **43** covered, **34** steered only, **12** refused, **24** needs recording, **9** missing (122); row 91 moved from refused to steered only with the `peace_aims` route (#394); rows 39 to 41 moved from needs recording to covered with the designers (`docs/designers.md`). Before: 35 covered, 21 steered only, 11 refused, 55 missing. Row 119 and row 48 are mixed rows: the seat route covers the part
 the table names first (hubs, forts) and refuses the rest (railways); the class is the better route.
 
 | # | Screen | Action | Audit | Now | How |
@@ -235,8 +235,8 @@ the table names first (hubs, forts) and refuses the rest (railways); the class i
 | 87 | Diplomacy | Declare war | STEERED ONLY | STEERED ONLY |  |
 | 88 | Diplomacy | Choose which wargoal (state, puppet, liberate, annex) and which state | MISSING | MISSING | invade / conquer directives pick the country, not the war goal or state |
 | 89 | Diplomacy | Call allies to war / answer calls | MISSING | MISSING | calling allies: no effect asks them |
-| 90 | Diplomacy | Offer or accept white peace / capitulation / surrender | REFUSED | REFUSED |  |
-| 91 | Diplomacy | Peace conference: claim states, split spoils, puppets, reparations | REFUSED | REFUSED |  |
+| 90 | Diplomacy | Offer or accept white peace / capitulation / surrender | REFUSED | REFUSED | white peace and a forced capitulation stay refused (`white_peace` skips the answer). Conditional Surrender: shown read-only (`surrender.py`: who could offer one now, in the game's words); the directives `offer_conditional_surrender` / `accept_surrender` / `refuse_surrender` are built but held behind `HOI4_SURRENDER_DIRECTIVES`, off, unproven (#394; `docs/peace-surrender-live-tests.md` A, B) |
+| 91 | Diplomacy | Peace conference: claim states, split spoils, puppets, reparations | REFUSED | STEERED ONLY | built since this audit: the `peace_aims` order compiles to flag-gated `common/peace_conference/ai_peace` desires, so the game's AI bids for the country as told (take, give, puppet, liberate, force government, leave, only; aims add up, `clear` drops them); navy, reparations, DMZ, resource rights and dismantling stay the AI's. Live proof pending (`docs/peace-surrender-live-tests.md` F, H). A conference opens only when a whole war ends: a capitulation is not one (#394) |
 | 92 | Diplomacy | Release a country | REFUSED | REFUSED |  |
 | 93 | Diplomacy | Annex / integrate a puppet, change autonomy, grant independence | REFUSED | REFUSED |  |
 | 94 | Diplomacy | Declare/accept border war, embargo, join economic zone | MISSING | MISSING | border war, embargo, economic zone: only where a decision does it |

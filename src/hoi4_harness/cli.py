@@ -963,6 +963,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     # The fast path (perception.py): game.log every 25 ms, wakes from their own thread, so a lost
     # core state reaches the plan job within a game hour even at speed 5. Starts at the log's end.
     perception = Perception(game_log, tag) if game_log else None
+    if perception is not None and person:
+        perception.ledger.person = person.upper()     # the Conditional Surrender lines (#394)
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
