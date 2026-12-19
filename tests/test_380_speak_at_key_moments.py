@@ -428,7 +428,9 @@ def test_380_quiet_days_hold_speak_turns_and_replies_still_go_out(tmp_path, monk
         clock.t += 200
         date = add_days(date, 2)
         news.set(date)
-        news.notes = [f"war: ITA declared war on YUG{n}", "war: GER declared war on POL"]
+        # Not a war on the person's own country: since #397 that one may say a line to them
+        # through the quiet ("dont ping me unless its important", rehearsal 6).
+        news.notes = [f"war: ITA declared war on YUG{n}", "war: GER declared war on LIT"]
         assert ger.tick().get("speak") is None, date
     w.log.post("person", "GER", "still there?", date)
     ger.tick()

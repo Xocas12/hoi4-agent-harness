@@ -981,8 +981,14 @@ class ToolServer:
 
     def client_gone(self, exc: BaseException, name: str | None) -> None:
         """The MCP client closed its socket before its reply: its claude process ended under a
-        call (a chat deadline, a rebuild). One line, not socketserver's traceback (#321)."""
-        what = f"the reply to {name}" if name else "a reply"
+        call (a chat deadline, a rebuild). One line, not socketserver's traceback (#321).
+
+        With no call in flight (``name`` None) nothing was lost: the client closed between calls,
+        as its claude process does when its turn is over (rehearsal 6, 12-19: "went away before a
+        reply" right after the call had been answered). Not logged."""
+        if not name:
+            return
+        what = f"the reply to {name}"
         self.host._log(f"tool server {self.host.tag}: the MCP client went away before {what} "
                        f"({type(exc).__name__}); its claude session had ended")
 

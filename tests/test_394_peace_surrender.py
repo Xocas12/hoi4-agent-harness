@@ -33,6 +33,17 @@ ROOT = Path(__file__).resolve().parent.parent
 FIX = Path(__file__).parent / "fixtures" / "r5_surrender"
 ON_ACTIONS = ROOT / "mod" / "llm_bridge" / "common" / "on_actions" / "llm_bridge_on_actions.txt"
 REHEARSAL_LOG = Path("C:/dev/hoi4-rehearse/user/logs/game.log")
+#: The rig's game.log is rewritten by every rehearsal; rehearsal 5's last game-date write was at
+#: this wall time (rehearsal5-copy/game_date.json "ts"). A log written after it, plus an hour for
+#: the session's end, is a later rehearsal's (rehearsal 6 overwrote it on 12-19, PR #401 review).
+R5_LAST_WRITE = 1797603190.452661 + 3600
+
+
+def _r5_log() -> bool:
+    try:
+        return REHEARSAL_LOG.stat().st_mtime <= R5_LAST_WRITE
+    except OSError:
+        return False
 
 
 def _r5_lines(upto: str) -> list[str]:
@@ -110,7 +121,8 @@ def test_394_c1_why_rehearsal_5_had_no_conference_line_is_written_down():
     assert "Rehearsal 5" in text and "none of GER's wars ended" in text
 
 
-@pytest.mark.skipif(not REHEARSAL_LOG.exists(), reason="the rehearsal-5 rig is not on this machine")
+@pytest.mark.skipif(not _r5_log(), reason="the rig's game.log is not rehearsal 5's (absent, or "
+                    "rewritten by a later rehearsal)")
 def test_394_c1_rehearsal_5_capitulations_but_no_conference_line():
     log = REHEARSAL_LOG.read_bytes()
     caps = re.findall(rb"LLMB\|v5\|evt\|tag=([A-Z]{3})\|kind=2\|", log)
