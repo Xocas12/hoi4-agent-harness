@@ -1,8 +1,8 @@
 """#398. Rehearsal 6 (12-19, GER the LLM, a person as HAI, 1939-08-20 -> 1942-01-04): what GER was told
 of the world, and of its own diplomacy, when the person asked about it.
 
-tests/fixtures/r6_world/rehearsal6_game_log.txt is every ``diplo``, ``event``, ``declare``, ``evt`` and ``ctl``
-line of that run's game.log, copied word for word (C:/dev/hoi4-rehearse/rehearsal6-copy). The
+tests/fixtures/r6_world/rehearsal6_game_log.txt is every ``diplo``, ``event``, ``declare``, ``evt``
+and ``ctl`` line of that run's game.log, copied word for word (C:/dev/hoi4-rehearse/rehearsal6-copy). The
 replay feeds it through Perception.feed as the live run did and renders the World news section
 as of the day the person asked.
 
@@ -195,3 +195,109 @@ def test_r6_the_chat_prompt_carries_the_asked_about_items(tmp_path, monkeypatch)
     prompt = r.chat_session.prompts[-1]
     asked = prompt[prompt.index("Asked about BUL"):]
     assert "you got military access through BUL" in asked.split("\n\n")[0], asked[:600]
+
+
+# --- review of #400 ------------------------------------------------------------------------------
+
+#: news.15's description as the game's localisation has it (events_l_english.yml).
+NEWS_15_D = ("A treaty has been signed at Vienna following German arbitration that will see Northern "
+             "Transylvania restored to Hungarian rule.\\n\\nThe territory had previously been awarded to "
+             "[ROM.GetNameDef] upon the conclusion of World War I, leading to a bitter dispute.")
+
+
+def _with_desc(p: P.Perception) -> None:
+    from hoi4_harness import event_steer
+
+    ev = p.world.events
+    old = ev._catalog["news.15"]
+    ev._catalog["news.15"] = event_steer.Event(old.id, old.kind, old.file, old.title, "news.15.d",
+                                               old.hidden, old.triggered_only, old.trigger, old.options)
+    ev._loc["news.15.d"] = NEWS_15_D
+
+
+def _replay_desc(until: str) -> P.Perception:
+    p = P.Perception(None, "GER")
+    p.world.events = __import__("test_391_world_news")._events("GER")
+    _with_desc(p)
+    batch, day = [], ""
+    for raw in LOG.read_text(encoding="utf-8").splitlines():
+        m = _DAY.match(raw)
+        d = f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}" if m else day
+        if d > until:
+            break
+        if d != day and batch:
+            p.feed(batch)
+            batch = []
+        day = d
+        batch.append(raw)
+    if batch:
+        p.feed(batch)
+    return p
+
+
+def test_r6_asked_about_hungary_and_romania_finds_the_vienna_award_by_its_text():
+    p = _replay_desc("1940-09-13")
+    asked = p.world.asked_about("did hungary and romania do something about transylvania? saw some news",
+                                "1940-09-13")
+    assert "'Second Vienna Award' (news.15)" in asked, asked
+    assert "nothing in the World news names it" not in asked, asked
+    assert asked.count("Second Vienna Award") == 1, asked
+
+
+def test_r6_asked_about_never_says_nothing_names_it_while_a_news_window_names_no_one():
+    """No description (no install): the window names nobody, so it is offered, not denied."""
+    p = _replay("1940-09-13", titles=True)
+    asked = p.world.asked_about("anything about hungary?", "1940-09-13")
+    assert "nothing in the World news names it" not in asked, asked
+    assert "don't say whose they are" in asked and "Second Vienna Award" in asked, asked
+
+
+def test_r6_asked_about_lists_an_item_naming_two_asked_countries_once():
+    p = _replay("1941-11-20")
+    asked = p.world.asked_about("did the soviets and japan sign something?", "1941-11-20")
+    assert asked.count("SOV and JAP signed a non-aggression pact") == 1, asked
+
+
+def test_r6_a_core_line_split_from_its_ctl_by_a_poll_is_not_a_lost_core():
+    p = _replay("1940-04-18")
+    stamp = "[03:36:39][1940.04.19.01]: LLMB|v5|"
+    first = p.feed([stamp + "evt|tag=FRA|other=GER|kind=27|detail=Brittany"])
+    second = p.feed([stamp + "ctl|state=14|to=FRA|from=GER|owner=FRA"])
+    alerts = first + second
+    assert not any(a.kind == "core_lost" for a in alerts), [a.text for a in alerts]
+    assert any(a.text.startswith("FRA got back a state of its own") for a in alerts)
+
+
+def test_r6_a_core_line_with_no_ctl_after_it_is_read_once_its_hold_is_over():
+    p = _replay("1940-04-18")
+    stamp = "[03:36:39][1940.04.19.01]: LLMB|v5|"
+    assert p.feed([stamp + "evt|tag=FRA|other=GER|kind=27|detail=Baden"]) == []
+    assert p.feed([]) == []                          # still within the hold
+    p._clock = lambda: 1e12
+    alerts = p.feed([])
+    assert [a.text for a in alerts if a.kind == "core_lost"] == ["FRA took Baden - your core state"]
+
+
+def _norway(annex: bool) -> str:
+    p = P.Perception(None, "GER")
+    s = "[1][{}]: LLMB|v5|"
+    p.feed([s.format("1940.04.01.01") + "declare|tag=GER|other=NOR"])
+    p.feed([s.format("1940.04.10.01") + "ctl|state=110|to=GER|from=NOR|owner=NOR",
+            s.format("1940.04.10.01") + "ctl|state=111|to=GER|from=NOR|owner=NOR"])
+    day = s.format("1940.05.20.01")
+    lines = [day + "evt|tag=GER|other=NOR|kind=34|detail=0"]
+    if annex:
+        lines.append(day + "evt|tag=GER|other=NOR|kind=23|detail=0")
+    lines.append(day + "evt|tag=GER|other=NOR|kind=35|detail=0")
+    p.feed(lines)
+    return p.world_text("1940-05-21")
+
+
+def test_r6_a_conference_never_says_you_gained_no_state_for_states_you_already_held():
+    annexed = _norway(annex=True)
+    assert "you annexed NOR" in annexed, annexed
+    assert "gained no state" not in annexed, annexed
+    kept = _norway(annex=False)
+    assert "peace conference over NOR" in kept, kept
+    assert "gained no state" not in kept, kept
+    assert "you held 2 of NOR's states going in" in kept, kept

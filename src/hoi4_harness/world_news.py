@@ -260,6 +260,15 @@ def _title_tags(title: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(t for _w, tags in mentions(title) for t in tags))
 
 
+def _news_tags(events, ident: str, title: str) -> tuple[str, ...]:
+    """The countries a World News window is about, for ``asked_about``: the ones its title names,
+    then the ones its description names. "Second Vienna Award" names no country; its text says
+    "German arbitration", "Hungarian rule" and [ROM.GetNameDef] (review of #400: a question about
+    HUN and ROM was told nothing named them). Not the line's tag: that is whoever answered first."""
+    desc = _title(events, ident, "", "desc")
+    return tuple(dict.fromkeys(_title_tags(title) + _title_tags(desc)))
+
+
 def _names_major(title: str) -> bool:
     """A news title names a major by its English name ("Germany Breaks Molotov-Ribbentrop Pact")."""
     from .chat_facts import mentions
@@ -269,16 +278,18 @@ def _names_major(title: str) -> bool:
 
 # --- event titles ---------------------------------------------------------------------------
 
-def _title(events, ident: str, tag: str) -> str:
+def _title(events, ident: str, tag: str, field: str = "title") -> str:
     """The event's English title with its scripted names filled in where the line says them
-    (``[SOV.GetNameDefCap]`` -> SOV, ``[Root.GetName]`` -> the line's country); '' unknown."""
+    (``[SOV.GetNameDefCap]`` -> SOV, ``[Root.GetName]`` -> the line's country); '' unknown.
+    ``field="desc"``: its description, the same way."""
     if events is None:
         return ""
     try:
         event = events.catalog.get(ident)
-        if event is None or not event.title:
+        key = getattr(event, field, None) if event is not None else None
+        if not key:
             return ""
-        raw = events._texts([event]).get(event.title, "") or ""
+        raw = events._texts([event]).get(key, "") or ""
     except Exception:  # noqa: BLE001 - a title is a help, never a blocker
         return ""
 
@@ -337,7 +348,7 @@ def event_item(ident: str, n: int, tag: str, me: str, events=None, day: str = ""
     if title and _JOIN_TITLE.search(title) and _is_news(events, ident):
         return Item(day, "faction", f"news: '{title}' ({ident}): a country joined a faction",
                     R_FACTION if _names_major(title) else R_TREATY, f"ev|{ident}|{day}",
-                    _title_tags(title))
+                    _news_tags(events, ident, title))
     if tag == me:
         # Its own windows, worded as before (event_steer.Events.line).
         text = (events.line(ident, n, tag) if events is not None
@@ -357,7 +368,7 @@ def event_item(ident: str, n: int, tag: str, me: str, events=None, day: str = ""
     # higher when its title names a major.
     shown = f"'{title}' ({ident})" if title else ident
     rank = R_GOVERNMENT if title and _names_major(title) else R_NEWS
-    return Item(day, "news", f"news: {shown}", rank, f"ev|{ident}|{day}", _title_tags(title))
+    return Item(day, "news", f"news: {shown}", rank, f"ev|{ident}|{day}", _news_tags(events, ident, title))
 
 
 # --- one line -------------------------------------------------------------------------------
@@ -497,8 +508,12 @@ class WorldNews:
         self._wars: set[frozenset] = set()
         #: Pact keys dropped as allies' (their ``on=0`` is dropped too).
         self._muted: set[str] = set()
-        #: Peace conferences: item key -> {loser, day, winners, annexed, gained, ended}.
+        #: Peace conferences: item key -> {loser, day, winners, annexed, gained, held, ended}.
         self._confs: dict[str, dict] = {}
+        #: The states the country controls that another country owns, by owner (its ctl lines):
+        #: what it held of a loser going into a conference. Peace terms move ownership and print
+        #: no ctl line for a state already held (review of #400).
+        self._occupied: dict[str, set[str]] = {}
 
     def _events(self):
         if self.events is None and self.events_fn is not None:
@@ -642,7 +657,8 @@ class WorldNews:
                 return None                     # an annexation without a conference: the ledger's
             key = f"conf|{loser}|{it.day}"
             conf = self._confs[key] = {"key": key, "loser": loser, "day": it.day, "winners": [],
-                                       "annexed": [], "gained": set(), "ended": False}
+                                       "annexed": [], "gained": set(), "ended": False,
+                                       "held": set(self._occupied.get(loser, ()))}
         if annex:
             if winner not in conf["annexed"]:
                 conf["annexed"].append(winner)
@@ -662,14 +678,21 @@ class WorldNews:
         return None
 
     def _ctl(self, line: str) -> None:
-        """A state changing hands: counted as the country's gain at a conference it won."""
-        if not self._confs:
-            return
+        """A state changing hands: counted as the country's gain at a conference it won, and kept
+        as a state it holds of another owner."""
         m = _KIND.search(line)
         if not m or m["k"] != "ctl":
             return
         f = _fields(m["rest"])
+        state, owner = f.get("state", "?"), f.get("owner", "").upper()
+        if f.get("from", "").upper() == self.tag:
+            for held in self._occupied.values():
+                held.discard(state)
         if f.get("to", "").upper() != self.tag:
+            return
+        if owner and owner != self.tag:
+            self._occupied.setdefault(owner, set()).add(state)
+        if not self._confs:
             return
         conf = self._find_conf(f.get("from", "").upper(), line_day(line) or self.day)
         if conf is not None and self.tag in conf["winners"]:
@@ -685,9 +708,17 @@ class WorldNews:
             text += " (under way)"
         for a in conf["annexed"]:
             text += f"; {_who(a, me)} annexed {_who(loser, me)}"
-        if me in winners and conf["ended"]:
-            n = len(conf["gained"])
-            text += f"; you gained {n} state{'s' if n > 1 else ''}" if n else "; you gained no state"
+        if me in winners and conf["ended"] and me not in conf["annexed"]:
+            # Only states that changed hands print a ctl line: the ones the country held of the
+            # loser going in may have become its own with no line (review of #400).
+            n, held = len(conf["gained"]), len(conf.get("held", ()) - conf["gained"])
+            if held:
+                text += (f"; you held {held} of {_whose(loser, me)} states going in (the log does "
+                         "not say which you kept)")
+                if n:
+                    text += f" and were handed {n} more"
+            else:
+                text += f"; you gained {n} state{'s' if n > 1 else ''}" if n else "; you gained no state"
         tags = tuple(dict.fromkeys((loser, *conf["winners"], *conf["annexed"])))
         rank = R_FACTION if me in tags or _major(*tags) else R_TREATY
         known = self.items.get(conf["key"])
@@ -854,14 +885,29 @@ class WorldNews:
         items = sorted(self.current(today), key=lambda it: (_neg(it.day), it.text))
         out = [f"Asked about {', '.join(tags)} (every item of the World news that names "
                f"{'it' if len(tags) == 1 else 'them'}, newest first):"]
+        shown: set[str] = set()
+        # News windows whose title and text name no country: they may be about it (review of
+        # #400: never "nothing names it" while such a window is in the section).
+        blind = [it for it in items if it.kind == "news" and not it.tags]
         for tag in tags:
             word = re.compile(rf"\b{tag}\b")
             hits = [it for it in items if tag in it.tags or word.search(it.text)]
-            out += [self._row(it, today) for it in hits[:per_tag]]
-            if not hits:
+            new = [it for it in hits if it.key not in shown]
+            out += [self._row(it, today) for it in new[:per_tag]]
+            shown.update(it.key for it in new[:per_tag])
+            if not hits and blind:
+                rest = [it for it in blind[:per_tag] if it.key not in shown]
+                out.append(f"- {tag}: no item names it, but "
+                           + ("these news windows don't say whose they are:" if rest else
+                              "the news windows above that don't say whose they are may be about it"))
+                out += [self._row(it, today) for it in rest]
+                shown.update(it.key for it in rest)
+            elif not hits:
                 out.append(f"- {tag}: nothing in the World news names it (see the State of the war)")
-            elif len(hits) > per_tag:
-                out.append(f"- {tag}: +{len(hits) - per_tag} older")
+            elif not new:
+                out.append(f"- {tag}: in the items above")
+            elif len(new) > per_tag:
+                out.append(f"- {tag}: +{len(new) - per_tag} older")
         return "\n".join(out)
 
 

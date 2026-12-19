@@ -72,6 +72,8 @@ SITUATION_KEPT = 400
 
 #: evt kinds (adapters/logtail.EVENT_CODES; the mod's llm_bridge_on_actions.txt).
 WAR_DECLARED, CAPITULATION, CORE_LOST = "1", "2", "27"
+#: How long a kind=27 that ended a batch waits for its ctl line when no new line comes (s).
+CORE_HOLD_S = 0.5
 ENEMY_LANDING, ENEMY_PARADROP, NUKE = "30", "32", "36"
 #: Who enters a war, annexes, puppets, joins a faction (with ``other`` the far side).
 RELATION_KINDS = frozenset({"21", "23", "24", "25"})
@@ -495,6 +497,11 @@ class Perception:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._last_stamp: tuple | None = None
+        #: kind=27 lines that ended a batch with no ctl after them, held for the next batch (the
+        #: poll may land between a 27 and its ctl), and when the hold began (``_clock``).
+        self._held27: list[tuple] = []
+        self._held27_at = 0.0
+        self._clock = time.monotonic
         #: ``fn(info)`` after each batch (live_rules.LiveRules.on_batch, #349): ``info`` has the
         #: newest stamp, the own state numbers, the evt kinds and ctl states the batch carried.
         #: Only line kinds this reader already reads (no war or intelb numbers: fog).
@@ -544,6 +551,8 @@ class Perception:
         # The kind=27 lines and the ctl lines from us, in order: a 27 is a core of ours only when
         # the ctl after it says we own the state (rehearsal 6, see _cores).
         lost_seq: list[tuple] = []
+        last27 = False                              # the batch's last LLMB line was a 27 of ours
+        carried = 0
         taken: dict[str, list[int]] = {}            # from -> states we took
         near: dict[tuple[str, str], list[int]] = {}  # (from, to) of an interest tag -> states
         held: dict[tuple[str, str], list[int]] = {}  # (from, to) of states we own, others hold
@@ -552,7 +561,15 @@ class Perception:
         ctl_states: list[int] = []
         stamp = None
         count = 0
+        lines = list(lines)
         with self._lock:
+            now = self._clock()
+            if self._held27:
+                # A 27 held from the last batch: its ctl is the first thing this one brings. With
+                # nothing new it waits, up to CORE_HOLD_S, then reads as before (a core of ours).
+                if lines or now - self._held27_at >= CORE_HOLD_S:
+                    lost_seq, self._held27 = self._held27, []
+            carried = len(lost_seq)                 # held once already: never held again
             for raw in lines:
                 if isinstance(raw, str):
                     raw = raw.encode("utf-8", "replace")
@@ -560,6 +577,7 @@ class Perception:
                 if at < 0:
                     continue
                 count += 1
+                last27 = False
                 line_stamp = _stamp(raw)
                 if line_stamp is not None:
                     stamp = line_stamp
@@ -599,6 +617,7 @@ class Perception:
                     self._world_text(raw)
                     if f.get("kind") == CORE_LOST and f.get("other", "").upper() == me:
                         lost_seq.append(("27", f.get("tag", "?").upper(), f.get("detail", "?")))
+                        last27 = True
                     elif (got := self._event(f, interest, line_stamp)) is not None:
                         events.append(got)
                 elif kind in _WORLD_KINDS:
@@ -640,6 +659,17 @@ class Perception:
             stamp = stamp or self._last_stamp
             iso = _iso(stamp)
             filed: list[tuple[str, Alert]] = []
+            if last27:
+                # The batch ended on a 27: its ctl, which says whose state it is, may be in the
+                # next poll (review of #400: a split brought back "FRA took Brittany - your core
+                # state" and then "FRA got back a state of its own").
+                n = len(lost_seq)
+                while n > carried and lost_seq[n - 1][0] == "27":
+                    n -= 1
+                if not self._held27:
+                    self._held27_at = now
+                self._held27 = self._held27 + lost_seq[n:]
+                lost_seq = lost_seq[:n]
             for taker, name in _cores(lost_seq, me):
                 cores.setdefault(taker, []).append(name)
             for taker, names in cores.items():
@@ -938,8 +968,8 @@ def _cores(seq: list[tuple], me: str) -> list[tuple[str, str]]:
     of the NEW controller: every one of rehearsal 6's 22 lines was a country taking back its own
     state (FRA Brittany and Var, D04 Auvergne..., ROM Morava, CRO Serbia), none a GER core. The
     mod prints the state's ctl line right after its 27, with the owner; a 27 whose next ctl to the
-    same taker names another owner is not ours. A 27 with no ctl after it in the batch keeps the
-    old reading (a core of ours)."""
+    same taker names another owner is not ours. A 27 that ends a batch is held for the next one
+    (Perception.feed); a 27 with no ctl after it then keeps the old reading (a core of ours)."""
     out, used = [], set()
     for i, row in enumerate(seq):
         if row[0] != "27":
