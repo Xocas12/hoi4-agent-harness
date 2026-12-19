@@ -17,7 +17,9 @@ A justification in progress is not in any save looked at; the game fires
 ``on_justifying_wargoal_pulse`` (ROOT the justifier, FROM the target) every day while it runs. The
 mod file below logs it, once a week per pair, when the model's country is either side, and every
 war declaration anywhere (``on_declare_war``, ROOT the declarer, FROM the target). The news
-parser turns those lines into notes, and remembers the pairs for the view and the header.
+parser turns those lines into notes (a declaration between others is a key event, "war: ..."),
+and remembers the pairs for the view and the header; the war ledger lists the wars between
+others (war_ledger.py).
 """
 
 from __future__ import annotations
@@ -286,7 +288,11 @@ def news(line: str, tag: str) -> str | None:
                 key = (m["a"], m["b"], today or LOG_DATE.get(me, ""))
                 if key not in seen:
                     seen.add(key)
-                    notes.append(f"world news: {m['a']} declared war on {m['b']}")
+                    # A key event (initiative._KEY_NOTE, "war:"): a war between two other
+                    # countries can wake a speak turn. As "world news: ..." it was a speak-only
+                    # note that aged out unread (rehearsal 5: SOV-FIN, ITA-GRE, JAP-USA). First
+                    # in the note, so a justification ending on the same line does not hide it.
+                    notes.insert(0, f"war: {m['a']} declared war on {m['b']}")
     return "; ".join(notes) or None
 
 

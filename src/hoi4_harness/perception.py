@@ -49,6 +49,7 @@ from pathlib import Path
 
 from .alerts import NOTE, URGENT, WAKE, Alert
 from .war_ledger import WAR_SIDES, WarLedger
+from .world_news import CAPITULATED, WorldNews
 
 #: Seconds between two reads of game.log by the perception thread. One game hour at the fastest
 #: speed 5 measured is 62 ms (16 game hours a second), so a read every 25 ms keeps the line ->
@@ -75,6 +76,8 @@ ENEMY_LANDING, ENEMY_PARADROP, NUKE = "30", "32", "36"
 #: Who enters a war, annexes, puppets, joins a faction (with ``other`` the far side).
 RELATION_KINDS = frozenset({"21", "23", "24", "25"})
 JUSTIFYING = "22"
+#: Lines for the world feed (world_news.py) and the ledger's wars between others.
+_WORLD_KINDS = (b"declare", b"event", b"diplo")
 #: The state line's numbers the situation follows (own numbers only: no fog question).
 TRACKED = (("pp", "PP", "{:.0f}"), ("stab", "stability", "{:.0f}%"), ("ws", "war support", "{:.0f}%"),
            ("mp_k", "manpower", "{:,.0f}k"), ("cstates", "states controlled", "{:.0f}"))
@@ -476,6 +479,9 @@ class Perception:
         #: Who we are at war with, who capitulated, who joined in (#371): live from this thread,
         #: whatever the tick does, for the prompts' State of the war block.
         self.ledger = WarLedger(self.tag)
+        #: What the rest of the world did, as every player sees it (world_news.py): news windows,
+        #: faction joins, governments, the ``diplo`` lines; live, for every prompt kind.
+        self.world = WorldNews(self.tag)
         #: Where the tail started reading: the lines before it feed the ledger once (backfill).
         self._backfill_to = self.tail._offset if self.tail is not None else 0
         self._shown: dict[str, _Mark] = {}      # per reader: the point its last prompt showed
@@ -578,27 +584,33 @@ class Perception:
                     f = _fields(raw, kend + 1)
                     evts.add(f.get("kind", ""))
                     self.ledger.line("evt", f, _iso(line_stamp or stamp or self._last_stamp))
+                    self._world_text(raw)
                     if f.get("kind") == CORE_LOST and f.get("other", "").upper() == me:
                         cores.setdefault(f.get("tag", "?").upper(), []).append(f.get("detail", "?"))
                     elif (got := self._event(f, interest, line_stamp)) is not None:
                         events.append(got)
+                elif kind in _WORLD_KINDS:
+                    self._world_line(raw, kind, kend, _iso(line_stamp or stamp or self._last_stamp))
                 elif kind == b"focus":
                     if raw.find(b"|tag=" + me.encode() + b"|", kend) >= 0:
                         evts.add("focus")
                 elif kind in (b"war", b"divend"):
                     if _mine(raw, kend, me):
                         f = _fields(raw, kend + 1)
-                        # Only who and whether there is a front: never ``divs`` or ``surr``.
+                        # Who, whether there is a front, and the surrender progress the war
+                        # screen shows everyone (#394): never ``divs``.
                         self.ledger.line(kind.decode(), {"tag": f.get("tag", ""),
                                                          "enemy": f.get("enemy", ""),
-                                                         "border": f.get("border", "")},
+                                                         "border": f.get("border", ""),
+                                                         "surr": f.get("surr")},
                                          _iso(line_stamp or stamp or self._last_stamp))
                 elif kind == b"state" or kind == b"army":
                     if not _mine(raw, kend, me):
                         continue
                     f = _fields(raw, kend + 1)
                     if kind == b"state":
-                        self.ledger.line("state", {"tag": me}, _iso(line_stamp or stamp or self._last_stamp))
+                        self.ledger.line("state", {"tag": me, "surr": f.get("surr")},
+                                         _iso(line_stamp or stamp or self._last_stamp))
                         for key, _label, _fmt in TRACKED:
                             try:
                                 self.situation.numbers[key] = float(f[key])
@@ -758,6 +770,30 @@ class Perception:
         """The State of the war block for a prompt (war_ledger.py, #371); '' before any war line."""
         return self.ledger.text()
 
+    def world_text(self, today: str | None = None) -> str:
+        """The World news section for a prompt (world_news.py); '' while there is none."""
+        return self.world.text(today or max(self.ledger.day, self.world.day) or None)
+
+    def _world_text(self, raw: bytes) -> None:
+        try:
+            self.world.line(raw.decode("utf-8", "replace").rstrip("\r"))
+        except Exception:  # noqa: BLE001 - the news is a help, never a stop for the reader
+            pass
+
+    def _world_line(self, raw: bytes, kind: bytes, kend: int, day: str) -> None:
+        """A ``declare``, ``event`` or ``diplo`` line: the world feed, and the ledger for a
+        declaration (a war between others) or a capitulation window (country_capitulated.0: the
+        mod's evt 2 is logged only for a country that touches a harness one; rehearsal 5 missed
+        CHI, PRC and four warlords)."""
+        self._world_text(raw)
+        f = _fields(raw, kend + 1)
+        if kind == b"event" and f.get("id") == CAPITULATED and f.get("tag"):
+            self.ledger.line("evt", {"tag": f["tag"], "kind": "2"}, day)
+        else:
+            # A declaration is a war between others; an event or diplo line only moves the
+            # ledger's day (the ages it gives, and a reload seen first on such a line).
+            self.ledger.line(kind.decode(), f, day)
+
     def backfill(self) -> int:
         """Feed the ledger the log before where the tail started (a harness started mid-game must
         still know the wars, their start days and the capitulations); the mod lines read."""
@@ -786,13 +822,19 @@ class Perception:
             return 0
         kend = raw.find(b"|", at + 8)
         kind = raw[at + 8:kend]
+        if kind in _WORLD_KINDS:
+            self._world_line(raw, kind, kend, _iso(_stamp(raw)))
+            return 1
         if kind not in (b"state", b"war", b"divend", b"evt"):
             return 0
         if kind != b"evt" and not _mine(raw, kend, self.tag):
             return 0
+        if kind == b"evt":
+            self._world_text(raw)
         f = _fields(raw, kend + 1)
         if kind == b"war":
-            f = {"tag": f.get("tag", ""), "enemy": f.get("enemy", ""), "border": f.get("border", "")}
+            f = {"tag": f.get("tag", ""), "enemy": f.get("enemy", ""), "border": f.get("border", ""),
+                 "surr": f.get("surr")}           # for the Conditional Surrender lines (#394)
         self.ledger.line(kind.decode(), f, _iso(_stamp(raw)))
         return 1
 

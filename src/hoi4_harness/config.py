@@ -35,6 +35,18 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+#: The held Conditional Surrender directives (#394, actions/catalog.SURRENDER_DIRECTIVES): off unless
+#: this is set to 1/true/yes/on. UNPROVEN in a live game: whether the game knows the diplomatic
+#: action ``peace_proposal`` as an ai_strategy target has not been tested
+#: (docs/peace-surrender-live-tests.md, tests A and B). While off they are neither generated into
+#: the mod nor offered to the model.
+SURRENDER_SWITCH = "HOI4_SURRENDER_DIRECTIVES"
+
+
+def surrender_directives_enabled() -> bool:
+    return _env_bool(SURRENDER_SWITCH, False)
+
+
 def _env_int(name: str, default: int) -> int:
     raw = os.environ.get(name)
     try:

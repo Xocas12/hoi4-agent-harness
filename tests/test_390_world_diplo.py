@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from hoi4_harness import mod_docs, world_diplo
+from hoi4_harness import initiative, mod_docs, world_news
+from hoi4_harness import perception as P
 from world_vm import FILES, MOD, ON_ACTIONS, World
 
 INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
@@ -53,33 +54,40 @@ def _diplo(lines):
 
 # --- format and documentation -------------------------------------------------------------------
 
-def test_390_every_line_the_mod_prints_is_the_agreed_format():
-    """Clause 5: LLMB|v5|diplo|k=<kind>|tag=X|other=Y|on=0/1, every kind a known one."""
+def _stamped(lines, day="1942.02.14"):
+    """The engine's prefix, as rehearsal 5's game.log has it: '[15:09:19][1942.02.14.01]: '."""
+    return [f"[15:09:19][{day}.01]: {line}" for line in lines]
+
+
+def _read(lines, me="GER") -> list[str]:
+    """What the harness on main makes of the lines (world_news.parse, the contract of
+    docs/llmb-diplo.md): one text per line, or None where it drops one."""
+    out = []
+    for line in _stamped(lines):
+        items = world_news.parse(line, me)
+        out.append(items[0].text if len(items) == 1 else None)
+    return out
+
+
+def test_390_every_line_the_mod_prints_is_read_by_the_harness():
+    """Clause 5, through A's parser (#392): every diplo template the mod has, filled in, makes
+    exactly one World news item, of a kind docs/llmb-diplo.md lists."""
     templates = [m for text in _texts().values()
                  for m in re.findall(r'log = "(LLMB\|v5\|diplo\|[^"]*)"', _strip(text))]
-    assert len(templates) >= 25
+    assert len(templates) >= 20
+    kinds = set()
     for template in templates:
-        line = re.sub(r"\[\w+\.GetTag\]", "GER", template)
-        parsed = world_diplo.parse(line)
-        assert parsed is not None, template
-        assert parsed.kind in world_diplo.KINDS
-    kinds = {world_diplo.parse(re.sub(r"\[\w+\.GetTag\]", "GER", t)).kind for t in templates}
-    assert kinds == set(world_diplo.KINDS) - {"supply_low"}
-
-
-def test_390_parse_reads_a_line_with_the_engine_prefix_and_rejects_others():
-    got = world_diplo.parse("[15:09:19][1942.02.14.01]: LLMB|v5|diplo|k=faction_join|tag=HUN|other=GER|on=1")
-    assert got == world_diplo.DiploLine("faction_join", "HUN", "GER", True, "1942.02.14")
-    assert world_diplo.parse("LLMB|v5|diplo|k=encircled|tag=GER|other=|on=0") == \
-        world_diplo.DiploLine("encircled", "GER", "", False)
-    # real rehearsal-5 lines, word for word: none is a diplo line
-    for real in ("[15:09:19][1942.02.14.01]: LLMB|v5|evt|tag=JAP|other=YUN|kind=23|detail=0",
-                 "[14:50:01][1939.10.22.13]: LLMB|v5|event|id=news.289|opt=1|tag=GER",
-                 "[15:12:23][1942.06.04.03]: LLMB|v5|evt|tag=USA|other=ENG|kind=25|detail=0"):
-        assert world_diplo.parse(real) is None
-    assert world_diplo.parse("LLMB|v5|diplo|k=guarantee|tag=GER|other=|on=1") is None    # needs other
-    assert world_diplo.parse("LLMB|v5|diplo|k=guarantee|tag=[?x|other=POL|on=1") is None
-    assert world_diplo.parse("LLMB|v5|diplo|k=coup|tag=GER|other=POL|on=1") is None
+        line = re.sub(r"\[(\w+)\.GetTag\]", lambda m: {"THIS": "HUN", "PREV": "ROM"}.get(m[1], "ITA"),
+                      template)
+        assert _read([line]) != [None], template
+        kinds.add(re.search(r"k=(\w+)", line)[1])
+    assert kinds <= set(world_news.DIPLO)
+    assert kinds == set(world_news.DIPLO) - {"supply_low", "at_peace"}
+    # Not one template leaves other= blank where the contract needs it, or names the actor twice.
+    for template in templates:
+        tag = re.search(r"tag=([^|]*)", template)[1]
+        other = re.search(r"other=([^|]*)", template)
+        assert other is None or other[1] != tag, template
 
 
 def test_390_the_new_script_uses_only_documented_keywords_and_hooks():
@@ -165,10 +173,10 @@ def test_390_leave_switch_create_and_dissolve():
     w.countries["HUN"].leader = "HUN"             # a member founds its own
     w.tick()
     assert w.lines() == ["LLMB|v5|diplo|k=faction_leave|tag=HUN|other=GER|on=0",
-                         "LLMB|v5|diplo|k=faction_create|tag=HUN|other=HUN|on=1"]
+                         "LLMB|v5|diplo|k=faction_create|tag=HUN|on=1"]
     w.countries["HUN"].leader = None              # and it falls apart
     w.tick()
-    assert w.lines() == ["LLMB|v5|diplo|k=faction_leave|tag=HUN|other=HUN|on=0"]
+    assert w.lines() == ["LLMB|v5|diplo|k=faction_create|tag=HUN|on=0"]
     w.tick(10)
     assert w.lines() == [] and w.unknown == []
 
@@ -179,11 +187,15 @@ def test_390_a_change_of_leader_inside_one_faction_is_not_news():
         w.countries[tag].leader = "FRA"           # ENG hands the lead to FRA
     w.tick(3)
     assert w.lines() == []
-    w.countries["FRA"].leader = None              # then FRA leaves
-    w.countries["ENG"].leader = "ENG"
+    w.countries["ENG"].leader = "ENG"             # and gets it back
+    w.countries["FRA"].leader = "ENG"
+    w.tick(3)
+    assert w.lines() == []
+    for tag in ("ENG", "FRA"):                    # then the faction is dismantled
+        w.countries[tag].leader = None
     w.tick()
-    # ENG takes the faction back: the same faction, so only FRA's leaving is news
-    assert w.lines() == ["LLMB|v5|diplo|k=faction_leave|tag=FRA|other=FRA|on=0"]
+    assert w.lines() == ["LLMB|v5|diplo|k=faction_create|tag=ENG|on=0",
+                         "LLMB|v5|diplo|k=faction_leave|tag=FRA|other=ENG|on=0"]
 
 
 def test_390_a_reload_repeats_nothing_because_the_state_lives_in_the_save():
@@ -252,9 +264,10 @@ def test_390_a_minor_acting_on_a_watched_country_is_seen_from_the_watched_side()
 
 # --- peace conferences ------------------------------------------------------------------------
 
-def test_390_a_world_conference_prints_once_per_loser_and_the_harness_every_pair():
+def test_390_a_world_conference_prints_once_per_loser_and_the_harness_pairs_are_left_to_evt():
     """Clause 2. Rehearsal 5's one conference was China's (1942.02.14), with no harness country
-    in it; the old hook's limit dropped it."""
+    in it; the old hook's limit dropped it. A pair with a harness country in it is evt kind 34/35
+    (llm_bridge_on_actions.txt, #394): printed here too it would be the same news twice."""
     w = _europe()
     for tag in ("JAP", "MAN", "CHI", "GXC"):
         w.add(tag)
@@ -268,13 +281,15 @@ def test_390_a_world_conference_prints_once_per_loser_and_the_harness_every_pair
             w.fire("on_peaceconference_ended", winner, loser)
     assert w.lines() == ["LLMB|v5|diplo|k=peace|tag=JAP|other=CHI|on=0",
                          "LLMB|v5|diplo|k=peace|tag=JAP|other=GXC|on=0"]
-    for winner in ("GER", "ITA"):
-        w.fire("on_peaceconference_started", winner, "POL")
-    assert w.lines() == ["LLMB|v5|diplo|k=peace|tag=GER|other=POL|on=1"]
+    w.fire("on_peaceconference_started", "GER", "POL")
     w.fire("on_peaceconference_started", "ENG", "GER")
     w.fire("on_peaceconference_started", "FRA", "GER")
-    assert w.lines() == ["LLMB|v5|diplo|k=peace|tag=ENG|other=GER|on=1",
-                         "LLMB|v5|diplo|k=peace|tag=FRA|other=GER|on=1"]
+    assert w.lines() == []
+    on_actions = (MOD / "common/on_actions/llm_bridge_on_actions.txt").read_text(encoding="utf-8-sig")
+    assert "kind=34" in on_actions and "kind=35" in on_actions
+    # The harness reads the world line as the conference it is.
+    assert _read(["LLMB|v5|diplo|k=peace|tag=JAP|other=CHI|on=1"]) == [
+        "peace conference began: JAP (a winner) and CHI (a loser)"]
 
 
 def test_390_the_root_cause_is_written_where_the_hook_is():
@@ -289,7 +304,7 @@ def test_390_the_root_cause_is_written_where_the_hook_is():
 def _front(w: World) -> None:
     w.war("GER", "SOV")
     from world_vm import S
-    w.states = {1: S(1, "GER"), 2: S(2, "SOV"), 3: S(3, "SOV"), 4: S(4, "SOV"), 5: S(5, "SOV")}
+    w.states = {1: S(1, "GER"), 2: S(2, "SOV"), 3: S(3, "GER"), 4: S(4, "SOV"), 5: S(5, "SOV")}
     for a, b in ((1, 2), (2, 3), (2, 4), (2, 5), (3, 4), (4, 5)):
         w.states[a].neighbours.add(b)
         w.states[b].neighbours.add(a)
@@ -299,7 +314,7 @@ def test_390_a_pocket_of_the_harness_countrys_divisions_prints_when_it_forms_and
     """Clause 4."""
     w = _europe()
     _front(w)
-    w.states[3].divisions = ["GER", "GER", "SOV"]          # state 3: SOV all round
+    w.states[3].divisions = ["GER", "GER", "SOV"]          # state 3, GER's: SOV all round
     w.states[2].divisions = ["GER"]                        # state 2 touches GER's state 1: open
     w.tick()
     assert _diplo(w.lines()) == ["LLMB|v5|diplo|k=encircled|tag=GER|other=|on=1"]
@@ -321,3 +336,103 @@ def test_390_an_island_or_peace_is_not_a_pocket():
     w.peace("GER", "SOV")
     w.tick()
     assert w.lines() == []
+
+
+def test_390_a_landing_or_a_spearhead_is_not_a_pocket():
+    """Review of #393: a beachhead on an enemy coast (Norway, a UK invasion) or a spearhead in a
+    state the enemy still holds is ringed by the enemy from the first day; neither is a pocket."""
+    w = _europe()
+    _front(w)
+    w.states[2].divisions = ["GER"]                        # SOV's state, GER inside: a spearhead
+    w.states[4].divisions = ["GER"]
+    from world_vm import S
+    w.states[6] = S(6, "GER", coastal=True, divisions=["GER"])     # a taken coastal state
+    w.states[7] = S(7, "SOV")
+    w.states[6].neighbours.add(7)
+    w.states[7].neighbours.add(6)
+    w.tick(3)
+    assert w.lines() == [] and w.unknown == []
+
+
+# --- review of #393: a country born mid-game, and the faction lines as the harness reads them --
+
+
+def test_390_a_country_born_mid_game_straight_into_a_faction_prints_its_join():
+    """Rehearsal 5: CRO first appears at 1940.10.26.01 (ctl state=109 to=CRO, declare for=GER
+    tag=CRO target=YUG) and by .03 was in the Axis's wars. Its first look is no game start."""
+    w = _europe()
+    w.add("CRO", leader="GER")                     # created already in GER's faction
+    w.tick(2)
+    assert w.lines() == ["LLMB|v5|diplo|k=faction_join|tag=CRO|other=GER|on=1"]
+    w.tick(10)
+    assert w.lines() == []
+    w.add("SLO")                                   # created, then invited: the hook's FROM
+    w.countries["SLO"].leader = "GER"
+    w.fire("on_offer_join_faction", "GER", "SLO")
+    assert w.lines() == ["LLMB|v5|diplo|k=faction_join|tag=SLO|other=GER|on=1"]
+    w.tick(5)
+    assert w.lines() == []
+    w.add("MEN", leader="MEN")                     # one born leading a faction of its own
+    w.tick()
+    assert w.lines() == ["LLMB|v5|diplo|k=faction_create|tag=MEN|on=1"]
+    assert w.unknown == []
+
+
+def test_390_a_mod_started_on_a_running_game_is_silent_for_its_first_two_days():
+    w = World()
+    w.add("GER", harness=True, major=True, leader="GER")
+    w.add("ITA", major=True, leader="GER")
+    w.tick()
+    w.add("HUN", leader="GER")                     # first seen on day 2: still the start
+    w.tick()
+    assert w.lines() == []
+    w.add("SLO", leader="GER")                     # day 3: news
+    w.tick()
+    assert w.lines() == ["LLMB|v5|diplo|k=faction_join|tag=SLO|other=GER|on=1"]
+
+
+def test_390_the_faction_lines_read_as_what_happened():
+    """Review of #393: B printed a dissolution as faction_leave tag=other=leader, which A's
+    parser renders 'you left your faction', and a create as 'JAP created a faction with JAP'."""
+    w = _europe()
+    w.countries["HUN"].leader = "GER"
+    w.add("JAP")
+    w.tick()
+    w.countries["JAP"].leader = "JAP"
+    w.tick()
+    for tag in ("GER", "ITA", "HUN"):
+        w.countries[tag].leader = None
+    w.tick()
+    assert _read(w.lines()) == [
+        "HUN joined your faction",
+        "JAP created a faction",
+        "your faction was dissolved",
+        "ITA left your faction",
+        "HUN left your faction"]
+
+
+def test_390_the_mods_lines_reach_every_prompt_through_the_perception_feed():
+    """End to end: lines the VM prints, with the engine's prefix, go through Perception.feed (the
+    harness on main, #392) into the World news section and the key events."""
+    w = _europe()
+    w.add("CRO", leader="GER")
+    w.countries["ENG"].guarantees.add("ROM")
+    w.nap("GER", "SOV")
+    for tag in ("JAP", "CHI"):
+        w.add(tag)
+    w.tick(7)
+    w.fire("on_peaceconference_started", "JAP", "CHI")
+    lines = w.lines()
+    assert sorted(lines) == sorted([
+        "LLMB|v5|diplo|k=faction_join|tag=CRO|other=GER|on=1",
+        "LLMB|v5|diplo|k=nap|tag=GER|other=SOV|on=1",
+        "LLMB|v5|diplo|k=guarantee|tag=ENG|other=ROM|on=1",
+        "LLMB|v5|diplo|k=peace|tag=JAP|other=CHI|on=1"])
+    p = P.Perception(None, "GER")
+    p.feed(_stamped(lines, "1940.10.27"))
+    shown = p.world_text("1940-10-28")
+    for text in ("CRO joined your faction", "you and SOV signed a non-aggression pact",
+                 "ENG guaranteed ROM's independence",
+                 "peace conference began: JAP (a winner) and CHI (a loser)"):
+        assert text in shown, (text, shown)
+        assert initiative.important(text), text

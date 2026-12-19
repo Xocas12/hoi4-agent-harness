@@ -7,13 +7,15 @@
 #
 #   k=faction_join    tag joined the faction led by other                      on=1
 #   k=faction_leave   tag left the faction led by other                        on=0
-#   k=faction_create  tag now leads a faction of its own (other = tag)         on=1
+#   k=faction_create  tag now leads a faction of its own, no other: on=1; its faction was
+#                     dissolved (it leads none and is in none): on=0 (docs/llmb-diplo.md)
 #   k=guarantee       tag guarantees other's independence (on=0: no longer)
 #   k=nap             tag and other signed a non-aggression pact (on=0: it ended)
 #   k=access          tag has military access through other (on=0: lost it)
 #   k=lendlease       tag lend-leases to other (on=0: stopped)
 #   k=peace           tag (a winner) and other (a loser) at a peace conference: on=1 opened,
-#                     on=0 ended (llm_bridge_world_on_actions.txt)
+#                     on=0 ended (llm_bridge_world_on_actions.txt); conferences with no
+#                     harness country in them only (theirs are evt kinds 34/35)
 #   k=encircled       some of tag's divisions stand in a pocket (llm_bridge_wd_pocket); other
 #                     is empty; on=0 when none do any more
 #   k=supply_low      never printed: 1.20 has no trigger for a unit's or country's supply
@@ -33,7 +35,10 @@
 #     has one home whichever country's pass sees it first, so two watched countries do not both
 #     print the same change.
 #   A country's first pass records what already holds without printing (flags llmb_wd_fseen,
-#   llmb_wd_base): the game start is not news.
+#   llmb_wd_base): the game start is not news. For faction membership that holds only in the
+#   first two days after the mod first ran (global flag llmb_wd_start); a country first seen
+#   later (one released or created mid-game: CRO on 1940.10.26 in rehearsal 5, in the Axis's wars
+#   within hours) prints the faction it is already in, as a join (or a create when it leads).
 #
 # Cost (worst case): llm_bridge_wd_faction_check is 3-6 trigger checks per country per day.
 # llm_bridge_wd_relations is one every_other_country pass (~150 countries x ~20 checks, about 3k
@@ -60,8 +65,17 @@
 
 llm_bridge_wd_faction_check = {
 	if = {
-		limit = { NOT = { has_country_flag = llmb_wd_fseen } }
-		# First look: record, print nothing.
+		limit = { NOT = { has_global_flag = llmb_wd_start } }
+		set_global_flag = llmb_wd_start
+	}
+	if = {
+		limit = {
+			NOT = { has_country_flag = llmb_wd_fseen }
+			# effects_documentation.md has_global_flag: "days since set"; vanilla
+			# common/ai_strategy/SOV.txt:2743 `has_country_flag = { flag = ... days > 15 }`.
+			NOT = { has_global_flag = { flag = llmb_wd_start days > 1 } }
+		}
+		# First look at the game (or mod) start: record, print nothing.
 		set_country_flag = llmb_wd_fseen
 		if = {
 			limit = { is_in_faction = yes }
@@ -77,6 +91,20 @@ llm_bridge_wd_faction_check = {
 		}
 	}
 	else_if = {
+		limit = { NOT = { has_country_flag = llmb_wd_fseen } }
+		# First look later in the game: a new country. Mark it seen and fall through to the
+		# checks below in the same call, which print the faction it came into the world in.
+		set_country_flag = llmb_wd_fseen
+		llm_bridge_wd_faction_change = yes
+	}
+	else = {
+		llm_bridge_wd_faction_change = yes
+	}
+}
+
+# What changed since the last look (flags llmb_wd_fac / llmb_wd_leads, variable llmb_wd_lead).
+llm_bridge_wd_faction_change = {
+	if = {
 		limit = { is_in_faction = yes is_faction_leader = yes }
 		if = {
 			limit = {
@@ -105,7 +133,7 @@ llm_bridge_wd_faction_check = {
 			set_country_flag = llmb_wd_fac
 			set_country_flag = llmb_wd_leads
 			set_variable = { llmb_wd_lead = THIS }
-			log = "LLMB|v5|diplo|k=faction_create|tag=[THIS.GetTag]|other=[THIS.GetTag]|on=1"
+			log = "LLMB|v5|diplo|k=faction_create|tag=[THIS.GetTag]|on=1"
 		}
 	}
 	else_if = {
@@ -150,7 +178,8 @@ llm_bridge_wd_faction_check = {
 		# In no faction any more.
 		if = {
 			limit = { has_country_flag = llmb_wd_leads }
-			log = "LLMB|v5|diplo|k=faction_leave|tag=[THIS.GetTag]|other=[THIS.GetTag]|on=0"
+			# Its faction is gone: the contract's "X's faction was dissolved".
+			log = "LLMB|v5|diplo|k=faction_create|tag=[THIS.GetTag]|on=0"
 		}
 		else_if = {
 			limit = { has_variable = llmb_wd_lead }
@@ -301,21 +330,21 @@ llm_bridge_wd_encircled_check = {
 	}
 }
 
-# --- peace conferences: one line per loser, plus every pair a harness country is in ----------
+# --- peace conferences: one line per loser, for the conferences no harness country is in -----
 # Called from on_peaceconference_started/_ended (ROOT a winner, FROM a loser, "called for all
 # winners against all losers": common/on_actions/_documentation.md:27-28). A world conference
 # fires once per winner-loser pair (China 1942 in rehearsal 5: JAP and its puppets against seven
-# Chinese tags), so a loser prints once, under the first winner the game hands us; a harness
-# country prints every pair it is in. Flag llmb_wd_peace on the loser while its conference runs.
+# Chinese tags), so a loser prints once, under the first winner the game hands us. Flag
+# llmb_wd_peace on the loser while its conference runs. A pair with a harness country in it is
+# left to evt kinds 34/35 (llm_bridge_on_actions.txt, #394), which the harness already reads as
+# the same "peace conference began" item: printing it here too would show it twice.
 
 llm_bridge_wd_peace_started = {
 	if = {
-		limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
-		FROM = { set_country_flag = llmb_wd_peace }
-		log = "LLMB|v5|diplo|k=peace|tag=[ROOT.GetTag]|other=[FROM.GetTag]|on=1"
-	}
-	else_if = {
-		limit = { FROM = { NOT = { has_country_flag = llmb_wd_peace } } }
+		limit = {
+			NOT = { llm_bridge_is_harness = yes }
+			FROM = { NOT = { llm_bridge_is_harness = yes } NOT = { has_country_flag = llmb_wd_peace } }
+		}
 		FROM = { set_country_flag = llmb_wd_peace }
 		log = "LLMB|v5|diplo|k=peace|tag=[ROOT.GetTag]|other=[FROM.GetTag]|on=1"
 	}
@@ -323,12 +352,10 @@ llm_bridge_wd_peace_started = {
 
 llm_bridge_wd_peace_ended = {
 	if = {
-		limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
-		FROM = { clr_country_flag = llmb_wd_peace }
-		log = "LLMB|v5|diplo|k=peace|tag=[ROOT.GetTag]|other=[FROM.GetTag]|on=0"
-	}
-	else_if = {
-		limit = { FROM = { has_country_flag = llmb_wd_peace } }
+		limit = {
+			NOT = { llm_bridge_is_harness = yes }
+			FROM = { NOT = { llm_bridge_is_harness = yes } has_country_flag = llmb_wd_peace }
+		}
 		FROM = { clr_country_flag = llmb_wd_peace }
 		log = "LLMB|v5|diplo|k=peace|tag=[ROOT.GetTag]|other=[FROM.GetTag]|on=0"
 	}

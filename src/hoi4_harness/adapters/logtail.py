@@ -87,6 +87,8 @@ EVENT_CODES = {
     "36": ("nuke_dropped", "critical"),      # ROOT dropped a nuclear bomb, anywhere
     "37": ("operative_captured", "notable"), # in ROOT's country, working for FROM
     "38": ("ruling_party_changed", "notable"),  # THIS changed its ruling party, anywhere
+    # on_before_peace_conference_start (#394): ROOT a winner, FROM a loser, before kind 34.
+    "39": ("peace_conference_before", "notable"),
 }
 
 #: Event kinds that say the same thing every pulse: reported once per (kind, tag, other).

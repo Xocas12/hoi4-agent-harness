@@ -654,6 +654,22 @@ AI_DIRECTIVES = ["invade", "protect", "contain", "befriend", "antagonize", "igno
                  "offer_docking_rights", "offer_air_base_access", "ask_market_access",
                  "call_to_arms", "join_their_war", "accept_requests", "refuse_requests"]
 
+#: Held behind a switch that is off by default (config.SURRENDER_SWITCH, #394): lean the game's AI
+#: towards offering a Conditional Surrender to a country, or accepting or refusing one from it
+#: (diplo_action_desire / diplo_action_acceptance, target = peace_proposal: modgen.STRATEGIES).
+#: The target name is read off the loc key DIPLOMACY_PEACE_PROPOSAL_*; no vanilla file uses it.
+SURRENDER_DIRECTIVES = ["offer_conditional_surrender", "accept_surrender", "refuse_surrender"]
+
+
+def _surrender_on() -> bool:
+    from ..config import surrender_directives_enabled
+
+    return surrender_directives_enabled()
+
+
+if _surrender_on():
+    AI_DIRECTIVES += SURRENDER_DIRECTIVES
+
 ACTIONS += [
     ActionSpec(
         name="delegate_army_to_ai",

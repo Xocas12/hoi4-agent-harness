@@ -45,6 +45,7 @@ class S:
     neighbours: set[int] = field(default_factory=set)
     divisions: list[str] = field(default_factory=list)   # owner tag of each division
     one_state_island: bool = False
+    coastal: bool = False
 
 
 @dataclass(eq=False)
@@ -72,6 +73,8 @@ class World:
         self.log: list[str] = []
         self.unknown: list[str] = []
         self.day = 0
+        #: Global flags and the day each was set (has_global_flag's ``days`` reads the age).
+        self.global_flags: dict[str, int] = {}
 
     # --- the world ---------------------------------------------------------------------------
 
@@ -183,6 +186,8 @@ class World:
             self.log.append(self._expand(ctx, value))
         elif key == "set_country_flag":
             this.flags.add(self._flag(ctx, value))
+        elif key == "set_global_flag":
+            self.global_flags.setdefault(value, self.day)
         elif key == "clr_country_flag":
             this.flags.discard(self._flag(ctx, value))
         elif key == "set_variable":
@@ -263,6 +268,25 @@ class World:
             return self._country_rel(ctx, key, value)
         if key == "has_country_flag":
             return self._flag(ctx, value) in this.flags
+        if key == "has_global_flag":
+            if isinstance(value, str):
+                return value in self.global_flags
+            spec = {k: (o, v) for k, o, v in value}
+            name = spec.pop("flag")[1]
+            if name not in self.global_flags:
+                return False
+            for k, (o, v) in spec.items():
+                if k != "days" or o not in (">", "<"):
+                    self.unknown.append(f"has_global_flag {k} {o}")
+                    return False
+                age = self.day - self.global_flags[name]
+                if not (age > int(v) if o == ">" else age < int(v)):
+                    return False
+            return True
+        if key == "always":
+            return yes
+        if key == "is_coastal":
+            return this.coastal == yes
         if key == "has_variable":
             return value in this.vars
         if key == "is_in_faction":

@@ -26,7 +26,9 @@ def test_on_actions_the_mod_hooks_are_found_in_the_install():
         "on_state_control_changed", "on_war_relation_added",
         "on_weekly", *track_9b,
         # the world diplomacy watch (llm_bridge_world_on_actions.txt)
-        "on_create_faction", "on_faction_formed", "on_offer_join_faction"])
+        "on_create_faction", "on_faction_formed", "on_offer_join_faction",
+        # the conference hook of #394
+        "on_before_peace_conference_start"])
     assert report.on_actions_missing == []
     # Listed in common/on_actions/_documentation.md though no vanilla file defines it: accepted,
     # and reported apart.

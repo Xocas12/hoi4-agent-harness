@@ -68,6 +68,7 @@ from .domain_glue import (
     save_date,
     save_text_of,
 )
+from .world_news import iso_day
 
 # --- the save, read once per (save, country) ------------------------------------------------------
 
@@ -882,9 +883,12 @@ def detect_lines(lines, tag: str) -> list:
         if not row or row.get("tag", "").upper() != tag or row.get("k") not in LINE_KINDS:
             continue
         sev, text = LINE_KINDS[row["k"]]
+        # The mod's date is [GetDateText] (" 3:00, 19 February, 1942"): the alert's game date is
+        # ISO, or a reason read "[0003-00-19]" (rehearsal 5's spy line, world_news.iso_day).
         out.append(Alert(f"dlc_{row['k']}", sev, tag, text.format_map(_Default(row)),
-                         row.get("date", ""), f"{tag}:dlc:{row['k']}:{row.get('id', row.get('other', ''))}:"
-                                              f"{row.get('range', '')}:{row.get('date', '')}"))
+                         iso_day(row.get("date", "")) or row.get("date", ""),
+                         f"{tag}:dlc:{row['k']}:{row.get('id', row.get('other', ''))}:"
+                         f"{row.get('range', '')}:{row.get('date', '')}"))
     return out
 
 

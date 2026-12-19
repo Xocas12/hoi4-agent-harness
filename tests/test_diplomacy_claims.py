@@ -165,7 +165,7 @@ def test_own_justification_and_other_countries_lines():
 
 def test_declarations_elsewhere_once_and_never_your_own():
     line = "[a][1939.9.1.1]: LLMB|v5|declare|for=SOV|tag=GER|target=POL"
-    assert dc.news(line, "SOV") == "world news: GER declared war on POL"
+    assert dc.news(line, "SOV") == "war: GER declared war on POL"
     assert dc.news(line, "SOV") is None
     assert dc.news(line.replace("target=POL", "target=SOV"), "SOV") is None
     assert dc.news(line.replace("for=SOV", "for=ITA"), "SOV") is None
@@ -207,7 +207,7 @@ def test_registered_through_hooks_and_game_news(tmp_path):
                    "[19:15:12][1939.10.07.01]: LLMB|v5|declare|for=SOV|tag=ITA|target=ETH\n")
     notes = news.read()
     assert any(n.startswith("WARNING: GER is justifying") for n in notes)
-    assert "world news: ITA declared war on ETH" in notes
+    assert "war: ITA declared war on ETH" in notes
 
 
 def test_owned_files_find_the_on_actions_file(tmp_path):
@@ -231,8 +231,8 @@ def test_a_binary_save_is_an_error_not_an_empty_world(tmp_path):
 
 def test_a_later_war_on_the_same_country_is_news_again():
     line = "[a][1939.9.1.1]: LLMB|v5|declare|for=SOV|tag=GER|target=POL"
-    assert dc.news(line, "SOV") == "world news: GER declared war on POL"
-    assert dc.news(line.replace("1939.9.1", "1941.3.2"), "SOV") == "world news: GER declared war on POL"
+    assert dc.news(line, "SOV") == "war: GER declared war on POL"
+    assert dc.news(line.replace("1939.9.1", "1941.3.2"), "SOV") == "war: GER declared war on POL"
 
 
 def test_long_lists_are_capped(ctx, monkeypatch):

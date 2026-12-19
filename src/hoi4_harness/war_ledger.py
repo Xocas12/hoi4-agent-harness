@@ -18,9 +18,12 @@ against us" when Italy had declared on Greece and GER came in on Italy's side. A
 age against the ledger's day ("since 1941-05-26, 6 weeks ago"): GER called six weeks "a couple
 weeks back" and two months "a few weeks back".
 
-Fog: it reads the ``war`` lines' ``tag``, ``enemy`` and ``border`` only (never ``divs``: the enemy's
-exact division count, nor ``surr``), and ``evt`` lines, which name countries. Capitulations are
-news to everyone in HoI4, and the mod only logs those that touch a harness country.
+Fog: it reads the ``war`` lines' ``tag``, ``enemy``, ``border`` and ``surr`` only (never ``divs``:
+the enemy's exact division count), and ``evt`` lines, which name countries. Capitulations are
+news to everyone in HoI4, and the mod only logs those that touch a harness country. ``surr`` (the
+enemy's surrender progress) and the state line's own ``surr`` feed only the Conditional Surrender
+lines (surrender.py, #394): the war screen shows every participant's surrender progress to every
+player (waroverview_l_english.yml ``SURRENDER``).
 """
 
 from __future__ import annotations
@@ -30,12 +33,22 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import date as _date
 
+from . import surrender
+
 #: Listed first in a list of countries, so ENG never hides among thirteen dominions.
 MAJORS = ("ENG", "FRA", "SOV", "USA", "GER", "ITA", "JAP")
 #: Names in one list before the rest are counted.
 NAMED = 16
-#: Map changes elsewhere (annexations, subjects, faction joins) kept, newest last.
-WORLD_KEPT = 5
+#: Map changes elsewhere (annexations, subjects, faction joins) kept, newest last. Five until
+#: rehearsal 5 (12-18): JAP annexing six Chinese warlords on one day pushed every older one out.
+WORLD_KEPT = 60
+#: Of those, the Lately elsewhere line names this many: the ones a major is part of first, then
+#: the newest; the rest are counted.
+WORLD_SHOWN = 10
+#: Wars between other countries the block names (majors first, then the newest); the rest counted.
+OTHERS_NAMED = 8
+#: A declaration this many days after an earlier one between the same two countries is a new war.
+NEW_WAR_DAYS = 30
 #: The block's title. No date in it: the prompt says today's date, and a stable title lets the
 #: tier A diff resend the block only when something in it changed.
 SECTION = "## State of the war"
@@ -44,16 +57,23 @@ TITLE = SECTION + " (live from the game log)"
 #: own jitter is at most a day, perception._write_date). What happened after the loaded day is
 #: another timeline and is dropped: a capitulation, a war, an entry or an annexation.
 RELOAD_DAYS = 1
+#: A war first seen at most this many days after a complete tick without it began then (the
+#: mod ticks daily); after a longer gap (a later save loaded, the harness started mid-war) the
+#: day it began is not known (#394).
+START_GAP_DAYS = 2
 #: The rule every prompt that carries the block gives the model (#371). The last sentence is for
 #: third parties: rehearsals 2 and 3 both had GER say the Soviets were annexing the Baltics, a
 #: 1940 fact of history that no line of either game showed.
 RULE = ("Anyone not named here is not at war with you. What you know from history is not this game: "
         "say only what this shows, or hedge. What other countries did to each other (annexations, "
-        "pacts, ultimatums, wars between them) you know only from the Lately elsewhere line and the "
-        "news: if it is not there, you have not seen it, so say you don't know or haven't heard. "
+        "pacts, ultimatums, wars between them) you know only from this block (Wars between other "
+        "countries, Lately elsewhere) and the World news: if it is not there, you have not seen it, "
+        "so say you don't know or haven't heard. "
         "Who started a war is what its line here says (you declared, they declared, which side "
         "attacks); where it says nothing, don't say who started it. Say how long ago something "
-        "was from the age given beside its date.")
+        "was from the age given beside its date. A war between other countries is listed from "
+        "when it began; a peace between them shows here only as a capitulation, a peace "
+        "conference or a new declaration, so one that began long ago may be over: hedge.")
 #: How many fronts the progress lines name, and the title they go under. They come from the front
 #: history the observer keeps from the saves (frontreport.py): the provinces of the enemy's land we
 #: hold and of ours it holds, so our own map, never an enemy number.
@@ -134,11 +154,58 @@ def _by_since(tags, since: dict[str, str], today: str | None = None,
     return "; ".join(parts)
 
 
+def _world_line(world: list[tuple[str, str]], today: str | None) -> str:
+    """Lately elsewhere: WORLD_SHOWN of the map changes, a major's first, then the newest; shown
+    oldest first, the rest counted."""
+    ranked = sorted(enumerate(world), key=lambda iw: (
+        not any(t in iw[1][1].split() for t in MAJORS), -iw[0]))
+    chosen = sorted(ranked[:WORLD_SHOWN], key=lambda iw: iw[0])
+    text = "; ".join(f"{with_age(day, today)} {what}" for _i, (day, what) in chosen)
+    more = len(world) - len(chosen)
+    return text + (f"; +{more} more map changes elsewhere, older or minor" if more > 0 else "")
+
+
+#: How a war between two other countries began (``WarLedger.others``).
+OTHER_HOW = {"declared": "{a} declared war on {b}", "sides": "{a} and {b} at war ({a} on the attacking side)"}
+
+
+def _others_line(others, capitulated: dict[str, str], today: str | None) -> str:
+    """Wars between other countries: ``others`` is ``[(a, b, day, how)]``. Declarations first,
+    then one entry per attacker and day for the kind 21 lines (one country entering a war logs a
+    line per enemy), a major's first, then the newest; OTHERS_NAMED of them, the rest counted."""
+    groups: dict[tuple, list[str]] = {}
+    for a, b, day, how in others:
+        key = (a, b, day, how) if how == "declared" else (a, "", day, how)
+        groups.setdefault(key, []).append(b)
+    entries = []
+    for (a, b, day, how), targets in groups.items():
+        if how == "declared":
+            text = OTHER_HOW["declared"].format(a=a, b=b)
+        else:
+            text = f"{a} at war with {_names(targets)} ({a} on the attacking side)"
+        fallen = [t for t in [a, *targets] if t in capitulated and capitulated[t] >= day]
+        extra = "".join(f", {t} has since capitulated" for t in _order(fallen)[:3])
+        major = any(t in MAJORS for t in [a, *targets])
+        entries.append((not major, how != "declared", _neg_day(day),
+                        f"{text} (began {with_age(day, today)}{extra})"))
+    entries.sort()
+    shown = [e[-1] for e in entries[:OTHERS_NAMED]]
+    more = len(entries) - len(shown)
+    return "; ".join(shown) + (f"; +{more} more wars between other countries, minor ones" if more > 0 else "")
+
+
+def _neg_day(day: str) -> int:
+    try:
+        return -_date.fromisoformat(day).toordinal()
+    except ValueError:
+        return 0
+
+
 def block(me: str, *, enemies: dict[str, bool | None], since: dict[str, str],
           capitulated: dict[str, str], allies: dict[str, str] | None = None,
           world: list[tuple[str, str]] | None = None, complete: bool = True,
           title: str = TITLE, today: str | None = None,
-          how: dict[str, str] | None = None) -> list[str]:
+          how: dict[str, str] | None = None, others=None) -> list[str]:
     """The State of the war lines.
 
     ``enemies``: tag -> shares a front (border) with us, None unknown. ``since``: tag -> the day
@@ -146,7 +213,8 @@ def block(me: str, *, enemies: dict[str, bool | None], since: dict[str, str],
     own). ``allies``: tag -> the day it entered the war against one of our enemies. ``world``:
     (day, text) of map changes elsewhere. ``complete``: a whole day of war lines has been read,
     so a country not listed is really not at war with us. ``today``: each date gets its age
-    before it. ``how``: tag -> how that war began (HOW)."""
+    before it. ``how``: tag -> how that war began (HOW). ``others``: wars between other
+    countries, ``[(attacker, defender, day, "declared" or "sides")]``."""
     me = me.upper()
     lines = [title]
     beaten = {t: d for t, d in capitulated.items() if t != me}
@@ -177,9 +245,10 @@ def block(me: str, *, enemies: dict[str, bool | None], since: dict[str, str],
     side = {t: d for t, d in (allies or {}).items() if t not in enemies and t != me}
     if side and fighting:
         lines.append("- Also fighting your enemies: " + _by_since(list(side), side, today))
+    if others:
+        lines.append("- Wars between other countries: " + _others_line(others, capitulated, today))
     if world:
-        lines.append("- Lately elsewhere: " + "; ".join(f"{with_age(day, today)} {text}"
-                                                       for day, text in world[-WORLD_KEPT:]))
+        lines.append("- Lately elsewhere: " + _world_line(list(world)[-WORLD_KEPT:], today))
     lines.append(RULE if complete else RULE.split(". ", 1)[1])
     return lines
 
@@ -216,6 +285,22 @@ class WarLedger:
         self._declared: dict[str, str] = {}
         #: Enemy -> how the war began (a HOW value), from the first evt 1 or 21 naming us both.
         self.how: dict[str, str] = {}
+        #: Wars between other countries (rehearsal 5: SOV-FIN, ITA-GRE, JAP-USA reached GER only
+        #: as a speak note that aged out): (attacker, defender) -> (day, "declared" or "sides").
+        #: A declaration (the ``declare`` line) says who started it; kind 21 only the sides.
+        self.others: dict[tuple[str, str], tuple[str, str]] = {}
+        #: Surrender progress (0-1): our own from the state line, each enemy's from its war line;
+        #: and the person's tag (cli.py sets it), for the Conditional Surrender lines (#394).
+        self.own_surr: float | None = None
+        self.enemy_surr: dict[str, float | None] = {}
+        self.person: str | None = None
+        #: Enemy -> the day the war with it began, only where the log showed it begin: a
+        #: declaration or an entry (evt 1, 21), or a war line soon after a complete tick without
+        #: it. ``since`` is the day the ledger first saw the war, which after a save loaded
+        #: mid-war is not its start (#394).
+        self.began: dict[str, str] = {}
+        #: The day of the last complete tick (its ``divend``): "" until one, and after a reload.
+        self._full_day = ""
         self._lock = threading.Lock()
 
     # -- feeding ------------------------------------------------------------------------------
@@ -232,6 +317,8 @@ class WarLedger:
             if kind == "state" and tag == me:
                 self._close(complete=False)
                 self._open = _Tick(day)
+                if "surr" in f:
+                    self.own_surr = _progress(f.get("surr"))
             elif kind == "war" and tag == me:
                 enemy = f.get("enemy", "").upper()
                 if not enemy:
@@ -240,11 +327,35 @@ class WarLedger:
                     self._open = _Tick(day)
                 border = {"1": True, "0": False}.get(f.get("border", ""))
                 self._open.enemies[enemy] = border
+                if enemy not in self.since and self._full_day and day \
+                        and 0 <= _days(self._full_day, day) <= START_GAP_DAYS:
+                    self.began.setdefault(enemy, day)
                 self.since.setdefault(enemy, day)
+                if "surr" in f:
+                    self.enemy_surr[enemy] = _progress(f.get("surr"))
             elif kind == "divend" and tag == me:
                 self._close(complete=True)
             elif kind == "evt":
                 self._event(f, day)
+            elif kind == "declare":
+                # diplomacy_claims' line: every declaration of war anywhere (``for`` the reader).
+                if f.get("for", me).upper() == me and f.get("tag") and f.get("target"):
+                    self._event({"tag": f["tag"], "other": f["target"], "kind": "1"}, day)
+            elif kind == "diplo" and f.get("for", me).upper() == me:
+                # docs/llmb-diplo.md: a peace conference that ended (``peace``, on=0) ends the war
+                # of its two sides; ``at_peace`` (on_peace: the country is at war with nobody now)
+                # ends every war between others it was in. Review of #392: SOV-FIN was shown as
+                # going on 14 months after the Winter War ended.
+                other = f.get("other", "").upper()
+                if f.get("k") == "peace" and f.get("on") == "0" and tag and other:
+                    self._peace(tag, other)
+                elif f.get("k") == "at_peace" and f.get("on", "1") != "0" and tag:
+                    self._peace(tag)
+
+    def _peace(self, a: str, b: str | None = None) -> None:
+        """The wars between others of ``a`` (with ``b`` only, when given) are over."""
+        self.others = {k: v for k, v in self.others.items()
+                       if not (a in k and (b is None or b in k))}
 
     def _rewind(self, day: str) -> None:
         """A save from ``day`` was loaded: forget what the ledger learned after it. Facts from
@@ -256,6 +367,9 @@ class WarLedger:
         self.world = deque(((d, t) for d, t in self.world if d <= day), maxlen=WORLD_KEPT)
         self._declared = {t: d for t, d in self._declared.items() if d <= day}
         self.how = {t: h for t, h in self.how.items() if t in self.since}
+        self.others = {k: v for k, v in self.others.items() if v[0] <= day}
+        self.began = {t: d for t, d in self.began.items() if d <= day}
+        self._full_day = ""
         self.enemies, self.complete, self._open = None, False, None
         self.day = day
 
@@ -263,6 +377,8 @@ class WarLedger:
         if self._open is not None:
             self.enemies = dict(self._open.enemies)
             self.complete = complete
+            if complete:
+                self._full_day = self._open.day
             # A declaration on the tick's own day may have come after its war lines were printed.
             self._declared = {t: d for t, d in self._declared.items() if d >= self._open.day}
             self._open = None
@@ -277,6 +393,7 @@ class WarLedger:
             if me in (a, b):
                 enemy = b if a == me else a
                 self.since.setdefault(enemy, day)
+                self.began.setdefault(enemy, day)
                 self._declared.setdefault(enemy, day)
                 # The mod prints evt 1 before evt 21 for the same war: the declaration wins.
                 self.how.setdefault(enemy, HOW[(code, "us" if a == me else "them")])
@@ -288,7 +405,26 @@ class WarLedger:
                 self.allies.setdefault(a, day)
             elif a in known and b not in known:
                 self.allies.setdefault(b, day)
+            # Every declaration between others, and an entry when neither side is our enemy (an
+            # entry against our enemy is an ally, above): who is at war with whom elsewhere. The
+            # declaration says who started it, so it replaces an entry of the same pair.
+            if code == "1" or (a not in known and b not in known):
+                pair = next((p for p in ((a, b), (b, a)) if p in self.others), None)
+                if pair is None:
+                    self.others[(a, b)] = (day, "declared" if code == "1" else "sides")
+                elif code == "1" and self.others[pair][1] != "declared":
+                    first = self.others.pop(pair)[0]
+                    self.others[(a, b)] = (min(first, day) if first else day, "declared")
+                elif code == "1" and _days(self.others[pair][0], day) > NEW_WAR_DAYS:
+                    # Declared again long after: a new war (FIN on SOV in 1941, after the Winter
+                    # War of 1940), dated by the new declaration.
+                    del self.others[pair]
+                    self.others[(a, b)] = (day, "declared")
             return
+        if code == "35" and a and b:
+            self._peace(a, b)               # a peace conference ended: winner a, loser b
+        elif code == "23" and b:
+            self._peace(b)                  # an annexed country fights no war any more
         text = {"23": "{a} annexed {b}", "24": "{a} became a subject of {b}",
                 "25": "{a} joined {b}'s faction"}.get(code)
         if text and a and b:
@@ -321,13 +457,22 @@ class WarLedger:
     def text(self) -> str:
         """The State of the war block; '' before the ledger has seen anything."""
         with self._lock:
-            if self.enemies is None and not self._declared and not self.capitulated:
+            if (self.enemies is None and not self._declared and not self.capitulated and not self.others
+                    and not self.world):
                 if self._open is None or not self._open.enemies:
                     return ""
-            return "\n".join(block(self.tag, enemies=self._current(), since=self.since,
-                                   capitulated=self.capitulated, allies=self.allies,
-                                   world=list(self.world), complete=self.complete,
-                                   today=self.day or None, how=self.how))
+            lines = block(self.tag, enemies=self._current(), since=self.since,
+                          capitulated=self.capitulated, allies=self.allies,
+                          world=list(self.world), complete=self.complete,
+                          today=self.day or None, how=self.how,
+                          others=[(a, b, d, h) for (a, b), (d, h) in self.others.items()])
+            fighting = [t for t in self._current() if t not in self.capitulated and t != self.tag]
+            extra = surrender.ledger_lines(self.tag, own=self.own_surr, enemies=self.enemy_surr,
+                                           since=self.began, today=self.day or None,
+                                           fighting=fighting, person=self.person)
+            if extra:
+                lines[-1:-1] = extra          # before the closing rule
+            return "\n".join(lines)
 
 
 def front_lines(history, fighting: dict, today: str) -> list[str]:
@@ -378,6 +523,14 @@ def with_fronts(text: str, lines: list[str]) -> str:
         return text
     head, _sep, rule = text.rpartition("\n")
     return "\n".join([head, *lines, rule]) if head else text
+
+
+def _progress(value: str | None) -> float | None:
+    """The mod's ``surr`` (0-100, ``[?llmb_surr]``) as 0-1; None when the game did not expand it."""
+    try:
+        return max(0.0, float(value)) / 100.0
+    except (TypeError, ValueError):
+        return None
 
 
 def _days(earlier: str, later: str) -> int:

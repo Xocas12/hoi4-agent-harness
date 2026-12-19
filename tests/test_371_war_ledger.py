@@ -62,7 +62,8 @@ def test_371_game_news_reads_a_capitulation_without_other(tmp_path):
     assert news.read() == []
     with log.open("a", encoding="utf-8") as fh:
         fh.write(POL_FALLS + "\n" + "[2][1939.10.20.03]: LLMB|v5|evt|tag=DEN|kind=38|detail=ruling_party\n")
-    assert news.read() == ["war: POL capitulated"]
+    # The ruling-party line was dropped until rehearsal 5's audit (item 6): now it is news too.
+    assert news.read() == ["war: POL capitulated", "DEN changed its ruling party (a new government)"]
 
 
 # --- (2) the INDEX names every war and the capitulation --------------------------------------------

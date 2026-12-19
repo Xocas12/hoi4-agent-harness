@@ -80,7 +80,7 @@ def session(tmp_path: Path, log_text: str):
 def speak_context(tree=None, tree_dir: Path | None = None) -> str:
     """What the responder puts in a speak prompt about the world (Responder._tree_text)."""
     me = SimpleNamespace(sight=SimpleNamespace(tree=tree) if tree is not None else None,
-                         perception=None, _tier_sid={}, _tree_seen={},
+                         perception=None, _tier_sid={}, _tree_seen={}, _world_text=lambda: "",
                          tree_dir=Path(tree_dir if tree_dir is not None else tree.out))
     return Responder._tree_text(me, "speak")
 
