@@ -82,6 +82,7 @@ from .initiative import (
     KEY_MAX_AGE_DAYS,
     NOTE_MAX_AGE_DAYS,
     QUIET_DEFAULT_DAYS,
+    QUIET_LIFT,
     QUIET_MIN_WALL_S,
     RETURN,
     Initiative,
@@ -1641,8 +1642,10 @@ class Responder:
         if _norm(to) in ("person", _norm(self.person or "")) and CHECK_IN.search(text):
             return ("don't ask whether they are still there: they read the chat; say what you have "
                     "to say, or nothing")
-        if RETURN.search(text):
-            return ""          # Initiative.admit has the words for a line that announces a return
+        if RETURN.search(text) and self.initiative.after_quiet(self._now_date()):
+            # Initiative.admit has the words for a line that announces a return; outside a quiet
+            # the opener and self-quote checks still run (PR #401 review).
+            return ""
         if self._person_reads(to) and reply_opener(text):
             return (f'nobody asked you anything: don\'t open with "{reply_opener(text)}" as if '
                     "answering; say it as a new line")
@@ -1829,7 +1832,7 @@ class Responder:
                     self._log(f"responder {self.tag}: sent back (agreed with {premise}): {text[:160]}")
                     continue
                 if premise:
-                    text = chat_facts.UNCONFIRMED
+                    text = chat_facts.unconfirm(text)
                     self._log(f"responder {self.tag}: a yes nothing shown backs {premise}: unconfirmed")
                 if claims and not final:
                     voiced.append(Refused(str(item.get("to") or ""), text, chat_facts.note(claims)))
@@ -1852,7 +1855,9 @@ class Responder:
                         # Nothing left: say so, so the line is not lost without a word (#389 review).
                         voiced.append(Refused(to, dropped, why))
                         continue
-                phrase = repeated_phrase(text, recent)
+                # The short refrain rule is for own lines only: a reply may say "eastern front is
+                # holding" again when asked again (PR #401 review).
+                phrase = repeated_phrase(text, recent, short=own)
                 if phrase and not final:
                     voiced.append(Refused(str(item.get("to") or ""), text,
                                           f'you already said "{phrase}" in one of your last lines; '
@@ -1860,7 +1865,7 @@ class Responder:
                     self._log(f"responder {self.tag}: sent back (repeats \"{phrase}\"): {text[:160]}")
                     continue
                 if phrase:
-                    text = drop_repeats(text, recent)
+                    text = drop_repeats(text, recent, short=own)
                     self._log(f"responder {self.tag}: dropped what repeats \"{phrase}\"")
                     if not text:
                         continue
@@ -1883,7 +1888,8 @@ class Responder:
         # through here, and only a line the channel really sent uses up the budget.
         with self.initiative.lock:
             kept, held = self.initiative.admit(messages or [], date, replies_to,
-                                               **({"reserved": True} if reserved else {}))
+                                               **({"reserved": True} if reserved else {}),
+                                               **({"person": self.person} if self.person else {}))
             # Only a party ``reply_ids`` names is answered: a plan job passes its ``reply_to``
             # for the budget but ``{}`` here, so its line to the person is still its own.
             marks = None if reply_ids is None else {p: reply_ids[p] for p in replies_to
@@ -2075,8 +2081,13 @@ class Responder:
             said = " ".join(str(m.get("text") or "") for m in answer.get("messages") or []
                             if isinstance(m, dict) and str(m.get("to") or "").lower() in
                             ("person", "player", str(self.person or "").lower()))
-            if asked_quiet(self._person_line(), said):
+            line = self._person_line()
+            if asked_quiet(line, said):
                 days, source = QUIET_DEFAULT_DAYS, "harness"
+            elif QUIET_LIFT.search(line) and self.initiative.quiet_left(self._now_date()):
+                # "ok no need to keep it quiet anymore": the person asks us to talk again (PR #401
+                # review); the model said nothing about it, so the harness lifts the quiet.
+                days, source = 0, "harness"
             else:
                 self.initiative.person_spoke(self._now_date())
                 return

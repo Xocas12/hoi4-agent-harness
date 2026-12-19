@@ -480,8 +480,12 @@ def drop_sentences(text: str, sentences) -> str:
 # --- agreeing with what the other player asked (rehearsal 6) -----------------------------------
 
 #: A reply that opens by agreeing: "yeah looks like it", "yep", "they did".
-_AFFIRM = re.compile(r"^\s*(?:yeah|yep|yup|yes|ya|yea|sure|true|right|correct|exactly|looks like it|"
-                     r"seems so|they did|it did|it is|they are|for sure|definitely)\b", re.I)
+_AFFIRM = re.compile(
+    r"^\s*(?:(?:yeah|yep|yup|yes|ya|yea|sure|correct|looks like it|seems so|they did|it did|for sure|"
+    r"definitely)\b|"
+    # Words that only say yes on their own (PR #401 review): "right now i'm only watching the west",
+    # "true story", "it is what it is", "exactly what i was wondering" are not a yes.
+    r"(?:true|right|exactly|it is|they are|they have)\s*(?:[,.!…;:-]|$))", re.I)
 _NEGATION = re.compile(r"\b(?:no|not|nah|nope|never|nothing|haven'?t|didn'?t|don'?t|dunno)\b|n['’]t\b",
                        re.I)
 #: The words a question starts with before its claim: "yo did the soviets just go into poland".
@@ -527,3 +531,11 @@ def premise_note(claims: list[tuple[str, str]], question: str) -> str:
 
 #: What goes out instead of a yes nothing backs, when there is no time to ask again.
 UNCONFIRMED = "not sure, haven't seen that myself"
+
+
+def unconfirm(reply: str) -> str:
+    """``reply`` with its agreeing first sentence made UNCONFIRMED. A later sentence stays when it
+    names a country (it answers something else: "anyway italy's in and britain's still holding");
+    one that names nobody goes with the yes it carries on ("they're taking their slice")."""
+    rest = [s.strip() for s in _sentences(reply or "")[1:] if s.strip() and mentions(s)]
+    return " ".join([UNCONFIRMED + ("." if rest else ""), *rest])

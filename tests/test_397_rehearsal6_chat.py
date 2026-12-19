@@ -99,7 +99,7 @@ def test_397_the_quick_prompt_offers_quiet_days(tmp_path, monkeypatch):
 
 def test_397_the_persons_words_or_our_yes_are_a_quiet_ask():
     assert ini.asked_quiet(ASK_QUIET)
-    assert ini.asked_quiet("", RADIO_SILENCE)
+    assert ini.asked_quiet("busy for a bit", RADIO_SILENCE)
     assert ini.asked_quiet("ok please stay quiet for a while, I need to think. no more messages unless "
                            "I talk to you.")
     assert not ini.asked_quiet(SOVIETS_Q, SOVIETS_A)
@@ -305,3 +305,91 @@ def test_397_a_client_that_closes_after_its_reply_logs_nothing():
     assert not any("went away" in line for line in said), said
     server.client_gone(ConnectionAbortedError(), None)
     assert not any("before a reply" in line for line in said)
+
+
+# --- PR #401 review ----------------------------------------------------------------------------------
+
+
+def test_397_review_ordinary_talk_and_a_lift_are_not_a_quiet_ask():
+    for line in ("dont write off france yet", "don't talk nonsense, poland is done",
+                 "no more talk of peace?", "stop talking about the soviets and tell me about italy",
+                 "ok no need to keep it quiet anymore, what's happening?",
+                 "you can stop being quiet now, dont stay quiet",
+                 "are you gonna be quiet about your plans?"):
+        assert not ini.asked_quiet(line), line
+    for line in (ASK_QUIET, "stop messaging me", "dont message me for a while", "no more pings",
+                 "be quiet for a bit", "leave me alone"):
+        assert ini.asked_quiet(line), line
+
+
+def test_397_review_our_reply_alone_sets_no_quiet():
+    assert not ini.asked_quiet("", RADIO_SILENCE)
+    for answer in ("it's going fine, won't bother you with the details", "i'll leave you to it then",
+                   "keeping quiet about my plans for now", "radio silence from london lately"):
+        assert not ini.asked_quiet("how's the war going?", answer), answer
+
+
+def _plain(text, session, **_):
+    if session.role == "chat":
+        return Reply(is_error=True, error="success")
+    if session.role == "quick":
+        return {"messages": [{"to": "person", "text": "sure, here's what's up"}],
+                "wants_plan_change": False}
+    return {"messages": [], "wants_plan_change": False}
+
+
+def test_397_review_dont_write_off_france_sets_no_quiet_end_to_end(tmp_path, monkeypatch):
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _plain, start=1_797_647_255.0)
+    news.set("1939-10-09")
+    ger.tick()
+    w.log.post("person", "GER", "dont write off france yet", "1939-10-09")
+    ger.tick()
+    assert ger.initiative.quiet_reason("1939-11-01") == ""
+
+
+def test_397_review_asking_us_to_talk_again_lifts_the_quiet(tmp_path, monkeypatch):
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _plain, start=1_797_647_255.0)
+    news.set("1939-10-09")
+    ger.tick()
+    ger.initiative.set_quiet("1939-10-09", 30)
+    news.set("1939-10-20")
+    w.log.post("person", "GER", "ok no need to keep it quiet anymore, what's happening?", "1939-10-20")
+    ger.tick()
+    assert ger.initiative.quiet_reason("1939-10-25") == ""
+
+
+def test_397_review_the_reserved_line_to_the_persons_tag_passes_the_quiet():
+    i = Initiative("GER", clock=Clock(1_797_647_255.0))
+    i.set_quiet("1939-10-09", 30)
+    kept, _held = i.admit([{"to": "POL", "text": "heads up, this one's on you"}], "1939-10-12",
+                          reserved=True, person="POL")
+    assert kept == [{"to": "POL", "text": "heads up, this one's on you"}]
+    kept, _held = i.admit([{"to": "ENG", "text": "heads up"}], "1939-10-12", reserved=True,
+                          person="POL")
+    assert kept == []
+
+
+def test_397_review_a_dodge_is_not_a_yes_and_unconfirmed_keeps_the_other_answer():
+    for dodge in ("right now i'm only watching the west, ask me later",
+                  "true story, i was busy with france lol",
+                  "it is what it is, i only watch my own fronts", "exactly what i was wondering..."):
+        assert F.agreed_premise(dodge, SOVIETS_Q, FACTS_1939, "GER") == [], dodge
+    assert F.agreed_premise("right, they did", SOVIETS_Q, FACTS_1939, "GER") == [("soviets", "war")]
+    out = F.unconfirm("yeah looks like it. anyway italy's in and britain's still holding")
+    assert out.startswith(F.UNCONFIRMED) and "britain's still holding" in out
+    assert F.unconfirm(SOVIETS_A) == F.UNCONFIRMED
+
+
+def test_397_review_the_short_refrain_rule_spares_replies_and_idioms():
+    assert V.repeated_phrase("yeah the eastern front is holding", ["eastern front is holding fine for now"],
+                             short=False) is None
+    assert V.repeated_phrase("gonna take a while to grind them down", ["this is gonna take a while"]) is None
+    assert V.repeated_phrase("eh can't complain too much honestly", ["can't complain too much"]) is None
+    assert V.repeated_phrase(SUPPLIES_2, [SUPPLIES_1]) is not None
+
+
+def test_397_review_a_return_phrase_outside_a_quiet_does_not_skip_the_own_line_checks(
+        tmp_path, monkeypatch):
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _quick_quiet, start=1_797_648_602.0)
+    assert "nobody asked you anything" in ger._own_voice(
+        "yeah i'm back, supplies are drying up just like i said", "person")

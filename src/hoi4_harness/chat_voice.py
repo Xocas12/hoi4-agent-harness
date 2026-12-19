@@ -185,7 +185,10 @@ _FILLER = frozenset(
     "it its it's this that these those there here they them their we us our i me my you your he "
     "she his her not no do does did have has had just up down out over off all any some more "
     "very really too also now then still yet if when while than like what who how why which "
-    "i'm we're they're you're it's that's i'll we'll i've we've lol ngl yeah ok".split())
+    "i'm we're they're you're it's that's i'll we'll i've we've lol ngl yeah ok "
+    # Idiom words (PR #401 review): "gonna take a while", "can't complain too much" are not refrains.
+    "gonna going take takes while can't cant complain much honestly well bit lot got get thing "
+    "things way".split())
 
 
 def _short_runs(words: list[str], names: set[str]):
@@ -197,10 +200,10 @@ def _short_runs(words: list[str], names: set[str]):
             yield run
 
 
-def repeated_phrase(text: str, earlier) -> str | None:
+def repeated_phrase(text: str, earlier, short: bool = True) -> str | None:
     """What ``text`` repeats from the lines in ``earlier`` (None when nothing): the first phrase of
     REPEAT_WORDS words one of them already used, or an earlier sentence it says again with a word
-    or two swapped."""
+    or two swapped. ``short``: shorter refrains count too (``_short_runs``; own lines only)."""
     earlier = [line for line in earlier or () if line]
     if not earlier:
         return None
@@ -210,11 +213,11 @@ def repeated_phrase(text: str, earlier) -> str | None:
     for line in earlier:
         for sentence in _sentences(line):
             words = _words(sentence)
-            seen |= set(_runs(words, names)) | set(_short_runs(words, names))
+            seen |= set(_runs(words, names)) | (set(_short_runs(words, names)) if short else set())
             before.append(words)
     for sentence in _sentences(text):
         words = _words(sentence)
-        for run in (*_runs(words, names), *_short_runs(words, names)):
+        for run in (*_runs(words, names), *(_short_runs(words, names) if short else ())):
             if run in seen:
                 return " ".join(run)
         for old in before:
@@ -225,10 +228,10 @@ def repeated_phrase(text: str, earlier) -> str | None:
     return None
 
 
-def drop_repeats(text: str, earlier) -> str:
+def drop_repeats(text: str, earlier, short: bool = True) -> str:
     """``text`` without the sentences that repeat a phrase from ``earlier`` ("" when every
     sentence does)."""
-    kept = [s for s in _sentences(text) if repeated_phrase(s, earlier) is None]
+    kept = [s for s in _sentences(text) if repeated_phrase(s, earlier, short) is None]
     return " ".join(kept)
 
 
