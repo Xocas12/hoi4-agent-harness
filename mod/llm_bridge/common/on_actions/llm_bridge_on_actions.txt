@@ -187,10 +187,24 @@ on_actions = {
 	# (12_wuw: Kyiv falling, FROM original_tag SOV, ROOT not). The state's name is printed, not an
 	# id: no id token is documented for a state scope. Kind 27 when the player loses one of its
 	# own cores: that is the line the harness wakes the model for.
+	#
+	# The old controller is bound as an event target before the state scope is entered. Rehearsal
+	# 6 (12-19) had `FROM.FROM = { is_core_of = FROM }` here, and inside the state scope that FROM
+	# did not read as the old controller: all 22 kind 27 lines with other=GER were states GER had
+	# only occupied, going back to a country they are cores of (FRA Brittany and Var and nine D04
+	# states at FRA's capitulation, 1940.04.19; HOL Brabant, BEL Antwerpen, LIT Vilnius, the
+	# Yugoslav and Greek states), while the Polish states GER handed to SOV printed 26. GER then
+	# told the person "france of all countries took some of my core territory". Which country the
+	# inner FROM named is unknown (vanilla 12_wuw_on_actions.txt:2827 writes the same form);
+	# event_target is the documented way to carry it in: effects_documentation.md:6497
+	# save_event_target_as, vanilla 07_nsb_on_actions.txt:1407 `is_core_of = event_target:...`,
+	# 03_wtt_on_actions.txt:41 an event target saved in on_state_control_changed.
+	# VERIFY LIVE: a GER-occupied French state handed back at FRA's capitulation logs kind 26.
 	on_state_control_changed = {
 		effect = {
+			FROM = { save_event_target_as = llmb_ctl_old }
 			if = {
-				limit = { FROM = { llm_bridge_is_harness = yes } FROM.FROM = { is_core_of = FROM } }
+				limit = { FROM = { llm_bridge_is_harness = yes } FROM.FROM = { is_core_of = event_target:llmb_ctl_old } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=27|detail=[FROM.FROM.GetName]"
 			}
 			else_if = {
@@ -273,13 +287,27 @@ on_actions = {
 	# takes part. Tags and the date only: the old weekly `peace` line read pc_* triggers outside a
 	# conference and the game crashed after it (11-22).
 	# on_before_peace_conference_start (common/on_actions/_documentation.md:26): ROOT a winner,
-	# FROM a loser, called for every pair before the conference opens. Kind 39.
+	# FROM a loser. Kind 39. The documentation says "called for all winners against all losers",
+	# but in rehearsal 6 (12-19) it fired for one conference of five: Greece's on 1941.02.19, the
+	# one that followed a capitulation (before=10, started +10). The conferences that ended a war
+	# by event or by a faction switch (ENG-DEN 1940.02.21, SOV-FIN 1940.06.18, ECU-PRU 1941.03.12,
+	# JAP-SIK 1941.06.09) ran _started and _ended only: before=0 while started went 0 -> 17 -> 20.
+	# The counter is right (it counts every call, outside the filter). So a conference with
+	# kinds 34/35 and no 39 is normal: never wait for 39, never read its absence as an error.
+	#
+	# A harness winner flags the loser (llmb_pc_harness) here and at kind 34, so the world line
+	# (llm_bridge_world.txt llm_bridge_wd_peace_started) leaves a conference the harness country
+	# is in to kinds 34/35; kind 35 clears it.
 	on_before_peace_conference_start = {
 		effect = {
 			add_to_variable = { global.llmb_pc_before = 1 }
 			if = {
 				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=39|detail=before"
+			}
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				FROM = { set_country_flag = llmb_pc_harness }
 			}
 		}
 	}
@@ -289,6 +317,10 @@ on_actions = {
 			if = {
 				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=34|detail=started"
+			}
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				FROM = { set_country_flag = llmb_pc_harness }
 			}
 		}
 	}
@@ -301,6 +333,10 @@ on_actions = {
 			if = {
 				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=35|detail=ended"
+			}
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				FROM = { clr_country_flag = llmb_pc_harness }
 			}
 		}
 	}

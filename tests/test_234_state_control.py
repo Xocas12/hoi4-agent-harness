@@ -13,7 +13,9 @@ MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
 def test_234_the_mod_hooks_state_control_for_the_player_only():
     text = (MOD / "common" / "on_actions" / "llm_bridge_on_actions.txt").read_text(encoding="utf-8")
     block = text.split("\ton_state_control_changed = {")[1].split("\n\t}\n")[0]
-    assert "FROM.FROM = { is_core_of = FROM }" in block and "kind=27" in block
+    # Rehearsal 6 (#r6 mod issue): the old controller is an event target, not FROM inside the state.
+    assert "FROM = { save_event_target_as = llmb_ctl_old }" in block and "kind=27" in block
+    assert "FROM.FROM = { is_core_of = event_target:llmb_ctl_old }" in block
     assert "kind=26|detail=[FROM.FROM.GetName]" in block
     assert "OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } }" in block
 
