@@ -228,7 +228,8 @@ UNSEEN_FACTS_RULE = (
     "before you repeat it. What other countries did to each other (annexations, pacts, wars "
     "between them, faction joins, new governments) you know only from the State of the war (its "
     "Wars between other countries and Lately elsewhere lines) and the World news section, which "
-    "every prompt carries; if it is not there, say you haven't heard. A line that states such a "
+    "every prompt carries; if it is neither there nor counted in its '+N more' line, say you "
+    "haven't heard (a counted item you did see: say you'd have to check). A line that states such a "
     "thing with nothing shown behind it comes back to you once.")
 
 #: What a deal can mean in this game (audit features gap 5a). Rehearsal play: the person as POL
@@ -1098,6 +1099,12 @@ class Responder:
         # The World news (world_news.py): every prompt kind, not only the speak turn's (rehearsal
         # 5: GER's 6 speak turns in 3 years were the only ones that heard of other countries).
         world = self._world_text()
+        # A chat or quick answer also gets every kept item about the countries the lines it
+        # answers name (rehearsal 6: "is bulgaria with you?" while BUL's item was counted, not
+        # listed): world_news.WorldNews.asked_about.
+        asked = getattr(self, "_asked", "") if role in ("chat", "quick") else ""
+        if asked:
+            world = "\n".join(t for t in (world, asked) if t)
         if world:
             war = "\n\n".join(t for t in (war, world) if t)
             shown.append(world)
@@ -1148,6 +1155,21 @@ class Responder:
                 facts[role] = "\n".join(t for t in shown if t)
                 self._seen(*shown)
         return "\n\n".join(parts)
+
+    def _asked_text(self, waking) -> str:
+        """World news items about the countries the waking lines name; '' for none (or an error)."""
+        text = " ".join(str(getattr(m, "text", "") or "") for m in waking or ()
+                        if getattr(m, "frm", "") != self.tag)
+        if not text.strip():
+            return ""
+        try:
+            ledger = getattr(self.perception, "ledger", None) if self.perception is not None else None
+            days = [world_news.iso_day(d) for d in (getattr(ledger, "day", ""), self.world_news.day,
+                                                     self._now_date())]
+            return self.world_news.asked_about(text, max(days) or None)
+        except Exception as exc:  # noqa: BLE001 - the news is a help, never a blocker
+            self._log(f"responder {self.tag}: asked about: {type(exc).__name__}: {exc}")
+            return ""
 
     def _world_text(self) -> str:
         """The World news section for a prompt; '' when there is none (or on any error)."""
@@ -1766,6 +1788,7 @@ class Responder:
         result = TurnResult()
         began = time.monotonic()
         start = began
+        self._asked = self._asked_text(waking)
         stamps = [m.ts for m in waking or () if m.frm == "person" and getattr(m, "ts", 0)]
         if stamps:
             start = began - min(REPLY_BOUND_S, max(0.0, time.time() - min(stamps)))

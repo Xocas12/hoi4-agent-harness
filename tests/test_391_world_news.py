@@ -258,11 +258,15 @@ def test_391_diplo_lines_read_as_started_or_ended():
     assert world_news.parse("[1][1941.01.01.01]: LLMB|v5|diplo|k=bribe|tag=GER|other=HUN|on=1", "GER") == []
     p = _feed(sorted(line for line, _t in DIPLO if "1941.0" in line))       # one stretch, in order
     shown = _shown(p)
-    # Ours ranks with the faction changes; another country's low supply comes last.
-    assert shown.index("you have units encircled") < shown.index("you are sending lend-lease to FIN") \
-        < shown.index("ITA's army is short of supply")
-    # An access or lend-lease change elsewhere is kept 90 game days: the 07-01 one is gone on 09-30.
-    assert "USA stopped lend-lease to ENG" in shown and "USA is sending" not in shown
+    # Ours ranks with the faction changes; another country's low supply comes last. A relation of
+    # ours in force is in the standing block, before the news (rehearsal 6, test_r6_world_news.py).
+    assert shown.index("you are sending lend-lease to FIN") < shown.index(world_news.RECENT) \
+        < shown.index("you have units encircled") < shown.index("ITA's army is short of supply")
+    # A lend-lease change elsewhere is churn, kept 60 game days (rehearsal 6: 8 of the 14 lines at
+    # 1939-09-20): the 07-02 stop is gone on 09-30, and the start it replaced never comes back.
+    assert "USA stopped lend-lease to ENG" not in shown and "USA is sending" not in shown
+    assert "USA stopped lend-lease to ENG" in _shown(_feed(sorted(line for line, _t in DIPLO
+                                                                  if "1941.07" in line)))
     assert initiative.important("HUN joined your faction")
     assert initiative.important("ENG guaranteed ROM's independence")
 

@@ -192,8 +192,9 @@ def test_371_a_state_taken_by_a_country_we_are_not_at_war_with_reads_as_handed_o
     alerts = p.feed([stamp + "ctl|state=95|to=SOV|from=GER|owner=POL",
                      stamp + "ctl|state=96|to=POL|from=GER|owner=POL"])
     texts = sorted(a.text for a in alerts)
-    assert texts[0].startswith("handed 1 state to SOV: 95 (you are not at war with them")
-    assert texts[1] == "lost 1 state to POL: 96 (yours)"
+    assert texts[1].startswith("handed 1 state to SOV: 95 (you are not at war with them")
+    # POL's own state, retaken: not GER's to lose (rehearsal 6, tests/test_r6_world_news.py).
+    assert texts[0] == "POL got back a state of its own you held: 96 (theirs, not yours)"
 
 
 # --- a save loaded from an earlier day ---------------------------------------------------------------

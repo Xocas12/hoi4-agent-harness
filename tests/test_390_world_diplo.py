@@ -433,6 +433,6 @@ def test_390_the_mods_lines_reach_every_prompt_through_the_perception_feed():
     shown = p.world_text("1940-10-28")
     for text in ("CRO joined your faction", "you and SOV signed a non-aggression pact",
                  "ENG guaranteed ROM's independence",
-                 "peace conference began: JAP (a winner) and CHI (a loser)"):
+                 "peace conference over CHI: winner JAP (under way)"):
         assert text in shown, (text, shown)
         assert initiative.important(text), text
