@@ -63,16 +63,33 @@ from pathlib import Path
 from . import alerts as alerts_mod
 from . import baked, chat_facts, surrender, tools, war_ledger, world_news
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
-from .chat_voice import PLAYER_MAX_CHARS, REPEAT_LINES, bot_speak, drop_repeats, repeated_phrase, tidy
+from .chat_voice import (
+    PLAYER_MAX_CHARS,
+    REPEAT_LINES,
+    bot_speak,
+    drop_repeats,
+    drop_self_quote,
+    repeated_phrase,
+    reply_opener,
+    self_quote,
+    strip_opener,
+    tidy,
+)
 from .frontreport import HISTORY_FILE as FRONT_HISTORY_FILE
 from .initiative import (
+    CHECK_IN,
     KEY_ALERT_KINDS,
     KEY_MAX_AGE_DAYS,
     NOTE_MAX_AGE_DAYS,
+    QUIET_DEFAULT_DAYS,
+    QUIET_LIFT,
     QUIET_MIN_WALL_S,
+    RETURN,
     Initiative,
     about_person,
+    asked_quiet,
     fresh,
+    game_day,
     important,
     key_events_dated,
 )
@@ -84,6 +101,10 @@ QUIET_HINT = (" If the person asks you to be quiet or to stop talking, set quiet
               f"days) and you will not speak first until then, and for at least "
               f"{int(QUIET_MIN_WALL_S // 60)} real minutes unless they write to you again first; "
               "you still answer when written to. Set quiet_days 0 when they say you may talk again.")
+
+#: The quick session's answer shape gets the field too (rehearsal 6: it had none).
+QUICK_QUIET_FIELD = ", \"quiet_days\": <0-60, only if they asked for quiet or lifted it>"
+QUICK_QUIET = " In your JSON answer that is the quiet_days field; leave it out otherwise."
 
 #: A chat answer is due in this many seconds (the person is waiting). Past it the quick session
 #: answers (QUICK_DEADLINE_S). Nothing is sent while the model drafts: the typing indicator is
@@ -327,6 +348,56 @@ def _is_tag(party: str) -> bool:
     return bool(re.fullmatch(r"[A-Z][A-Z0-9]{2}", party or ""))
 
 
+#: The views only the world tree knows (world_file.WorldFile.lookup).
+TREE_VIEWS = frozenset({"file", "section", "page", "find", "index", "changes", "events"})
+_NO_TREE_YET = ("the world tree is not built yet (it is made from the first save the game writes)")
+
+
+def _early_lookup(folder: Path, view: str, ident, game_lookup) -> dict:
+    """``look`` for a tree view before the tree exists: ``find`` and ``file`` over the files
+    already in the working folder (the reference, INDEX.md when there is one), an explicit "not
+    built yet" for the rest. Not "unknown view": INDEX.md and the reference offer these views."""
+    view = str(view or "").lower()
+    try:
+        files = sorted(p for p in Path(folder).rglob("*.md") if p.is_file())
+    except OSError:
+        files = []
+    rel = {str(p.relative_to(folder)).replace("\\", "/"): p for p in files}
+    if view == "find":
+        needle = str(ident or "").strip().lower()
+        if len(needle) < 2:
+            return {"error": "find needs id=<a word or phrase of two letters or more>"}
+        hits, total = [], 0
+        for name, path in rel.items():
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            for number, line in enumerate(text.splitlines(), 1):
+                if needle in line.lower():
+                    total += 1
+                    if len(hits) < 40:
+                        hits.append(f"{name}:{number}: {line.strip()[:300]}")
+        return {"view": "find", "id": needle, "matches": total, "lines": hits,
+                "note": f"{_NO_TREE_YET}: this searched the reference files only"}
+    if view in ("file", "section", "page", "index"):
+        want = "INDEX.md" if view == "index" else str(ident or "").partition("#")[0].strip()
+        for name, path in rel.items():
+            if want and (name == want or name == want + ".md" or name.rsplit("/", 1)[-1] in
+                         (want, want + ".md")):
+                try:
+                    return {"view": "file", "id": name, "text": path.read_text(encoding="utf-8")[:12000]}
+                except OSError:
+                    break
+    error = f"{_NO_TREE_YET}; the game views work now"
+    out = game_lookup("?", None)
+    if isinstance(out, dict) and str(out.get("error", "")).startswith("unknown view"):
+        error += ": " + str(out["error"]).split(":", 1)[-1].strip()
+    if rel:
+        error += ". Files there now: " + ", ".join(rel)
+    return {"error": error}
+
+
 def _quick_messages(messages, owed: list[str]) -> list[dict]:
     """The quick session's ``messages`` as ``{to, text}`` lines. No schema binds that session: a
     bare string, or "message"/"content" for the text, is a line to the first waiting sender, and
@@ -548,7 +619,13 @@ class Responder:
                 # is this sight's lookup for the game screens). The tree is made at the first
                 # save, after this responder: looked up at each call, not bound now (#321).
                 tree = getattr(sight, "tree", None)
-                return (tree.lookup if tree is not None else sight.lookup)(view, ident)
+                if tree is not None:
+                    return tree.lookup(view, ident)
+                if str(view or "").lower() in TREE_VIEWS:
+                    # Rehearsal 6 (12-19): "unknown view 'find'" before the first save made the
+                    # tree, though INDEX.md and the reference already offered it.
+                    return _early_lookup(self.tree_dir, view, ident, sight.lookup)
+                return sight.lookup(view, ident)
         check = self.live_rules.check if self.live_rules is not None else None
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
                                         say_fn=self._check_say, live=live_fn, log=self._log,
@@ -662,6 +739,10 @@ class Responder:
                     "would (\"not telling you that lol\"). Reply with only this JSON object: "
                     "{\"messages\": [{\"to\": \"person\", \"text\": \"...\"}], "
                     "\"wants_plan_change\": false}.")
+                if self.person:
+                    # Rehearsal 6 (12-19): the quick session answered "keep it quiet, dont ping
+                    # me" with "got it, radio silence" and had no quiet_days to set.
+                    body += QUIET_HINT + QUICK_QUIET
         elif role == "speak":
             body = (
                 "\n\nNobody wrote to you this turn: the harness is giving you a moment to speak "
@@ -1533,11 +1614,54 @@ class Responder:
                     f"it under way or done ({what}): say it as what is happening, or drop it",
                     [s for s, _t in stale], True)
         nxt = [s for s, kind, _tags in found if kind == "next"]
-        if nxt and own and self._person_reads(to):
+        # A reply to a person outside our faction is read by an outsider too (rehearsal 6, 12-19:
+        # "got some business to handle in the east now", to a neutral HAI, as the pact with the
+        # USSR ran out).
+        if nxt and (own or not self._person_ally()) and self._person_reads(to):
             return (f'"{nxt[0]}" names your next operation where the person (and every enemy) can '
                     "read it: drop it, or send it again unchanged only if it is a deliberate bluff",
                     nxt, False)
         return "", [], False
+
+    def _person_ally(self) -> bool:
+        """Whether the person's country is in a faction with us."""
+        if not self.person:
+            return False
+        try:
+            return any(self.person in self.factions.members(c) for c in self.factions.of(self.tag))
+        except (AttributeError, KeyError, TypeError):
+            return False
+
+    def _own_voice(self, text: str, to: str) -> str:
+        """Why an own line (nobody asked) to ``to`` does not read as a player speaking first ('' when
+        it does). Rehearsal 6 (12-19): "yeah the balkans thing went sideways..." to the person, as if
+        it answered something; "hey, you still there?" unprompted; "supplies are drying up just
+        like i said" to global."""
+        from .chat import _norm
+
+        if _norm(to) in ("person", _norm(self.person or "")) and CHECK_IN.search(text):
+            return ("don't ask whether they are still there: they read the chat; say what you have "
+                    "to say, or nothing")
+        if RETURN.search(text) and self.initiative.after_quiet(self._now_date()):
+            # Initiative.admit has the words for a line that announces a return; outside a quiet
+            # the opener and self-quote checks still run (PR #401 review).
+            return ""
+        if self._person_reads(to) and reply_opener(text):
+            return (f'nobody asked you anything: don\'t open with "{reply_opener(text)}" as if '
+                    "answering; say it as a new line")
+        if self_quote(text):
+            return (f'don\'t quote yourself ("{self_quote(text)}"): say the thing, or leave it out')
+        return ""
+
+    def _own_voice_fix(self, text: str, to: str) -> str:
+        """``text`` with what ``_own_voice`` refused cut out, for the final pass."""
+        from .chat import _norm
+
+        if self._person_reads(to) and reply_opener(text):
+            text = strip_opener(text)
+        if _norm(to) in ("person", _norm(self.person or "")):
+            text = " ".join(s for s in chat_facts._sentences(text) if not CHECK_IN.search(s)).strip()
+        return drop_self_quote(text)
 
     def _audience(self) -> str:
         who = []
@@ -1684,7 +1808,32 @@ class Responder:
                                           f"reads like a bot ({why}); say it as a player or drop it"))
                     self._log(f"responder {self.tag}: not sent (voice: {why}): {text[:160]}")
                     continue
+                to = str(item.get("to") or "")
+                own = _norm(to) not in replies
+                why = self._own_voice(text, to) if own else ""
+                if why and not final:
+                    voiced.append(Refused(to, text, why))
+                    self._log(f"responder {self.tag}: sent back (own line: {why[:60]}): {text[:160]}")
+                    continue
+                if why:
+                    text = self._own_voice_fix(text, to)
+                    if not text:
+                        continue
                 claims = chat_facts.unsupported(text, facts, self.tag) if facts is not None else []
+                # A yes to a question whose claim nothing shown backs (rehearsal 6, 12-19: "did
+                # the soviets just go into poland too?" - "yeah looks like it").
+                asked = ""
+                if not own and facts is not None and reply_ids:
+                    qid = next((v for p, v in reply_ids.items() if _norm(str(p)) == _norm(to)), None)
+                    asked = self._person_line(qid) if qid is not None else ""
+                premise = chat_facts.agreed_premise(text, asked, facts, self.tag) if asked else []
+                if premise and not final:
+                    voiced.append(Refused(to, text, chat_facts.premise_note(premise, asked)))
+                    self._log(f"responder {self.tag}: sent back (agreed with {premise}): {text[:160]}")
+                    continue
+                if premise:
+                    text = chat_facts.unconfirm(text)
+                    self._log(f"responder {self.tag}: a yes nothing shown backs {premise}: unconfirmed")
                 if claims and not final:
                     voiced.append(Refused(str(item.get("to") or ""), text, chat_facts.note(claims)))
                     self._log(f"responder {self.tag}: sent back (claims {claims}): {text[:160]}")
@@ -1692,8 +1841,7 @@ class Responder:
                 if claims:
                     text = chat_facts.drop_unsupported(text, facts, self.tag) or chat_facts.hedge(text)
                     self._log(f"responder {self.tag}: cut or hedged what nothing shown backs {claims}")
-                to = str(item.get("to") or "")
-                why, said, stale = self._plan_talk(text, to, _norm(to) not in replies, date)
+                why, said, stale = self._plan_talk(text, to, own, date)
                 if why and not final:
                     voiced.append(Refused(to, text, why))
                     self._log(f"responder {self.tag}: sent back (plan talk): {text[:160]}")
@@ -1707,7 +1855,9 @@ class Responder:
                         # Nothing left: say so, so the line is not lost without a word (#389 review).
                         voiced.append(Refused(to, dropped, why))
                         continue
-                phrase = repeated_phrase(text, recent)
+                # The short refrain rule is for own lines only: a reply may say "eastern front is
+                # holding" again when asked again (PR #401 review).
+                phrase = repeated_phrase(text, recent, short=own)
                 if phrase and not final:
                     voiced.append(Refused(str(item.get("to") or ""), text,
                                           f'you already said "{phrase}" in one of your last lines; '
@@ -1715,7 +1865,7 @@ class Responder:
                     self._log(f"responder {self.tag}: sent back (repeats \"{phrase}\"): {text[:160]}")
                     continue
                 if phrase:
-                    text = drop_repeats(text, recent)
+                    text = drop_repeats(text, recent, short=own)
                     self._log(f"responder {self.tag}: dropped what repeats \"{phrase}\"")
                     if not text:
                         continue
@@ -1738,7 +1888,8 @@ class Responder:
         # through here, and only a line the channel really sent uses up the budget.
         with self.initiative.lock:
             kept, held = self.initiative.admit(messages or [], date, replies_to,
-                                               **({"reserved": True} if reserved else {}))
+                                               **({"reserved": True} if reserved else {}),
+                                               **({"person": self.person} if self.person else {}))
             # Only a party ``reply_ids`` names is answered: a plan job passes its ``reply_to``
             # for the budget but ``{}`` here, so its line to the person is still its own.
             marks = None if reply_ids is None else {p: reply_ids[p] for p in replies_to
@@ -1902,17 +2053,47 @@ class Responder:
                             reply_to=senders)
             result.queued_plan = True
 
+    def _person_line(self, line_id: int | None = None) -> str:
+        """The text of chat line ``line_id``, or of the person's newest line to us ('' when none)."""
+        from .chat_policy import asked_by_person
+
+        try:
+            llms = getattr(self.policy, "llm_tags", None)
+            for m in reversed(self.chat.log.messages()):
+                if (m.id == line_id) if line_id is not None else (
+                        m.frm == "person" and asked_by_person(m, self.tag, llms)):
+                    return str(m.text or "")
+        except (AttributeError, OSError, TypeError):
+            pass
+        return ""
+
     def _take_quiet(self, answer: dict, senders) -> None:
         """The person asked for quiet (``quiet_days`` in an answer to them): no speak turn and no
         own line until then, and for at least initiative.QUIET_MIN_WALL_S real seconds unless the
         person writes again first; replies still go out. ``quiet_days`` 0 lifts it."""
         if "person" not in senders:
             return
-        if answer.get("quiet_days") is None:
-            self.initiative.person_spoke(self._now_date())
-            return
-        until = self.initiative.set_quiet(self._now_date(), answer.get("quiet_days"))
-        self.mark("quiet", days=answer.get("quiet_days"), until=until,
+        days, source = answer.get("quiet_days"), "model"
+        if days is None:
+            # Rehearsal 6 (12-19): the quick session answered "keep it quiet, dont ping me" with
+            # "got it, radio silence" and no quiet_days; nothing held the next own lines. The
+            # person's own words (or our yes to them) are enough.
+            said = " ".join(str(m.get("text") or "") for m in answer.get("messages") or []
+                            if isinstance(m, dict) and str(m.get("to") or "").lower() in
+                            ("person", "player", str(self.person or "").lower()))
+            line = self._person_line()
+            if asked_quiet(line, said):
+                days, source = QUIET_DEFAULT_DAYS, "harness"
+            elif QUIET_LIFT.search(line) and self.initiative.quiet_left(self._now_date()):
+                # "ok no need to keep it quiet anymore": the person asks us to talk again (PR #401
+                # review); the model said nothing about it, so the harness lifts the quiet.
+                days, source = 0, "harness"
+            else:
+                self.initiative.person_spoke(self._now_date())
+                return
+        until = self.initiative.set_quiet(self._now_date(), days)
+        answer = {**answer, "quiet_days": days}
+        self.mark("quiet", days=days, until=until, source=source,
                   wall_s=round(self.initiative.quiet_wall_left()))
         self._log(f"responder {self.tag}: quiet for {answer.get('quiet_days')} game days "
                   f"(and at least {round(self.initiative.quiet_wall_left() / 60)} real minutes)")
@@ -1958,7 +2139,9 @@ class Responder:
                           + f"\n\n{who} wrote to you and is waiting. Answer them now in one or two "
                             "short lines, as the player at the keyboard: an answer, a dodge or a no. "
                             "Reply with the JSON object: {\"messages\": [{\"to\": \"<who>\", "
-                            "\"text\": \"...\"}], \"wants_plan_change\": false}." + focus)
+                            "\"text\": \"...\"}], \"wants_plan_change\": false"
+                          + (QUICK_QUIET_FIELD if self.person and "person" in owed else "")
+                          + "}." + focus)
                 reply = self.quick_session.ask(prompt, deadline_s=deadline_s)
             self._tier_after("quick", reply)
         except BaseException:
@@ -2049,6 +2232,9 @@ class Responder:
         # The newest chat line this prompt shows: a person's line after it was not seen (#363).
         known = self.chat.log.messages()
         shown_id = known[-1].id if known else 0
+        # The game date the prompt is written on: its lines go out after apply(), which took 200
+        # to 470 s in rehearsal 6 (12-19), four to nine game months at that speed.
+        job_date = self._now_date()
         head = (
             f"Planning turn for {self.tag} ({self._date() or 'date unknown'}). Why now:\n- "
             + "\n- ".join(job.reasons)
@@ -2106,7 +2292,15 @@ class Responder:
         # line to whoever asked for the job. Its lines are the country's own (reply_ids={}):
         # none of them is ever taken for the answer the person is owed (#363).
         messages = self._plan_lines_to_person(answer.get("messages"), job, shown_id)
-        result.sent, result.refused = self._send_own(messages, job.reply_to, reply_ids={})
+        messages = self._plan_lines_fresh(messages, job, job_date)
+        # What the job's prompt showed backs its lines, as a speak turn's does (rehearsal 6: its
+        # lines skipped the fact check).
+        facts = self._facts.get("plan")
+        if facts is not None:
+            facts = "\n".join([facts, *(str(r) for r in job.reasons),
+                               *(a.line() for a in job.alerts[:20])])
+        result.sent, result.refused = self._send_own(messages, job.reply_to, reply_ids={},
+                                                     facts=facts)
         for sent in result.sent:
             self._log(f"{self.tag} -> {sent.message.to} (plan job): {sent.message.text}")
         facts = result.applied or (["checked orders, changed nothing"] if calls else
@@ -2114,6 +2308,28 @@ class Responder:
         self.plan_news = facts
         self._report(job, facts)
         return result
+
+    def _plan_lines_fresh(self, messages, job: Job, job_date) -> list:
+        """A plan job's own lines, unless the game moved on more than KEY_MAX_AGE_DAYS since its
+        prompt was written. Rehearsal 6 (12-19): "whole commonwealth jumping in on day one" went
+        to global on 1940-07-24 from a job begun 1939-12-18, and "norway's about to join them" on
+        1941-04-02, after Norway had capitulated (1940-09-19)."""
+        from .chat import _norm
+
+        if not isinstance(messages, list) or not messages:
+            return messages
+        start, now = game_day(job_date), game_day(self._now_date())
+        if start is None or now is None or now - start <= KEY_MAX_AGE_DAYS:
+            return messages
+        replies = {_norm(str(p)) for p in job.reply_to}
+        kept = []
+        for item in messages:
+            if isinstance(item, dict) and _norm(str(item.get("to") or "")) not in replies:
+                self._log(f"responder {self.tag}: plan job line dropped: {now - start} game days "
+                          f"old: {str(item.get('text') or '')[:160]}")
+                continue
+            kept.append(item)
+        return kept
 
     def _plan_lines_to_person(self, messages, job: Job, shown_id: int) -> list:
         """A plan job's messages without its lines to the person, unless the person asked for this
@@ -2377,17 +2593,17 @@ class Responder:
         # A key event about the person's country (a war declared by or on it, or its capitulation;
         # not the front alerts of that war, which come every few days) does not age out until a
         # speak turn has used it, and that turn skips the credits and the month budget (rehearsal
-        # 3, 12-18: GER said nothing at the war on its neighbour nor at its capitulation). Not
-        # while the person asked for quiet.
+        # 3, 12-18: GER said nothing at the war on its neighbour nor at its capitulation). While
+        # the person asked for quiet too: "dont ping me unless its important" (rehearsal 6), and
+        # such an event is; Initiative.due lets one line to them through.
         today = self._now_date()
-        hushed = self.initiative.hushed(today)
-        keep = None if hushed else self._about_person
+        keep = self._about_person
         self.pending_key = baked.collapse_wars(
             fresh(self.pending_key, today, KEY_MAX_AGE_DAYS, keep=keep))[-KEY_KEPT:]
         # A key event among the news (a war between others, a faction join) stays until a speak
         # turn reads it; the rest ages out (#362). Every prompt has the World news meanwhile.
         self.notes = fresh(self.notes, today, NOTE_MAX_AGE_DAYS, keep=important)
-        reserved = [] if hushed else [k for k in self.pending_key if self._about_person(k[1])]
+        reserved = [k for k in self.pending_key if self._about_person(k[1])]
         reasons = (self.initiative.due(today, [baked.dated_text(k, today) for k in self.pending_key],
                                        **({"reserved": True} if reserved else {}))
                    if self._may_speak(reserved=bool(reserved)) else None)
@@ -2483,6 +2699,15 @@ class Responder:
         except (AttributeError, OSError, TypeError):
             return False
 
+    def _person_unanswered(self) -> bool:
+        """A chat turn is under way, or a line from the person waits unread."""
+        if getattr(self, "_in_chat", False):
+            return True
+        try:
+            return any(m.frm == "person" for m in self.chat.wakes(policy=self.policy))
+        except (AttributeError, OSError, TypeError):
+            return False
+
     def _may_rebuild(self, role: str) -> bool:
         """Whether the chat or quick session may be rebuilt for a new game month now (#361): at
         most every REBUILD_MIN_S, not during a chat turn, not while the person waits."""
@@ -2506,6 +2731,11 @@ class Responder:
             busy = self._speak is not None or (self._speak_thread is not None
                                                and self._speak_thread.is_alive())
         if busy:
+            return False
+        if self._person_unanswered():
+            # Rehearsal 6 (12-19): a speak turn began 17 s after "keep it quiet, dont ping me",
+            # while that line was still being answered, and posted to global. The line may be
+            # the very ask for quiet: no speak turn until it is answered.
             return False
         if reserved:
             return True
