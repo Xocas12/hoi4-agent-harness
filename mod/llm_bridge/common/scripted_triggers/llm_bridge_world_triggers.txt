@@ -1,0 +1,38 @@
+# LLM Bridge -- world diplomacy watch: who runs the relations poll, and what a pocket is.
+# Used by scripted_effects/llm_bridge_world.txt (see the header there for the line format).
+#
+#   is_major: COUNTRY scope, documentation/triggers_documentation.md "## is_major"
+#   any_neighbor_country: COUNTRY scope, triggers_documentation.md "## any_neighbor_country"
+#   any_state / all_neighbor_state / any_state_division / is_one_state_island /
+#   is_controlled_by / is_coastal: triggers_documentation.md, the entries of those names
+#   has_war_with, tag: COUNTRY scope, target ROOT (vanilla common/achievements.txt:768 `tag = ROOT`)
+
+# A country whose guarantees, pacts, access and lend-lease the weekly poll walks: the majors and
+# the harness countries' neighbours. Pairs where neither side is watched (two far-off minors) are
+# not polled; the harness countries themselves poll daily (llm_bridge_wd_daily).
+llm_bridge_wd_watched = {
+	OR = {
+		is_major = yes
+		any_neighbor_country = { llm_bridge_is_harness = yes }
+	}
+}
+
+# A pocket of ROOT's divisions: a state ROOT holds, inland, with at least one of ROOT's divisions
+# in it, whose every land neighbour is held by a country at war with ROOT. Only ROOT's own
+# states: a state the enemy still holds with ROOT's divisions in it is a spearhead or a landing
+# under way, not a pocket. Only inland states: a sea landing or paradrop beachhead (Norway, a UK
+# invasion) is a coastal state ringed by the enemy from the day it is taken, and the sea supplies
+# it; so a pocket against a coast (a Dunkirk) is not seen either. State granularity: a pocket
+# smaller than a state ring is not seen. One-state islands are coastal, and left out as well.
+# 1.20 has no supply trigger (no has_army_supply or the like in triggers_documentation.md), so
+# this is the only "cut off" signal a script can read. is_coastal: triggers_documentation.md
+# "## is_coastal" (STATE scope).
+llm_bridge_wd_pocket = {
+	any_state = {
+		is_controlled_by = ROOT
+		is_coastal = no
+		is_one_state_island = no
+		any_state_division = { OWNER = { tag = ROOT } }
+		all_neighbor_state = { CONTROLLER = { has_war_with = ROOT } }
+	}
+}

@@ -43,6 +43,11 @@ on_actions = {
 	on_assume_faction_leadership = { }
 	on_leave_faction = { }
 	on_coup_succeeded = { }
+	# The world diplomacy watch (llm_bridge_world_on_actions.txt); vanilla 1.20 defines each in
+	# 00_on_actions.txt (:560, :591, :917).
+	on_create_faction = { }
+	on_offer_join_faction = { }
+	on_faction_formed = { }
 	# The conference hook of #394 (llm_bridge_on_actions.txt); vanilla 1.20 defines it in
 	# 05_lar, 12_wuw, 14_sea and 16_taog.
 	on_before_peace_conference_start = { }

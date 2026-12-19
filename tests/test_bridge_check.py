@@ -25,6 +25,8 @@ def test_on_actions_the_mod_hooks_are_found_in_the_install():
         "on_release_as_free", "on_release_as_puppet", "on_ruling_party_change", "on_startup",
         "on_state_control_changed", "on_war_relation_added",
         "on_weekly", *track_9b,
+        # the world diplomacy watch (llm_bridge_world_on_actions.txt)
+        "on_create_faction", "on_faction_formed", "on_offer_join_faction",
         # the conference hook of #394
         "on_before_peace_conference_start"])
     assert report.on_actions_missing == []
