@@ -79,10 +79,17 @@ KINDS: dict[str, tuple[str, str]] = {
              r"gone down|folded|collapsed|knocked out",
              r"capitulat|surrender|annex|subject|\bfell\b|fallen"),
     "annex": (r"annexed|annexing|grabbed|grabbing|swallowed|swallowing|gobbled|gobbling|took over|"
-              r"taken over|taking over|absorbed|absorbing|puppeted|occupied|occupying",
+              r"taken over|taking over|absorbed|absorbing|puppeted|occupied|occupying|"
+              # Rehearsal 6 (12-19): "we both carved it up", "they're taking their slice".
+              r"carv\w* (?:\w+ )?up|partitioned|partitioning|split (?:it|them)(?: up)?|"
+              r"(?:took|taking|take|takes|got|getting) (?:their|a|its|his) (?:slice|cut|share)",
+
               r"annex|subject|\btook\b|taken|\blost\b|handed|capitulat|control|puppet"),
     "war": (r"declared|declaring|joined|joining|jumped in|jumping in|entered the war|"
-            r"came in on|got in on",
+            r"came in on|got in on|"
+            # Rehearsal 6 (12-19): "did the soviets just go into poland too?" - "yeah looks like it".
+            r"invade[ds]?|invading|attack(?:ed|ing|s)?|go(?:ne|es)? into|went into|going into|"
+            r"moved into|rolled into|marched into",
             r"\bwar\b|since|declar|join|entered|fighting|faction"),
 }
 _VERBS = {kind: re.compile(rf"\b(?:{verbs})\b", re.I) for kind, (verbs, _b) in KINDS.items()}
@@ -371,6 +378,9 @@ def hedge(text: str) -> str:
 #: after GER declared on the USSR).
 _NEXT = re.compile(
     r"\b(?:next|right behind|(?:coming )?into focus|up next|on deck|lined up|after that|coming for|"
+    # Rehearsal 6 (12-19), to the person, the pact with the USSR just gone and no war yet: "got
+    # some business to handle in the east now".
+    r"business to (?:handle|take care of|attend to)|(?:got|have) (?:plans|work) (?:for|in)|"
     r"going after|(?:gonna|going to|i'?ll|we'?ll) (?:hit|take|attack|invade|go after|deal with|"
     r"turn on)|heading (?:for|into)|turn(?:ing)? (?:east|west|on))\b", re.I)
 #: "next" as a time ("next month") or a place ("next to us"), not a target.
@@ -380,7 +390,7 @@ _NEXT_TO = re.compile(r"next\s+(?:to|door)\b", re.I)
 #: _NEXT phrases that are an act with a subject ("coming for", "going after", "heading into"): with
 #: another country as the subject the act is theirs, not ours (#389 review: "the soviets are coming
 #: for warsaw", "italy is heading into greece now").
-_ACT = re.compile(r"^(?:coming for|going after|gonna|going to|heading|turn)", re.I)
+_ACT = re.compile(r"^(?:coming for|going after|gonna|going to|heading|turn|business|got|have)", re.I)
 #: A first-person subject: the act is ours ("we'll hit", "i'm going after", "let's turn on").
 _WE = re.compile(r"\b(?:we|i|let)(?:['’](?:ll|re|m|ve|d|s))?\b", re.I)
 #: The words between a country and the act that keep it the act's subject: "the soviets are
@@ -465,3 +475,55 @@ def drop_sentences(text: str, sentences) -> str:
     """``text`` without ``sentences`` (as ``plan_talk`` returned them). '' when nothing is left."""
     gone = {s.strip() for s in sentences}
     return " ".join(s.strip() for s in _sentences(text) if s.strip() not in gone).strip()
+
+
+# --- agreeing with what the other player asked (rehearsal 6) -----------------------------------
+
+#: A reply that opens by agreeing: "yeah looks like it", "yep", "they did".
+_AFFIRM = re.compile(r"^\s*(?:yeah|yep|yup|yes|ya|yea|sure|true|right|correct|exactly|looks like it|"
+                     r"seems so|they did|it did|it is|they are|for sure|definitely)\b", re.I)
+_NEGATION = re.compile(r"\b(?:no|not|nah|nope|never|nothing|haven'?t|didn'?t|don'?t|dunno)\b|n['’]t\b",
+                       re.I)
+#: The words a question starts with before its claim: "yo did the soviets just go into poland".
+_ASKING = re.compile(r"^\s*(?:(?:yo|hey|so|and|ok|okay|wait|btw|also|oh|lol|hm+|wow|"
+                     r"did|do|does|is|are|has|have|was|were|u|ya)\b[\s,]*)+", re.I)
+
+
+def premise(question: str) -> str:
+    """The claim a yes/no question carries ("yo did the soviets just go into poland too?" -> "the
+    soviets just go into poland too"), with "you" made "we": the reply speaks for us. '' when the
+    question carries no claim: a hedge ("heard ..."), a modal ("could britain ...")."""
+    parts = [s for s in _sentences(question or "") if "?" in s]
+    if not parts:
+        return ""
+    text = parts[-1].replace("?", " ").strip()
+    text = _ASKING.sub("", text).strip()
+    text = re.sub(r"\byou\b", "we", text, flags=re.I)
+    text = re.sub(r"\byour\b", "our", text, flags=re.I)
+    if not text or _NOT_A_CLAIM.search(text):
+        return ""
+    return text
+
+
+def agreed_premise(reply: str, question: str, facts: str, me: str) -> list[tuple[str, str]]:
+    """The unbacked claims of ``question`` that ``reply`` agrees with: the reply's first sentence
+    says yes ("yeah looks like it"), with no negation in it. Rehearsal 6 (12-19): "yo did the soviets
+    just go into poland too?" got "yeah looks like it. they're taking their slice...", with no
+    Soviet move on Poland in the game; the reply's own words named nobody, so ``unsupported``
+    found nothing to check."""
+    first = next(iter(_sentences(reply or "")), "")
+    if not _AFFIRM.match(first) or _NEGATION.search(first):
+        return []
+    claim = premise(question)
+    return unsupported(claim, facts, me) if claim else []
+
+
+def premise_note(claims: list[tuple[str, str]], question: str) -> str:
+    """The send-back reason for a reply that agreed with an unbacked premise."""
+    return (f'they asked "{question.strip()[:120]}" and you said yes, but nothing you were shown '
+            f'(the State of the war, its Lately elsewhere line, the news) says "{claims[0][0]}" did '
+            "that in this game: say you haven't seen it, or what you did see")
+
+
+#: What goes out instead of a yes nothing backs, when there is no time to ask again.
+UNCONFIRMED = "not sure, haven't seen that myself"

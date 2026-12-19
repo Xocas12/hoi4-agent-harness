@@ -175,6 +175,28 @@ def _common(a: list[str], b: list[str]) -> int:
     return prev[-1]
 
 
+#: A shorter run counts too when it carries this many words that are not filler (rehearsal 6,
+#: 12-19, to global: "...when their supplies are drying up" and two game months later "supplies
+#: are drying up just like i said": a 4-word refrain).
+SHORT_REPEAT_WORDS = 4
+SHORT_REPEAT_CONTENT = 2
+_FILLER = frozenset(
+    "a an the and or but so to of in on at by for from with as is are was were be been being am "
+    "it its it's this that these those there here they them their we us our i me my you your he "
+    "she his her not no do does did have has had just up down out over off all any some more "
+    "very really too also now then still yet if when while than like what who how why which "
+    "i'm we're they're you're it's that's i'll we'll i've we've lol ngl yeah ok".split())
+
+
+def _short_runs(words: list[str], names: set[str]):
+    """The runs of SHORT_REPEAT_WORDS words with SHORT_REPEAT_CONTENT words that are neither
+    filler nor a name or a number."""
+    for i in range(len(words) - SHORT_REPEAT_WORDS + 1):
+        run = tuple(words[i:i + SHORT_REPEAT_WORDS])
+        if sum(w not in _FILLER and w not in names for w in run) >= SHORT_REPEAT_CONTENT:
+            yield run
+
+
 def repeated_phrase(text: str, earlier) -> str | None:
     """What ``text`` repeats from the lines in ``earlier`` (None when nothing): the first phrase of
     REPEAT_WORDS words one of them already used, or an earlier sentence it says again with a word
@@ -188,11 +210,11 @@ def repeated_phrase(text: str, earlier) -> str | None:
     for line in earlier:
         for sentence in _sentences(line):
             words = _words(sentence)
-            seen |= set(_runs(words, names))
+            seen |= set(_runs(words, names)) | set(_short_runs(words, names))
             before.append(words)
     for sentence in _sentences(text):
         words = _words(sentence)
-        for run in _runs(words, names):
+        for run in (*_runs(words, names), *_short_runs(words, names)):
             if run in seen:
                 return " ".join(run)
         for old in before:
@@ -208,3 +230,40 @@ def drop_repeats(text: str, earlier) -> str:
     sentence does)."""
     kept = [s for s in _sentences(text) if repeated_phrase(s, earlier) is None]
     return " ".join(kept)
+
+
+# --- own lines that read as answers (rehearsal 6, 12-19) ------------------------------------------
+#
+# An own line (nobody asked) went to the person opening "yeah the balkans thing went sideways...",
+# as if it answered something; a global line said "supplies are drying up just like i said". A
+# player who speaks first says the thing, without a reply's opener and without quoting themself.
+
+#: A reply's opener at the start of a line nobody asked for.
+_OPENER = re.compile(r"^\s*(?:yeah|yep|yup|yea|nah|nope|true|fair enough|exactly|looks like it)"
+                     r"\b[\s,.!…-]*", re.I)
+#: Quoting oneself: "just like i said", "as i told you".
+_SELF_QUOTE = re.compile(r"[,\s]*\b(?:just )?(?:like|as) i (?:said|told (?:you|ya|u|everyone)|"
+                         r"called it|predicted)\b", re.I)
+
+
+def reply_opener(text: str) -> str | None:
+    """The reply's opener ``text`` starts with ("yeah", "nah", "true"), or None."""
+    m = _OPENER.match(text or "")
+    return m.group(0).strip(" ,.!…-") if m and m.group(0).strip(" ,.!…-") else None
+
+
+def strip_opener(text: str) -> str:
+    """``text`` without its reply's opener, its first letter kept as written."""
+    m = _OPENER.match(text or "")
+    return (text[m.end():] if m else text or "").strip()
+
+
+def self_quote(text: str) -> str | None:
+    """The words of ``text`` that quote the speaker ("just like i said"), or None."""
+    m = _SELF_QUOTE.search(text or "")
+    return m.group(0).strip(" ,") if m else None
+
+
+def drop_self_quote(text: str) -> str:
+    """``text`` without the words that quote the speaker."""
+    return re.sub(r"\s+([.!?…])", r"\1", _SELF_QUOTE.sub("", text or "")).strip()

@@ -109,7 +109,36 @@ RETURN = re.compile(
     r"\b(?:i'?m back|i am back|back again|we'?re back|"
     r"(?:i|we)(?:'ve|'m|'re|'d)?(?:\s+(?:have|had|am|are))?\s+(?:been|kept|keeping|stayed|staying|"
     r"went|gone|was|were)\s+(?:\w+\s+)?quiet|for (?:going|being|staying|keeping) (?:so )?quiet|"
-    r"my silence|breaking (?:my|the) silence|quiet'?s over|done being quiet)\b", re.I)
+    r"my silence|breaking (?:my|the) silence|quiet'?s over|done being quiet|"
+    r"(?:you|u) still there|where(?:'d| did) (?:you|u) go)\b", re.I)
+#: An own line to the person that checks whether they are still there (rehearsal 6, 12-19, chat
+#: id 8, unprompted: "hey, you still there? things went sideways fast."): nobody asked, and a
+#: player who has something to say just says it.
+CHECK_IN = re.compile(r"\b(?:(?:you|u) still (?:there|around|alive|with me)|where(?:'d| did) (?:you|u) go|"
+                      r"anyone (?:there|home))\b", re.I)
+#: The person asking for quiet in their own words (rehearsal 6, chat id 4: "gonna focus for a bit,
+#: keep it quiet, dont ping me unless its important"). The quick session that answered had no
+#: ``quiet_days`` to set, so the harness reads the ask itself (``asked_quiet``).
+QUIET_ASK = re.compile(
+    r"\b(?:keep (?:it )?quiet|(?:be|stay|go) quiet|quiet for a (?:bit|while|sec|minute)|"
+    r"(?:do ?n'?t|do not|no more|stop) (?:ping|message|messag|dm|bother|text|spam|talk|writ)\w*(?: me)?|"
+    r"stop (?:talking|messaging|pinging|writing)|radio silence|leave me alone|shut up|"
+    r"(?:gonna|going to|need to) focus for a (?:bit|while)|going afk|afk for)\b", re.I)
+#: Our own reply that accepts a quiet ("got it, radio silence", "keeping quiet").
+QUIET_ACK = re.compile(
+    r"\b(?:radio silence|keeping (?:it )?quiet|(?:i'?ll|will|gonna) (?:be|stay|keep) quiet|"
+    r"won'?t (?:bother|ping|message|dm) (?:you|ya|u)|(?:i'?ll|will) leave you (?:to it|be|alone))\b",
+    re.I)
+#: The game days a quiet the harness read from the person's words lasts (QUIET_MIN_WALL_S holds
+#: whatever the speed).
+QUIET_DEFAULT_DAYS = 30
+
+
+def asked_quiet(asked: str = "", answer: str = "") -> bool:
+    """Whether the person's line ``asked`` asks for quiet, or our ``answer`` to it accepts one.
+    A question ("can you keep it quiet?" stays an ask) counts too; "is it quiet over there?" does
+    not match at all."""
+    return bool(QUIET_ASK.search(asked or "") or QUIET_ACK.search(answer or ""))
 
 
 def talk(level: str | None) -> tuple[dict, dict]:
@@ -376,8 +405,17 @@ class Initiative:
         for quiet: None."""
         key = list(key)
         regular = self.check_due(date)
-        if not (key or regular) or self.hushed(date):
+        if not (key or regular):
             return None
+        hushed = self.quiet_reason(date)
+        if hushed:
+            # Rehearsal 6 (12-19): "dont ping me unless its important". A key event about the
+            # person's own country (a war on it, its capitulation) is that; nothing else is.
+            if not (reserved and key) or not self.turn_allowed(gap=False):
+                return None
+            return key + [f"{hushed}, unless it is important: this event touches their own "
+                          "country, so you may write ONE short line to them about it, or nothing; "
+                          "nothing else, and nothing to global"]
         if reserved and key:
             if not self.turn_allowed(gap=False):
                 return None
@@ -419,7 +457,9 @@ class Initiative:
             quiet = self.quiet_reason(date)
             back = self.after_quiet(date)
             if quiet:
-                room = 0
+                # A reserved turn (a key event about the person's own country) may say one line
+                # to them: "unless its important" (rehearsal 6). Nothing to anyone else.
+                room = 1 if reserved else 0
                 why = quiet
             elif reserved:
                 room = max(1, min(self.per_turn, self.month_left(date)))
@@ -446,7 +486,7 @@ class Initiative:
                                     f"the person asked you to be quiet on {back} and has not "
                                     "written since: don't announce you're back or mention the "
                                     "quiet; just say what you have to say, or nothing"))
-                elif room > 0:
+                elif room > 0 and (not quiet or _norm(to) == "person"):
                     kept.append(item)
                     room -= 1
                 else:
