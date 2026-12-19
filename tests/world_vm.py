@@ -245,6 +245,9 @@ class World:
             return other.tag in this.naps
         if key == "has_war_with":
             return other.tag in this.wars
+        if key == "has_war_together_with":
+            # On one side of a war: a common enemy, and not at war with each other.
+            return other is not this and bool(this.wars & other.wars) and other.tag not in this.wars
         if key == "is_in_faction_with":
             return other is not this and this.leader is not None and this.leader == other.leader
         if key == "tag":
@@ -264,7 +267,8 @@ class World:
             return self._all(ctx, value)
         if key in ("is_guaranteed_by", "has_guaranteed", "gives_military_access_to",
                    "has_military_access_to", "is_lend_leasing", "has_non_aggression_pact_with",
-                   "has_war_with", "is_in_faction_with", "tag", "is_controlled_by"):
+                   "has_war_with", "has_war_together_with", "is_in_faction_with", "tag",
+                   "is_controlled_by"):
             return self._country_rel(ctx, key, value)
         if key == "has_country_flag":
             return self._flag(ctx, value) in this.flags
@@ -301,6 +305,8 @@ class World:
             return this.harness == yes
         if key == "is_one_state_island":
             return this.one_state_island == yes
+        if key == "any_country":
+            return any(self._all(self._enter(ctx, c), value) for c in list(self.countries.values()))
         if key == "any_neighbor_country":
             return any(self._all(self._enter(ctx, self.countries[t]), value) for t in sorted(this.neighbours)
                        if t in self.countries)
