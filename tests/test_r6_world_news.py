@@ -1,7 +1,7 @@
 """#398. Rehearsal 6 (12-19, GER the LLM, a person as HAI, 1939-08-20 -> 1942-01-04): what GER was told
 of the world, and of its own diplomacy, when the person asked about it.
 
-tests/fixtures/r6_world/game.log is every ``diplo``, ``event``, ``declare``, ``evt`` and ``ctl``
+tests/fixtures/r6_world/rehearsal6_game_log.txt is every ``diplo``, ``event``, ``declare``, ``evt`` and ``ctl``
 line of that run's game.log, copied word for word (C:/dev/hoi4-rehearse/rehearsal6-copy). The
 replay feeds it through Perception.feed as the live run did and renders the World news section
 as of the day the person asked.
@@ -33,7 +33,7 @@ from hoi4_harness import perception as P
 from hoi4_harness import world_news
 from test_391_world_news import _events
 
-LOG = Path(__file__).parent / "fixtures" / "r6_world" / "game.log"
+LOG = Path(__file__).parent / "fixtures" / "r6_world" / "rehearsal6_game_log.txt"
 _DAY = re.compile(r"^\[[^\]]*\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})")
 
 
