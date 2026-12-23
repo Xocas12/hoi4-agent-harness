@@ -377,9 +377,14 @@ llm_bridge_wd_encircled_check = {
 # The filter has to be per conference, not per pair: rehearsal 6 (12-19) printed "k=peace
 # tag=ITA other=GRE" beside GER's own kinds 34/35 for the same conference (1941.02.19, game.log
 # 63036-63042), because the ITA-GRE pair has no harness country in it. A loser is left out when a
-# harness country is still at war with it, or when the kind 39/34 handler flagged it
-# (llmb_pc_harness, llm_bridge_on_actions.txt): the hooks' order is not documented, so both.
-# any_country: triggers_documentation.md:1341; has_war_with: :5100.
+# harness country is still at war with it on the winner's side, or when the kind 39/34 handler
+# flagged it (llmb_pc_harness, llm_bridge_on_actions.txt): the hooks' order is not documented, so
+# both. The winner's side matters (review of #399): GER at war with SOV must not hide a JAP-SOV
+# conference of a separate war, which GER is not in and hears of only from this line.
+# When neither holds (the war gone by _started and no kind 39) the line still prints; the
+# harness folds it into the same conference item as kinds 34/35 (world_news._conference, by
+# loser and day), so it is one item either way.
+# any_country: triggers_documentation.md:1341; has_war_with: :5100; has_war_together_with: :5091.
 # VERIFY LIVE: a conference GER is a winner in prints kinds 34/35 and no k=peace line.
 
 llm_bridge_wd_peace_started = {
@@ -390,7 +395,7 @@ llm_bridge_wd_peace_started = {
 				NOT = { llm_bridge_is_harness = yes }
 				NOT = { has_country_flag = llmb_wd_peace }
 				NOT = { has_country_flag = llmb_pc_harness }
-				NOT = { any_country = { llm_bridge_is_harness = yes has_war_with = PREV } }
+				NOT = { any_country = { llm_bridge_is_harness = yes has_war_with = PREV has_war_together_with = ROOT } }
 			}
 		}
 		FROM = { set_country_flag = llmb_wd_peace }

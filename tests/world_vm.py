@@ -75,6 +75,10 @@ class World:
         self.day = 0
         #: Global flags and the day each was set (has_global_flag's ``days`` reads the age).
         self.global_flags: dict[str, int] = {}
+        #: Which war each warring pair is in (``war(..., name=)``): has_war_together_with is "on
+        #: the same side of a war" (triggers_documentation.md:5091), so two separate wars on one
+        #: enemy are not together. Unnamed wars are all one war, the old model.
+        self.war_names: dict[frozenset, str] = {}
 
     # --- the world ---------------------------------------------------------------------------
 
@@ -86,9 +90,10 @@ class World:
         self.countries[a].neighbours.add(b)
         self.countries[b].neighbours.add(a)
 
-    def war(self, a: str, b: str) -> None:
+    def war(self, a: str, b: str, name: str = "") -> None:
         self.countries[a].wars.add(b)
         self.countries[b].wars.add(a)
+        self.war_names[frozenset((a, b))] = name
 
     def peace(self, a: str, b: str) -> None:
         self.countries[a].wars.discard(b)
@@ -246,8 +251,11 @@ class World:
         if key == "has_war_with":
             return other.tag in this.wars
         if key == "has_war_together_with":
-            # On one side of a war: a common enemy, and not at war with each other.
-            return other is not this and bool(this.wars & other.wars) and other.tag not in this.wars
+            # On one side of one war: a common enemy in the same war, not at war with each other.
+            names = self.war_names
+            return other is not this and other.tag not in this.wars and any(
+                names.get(frozenset((this.tag, e)), "") == names.get(frozenset((other.tag, e)), "")
+                for e in this.wars & other.wars)
         if key == "is_in_faction_with":
             return other is not this and this.leader is not None and this.leader == other.leader
         if key == "tag":

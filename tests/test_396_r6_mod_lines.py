@@ -322,3 +322,62 @@ def test_396_the_kind_39_comment_says_what_rehearsal_6_measured():
     # The counter stays outside the filter: the pcn line counts every call.
     body = text.split("on_before_peace_conference_start = {")[1]
     assert body.index("add_to_variable = { global.llmb_pc_before = 1 }") < body.index("if = {")
+
+
+# --- review of #399 -----------------------------------------------------------------------------
+
+def test_396_a_separate_war_of_the_harness_country_with_the_loser_does_not_hide_the_conference():
+    """Clause 2, review of #399: GER at war with SOV must not hide a JAP-SOV conference of another
+    war. Only a harness country on the winner's side (or the kind 39/34 flag) leaves it out."""
+    w = _world()
+    w.add("JAP", major=True)
+    w.war("GER", "SOV", "barbarossa")
+    w.war("JAP", "SOV", "manchuria")
+    w.fire("on_peaceconference_started", "JAP", "SOV")
+    w.fire("on_peaceconference_ended", "JAP", "SOV")
+    assert _diplo(w) == ["LLMB|v5|diplo|k=peace|tag=JAP|other=SOV|on=1",
+                         "LLMB|v5|diplo|k=peace|tag=JAP|other=SOV|on=0"]
+    # One war, GER and JAP on its one side: GER is in that conference, no world line.
+    w = _world()
+    w.add("JAP", major=True)
+    w.war("GER", "SOV", "barbarossa")
+    w.war("JAP", "SOV", "barbarossa")
+    w.fire("on_peaceconference_started", "JAP", "SOV")
+    w.fire("on_peaceconference_ended", "JAP", "SOV")
+    assert _diplo(w) == [] and w.unknown == []
+
+
+def test_396_a_world_peace_line_that_slips_through_is_one_conference_item_with_kind_34():
+    """Review of #399: when the GER-GRE war is gone by _started and kind 39 did not fire, the mod
+    still prints ITA-GRE (rehearsal 6 game.log 63036-63042 order: 39, the world line, then 34).
+    The harness folds it and GER's kinds 34/35 into one conference item over GRE."""
+    w = _world()
+    w.fire("on_peaceconference_started", "ITA", "GRE")
+    assert _diplo(w) == ["LLMB|v5|diplo|k=peace|tag=ITA|other=GRE|on=1"]
+    feed = world_news.WorldNews("GER")
+    stamp = "[03:25:00][1941.02.19.01]: "
+    for line in ("LLMB|v5|diplo|k=peace|tag=ITA|other=GRE|on=1",
+                 "LLMB|v5|evt|tag=GER|other=GRE|kind=34|detail=started",
+                 "LLMB|v5|evt|tag=GER|other=GRE|kind=35|detail=ended",
+                 "LLMB|v5|diplo|k=peace|tag=ITA|other=GRE|on=0"):
+        feed.line(stamp + line)
+    peace = [it for it in feed.items.values() if it.kind == "peace"]
+    assert len(peace) == 1, [it.text for it in peace]
+    assert peace[0].text.startswith("peace conference over GRE: winners ITA, you")
+
+
+def test_396_the_harness_reads_ally_and_why():
+    """Review of #399: nothing read the new fields. A pact the mod marks ally=1 is no news (even
+    when the lines alone cannot tell the two are allies), and a guarantee ended by war says so."""
+    stamp = "[03:25:00][1939.09.03.01]: "
+    feed = world_news.WorldNews("GER")
+    assert feed.line(stamp + "LLMB|v5|diplo|k=nap|tag=FRA|other=POL|on=1|ally=1") == []
+    assert feed.line(stamp + "LLMB|v5|diplo|k=nap|tag=FRA|other=POL|on=0") == []
+    got = feed.line(stamp + "LLMB|v5|diplo|k=nap|tag=SOV|other=YUG|on=1")
+    assert [it.text for it in got] == ["SOV and YUG signed a non-aggression pact"]
+    got = feed.line(stamp + "LLMB|v5|diplo|k=guarantee|tag=ENG|other=GRE|on=0|why=war")
+    assert [it.text for it in got] == ["ENG's guarantee of GRE ended: ENG is at war with GRE"]
+    got = feed.line(stamp + "LLMB|v5|diplo|k=guarantee|tag=GER|other=ROM|on=0|why=war")
+    assert [it.text for it in got] == ["your guarantee of ROM ended: you are at war with ROM"]
+    assert world_news.note_text(stamp + "LLMB|v5|diplo|k=nap|tag=GER|other=BUL|on=1|ally=1", "GER") is None
+    assert world_news.note_text(stamp + "LLMB|v5|diplo|k=nap|tag=GER|other=BUL|on=1", "GER")
