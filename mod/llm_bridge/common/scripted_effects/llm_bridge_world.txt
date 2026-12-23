@@ -9,8 +9,10 @@
 #   k=faction_leave   tag left the faction led by other                        on=0
 #   k=faction_create  tag now leads a faction of its own, no other: on=1; its faction was
 #                     dissolved (it leads none and is in none): on=0 (docs/llmb-diplo.md)
-#   k=guarantee       tag guarantees other's independence (on=0: no longer)
-#   k=nap             tag and other signed a non-aggression pact (on=0: it ended)
+#   k=guarantee       tag guarantees other's independence (on=0: no longer; why=war when other
+#                     is at war with tag; not printed when other joined tag's faction)
+#   k=nap             tag and other signed a non-aggression pact (on=0: it ended); ally=1 when
+#                     the two were already in one faction or at war together
 #   k=access          tag has military access through other (on=0: lost it)
 #   k=lendlease       tag lend-leases to other (on=0: stopped)
 #   k=peace           tag (a winner) and other (a loser) at a peace conference: on=1 opened,
@@ -210,7 +212,7 @@ llm_bridge_wd_relations = {
 		else_if = {
 			limit = { has_country_flag = llmb_wd_gu@ROOT NOT = { is_guaranteed_by = ROOT } }
 			clr_country_flag = llmb_wd_gu@ROOT
-			log = "LLMB|v5|diplo|k=guarantee|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=0"
+			llm_bridge_wd_guarantee_off = yes
 		}
 		# THIS guarantees ROOT.
 		if = {
@@ -224,7 +226,7 @@ llm_bridge_wd_relations = {
 		else_if = {
 			limit = { ROOT = { has_country_flag = llmb_wd_gu@PREV NOT = { is_guaranteed_by = PREV } } }
 			ROOT = { clr_country_flag = llmb_wd_gu@PREV }
-			log = "LLMB|v5|diplo|k=guarantee|tag=[THIS.GetTag]|other=[ROOT.GetTag]|on=0"
+			ROOT = { llm_bridge_wd_guarantee_off = yes }
 		}
 		# ROOT has military access through THIS.
 		if = {
@@ -291,7 +293,18 @@ llm_bridge_wd_relations = {
 			}
 			set_country_flag = llmb_wd_nap@ROOT
 			ROOT = { set_country_flag = llmb_wd_nap@PREV }
+			# ally=1: the two are already on the same side (one faction, or at war together), so
+			# the pact adds nothing. Rehearsal 6 (12-19): FRA-POL on 1939.09.03, ENG-GRE and
+			# FRA-GRE on 1940.10.14, YUG-GRE, GER-BUL a day after BUL joined the Axis.
+			# is_in_faction_with: triggers_documentation.md:5773; has_war_together_with: :5091.
 			if = {
+				limit = {
+					ROOT = { has_country_flag = llmb_wd_base }
+					OR = { is_in_faction_with = ROOT has_war_together_with = ROOT }
+				}
+				log = "LLMB|v5|diplo|k=nap|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=1|ally=1"
+			}
+			else_if = {
 				limit = { ROOT = { has_country_flag = llmb_wd_base } }
 				log = "LLMB|v5|diplo|k=nap|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=1"
 			}
@@ -310,6 +323,28 @@ llm_bridge_wd_relations = {
 		}
 	}
 	set_country_flag = llmb_wd_base
+}
+
+# A guarantee that ended, in the guaranteed country's scope (THIS) with the guarantor as PREV:
+# called from both directions of the pass above. Rehearsal 6 (12-19): every one of its seven
+# "guarantee on=0" lines (ENG and FRA of POL 1939.09.03, FRA of ROM, ENG of NOR, DEN, HOL, BEL)
+# came within a week of the guaranteed country joining a faction, never from a guarantor walking
+# away; the harness read "ENG's guarantee of POL ended" the day POL became ENG's ally.
+#   - Joined the guarantor's own faction: the faction_join line already says it, nothing printed.
+#   - At war with the guarantor: why=war.
+#   - Anything else (it joined the other side, or the guarantee was really withdrawn): the bare
+#     line.
+# A watched country is polled weekly (llm_bridge_world_on_actions.txt on_weekly), so its lines
+# carry the poll's date, up to six days after the change; the harness country's own are daily.
+llm_bridge_wd_guarantee_off = {
+	if = {
+		limit = { NOT = { is_in_faction_with = PREV } has_war_with = PREV }
+		log = "LLMB|v5|diplo|k=guarantee|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=0|why=war"
+	}
+	else_if = {
+		limit = { NOT = { is_in_faction_with = PREV } }
+		log = "LLMB|v5|diplo|k=guarantee|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=0"
+	}
 }
 
 # --- pockets: a harness country's own divisions cut off ---------------------------------------
@@ -338,12 +373,30 @@ llm_bridge_wd_encircled_check = {
 # llmb_wd_peace on the loser while its conference runs. A pair with a harness country in it is
 # left to evt kinds 34/35 (llm_bridge_on_actions.txt, #394), which the harness already reads as
 # the same "peace conference began" item: printing it here too would show it twice.
+#
+# The filter has to be per conference, not per pair: rehearsal 6 (12-19) printed "k=peace
+# tag=ITA other=GRE" beside GER's own kinds 34/35 for the same conference (1941.02.19, game.log
+# 63036-63042), because the ITA-GRE pair has no harness country in it. A loser is left out when a
+# harness country is still at war with it on the winner's side, or when the kind 39/34 handler
+# flagged it (llmb_pc_harness, llm_bridge_on_actions.txt): the hooks' order is not documented, so
+# both. The winner's side matters (review of #399): GER at war with SOV must not hide a JAP-SOV
+# conference of a separate war, which GER is not in and hears of only from this line.
+# When neither holds (the war gone by _started and no kind 39) the line still prints; the
+# harness folds it into the same conference item as kinds 34/35 (world_news._conference, by
+# loser and day), so it is one item either way.
+# any_country: triggers_documentation.md:1341; has_war_with: :5100; has_war_together_with: :5091.
+# VERIFY LIVE: a conference GER is a winner in prints kinds 34/35 and no k=peace line.
 
 llm_bridge_wd_peace_started = {
 	if = {
 		limit = {
 			NOT = { llm_bridge_is_harness = yes }
-			FROM = { NOT = { llm_bridge_is_harness = yes } NOT = { has_country_flag = llmb_wd_peace } }
+			FROM = {
+				NOT = { llm_bridge_is_harness = yes }
+				NOT = { has_country_flag = llmb_wd_peace }
+				NOT = { has_country_flag = llmb_pc_harness }
+				NOT = { any_country = { llm_bridge_is_harness = yes has_war_with = PREV has_war_together_with = ROOT } }
+			}
 		}
 		FROM = { set_country_flag = llmb_wd_peace }
 		log = "LLMB|v5|diplo|k=peace|tag=[ROOT.GetTag]|other=[FROM.GetTag]|on=1"

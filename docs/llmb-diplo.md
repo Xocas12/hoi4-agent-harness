@@ -21,6 +21,14 @@ LLMB|v5|diplo|k=<kind>|tag=<X>|other=<Y>|on=<0 or 1>
 - Optional `for=<TAG>`: when present, only the harness country named reads the line (the
   `declare` line's convention for a mod with several AI countries). Leave it out when every
   harness country should hear it.
+- Optional `why=war` on a `guarantee` line with `on=0`: the guaranteed country is at war with
+  the guarantor, so the guarantee is void. A guarantee that ends because the guaranteed country
+  joined the guarantor's faction prints no line (the `faction_join` line says it; rehearsal 6,
+  #396). A bare `on=0` is any other ending.
+- Optional `ally=1` on a `nap` line with `on=1`: the two were already in one faction or at war
+  together when the pact was seen, so it changes nothing (FRA-POL on 1939.09.03, #396).
+- Lines from a watched country's weekly poll carry the poll's date, up to six days after the
+  change; the harness country's own relations are polled daily.
 - Any other field (`detail=...`) is ignored. A field the game left unexpanded (`[FROM.GetTag]`) is
   treated as missing.
 - The engine's own `[HH:MM:SS][Y.M.D.H]: ` stamp in front gives the game day; no `date=` field

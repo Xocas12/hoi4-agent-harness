@@ -191,6 +191,9 @@ class Item:
     state: bool = False
     #: A relation's line said it started (``on=1``) or ended (``on=0``).
     on: bool = True
+    #: A ``nap`` line the mod marked ``ally=1``: the two were already on one side (#396), so the
+    #: pact is no news (``WorldNews._judge``, ``note_text``).
+    ally: bool = False
 
 
 def _iso(y, m, d) -> str:
@@ -413,6 +416,9 @@ def parse(line: str, me: str, events=None) -> list[Item]:
             **{"is": "are" if a == me else "is", "has": "have" if a == me else "has"})
         if f.get("k") == "faction_create" and b and on:
             text += f" with {_who(b, me)}"
+        # why=war (#396): the guaranteed country is at war with the guarantor.
+        if f.get("k") == "guarantee" and not on and f.get("why") == "war" and b:
+            text += f": {_who(a, me)} {'are' if a == me else 'is'} at war with {_who(b, me)}"
         group, k = what[2], f.get("k")
         rank = _DIPLO_RANK[group]
         mine = me in (a, b)
@@ -432,7 +438,7 @@ def parse(line: str, me: str, events=None) -> list[Item]:
         # A join and a leave of one pair are one relation: its latest line replaces the other.
         key = f"join|{a}|{b}" if k in ("faction_join", "faction_leave") else f"diplo|{k}|{a}|{b}"
         return [Item(day, group, text, rank, key, (a, b) if b else (a,), state=True,
-                     on=on and k != "faction_leave")]
+                     on=on and k != "faction_leave", ally=k == "nap" and on and f.get("ally") == "1")]
     if kind != "evt":
         return []
     b, code = f.get("other", "").upper(), f.get("kind", "")
@@ -475,6 +481,8 @@ def note_text(line: str, me: str, events=None) -> str | None:
         return None
     if m["k"] == "evt" and items[0].kind != "government":
         return None                     # the old reader's (baked._WAR_KINDS, peace.py)
+    if items[0].ally:
+        return None                     # a pact between allies is no news (#396 ally=1)
     return items[0].text
 
 
@@ -627,7 +635,8 @@ class WorldNews:
         at war with GER on 1939-09-03, BUL the day it joined GER's faction); a guarantee ended by
         the guarantor going to war beside the guaranteed country says so."""
         if it.key.startswith("diplo|nap|") and len(it.tags) == 2:
-            if it.on and self._allied(*it.tags) and not self._guaranteed(*it.tags, it.day):
+            # The mod's ally=1 is the game's own answer; the lines' guess covers older logs.
+            if it.on and (it.ally or self._allied(*it.tags)) and not self._guaranteed(*it.tags, it.day):
                 self._muted.add(it.key)
                 return None
             if not it.on and it.key in self._muted:
@@ -635,7 +644,7 @@ class WorldNews:
                 return None
         if it.key.startswith("diplo|guarantee|") and not it.on and len(it.tags) == 2:
             a, b = it.tags
-            if self._enemies(a) & self._enemies(b):
+            if self._enemies(a) & self._enemies(b) and ": " not in it.text:
                 it.text += (f": {_who(a, self.tag)} {'are' if a == self.tag else 'is'} at war on "
                             f"{_whose(b, self.tag)} side")
         return it

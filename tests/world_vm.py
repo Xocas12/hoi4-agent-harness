@@ -75,6 +75,10 @@ class World:
         self.day = 0
         #: Global flags and the day each was set (has_global_flag's ``days`` reads the age).
         self.global_flags: dict[str, int] = {}
+        #: Which war each warring pair is in (``war(..., name=)``): has_war_together_with is "on
+        #: the same side of a war" (triggers_documentation.md:5091), so two separate wars on one
+        #: enemy are not together. Unnamed wars are all one war, the old model.
+        self.war_names: dict[frozenset, str] = {}
 
     # --- the world ---------------------------------------------------------------------------
 
@@ -86,9 +90,10 @@ class World:
         self.countries[a].neighbours.add(b)
         self.countries[b].neighbours.add(a)
 
-    def war(self, a: str, b: str) -> None:
+    def war(self, a: str, b: str, name: str = "") -> None:
         self.countries[a].wars.add(b)
         self.countries[b].wars.add(a)
+        self.war_names[frozenset((a, b))] = name
 
     def peace(self, a: str, b: str) -> None:
         self.countries[a].wars.discard(b)
@@ -245,6 +250,12 @@ class World:
             return other.tag in this.naps
         if key == "has_war_with":
             return other.tag in this.wars
+        if key == "has_war_together_with":
+            # On one side of one war: a common enemy in the same war, not at war with each other.
+            names = self.war_names
+            return other is not this and other.tag not in this.wars and any(
+                names.get(frozenset((this.tag, e)), "") == names.get(frozenset((other.tag, e)), "")
+                for e in this.wars & other.wars)
         if key == "is_in_faction_with":
             return other is not this and this.leader is not None and this.leader == other.leader
         if key == "tag":
@@ -264,7 +275,8 @@ class World:
             return self._all(ctx, value)
         if key in ("is_guaranteed_by", "has_guaranteed", "gives_military_access_to",
                    "has_military_access_to", "is_lend_leasing", "has_non_aggression_pact_with",
-                   "has_war_with", "is_in_faction_with", "tag", "is_controlled_by"):
+                   "has_war_with", "has_war_together_with", "is_in_faction_with", "tag",
+                   "is_controlled_by"):
             return self._country_rel(ctx, key, value)
         if key == "has_country_flag":
             return self._flag(ctx, value) in this.flags
@@ -301,6 +313,8 @@ class World:
             return this.harness == yes
         if key == "is_one_state_island":
             return this.one_state_island == yes
+        if key == "any_country":
+            return any(self._all(self._enter(ctx, c), value) for c in list(self.countries.values()))
         if key == "any_neighbor_country":
             return any(self._all(self._enter(ctx, self.countries[t]), value) for t in sorted(this.neighbours)
                        if t in self.countries)
