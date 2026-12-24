@@ -1,0 +1,9 @@
+l_english:
+ FIN_council_category: "The Council"
+ FIN_council_category_desc: "The council's mood is §Y[?FIN_council_mood|.0]§!."
+ FIN_hold_a_vote: "Hold a Vote"
+ FIN_council_support_text: "Support: [?FIN_council_support|.0] of [?FIN_council_seats]"
+ FIN_call_session_button: "Call a session"
+ FIN_member_pick_tt: "Pick [THIS.GetName]"
+ FIN_reform_text: "Reform: [?FIN_reform_stage]"
+ fin_reform_inlay.fin_push_reform: "Push the reform"
