@@ -270,3 +270,84 @@ def self_quote(text: str) -> str | None:
 def drop_self_quote(text: str) -> str:
     """``text`` without the words that quote the speaker."""
     return re.sub(r"\s+([.!?…])", r"\1", _SELF_QUOTE.sub("", text or "")).strip()
+
+
+# --- a person's phrasing (rehearsal 7, 12-24) --------------------------------------------------------
+#
+# GER's replies read like a feed reader: "on my news" or "my news has" in most of them, "not that
+# i've seen" opening four in a row, ISO dates ("ended back in december (1940-12-07)", "ending on
+# 1941-09-15") and "you lot" to the one person. ``humanize`` rewrites what a player would never type;
+# ``vary_opener`` swaps a stock hedge that one of the sender's last lines already opened with.
+
+_MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august",
+                "september", "october", "november", "december")
+_ISO = re.compile(r"(?P<pre>\b(?:on|dated)\s+)?\(?\b(?P<y>1[89]\d\d)-(?P<m>\d\d)-(?P<d>\d\d)\b\)?")
+_NEWS_WORDS = (
+    (re.compile(r"\b(?:nothing|no\s+\w+(?:\s+\w+)?)\s+(?:on|in)\s+my\s+news\b", re.I), None),
+    (re.compile(r"\bmy news (?:has|shows) me\b", re.I), "i've been"),
+    (re.compile(r"\bmy news (only )?(?:has|shows|says)\b", re.I), r"i've \1seen"),
+    (re.compile(r"\b(?:the )?only (\w+ )?thing (?:i've got |i have )?(?:on|in) my news is\b", re.I),
+     r"only \1thing i've seen is"),
+    (re.compile(r"(,?)\s*\b(?:on|in|from) my news\b(,?)", re.I),
+     lambda m: "," if m.group(1) or m.group(2) else ""),
+)
+_MY_NEWS = re.compile(r"\s+(?:on|in)\s+my\s+news\b", re.I)
+_YOU_LOT = re.compile(r"\byou lot\b", re.I)
+#: A stock hedge a reply opens with.
+STOCK_OPENER = re.compile(r"^\s*(?:not that i(?:'ve| have) seen|not that i can see|nothing (?:new )?that "
+                          r"i(?:'ve| have) seen|nothing on my end|haven'?t seen (?:anything|that))\b"
+                          r"[\s,.;:!…-]*", re.I)
+_OPENERS = ("nope", "no", "don't think so", "haven't seen it", "nah")
+
+
+def _when(y: str, m: str, d: str, today: str | None) -> str:
+    try:
+        month, day = _MONTH_NAMES[int(m) - 1], int(d)
+    except (ValueError, IndexError):
+        return f"{y}-{m}-{d}"
+    part = "early" if day <= 10 else "mid" if day <= 20 else "late"
+    year = f" {y}" if today and str(today)[:4] != y else ""
+    return f"{part} {month}{year}"
+
+
+def human_dates(text: str, today: str | None = None) -> str:
+    """ISO dates as a player says them: "early december", "mid september 1940". A date in
+    brackets right after its month ("back in december (1940-12-07)") is dropped."""
+    def one(m: re.Match) -> str:
+        whole = m.group(0)
+        month = _MONTH_NAMES[int(m["m"]) - 1] if 1 <= int(m["m"]) <= 12 else ""
+        if whole.lstrip().startswith("(") or whole.rstrip().endswith(")"):
+            before = text[max(0, m.start() - 30):m.start()].lower()
+            if month and month in before:
+                return ""
+        return _when(m["y"], m["m"], m["d"], today)
+
+    out = _ISO.sub(one, text or "")
+    return re.sub(r"\s+([.,;!?])", r"\1", re.sub(r"  +", " ", out)).strip()
+
+
+def humanize(text: str, today: str | None = None, to_one: bool = True) -> str:
+    """``text`` without what a player would not type in chat: ISO dates, "on my news", and "you
+    lot" to one reader (``to_one``)."""
+    out = human_dates(text, today)
+    for pattern, repl in _NEWS_WORDS:
+        if repl is None:
+            out = pattern.sub(lambda m: _MY_NEWS.sub("", m.group(0)), out)
+        else:
+            out = pattern.sub(repl, out)
+    if to_one:
+        out = _YOU_LOT.sub("you", out)
+    out = re.sub(r"\s+([.,;!?])", r"\1", re.sub(r"\s{2,}", " ", out)).strip()
+    out = re.sub(r"^[,;]\s*", "", out)
+    return out
+
+
+def vary_opener(text: str, recent) -> str:
+    """``text`` with its stock hedge opener ("not that i've seen") swapped when one of ``recent``
+    (the sender's last lines) opened with one too."""
+    m = STOCK_OPENER.match(text or "")
+    if not m or not any(STOCK_OPENER.match(r or "") for r in list(recent or ())[-4:]):
+        return text
+    rest = text[m.end():].strip()
+    word = _OPENERS[len(list(recent or ())) % len(_OPENERS)]
+    return f"{word}. {rest}" if rest else word

@@ -121,7 +121,7 @@ def test_the_map_is_grouped_own_first_largest_first_and_capped_at_five_names(tmp
     assert section[0] == ("You took 120 state(s) from SOV: State301(301), State302(302), State303(303), "
                           "State304(304), State305(305) (+115)")
     assert section[1].startswith("Lost 20 to SOV: State220(220)")
-    assert section[2].startswith("Elsewhere: JAP took 60 from CHI: State840(840)")
+    assert section[2].startswith("Elsewhere: 60 state(s) went from CHI to JAP: State840(840)")
 
 
 def test_the_cursor_moves_and_the_next_prompt_shows_only_what_is_new(tmp_path):

@@ -225,7 +225,9 @@ def map_lines(net: Mapping[int, tuple[str, str]], me: str, labels: Mapping[int, 
         elif frm == me:
             out.append(f"Lost {len(ids)} to {to}: {named}{more}")
         else:
-            out.append(f"Elsewhere: {to} took {len(ids)} from {frm}: {named}{more}")
+            # Not "took": the map does not say whether they fought for it (rehearsal 7: two
+            # allies handing states over read as a war between them).
+            out.append(f"Elsewhere: {len(ids)} state(s) went from {frm} to {to}: {named}{more}")
     return out
 
 
