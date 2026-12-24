@@ -123,6 +123,10 @@
   [
    112,
    "faction_detail.set_faction_rule"
+  ],
+  [
+   119,
+   "surface_probe.surface_probe"
   ]
  ],
  "routes": {
