@@ -54,6 +54,14 @@ from pathlib import Path
 from . import hooks
 from .modcontext.catalog import PRESSABLE_KINDS, TARGET, SurfaceItem
 
+#: The order kinds the op carries live. Empty until the live install runs :func:`install` after
+#: ``mb_ops.install_live`` (baked.py / live_setup, outside this module): without the press tree
+#: and the row table a live press cannot encode, and a kind marked Live would be promised "within
+#: a second or two" and then fall back to the next launch (#349). Wiring that call makes this
+#: ``(ORDER, *ALIASES)``, with a normaliser that writes an alias's old arguments as ``item``.
+ROUTES: tuple[str, ...] = ()
+#: What ROUTES becomes once the install is wired.
+LIVE_KINDS: tuple[str, ...] = ("press", "take_decision", "click_gui_button")
 #: The op's name in this module's LIVE_OPS, and as mb_ops numbers and names it.
 OP = "surface"
 OP_NAME = "surface_ops.surface"
@@ -243,10 +251,12 @@ _BLOCKS = re.compile(r"([^\s{}=]+)\s*=\s*\{|\{|\}")
 _VAR_TARGET = re.compile(r"^var:(?P<tag>[A-Z][A-Z0-9]{2})\.(?P<name>\w+)$")
 
 
-def _substitute(script: str, tgt: str | None) -> str:
+def _substitute(script: str, tgt: str | None, nested: bool = False) -> str:
     """``script`` with the target written in: a variable-held target is qualified with the
     country (``var:GER.llmb_sf_target``) wherever it is a value or a scope inside another scope,
-    and unqualified (``var:llmb_sf_target = {``) where it opens a scope in the country's own."""
+    and unqualified (``var:llmb_sf_target = {``) where it opens a scope in the country's own.
+    ``nested``: the script runs inside another scope (the target's, a list row's), so every
+    occurrence is qualified."""
     if tgt is None or TARGET not in script:
         return script
     held = _VAR_TARGET.match(tgt)
@@ -261,7 +271,7 @@ def _substitute(script: str, tgt: str | None) -> str:
                     stack.pop()
             else:
                 stack.append(m.group(1) or "")
-        own = found.group(1) and all(k in _LOGIC for k in stack)
+        own = found.group(1) and not nested and all(k in _LOGIC for k in stack)
         out.append(script[last:found.start()])
         out.append(f"var:{held['name']}{found.group(1)}" if own else tgt + (found.group(1) or ""))
         last = found.end()
@@ -276,7 +286,7 @@ def _scope_key(tgt: str | None) -> str | None:
 
 
 def _test(script: str, scope: str, tag: str, tgt: str | None, in_row: bool) -> str:
-    script = _substitute(script, tgt)
+    script = _substitute(script, tgt, nested=scope == "target" or in_row)
     if scope == "target":
         return f"{_scope_key(tgt)} = {{ {script} }}"
     if scope == "ROOT" and in_row:
@@ -309,7 +319,9 @@ def guarded(item: SurfaceItem, tag: str, *, tgt: str | None = None, in_row: bool
             and "command power" not in item.cost.paid_by_effect:
         clauses.append(("cost.command_power", f"command_power > {item.cost.command_power - 0.01:g}",
                         "ROOT"))
-    stop = " set_temp_variable = { llmb_sf_tb = 1 }" if live else ""
+    # live: a failure stops the repeat loop and acks ok=2, even after an earlier press of it
+    stop = (f" set_temp_variable = {{ llmb_sf_tb = 1 }} {tag} = {{ set_variable = {{ llmb_mb_ok = 2 }} }}"
+            if live else "")
     parts = []
     for i, (label, script, scope) in enumerate(clauses):
         if scope == "row" and not in_row:
@@ -329,7 +341,10 @@ def guarded(item: SurfaceItem, tag: str, *, tgt: str | None = None, in_row: bool
         success.append(f"{tag} = {{ set_variable = {{ llmb_mb_ok = 1 }} }}")
     success.append(_log(tag, item, "ok=1", where))
     if nonce:
-        success.append(f'log = "LLMB|v5|click|{nonce}"')
+        # The plan's done flag goes right before this marker (baked._done_flag): in a list row's
+        # scope it must still land on the country.
+        marker = f'log = "LLMB|v5|click|{nonce}"'
+        success.append(f"{tag} = {{ {marker} }}" if in_row else marker)
     body = " ".join(s for s in success if s)
     if not parts:
         return body
@@ -622,7 +637,7 @@ def _live_ops():
                         Arg("target", "tags", optional=True, carry=True),
                         Arg("times", VALUE_TABLE, TIMES_LIMIT, optional=True),
                         Arg("row", VALUE_TABLE, ROW_LIMIT, optional=True)),
-                   effect_body, order=ORDER, routes=(ORDER, *ALIASES))]
+                   effect_body, order=ORDER, routes=ROUTES)]
 
 
 LIVE_OPS = _live_ops()
@@ -653,7 +668,7 @@ ALIAS_DESCRIPTIONS = {
                       "then its political power cost, then the decision. A targeted decision needs a "
                       "target. Missions and refused decisions say why."),
     "click_gui_button": ("Press a button in a custom window or a focus inlay (an alias of press): "
-                         "item=<window>.<button>, row=<n> for a button in a list row."),
+                         "gui=<window or inlay>, button=<button>, row=<n> for a button in a list row."),
 }
 
 
@@ -665,9 +680,22 @@ def compile_order(kind: str):
     return fn
 
 
+_PROPS = PRESS_SCHEMA["properties"]
+ALIAS_SCHEMAS = {
+    "take_decision": {"type": "object", "properties": {
+        "decision_id": {"type": "string", "description": "The decision id."},
+        "target": _PROPS["target"], "times": _PROPS["times"]},
+        "required": ["decision_id"]},
+    "click_gui_button": {"type": "object", "properties": {
+        "gui": {"type": "string", "description": "The window (scripted GUI) or inlay id."},
+        "button": {"type": "string", "description": "The button id, e.g. my_button_click."},
+        "row": _PROPS["row"], "times": _PROPS["times"]},
+        "required": ["gui", "button"]},
+}
+
 hooks.order(ORDER, PRESS_DESCRIPTION, PRESS_SCHEMA)(compile_order(ORDER))
 for _alias in ALIASES:
-    hooks.order(_alias, ALIAS_DESCRIPTIONS[_alias], PRESS_SCHEMA)(compile_order(_alias))
+    hooks.order(_alias, ALIAS_DESCRIPTIONS[_alias], ALIAS_SCHEMAS[_alias])(compile_order(_alias))
 
 
 #: Items listed by name in the tool's description (the rest by count).
@@ -685,7 +713,12 @@ def offer_text(tag: str, cat=None) -> str:
         return ""
     if not rows:
         return ""
-    can = [it for it in rows if it.fidelity != "no"]
+    try:
+        from . import steer_patch  # type: ignore[attr-defined]  # noqa: F401
+        steerable = True
+    except ImportError:
+        steerable = False
+    can = [it for it in rows if it.fidelity != "no" and (steerable or it.kind not in AI_STEERED)]
     shown = []
     for it in can[:OFFER_LIMIT]:
         mark = ""
@@ -698,4 +731,4 @@ def offer_text(tag: str, cat=None) -> str:
         shown.append(it.id + mark)
     more = f", and {len(can) - len(shown)} more" if len(can) > len(shown) else ""
     return (f" {tag.upper()} has {len(can)} items to press ({len(rows) - len(can)} more are listed "
-            f"but refused): " + "; ".join(shown) + more + ".")
+            f"but cannot be pressed): " + "; ".join(shown) + more + ".")

@@ -61,15 +61,27 @@ def _fixture_defined() -> set[str]:
 # --- the route table and the order kinds -------------------------------------------------------------
 
 
-def test_428_route_table_lists_press_and_its_aliases_as_live():
+def test_428_the_op_is_registered_and_its_kinds_go_live_only_once_installed(monkeypatch):
+    """The op is collected; its kinds stay Hidden until the live install writes the press tree
+    (a Live kind would be promised now and then fall back to the next launch, #349). With the
+    routes it carries once wired, the route table lists all three as Live on the op."""
     live_routes.refresh()
-    for kind in ("press", "take_decision", "click_gui_button"):
-        assert live_routes.route(kind) == live_routes.Live(surface_ops.OP_NAME), kind
     ops = {op.name: op for op in mb_ops.all_ops()}
     op = ops[surface_ops.OP_NAME]
     assert [a.name for a in op.args_schema] == ["item", "target", "times", "row"]
-    assert mb_ops.route_kinds(op) == ("press", "take_decision", "click_gui_button")
+    assert surface_ops.ROUTES == () and mb_ops.route_kinds(op) == ()
+    assert not live_routes.is_live("take_decision")
     assert {"press", "take_decision", "click_gui_button"} <= set(tools.kinds())
+    monkeypatch.setattr(surface_ops, "ROUTES", surface_ops.LIVE_KINDS)
+    wired = surface_ops._live_ops()
+    monkeypatch.setattr(surface_ops, "LIVE_OPS", wired)
+    live_routes.refresh()
+    try:
+        for kind in ("press", "take_decision", "click_gui_button"):
+            assert live_routes.route(kind) == live_routes.Live(surface_ops.OP_NAME), kind
+    finally:
+        monkeypatch.undo()
+        live_routes.refresh()
 
 
 def test_428_the_op_leaf_is_one_call_per_country_and_ok_0_until_the_tree_matches():
@@ -204,7 +216,10 @@ def test_428_refused_items_say_why_and_steered_items_go_to_the_ai(cat, monkeypat
     assert "llmb_w_diplo_7 = 3" in diplo and "via=ai_steer" in diplo
 
 
-def test_428_aliases_take_their_old_arguments_in_the_plan(cat):
+def test_428_aliases_keep_their_old_arguments(cat):
+    assert tools.validate("take_decision", {"decision_id": "FIN_hold_a_vote"}) == []
+    assert tools.validate("click_gui_button", {"gui": "w", "button": "b", "row": 2}) == []
+    assert tools.validate("press", {"item": "FIN_hold_a_vote", "times": 2}) == []
     old = press(cat, "FIN", {"decision_id": "FIN_hold_a_vote"}, kind="take_decision")
     assert old == press(cat, "FIN", {"item": "FIN_hold_a_vote"})
     click = press(cat, "FIN", {"gui": "FIN_council_gui", "button": "fin_call_session_click"},
@@ -222,13 +237,18 @@ def test_428_plan_order_compiles_through_the_hooks_registry(cat):
         hooks.ORDERS["press"].fn({}, "TAG", None)
 
 
-def test_428_press_tool_offers_the_country_item_list(cat):
+def test_428_press_tool_offers_the_country_item_list(cat, monkeypatch):
+    monkeypatch.setitem(sys.modules, "hoi4_harness.steer_patch", types.SimpleNamespace())
     text = surface_ops.offer_text("FIN", cat)
-    assert "FIN has 9 items to press (1 more are listed but refused)" in text or "items to press" in text
+    assert "FIN has 9 items to press (5 more are listed but cannot be pressed)" in text
     assert "FIN_court_a_listed_one (target: SWE, GER)" in text
     assert "FIN_council_gui.fin_member_pick_click (row)" in text
     assert "FIN_council_continuous (AI-steered)" in text
     assert "FIN_priced_by_script" not in text
+    monkeypatch.setitem(sys.modules, "hoi4_harness.steer_patch", None)
+    bare = surface_ops.offer_text("FIN", cat)
+    assert "FIN has 7 items to press (7 more are listed but cannot be pressed)" in bare
+    assert "AI-steered" not in bare
     surface_ops.bind(catalog=cat)
     try:
         spec = next(s for s in tools.order_specs("FIN") if s.name == "press")
@@ -333,3 +353,31 @@ def test_428_vanilla_press_tree_is_documented_script(vanilla, monkeypatch):
         assert len(text.encode("utf-8")) < 3_000_000, tag
     checker = mod_docs.check(BRIDGE, extra=checks, also_defined=mod_docs.playset_defined(INSTALL))
     assert checker.missing == [], checker.missing[:8]
+
+
+def test_428_plan_done_flag_of_a_list_row_press_lands_on_the_country(cat):
+    """baked._done_flag puts the rule's done flag right before the click marker: in a list row's
+    scope the marker sits inside ``FIN = { ... }``, so the flag is the country's, not the row's."""
+    from hoi4_harness import baked
+
+    script = press(cat, "FIN", {"item": "FIN_council_gui.fin_member_pick_click", "row": 2})
+    body, _done = baked._done_flag(script, "llmb_done_x")
+    assert re.search(r'FIN = \{ set_country_flag = llmb_done_x log = "LLMB\|v5\|click\|sf[0-9a-f]+" \}',
+                     body)
+
+
+def test_428_a_target_inside_another_scope_is_qualified(cat):
+    script = "OR = { $TARGET$ = { has_war = no } ROM = { $TARGET$ = { exists = yes } } }"
+    out = surface_ops._substitute(script, "var:FIN.llmb_sf_target")
+    assert out == ("OR = { var:llmb_sf_target = { has_war = no } "
+                   "ROM = { var:FIN.llmb_sf_target = { exists = yes } } }")
+    nested = surface_ops._substitute("$TARGET$ = { exists = yes }", "var:FIN.llmb_sf_target", nested=True)
+    assert nested == "var:FIN.llmb_sf_target = { exists = yes }"
+
+
+def test_428_a_live_repeat_that_fails_later_acks_ok_2(cat):
+    item = cat.item("FIN", "FIN_hold_a_vote")
+    live = surface_ops.guarded(item, "FIN", live=True)
+    assert live.count("set_temp_variable = { llmb_sf_tb = 1 } FIN = { set_variable = { llmb_mb_ok = 2 } }") \
+        == len(item.guard)
+    assert "FIN = { set_variable = { llmb_mb_ok = 1 } }" in success(live)

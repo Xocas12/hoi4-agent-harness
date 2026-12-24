@@ -34,9 +34,10 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     for kind in kinds:
         found = live_routes.route(kind)
         now[kind] = [type(found).__name__, getattr(found, "op", None) or getattr(found, "reason", None)]
-    # #428 (wave 3b) adds op surface_ops.surface after the snapshot: press and its two aliases
-    expected = {**snap["routes"], **{k: ["Live", "surface_ops.surface"]
-                                     for k in ("press", "take_decision", "click_gui_button")}}
+    # #428 (wave 3b) adds op surface_ops.surface after the snapshot (no live route until its
+    # install is wired) and two plan kinds, press and click_gui_button, that start hidden
+    expected = {**snap["routes"], **{k: ["Hidden", live_routes.DEFAULT.reason]
+                                     for k in ("press", "click_gui_button")}}
     assert now == expected
     ops = [[op.op, op.name] for op in mb_ops.all_ops(fake_body)]
     assert ops[:-1] == snap["ops"] and ops[-1][1] == "surface_ops.surface" and ops[-1][0] > ops[-2][0]
