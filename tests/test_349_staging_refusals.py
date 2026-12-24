@@ -177,8 +177,9 @@ def test_349_lever_lines_drop_the_kinds_with_no_live_route():
              "root_out_resistance, spy_operation operation_collaboration_government, take_decision "
              "(collaboration governments).")
     got = live_routes.filter_levers(mixed)
-    assert got.startswith("Levers: steer_production garrison.")
-    assert "not while the game runs: set_occupation_law, spy_mission, spy_operation, take_decision" in got
+    # take_decision is live since #428 (an alias of press on op surface_ops.surface)
+    assert got.startswith("Levers: steer_production garrison, take_decision (collaboration governments).")
+    assert "not while the game runs: set_occupation_law, spy_mission, spy_operation; no live route" in got
     kept = "Levers: diplomacy_act, set_ai_directive prepare_war"
     assert live_routes.filter_levers(kept) == kept
     # a lever text with parentheses holding commas stays one item
@@ -309,8 +310,10 @@ def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
     take_decision" reached the model unfiltered."""
     pages = _rendered_pages(monkeypatch)
     raw = {name: _offered(page) for name, page in pages.items()}
-    assert {"spy_mission", "spy_operation", "take_decision"} <= raw["espionage"]
-    assert "steer_air" in raw["air"] and "take_decision" in raw["decisions"]
+    assert {"spy_mission", "spy_operation"} <= raw["espionage"]
+    assert "steer_air" in raw["air"]
+    # take_decision is live since #428: the decisions page keeps offering it
+    assert "take_decision" not in raw["decisions"] and live_routes.is_live("take_decision")
     for name, page in pages.items():
         out = live_routes.filter_levers(page)
         assert _offered(out) == set(), (name, _offered(out))
@@ -323,7 +326,7 @@ def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
     navy = live_routes.filter_levers(pages["navy"])
     assert "- coast_defense {region, level} (not while the game runs: naval_blockade" in navy
     dec = live_routes.filter_levers(pages["decisions"])
-    assert "Decisions taken so far: " in dec and "Lever: none while the game runs (take_decision" in dec
+    assert "Decisions taken so far: " in dec and "Lever: take_decision" in dec
 
 
 class _Index:

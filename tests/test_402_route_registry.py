@@ -34,8 +34,12 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     for kind in kinds:
         found = live_routes.route(kind)
         now[kind] = [type(found).__name__, getattr(found, "op", None) or getattr(found, "reason", None)]
-    assert now == snap["routes"]
-    assert [[op.op, op.name] for op in mb_ops.all_ops(fake_body)] == snap["ops"]
+    # #428 (wave 3b) adds op surface_ops.surface after the snapshot: press and its two aliases
+    expected = {**snap["routes"], **{k: ["Live", "surface_ops.surface"]
+                                     for k in ("press", "take_decision", "click_gui_button")}}
+    assert now == expected
+    ops = [[op.op, op.name] for op in mb_ops.all_ops(fake_body)]
+    assert ops[:-1] == snap["ops"] and ops[-1][1] == "surface_ops.surface" and ops[-1][0] > ops[-2][0]
 
 
 def test_402_the_live_entries_come_from_the_ops_not_a_hand_list(fresh_routes):
@@ -50,7 +54,7 @@ def test_402_the_live_entries_come_from_the_ops_not_a_hand_list(fresh_routes):
 
 def test_402_domain_modules_are_discovered_from_live_ops(tmp_path):
     assert mb_ops.domain_modules() == ("air_navy", "espionage", "faction_detail", "front_orders",
-                                       "mio", "projects_raids")
+                                       "mio", "projects_raids", "surface_ops")
     assert mb_ops.DOMAIN_MODULES == mb_ops.domain_modules()
     (tmp_path / "zz_new.py").write_text("X = 1\nLIVE_OPS = []\n", encoding="utf-8")
     (tmp_path / "zz_typed.py").write_text("LIVE_OPS: list = []\n", encoding="utf-8")
