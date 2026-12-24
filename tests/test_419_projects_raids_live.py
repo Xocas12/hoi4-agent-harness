@@ -291,10 +291,19 @@ def test_419_the_raid_post_carries_the_weight_and_the_ladder_runs_the_plans_stra
     assert leaf.startswith("if = { limit = { country_exists = SOV } set_variable = { llmb_raid_w = "
                            "llmb_mb_a1 } llmb_raid_ladder_SOV = yes")
     ladder = projects_raids.mod_texts()[projects_raids.RAID_LADDER_FILE]
-    for weight in (0, 12, 13, 100, 112, 113, 300, 590, 600):
+    # Entries of one type and id are summed by the game, so the live ladder adds only the change:
+    # after each post the sum of what it added is the value that post asks for, the same value the
+    # plan compiles for that weight.
+    applied, cur = [], 0
+    for weight in (300, 300, 100, 0, 12, 13, 112, 113, 600, 137):
+        added, cur = _ladder_run(ladder, "SOV", weight, cur)
+        applied += added
         plan = projects_raids.raid_priority({"target": "SOV", "weight": weight}, "GER", None)[0]
-        want = re.search(r"add_ai_strategy = \{[^}]*\}", plan).group(0)
-        assert _ladder_pick(ladder, "SOV", weight) == want, weight
+        want = int(re.search(r"value = (-?\d+) \}", plan).group(1))
+        assert sum(applied) == want == cur, (weight, applied)
+    assert _ladder_run(ladder, "SOV", 300, 200)[0] == []          # the same weight again adds nothing
+    with pytest.raises(hooks.OrderError, match="whole number"):
+        projects_raids.raid_priority({"target": "SOV", "weight": 137.5}, "GER", None)
     # the older plan argument means the same strategy
     assert "value = 200 }" in projects_raids.raid_priority({"target": "SOV", "value": 200}, "GER", None)[0]
     assert "value = 200 }" in projects_raids.raid_priority({"target": "SOV", "weight": 300}, "GER", None)[0]
@@ -311,14 +320,25 @@ def test_419_the_raid_post_carries_the_weight_and_the_ladder_runs_the_plans_stra
         raid.effect_body("GER", {"target": "XYZ"})
 
 
-def _ladder_pick(ladder: str, target: str, weight: int) -> str:
-    """What the ladder runs for ``weight`` (check_variable < is strict), read from its text."""
+def _ladder_run(ladder: str, target: str, weight: int, cur: int) -> tuple[list[int], int]:
+    """Run the target's ladder from its text: (the strategy values it adds, the new
+    llmb_raid_cur_<T>). check_variable ``<`` is strict, ``=`` exact."""
     body = ladder.split(f"llmb_raid_ladder_{target} = {{", 1)[1].split("\n}", 1)[0]
-    for line in body.strip().splitlines():
+    lines = body.strip().splitlines()
+    r = None
+    for line in lines:
         m = re.search(r"llmb_raid_w < (\d+)", line)
-        if m is None or weight < int(m.group(1)):
-            return re.search(r"add_ai_strategy = \{[^}]*\}", line).group(0)
-    raise AssertionError("the ladder has no else")
+        if "llmb_raid_r = " in line and "set_temp_variable" in line and r is None and \
+                (m is None or weight < int(m.group(1))):
+            r = int(re.search(r"llmb_raid_r = (-?\d+)", line).group(1))
+    assert r is not None
+    assert f"subtract_from_temp_variable = {{ llmb_raid_d = llmb_raid_cur_{target} }}" in body
+    assert body.rstrip().endswith(f"set_variable = {{ llmb_raid_cur_{target} = llmb_raid_r }}")
+    d = r - cur
+    added = [int(v) for v, sv in re.findall(r"llmb_raid_d = (-?\d+) \} \} add_ai_strategy = \{ type = "
+                                            rf"raid_target_country id = {target} value = (-?\d+)", body)
+             if int(v) == d and int(sv) == d]
+    return added, r
 
 
 def test_419_the_committed_ladder_is_the_generators_output_and_covers_every_default_tag():

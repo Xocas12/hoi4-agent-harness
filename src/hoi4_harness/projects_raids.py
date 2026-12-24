@@ -17,12 +17,13 @@ map their reactors.
 Where it comes from (checked 12-16 on a 1.20 autosave of 1939 and the 1.20 install):
 
 * ``countries.<TAG>.program_status``: ``project_pool.project.<id>`` (``start``, ``completed``,
-  ``progress.prototype_state.project_progress`` in percent, ``iterations``, ``history`` of
+  ``progress.prototype_state.project_progress`` in percent, ``iterations``,
   ``phase_progress`` (the current prototype iteration), ``history`` of prototype rewards: a
-  completed project's last entry is ``option=undefined`` with progress 0 (checked 12-24 on a 1.20
-  autosave of 1941: every completed project ends so), so only an unfinished project's undefined
-  last entry means a choice waits), ``program`` (one per facility: ``building``, ``province``,
-  ``project``, ``scientist.scientist``), ``breakthrough``; ``countries.<TAG>.characters.
+  completed project's last entry has option and reward ``undefined`` with progress 0 (checked
+  12-24 on a 1.20 autosave of 1941: every completed project ends so), so only an unfinished
+  project's last entry with ``option=undefined`` means a choice waits),
+  ``program`` (one per facility: ``building``, ``province``, ``project``,
+  ``scientist.scientist``), ``breakthrough``; ``countries.<TAG>.characters.
   character_status`` entries with ``scientist=yes`` are the country's scientists;
 * ``common/special_projects/projects/*.txt``: ``specialization``, ``complexity``,
   ``prototype_time``, ``special_project_parent``, ``available``, ``resource_cost``,
@@ -256,9 +257,13 @@ def _progress(project: dict) -> dict:
     rolled = [h for h in history if h.get("prototype_reward") not in (None, "undefined")]
     if rolled:
         out["rewards_rolled"] = [str(h.get("prototype_reward")) for h in rolled[-4:]]
-        out["last_option_taken"] = str(rolled[-1].get("option"))
-    # A completed project's history ends with an undefined entry too (the completion, progress
-    # 0): only an unfinished project's undefined last entry is a choice that waits.
+    taken = [h for h in rolled if h.get("option") not in (None, "undefined")]
+    if taken:
+        out["last_option_taken"] = str(taken[-1].get("option"))
+    # A completed project's history ends with option and reward both undefined (the completion,
+    # progress 0), so only an unfinished project's undefined last option is read as a choice that
+    # waits. No save at hand has an unfinished project ending so, so whether the game records the
+    # rolled reward there before the option is chosen is not known: either shape counts.
     if history and history[-1].get("option") == "undefined" and project.get("completed") != "yes":
         out["reward_choice_waiting"] = True
     return out
@@ -388,8 +393,9 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
 PROJECT_ORDERS = {
     "prefer_special_project": "steered: the AI starts this project in the next free facility of "
                               "its kind, with the scientist it picks, paying what the game charges",
-    "prefer_prototype_option": "steered: when a prototype reward choice comes up, the AI takes "
-                               "this option (prototype_choices lists them)",
+    "prefer_prototype_option": "steered, unverified (may have no effect): when a prototype "
+                               "reward choice comes up, the AI takes this option "
+                               "(prototype_choices lists them)",
 }
 
 
@@ -610,12 +616,15 @@ def raid_value(args: dict) -> int:
             raise hooks.OrderError(f"weight is a number, got {args.get('weight')!r}") from None
         if not 0 <= weight <= RAID_MAX:
             raise hooks.OrderError(f"weight is a percent between 0 and {RAID_MAX} (100 = unchanged)")
+        if weight != int(weight):
+            # the live cell carries a whole number (mb_ops truncates); refuse rather than differ
+            raise hooks.OrderError(f"weight is a whole number, got {args.get('weight')!r}")
         value = weight - 100
     else:
         try:
             value = float(args.get("value"))
         except (TypeError, ValueError):
-            raise hooks.OrderError(f"weight is a number, got {args.get('value')!r}") from None
+            raise hooks.OrderError(f"value is a number, got {args.get('value')!r}") from None
         if not -100 <= value <= RAID_MAX - 100:
             raise hooks.OrderError("value is a percent between -100 and 500")
     return int(RAID_STEP * round(value / RAID_STEP))
@@ -625,8 +634,9 @@ def raid_value(args: dict) -> int:
              "Steered: weight the game's AI raids (air, paratrooper, nuclear, land) against a "
              "country. weight is a percent of the game's own chance of picking that country's "
              "targets: 100 = unchanged, 300 = three times as likely, 50 = half, 0 = never "
-             f"(0..{RAID_MAX}, in steps of {RAID_STEP}). The AI still pays each raid's command "
-             "power, preparation and units, and launches only what the game lets it.",
+             f"(0..{RAID_MAX}, in steps of {RAID_STEP}). Sent during the game, a new weight "
+             "replaces the one sent before for that country. The AI still pays each raid's "
+             "command power, preparation and units, and launches only what the game lets it.",
              {"type": "object", "properties": {
                  "target": {"type": "string", "description": "A country tag, e.g. GER."},
                  "weight": {"type": "integer", "minimum": 0, "maximum": RAID_MAX,
@@ -649,9 +659,13 @@ def raid_priority(args: dict, tag: str, index) -> list[str]:
 
 #: The live channel's raid ladder: one scripted effect per target of modgen.DEFAULT_TAGS, a static
 #: file committed in mod/llm_bridge (mod_texts; a test keeps it equal to the generator), shared by
-#: every country. The op's leaf (one per target, the weight carried
-#: in its cell, not branched on) copies the cell into RAID_VAR and calls the target's ladder,
-#: which runs the same add_ai_strategy the plan compiles, with the step nearest the weight.
+#: every country. The op's leaf (one per target, the weight carried in its cell, not branched on)
+#: copies the cell into RAID_VAR and calls the target's ladder. The ladder rounds the weight to a
+#: step, then adds only the DIFFERENCE from the value the live channel applied last
+#: (``llmb_raid_cur_<T>``): add_ai_strategy entries of one type and id are kept side by side, not
+#: merged (a 1.20 autosave holds ``persistent_strategy={ type=6 id=2 value=-200 }`` twice in one
+#: country), so the game sums them, and a second post must not stack on the first. A plan's
+#: raid_priority (applied once at launch) is a separate entry the live weight adds to.
 RAID_LADDER_FILE = "common/scripted_effects/llm_bridge_raid_ladder.txt"
 
 
@@ -659,25 +673,39 @@ def raid_ladder_effect(target: str) -> str:
     return f"llmb_raid_ladder_{target}"
 
 
+def raid_cur_var(target: str) -> str:
+    return f"llmb_raid_cur_{target}"
+
+
 def raid_ladder_text(targets) -> str:
-    """The ladder file (check_variable: triggers_documentation.md; add_ai_strategy:
+    """The ladder file (check_variable: triggers_documentation.md; set_temp_variable /
+    subtract_from_temp_variable: effects_documentation.md:7822/8199; add_ai_strategy:
     effects_documentation.md:742, raid_target_country: common/ai_strategy/_documentation.md:667)."""
     out = ["# GENERATED by hoi4_harness.projects_raids (python -m hoi4_harness.projects_raids --write "
            "mod/llm_bridge). Do not edit by hand.",
-           f"# {RAID_VAR}: the weight in percent (100 = unchanged); value = weight - 100, the nearest "
-           f"step of {RAID_STEP}.", ""]
+           f"# {RAID_VAR}: the weight in percent (100 = unchanged); llmb_raid_r: its value (weight - 100) "
+           f"at the nearest step of {RAID_STEP};",
+           "# llmb_raid_cur_<TAG>: the value applied last; only the difference is added.", ""]
     steps = list(range(0, RAID_MAX + 1, RAID_STEP))
+    deltas = [d for d in range(-RAID_MAX, RAID_MAX + 1, RAID_STEP) if d]
     for target in targets:
+        cur = raid_cur_var(target)
         out.append(f"{raid_ladder_effect(target)} = {{")
         for i, weight in enumerate(steps):
-            strategy = (f"add_ai_strategy = {{ type = raid_target_country id = {target} "
-                        f"value = {weight - 100} }}")
+            setr = f"set_temp_variable = {{ llmb_raid_r = {weight - 100} }}"
             if i == len(steps) - 1:
-                out.append(f"\telse = {{ {strategy} }}")
+                out.append(f"\telse = {{ {setr} }}")
                 continue
             word = "if" if i == 0 else "else_if"
             limit = f"check_variable = {{ {RAID_VAR} < {weight + RAID_STEP // 2 + 1} }}"
-            out.append(f"\t{word} = {{ limit = {{ {limit} }} {strategy} }}")
+            out.append(f"\t{word} = {{ limit = {{ {limit} }} {setr} }}")
+        out.append("\tset_temp_variable = { llmb_raid_d = llmb_raid_r }")
+        out.append(f"\tsubtract_from_temp_variable = {{ llmb_raid_d = {cur} }}")
+        for i, delta in enumerate(deltas):
+            word = "if" if i == 0 else "else_if"
+            out.append(f"\t{word} = {{ limit = {{ check_variable = {{ llmb_raid_d = {delta} }} }} "
+                       f"add_ai_strategy = {{ type = raid_target_country id = {target} value = {delta} }} }}")
+        out.append(f"\tset_variable = {{ {cur} = llmb_raid_r }}")
         out += ["}", ""]
     return "\n".join(out)
 
@@ -709,8 +737,10 @@ def _live_raid(tag: str, args: dict) -> str:
 # A prototype reward that is a choice (two options or more) is answered the same way: each option
 # gets ``ai_chance = { base = 1 modifier = { add = 1000 FROM = { has_country_flag =
 # llmb_po_<option> } } }``. ``ai_chance`` on an option is documented in
-# common/special_projects/special_projects_documentation.md:322 ("AI weights - defaults to 1");
-# FROM as the country is the scope the reward's own ``weight`` documents
+# common/special_projects/special_projects_documentation.md:322 ("AI weights - defaults to 1"),
+# which is an early design draft (its options say ``name``/``effects``, not the shipped
+# ``token``/``iteration_output``; prototype_rewards/documentation.md lists no ai_chance), so the game
+# may ignore the key; FROM as the country is the scope the reward's own ``weight`` documents
 # (prototype_rewards/documentation.md: "FROM is the Country"). No 1.20 file uses ai_chance on an
 # option, so this route is steered and NOT verified in a running game: a live test must show a
 # flagged option taken (the project's history line ``option=<token>``).
@@ -816,7 +846,9 @@ def prefer_special_project(args: dict, tag: str, index) -> list[str]:
 
 
 @hooks.order("prefer_prototype_option",
-             "Steered: when a prototype reward that is a choice comes up in a project, the AI "
+             "Steered, UNVERIFIED (may have no effect: the game's own files never weight an "
+             "option, so whether it reads this weight is not yet seen in a game): when a "
+             "prototype reward that is a choice comes up in a project, the AI "
              "takes this option (the special_projects view lists each project's prototype_choices "
              "and their option ids). The reward itself is rolled by the game; this only picks "
              "between its options. clear: true drops the preference.",
