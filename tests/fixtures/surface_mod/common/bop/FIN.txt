@@ -1,0 +1,15 @@
+FIN_council_balance = {
+	initial_value = 0
+	left_side = FIN_council_left
+	right_side = FIN_council_right
+	decision_category = FIN_council_category
+	range = { id = FIN_council_mid min = -0.1 max = 0.1 }
+	side = {
+		id = FIN_council_left
+		range = { id = FIN_council_left_far min = -1 max = -0.1 modifier = { stability_factor = -0.05 } }
+	}
+	side = {
+		id = FIN_council_right
+		range = { id = FIN_council_right_far min = 0.1 max = 1 modifier = { stability_factor = 0.05 } }
+	}
+}

@@ -1,0 +1,12 @@
+focus_tree = {
+	id = fin_council_tree
+	country = { factor = 0 modifier = { add = 10 tag = FIN } }
+	inlay_window = {
+		id = fin_reform_inlay
+		position = { x = 100 y = 100 }
+	}
+	focus = {
+		id = FIN_council_root
+		cost = 10
+	}
+}

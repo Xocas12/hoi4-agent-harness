@@ -49,6 +49,8 @@ PLUGINS: tuple[str, ...] = (
     "projects_raids",
     "diplo_live",
     "world_file_view",
+    "surface_probe",
+    "surface_page",
 )
 
 

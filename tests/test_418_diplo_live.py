@@ -172,27 +172,29 @@ def _guard_and_effect(text: str, effect: str) -> tuple[str, str]:
 
 
 def test_418_an_embargo_charges_100_and_needs_30_tension_a_lift_is_free():
-    send = diplo_live.embargo_inner("GER", lift=False)
+    send = diplo_live.in_target(diplo_live.embargo_inner("GER", lift=False))
     guard, rest = _guard_and_effect(send, "send_embargo = PREV")
     assert "NOT = { is_embargoed_by = GER }" in guard
     assert "NOT = { has_added_tension_amount < 30 }" in guard
     assert "GER = { has_political_power > 99.99 }" in guard
     assert "add_political_power = -100 send_embargo" in send
     assert rest.index("log = ") > 0                      # the marker is inside the same guard
-    lift = diplo_live.embargo_inner("GER", lift=True)
+    lift = diplo_live.in_target(diplo_live.embargo_inner("GER", lift=True))
     guard, _ = _guard_and_effect(lift, "break_embargo = PREV")
     assert "is_embargoed_by = GER" in guard and "political_power" not in lift
 
 
 def test_418_revoke_guarantee_charges_15_and_recalls_need_something_there():
-    revoke = diplo_live.revoke_guarantee_inner("GER")
+    revoke = diplo_live.in_target(diplo_live.revoke_guarantee_inner("GER"))
     guard, _ = _guard_and_effect(revoke, "diplomatic_relation")
     assert "is_guaranteed_by = GER" in guard and "has_political_power > 14.99" in guard
     assert "add_political_power = -15 diplomatic_relation = { country = PREV relation = guarantee "\
            "active = no }" in revoke
-    guard, _ = _guard_and_effect(diplo_live.recall_volunteers_inner("GER"), "recall_volunteers_from")
+    volunteers = diplo_live.in_target(diplo_live.recall_volunteers_inner("GER"))
+    guard, _ = _guard_and_effect(volunteers, "recall_volunteers_from")
     assert "has_volunteers_amount_from = { tag = GER count > 0 }" in guard
-    guard, _ = _guard_and_effect(diplo_live.recall_attache_inner("GER"), "recall_attache = PREV")
+    attache = diplo_live.in_target(diplo_live.recall_attache_inner("GER"))
+    guard, _ = _guard_and_effect(attache, "recall_attache = PREV")
     assert "has_attache_from = GER" in guard
 
 
@@ -224,12 +226,12 @@ def test_418_the_leaf_numbers_the_countries_before_it_looks_one_up():
 
 
 def test_418_steer_flags_live_on_the_target_and_answers_exclude_each_other():
-    s = diplo_live.steer_inner("GER", "non_aggression_pact", "send")
+    s = diplo_live.in_target(diplo_live.steer_inner("GER", "non_aggression_pact", "send"))
     assert s.startswith("set_country_flag = llmb_dl_GER_s_non_aggression_pact ")
-    a = diplo_live.steer_inner("GER", "non_aggression_pact", "accept")
+    a = diplo_live.in_target(diplo_live.steer_inner("GER", "non_aggression_pact", "accept"))
     assert "clr_country_flag = llmb_dl_GER_r_non_aggression_pact set_country_flag = " \
            "llmb_dl_GER_a_non_aggression_pact" in a
-    stop = diplo_live.steer_inner("GER", "non_aggression_pact", "stop")
+    stop = diplo_live.in_target(diplo_live.steer_inner("GER", "non_aggression_pact", "stop"))
     assert stop.count("clr_country_flag") == 3 and "set_country_flag" not in stop
     with pytest.raises(hooks.OrderError):
         hooks.ORDERS["diplomacy_steer"].fn({"target": "SOV", "action": "annex", "answer": "send"},
@@ -237,11 +239,12 @@ def test_418_steer_flags_live_on_the_target_and_answers_exclude_each_other():
     with pytest.raises(hooks.OrderError):
         hooks.ORDERS["diplomacy_steer"].fn({"target": "GER", "action": "improve_relation",
                                             "answer": "send"}, "GER", None)
+    mark = diplo_live.marker("diplomacy_steer", {"me": "GER", "action": "improve_relation",
+                                                 "answer": "send"})
     assert diplo_live.plan_lines("diplomacy_steer", {"target": "sov", "action": "improve_relation",
                                                      "answer": "send"}, "GER") == [
-        "if = { limit = { country_exists = SOV } SOV = { set_country_flag = "
-        "llmb_dl_GER_s_improve_relation " + diplo_live.marker(
-            "diplomacy_steer", {"me": "GER", "action": "improve_relation", "answer": "send"}) + " } }"]
+        "if = { limit = { country_exists = SOV  } SOV = { set_country_flag = "
+        f"llmb_dl_GER_s_improve_relation }} {mark} }}"]
 
 
 def test_418_the_strategy_file_has_one_block_per_answer_action_and_country():
@@ -290,3 +293,29 @@ def test_418_the_model_is_told_what_the_live_route_does():
     assert "100 political power" in LIVE_NOTES["trade_embargo"]
     assert "licence requests" in LIVE_NOTES["grant_license"]
     assert "180-day" in LIVE_NOTES["recall_volunteers"]
+
+
+def test_418_a_plan_click_sets_its_done_flag_on_the_acting_country():
+    """Review: the plan's done-flag goes where the marker is (baked._done_flag); a marker inside
+    the target's scope set the flag on the target, and the rule ran again every pass."""
+    from hoi4_harness import baked
+    from hoi4_harness import mb_ops as mb
+
+    for kind, args in _plan_samples():
+        line = " ".join(diplo_live.plan_lines(kind, args, "GER"))
+        at = mb.CLICK_MARKER.search(line).start()
+        assert not mb._scope_moved(line, at), (kind, line)
+        flagged = baked._done_flag(line, "llmb_r_x_o1")[0]
+        assert not mb._scope_moved(flagged, flagged.index("set_country_flag = llmb_r_x_o1")), kind
+    guard_line = diplo_live.plan_lines("revoke_guarantee", {"target": "POL"}, "GER")[0]
+    assert guard_line.startswith("if = { limit = { country_exists = POL POL = { is_guaranteed_by "
+                                 "= GER GER = { has_political_power > 14.99 } } }")
+
+
+def test_418_a_steer_names_only_a_country_with_steer_blocks():
+    with pytest.raises(diplo_live.DiploError, match="no steer blocks"):
+        diplo_live.plan_lines("diplomacy_steer", {"target": "XYZ", "action": "improve_relation",
+                                                  "answer": "send"}, "GER")
+    with pytest.raises(diplo_live.DiploError):
+        diplo_live.plan_lines("grant_license", {"target": "XYZ"}, "GER")
+    assert diplo_live.plan_lines("recall_attache", {"target": "XYZ"}, "GER")   # direct: any tag

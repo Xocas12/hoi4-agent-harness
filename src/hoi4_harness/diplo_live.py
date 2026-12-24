@@ -126,46 +126,44 @@ def _yes(value) -> bool:
     return value is True or str(value).lower() in ("yes", "true", "1")
 
 
-# --- what each click does, in the target country's scope ------------------------------------------
+# --- what each click does ---------------------------------------------------------------------
 #
-# ``me`` is the acting country's tag (the plan and the live op are compiled per country); inside
-# ``me = { ... }`` PREV is the target. The marker sits inside the game's condition.
+# A click is ``(guard, effect, marker)``: the guard is a trigger in the target country's scope;
+# the effect runs there too, ``me = { ... PREV ... }`` (``me`` is the acting country's tag, the
+# plan and the live op are compiled per country; inside ``me = { }`` PREV is the target).
 
 
-def embargo_inner(me: str, lift: bool) -> str:
+def embargo_inner(me: str, lift: bool) -> tuple[str, str, str]:
     """Send: 100 political power, only against a country that has generated 30 world tension and
     that we do not embargo yet. Lift: free, only while we embargo it."""
     mark = marker("trade_embargo", {"me": me, "lift": bool(lift)})
     if lift:
-        return (f"if = {{ limit = {{ is_embargoed_by = {me} }} "
-                f"{me} = {{ break_embargo = PREV }} {mark} }}")
-    return (f"if = {{ limit = {{ NOT = {{ is_embargoed_by = {me} }} "
+        return f"is_embargoed_by = {me}", f"{me} = {{ break_embargo = PREV }}", mark
+    return (f"NOT = {{ is_embargoed_by = {me} }} "
             f"NOT = {{ has_added_tension_amount < {EMBARGO_THREAT_THRESHOLD} }} "
-            f"{me} = {{ has_political_power > {EMBARGO_COST - 0.01:g} }} }} "
-            f"{me} = {{ add_political_power = -{EMBARGO_COST} send_embargo = PREV }} {mark} }}")
+            f"{me} = {{ has_political_power > {EMBARGO_COST - 0.01:g} }}",
+            f"{me} = {{ add_political_power = -{EMBARGO_COST} send_embargo = PREV }}", mark)
 
 
-def recall_volunteers_inner(me: str) -> str:
+def recall_volunteers_inner(me: str) -> tuple[str, str, str]:
     """Only while we have volunteers there; free, as the button is."""
-    mark = marker("recall_volunteers", {"me": me})
-    return (f"if = {{ limit = {{ has_volunteers_amount_from = {{ tag = {me} count > 0 }} }} "
-            f"{me} = {{ recall_volunteers_from = PREV }} {mark} }}")
+    return (f"has_volunteers_amount_from = {{ tag = {me} count > 0 }}",
+            f"{me} = {{ recall_volunteers_from = PREV }}", marker("recall_volunteers", {"me": me}))
 
 
-def recall_attache_inner(me: str) -> str:
+def recall_attache_inner(me: str) -> tuple[str, str, str]:
     """Only while our attache is there; free (no define charges it)."""
-    mark = marker("recall_attache", {"me": me})
-    return (f"if = {{ limit = {{ has_attache_from = {me} }} "
-            f"{me} = {{ recall_attache = PREV }} {mark} }}")
+    return (f"has_attache_from = {me}", f"{me} = {{ recall_attache = PREV }}",
+            marker("recall_attache", {"me": me}))
 
 
-def revoke_guarantee_inner(me: str) -> str:
+def revoke_guarantee_inner(me: str) -> tuple[str, str, str]:
     """Only while we guarantee them; 15 political power (REVOKE_GUARANTEE_COST)."""
-    mark = marker("revoke_guarantee", {"me": me})
-    return (f"if = {{ limit = {{ is_guaranteed_by = {me} "
-            f"{me} = {{ has_political_power > {REVOKE_GUARANTEE_COST - 0.01:g} }} }} "
+    return (f"is_guaranteed_by = {me} "
+            f"{me} = {{ has_political_power > {REVOKE_GUARANTEE_COST - 0.01:g} }}",
             f"{me} = {{ add_political_power = -{REVOKE_GUARANTEE_COST} diplomatic_relation = {{ "
-            f"country = PREV relation = guarantee active = no }} }} {mark} }}")
+            f"country = PREV relation = guarantee active = no }} }}",
+            marker("revoke_guarantee", {"me": me}))
 
 
 def flag(me: str, answer: str, action: str) -> str:
@@ -173,9 +171,10 @@ def flag(me: str, answer: str, action: str) -> str:
     return f"llmb_dl_{me}_{_SHORT[answer]}_{action}"
 
 
-def steer_inner(me: str, action: str, answer: str) -> str:
+def steer_inner(me: str, action: str, answer: str) -> tuple[str, str, str]:
     """Set the flag of one (answer, action) on the target, clearing the pair's other answer
-    (accept and refuse exclude each other); ``stop`` clears all three."""
+    (accept and refuse exclude each other); ``stop`` clears all three. No guard: the AI decides
+    whether and when to act on it."""
     if action not in STEER_ACTIONS:
         raise DiploError(f"action is one of {', '.join(STEER_ACTIONS)}, got {action!r}")
     if answer not in ANSWERS:
@@ -188,11 +187,23 @@ def steer_inner(me: str, action: str, answer: str) -> str:
     else:
         other = "refuse" if answer == "accept" else "accept"
         body = f"clr_country_flag = {flags[other]} set_country_flag = {flags[answer]}"
-    return f"{body} {marker('diplomacy_steer', {'me': me, 'action': action, 'answer': answer})}"
+    return "", body, marker("diplomacy_steer", {"me": me, "action": action, "answer": answer})
 
 
-#: order kind -> args -> (me -> inner). One table for the plan orders and the live ops.
+def in_target(click: tuple[str, str, str]) -> str:
+    """The click written in the target's scope (the live op's form): guard, effect, marker."""
+    guard, effect, mark = click
+    if not guard:
+        return f"{effect} {mark}"
+    return f"if = {{ limit = {{ {guard} }} {effect} {mark} }}"
+
+
+#: Steer kinds: their blocks exist only for targets() (strategy_text).
+_STEERED = frozenset({"diplomacy_steer", "grant_license"})
+
+
 def _inner(kind: str, args: dict):
+    """``me -> click`` for one order of ``kind``; one table for the plan orders and the live ops."""
     if kind == "trade_embargo":
         lift = _yes(args.get("lift"))
         return lambda me: embargo_inner(me, lift)
@@ -212,19 +223,28 @@ def _inner(kind: str, args: dict):
 
 
 def plan_lines(kind: str, args: dict, tag: str) -> list[str]:
-    """The plan's lines for one order: the click in the named country's scope."""
+    """The plan's lines for one order. The guard is tested in the named country's scope and the
+    effect runs there, but the marker is logged in the acting country's own scope: the plan's
+    done-flag is set where the marker is (baked._done_flag), and the rule checks it here."""
     tag = tag.upper()
     target = _target(args, tag)
-    inner = _inner(kind, args)(tag)
-    return [f"if = {{ limit = {{ country_exists = {target} }} {target} = {{ {inner} }} }}"]
+    if kind in _STEERED and target not in targets():
+        raise DiploError(f"{target} has no steer blocks: a steer names one of "
+                         f"{', '.join(t for t in targets() if not t.startswith('D'))} or a "
+                         "civil-war side D01-D20")
+    guard, effect, mark = _inner(kind, args)(tag)
+    inner = f"{target} = {{ {guard} }}" if guard else ""
+    return [f"if = {{ limit = {{ country_exists = {target} {inner} }} "
+            f"{target} = {{ {effect} }} {mark} }}"]
 
 
 def live_body(kind: str, slot: int):
     """``effect_body(tag, args)`` of one live op: number the countries, then the click inside the
-    one whose number is in the post's cell ``slot`` (the target is carried, not branched)."""
+    one whose number is in the post's cell ``slot`` (the target is carried, not branched). The
+    marker is inside the target's guard; mb_ops.ran_body sets the acting country's ack there."""
     def body(tag: str, args: dict) -> str:
         tag = tag.upper()
-        inner = _inner(kind, args)(tag)
+        inner = in_target(_inner(kind, args)(tag))
         return (f"{INDEX_EFFECT} = yes every_other_country = {{ limit = {{ check_variable = {{ "
                 f"{INDEX_VAR} = {tag}.llmb_mb_a{slot} }} }} {inner} }}")
     return body
@@ -363,8 +383,10 @@ LIVE_NOTES = {
                      f"screen charges, and needs the target to have generated "
                      f"{EMBARGO_THREAT_THRESHOLD} world tension; lifting it is free.",
     "grant_license": " While the game runs this is your answer to their licence requests: your AI "
-                     "says yes when they ask (steered; which equipment they ask for, and when, is "
-                     "theirs). The game has no button that offers a licence unasked.",
+                     "is leaned to say yes when they ask (steered; which equipment they ask for, "
+                     "and when, is theirs; equipment is ignored). Unproven in a live game: the "
+                     "game may ignore this steer. The game has no button that offers a licence "
+                     "unasked.",
     "recall_volunteers": " The game's 180-day wait after the volunteers arrive is not checked.",
 }
 
