@@ -287,6 +287,7 @@ class Tables:
     @classmethod
     def from_json(cls, text: str) -> Tables:
         raw = json.loads(text)
+        raw.pop("playset_stamp", None)      # playset_files.STAMP_KEY: the playset it was built from
         extra = {k: tuple(v) for k, v in (raw.pop("extra", None) or {}).items()}
         return cls(**{k: tuple(v) for k, v in raw.items()}, extra=extra)
 
@@ -1308,8 +1309,28 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
         from .surface_ops import install_or_stub
 
         written += install_or_stub(mod_dir, channel.index, tags)
+    _stamp_tables(mod_dir, tags, channel.index)
     written.append(write_live_config(mod_dir, True))
     return written
+
+
+def _stamp_tables(mod_dir: Path, tags: Sequence[str], index) -> None:
+    """Stamp each country's number tables (and press rows) with the playset they were built from
+    (playset_files.STAMP_KEY, wave 3d): a start checks it against the playset the game loads."""
+    playset = getattr(index, "playset", None)
+    if playset is None:
+        return
+    from .playset_files import playset_stamp, stamp_json
+
+    try:
+        stamp = playset_stamp(playset)
+    except Exception as exc:  # noqa: BLE001 - unstamped tables fail the start check, which says so
+        _log.warning("mb_ops: playset stamp failed: %s", exc)
+        return
+    for tag in tags:
+        for rel in (tables_file(tag.upper()), f"llmb_surface_{tag.upper()}.json"):
+            stamp_json(Path(mod_dir) / rel, stamp)
+    stamp_json(Path(mod_dir) / TABLES_FILE, stamp)
 
 
 def uninstall_live(mod_dir: Path) -> list[Path]:
