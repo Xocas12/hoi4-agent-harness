@@ -2755,7 +2755,1107 @@ llm_bridge_kick_ZIM = {
 	if = { limit = { is_faction_leader = yes is_in_faction_with = ZIM ZIM = { llm_bridge_faction_may_dismiss = yes } } remove_from_faction = ZIM set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ee8fce487b4" }
 }
 
-# Left out (not live; the plan order still adds them, behind the leader check):
+# Steer a rule (set_faction_rule): the variable the patched ai_will_do reads; the mailbox
+# answer is 1 only where the steer can act now (leader, and for prefer: not active yet).
+llm_bridge_rule_prefer_call_to_war_rule_faction_leader_only = {
+	set_variable = { llmb_fr_call_to_war_rule_faction_leader_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = call_to_war_rule_faction_leader_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_call_to_war_rule_faction_leader_only = {
+	set_variable = { llmb_fr_call_to_war_rule_faction_leader_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_call_to_war_rule_faction_leader_only = {
+	set_variable = { llmb_fr_call_to_war_rule_faction_leader_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_call_to_war_rule_major_only = {
+	set_variable = { llmb_fr_call_to_war_rule_major_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = call_to_war_rule_major_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_call_to_war_rule_major_only = {
+	set_variable = { llmb_fr_call_to_war_rule_major_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_call_to_war_rule_major_only = {
+	set_variable = { llmb_fr_call_to_war_rule_major_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_change_leader_rule_industry = {
+	set_variable = { llmb_fr_change_leader_rule_industry = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = change_leader_rule_industry } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_change_leader_rule_industry = {
+	set_variable = { llmb_fr_change_leader_rule_industry = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_change_leader_rule_industry = {
+	set_variable = { llmb_fr_change_leader_rule_industry = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_change_leader_rule_manifest_below_35 = {
+	set_variable = { llmb_fr_change_leader_rule_manifest_below_35 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = change_leader_rule_manifest_below_35 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_change_leader_rule_manifest_below_35 = {
+	set_variable = { llmb_fr_change_leader_rule_manifest_below_35 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_change_leader_rule_manifest_below_35 = {
+	set_variable = { llmb_fr_change_leader_rule_manifest_below_35 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_change_leader_rule_manpower = {
+	set_variable = { llmb_fr_change_leader_rule_manpower = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = change_leader_rule_manpower } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_change_leader_rule_manpower = {
+	set_variable = { llmb_fr_change_leader_rule_manpower = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_change_leader_rule_manpower = {
+	set_variable = { llmb_fr_change_leader_rule_manpower = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_change_leader_rule_never = {
+	set_variable = { llmb_fr_change_leader_rule_never = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = change_leader_rule_never } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_change_leader_rule_never = {
+	set_variable = { llmb_fr_change_leader_rule_never = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_change_leader_rule_never = {
+	set_variable = { llmb_fr_change_leader_rule_never = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_dismissal_rule_ideology_communist = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_communist = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = dismissal_rule_ideology_communist } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_dismissal_rule_ideology_communist = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_communist = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_dismissal_rule_ideology_communist = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_communist = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_dismissal_rule_ideology_democratic = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_democratic = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = dismissal_rule_ideology_democratic } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_dismissal_rule_ideology_democratic = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_democratic = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_dismissal_rule_ideology_democratic = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_democratic = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_dismissal_rule_ideology_fascist = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_fascist = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = dismissal_rule_ideology_fascist } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_dismissal_rule_ideology_fascist = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_fascist = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_dismissal_rule_ideology_fascist = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_fascist = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_dismissal_rule_ideology_not_communism = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_not_communism = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = dismissal_rule_ideology_not_communism } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_dismissal_rule_ideology_not_communism = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_not_communism = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_dismissal_rule_ideology_not_communism = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_not_communism = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_dismissal_rule_ideology_not_democratic = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_not_democratic = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = dismissal_rule_ideology_not_democratic } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_dismissal_rule_ideology_not_democratic = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_not_democratic = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_dismissal_rule_ideology_not_democratic = {
+	set_variable = { llmb_fr_dismissal_rule_ideology_not_democratic = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_dismissal_rule_offensive_war = {
+	set_variable = { llmb_fr_dismissal_rule_offensive_war = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = dismissal_rule_offensive_war } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_dismissal_rule_offensive_war = {
+	set_variable = { llmb_fr_dismissal_rule_offensive_war = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_dismissal_rule_offensive_war = {
+	set_variable = { llmb_fr_dismissal_rule_offensive_war = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_dismissal_rule_world_tension = {
+	set_variable = { llmb_fr_dismissal_rule_world_tension = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = dismissal_rule_world_tension } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_dismissal_rule_world_tension = {
+	set_variable = { llmb_fr_dismissal_rule_world_tension = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_dismissal_rule_world_tension = {
+	set_variable = { llmb_fr_dismissal_rule_world_tension = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_faction_peace_china_focus = {
+	set_variable = { llmb_fr_faction_peace_china_focus = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = faction_peace_china_focus } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_faction_peace_china_focus = {
+	set_variable = { llmb_fr_faction_peace_china_focus = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_faction_peace_china_focus = {
+	set_variable = { llmb_fr_faction_peace_china_focus = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_faction_peace_rule_conquest_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_conquest_focus = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = faction_peace_rule_conquest_focus } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_faction_peace_rule_conquest_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_conquest_focus = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_faction_peace_rule_conquest_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_conquest_focus = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_faction_peace_rule_ideology_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_ideology_focus = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = faction_peace_rule_ideology_focus } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_faction_peace_rule_ideology_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_ideology_focus = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_faction_peace_rule_ideology_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_ideology_focus = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_faction_peace_rule_liberation_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_liberation_focus = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = faction_peace_rule_liberation_focus } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_faction_peace_rule_liberation_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_liberation_focus = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_faction_peace_rule_liberation_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_liberation_focus = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_faction_peace_rule_no_puppeting = {
+	set_variable = { llmb_fr_faction_peace_rule_no_puppeting = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = faction_peace_rule_no_puppeting } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_faction_peace_rule_no_puppeting = {
+	set_variable = { llmb_fr_faction_peace_rule_no_puppeting = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_faction_peace_rule_no_puppeting = {
+	set_variable = { llmb_fr_faction_peace_rule_no_puppeting = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_faction_peace_rule_puppeting_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_puppeting_focus = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = faction_peace_rule_puppeting_focus } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_faction_peace_rule_puppeting_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_puppeting_focus = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_faction_peace_rule_puppeting_focus = {
+	set_variable = { llmb_fr_faction_peace_rule_puppeting_focus = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_faction_peace_take_claimed_focus = {
+	set_variable = { llmb_fr_faction_peace_take_claimed_focus = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = faction_peace_take_claimed_focus } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_faction_peace_take_claimed_focus = {
+	set_variable = { llmb_fr_faction_peace_take_claimed_focus = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_faction_peace_take_claimed_focus = {
+	set_variable = { llmb_fr_faction_peace_take_claimed_focus = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_generate_wargoal_threat_reduction_20 = {
+	set_variable = { llmb_fr_generate_wargoal_threat_reduction_20 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = generate_wargoal_threat_reduction_20 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_generate_wargoal_threat_reduction_20 = {
+	set_variable = { llmb_fr_generate_wargoal_threat_reduction_20 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_generate_wargoal_threat_reduction_20 = {
+	set_variable = { llmb_fr_generate_wargoal_threat_reduction_20 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_generate_wargoal_threat_reduction_40 = {
+	set_variable = { llmb_fr_generate_wargoal_threat_reduction_40 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = generate_wargoal_threat_reduction_40 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_generate_wargoal_threat_reduction_40 = {
+	set_variable = { llmb_fr_generate_wargoal_threat_reduction_40 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_generate_wargoal_threat_reduction_40 = {
+	set_variable = { llmb_fr_generate_wargoal_threat_reduction_40 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_government_in_exile_allowed = {
+	set_variable = { llmb_fr_government_in_exile_allowed = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = government_in_exile_allowed } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_government_in_exile_allowed = {
+	set_variable = { llmb_fr_government_in_exile_allowed = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_government_in_exile_allowed = {
+	set_variable = { llmb_fr_government_in_exile_allowed = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_guarantee_threat_reduction_15 = {
+	set_variable = { llmb_fr_guarantee_threat_reduction_15 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = guarantee_threat_reduction_15 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_guarantee_threat_reduction_15 = {
+	set_variable = { llmb_fr_guarantee_threat_reduction_15 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_guarantee_threat_reduction_15 = {
+	set_variable = { llmb_fr_guarantee_threat_reduction_15 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_guarantee_threat_reduction_40 = {
+	set_variable = { llmb_fr_guarantee_threat_reduction_40 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = guarantee_threat_reduction_40 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_guarantee_threat_reduction_40 = {
+	set_variable = { llmb_fr_guarantee_threat_reduction_40 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_guarantee_threat_reduction_40 = {
+	set_variable = { llmb_fr_guarantee_threat_reduction_40 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_africa_only = {
+	set_variable = { llmb_fr_joining_rule_africa_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_africa_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_africa_only = {
+	set_variable = { llmb_fr_joining_rule_africa_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_africa_only = {
+	set_variable = { llmb_fr_joining_rule_africa_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_americas_only = {
+	set_variable = { llmb_fr_joining_rule_americas_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_americas_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_americas_only = {
+	set_variable = { llmb_fr_joining_rule_americas_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_americas_only = {
+	set_variable = { llmb_fr_joining_rule_americas_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_asia_only = {
+	set_variable = { llmb_fr_joining_rule_asia_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_asia_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_asia_only = {
+	set_variable = { llmb_fr_joining_rule_asia_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_asia_only = {
+	set_variable = { llmb_fr_joining_rule_asia_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_asia_pacific_ocenania_only = {
+	set_variable = { llmb_fr_joining_rule_asia_pacific_ocenania_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_asia_pacific_ocenania_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_asia_pacific_ocenania_only = {
+	set_variable = { llmb_fr_joining_rule_asia_pacific_ocenania_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_asia_pacific_ocenania_only = {
+	set_variable = { llmb_fr_joining_rule_asia_pacific_ocenania_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_balkans_only = {
+	set_variable = { llmb_fr_joining_rule_balkans_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_balkans_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_balkans_only = {
+	set_variable = { llmb_fr_joining_rule_balkans_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_balkans_only = {
+	set_variable = { llmb_fr_joining_rule_balkans_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_baltics_only = {
+	set_variable = { llmb_fr_joining_rule_baltics_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_baltics_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_baltics_only = {
+	set_variable = { llmb_fr_joining_rule_baltics_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_baltics_only = {
+	set_variable = { llmb_fr_joining_rule_baltics_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_china_only = {
+	set_variable = { llmb_fr_joining_rule_china_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_china_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_china_only = {
+	set_variable = { llmb_fr_joining_rule_china_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_china_only = {
+	set_variable = { llmb_fr_joining_rule_china_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_communist_only = {
+	set_variable = { llmb_fr_joining_rule_communist_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_communist_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_communist_only = {
+	set_variable = { llmb_fr_joining_rule_communist_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_communist_only = {
+	set_variable = { llmb_fr_joining_rule_communist_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_democratic_non_aligned = {
+	set_variable = { llmb_fr_joining_rule_democratic_non_aligned = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_democratic_non_aligned } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_democratic_non_aligned = {
+	set_variable = { llmb_fr_joining_rule_democratic_non_aligned = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_democratic_non_aligned = {
+	set_variable = { llmb_fr_joining_rule_democratic_non_aligned = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_east_asia_only = {
+	set_variable = { llmb_fr_joining_rule_east_asia_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_east_asia_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_east_asia_only = {
+	set_variable = { llmb_fr_joining_rule_east_asia_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_east_asia_only = {
+	set_variable = { llmb_fr_joining_rule_east_asia_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_fascist_only = {
+	set_variable = { llmb_fr_joining_rule_fascist_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_fascist_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_fascist_only = {
+	set_variable = { llmb_fr_joining_rule_fascist_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_fascist_only = {
+	set_variable = { llmb_fr_joining_rule_fascist_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_has_no_offensive_war = {
+	set_variable = { llmb_fr_joining_rule_has_no_offensive_war = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_has_no_offensive_war } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_has_no_offensive_war = {
+	set_variable = { llmb_fr_joining_rule_has_no_offensive_war = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_has_no_offensive_war = {
+	set_variable = { llmb_fr_joining_rule_has_no_offensive_war = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_has_no_war = {
+	set_variable = { llmb_fr_joining_rule_has_no_war = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_has_no_war } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_has_no_war = {
+	set_variable = { llmb_fr_joining_rule_has_no_war = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_has_no_war = {
+	set_variable = { llmb_fr_joining_rule_has_no_war = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_hispanic_only = {
+	set_variable = { llmb_fr_joining_rule_hispanic_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_hispanic_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_hispanic_only = {
+	set_variable = { llmb_fr_joining_rule_hispanic_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_hispanic_only = {
+	set_variable = { llmb_fr_joining_rule_hispanic_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_islamic_only = {
+	set_variable = { llmb_fr_joining_rule_islamic_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_islamic_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_islamic_only = {
+	set_variable = { llmb_fr_joining_rule_islamic_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_islamic_only = {
+	set_variable = { llmb_fr_joining_rule_islamic_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_neighbors_only = {
+	set_variable = { llmb_fr_joining_rule_neighbors_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_neighbors_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_neighbors_only = {
+	set_variable = { llmb_fr_joining_rule_neighbors_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_neighbors_only = {
+	set_variable = { llmb_fr_joining_rule_neighbors_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_non_communist = {
+	set_variable = { llmb_fr_joining_rule_non_communist = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_non_communist } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_non_communist = {
+	set_variable = { llmb_fr_joining_rule_non_communist = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_non_communist = {
+	set_variable = { llmb_fr_joining_rule_non_communist = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_non_democratic = {
+	set_variable = { llmb_fr_joining_rule_non_democratic = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_non_democratic } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_non_democratic = {
+	set_variable = { llmb_fr_joining_rule_non_democratic = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_non_democratic = {
+	set_variable = { llmb_fr_joining_rule_non_democratic = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_non_fascist = {
+	set_variable = { llmb_fr_joining_rule_non_fascist = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_non_fascist } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_non_fascist = {
+	set_variable = { llmb_fr_joining_rule_non_fascist = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_non_fascist = {
+	set_variable = { llmb_fr_joining_rule_non_fascist = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_nordics_only = {
+	set_variable = { llmb_fr_joining_rule_nordics_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_nordics_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_nordics_only = {
+	set_variable = { llmb_fr_joining_rule_nordics_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_nordics_only = {
+	set_variable = { llmb_fr_joining_rule_nordics_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_puppets_only = {
+	set_variable = { llmb_fr_joining_rule_puppets_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_puppets_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_puppets_only = {
+	set_variable = { llmb_fr_joining_rule_puppets_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_puppets_only = {
+	set_variable = { llmb_fr_joining_rule_puppets_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_same_continent_only = {
+	set_variable = { llmb_fr_joining_rule_same_continent_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_same_continent_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_same_continent_only = {
+	set_variable = { llmb_fr_joining_rule_same_continent_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_same_continent_only = {
+	set_variable = { llmb_fr_joining_rule_same_continent_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_same_ideology = {
+	set_variable = { llmb_fr_joining_rule_same_ideology = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_same_ideology } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_same_ideology = {
+	set_variable = { llmb_fr_joining_rule_same_ideology = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_same_ideology = {
+	set_variable = { llmb_fr_joining_rule_same_ideology = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_joining_rule_support_percentage = {
+	set_variable = { llmb_fr_joining_rule_support_percentage = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_support_percentage } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_joining_rule_support_percentage = {
+	set_variable = { llmb_fr_joining_rule_support_percentage = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_joining_rule_support_percentage = {
+	set_variable = { llmb_fr_joining_rule_support_percentage = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_manpower_contribution_high = {
+	set_variable = { llmb_fr_manpower_contribution_high = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = manpower_contribution_high } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_manpower_contribution_high = {
+	set_variable = { llmb_fr_manpower_contribution_high = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_manpower_contribution_high = {
+	set_variable = { llmb_fr_manpower_contribution_high = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_manpower_contribution_medium = {
+	set_variable = { llmb_fr_manpower_contribution_medium = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = manpower_contribution_medium } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_manpower_contribution_medium = {
+	set_variable = { llmb_fr_manpower_contribution_medium = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_manpower_contribution_medium = {
+	set_variable = { llmb_fr_manpower_contribution_medium = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_manpower_contribution_small = {
+	set_variable = { llmb_fr_manpower_contribution_small = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = manpower_contribution_small } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_manpower_contribution_small = {
+	set_variable = { llmb_fr_manpower_contribution_small = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_manpower_contribution_small = {
+	set_variable = { llmb_fr_manpower_contribution_small = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_war_declaration_generated_tension_10 = {
+	set_variable = { llmb_fr_war_declaration_generated_tension_10 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = war_declaration_generated_tension_10 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_war_declaration_generated_tension_10 = {
+	set_variable = { llmb_fr_war_declaration_generated_tension_10 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_war_declaration_generated_tension_10 = {
+	set_variable = { llmb_fr_war_declaration_generated_tension_10 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_war_declaration_generated_tension_25 = {
+	set_variable = { llmb_fr_war_declaration_generated_tension_25 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = war_declaration_generated_tension_25 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_war_declaration_generated_tension_25 = {
+	set_variable = { llmb_fr_war_declaration_generated_tension_25 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_war_declaration_generated_tension_25 = {
+	set_variable = { llmb_fr_war_declaration_generated_tension_25 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_war_declaration_rule_any_country = {
+	set_variable = { llmb_fr_war_declaration_rule_any_country = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = war_declaration_rule_any_country } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_war_declaration_rule_any_country = {
+	set_variable = { llmb_fr_war_declaration_rule_any_country = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_war_declaration_rule_any_country = {
+	set_variable = { llmb_fr_war_declaration_rule_any_country = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_war_declaration_rule_faction_leader_only = {
+	set_variable = { llmb_fr_war_declaration_rule_faction_leader_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = war_declaration_rule_faction_leader_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_war_declaration_rule_faction_leader_only = {
+	set_variable = { llmb_fr_war_declaration_rule_faction_leader_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_war_declaration_rule_faction_leader_only = {
+	set_variable = { llmb_fr_war_declaration_rule_faction_leader_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_war_declaration_rule_independent_countries_only = {
+	set_variable = { llmb_fr_war_declaration_rule_independent_countries_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = war_declaration_rule_independent_countries_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_war_declaration_rule_independent_countries_only = {
+	set_variable = { llmb_fr_war_declaration_rule_independent_countries_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_war_declaration_rule_independent_countries_only = {
+	set_variable = { llmb_fr_war_declaration_rule_independent_countries_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_war_declaration_rule_major_only = {
+	set_variable = { llmb_fr_war_declaration_rule_major_only = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = war_declaration_rule_major_only } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_war_declaration_rule_major_only = {
+	set_variable = { llmb_fr_war_declaration_rule_major_only = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_war_declaration_rule_major_only = {
+	set_variable = { llmb_fr_war_declaration_rule_major_only = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_war_declaration_threat_25 = {
+	set_variable = { llmb_fr_war_declaration_threat_25 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = war_declaration_threat_25 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_war_declaration_threat_25 = {
+	set_variable = { llmb_fr_war_declaration_threat_25 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_war_declaration_threat_25 = {
+	set_variable = { llmb_fr_war_declaration_threat_25 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_war_declaration_threat_50 = {
+	set_variable = { llmb_fr_war_declaration_threat_50 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = war_declaration_threat_50 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_war_declaration_threat_50 = {
+	set_variable = { llmb_fr_war_declaration_threat_50 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_war_declaration_threat_50 = {
+	set_variable = { llmb_fr_war_declaration_threat_50 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_prefer_war_declaration_threat_75 = {
+	set_variable = { llmb_fr_war_declaration_threat_75 = 1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes NOT = { has_active_rule = war_declaration_threat_75 } } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_avoid_war_declaration_threat_75 = {
+	set_variable = { llmb_fr_war_declaration_threat_75 = -1 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+llm_bridge_rule_clear_war_declaration_threat_75 = {
+	set_variable = { llmb_fr_war_declaration_threat_75 = 0 }
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
+}
+
+# Left out (not live; the plan order adds them behind the leader check only):
 # - faction_goal_control_attu_island: its conditions use collection, which the game's documentation does not list
 # - faction_goal_control_azores: its conditions use collection, which the game's documentation does not list
 # - faction_goal_control_bahamas_bases: its conditions use collection, which the game's documentation does not list

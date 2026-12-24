@@ -48,10 +48,15 @@ def test_420_the_route_table_lists_the_five_faction_kinds_live(fresh_routes):
         assert live_routes.text(kind).startswith("live:"), kind
     # each op's arguments fit the mailbox (none was dropped as plan-only)
     assert set(faction_ops()) == set(KINDS)
-    for kind in KINDS:
-        op, _args = mb_ops.order_to_op({"name": kind, "arguments": {}},
-                                       mb_ops.op_table(faction_ops().values()))
-        assert op == f"faction_detail.{kind}"
+    table = mb_ops.op_table(faction_ops().values())
+    examples = {"add_faction_goal": {"goal": "faction_goal_one_germany"},
+                "kick_from_faction": {"target": "HUN"}, "dismantle_faction": {"confirm": True},
+                "faction_initiative_priority": {"spend_on": "program", "value": 5},
+                "set_faction_rule": {"rule": "joining_rule_same_ideology", "level": "prefer"}}
+    for kind, arguments in examples.items():
+        op, args = mb_ops.order_to_op({"name": kind, "arguments": arguments}, table)
+        assert op == f"faction_detail.{kind}" and args == arguments, kind
+        mb_ops.encode(op, args, list(faction_ops().values()), tables())
 
 
 def test_420_a_live_post_encodes_and_its_leaf_is_one_call():
@@ -79,7 +84,7 @@ def test_420_a_live_post_encodes_and_its_leaf_is_one_call():
     assert "dismantle_faction = yes" in by["dismantle_faction"].effect_body("GER", {"confirm": "yes"})
     assert by["set_faction_rule"].effect_body("GER", {"rule": "joining_rule_same_ideology",
                                                       "level": "avoid"}) == \
-        "set_variable = { llmb_fr_joining_rule_same_ideology = -1 }"
+        "llm_bridge_rule_avoid_joining_rule_same_ideology = yes"
     left_out = sorted(set(F.GOALS_120) - F.live_goals())
     if left_out:
         with pytest.raises(hooks.OrderError):
@@ -100,6 +105,14 @@ def test_420_the_leaves_are_small_and_never_make_a_change_free():
         assert token not in "\n".join(line.split("#", 1)[0] for line in text.splitlines()), token
     # every leaf answers the mailbox: the effects set ok=2 first and ok=1 only where they acted
     effects = committed(F.EFFECTS_FILE)
+    rules = re.findall(r"^(llm_bridge_rule_\w+) = \{\n\tset_variable = \{ llmb_fr_\w+ = -?\d \}\n"
+                       r"\tset_variable = \{ llmb_mb_ok = 2 \}\n\tif = \{ limit = \{ [^\n]+ \} "
+                       r"set_variable = \{ llmb_mb_ok = 1 \} \}\n\}", effects, re.M)
+    assert len(rules) == 3 * len(F.RULES_120)
+    assert "llm_bridge_rule_prefer_joining_rule_same_ideology = {\n\tset_variable = { " \
+           "llmb_fr_joining_rule_same_ideology = 1 }\n\tset_variable = { llmb_mb_ok = 2 }\n\tif = { " \
+           "limit = { is_faction_leader = yes NOT = { has_active_rule = joining_rule_same_ideology } }" \
+        in effects
     for block in re.finditer(r"^(llm_bridge_(?:add|kick)_\w+) = \{\n(.*?)\n\}", effects, re.M | re.S):
         lines = block.group(2).splitlines()
         assert lines[0].strip() == "set_variable = { llmb_mb_ok = 2 }", block.group(1)
@@ -135,6 +148,9 @@ def test_420_a_member_is_removed_only_as_the_dismissal_rules_allow():
     triggers = committed(F.TRIGGERS_FILE)
     block = triggers[triggers.index(f"{F.DISMISS_TRIGGER} = {{"):]
     assert "NOT = { has_active_rule = dismissal_rule_world_tension }" in block
+    # the diplomacy screen's other refusals: a subject, and the game rule
+    assert block.startswith(f"{F.DISMISS_TRIGGER} = {{\n\tis_subject = no\n\tNOT = {{ has_game_rule = "
+                            "{ rule = allow_kick_faction option = BLOCKED } }\n")
     assert ("AND = { has_active_rule = dismissal_rule_offensive_war "
             "has_offensive_war_without_friend = ROOT }") in block
     effects = committed(F.EFFECTS_FILE)
@@ -198,7 +214,11 @@ def test_420_the_rule_files_are_written_with_the_plan(tmp_path):
     out = F.rule_steer_files(index, "GER", {}, [])
     assert list(out) == ["common/factions/rules/joining_rules.txt"]
     text = out["common/factions/rules/joining_rules.txt"]
-    assert text.startswith(hooks.patched_header("faction_detail", "GER"))
+    # owned by no country: one country's uninstall must not take another's steer away
+    assert text.startswith(hooks.patched_header("faction_detail", F.SHARED))
+    (tmp_path / "mod" / "common").mkdir(parents=True)
+    (tmp_path / "mod" / "common" / "x.txt").write_text(text, encoding="utf-8")
+    assert hooks.owned_files(tmp_path / "mod", "GER") == []
     assert "llmb_fr_joining_rule_x > 0" in text
     # bound to that playset, the order checks the rule exists and can be steered
     F.bind_index(index)
@@ -229,3 +249,56 @@ def test_420_the_tables_and_the_committed_files_match_the_install():
     assert set(F.RULES_120) == {r for r, d in defs["rules"].items() if d["ai"]}
     for rel, text in F.mod_texts(INSTALL).items():
         assert committed(rel) == text, f"{rel}: regenerate with faction_detail.mod_texts"
+
+
+def test_420_the_generator_on_a_small_install(tmp_path):
+    """mod_texts without the real install (CI): goal conditions with FROM read as ROOT, a game
+    scripted trigger inlined, an unknown keyword left out with the reason, a rule's three steers."""
+    root = tmp_path / "game"
+    goals = root / "common" / "factions" / "goals"
+    rules = root / "common" / "factions" / "rules"
+    for folder in (goals, rules, root / "common" / "scripted_triggers", root / "common" / "country_tags"):
+        folder.mkdir(parents=True)
+    (root / "common" / "country_tags" / "00_countries.txt").write_text("GER = x\nHUN = y\n", encoding="utf-8")
+    (root / "common" / "scripted_triggers" / "t.txt").write_text(
+        "is_big = { num_of_factories > 50 }\n", encoding="utf-8")
+    (goals / "g.txt").write_text(
+        "faction_goal_one_germany = { category = short_term visible = { FROM = { original_tag = GER } } "
+        "available = { is_big = yes } }\n"
+        "faction_goal_a_great_fortress = { category = short_term visible = { made_up_trigger = yes } }\n",
+        encoding="utf-8")
+    (rules / "r.txt").write_text("joining_rule_same_ideology = { type = joining_rules "
+                                 "ai_will_do = { base = 1 } }\n"
+                                 "dismissal_rule_x = { type = dismissal_rules ai_will_do = { base = 0 } "
+                                 "dismiss_member_trigger = { has_offensive_war_without_friend = FROM } }\n",
+                                 encoding="utf-8")
+    files = F.mod_texts(root)
+    effects, triggers = files[F.EFFECTS_FILE], files[F.TRIGGERS_FILE]
+    assert ("if = { limit = { is_faction_leader = yes llm_bridge_faction_short_term_slot_free = yes NOT = { "
+            "has_faction_goal = faction_goal_one_germany } ROOT = { original_tag = GER } AND = { "
+            "num_of_factories > 50 } } add_faction_goal = faction_goal_one_germany") in effects
+    assert "llm_bridge_add_faction_goal_a_great_fortress = {" not in effects
+    assert "# - faction_goal_a_great_fortress: its conditions use made_up_trigger" in effects
+    assert "AND = { has_active_rule = dismissal_rule_x has_offensive_war_without_friend = ROOT }" in triggers
+    for level in F.RULE_LEVELS:
+        assert f"llm_bridge_rule_{level}_joining_rule_same_ideology = {{" in effects
+    assert "llm_bridge_kick_HUN = {" in effects and "llm_bridge_kick_GER = {" in effects
+
+
+@pytest.mark.skipif(not INSTALL.exists(), reason="needs the HOI4 install (read only)")
+def test_420_the_real_rule_files_patch_and_round_trip():
+    index = SimpleNamespace(playset=SimpleNamespace(
+        layered=lambda folder, pattern="*.txt": sorted((INSTALL / folder).rglob(pattern))))
+    out = F.rule_steer_files(index, "GER", {}, [])
+    assert len(out) == 9
+    for rel, text in out.items():
+        original = (INSTALL / rel).read_text(encoding="utf-8-sig")
+        body = text.split("\n", 1)[1]
+        assert F._strip_injected(body) == original.replace("\r\n", "\n") or \
+            F._strip_injected(body) == original, rel
+        assert F.patch_rules(body) == body, rel
+        stripped = "\n".join(line.split("#", 1)[0] for line in body.splitlines())
+        assert stripped.count("{") == stripped.count("}"), rel
+    joined = "".join(out.values())
+    for rule in F.RULES_120:
+        assert f"llmb_fr_{rule} > 0" in joined, rule

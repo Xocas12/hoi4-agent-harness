@@ -270,7 +270,9 @@ def faction_initiative_priority(args: dict, tag: str, index) -> list[str]:
 #   member at the screen: both are this country for its own press), not taken before, and a free
 #   slot of its term (NFactions.MAX_NUM_*_TERM_GOALS = 1). A human may also replace an unfinished
 #   goal for 1 faction initiative (REPLACING_UNFINISHED_FACTION_GOAL_COST); no trigger reads the
-#   initiative, so replacing is not offered: the order waits for the slot instead;
+#   initiative, so replacing is not offered: the leaf answers 2 until the slot is free. A faction
+#   given more slots (add_faction_goal_slot: the Allies' second long-term slot) is held to one,
+#   which is stricter than the screen, never looser;
 # * remove a member: while any dismissal rule is active, only a member that meets one of the active
 #   rules' ``dismiss_member_trigger`` (dismissal_rules_applicability, factions_l_english.yml);
 # * dismantle the faction;
@@ -406,16 +408,6 @@ RULES_120 = (
     "war_declaration_rule_any_country", "war_declaration_rule_faction_leader_only",
     "war_declaration_rule_independent_countries_only", "war_declaration_rule_major_only",
     "war_declaration_threat_25", "war_declaration_threat_50", "war_declaration_threat_75")
-#: The 1.20 dismissal rules and the condition a member must meet to be removed while one is active.
-DISMISSAL_120 = {
-    "dismissal_rule_ideology_communist": "has_government = communism",
-    "dismissal_rule_ideology_democratic": "has_government = democratic",
-    "dismissal_rule_ideology_fascist": "has_government = fascism",
-    "dismissal_rule_ideology_not_communism": "NOT = { has_government = communism }",
-    "dismissal_rule_ideology_not_democratic": "NOT = { has_government = democratic }",
-    "dismissal_rule_offensive_war": "has_offensive_war_without_friend = FROM",
-    "dismissal_rule_world_tension": "has_added_tension_amount > 0.1",
-}
 GOALS_120 = tuple(sorted(g for goals in GOAL_TERMS_120.values() for g in goals))
 _TERM_OF = {g: term for term, goals in GOAL_TERMS_120.items() for g in goals}
 #: set_faction_rule levels: what the leader's variable holds (the rule's ai_will_do reads it).
@@ -534,7 +526,13 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
                 "dismiss_member_trigger holds")
     trig.append("# (dismissal_rules_applicability, factions_l_english.yml; the rules' FROM, the "
                 "leader, is ROOT).")
-    trig += [f"{DISMISS_TRIGGER} = {{", "\tOR = {", "\t\tAND = {"]
+    trig.append("# Also refused on the diplomacy screen: a subject (DIPLOMACY_KICK_FROM_FACTION_IS_A_SUBJECT)"
+                " and the game rule")
+    trig.append("# allow_kick_faction = BLOCKED. Not checkable: a member of less than 90 days "
+                "(NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION).")
+    trig += [f"{DISMISS_TRIGGER} = {{", "\tis_subject = no",
+             "\tNOT = { has_game_rule = { rule = allow_kick_faction option = BLOCKED } }",
+             "\tOR = {", "\t\tAND = {"]
     trig += [f"\t\t\tNOT = {{ has_active_rule = {r} }}" for r in dismissal]
     trig.append("\t\t}")
     trig += [f"\t\tAND = {{ has_active_rule = {r} {_from_as_root(t)} }}"
@@ -575,8 +573,21 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
                 f"{target} = {{ {DISMISS_TRIGGER} = yes }} }} remove_from_faction = {target} "
                 f"set_variable = {{ llmb_mb_ok = 1 }} {marker('kick_from_faction', {'target': target})} }}",
                 "}", ""]
+    eff += ["# Steer a rule (set_faction_rule): the variable the patched ai_will_do reads; the mailbox",
+            "# answer is 1 only where the steer can act now (leader, and for prefer: not active yet)."]
+    for rule in RULES_120:
+        if rule not in defs["rules"] or not defs["rules"][rule]["ai"]:
+            continue
+        for level, value in RULE_LEVELS.items():
+            when = {"prefer": f"is_faction_leader = yes NOT = {{ has_active_rule = {rule} }}",
+                    "avoid": "is_faction_leader = yes", "clear": "always = yes"}[level]
+            eff += [f"{rule_effect(rule, level)} = {{",
+                    f"\tset_variable = {{ {rule_variable(rule)} = {value} }}",
+                    "\tset_variable = { llmb_mb_ok = 2 }",
+                    f"\tif = {{ limit = {{ {when} }} set_variable = {{ llmb_mb_ok = 1 }} }}",
+                    "}", ""]
     if left_out:
-        eff += ["# Left out (not live; the plan order still adds them, behind the leader check):"]
+        eff += ["# Left out (not live; the plan order adds them behind the leader check only):"]
         eff += [f"# - {line}" for line in left_out]
         eff.append("")
     return {TRIGGERS_FILE: "\n".join(trig), EFFECTS_FILE: "\n".join(eff)}
@@ -697,6 +708,13 @@ def rule_variable(rule: str) -> str:
     return f"llmb_fr_{rule}"
 
 
+RULE_EFFECT = "llm_bridge_rule_"
+
+
+def rule_effect(rule: str, level: str) -> str:
+    return f"{RULE_EFFECT}{level}_{rule}"
+
+
 @hooks.order("set_faction_rule",
              "As faction leader, change one of your faction's rules (who may join, declare war or "
              "call to war, who may be dismissed, peace conference aims, leader change, manpower "
@@ -753,6 +771,11 @@ def patch_rules(text: str) -> str:
     return text
 
 
+#: The rule files are the same for every country: owned by none, so one country's uninstall does not
+#: take away another's steer (hooks.owned_files matches tag=<TAG>; the terms are inert unset).
+SHARED = "ALL"
+
+
 @hooks.mod_files
 def rule_steer_files(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
     """The faction rule files with the set_faction_rule terms. A term reads a variable only this
@@ -764,7 +787,7 @@ def rule_steer_files(index, tag: str, plan: dict, refused: list) -> dict[str, st
         text = S.read(path)
         if text.startswith(hooks.PATCHED):
             text = text.split("\n", 1)[1] if "\n" in text else ""
-        out[f"common/factions/rules/{path.name}"] = (hooks.patched_header("faction_detail", tag)
+        out[f"common/factions/rules/{path.name}"] = (hooks.patched_header("faction_detail", SHARED)
                                                      + patch_rules(text))
     return out
 
@@ -801,7 +824,11 @@ def _live_dismantle(tag: str, args: dict) -> str:
 
 
 def _live_rule(tag: str, args: dict) -> str:
-    return " ".join(set_faction_rule(args, tag, None))
+    set_faction_rule(args, tag, None)                  # the same checks as the plan order
+    rule, level = str(args["rule"]), str(args["level"])
+    if f"{level}_{rule}" not in _committed(RULE_EFFECT):
+        raise hooks.OrderError(f"{rule} has no live effect (llm_bridge_faction.txt)")
+    return f"{rule_effect(rule, level)} = yes"
 
 
 def _live_ops():
