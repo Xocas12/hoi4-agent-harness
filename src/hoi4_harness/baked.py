@@ -1669,12 +1669,15 @@ def focus_view(index, tag: str):
                                                                   current)
 
 
-def offline_channel(game_dir: Path, tag: str):
-    """A console channel that only plans (no driver, nothing sent), for compiling."""
+def offline_channel(game_dir: Path, tag: str, mod_dirs=()):
+    """A console channel that only plans (no driver, nothing sent), for compiling. ``mod_dirs``:
+    the playset's mod folders in load order (play-ai passes the person's, wave 3d), so the index,
+    and every table built from it, is the merged playset's, not vanilla's."""
     from .adapters.console import ConsoleChannel, ConsoleConfig
     from .config import HarnessConfig
 
-    config = HarnessConfig(game_dir=Path(game_dir), country=tag)
+    config = HarnessConfig(game_dir=Path(game_dir), country=tag,
+                           mod_dirs=[Path(m) for m in mod_dirs or ()])
     from types import SimpleNamespace
 
     # No driver sends anything; a few planners ask whether this is a dry run (it is).
