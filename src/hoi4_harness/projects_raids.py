@@ -141,6 +141,18 @@ def _generic_choices(index) -> dict[str, list[str]]:
     return out
 
 
+def ordered_choices(index) -> dict[str, list[str]]:
+    """Every choice reward of the playset with its options in file order: the projects' unique
+    rewards (projects by id), then the generic ones (by id)."""
+    out: dict[str, list[str]] = {}
+    for _pid, d in sorted((S.cached(index, "special_projects", _project_defs) or {}).items()):
+        for reward, options in d.get("choices", {}).items():
+            out.setdefault(reward, list(options))
+    for reward, options in sorted(S.cached(index, "generic_prototype_choices", _generic_choices).items()):
+        out.setdefault(reward, list(options))
+    return out
+
+
 def option_choices(index) -> dict[str, tuple[str, str]]:
     """Every option a prototype reward choice offers in this playset: ``{option: (reward,
     project or "")}`` (generic rewards have no project)."""
@@ -713,17 +725,22 @@ def raid_ladder_text(targets) -> str:
     return "\n".join(out)
 
 
-def _live_raid(tag: str, args: dict) -> str:
-    """The live leaf for one target: one call (the per-country op file has a 12 MB budget). The
-    ladder guards like the plan (the target exists) and reads the weight from the op's cell a1
-    (mb_ops VALUE table, 0..RAID_MAX)."""
+def raid_targets(index=None) -> tuple[str, ...]:
+    """The rows of the AI ops' target table ``ai.targets`` as mb_ops.live_tables builds it for an
+    install (no target_tags: modgen.DEFAULT_TAGS kept to the playset's tags, sorted), so the
+    pick file maps a row to the tag the table holds there. test_419 checks the two agree."""
     from .modgen import DEFAULT_TAGS
 
-    target = str(args.get("target") or "").upper()
-    raid_priority({"target": target, "weight": 100}, tag, None)     # the same refusals
-    if target not in DEFAULT_TAGS:
-        raise hooks.OrderError(f"{target} has no raid ladder (modgen.DEFAULT_TAGS)")
-    return f"{raid_ladder_effect(target)} = yes"
+    every = {str(t).upper() for t in (getattr(index, "tags", None) or ())} if index is not None else set()
+    return tuple(sorted(t for t in DEFAULT_TAGS if not every or t in every))
+
+
+def _live_raid(tag: str, args: dict) -> str:
+    """The live leaf: one call for every target (the per-country op file has a 12 MB budget).
+    The target's row rides in cell a0 (carried) and the weight in a1; the pick file turns the
+    row into the target's ladder, never the country's own, and the ladder guards like the plan
+    (the target exists)."""
+    return f"{PICK_RAID} = yes"
 
 
 # --- special project preference ------------------------------------------------------------------
@@ -907,16 +924,22 @@ def special_project_files(index, tag: str, plan: dict, refused: list) -> dict[st
 
 
 def live_mod_files(index, tag: str) -> dict[str, str]:
-    """The files the live channel's project and option ops need in place before launch (the
-    raid ladder is static: mod_texts)."""
-    return project_files(index, tag)
+    """The files the live channel's project and option ops need in place before launch: the
+    patched project and reward files, and the pick file for this playset's tables (the raid
+    ladder is static: mod_texts)."""
+    files = project_files(index, tag)
+    if files or getattr(index, "tags", None):
+        files[PICK_FILE] = pick_text(*_live_lists(index), raid_targets(index))
+    return files
 
 
 def mod_texts() -> dict[str, str]:
     """The static live-channel files of this module, relative to mod/llm_bridge."""
     from .modgen import DEFAULT_TAGS
 
-    return {RAID_LADDER_FILE: raid_ladder_text(DEFAULT_TAGS)}
+    return {RAID_LADDER_FILE: raid_ladder_text(DEFAULT_TAGS),
+            PICK_FILE: pick_text(VANILLA_PROJECTS, {r: list(o) for r, o in VANILLA_CHOICES.items()},
+                                raid_targets())}
 
 
 def write_mod(root) -> list:
@@ -959,47 +982,102 @@ def _bound_index():
         return None
 
 
-def _live_lists(index=None) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    """(raid targets, project ids, option ids) for the live tables (``index``: else the bound
-    one). The raid targets are the tags the AI ops' table ``ai.targets`` holds by default."""
+def _live_lists(index=None) -> tuple[tuple[str, ...], dict[str, list[str]]]:
+    """(project ids, choice rewards with their options) for the live tables and the pick file
+    (``index``: else the bound one; neither: the 1.20 lists)."""
+    index = index if index is not None else _bound_index()
+    projects, choices = VANILLA_PROJECTS, {r: list(o) for r, o in VANILLA_CHOICES.items()}
+    if index is not None and getattr(index, "playset", None) is not None:
+        try:
+            projects = tuple(sorted(_project_defs(index))) or projects
+            choices = ordered_choices(index) or choices
+        except Exception:  # noqa: BLE001 - an unreadable playset keeps the 1.20 lists
+            pass
+    return projects, choices
+
+
+def _option_rows(choices: dict[str, list[str]]) -> dict[str, tuple[str, int]]:
+    """``{option: (reward, position)}``, the first reward that offers an option winning (as
+    option_choices)."""
+    out: dict[str, tuple[str, int]] = {}
+    for reward, options in choices.items():
+        for k, option in enumerate(options, 1):
+            out.setdefault(option, (reward, k))
+    return out
+
+
+# The project, the option and the raid target travel in the op's cell (mb_ops.CARRIED or a
+# carried Arg: not branched on), so each country's op file holds one leaf per op (per clear value),
+# a single call; the shared pick file turns the row back into what the plan sets. The rows are the
+# live tables' (sorted ids; raid_targets for ai.targets), so the file and the tables come from the
+# same lists: the committed file from the 1.20 lists, and live_mod_files writes the playset's over
+# it at install.
+PICK_FILE = "common/scripted_effects/llm_bridge_project_picks.txt"
+PICK_PREFER = "llm_bridge_sp_pick_prefer"
+PICK_CLEAR = "llm_bridge_sp_pick_clear"
+PICK_OPTION = "llm_bridge_po_pick"
+PICK_RAID = "llm_bridge_raid_pick"
+
+
+def pick_text(projects, choices: dict[str, list[str]], targets=()) -> str:
+    """The shared pick effects (check_variable: triggers_documentation.md; set/clr_country_flag,
+    set_variable: effects_documentation.md); llmb_mb_a0 is the row of the op's first argument."""
+    out = ["# GENERATED by hoi4_harness.projects_raids for the live channel's project and option "
+           "ops. Do not edit by hand.",
+           "# llmb_mb_a0: the row in the live table (sorted ids); each line is what the plan sets.", ""]
+
+    def chain(name: str, lines: list[tuple[int, str]]) -> None:
+        out.append(f"{name} = {{")
+        for i, (row, body) in enumerate(lines):
+            word = "if" if i == 0 else "else_if"
+            out.append(f"\t{word} = {{ limit = {{ check_variable = {{ llmb_mb_a0 = {row} }} }} {body} }}")
+        out.extend(["}", ""])
+
+    rows = list(enumerate(sorted(projects), 1))
+    chain(PICK_PREFER, [(r, f"set_country_flag = {PROJECT_FLAG}{p}") for r, p in rows])
+    chain(PICK_CLEAR, [(r, f"clr_country_flag = {PROJECT_FLAG}{p}") for r, p in rows])
     from .modgen import DEFAULT_TAGS
 
-    index = index if index is not None else _bound_index()
-    targets, projects, options = tuple(DEFAULT_TAGS), VANILLA_PROJECTS, VANILLA_OPTIONS
-    if index is not None:
-        tags = set(getattr(index, "tags", None) or ())
-        if tags:
-            targets = tuple(t for t in DEFAULT_TAGS if t in tags) or targets
-        if getattr(index, "playset", None) is not None:
-            try:
-                projects = tuple(sorted(_project_defs(index))) or projects
-                options = tuple(sorted(option_choices(index))) or options
-            except Exception:  # noqa: BLE001 - an unreadable playset keeps the 1.20 lists
-                pass
-    return targets, projects, options
+    chain(PICK_RAID, [(r, f"if = {{ limit = {{ NOT = {{ tag = {t} }} }} {raid_ladder_effect(t)} = yes }}")
+                      for r, t in enumerate(targets, 1) if t in DEFAULT_TAGS])
+    by_option = _option_rows(choices)
+    chain(PICK_OPTION, [(r, f"set_variable = {{ {option_variable(by_option[o][0])} = {by_option[o][1]} }}")
+                        for r, o in enumerate(sorted(by_option), 1)])
+    return "\n".join(out)
+
+
+def _live_project(tag: str, args: dict) -> str:
+    return f"{PICK_CLEAR if _yes(args.get('clear')) else PICK_PREFER} = yes"
+
+
+def _live_option(tag: str, args: dict) -> str:
+    return f"{PICK_OPTION} = yes"
 
 
 def _live_ops():
+    from . import mb_ops
     from .mb_ops import VALUE_TABLE, Arg, LiveOp
 
-    _targets, projects, options = _live_lists()
+    projects, choices = _live_lists()
+    options = sorted(_option_rows(choices))
+    for name, arg in (("prefer_special_project", "project"), ("prefer_prototype_option", "option")):
+        mb_ops.CARRIED.setdefault(f"projects_raids.{name}", (arg,))     # the row rides in its cell
     clear = {"type": "boolean"}
     return [
-        # The target branches over the AI ops' own target table (mb_ops.live_tables "ai.targets",
-        # the same tags as the ladder by default); the weight travels in the cell (VALUE table).
-        LiveOp("raid_priority", (Arg("target", "ai.targets"), Arg("weight", VALUE_TABLE, RAID_MAX)),
+        # The target's row in the AI ops' own target table (mb_ops.live_tables "ai.targets") and
+        # the weight (VALUE table) both ride in their cells: one leaf, the pick file branches.
+        LiveOp("raid_priority", (Arg("target", "ai.targets", carry=True),
+                                 Arg("weight", VALUE_TABLE, RAID_MAX)),
                _live_raid, order="raid_priority"),
         LiveOp("prefer_special_project",
                {"type": "object", "properties": {"project": {"type": "string", "enum": list(projects)},
                                                  "clear": clear},
                 "required": ["project"]},
-               lambda tag, args: " ".join(prefer_special_project(args, tag, None)),
-               order="prefer_special_project"),
+               _live_project, order="prefer_special_project"),
         LiveOp("prefer_prototype_option",
                {"type": "object", "properties": {"option": {"type": "string", "enum": list(options)}},
                 "required": ["option"]},
-               lambda tag, args: " ".join(prefer_prototype_option(args, tag, None)),
-               order="prefer_prototype_option"),
+               _live_option, order="prefer_prototype_option"),
     ]
 
 
@@ -1018,7 +1096,7 @@ class _LiveOps:
 
 
 #: The 1.20 install's project ids and choice options (common/special_projects, read 12-24): the
-#: live tables when no playset is bound. tests/test_1d_projects_raids_live.py checks them against
+#: live tables when no playset is bound. tests/test_419_projects_raids_live.py checks them against
 #: the install where it is present.
 VANILLA_PROJECTS: tuple[str, ...] = (
     "sp_air_axial_jet_engine", "sp_air_bouncing_bomb", "sp_air_earthshaker_bomb",
@@ -1040,106 +1118,265 @@ VANILLA_PROJECTS: tuple[str, ...] = (
     "sp_rockets_long_range_ballistic_missile", "sp_rockets_medium_range_ballistic_missile",
     "sp_thermo_nuclear_bomb",
 )
-VANILLA_OPTIONS: tuple[str, ...] = (
-    "nuclear_reactor_tested_reward_classify", "sp_air_axial_jet_engine_preference_bomber",
-    "sp_air_axial_jet_engine_preference_compromise", "sp_air_axial_jet_engine_preference_fighter",
-    "sp_air_earthshaker_bomb_preference_both",
-    "sp_air_earthshaker_bomb_preference_naval_targetting",
-    "sp_air_earthshaker_bomb_preference_raw_power", "sp_air_helicopter_preference_compromise",
-    "sp_air_helicopter_preference_protection", "sp_air_helicopter_preference_speed",
-    "sp_air_intercontinental_bomber_preference_balanced",
-    "sp_air_intercontinental_bomber_preference_bombing_payload",
-    "sp_air_intercontinental_bomber_preference_protection", "sp_air_jet_engine_preference_bomber",
-    "sp_air_jet_engine_preference_compromise", "sp_air_jet_engine_preference_fighter",
-    "sp_air_mothership_preference_reliability", "sp_air_mothership_preference_speed_agility",
-    "sp_air_mothership_preference_strength", "sp_air_supersonic_jet_preference_compromise",
-    "sp_air_supersonic_jet_preference_cost_increase",
-    "sp_air_supersonic_jet_preference_cost_reduction",
-    "sp_commercial_nuclear_reactor_concerns_reward_option_ignore",
-    "sp_commercial_nuclear_reactor_concerns_reward_option_safety",
-    "sp_land_reward_option_land_cruiser_ammunition_current",
-    "sp_land_reward_option_land_cruiser_ammunition_new",
-    "sp_land_reward_option_land_cruiser_ammunition_simplified",
-    "sp_land_reward_option_land_cruiser_assembly_all",
-    "sp_land_reward_option_land_cruiser_assembly_key",
-    "sp_land_reward_option_land_cruiser_chassis_lighter_materials",
-    "sp_land_reward_option_land_cruiser_chassis_redesign",
-    "sp_land_reward_option_land_cruiser_chassis_reinforce",
-    "sp_land_reward_option_land_cruiser_communication_current",
-    "sp_land_reward_option_land_cruiser_communication_new",
-    "sp_land_reward_option_land_cruiser_communication_redesign",
-    "sp_land_reward_option_land_cruiser_engine_leave",
-    "sp_land_reward_option_land_cruiser_engine_modify",
-    "sp_land_reward_option_land_cruiser_engine_new",
-    "sp_land_reward_option_land_cruiser_suspension_full",
-    "sp_land_reward_option_land_cruiser_suspension_rear",
-    "sp_land_reward_option_land_cruiser_track_current",
-    "sp_land_reward_option_land_cruiser_track_reduce_armor",
-    "sp_land_reward_option_land_cruiser_track_reinforce_track",
-    "sp_land_reward_option_land_cruiser_turret_original",
-    "sp_land_reward_option_land_cruiser_turret_redesign",
-    "sp_land_reward_option_land_cruiser_turret_simplify",
-    "sp_land_reward_option_stronghold_network_collapse_01_continue_without_delay",
-    "sp_land_reward_option_stronghold_network_collapse_01_prioritize_safety",
-    "sp_land_reward_option_stronghold_network_collapse_01_prioritize_scientist",
-    "sp_land_reward_option_super_heavy_howitzer_focus_preference_balance",
-    "sp_land_reward_option_super_heavy_howitzer_focus_preference_firepower",
-    "sp_land_reward_option_super_heavy_howitzer_focus_preference_production",
-    "sp_naval_aip_engine_preference_a", "sp_naval_aip_engine_preference_b",
-    "sp_naval_aip_engine_preference_c", "sp_naval_anechoic_tiles_preference_a",
-    "sp_naval_anechoic_tiles_preference_b", "sp_naval_anechoic_tiles_preference_c",
-    "sp_naval_cruiser_submarine_preference_a", "sp_naval_cruiser_submarine_preference_b",
-    "sp_naval_escort_carrier_preference_a_a", "sp_naval_escort_carrier_preference_a_b",
-    "sp_naval_escort_carrier_preference_b_a", "sp_naval_escort_carrier_preference_b_b",
-    "sp_naval_escort_carrier_preference_c_a", "sp_naval_escort_carrier_preference_c_b",
-    "sp_naval_fleet_submarine_preference_a", "sp_naval_fleet_submarine_preference_b",
-    "sp_naval_ice_carrier_preference_a", "sp_naval_ice_carrier_preference_b",
-    "sp_naval_midget_submarine_preference_a", "sp_naval_midget_submarine_preference_b",
-    "sp_naval_midget_submarine_preference_c", "sp_naval_modern_battleship_preference_a_a",
-    "sp_naval_modern_battleship_preference_a_b", "sp_naval_modern_battleship_preference_b_a",
-    "sp_naval_modern_battleship_preference_b_b", "sp_naval_modern_battleship_preference_c_a",
-    "sp_naval_modern_battleship_preference_c_b", "sp_naval_modern_carrier_preference_a_a",
-    "sp_naval_modern_carrier_preference_a_b", "sp_naval_modern_carrier_preference_b_a",
-    "sp_naval_modern_carrier_preference_b_b", "sp_naval_modern_carrier_preference_c_a",
-    "sp_naval_modern_carrier_preference_c_b", "sp_naval_nuclear_missile_submarine_preference_a",
-    "sp_naval_nuclear_missile_submarine_preference_b",
-    "sp_naval_nuclear_missile_submarine_preference_c", "sp_naval_nuclear_submarine_preference_a",
-    "sp_naval_nuclear_submarine_preference_b", "sp_naval_nuclear_submarine_preference_c",
-    "sp_naval_nuclear_torpedo_preference_a", "sp_naval_nuclear_torpedo_preference_b",
-    "sp_naval_proximity_fuzes_preference_a", "sp_naval_proximity_fuzes_preference_b",
-    "sp_naval_rocket_launching_submarine_preference_a",
-    "sp_naval_rocket_launching_submarine_preference_b",
-    "sp_naval_rocket_launching_submarine_preference_c", "sp_naval_submarine_carrier_preference_a",
-    "sp_naval_submarine_carrier_preference_b", "sp_naval_submarine_carrier_preference_c",
-    "sp_naval_super_heavy_battleship_preference_a_a",
-    "sp_naval_super_heavy_battleship_preference_a_b",
-    "sp_naval_super_heavy_battleship_preference_b_a",
-    "sp_naval_super_heavy_battleship_preference_b_b",
-    "sp_naval_super_heavy_battleship_preference_c_a",
-    "sp_naval_super_heavy_battleship_preference_c_b", "sp_naval_support_ships_preference_a_a",
-    "sp_naval_support_ships_preference_a_b", "sp_naval_support_ships_preference_b_a",
-    "sp_naval_support_ships_preference_b_b", "sp_naval_support_ships_preference_c_a",
-    "sp_naval_support_ships_preference_c_b", "sp_naval_torpedo_cruiser_preference_a",
-    "sp_naval_torpedo_cruiser_preference_b", "sp_naval_underway_replenishment_preference_a",
-    "sp_naval_underway_replenishment_preference_b", "sp_naval_underway_replenishment_preference_c",
-    "sp_nuclear_bomb_espionage_threats_reward_increase_security",
-    "sp_nuclear_bomb_espionage_threats_reward_no",
-    "sp_nuclear_bomb_test_prototype_reward_keep_bomb",
-    "sp_nuclear_bomb_test_prototype_reward_test_bomb", "sp_nuclear_design_choice_reward_graphite",
-    "sp_nuclear_design_choice_reward_heavy_water",
-    "sp_nuclear_isotope_separation_choice_reward_centrifugal",
-    "sp_nuclear_isotope_separation_choice_reward_gaseous",
-    "sp_nuclear_major_political_interference_generic_reward_option_fire",
-    "sp_nuclear_major_political_interference_generic_reward_option_keep",
-    "sp_nuclear_reactor_tested_reward_public", "sp_rocket_design_choice_reward_balanced",
-    "sp_rocket_design_choice_reward_payload", "sp_rocket_design_choice_reward_range",
-    "sp_rocket_guidance_system_choice_reward_mechanical",
-    "sp_rocket_guidance_system_choice_reward_radio", "sp_rocket_launch_site_choice_reward_accept",
-    "sp_rocket_launch_site_choice_reward_reject", "sp_rocket_relay_failure_reward_accept",
-    "sp_rocket_relay_failure_reward_reject", "sp_rocket_wind_tunnel_choice_reward_agree",
-    "sp_rocket_wind_tunnel_choice_reward_reject", "sp_thermonuclear_bomb_test_reward_option_no",
-    "sp_thermonuclear_bomb_test_reward_option_yes",
-)
+#: The 1.20 install's choice rewards with their options in file order (projects by id, then the
+#: generic rewards): the pick file and option table when no playset is bound.
+VANILLA_CHOICES: dict[str, tuple[str, ...]] = {
+    "sp_air_axial_jet_engine_unique_reward": (
+        "sp_air_axial_jet_engine_preference_fighter",
+        "sp_air_axial_jet_engine_preference_compromise",
+        "sp_air_axial_jet_engine_preference_bomber",
+    ),
+    "sp_air_earthshaker_bomb_unique_reward": (
+        "sp_air_earthshaker_bomb_preference_naval_targetting",
+        "sp_air_earthshaker_bomb_preference_raw_power",
+        "sp_air_earthshaker_bomb_preference_both",
+    ),
+    "sp_air_helicopter_unique_reward": (
+        "sp_air_helicopter_preference_speed",
+        "sp_air_helicopter_preference_compromise",
+        "sp_air_helicopter_preference_protection",
+    ),
+    "sp_air_intercontinental_bomber_unique_reward": (
+        "sp_air_intercontinental_bomber_preference_balanced",
+        "sp_air_intercontinental_bomber_preference_bombing_payload",
+        "sp_air_intercontinental_bomber_preference_protection",
+    ),
+    "sp_air_jet_engine_unique_reward": (
+        "sp_air_jet_engine_preference_fighter",
+        "sp_air_jet_engine_preference_compromise",
+        "sp_air_jet_engine_preference_bomber",
+    ),
+    "sp_air_mothership_unique_reward": (
+        "sp_air_mothership_preference_speed_agility",
+        "sp_air_mothership_preference_reliability",
+        "sp_air_mothership_preference_strength",
+    ),
+    "sp_air_supersonic_jet_unique_reward": (
+        "sp_air_supersonic_jet_preference_cost_reduction",
+        "sp_air_supersonic_jet_preference_compromise",
+        "sp_air_supersonic_jet_preference_cost_increase",
+    ),
+    "sp_commercial_nuclear_reactor_concerns_reward": (
+        "sp_commercial_nuclear_reactor_concerns_reward_option_safety",
+        "sp_commercial_nuclear_reactor_concerns_reward_option_ignore",
+    ),
+    "sp_land_reward_land_cruiser_chassis": (
+        "sp_land_reward_option_land_cruiser_chassis_redesign",
+        "sp_land_reward_option_land_cruiser_chassis_reinforce",
+        "sp_land_reward_option_land_cruiser_chassis_lighter_materials",
+    ),
+    "sp_land_reward_land_cruiser_engine": (
+        "sp_land_reward_option_land_cruiser_engine_leave",
+        "sp_land_reward_option_land_cruiser_engine_modify",
+        "sp_land_reward_option_land_cruiser_engine_new",
+    ),
+    "sp_land_reward_land_cruiser_turret": (
+        "sp_land_reward_option_land_cruiser_turret_original",
+        "sp_land_reward_option_land_cruiser_turret_simplify",
+        "sp_land_reward_option_land_cruiser_turret_redesign",
+    ),
+    "sp_land_reward_land_cruiser_track": (
+        "sp_land_reward_option_land_cruiser_track_current",
+        "sp_land_reward_option_land_cruiser_track_reduce_armor",
+        "sp_land_reward_option_land_cruiser_track_reinforce_track",
+    ),
+    "sp_land_reward_land_cruiser_communication": (
+        "sp_land_reward_option_land_cruiser_communication_current",
+        "sp_land_reward_option_land_cruiser_communication_new",
+        "sp_land_reward_option_land_cruiser_communication_redesign",
+    ),
+    "sp_land_reward_land_cruiser_assembly": (
+        "sp_land_reward_option_land_cruiser_assembly_all",
+        "sp_land_reward_option_land_cruiser_assembly_key",
+    ),
+    "sp_land_reward_land_cruiser_suspension": (
+        "sp_land_reward_option_land_cruiser_suspension_full",
+        "sp_land_reward_option_land_cruiser_suspension_rear",
+    ),
+    "sp_land_reward_land_cruiser_ammunition": (
+        "sp_land_reward_option_land_cruiser_ammunition_current",
+        "sp_land_reward_option_land_cruiser_ammunition_simplified",
+        "sp_land_reward_option_land_cruiser_ammunition_new",
+    ),
+    "sp_land_reward_option_stronghold_network_collapse_01": (
+        "sp_land_reward_option_stronghold_network_collapse_01_prioritize_scientist",
+        "sp_land_reward_option_stronghold_network_collapse_01_prioritize_safety",
+        "sp_land_reward_option_stronghold_network_collapse_01_continue_without_delay",
+    ),
+    "sp_land_reward_option_stronghold_network_collapse_02": (
+        "sp_land_reward_option_stronghold_network_collapse_01_prioritize_safety",
+        "sp_land_reward_option_stronghold_network_collapse_01_continue_without_delay",
+    ),
+    "sp_land_reward_super_heavy_howitzer_focus_preference": (
+        "sp_land_reward_option_super_heavy_howitzer_focus_preference_balance",
+        "sp_land_reward_option_super_heavy_howitzer_focus_preference_firepower",
+        "sp_land_reward_option_super_heavy_howitzer_focus_preference_production",
+    ),
+    "sp_naval_aip_engine_unique_reward_a": (
+        "sp_naval_aip_engine_preference_a",
+        "sp_naval_aip_engine_preference_b",
+        "sp_naval_aip_engine_preference_c",
+    ),
+    "sp_naval_anechoic_tiles_unique_reward_a": (
+        "sp_naval_anechoic_tiles_preference_a",
+        "sp_naval_anechoic_tiles_preference_b",
+        "sp_naval_anechoic_tiles_preference_c",
+    ),
+    "sp_naval_cruiser_submarine_unique_reward_a": (
+        "sp_naval_cruiser_submarine_preference_a",
+        "sp_naval_cruiser_submarine_preference_b",
+    ),
+    "sp_naval_escort_carrier_unique_reward_a": (
+        "sp_naval_escort_carrier_preference_a_a",
+        "sp_naval_escort_carrier_preference_b_a",
+        "sp_naval_escort_carrier_preference_c_a",
+    ),
+    "sp_naval_escort_carrier_unique_reward_b": (
+        "sp_naval_escort_carrier_preference_a_b",
+        "sp_naval_escort_carrier_preference_b_b",
+        "sp_naval_escort_carrier_preference_c_b",
+    ),
+    "sp_naval_fleet_submarine_unique_reward_a": (
+        "sp_naval_fleet_submarine_preference_a",
+        "sp_naval_fleet_submarine_preference_b",
+    ),
+    "sp_naval_ice_carrier_unique_reward_a": (
+        "sp_naval_ice_carrier_preference_a",
+        "sp_naval_ice_carrier_preference_b",
+    ),
+    "sp_naval_midget_submarine_unique_reward_a": (
+        "sp_naval_midget_submarine_preference_a",
+        "sp_naval_midget_submarine_preference_b",
+        "sp_naval_midget_submarine_preference_c",
+    ),
+    "sp_naval_modern_battleship_unique_reward_a": (
+        "sp_naval_modern_battleship_preference_a_a",
+        "sp_naval_modern_battleship_preference_b_a",
+        "sp_naval_modern_battleship_preference_c_a",
+    ),
+    "sp_naval_modern_battleship_unique_reward_b": (
+        "sp_naval_modern_battleship_preference_a_b",
+        "sp_naval_modern_battleship_preference_b_b",
+        "sp_naval_modern_battleship_preference_c_b",
+    ),
+    "sp_naval_modern_carrier_unique_reward_a": (
+        "sp_naval_modern_carrier_preference_a_a",
+        "sp_naval_modern_carrier_preference_b_a",
+        "sp_naval_modern_carrier_preference_c_a",
+    ),
+    "sp_naval_modern_carrier_unique_reward_b": (
+        "sp_naval_modern_carrier_preference_a_b",
+        "sp_naval_modern_carrier_preference_b_b",
+        "sp_naval_modern_carrier_preference_c_b",
+    ),
+    "sp_naval_nuclear_missile_submarine_unique_reward_a": (
+        "sp_naval_nuclear_missile_submarine_preference_a",
+        "sp_naval_nuclear_missile_submarine_preference_b",
+        "sp_naval_nuclear_missile_submarine_preference_c",
+    ),
+    "sp_naval_nuclear_submarine_unique_reward_a": (
+        "sp_naval_nuclear_submarine_preference_a",
+        "sp_naval_nuclear_submarine_preference_b",
+        "sp_naval_nuclear_submarine_preference_c",
+    ),
+    "sp_naval_nuclear_torpedo_unique_reward_a": (
+        "sp_naval_nuclear_torpedo_preference_a",
+        "sp_naval_nuclear_torpedo_preference_b",
+    ),
+    "sp_naval_proximity_fuzes_unique_reward_a": (
+        "sp_naval_proximity_fuzes_preference_a",
+        "sp_naval_proximity_fuzes_preference_b",
+    ),
+    "sp_naval_rocket_launching_submarine_unique_reward_a": (
+        "sp_naval_rocket_launching_submarine_preference_a",
+        "sp_naval_rocket_launching_submarine_preference_b",
+        "sp_naval_rocket_launching_submarine_preference_c",
+    ),
+    "sp_naval_submarine_carrier_unique_reward_a": (
+        "sp_naval_submarine_carrier_preference_a",
+        "sp_naval_submarine_carrier_preference_b",
+        "sp_naval_submarine_carrier_preference_c",
+    ),
+    "sp_naval_super_heavy_battleship_unique_reward_a": (
+        "sp_naval_super_heavy_battleship_preference_a_a",
+        "sp_naval_super_heavy_battleship_preference_b_a",
+        "sp_naval_super_heavy_battleship_preference_c_a",
+    ),
+    "sp_naval_super_heavy_battleship_unique_reward_b": (
+        "sp_naval_super_heavy_battleship_preference_a_b",
+        "sp_naval_super_heavy_battleship_preference_b_b",
+        "sp_naval_super_heavy_battleship_preference_c_b",
+    ),
+    "sp_naval_support_ships_unique_reward_a": (
+        "sp_naval_support_ships_preference_a_a",
+        "sp_naval_support_ships_preference_b_a",
+        "sp_naval_support_ships_preference_c_a",
+    ),
+    "sp_naval_support_ships_unique_reward_b": (
+        "sp_naval_support_ships_preference_a_b",
+        "sp_naval_support_ships_preference_b_b",
+        "sp_naval_support_ships_preference_c_b",
+    ),
+    "sp_naval_torpedo_cruiser_unique_reward_a": (
+        "sp_naval_torpedo_cruiser_preference_a",
+        "sp_naval_torpedo_cruiser_preference_b",
+    ),
+    "sp_naval_underway_replenishment_unique_reward_a": (
+        "sp_naval_underway_replenishment_preference_a",
+        "sp_naval_underway_replenishment_preference_c",
+        "sp_naval_underway_replenishment_preference_b",
+    ),
+    "sp_nuclear_bomb_test_prototype_reward": (
+        "sp_nuclear_bomb_test_prototype_reward_test_bomb",
+        "sp_nuclear_bomb_test_prototype_reward_keep_bomb",
+    ),
+    "sp_nuclear_bomb_espionage_threats_reward": (
+        "sp_nuclear_bomb_espionage_threats_reward_no",
+        "sp_nuclear_bomb_espionage_threats_reward_increase_security",
+    ),
+    "sp_nuclear_design_choice_reward": (
+        "sp_nuclear_design_choice_reward_graphite",
+        "sp_nuclear_design_choice_reward_heavy_water",
+    ),
+    "sp_nuclear_isotope_separation_choice_reward": (
+        "sp_nuclear_isotope_separation_choice_reward_gaseous",
+        "sp_nuclear_isotope_separation_choice_reward_centrifugal",
+    ),
+    "sp_nuclear_reactor_tested_reward": (
+        "nuclear_reactor_tested_reward_classify",
+        "sp_nuclear_reactor_tested_reward_public",
+    ),
+    "sp_rocket_wind_tunnel_choice_reward": (
+        "sp_rocket_wind_tunnel_choice_reward_reject",
+        "sp_rocket_wind_tunnel_choice_reward_agree",
+    ),
+    "sp_rocket_guidance_system_choice_reward": (
+        "sp_rocket_guidance_system_choice_reward_mechanical",
+        "sp_rocket_guidance_system_choice_reward_radio",
+    ),
+    "sp_rocket_design_choice_reward": (
+        "sp_rocket_design_choice_reward_balanced",
+        "sp_rocket_design_choice_reward_range",
+        "sp_rocket_design_choice_reward_payload",
+    ),
+    "sp_rocket_launch_site_choice_reward": (
+        "sp_rocket_launch_site_choice_reward_reject",
+        "sp_rocket_launch_site_choice_reward_accept",
+    ),
+    "sp_rocket_relay_failure_reward": (
+        "sp_rocket_relay_failure_reward_accept",
+        "sp_rocket_relay_failure_reward_reject",
+    ),
+    "sp_thermonuclear_bomb_test_reward": (
+        "sp_thermonuclear_bomb_test_reward_option_no",
+        "sp_thermonuclear_bomb_test_reward_option_yes",
+    ),
+    "sp_nuclear_major_political_interference_generic_reward": (
+        "sp_nuclear_major_political_interference_generic_reward_option_keep",
+        "sp_nuclear_major_political_interference_generic_reward_option_fire",
+    ),
+}
+VANILLA_OPTIONS: tuple[str, ...] = tuple(sorted(_option_rows(VANILLA_CHOICES)))
 
 LIVE_OPS = _LiveOps()
 

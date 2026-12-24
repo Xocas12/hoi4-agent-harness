@@ -212,9 +212,9 @@ def test_419_the_three_kinds_are_live_through_projects_raids_ops():
     ops = _ops()
     assert set(ops) == set(KINDS)
     raid = ops["raid_priority"]
-    # one leaf per target: the weight is carried in its cell, never branched on
-    assert [(a.name, a.table) for a in raid.args_schema] == [("target", "ai.targets"),
-                                                             ("weight", mb_ops.VALUE_TABLE)]
+    # one leaf: the target's row and the weight both ride in their cells, never branched on
+    assert [(a.name, a.table, a.carry) for a in raid.args_schema] == [
+        ("target", "ai.targets", True), ("weight", mb_ops.VALUE_TABLE, False)]
     assert raid.args_schema[1].limit == projects_raids.RAID_MAX
 
 
@@ -229,6 +229,10 @@ def test_419_the_tables_come_from_the_bound_playset(bound):
                        "sp_test_tank_choice_fast", "sp_test_tank_choice_heavy")
     assert projects_raids.option_choices(bound)["sp_test_tank_choice_fast"] == \
         ("sp_test_tank_choice", "sp_test_tank")
+    # the pick file is written from the same lists, so its rows are the tables'
+    picks = projects_raids.live_mod_files(bound, "GER")[projects_raids.PICK_FILE]
+    assert _pick(picks, projects_raids.PICK_PREFER, 3) == "set_country_flag = llmb_sp_sp_test_tank"
+    assert _pick(picks, projects_raids.PICK_OPTION, 4) == "set_variable = { llmb_po_sp_test_tank_choice = 2 }"
 
 
 def test_419_unbound_tables_are_the_1_20_lists():
@@ -276,7 +280,23 @@ def test_419_a_post_decodes_to_the_plans_line(bound, order, flag):
     assert op_number == ops[order["name"]].op
     plan = getattr(projects_raids, order["name"])(order["arguments"], "GER", bound)
     assert plan == [flag]
-    assert _leaf_for(ops[order["name"]], tables, numbers) == flag
+    # the row rides in the cell (carried): one leaf per clear value, a single call into the pick
+    # file, whose line for that row is the plan's
+    op = ops[order["name"]]
+    assert op.args_schema[0].carry
+    call = _leaf_for(op, tables, numbers)
+    assert re.fullmatch(r"llm_bridge_(sp_pick_prefer|sp_pick_clear|po_pick) = yes", call)
+    picks = projects_raids.live_mod_files(bound, "GER")[projects_raids.PICK_FILE]
+    assert _pick(picks, call.split(" = ")[0], numbers[0]) == flag
+    assert len(mb_ops.op_tree(op, "GER", tables)) <= 12        # not one leaf per row
+
+
+def _pick(text: str, effect: str, row: int) -> str:
+    """What the pick file's ``effect`` runs for ``row`` (llmb_mb_a0), read from its text."""
+    body = text.split(f"{effect} = {{", 1)[1].split("\n}", 1)[0]
+    found = re.findall(rf"llmb_mb_a0 = {row} \}} \}} (.*) \}}$", body, re.M)
+    assert len(found) == 1, (effect, row)
+    return found[0]
 
 
 def test_419_the_raid_post_carries_the_weight_and_the_ladder_runs_the_plans_strategy(bound):
@@ -289,7 +309,14 @@ def test_419_the_raid_post_carries_the_weight_and_the_ladder_runs_the_plans_stra
     _op, numbers = mb_ops.encode(name, args, [raid], tables)
     assert numbers[:2] == [tables.number("ai.targets", "SOV"), 300]
     leaf = _leaf_for(raid, tables, numbers)
-    assert leaf == "llm_bridge_raid_ladder_SOV = yes"          # one call per target
+    assert leaf == "llm_bridge_raid_pick = yes"                # one call for every target
+    assert len(mb_ops.op_tree(raid, "GER", tables)) <= 3
+    # the pick file is built from the same target rows as the table: row -> the target's ladder,
+    # never the raiding country's own
+    assert projects_raids.raid_targets(bound) == tables.table("ai.targets")
+    picks = projects_raids.live_mod_files(bound, "GER")[projects_raids.PICK_FILE]
+    assert _pick(picks, projects_raids.PICK_RAID, numbers[0]) == \
+        "if = { limit = { NOT = { tag = SOV } } llm_bridge_raid_ladder_SOV = yes }"
     ladder = projects_raids.mod_texts()[projects_raids.RAID_LADDER_FILE]
     body = ladder.split("llm_bridge_raid_ladder_SOV = {", 1)[1].split("\n}", 1)[0]
     assert body.lstrip().startswith("if = { limit = { country_exists = SOV }\n"
@@ -316,11 +343,17 @@ def test_419_the_raid_post_carries_the_weight_and_the_ladder_runs_the_plans_stra
             projects_raids.raid_priority(bad, "GER", None)
     with pytest.raises(mb_ops.OpError):
         mb_ops.encode(name, {"target": "SOV", "weight": 700}, [raid], tables)
-    # no leaf for the country itself, nor for a tag the ladder does not have
-    with pytest.raises(ValueError):
-        raid.effect_body("GER", {"target": "GER"})
-    with pytest.raises(ValueError):
-        raid.effect_body("GER", {"target": "XYZ"})
+    # a tag the ladder does not have gets no pick line
+    assert "tag = XYZ" not in projects_raids.pick_text((), {}, ("SOV", "XYZ"))
+
+
+@pytest.mark.skipif(not INSTALL.exists(), reason="needs the HOI4 install (read only)")
+def test_419_the_raid_rows_are_the_installs_ai_targets_table():
+    from hoi4_harness import baked
+
+    channel = baked.offline_channel(INSTALL, "GER")
+    tables, _domains = mb_ops.live_tables(channel.index, "GER")
+    assert projects_raids.raid_targets(channel.index) == tables.table("ai.targets")
 
 
 def _ladder_run(ladder: str, target: str, weight: int, cur: int) -> tuple[list[int], int]:
@@ -360,11 +393,12 @@ def test_419_the_generated_script_is_documented_1_20_script(bound):
         leaves += mb_ops.op_tree(op, "GER", tables)
     body = "zz_419_leaves = {\n" + "\n".join(leaves) + "\n}\n"
     extra = [("common/scripted_effects/zz_419_leaves.txt", body)]
-    files = projects_raids.project_files(bound, "GER")
+    files = projects_raids.live_mod_files(bound, "GER")
+    assert projects_raids.PICK_FILE in files
     extra += sorted(files.items())
     checker = mod_docs.check(MOD, extra=extra)
     assert checker.missing == [], checker.missing[:5]
-    assert "llm_bridge_raid_ladder_SOV = yes" in extra[0][1]
+    assert "llm_bridge_raid_pick = yes" in extra[0][1]
     # no leaf shows the player anything or touches the console
     for word in ("country_event", "news_event", "popup", "custom_effect_tooltip", "console"):
         assert word not in extra[0][1]
@@ -387,7 +421,8 @@ def test_419_the_patch_weights_each_option_of_a_choice_and_nothing_else(bound):
     plan = {"rules": [{"do": [{"name": "prefer_prototype_option",
                                "arguments": {"option": "sp_test_tank_choice_fast"}}]}]}
     assert projects_raids.special_project_files(bound, "GER", plan, []) == files
-    assert projects_raids.live_mod_files(bound, "GER") == files
+    live = projects_raids.live_mod_files(bound, "GER")
+    assert {k: v for k, v in live.items() if k != projects_raids.PICK_FILE} == files
 
 
 def test_419_prefer_prototype_option_refuses_what_is_not_a_choice(bound):

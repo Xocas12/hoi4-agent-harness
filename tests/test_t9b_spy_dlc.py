@@ -270,9 +270,9 @@ def test_every_live_op_compiles_to_the_plan_orders_lines():
     assert ops["mio"]["unlock_mio_trait"].routes == ("unlock_mio_trait", "prefer_mio_trait")
     assert ops["espionage"]["recruit_operative"].effect_body("GER", {"count": 2}) == \
         " ".join(espionage.recruit_operative({"count": 2}, "GER", None))
-    # the live raid leaf is one call to the committed ladder, which reads the weight from its cell
+    # the live raid leaf is one call; the pick file and the ladder read the target and weight cells
     assert ops["projects_raids"]["raid_priority"].effect_body("GER", {"target": "SOV"}) == \
-        "llm_bridge_raid_ladder_SOV = yes"
+        "llm_bridge_raid_pick = yes"
     assert "spent_faction_initiative_priority" in ops["faction_detail"]["faction_initiative_priority"] \
         .effect_body("GER", {"spend_on": "program", "value": 10})
     body = ops["espionage"]["agency_branch"].effect_body("GER", {"branch": "branch_crypto",
@@ -760,9 +760,12 @@ def test_prefer_special_project_weights_the_ai_with_a_plan_independent_patch(tmp
     assert "ai_will_do = { base = 1 modifier = { add = 1000 FROM = { has_country_flag = " \
            "llmb_sp_sp_test_rocket } } }" in text
     assert projects_raids.special_project_files(index, "GER", {"rules": []}, []) == {}
-    assert projects_raids.live_mod_files(index, "GER") == files
+    live = projects_raids.live_mod_files(index, "GER")
+    assert {k: v for k, v in live.items() if k != projects_raids.PICK_FILE} == files
+    # live: the project rides in the cell; the shared pick file sets the plan's flag (#419)
     op = {o.name: o for o in projects_raids.LIVE_OPS}["prefer_special_project"]
-    assert op.effect_body("GER", {"project": "sp_test_tank"}) == "set_country_flag = llmb_sp_sp_test_tank"
+    assert op.effect_body("GER", {"project": "sp_test_tank"}) == "llm_bridge_sp_pick_prefer = yes"
+    assert "set_country_flag = llmb_sp_sp_test_tank }" in live[projects_raids.PICK_FILE]
 
 
 def test_the_dlc_save_readers_scan_a_save_once_not_once_per_log_pass(monkeypatch):
