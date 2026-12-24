@@ -36,6 +36,35 @@ def test_406_bookmark_save_takes_only_the_start_day_and_keeps_a_copy(tmp_path):
     assert baked.bookmark_save(saves, "1939", keep) is None        # 1939-08-14 only
     (saves / "GER_1936_01_01_12.hoi4").unlink()
     assert baked.bookmark_save(saves, "1936", keep) == got          # the kept copy is used
+    assert not list(got.parent.glob("*.part"))
+
+
+def test_406_review_the_start_read_leaves_no_tree_thread_and_no_ledger(tmp_path, monkeypatch):
+    from hoi4_harness import fog
+    from hoi4_harness import world_file_view as V
+
+    user = tmp_path / "user"
+    (user / "save games").mkdir(parents=True)
+    start_day_save(user)
+    fog.withdraw("SOV")
+    calls = []
+    monkeypatch.setattr(fog, "publish", lambda *a: calls.append(a) or fog._published.__setitem__(
+        a[0].upper(), (dict(a[1]), a[2])))
+    text, lookup, _save = baked.start_context(user, tmp_path, None, "SOV", "GER", "1936",
+                                              keep_dir=tmp_path / "sov")
+    assert fog.published("SOV") is None                 # taken back after the read
+    key = ("SOV", "GER", str(tmp_path / "sov" / "start_1936" / "save games"))
+    assert isinstance(V._BUILDERS.get(key), baked._NoStartTree)
+    assert "error" in lookup("world", None)
+    assert "(view world" not in text
+    # an unreadable kept copy is dropped, so a good save is found next time
+    (user / "save games" / "GER_1936_01_01_12.hoi4").unlink()
+    kept = tmp_path / "sov" / "start_1936" / "save games" / "start.hoi4"
+    kept.write_text('HOI4txt\ndate="1936.1.1.12"\n', encoding="utf-8")
+    monkeypatch.setattr(baked, "game_context", lambda *a, **k: (None, None))
+    assert baked.start_context(user, tmp_path, None, "SOV", "GER", "1936",
+                               keep_dir=tmp_path / "sov") == (None, None, None)
+    assert not kept.exists()
 
 
 def test_406_start_context_reads_the_start_day_world_not_the_newest_save(tmp_path):

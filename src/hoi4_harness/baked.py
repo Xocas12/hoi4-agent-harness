@@ -1484,35 +1484,64 @@ def _save_day(path: Path) -> str | None:
     return save_date(match.group(1)) if match else None
 
 
+def _copy_atomic(src: Path, dst: Path) -> None:
+    """``src`` to ``dst`` through a ``.part`` file: a copy cut short never stands as ``dst``."""
+    import shutil
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    part = dst.with_name(dst.name + ".part")
+    shutil.copyfile(src, part)
+    os.replace(part, dst)
+
+
 def bookmark_save(save_dir: Path | None, start: str | None, keep_dir: Path | None = None
                   ) -> Path | None:
     """A text save dated the bookmark's start day (any hour), or None: the world as the start
     screen shows it, before anything of any game has happened (X2: a human looks at the start
-    screen before playing). The copy kept in ``keep_dir`` (from an earlier session) comes first;
-    otherwise the newest such save in ``save_dir``, which is then copied there. A save of any
-    other date is never taken: that is another game's progress (#384)."""
+    screen before playing). The newest such save in ``save_dir`` comes first (a newer game
+    version or playset writes a newer one) and is copied to ``keep_dir``; the copy kept there by
+    an earlier session is used when the save folder has none. A save of any other date is never
+    taken: that is another game's progress (#384)."""
     from .adapters.savegame import save_files
 
     day = _start_day(start)
     kept = Path(keep_dir) / START_SAVE.format(start=str(start or "1936")) if keep_dir else None
+    if save_dir is not None and Path(save_dir).is_dir():
+        for path, _mtime in save_files(Path(save_dir)):
+            if _save_day(path) != day:
+                continue
+            if kept is None:
+                return path
+            try:
+                _copy_atomic(path, kept)
+                return kept
+            except OSError:
+                return path
     if kept is not None and kept.is_file() and _save_day(kept) == day:
         return kept
-    if save_dir is None or not Path(save_dir).is_dir():
-        return None
-    for path, _mtime in save_files(Path(save_dir)):
-        if _save_day(path) != day:
-            continue
-        if kept is None:
-            return path
-        try:
-            import shutil
-
-            kept.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, kept)
-            return kept
-        except OSError:
-            return path
     return None
+
+
+class _NoStartTree:
+    """Holds the world-file builder slot of the start save's folder (world_file_view.builder),
+    so reading the start save for a plan starts no tree build and no thread of its own."""
+    ctx = None
+    error = None
+    started_at = None
+    ready = False
+
+    def __init__(self):
+        self.world = types.SimpleNamespace(last=None)
+
+    def start(self):
+        return self
+
+    def stop(self) -> None:
+        pass
+
+
+#: The world tree's header line, which the start sight has no tree for.
+_TREE_LINE = "- the world file (view world"
 
 
 def start_context(user_dir: Path | None, game_dir: Path, index, tag: str, player: str,
@@ -1524,33 +1553,58 @@ def start_context(user_dir: Path | None, game_dir: Path, index, tag: str, player
 
     The save is read from the kept copy's own folder under ``keep_dir`` (touched, so the session
     filter of world.fits takes it as this session's), never from the save folder, where the
-    newest save may be another game's."""
+    newest save may be another game's. No world tree is built from it (the ``world`` view says
+    so), and the intel ledger it publishes is taken back after the read, so the game's own sight
+    is never gated by the start day's intel."""
     if user_dir is None:
         return None, None, None
     save = bookmark_save(Path(user_dir) / "save games", start, keep_dir)
     if save is None:
         return None, None, None
-    try:
-        kept = Path(keep_dir) / START_SAVE.format(start=str(start or "1936"))
-        if save != kept:            # the kept copy could not be written: read a fresh one there
-            import shutil
+    from . import fog
 
-            kept.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(save, kept)
+    kept = Path(keep_dir) / START_SAVE.format(start=str(start or "1936"))
+    ledger = fog.published(tag)
+    try:
+        if save != kept:            # the kept copy could not be written: read a fresh one there
+            _copy_atomic(save, kept)
         os.utime(kept)              # this session's file for world.fits' session filter
         root = kept.parent.parent
+        try:
+            from . import world_file_view as V
+
+            with V._GUARD:
+                V._BUILDERS.setdefault((tag.upper(), (player or "").upper(), str(kept.parent)),
+                                       _NoStartTree())
+        except ImportError:
+            pass
         sight = GameSight.build(root, Path(game_dir), index, tag, player, None, person=person)
         text, lookup = game_context(root, Path(game_dir), index, tag, player, None, sight,
                                     person=person)
     except Exception as exc:  # noqa: BLE001 - the plan is then written from the bookmark alone
         _log(f"start save {save} not read for {tag}: {type(exc).__name__}: {exc}")
-        return None, None, None
+        text, lookup = None, None
+    finally:
+        if ledger is None:
+            fog.withdraw(tag)
+        else:
+            fog.publish(tag, *ledger)
     if not text:
+        # an unreadable kept copy must not stand in for a good save next time
+        kept.unlink(missing_ok=True)
         return None, None, None
+    text = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(_TREE_LINE))
     head = (f"The game has not started yet. Below is the world on the start day of the "
             f"{start or '1936'} bookmark ({_start_day(start)}), read from a save of that day: what "
             "the start screen shows. Nothing in it has happened in this game; plan from it.")
-    return f"{head}\n\n{text}", lookup, save
+
+    def start_lookup(view, ident=None):
+        if str(view) == "world":
+            return {"view": "world", "error": "the world file is built once the game runs; "
+                                              "before the start the other views show the world"}
+        return lookup(view, ident)
+
+    return f"{head}\n\n{text}", (start_lookup if lookup is not None else None), save
 
 
 def focus_view(index, tag: str):
