@@ -260,19 +260,35 @@ def _head_kinds(item: str, kinds: set[str]) -> list[str]:
     return [w for w in words if w in kinds]
 
 
-def _filter_items(items: list[str], kinds: set[str]) -> tuple[list[str], list[str]]:
-    """``(kept, gone)``: an item whose kinds are all hidden goes; one that mixes live and hidden
-    kinds stays and its hidden kinds are named as gone too."""
-    kept, gone = [], []
+#: A call-shaped lever: a snake_case name (at least one ``_``) followed by ``(`` (#403).
+_CALL = re.compile(r"^`?([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`?\s*\(")
+
+
+def _unknown_call(item: str, kinds: set[str]) -> str | None:
+    """The name of a call-shaped lever that is no registered order kind, else None."""
+    m = _CALL.match(item.strip())
+    return m.group(1) if m and m.group(1) not in kinds else None
+
+
+def _filter_items(items: list[str], kinds: set[str], live: bool = True,
+                  ) -> tuple[list[str], list[str], list[str]]:
+    """``(kept, gone, unknown)``: an item whose kinds are all hidden goes (``live``: only while the
+    channel is on); one that mixes live and hidden kinds stays and its hidden kinds are named as
+    gone too. A call-shaped item that names no order kind goes as ``unknown``."""
+    kept, gone, unknown = [], [], []
     for item in items:
+        bad = _unknown_call(item, kinds)
+        if bad:
+            unknown.append(bad)
+            continue
         offered = _head_kinds(item, kinds)
-        hidden_ = [k for k in offered if not is_live(k)]
+        hidden_ = [k for k in offered if not is_live(k)] if live else []
         if hidden_ and len(hidden_) == len(offered):
             gone += hidden_
             continue
         gone += hidden_
         kept.append(item)
-    return kept, gone
+    return kept, gone, unknown
 
 
 def _merge_prose(parts: list[str], kinds: set[str]) -> list[str]:
@@ -288,12 +304,15 @@ def _merge_prose(parts: list[str], kinds: set[str]) -> list[str]:
     return out
 
 
-def filter_levers(text: str, kinds=None) -> str:
+def filter_levers(text: str, kinds=None, *, live: bool = True) -> str:
     """``text`` (a page) with the order kinds that have no live route taken out of what it offers,
     and the reason named, so a page never offers what the channel refuses. Two shapes are levers:
     a ``Levers:`` / ``Lever:`` list (at the start of a line or after a sentence), and the ``- ``
     bullets under a ``## Levers`` heading (#349 review: spy, air and navy pages). ``kinds``: the
-    known order kinds (tools.kinds); a word that is not one stays."""
+    known order kinds (tools.kinds); a word that is not one stays, except a call-shaped
+    ``name(...)`` that is no order kind, which is taken out and named (#403: the model must not
+    call a tool that does not exist). ``live=False`` (the channel is off): only that last check,
+    the hidden kinds stay offered."""
     if kinds is None:
         from .tools import kinds as all_kinds
 
@@ -311,26 +330,32 @@ def filter_levers(text: str, kinds=None) -> str:
         if bullet:
             lead, body = bullet.group(1), bullet.group(2)
             tail = "." if body.rstrip().endswith(".") else ""
-            kept, gone = _filter_items(_merge_prose(_split_top(body.rstrip().rstrip("."), ";"),
-                                                    kinds), kinds)
+            kept, gone, unknown = _filter_items(
+                _merge_prose(_split_top(body.rstrip().rstrip("."), ";"), kinds), kinds, live)
             sep = "; "
         elif m:
             lead, body = m.group(1) + m.group(2), m.group(3)
             tail = "." if body.rstrip().endswith(".") else ""
-            kept, gone = _filter_items(_split_top(body.rstrip().rstrip(".")), kinds)
+            kept, gone, unknown = _filter_items(_split_top(body.rstrip().rstrip(".")), kinds, live)
             sep = ", "
         else:
             out.append(line)
             continue
-        if not gone:
+        if not gone and not unknown:
             out.append(line)
             continue
         names = ", ".join(dict.fromkeys(gone))
+        bad = f"not an order: {', '.join(dict.fromkeys(unknown))}" if unknown else ""
         if kept:
-            out.append(f"{lead}{sep.join(kept)}{tail} (not while the game runs: {names}; no "
-                       "live route)")
+            notes = [f"not while the game runs: {names}; no live route"] if gone else []
+            notes += [bad] if bad else []
+            out.append(f"{lead}{sep.join(kept)}{tail} ({'; '.join(notes)})")
         elif bullet:
-            out.append(f"{lead}not while the game runs: {names} (no live route)")
-        else:
+            text = f"not while the game runs: {names} (no live route)" if gone else ""
+            out.append(f"{lead}{'; '.join(t for t in (text, bad) if t)}")
+        elif not unknown:
             out.append(f"{lead}none while the game runs ({names}: no live route)")
+        else:
+            gone_text = f"{names}: no live route; " if gone else ""
+            out.append(f"{lead}none ({gone_text}{bad})")
     return "\n".join(out)

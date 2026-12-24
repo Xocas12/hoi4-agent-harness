@@ -14,9 +14,11 @@ Pages (registered with world_file.register_page, Track 1, through front_compat):
 ``render_all(ctx)`` also returns one page per enemy (``fronts/<TAG>.md``) for a tree that writes
 a set of pages from one renderer.
 
-The model decides per sector in one call (``set_sector_posture``, front_orders.sector_effects):
-the page names each sector by a stable key and lists the postures, so no division-by-division
-reasoning is needed in the prompt.
+The model decides per sector: the page names each sector by a stable key with its states (own and
+enemy) and the states its suggested posture would flag (front_orders.sector_states), and the model
+orders ``set_front_order(state, order)`` on those states, so no division-by-division reasoning is
+needed in the prompt. (``set_sector_posture``, front_orders.SECTOR_TOOL, is not a registered order
+kind, so the page does not offer it: #403.)
 """
 
 from __future__ import annotations
@@ -32,9 +34,42 @@ PAGE_MAX = 12_000
 SUMMARY_SECTORS = 4
 
 POSTURES = ("push", "exploit", "attack", "careful", "probe", "hold", "reserve", "clear")
-HOW = ("Decide per sector, not per division: set_sector_posture(sector, posture) with posture one "
-       "of " + ", ".join(POSTURES) + ". The game's AI moves the divisions; a posture stands until "
-       "changed and takes days to show. Leave a sector alone to let the AI run it.")
+HOW = ("Decide per sector, not per division: order set_front_order(state, order) on the sector's "
+       "states, with order one of " + ", ".join(POSTURES) + " (offensive orders go on the enemy "
+       "states, hold and careful on your own and the enemy's, reserve on the sector's reserve "
+       "state behind the line; each sector's suggestion names the states). The game's AI moves "
+       "the divisions; an order stands until changed and takes days to show. Leave a sector alone "
+       "to let the AI run it.")
+#: States named per side in a sector's cell; past it "+N".
+STATES_SHOWN = 6
+
+
+def _ids(states) -> str:
+    states = [int(s) for s in states]
+    more = len(states) - STATES_SHOWN
+    return " ".join(str(s) for s in states[:STATES_SHOWN]) + (f" +{more}" if more > 0 else "")
+
+
+def _states(sec: FM.Sector) -> str:
+    parts = []
+    if sec.own_states:
+        parts.append(f"own {_ids(sec.own_states)}")
+    if sec.foe_states:
+        parts.append(f"enemy {_ids(sec.foe_states)}")
+    if sec.reserve_state is not None:
+        parts.append(f"reserve {int(sec.reserve_state)}")
+    return f" (states: {'; '.join(parts)})" if parts else ""
+
+
+def _suggest(sec: FM.Sector) -> str:
+    """The suggested posture, with the states set_front_order would flag for it."""
+    from .front_orders import sector_states
+
+    try:
+        states = sector_states(sec, sec.suggest)
+    except ValueError:              # "leave": nothing to order
+        states = []
+    return f"{sec.suggest} on {', '.join(str(s) for s in states)}" if states else sec.suggest
 
 
 def _pct(x: float | None) -> str:
@@ -98,7 +133,7 @@ def summary_lines(model: FM.FrontModel, limit: int = SUMMARY_SECTORS) -> list[st
     urgent = [s for s in model.sectors() if _flags(s)]
     urgent.sort(key=FM._urgency)
     for sec in urgent[:limit]:
-        out.append(f"  ! {sec.key} {sec.name}: {_flags(sec)}; suggest {sec.suggest} ({sec.why})")
+        out.append(f"  ! {sec.key} {sec.name}: {_flags(sec)}; suggest {_suggest(sec)} ({sec.why})")
     if model.own_pockets:
         out.append("  ! own divisions cut off: " + "; ".join(model.own_pockets[:2]))
     if model.idle_armies:
@@ -133,8 +168,9 @@ def sector_row(sec: FM.Sector) -> str:
     notes = "; ".join([*sec.risk[:2], *sec.chances[:2]]) or "-"
     dig = "-" if sec.dig_in is None else sec.dig_in
     air = "-" if sec.air is None else _pct(sec.air)
-    return (f"| {sec.key} {sec.name} | {own} | {_foe(sec)} | {odds} | {' '.join(move) or '0'} | "
-            f"{dig} | {air} | {notes} | {_order(sec)} | {sec.suggest}: {sec.why} |")
+    return (f"| {sec.key} {sec.name}{_states(sec)} | {own} | {_foe(sec)} | {odds} | "
+            f"{' '.join(move) or '0'} | {dig} | {air} | {notes} | {_order(sec)} | "
+            f"{_suggest(sec)}: {sec.why} |")
 
 
 def front_lines(front: FM.Front) -> list[str]:

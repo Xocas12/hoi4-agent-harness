@@ -152,7 +152,7 @@ def test_the_pages_register_and_render_from_a_context():
     pages = FP.render_all(ctx)
     assert set(pages) == {FP.SUMMARY_PATH, FP.LINES_PATH, "fronts/GER.md"}
     assert pages[FP.SUMMARY_PATH].startswith("# Fronts\n\nFronts (save none, live 1941-06-23)")
-    assert "set_sector_posture" in pages[FP.LINES_PATH]
+    assert "set_front_order" in pages[FP.LINES_PATH]          # #403: a registered order kind
     # every foreign number on the page came from the fog
     for page in pages.values():
         for chunk in re.findall(r"<fog:[^>]+>", page):

@@ -469,8 +469,8 @@ LEVERS: list[dict] = [
      "how": "set_front_order invade -> front_control ordertype = invasion + invasion_unit_request",
      "doc": "common/ai_strategy/_documentation.md:295,317", "evidence": "unmeasured live"},
     {"lever": "exploit a breakthrough / close an encirclement", "reach": "script",
-     "how": "set_sector_posture exploit (rush_weak, concentration 400) on the cut states the front "
-            "page names; the reflex retakes an empty lost state by itself",
+     "how": "set_front_order exploit (rush_weak, concentration 400) on the states the sector's "
+            "suggestion names on the front page; the reflex retakes an empty lost state by itself",
      "doc": "common/ai_strategy/_documentation.md:296,261", "evidence": "unmeasured live"},
     {"lever": "react within the hour to a lost state", "reach": "script",
      "how": "front_reflex: on_state_control_changed + llm_bridge_front_hourly",
@@ -507,6 +507,11 @@ def cannot_do_text() -> str:
 
 
 # --- the one-call tool (Track 2 renders it; Track 3 injects the model) ----------------------------
+#
+# NOT a registered order kind (tools.kinds): no compile path resolves a sector key to states at
+# order time, and the live channel carries one state per post. The pages therefore offer
+# set_front_order on the states each sector row names (front_page.HOW, #403); this shape stays for
+# a later order kind that expands a sector into front_order posts.
 
 ORDER_ENUM = [*ALL_ORDERS, "clear"]
 
