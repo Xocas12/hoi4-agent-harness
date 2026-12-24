@@ -4,8 +4,11 @@ For someone who does not want to know how it works. Asked for what is missing (y
 AI countries), it:
 
 1. checks HOI4 is installed and closed, and that Claude Code is there to run the models;
-2. backs up the game's settings and switches the playset to vanilla plus the harness mod
-   (``scripts/live_setup.py prepare``: the backup it makes is what step 7 restores);
+2. backs up the game's settings and adds the harness mod to the person's playset, last, after
+   their own mods (``scripts/live_setup.py prepare``: the backup it makes is what step 7
+   restores); every table the harness builds is built from that merged playset and stamped
+   with its hash, and a start whose installed tables carry another hash is refused (wave 3d).
+   ``--vanilla`` switches the playset to vanilla plus the harness mod instead (#332);
 3. has each AI country write its plan, or reuses the one it wrote last time (``baked.py``), and
    compiles it into the mod;
 4. starts one chat responder per AI country (it answers you and may write first) and the chat
@@ -338,8 +341,15 @@ class Session:
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep, find_games=None, job=None,
                  free_bytes: Callable[[Path], int] | None = None,
-                 debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None):
+                 debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None,
+                 vanilla: bool = False):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
+        #: play-ai --vanilla: the game runs vanilla plus llm_bridge (#332), not the person's mods.
+        self.vanilla = vanilla
+        #: The mod folders the game will load, in order (llm_bridge not among them), and the hash
+        #: of that playset (playset_files.playset_hash); set by prepare_playset.
+        self.mod_folders: list[Path] = []
+        self.playset_hash: str | None = None
         self.spectate, self.chat_model, self.live_channel = spectate, chat_model, live_channel
         #: play-ai --talk, passed to every responder (initiative.TALK).
         self.talk = talk or "normal"
@@ -454,24 +464,62 @@ class Session:
                      lister=live.list_processes, out=lambda line: None, game_dir=self.game_dir)
         after = [p.name for p in live.list_backups(self.user_dir) if p.name not in before]
         self.backup = after[-1] if after else None
-        dlc = self.user_dir / "dlc_load.json"
-        dlc.write_text(vanilla_dlc_load(dlc.read_text(encoding="utf-8") if dlc.exists() else ""),
-                       encoding="utf-8")
-        # prepare built the playset files for the person's own mods; the game runs vanilla (#332).
-        line = live.regenerate_playset(self.user_dir, self.mod_dir, self.game_dir)
-        from .playset_files import stale
+        from .playset_files import enabled_mod_dirs, playset_hash, stale
 
+        dlc = self.user_dir / "dlc_load.json"
+        if self.vanilla:
+            dlc.write_text(vanilla_dlc_load(dlc.read_text(encoding="utf-8") if dlc.exists() else ""),
+                           encoding="utf-8")
+            # prepare built the playset files for the person's own mods; this game runs vanilla
+            # (#332), so they are built again for it.
+            line = live.regenerate_playset(self.user_dir, self.mod_dir, self.game_dir)
+        else:
+            # The person's playset (wave 3d): prepare kept their mods, in their order, and put
+            # llm_bridge last, and it built the playset files for exactly those mods.
+            line = "built by prepare"
+        entries, folders = enabled_mod_dirs(self.user_dir)
+        self.mod_folders = [f for f in folders if f.is_dir()]
         if stale(self.mod_dir, self.user_dir):
-            # The installed probe, reserve and region ids are still the Workshop mods': front,
-            # reserve and region orders would point at wrong ids in a vanilla game.
-            raise live.SetupError(f"the AI mod's playset files were not rebuilt for vanilla ({line})")
+            # The installed probe, reserve and region ids are another playset's: front, reserve
+            # and region orders would point at wrong ids.
+            raise live.SetupError(f"the AI mod's playset files were not rebuilt for "
+                                  f"{'vanilla' if self.vanilla else 'your playset'} ({line})")
+        self.playset_hash = playset_hash(self.game_dir, self.mod_folders)
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / "session.json").write_text(json.dumps(
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
+             "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
              "started": time.time()}, indent=2),
             encoding="utf-8")
-        self.out(f"Your game settings are backed up ({self.backup}); the playset is now vanilla "
-                 "plus the AI mod.")
+        if self.vanilla:
+            self.out(f"Your game settings are backed up ({self.backup}); the playset is now vanilla "
+                     "plus the AI mod.")
+        else:
+            missing = len(entries) - len(self.mod_folders)
+            mods = ", ".join(f.name for f in self.mod_folders) or "none"
+            self.out(f"Your game settings are backed up ({self.backup}); the playset is yours "
+                     f"({len(self.mod_folders)} mod(s): {mods}) with the AI mod loaded last."
+                     + (f" {missing} enabled mod(s) were not found on disk and will not load."
+                        if missing else ""))
+
+    def check_tables(self, late=()) -> None:
+        """Wave 3d: refuse to launch when the installed tables were built for another playset
+        than the one the game will load (LaunchRefused, which restores the settings). ``late``:
+        the countries whose responder never got ready (wait_ready): they post nothing, and the
+        person was told their chat is off, so their leftover tables do not stop the game."""
+        from .playset_files import check_installed, running_hash
+
+        if self.playset_hash is None:
+            return
+        now = running_hash(self.user_dir, self.game_dir)
+        if now != self.playset_hash:
+            raise LaunchRefused("the mods in dlc_load.json changed while play-ai was setting up "
+                                f"(playset {self.playset_hash}, now {now}): close the launcher "
+                                "and start play-ai again")
+        ready = [t for t in self.ais if t not in set(late or ())]
+        why = check_installed(self.mod_dir, ready, now, live=self.live_channel)
+        if why:
+            raise LaunchRefused(why)
 
     def plans(self) -> None:
         from . import baked
@@ -508,7 +556,10 @@ class Session:
         def one(tag: str) -> str:
             other = self.me or next((t for t in self.ais if t != tag), "NONE")
             run_dir = self.dir / tag.lower()
-            channel = baked.offline_channel(self.game_dir, tag)
+            # The merged playset's index (wave 3d): the person's mods in load order. Passed only
+            # when there are mods, so a vanilla session builds exactly what it always did.
+            channel = (baked.offline_channel(self.game_dir, tag, self.mod_folders) if self.mod_folders
+                       else baked.offline_channel(self.game_dir, tag))
             told = self.instructions.get(tag)
             if told:
                 run_dir.mkdir(parents=True, exist_ok=True)
@@ -805,7 +856,8 @@ class Session:
         try:
             self.plans()
             self.start_helpers()
-            self.wait_ready()
+            late = self.wait_ready()
+            self.check_tables(late or ())
             self.launch()
             self.played = self.launch_game
             if self.launch_game:
