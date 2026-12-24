@@ -1,0 +1,12 @@
+continuous_focus_palette = {
+	id = fin_palette
+	country = { factor = 0 modifier = { add = 1 tag = FIN } }
+	focus = {
+		id = FIN_council_continuous
+		available = { original_tag = FIN }
+		daily_cost = 2
+		modifier = { stability_factor = 0.05 }
+		select_effect = { set_country_flag = FIN_continuous_on }
+		ai_will_do = { base = 1 }
+	}
+}
