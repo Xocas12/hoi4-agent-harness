@@ -238,6 +238,38 @@ def slot_free_trigger(slot: str | None, capacity: int | None, others: list[str])
             + " ".join(f"has_idea = {t}" for t in tokens) + " } }")
 
 
+def advisor_guard(character: str, token: str | None, cost: float, conditions: dict[str, list],
+                  slot_free: str | None = None, *, with_allowed: bool = True) -> tuple[str, str, str]:
+    """``(refusal, guard, body)`` of one advisor hire in the country's scope: the role's
+    ``allowed``/``visible``/``available`` blocks, the political power, not hired already, the
+    slot's room (``slot_free``); the body hires and charges. ``refusal`` is "" when it can be
+    written. Shared by :func:`plan_advisor` and the live shared effects (politics_live), which
+    leave ``allowed`` out (``with_allowed=False``): a country gets a leaf for the advisor only when
+    its ``allowed`` block holds for it outright (ModContext.advisors), so the test is spent."""
+    allowed, visible, available = (conditions.get(k) or [] for k in ("allowed", "visible", "available"))
+    blocks = [allowed, visible, available]
+    if any(S.mentions(block, _UNSCOPED) for block in blocks):
+        return "its conditions read FROM/PREV, which have no value in a console scope", "", ""
+    if any(S.mentions(block, CHARACTER_TRIGGERS) for block in blocks):
+        return ("its visible/available conditions test the character itself (a character flag "
+                "or whether it is already hired), which a country-scope guard cannot copy: "
+                "hire it on the screen"), "", ""
+    parts = [_inline(*(blocks if with_allowed else blocks[1:]))]
+    if cost:
+        parts.append(f"has_political_power > {cost - 0.01:g}")
+    if token and _SAFE_ID.match(token):
+        parts.append(f"NOT = {{ has_idea = {token} }}")
+    if slot_free:
+        parts.append(slot_free)
+    guard = " ".join(p for p in parts if p)
+    # activate_advisor takes the role's idea token (effects_documentation.md:640, "activate_advisor
+    # = GER_character_token_air_chief"; every vanilla use names a token, e.g. IRQ_abd_al_ilah_regent),
+    # which also picks the role of a character with several (#416 review).
+    hire = token if token and _SAFE_ID.match(token) else character
+    body = f"activate_advisor = {hire}" + (f" add_political_power = -{cost:g}" if cost else "")
+    return "", guard, body
+
+
 def plan_advisor(advisor: str, character: str, token: str | None, cost: float,
                  conditions: dict[str, list], country: str, *, effect_command: str = "eval_effect",
                  console: bool = True, dlcs=None, slot_free: str | None = None) -> PolicyPlan:
@@ -256,26 +288,9 @@ def plan_advisor(advisor: str, character: str, token: str | None, cost: float,
         return needs
     if S.tag_truth(allowed, country, dlcs) is False:
         return _refuse(f"its allowed block rules {country} out: this country never has this advisor")
-    blocks = [allowed, visible, available]
-    if any(S.mentions(block, _UNSCOPED) for block in blocks):
-        return _refuse("its conditions read FROM/PREV, which have no value in a console scope")
-    if any(S.mentions(block, CHARACTER_TRIGGERS) for block in blocks):
-        return _refuse("its visible/available conditions test the character itself (a character flag "
-                       "or whether it is already hired), which a country-scope guard cannot copy: "
-                       "hire it on the screen")
-    parts = [_inline(*blocks)]
-    if cost:
-        parts.append(f"has_political_power > {cost - 0.01:g}")
-    if token and _SAFE_ID.match(token):
-        parts.append(f"NOT = {{ has_idea = {token} }}")
-    if slot_free:
-        parts.append(slot_free)
-    guard = " ".join(p for p in parts if p)
-    # activate_advisor takes the role's idea token (effects_documentation.md:640, "activate_advisor
-    # = GER_character_token_air_chief"; every vanilla use names a token, e.g. IRQ_abd_al_ilah_regent),
-    # which also picks the role of a character with several (#416 review).
-    hire = token if token and _SAFE_ID.match(token) else character
-    body = f"activate_advisor = {hire}" + (f" add_political_power = -{cost:g}" if cost else "")
+    refused, guard, body = advisor_guard(character, token, cost, conditions, slot_free)
+    if refused:
+        return _refuse(refused)
     slot_note = ("an advisor of that slot hired from outside this country's own list (an event's "
                  "add_advisor_role), or a slot added by script, is not counted" if slot_free is not None
                  else "whether the slot is free (activate_advisor into a full slot is unverified)")

@@ -36,8 +36,11 @@ written.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import threading
+from pathlib import Path
 
 #: The placeholder row of an unbound table: never a real id, and refused by every body.
 NONE = "none"
@@ -241,6 +244,76 @@ def compiled(name: str, tag: str, args: dict) -> dict:
     return result
 
 
+# --- the shared bodies (the committed mod) ---------------------------------------------------------
+#
+# The live per-country op file has a 12 MB budget (#349) that the province domain fills, so the
+# bodies of hire, fire and doctrine are scripted effects in the committed mod, written once for
+# every country (mod_texts, from the 1.20 install), and each country's leaf only calls one. Each
+# effect answers the mailbox itself: llmb_mb_ok 2, then 1 inside the guard. A name the committed
+# file does not have (a mod's advisor, one whose conditions use script the documentation does not
+# list) gets no leaf, and a post of it goes into the plan.
+
+MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
+EFFECTS_FILE = "common/scripted_effects/llm_bridge_politics.txt"
+TRIGGERS_FILE = "common/scripted_triggers/llm_bridge_politics_triggers.txt"
+_WORD = re.compile(r"^[A-Za-z0-9_]+$")
+_NAME = re.compile(r"^(llm_bridge_pl_\w+) = \{", re.M)
+
+
+def hire_effect(token: str) -> str:
+    return f"llm_bridge_pl_hire_{token}"
+
+
+def fire_effect(token: str) -> str:
+    return f"llm_bridge_pl_fire_{token}"
+
+
+def doctrine_effect(ident: str) -> str:
+    return f"llm_bridge_pl_doctrine_{ident}"
+
+
+def slot_trigger(slot: str) -> str:
+    return f"llm_bridge_pl_slot_free_{slot}"
+
+
+def shared_names(mod_dir: Path = MOD) -> frozenset[str]:
+    """The effects the committed mod defines (read once)."""
+    key = ("shared", str(mod_dir))
+    with _LOCK:
+        if key not in _CACHE:
+            try:
+                text = (Path(mod_dir) / EFFECTS_FILE).read_text(encoding="utf-8-sig")
+            except OSError:
+                text = ""
+            _CACHE[key] = frozenset(_NAME.findall(text))
+        return _CACHE[key]
+
+
+def _role_token(tag: str, args: dict) -> str:
+    """The idea token of the role a hire or fire names, or ValueError (no leaf)."""
+    if any(v == NONE for v in args.values()):
+        raise ValueError("placeholder row")
+    advisor = str(args.get("advisor_id") or "")
+    if advisor not in own_advisors(tag):
+        raise ValueError(f"{advisor} is not one of {tag}'s advisors")
+    roles, tokens = _memo("advisor_map", _advisor_map)
+    character = advisor if advisor in roles else tokens.get(advisor, advisor)
+    found = [r for r in roles.get(character) or () if not args.get("slot") or r.slot == args["slot"]]
+    if len(found) != 1:
+        raise ValueError(f"{advisor}: name one of its roles (slot)" if found else
+                         f"{advisor} has no {args.get('slot')} role")
+    token = found[0].token
+    if not token or not _WORD.match(token):
+        raise ValueError(f"{advisor}'s role has no idea token")
+    return token
+
+
+def _call(effect: str) -> str:
+    if effect not in shared_names():
+        raise ValueError(f"{effect} is not in the committed mod ({EFFECTS_FILE})")
+    return f"{effect} = yes"
+
+
 class PoliticsOp:
     """A LiveOp-shaped op whose argument tables are read from the bound playset each time mb_ops
     collects the ops (install time), not frozen at import."""
@@ -263,18 +336,24 @@ class PoliticsOp:
         return ()
 
     def effect_body(self, tag: str, args: dict) -> str:
+        if self.name == "hire_advisor":
+            return _call(hire_effect(_role_token(tag, args)))
+        if self.name == "fire_advisor":
+            return _call(fire_effect(_role_token(tag, args)))
+        if self.name == "set_doctrine":
+            ident = str(args.get("doctrine") or "")
+            if ident == NONE or not _WORD.match(ident):
+                raise ValueError("placeholder row")
+            return _call(doctrine_effect(ident))
         result = compiled(self.name, tag, args)
         if not result.get("accepted"):
             raise ValueError(str(result.get("reason") or "refused"))
         return "\n".join(result.get("lines") or [])
 
     def cost(self, tag: str, args: dict) -> float:
-        """The political power the dispatch tests before the leaf (mb_ops._leaf: ``> cost``),
-        0.01 under the cost as the leaf's own guard is, so exactly the cost is enough, as on the
-        screen."""
-        result = compiled(self.name, tag, args)
-        cost = float(result.get("pp_cost") or 0.0) if result.get("accepted") else 0.0
-        return max(cost - 0.01, 0.0) if cost > 0 else 0.0
+        """0: every guard (the political power a hire costs too) is in the body, as on the screen
+        (has_political_power > cost - 0.01: exactly the cost is enough)."""
+        return 0.0
 
     def __repr__(self) -> str:
         return f"PoliticsOp({self.name!r})"
@@ -288,3 +367,163 @@ LIVE_OPS = [
                                      "occupied country"),
     PoliticsOp("set_doctrine", "take a grand doctrine or subdoctrine, its experience charged"),
 ]
+
+
+# --- generating the committed files ---------------------------------------------------------------
+
+
+def _install_index(game_dir: Path):
+    from .config import HarnessConfig
+
+    return HarnessConfig(game_dir=Path(game_dir), country="GER").build_index()
+
+
+def _role_conditions(index) -> dict[tuple[str, str, str], dict[str, list]]:
+    """``(character, slot, token) -> {allowed, visible, available}`` of every advisor role, read in
+    one pass (the last file defining a character wins, as in the game)."""
+    from .modcontext import script as S
+    from .modcontext.surface import _advisor_nodes
+
+    by_char: dict[str, dict] = {}
+    for path in index.playset.layered("common/characters"):
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        if "advisor" not in text:
+            continue
+        for key, _op, body in S.parse(text):
+            if key != "characters" or not isinstance(body, list):
+                continue
+            for char, _o, spec in body:
+                if not char or not isinstance(spec, list):
+                    continue
+                roles = {}
+                for advisor in _advisor_nodes(spec):
+                    roles[(S.text(advisor, "slot") or "", S.text(advisor, "idea_token") or "")] = {
+                        k: S.block(advisor, k) or [] for k in ("allowed", "visible", "available")}
+                if roles:
+                    by_char[char] = roles
+    return {(c, slot, tok): conds for c, roles in by_char.items() for (slot, tok), conds in roles.items()}
+
+
+def _nonce(name: str) -> str:
+    return "l" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:10]
+
+
+def _answering(name: str, guard: str, body: str) -> list[str]:
+    """One effect that answers the mailbox: 2 unless the guard holds, then 1 and the click marker."""
+    return [f"{name} = {{", "\tset_variable = { llmb_mb_ok = 2 }",
+            f"\tif = {{ limit = {{ {guard or 'always = yes'} }} {body} set_variable = {{ llmb_mb_ok = 1 }} "
+            f'log = "LLMB|v5|click|{_nonce(name)}" }}', "}", ""]
+
+
+def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
+    """The committed mod files (relative to mod/llm_bridge), from the 1.20 install: one trigger
+    per advisor slot (fewer of its advisors hired than the slot holds: the character_slot counts
+    of common/idea_tags), one hire and one fire effect per advisor role, one effect per doctrine.
+    The guards are policy_effects.advisor_guard's and baked_effects.doctrine_guard's, the ones the
+    plan compiles. An item the guard refuses, or whose conditions use script mod_docs cannot find
+    in the game's documentation, is left out with the reason (it stays plan-only)."""
+    from . import mod_docs, policy_effects
+    from .adapters.console import default_advisor_cost
+    from .baked_effects import doctrine_folders, doctrine_guard, doctrines
+
+    index = index if index is not None else _install_index(game_dir)
+    roles, _tokens = _advisor_map(index)
+    capacity = policy_effects.slot_capacity(index)
+    conditions = _role_conditions(index)
+    head = ["# GENERATED by src/hoi4_harness/politics_live.py (mod_texts) from the 1.20 install's",
+            "# common/characters, common/idea_tags and common/doctrines. Do not edit by hand. Called by",
+            "# the live politics ops (mb_ops leaves, #416). count_triggers, has_idea, has_doctrine,",
+            "# has_political_power, has_<xp>_experience: triggers_documentation.md; activate_advisor,",
+            "# deactivate_advisor, set_grand_doctrine, set_sub_doctrine, <xp>_experience,",
+            "# add_political_power, set_variable: effects_documentation.md.", ""]
+    by_slot: dict[str, set[str]] = {}
+    for rs in roles.values():
+        for r in rs:
+            if r.slot and r.token and _WORD.match(r.token):
+                by_slot.setdefault(r.slot, set()).add(r.token)
+    trig = list(head)
+    slot_free = {}
+    for slot in sorted(by_slot):
+        cap = capacity.get(slot)
+        if not cap or len(by_slot[slot]) < cap:
+            continue
+        slot_free[slot] = f"{slot_trigger(slot)} = yes"
+        trig += [f"# Fewer than {cap} {slot} advisors hired (common/idea_tags character_slot).",
+                 f"{slot_trigger(slot)} = {{",
+                 f"\tNOT = {{ count_triggers = {{ amount = {cap}",
+                 *[f"\t\thas_idea = {t}" for t in sorted(by_slot[slot])], "\t} }", "}", ""]
+    defined = {slot_trigger(s) for s in slot_free}
+    checker_snapshot = mod_docs.load_snapshot()
+
+    def unknown(text: str) -> list[str]:
+        checker = mod_docs.Checker(checker_snapshot, defined)
+        checker.file(EFFECTS_FILE, f"llmb_probe = {{ {text} }}")
+        return sorted({k for _rel, k, _w in checker.missing})
+
+    eff = list(head)
+    left_out: list[str] = []
+    default_cost: dict = {}
+    for char in sorted(roles):
+        for r in roles[char]:
+            token = r.token
+            if not token or not _WORD.match(token) or not r.slot:
+                left_out.append(f"{char}: a role with no plain idea token")
+                continue
+            if r.cost is None and r.slot not in default_cost:
+                default_cost[r.slot] = default_advisor_cost(index, r.slot)
+            cost = r.cost if r.cost is not None else default_cost[r.slot]
+            conds = conditions.get((char, r.slot, token)) or {}
+            # allowed is left out: only a country it holds for outright gets a leaf (own_advisors)
+            refused, guard, body = policy_effects.advisor_guard(char, token, float(cost or 0), conds,
+                                                               slot_free.get(r.slot), with_allowed=False)
+            if refused:
+                left_out.append(f"{token}: {refused}")
+                continue
+            words = unknown(f"if = {{ limit = {{ {guard} }} {body} }}")
+            if words:
+                left_out.append(f"{token}: its conditions use {', '.join(words)}, which the game's "
+                                "documentation does not list")
+                continue
+            eff += _answering(hire_effect(token), guard, body)
+            if r.can_be_fired:
+                eff += _answering(fire_effect(token), f"has_idea = {token}", f"deactivate_advisor = {token}")
+    known = doctrines(index)
+    folders = doctrine_folders(index)
+    for ident in sorted(known):
+        if not _WORD.match(ident):
+            continue
+        d = known[ident]
+        try:
+            guard = doctrine_guard(ident, known, folders)
+        except ValueError as exc:
+            left_out.append(f"{ident}: {exc}")
+            continue
+        effect = "set_grand_doctrine" if d["kind"] == "grand" else "set_sub_doctrine"
+        body = f"{effect} = {ident} {d['xp']}_experience = -{d['cost']:g}"
+        words = unknown(f"if = {{ limit = {{ {guard} }} {body} }}")
+        if words:
+            left_out.append(f"{ident}: its conditions use {', '.join(words)}, which the game's "
+                            "documentation does not list")
+            continue
+        eff += _answering(doctrine_effect(ident), guard, body)
+    eff += ["# Left out (plan-only):", *[f"# {line}" for line in left_out], ""]
+    return {TRIGGERS_FILE: "\n".join(trig), EFFECTS_FILE: "\n".join(eff)}
+
+
+def main(argv=None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Write the committed politics mod files from an install.")
+    parser.add_argument("game_dir", type=Path)
+    parser.add_argument("--mod", type=Path, default=MOD)
+    args = parser.parse_args(argv)
+    for rel, text in mod_texts(args.game_dir).items():
+        target = args.mod / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+        print(f"{target}: {len(text.encode('utf-8'))} bytes")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

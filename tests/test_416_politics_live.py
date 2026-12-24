@@ -4,7 +4,6 @@ screens enforce, and the same script the launch plan compiles."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -95,6 +94,13 @@ def test_416_a_subdoctrine_needs_a_grand_doctrine_that_opens_its_track_and_no_xo
 # --- on the 1.20 playset ------------------------------------------------------------------------
 
 
+def shared(name: str, rel: str = P.EFFECTS_FILE) -> str:
+    """One block of the committed politics mod files."""
+    text = (MOD / rel).read_text(encoding="utf-8")
+    start = text.index(f"\n{name} = {{") + 1
+    return text[start:text.index("\n}\n", start) + 2]
+
+
 @pytest.fixture(scope="module")
 def ger():
     if not INSTALL.exists():
@@ -117,19 +123,31 @@ def test_416_ger_gets_leaves_for_its_own_names_only(ger):
     with pytest.raises(ValueError, match="not one of GER's advisors"):
         hire.effect_body("GER", {"advisor_id": foreign})
     leaf = mb_ops._leaf(hire, "GER", {"advisor_id": "GER_albert_kesselring"})
-    # the slot (air_chief: one place) must have room, the cost is tested and charged
-    assert re.search(r"NOT = \{ count_triggers = \{ amount = 1 (has_idea = \w+ )+\} \}", leaf), leaf
-    assert "has_political_power > 99.99" in leaf and "has_political_power > 100 " not in leaf
-    assert "add_political_power = -100" in leaf
-    assert "activate_advisor = albert_kesselring" in leaf      # the role's idea token
+    # one call per leaf (the 12 MB budget); the body is the committed mod's, written once
+    assert leaf.strip().endswith("llm_bridge_pl_hire_albert_kesselring = yes") and len(leaf) < 80, leaf
+    assert "has_political_power" not in leaf        # the guard is the effect's, not the dispatch's
+    body = shared("llm_bridge_pl_hire_albert_kesselring")
+    # the slot (air_chief: one place) must have room, the cost is tested and charged, the role's
+    # idea token is hired, and the mailbox is answered 2 unless the guard holds
+    assert "llm_bridge_pl_slot_free_air_chief = yes" in body
+    assert "has_political_power > 99.99" in body and "add_political_power = -100" in body
+    assert "activate_advisor = albert_kesselring" in body and "NOT = { has_idea = albert_kesselring }" in body
+    assert body.index("llmb_mb_ok = 2") < body.index("if = {") < body.index("llmb_mb_ok = 1")
+    slot = shared("llm_bridge_pl_slot_free_air_chief", P.TRIGGERS_FILE)
+    assert "count_triggers = { amount = 1" in slot and "has_idea = goering" in slot
+    sub = shared("llm_bridge_pl_doctrine_armored_spearhead")
+    assert "OR = { has_doctrine = " in sub and "set_sub_doctrine = armored_spearhead" in sub
     text = ger["text"]
     assert "not generated" not in text and "refused every combination" not in text
-    for kind, least in (("hire_advisor", 30), ("fire_advisor", 30), ("set_doctrine", 50),
-                        ("set_occupation_law", 5)):
+    for kind, least, word in (("hire_advisor", 30, "llm_bridge_pl_hire_"),
+                              ("fire_advisor", 30, "llm_bridge_pl_fire_"),
+                              ("set_doctrine", 50, "llm_bridge_pl_doctrine_"),
+                              ("set_occupation_law", 5, "click|")):
         op = ger["ops"][f"politics_live.{kind}"]
         lines = mb_ops.op_tree(op, "GER", ger["tables"])
-        word = "activate_advisor" if kind == "hire_advisor" else "click|"
         assert "\n".join(lines).count(word) >= least, kind
+    # a few hundred bytes a leaf at most: GER's four ops stay small
+    assert len(text.encode("utf-8")) < 80_000, len(text)
 
 
 @needs_game
@@ -142,7 +160,7 @@ def test_416_the_generated_ops_are_documented_script(ger):
                  "has_idea", "has_army_experience"):
         assert word in checker.used, word
     # count_triggers is a container to the checker (its body is walked, not looked up)
-    assert "count_triggers = { amount = " in ger["text"]
+    assert "count_triggers = { amount = " in (MOD / P.TRIGGERS_FILE).read_text(encoding="utf-8")
     docs = (INSTALL / "documentation" / "triggers_documentation.md").read_text(encoding="utf-8")
     assert "\n## count_triggers\n" in docs
 
@@ -178,7 +196,9 @@ def test_416_posts_ack_ok_1_when_the_guard_holds_and_ok_2_when_it_does_not(ger, 
     mb_ops.install(mod, ["GER"], ger["tables"], list(ger["ops"].values()))
     extra = [(mod / rel).read_text(encoding="utf-8")
              for rel in (mb_ops.ops_file("GER"), mb_ops.DISPATCH_TAGS_FILE)]
+    extra.append((MOD / P.EFFECTS_FILE).read_text(encoding="utf-8"))
     game = FakeGame(("GER",), seed=7, extra_texts=extra, rate=2.0)
+    game.vm.load((MOD / P.TRIGGERS_FILE).read_text(encoding="utf-8"), triggers=True)
     game.advance(2)
     s = session(game, ("GER",), tmp_path / "run", mod_dir=mod)
     session_ready(game, s)
@@ -213,3 +233,19 @@ def test_416_posts_ack_ok_1_when_the_guard_holds_and_ok_2_when_it_does_not(ger, 
     assert post("set_occupation_law", law="martial_law_occupation") == 1
     assert ger_vm.occupation_law == "martial_law_occupation"
     assert game.vm.unknown == []
+
+
+@needs_game
+def test_416_the_committed_files_are_what_the_install_gives(ger):
+    for rel, text in P.mod_texts(INSTALL, ger["channel"].index).items():
+        assert (MOD / rel).read_text(encoding="utf-8") == text, f"{rel}: regenerate with " \
+            "python -m hoi4_harness.politics_live <game dir>"
+
+
+def test_416_every_leaf_name_is_defined_by_the_committed_mod():
+    names = P.shared_names()
+    assert len([n for n in names if n.startswith("llm_bridge_pl_hire_")]) > 3000
+    assert P.doctrine_effect("new_mobile_warfare") in names
+    triggers = (MOD / P.TRIGGERS_FILE).read_text(encoding="utf-8")
+    for slot in ("political_advisor", "high_command", "army_chief", "navy_chief", "air_chief", "theorist"):
+        assert f"{P.slot_trigger(slot)} = {{" in triggers, slot

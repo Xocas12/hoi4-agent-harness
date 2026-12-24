@@ -52,10 +52,7 @@ def test_349_the_per_country_file_is_at_most_12_mb(installed):
 
     sizes = json.loads((installed.mod / mb_ops.SIZES_FILE).read_text(encoding="utf-8"))
     print(f"GER live op tables: {sizes['GER'] / 1e6:.2f} MB")
-    # 12 MB until #416: the province domain (mb_ops.EXTRA_PROVINCES) was sized to fill it at
-    # 11.85 MB, and the wave-1 per-country tables (advisors, doctrines, occupation law: 0.19 MB
-    # for GER) go over it. 13 MB is a budget, not a measured game limit (docs/live-channel.md).
-    assert 0 < sizes["GER"] <= 13_000_000
+    assert 0 < sizes["GER"] <= 12_000_000
     assert sizes["GER"] == sum(len(t.encode("utf-8")) for rel, t in installed.files.items()
                                if rel != mb_ops.DISPATCH_TAGS_FILE)
 

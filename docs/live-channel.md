@@ -203,16 +203,14 @@ tests read it. A kind not in the table is hidden ("no live route yet").
 | air_mission, naval_invasion_priority, naval_mission_priority, coast_defense, navy_reflex, invasion_sea_control, recruit_operative | 100+ | the domain ops; `region` travels as its id (`region` / `sea_region` tables); a missing optional argument travels as 0 |
 | design_equipment, edit_template, design_division_template | hidden | list arguments do not fit 8 numbers |
 | peace_aims, answer_events, naval_blockade, construction_level_target, set_focus_path, say | hidden | their files are read at launch, or the combinations are too many |
-| hire_advisor, fire_advisor, set_occupation_law, set_doctrine | 100+ (`politics_live`) | #416. The tables are the playset's (advisor character ids and slots, occupation laws, doctrines), read at install from the bound index; the leaves are each country's own, compiled as the plan compiles them, so another country's advisor or a law the country can never see gets no leaf (ok=0). Hiring needs a free slot (`count_triggers` over the country's other advisors of that slot, against the `character_slot` counts of common/idea_tags) and charges its political power; a subdoctrine needs a grand doctrine that opens its track and none of its `xor` set. An idea token instead of a character id, and an occupation override (`occupied` or `state`), fail the encode and go into the plan: their leaves would cost about 0.6 MB a country |
+| hire_advisor, fire_advisor, set_occupation_law, set_doctrine | 100+ (`politics_live`) | #416. The tables are the playset's (advisor character ids and slots, occupation laws, doctrines), read at install from the bound index. Each leaf of hire, fire and doctrine is one call (`llm_bridge_pl_hire_<token> = yes` ...) into the committed mod: `llm_bridge_politics.txt` and `llm_bridge_politics_triggers.txt`, written once for every country by `python -m hoi4_harness.politics_live <game dir>` from the 1.20 install, so GER's four ops add about 70 KB to its op file. Each shared effect answers the mailbox itself (ok=2, then 1 inside the guard). Only a country whose `allowed` holds for the advisor outright gets its leaf. Hiring needs a free slot (`count_triggers` over every advisor token of that slot against the `character_slot` counts of common/idea_tags) and charges its political power; a subdoctrine needs a grand doctrine that opens its track and none of its `xor` set. Plan-only (the encode fails, or the leaf is missing, so the order goes into the plan): an idea token instead of a character id, an occupation override (`occupied` or `state`), and an advisor or doctrine the committed file leaves out (a mod's, or one whose conditions test the character or use undocumented script; the file lists them) |
 | take_decision, MIO orders, raids and the other P2 kinds | hidden | each needs a per-country table first |
 
 Ops 25 (`cond`) and 26 (`plan_off`) serve the live rules below. 23 and 27 are kept for the focus
 path. The per-country op file (`llm_bridge_mb_ops_<TAG>.txt`) holds every state: a state-scoped
 body that is the same for every state (a front order's flag switch) is written once in
 `llm_bridge_mb_sub_<TAG>.txt` and called. Measured for GER on the 1.20 playset: 11.2 MB (the
-budget was 12 MB, 13 MB since #416: the province domain was sized to fill 12 MB, and the wave-1
-per-country tables add about 0.2 MB for GER; `llmb_mb_sizes.json` in the mod folder records each
-install). The number tables
+budget is 12 MB; `llmb_mb_sizes.json` in the mod folder records each install). The number tables
 are per country too (`llmb_mb_tables_<TAG>.json`). The op tables are written at launch only:
 the responder never reinstalls them mid-run (a changed table would change what every op number
 means).
