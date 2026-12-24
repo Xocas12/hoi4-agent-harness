@@ -99,7 +99,7 @@ def test_427_generated_script_parses_with_balanced_braces_and_documented_tokens(
     assert f"has_country_flag = {P.FORCE_FLAG}" in on and f"clr_country_flag = {P.FORCE_FLAG}" in on
     assert "llmb_spf = 1" in on.split("on_monthly_FIN")[1].split("\n")[0]
     weekly = on.split("on_weekly_FIN")[1].split("\n")[0]
-    assert "llmb_spf = 0" in weekly and f"NOT = {{ has_country_flag = {P.FIRST_FLAG} }}" in weekly
+    assert "llmb_spf = 0" in weekly and f"NOT = {{ has_country_flag = {P.first_flag()} }}" in weekly
 
 
 def _undocumented(files: dict[str, str], tag: str, also_defined=()) -> list:
@@ -463,9 +463,11 @@ def test_427_vanilla_rom_diplomacy_window_and_jap_inlay(vanilla):
     rom = P.build_layout(vanilla, "ROM")
     lines, _ = P.simulate(rom, _all_visible(rom))
     text = _page(vanilla, rom, lines)
-    assert "rom_relation_background_click" in text and "per list row" in text
-    shut, _ = P.simulate(rom, _all_visible(rom), groups={"ROM_diplomacy_ui_container": False})
-    assert "rom_relation_background_click" not in _page(vanilla, rom, shut)
+    # The diplomacy list's buttons are drawn per partner row (element.visible runs in the row), so
+    # the probe cannot tell whether one is on screen: counted, never named.
+    assert "rom_relation_background_click" not in text
+    assert "gui_button:ROM_diplomacy_ui_container.rom_relation_background_click" in rom.unprobed
+    assert "cannot be checked outside their own screen" in text
     jap = P.build_layout(vanilla, "JAP")
     inlay = "jap_imperial_influence_inlay_window"
     truth = _all_visible(jap)
@@ -475,3 +477,100 @@ def test_427_vanilla_rom_diplomacy_window_and_jap_inlay(vanilla):
     assert "## Focus-tree windows" in text
     assert f"- blocked: `{inlay}.army_faction_stamp_of_approval`" in text
     assert "has_political_power > 74" in text or "political power" in text
+
+
+# --- review fixes: nothing named that the screen does not show ---------------------------------
+
+
+def _item(**kw):
+    from hoi4_harness.modcontext.catalog import Clause, SurfaceItem
+
+    guard = tuple(Clause(*c) for c in kw.pop("guard"))
+    return SurfaceItem(tag="FIN", group="g", guard=guard, **kw)
+
+
+def test_427_is_ai_is_read_through_logic_blocks_but_not_in_other_scopes():
+    assert P._human_view("NOT = { is_ai = yes }") == "NOT = { always = no }"
+    assert P._human_view("OR = { is_ai = no has_war = yes }") == "OR = { always = yes has_war = yes }"
+    other = "any_neighbor_country = { is_ai = no }"
+    assert P._human_view(other) == other
+
+
+def test_427_a_scoped_prev_is_probed_and_an_unscoped_one_is_not():
+    ok = _item(kind="decision", id="d1",
+               guard=[("visible", "any_neighbor_country = { has_war_with = PREV }")])
+    plan, why = P._plan_item(ok, set(), 10)
+    assert plan is not None and plan.vis == ["any_neighbor_country = { has_war_with = PREV }"]
+    bad = _item(kind="decision", id="d2", guard=[("visible", "has_war_with = PREV")])
+    assert P._plan_item(bad, set(), 10)[0] is None
+
+
+def test_427_game_computed_and_state_targets_are_never_looped_over_countries():
+    computed = _item(kind="targeted_decision", id="t1", fidelity="no",
+                     fidelity_reason="its targets are computed by the game (target_array or "
+                                     "targets_dynamic)",
+                     guard=[("target_trigger", "$TARGET$ = { has_war = no }")])
+    plan, why = P._plan_item(computed, set(), 10)
+    assert plan is None and "targets" in why
+    states = _item(kind="targeted_decision", id="t2", targets=("123", "124"),
+                   guard=[("target_trigger", "$TARGET$ = { is_coastal = yes }")])
+    plan, _ = P._plan_item(states, set(), 10)
+    assert plan.loops == 0 and "123 = { is_coastal = yes }" in plan.vis[0]
+    two = _item(kind="targeted_decision", id="t3",
+                guard=[("target_trigger", "$TARGET$ = { has_war = no }"),
+                       ("available", "$TARGET$ = { is_neighbor_of = ROOT }")])
+    assert P._plan_item(two, set(), 1)[0] is None            # needs two loops, one left
+
+
+def test_427_a_group_whose_visibility_reads_from_is_not_probed(cat, monkeypatch):
+    real = P._group_clauses
+
+    def fake(catalog, group, pressable):
+        clauses, why = real(catalog, group, pressable)
+        if group == "FIN_council_gui":
+            return [("window.visible", "FROM = { has_war = no }")], "its window.visible clause reads FROM"
+        return clauses, why
+
+    monkeypatch.setattr(P, "_group_clauses", fake)
+    layout = P.build_layout(cat, "FIN")
+    assert not [ch for ch in layout.chunks if ch.group == "FIN_council_gui"]
+    assert "FROM = { has_war" not in P.probe_script(cat, "FIN", layout)
+    assert "gui_button:FIN_council_gui.fin_call_session_click" in layout.unprobed
+
+
+def test_427_a_list_row_visibility_leaves_the_button_unprobed():
+    row_vis = _item(kind="gui_button", id="w.b", guard=[("element.visible", "exists = yes", "", "row")])
+    assert P._plan_item(row_vis, set(), 10)[0] is None
+    row_click = _item(kind="gui_button", id="w.c", guard=[("click_enabled", "exists = yes", "", "row")])
+    assert P._plan_item(row_click, set(), 10)[0].flags == ["rows_unchecked"]
+
+
+def test_427_loading_an_earlier_save_drops_the_numbers_of_the_lost_timeline(fin):
+    state = P.SurfaceState("FIN")
+    state.feed(P.simulate(fin, TRUTH, date="1937.6.1")[0])
+    assert state.chunks
+    state.feed([f"LLMB|v5|surfbegin|tag=FIN|h={fin.playset_hash}|date=1936.3.1|full=0"])
+    assert not state.chunks and state.rewound
+    state.feed(P.simulate(fin, TRUTH, date="1936.4.1")[0])
+    assert state.chunks and not state.rewound
+
+
+def test_427_the_alert_does_not_name_a_button_in_an_undrawn_category(fin):
+    P.remember_layout(fin)
+    hidden_cat = {k: dict(v, vis=False) for k, v in TRUTH.items()
+                  if k.startswith(("decision", "targeted"))}
+    button = "gui_button:FIN_council_gui.fin_call_session_click"
+    first, stored = P.simulate(fin, dict(hidden_cat, **{button: {"vis": True, "av": False}}))
+    for ln in first:
+        page.news(ln, "FIN")
+    second, _ = P.simulate(fin, dict(hidden_cat, **{button: {"vis": True}}), full=False,
+                           previous=stored, date="1936.1.13")
+    assert not [n for n in (page.news(ln, "FIN") for ln in second) if n]
+
+
+def test_427_a_layout_from_json_compiles_only_against_its_own_playset(cat, fin):
+    copy = P.Layout.from_json(fin.to_json())
+    assert P.probe_script(cat, "FIN", copy) == P.probe_script(cat, "FIN", fin)
+    other = P.Layout.from_json(dict(fin.to_json(), playset_hash="0" * 16))
+    with pytest.raises(ValueError):
+        P.probe_script(cat, "FIN", other)

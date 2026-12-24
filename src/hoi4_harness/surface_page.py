@@ -167,7 +167,9 @@ def build(tag: str, layout: P.Layout | None, state: P.SurfaceState | None,
         value = state.windows.get(w.w)
         if value is None:
             continue
-        groups.setdefault(home(w.group), {"items": []}).setdefault("values", {})[w.binding] = value["v"]
+        values = groups.setdefault(home(w.group), {"items": []}).setdefault("values", {})
+        name = w.binding if w.binding not in values else f"{w.group}: {w.binding}"
+        values[name] = value["v"]
     if state.bar and layout.bar and shown.get(layout.bar):
         g = groups.setdefault(layout.bar, {"items": []})
         g.setdefault("values", {})["balance"] = state.bar.get("v", "")
@@ -182,6 +184,7 @@ def build(tag: str, layout: P.Layout | None, state: P.SurfaceState | None,
         screens.setdefault(info.get("screen", "windows"), []).append(
             {"group": group, "label": label, **data})
     return {"tag": tag, "probed": True, "date": state.date, "playset_hash": layout.playset_hash,
+            "rewound": state.rewound,
             "stale_playset": stale, "screens": screens, "hidden": hidden, "not_yet_probed": unknown,
             "unprobed": len(layout.unprobed)}
 
@@ -200,6 +203,10 @@ def render(data: dict) -> str:
     out.append(f"As of the probe of {data.get('date') or 'an unknown date'} (weekly, monthly in "
                "full). Press with `press` and the item's id; steered items are done by the game's "
                "AI at its own moment.")
+    if data.get("rewound"):
+        out.append("NOTE: an earlier save was loaded since the last full probe; what is listed is "
+                   "from the probe lines logged after the load, the rest waits for the next full "
+                   "run (monthly, or the surface_probe op).")
     if data.get("stale_playset"):
         out.append("WARNING: the probe ran on a different playset than the one loaded now; the "
                    "lines are ignored until the game logs a probe of this playset.")
@@ -263,7 +270,14 @@ def page_data(tag: str, index=None, log_lines=None) -> dict:
     layout = _layout(index, tag)
     state = P.SurfaceState(tag)
     state.feed(log_lines or [])
-    state = state.merge(state_for(tag))
+    with _LOCK:
+        live = state_for(tag)
+        snapshot = P.SurfaceState(tag, live.playset_hash, live.date, dict(live.chunks),
+                                  dict(live.windows), dict(live.bar), live.runs, live.full,
+                                  live.rewound)
+    rewound = state.rewound or snapshot.rewound
+    state = state.merge(snapshot)
+    state.rewound = rewound
     return build(tag, layout, state, _items_for(index, tag))
 
 

@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -92,7 +93,6 @@ COST_LABELS = frozenset({"cost", "custom_cost_trigger"})
 ACTIVE_LABELS = frozenset({"not_active"})
 ROLES = ("vis", "av", "co", "na")
 
-_SCOPED_AWAY = re.compile(r"(?<![\w$])(FROM|PREV)(?![\w$])|var:FROM|@FROM")
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 _SIMPLE_VAR = re.compile(r"^(global\.)?[A-Za-z_]\w*$")
 _LOG_SAFE = re.compile(r'^[^"\n\r]*$')
@@ -146,6 +146,9 @@ class Layout:
     unprobed: dict = field(default_factory=dict)
     #: The bar whose value ``surfb`` logs (one bar only), or None.
     bar: str | None = None
+    #: key -> how each item is evaluated (build_layout); rebuilt from the catalog for a layout read
+    #: from JSON, never serialised.
+    _plans: dict = field(default_factory=dict, repr=False, compare=False)
 
     def to_json(self) -> dict:
         return {"version": LAYOUT_VERSION, "tag": self.tag, "playset_hash": self.playset_hash,
@@ -182,19 +185,33 @@ class Layout:
 # --- clause handling ----------------------------------------------------------------------------
 
 
-def _human_view(script: str) -> str:
-    """``script`` with a top-level ``is_ai`` read as a human player sees it (``is_ai = no``
-    holds). Nested tests are about other countries and stay."""
-    nodes = S.parse(script)
+#: Blocks that test the same scope as their parent (an ``is_ai`` inside is still the country's).
+_SAME_SCOPE_BLOCKS = frozenset({"AND", "OR", "NOT", "NOR", "NAND", "if", "else_if", "else", "limit",
+                                "custom_trigger_tooltip", "hidden_trigger", "count_triggers"})
+
+
+def _human_nodes(nodes) -> tuple[list, bool]:
     changed = False
     out = []
     for key, op, value in nodes:
         if key == "is_ai" and value in ("yes", "no"):
             out.append(("always", "=", "yes" if value == "no" else "no"))
             changed = True
+        elif isinstance(value, list) and (key is None or key in _SAME_SCOPE_BLOCKS):
+            inner, did = _human_nodes(value)
+            out.append((key, op, inner))
+            changed = changed or did
         else:
             out.append((key, op, value))
-    return S.inline(out) if changed else script
+    return out, changed
+
+
+def _human_view(script: str) -> str:
+    """``script`` with the country's own ``is_ai`` read as a human player sees it (``is_ai = no``
+    holds), through AND/OR/NOT/if blocks down to the first scope change. Tests inside another
+    scope are about other countries and stay. Only for clauses in the country's own scope."""
+    nodes, changed = _human_nodes(S.parse(script))
+    return S.inline(nodes) if changed else script
 
 
 def _target_depths(nodes, depth: int = 0) -> list[int]:
@@ -210,11 +227,16 @@ def _target_depths(nodes, depth: int = 0) -> list[int]:
 
 
 def _scoped_away(script: str) -> bool:
-    return bool(_SCOPED_AWAY.search(script))
+    """FROM anywhere, or PREV outside a scope change: values only the item's own screen sets."""
+    from .modcontext.catalog import reads_from
+    from .modcontext.gui import unscoped_prev
+
+    nodes = S.parse(script)
+    return reads_from(nodes) or unscoped_prev(nodes)
 
 
 def _role(label: str) -> str:
-    if label in VIS_LABELS:
+    if label in VIS_LABELS or label in GROUP_LABELS:
         return "vis"
     if label in COST_LABELS:
         return "co"
@@ -242,11 +264,21 @@ def _wrap_target(clauses, target: str) -> str:
     return " ".join(parts)
 
 
+#: Targeted decisions whose targets the game computes or which target states: the probe cannot
+#: stand in for the game's target list (catalog fidelity reasons).
+_GAME_TARGETS = ("target_array", "targets_dynamic", "state-targeted")
+
+
 def _plan_item(item, group_scripts: set[str], loops_left: int) -> tuple[_Plan | None, str]:
-    """The probe plan for one item, or (None, why it is not probed)."""
+    """The probe plan for one item, or (None, why it is not probed). An item is not probed when
+    a visibility clause cannot be evaluated outside its screen: naming it could show the model
+    something the player does not see."""
     plan = _Plan()
     own = [c for c in item.guard if not (c.label in GROUP_LABELS and c.script in group_scripts)]
-    if any(c.scope == "row" for c in own):
+    rows = [c for c in own if c.scope == "row"]
+    if any(_role(c.label) == "vis" for c in rows):
+        return None, "its visibility depends on a list row, which exists only in the drawn list"
+    if rows:
         plan.flags.append("rows_unchecked")
         own = [c for c in own if c.scope != "row"]
     targeted = [c for c in own if c.scope == "target" or _TARGET in c.script]
@@ -259,34 +291,44 @@ def _plan_item(item, group_scripts: set[str], loops_left: int) -> tuple[_Plan | 
             plan.flags.append(f"{role}_unchecked")
             continue
         getattr(plan, role).append(_human_view(cl.script))
-    if targeted:
-        if item.kind == "targeted_decision":
-            targeted = [c for c in targeted if c.label != "target_in_list"]
-        tvis = [c for c in targeted if _role(c.label) == "vis"]
-        if any(_scoped_away(c.script) for c in targeted):
-            plan.flags.append("targets_unchecked")
-        elif item.targets and len(item.targets) <= MAX_TARGETS and all(
-                _TAG.match(t) for t in item.targets):
-            vis = [f"AND = {{ {_wrap_target(tvis, t)} }}" for t in item.targets] if tvis else []
-            every = [f"AND = {{ {_wrap_target(targeted, t)} }}" for t in item.targets]
-            if vis:
-                plan.vis.append("OR = { " + " ".join(vis) + " }")
-            plan.av.append("OR = { " + " ".join(every) + " }")
-        elif loops_left > 0 and _loopable(targeted):
-            def loop(clauses) -> str:
-                inside = [_human_view(c.script) for c in clauses if c.scope == "target"]
-                root = [c.script.replace(_TARGET, "PREV") for c in clauses if c.scope != "target"]
-                body = " ".join(inside)
-                if root:
-                    body += " ROOT = { " + " ".join(_human_view(s) for s in root) + " }"
-                return f"any_country = {{ NOT = {{ tag = ROOT }} {body.strip()} }}"
-            if tvis:
-                plan.vis.append(loop(tvis))
-                plan.loops += 1
-            plan.av.append(loop(targeted))
-            plan.loops += 1
-        else:
-            plan.flags.append("targets_unchecked")
+    if not targeted:
+        return plan, ""
+    if item.kind == "targeted_decision":
+        targeted = [c for c in targeted if c.label != "target_in_list"]
+    tvis = [c for c in targeted if _role(c.label) == "vis"]
+    static = (item.targets and len(item.targets) <= MAX_TARGETS
+              and all(_TAG.match(t) or t.isdigit() for t in item.targets))
+    game_targets = item.kind == "targeted_decision" and (
+        any(w in (item.fidelity_reason or "") for w in _GAME_TARGETS)
+        or (item.targets and not static))
+    needs = 2 if tvis else 1
+    if any(_scoped_away(c.script) for c in targeted):
+        pass
+    elif static and not any(w in (item.fidelity_reason or "") for w in _GAME_TARGETS[:2]):
+        vis = [f"AND = {{ {_wrap_target(tvis, t)} }}" for t in item.targets] if tvis else []
+        every = [f"AND = {{ {_wrap_target(targeted, t)} }}" for t in item.targets]
+        if vis:
+            plan.vis.append("OR = { " + " ".join(vis) + " }")
+        plan.av.append("OR = { " + " ".join(every) + " }")
+        return plan, ""
+    elif not game_targets and loops_left >= needs and _loopable(targeted):
+        def loop(clauses) -> str:
+            # Target-scope clauses run in the target (no is_ai rewrite: it is about the target).
+            inside = [c.script for c in clauses if c.scope == "target"]
+            root = [c.script.replace(_TARGET, "PREV") for c in clauses if c.scope != "target"]
+            body = " ".join(inside)
+            if root:
+                body += " ROOT = { " + " ".join(_human_view(s) for s in root) + " }"
+            return f"any_country = {{ NOT = {{ tag = ROOT }} {body.strip()} }}"
+        if tvis:
+            plan.vis.append(loop(tvis))
+        plan.av.append(loop(targeted))
+        plan.loops += needs
+        return plan, ""
+    if tvis:
+        return None, ("which targets it is offered for decides whether it is drawn, and the probe "
+                      "cannot check its targets outside its screen")
+    plan.flags.append("targets_unchecked")
     return plan, ""
 
 
@@ -410,6 +452,15 @@ def build_layout(catalog, tag: str) -> Layout:
             "clauses": [s for _l, s in clauses[0]], "unchecked": clauses[1]}
         raw = {s for _l, s in _common_group_clauses(pressable)}
         entries: list[Entry] = []
+        parent = layout.groups[group]["shown_by"]
+        blind = clauses[1] or (group.startswith("category:")
+                               and (layout.groups.get(parent) or {}).get("unchecked"))
+        if blind:
+            # The window's own visibility cannot be read outside its screen: nothing in it is
+            # probed (a clause with FROM would run unset in on_weekly and could hold).
+            for it in members:
+                layout.unprobed[it.key] = f"{blind}: whether its window is drawn cannot be probed"
+            continue
         for it in pressable:
             plan, why = _plan_item(it, raw, loops_left)
             if plan is None:
@@ -418,13 +469,13 @@ def build_layout(catalog, tag: str) -> Layout:
             loops_left -= plan.loops
             entries.append(Entry(it.key, rows[it.key], it.kind, tuple(plan.flags),
                                  _readable(it.guard)))
-            _PLANS[(id(layout), it.key)] = plan
+            layout._plans[it.key] = plan
         for start in range(0, len(entries), BITS):
             c += 1
             layout.chunks.append(Chunk(c, group, entries[start:start + BITS]))
         numbers = [it for it in members if it.kind == "window_var" and it.fidelity != "no"]
-        parent = layout.groups[group]["shown_by"]
-        if numbers and not entries and not (group.startswith("category:") and parent in by_group):
+        parent_drawn = any(ch.group == parent for ch in layout.chunks)
+        if numbers and not entries and not (group.startswith("category:") and parent_drawn):
             # A window with numbers and no button: an empty chunk logs whether it is drawn, so a
             # closed window's numbers are not shown from an old line.
             c += 1
@@ -440,11 +491,6 @@ def build_layout(catalog, tag: str) -> Layout:
                                          binding, kind,
                                          kind == "var" and bool(_SIMPLE_VAR.match(binding))))
     return layout
-
-
-#: (id(layout), key) -> _Plan, filled by build_layout for probe_script. Plans are rebuilt from the
-#: catalog, never stored in the JSON.
-_PLANS: dict[tuple[int, str], _Plan] = {}
 
 
 def _shown_by(catalog, group: str) -> str | None:
@@ -581,45 +627,41 @@ def _guarded(scripts: list[str], body: list[str]) -> list[str]:
 
 
 def _plans_for(catalog, layout: Layout) -> dict[str, _Plan]:
-    plans = {}
-    missing = False
-    for ch in layout.chunks:
-        for e in ch.entries:
-            plan = _PLANS.get((id(layout), e.key))
-            if plan is None:
-                missing = True
-                break
-            plans[e.key] = plan
-    if not missing:
-        return plans
-    # A layout read back from JSON: rebuild the plans from the catalog in the same order.
-    loops_left = MAX_ANY_COUNTRY
-    items = {it.key: it for it in catalog.items(layout.tag)}
-    by_group: dict[str, list] = {}
-    for it in items.values():
-        if it.kind != "window_var":
-            by_group.setdefault(it.group, []).append(it)
-    for ch in layout.chunks:
-        raw = {s for _l, s in _common_group_clauses(by_group.get(ch.group, []))}
-        for e in ch.entries:
-            it = items[e.key]
-            plan, _why = _plan_item(it, raw, loops_left)
-            loops_left -= plan.loops if plan else 0
-            plans[e.key] = plan or _Plan()
-    return plans
+    """The layout's plans; a layout read back from JSON gets them by rebuilding it from the same
+    playset (a different playset, or a rebuild that does not match, is an error: the bits would
+    mean other items)."""
+    keys = [e.key for ch in layout.chunks for e in ch.entries]
+    if all(k in layout._plans for k in keys):
+        return layout._plans
+    if catalog.playset_hash != layout.playset_hash:
+        raise ValueError(f"the layout is for playset {layout.playset_hash}, the catalog is "
+                         f"{catalog.playset_hash}")
+    fresh = build_layout(catalog, layout.tag)
+    if fresh.to_json() != layout.to_json():
+        raise ValueError("the layout does not match the catalog it is compiled from")
+    layout._plans = fresh._plans
+    return layout._plans
 
 
-def on_actions(tag: str) -> str:
-    """``common/on_actions/llmb_<TAG>_surface_on_actions.txt``: weekly, monthly forced, and the
-    on-demand flag the ``surface_probe`` live op sets (picked up the next day)."""
+def first_flag(playset_hash: str = "") -> str:
+    """The flag a country carries once it had a full first run of this playset's probe: a new
+    playset (other chunk numbers) starts with a full run again."""
+    return f"{FIRST_FLAG}_{playset_hash}" if playset_hash else FIRST_FLAG
+
+
+def on_actions(tag: str, playset_hash: str = "") -> str:
+    """``common/on_actions/llmb_<TAG>_surface_on_actions.txt``: weekly (the first run of a playset
+    full), monthly forced, and the on-demand flag the ``surface_probe`` live op sets (picked up
+    the next day)."""
     tag = tag.upper()
     name = effect_name(tag)
+    first = first_flag(playset_hash)
     return (
         f"# hoi4-harness ({PLUGIN}): the surface probe for {tag} (you/surfaces.md).\n"
         "on_actions = {\n"
         "\t# The first run is full (a chunk whose numbers equal the unset copies would not log).\n"
         f"\ton_weekly_{tag} = {{ effect = {{ set_temp_variable = {{ llmb_spf = 0 }} if = {{ limit = {{ "
-        f"NOT = {{ has_country_flag = {FIRST_FLAG} }} }} set_country_flag = {FIRST_FLAG} "
+        f"NOT = {{ has_country_flag = {first} }} }} set_country_flag = {first} "
         f"set_temp_variable = {{ llmb_spf = 1 }} }} {name} = yes }} }}\n"
         "\t# A full log once a month, so a page rebuilt from recent lines has every chunk.\n"
         f"\ton_monthly_{tag} = {{ effect = {{ set_temp_variable = {{ llmb_spf = 1 }} {name} = yes }} }}\n"
@@ -639,23 +681,26 @@ def mod_files_for(catalog, tag: str) -> dict[str, str]:
     layout = build_layout(catalog, tag)
     return {
         f"common/scripted_effects/{effect_name(tag)}.txt": probe_script(catalog, tag, layout),
-        f"common/on_actions/llmb_{tag}_surface_on_actions.txt": on_actions(tag),
+        f"common/on_actions/llmb_{tag}_surface_on_actions.txt": on_actions(tag, layout.playset_hash),
         f"llmb_{tag}_surface_layout.txt": json.dumps(layout.to_json(), indent=1),
     }
 
 
 _CATALOGS: dict[int, object] = {}
 _LAYOUTS: dict[tuple[str, str], Layout] = {}
+#: Planning reads saves in parallel threads: one build per index and layout, never a half dict.
+_CACHE_LOCK = threading.RLock()
 
 
 def catalog_for(index):
     """One SurfaceCatalog per playset index (built lazily, cached for the process)."""
     key = id(index)
-    if key not in _CATALOGS:
-        from .modcontext.catalog import SurfaceCatalog
+    with _CACHE_LOCK:
+        if key not in _CATALOGS:
+            from .modcontext.catalog import SurfaceCatalog
 
-        _CATALOGS[key] = SurfaceCatalog(index.mod_context())
-    return _CATALOGS[key]
+            _CATALOGS[key] = SurfaceCatalog(index.mod_context())
+        return _CATALOGS[key]
 
 
 def layout_for(index, tag: str) -> Layout | None:
@@ -665,19 +710,23 @@ def layout_for(index, tag: str) -> Layout | None:
     try:
         catalog = catalog_for(index)
         key = (catalog.playset_hash, tag.upper())
-        if key not in _LAYOUTS:
-            _LAYOUTS[key] = build_layout(catalog, tag)
-        return _LAYOUTS[key]
+        with _CACHE_LOCK:
+            if key not in _LAYOUTS:
+                _LAYOUTS[key] = build_layout(catalog, tag)
+            return _LAYOUTS[key]
     except Exception:  # noqa: BLE001 - a playset the catalog cannot read has no probe
         return None
 
 
 def remember_layout(layout: Layout) -> None:
-    _LAYOUTS[(layout.playset_hash, layout.tag)] = layout
+    with _CACHE_LOCK:
+        _LAYOUTS[(layout.playset_hash, layout.tag)] = layout
 
 
 def known_layout(tag: str, playset_hash: str | None = None) -> Layout | None:
-    for (h, t), layout in _LAYOUTS.items():
+    with _CACHE_LOCK:
+        known = list(_LAYOUTS.items())
+    for (h, t), layout in known:
         if t == tag.upper() and (playset_hash is None or h == playset_hash):
             return layout
     return None
@@ -795,6 +844,8 @@ class SurfaceState:
     bar: dict = field(default_factory=dict)          # {bar, v, wk, date}
     runs: int = 0
     full: bool = False
+    #: The game went back in time (a save was loaded) since the last full run.
+    rewound: bool = False
 
     def feed(self, lines: Iterable[str]) -> int:
         """Read probe lines for this country; returns how many were taken."""
@@ -816,8 +867,19 @@ class SurfaceState:
             if kind == "surfbegin":
                 from .world_news import iso_day
 
-                self.date = iso_day(row.get("date", "")) or self.date
+                day = iso_day(row.get("date", ""))
+                if day and self.date and day < self.date:
+                    # An earlier save was loaded: the numbers came from a timeline that is gone,
+                    # and the save's stored copies may hold back unchanged chunks. Start over (the
+                    # harness posts surface_probe for a full run: needs_full_run).
+                    self.chunks.clear()
+                    self.windows.clear()
+                    self.bar.clear()
+                    self.rewound = True
+                self.date = day or self.date
                 self.full = _int(row.get("full")) == 1
+                if self.full:
+                    self.rewound = False
             elif kind == "surfend":
                 self.runs += 1
             elif kind == "surf":
@@ -842,7 +904,8 @@ class SurfaceState:
     def merge(self, other: SurfaceState) -> SurfaceState:
         """A copy holding, per chunk and window, the newer of the two (by run date)."""
         out = SurfaceState(self.tag, self.playset_hash or other.playset_hash,
-                           max(self.date, other.date), runs=max(self.runs, other.runs))
+                           max(self.date, other.date), runs=max(self.runs, other.runs),
+                           rewound=self.rewound or other.rewound)
         if other.playset_hash and self.playset_hash and other.playset_hash != self.playset_hash:
             newer = other if other.date >= self.date else self
             out.playset_hash = newer.playset_hash
@@ -914,20 +977,25 @@ def decode(layout: Layout, state: SurfaceState) -> tuple[dict[str, ItemState], d
     # A decision category is drawn when its own clauses hold and it has a visible decision, or
     # it says visible_when_empty.
     for group, info in layout.groups.items():
-        if info.get("screen") == "decisions" and group in shown and not group.startswith("category:"):
-            shown[group] = shown[group] and (any_visible.get(group, False) or info.get("when_empty"))
+        if info.get("screen") == "decisions" and group in shown:
+            # A category's numbers probed on their own (no decision of it is probed): drawn only
+            # when the category is drawn empty.
+            shown[group] = shown[group] and (any_visible.get(group, False)
+                                             or bool(info.get("when_empty")))
     for group, info in layout.groups.items():
         parent = info.get("shown_by")
-        if parent and parent in shown:
-            shown[group] = shown.get(group, True) and shown[parent]
+        if parent and parent in layout.groups and parent != group:
+            # Follows the category it is drawn in; a category not probed yet is not drawn.
+            shown[group] = shown.get(group, True) and shown.get(parent, False)
     return out, shown
 
 
 def newly_pressable(layout: Layout, before: SurfaceState, after: SurfaceState) -> list[str]:
     """Keys pressable in ``after`` that were not in ``before`` (both decoded on ``layout``)."""
     old, _ = decode(layout, before)
-    new, _ = decode(layout, after)
-    return [k for k, st in new.items() if st.state == PRESS_NOW
+    new, shown = decode(layout, after)
+    group = {e.key: ch.group for ch in layout.chunks for e in ch.entries}
+    return [k for k, st in new.items() if st.state == PRESS_NOW and shown.get(group[k])
             and old.get(k, ItemState(k, UNKNOWN)).state not in (PRESS_NOW, UNKNOWN)]
 
 
@@ -937,9 +1005,10 @@ def newly_pressable(layout: Layout, before: SurfaceState, after: SurfaceState) -
 def simulate(layout: Layout, truth: dict[str, dict], *, groups: dict[str, bool] | None = None,
              windows: dict[int, str] | None = None, date: str = "1936.1.1", full: bool = True,
              previous: dict | None = None) -> tuple[list[str], dict]:
-    """The lines the probe script would log for ``truth`` (key -> {vis, av, co, na} booleans;
-    missing roles hold), with ``groups`` shown (default all), window values and the previous
-    stored numbers (change-only). Returns (lines, the new stored numbers). Mirrors probe_script."""
+    """The lines the probe script would log for ``truth`` (key -> {vis, av, co, na} booleans; a
+    missing item or ``vis`` is hidden, a missing av/co/na holds), with ``groups`` shown (default
+    all), window values and the previous stored numbers (change-only). Returns (lines, the new
+    stored numbers). Mirrors probe_script (no ``surfb`` line)."""
     groups = groups or {}
     windows = windows or {}
     stored = dict(previous or {})

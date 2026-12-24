@@ -41,5 +41,16 @@ item uses one or two, each over every country); a real run evaluates only items 
    tooltip's clause, a taken one is `running`, a hidden one is absent; SOV's paranoia meter and
    USA's congress numbers match their windows (`[?var]` expands in a log line; the getters are
    unverified).
-4. `power_balance_value` / `power_balance_weekly` expand as country-scope dynamic variables.
-5. The `surface_probe` op makes the next day log a full run.
+4. A mask up to 1048575 prints in full in a log line (`[?llmb_sv]`), not abbreviated; if the
+   game shortens large numbers, lower `BITS`.
+5. After loading an earlier save, the harness posts `surface_probe` (the page notes the reload
+   until a full run arrives).
+6. `power_balance_value` / `power_balance_weekly` expand as country-scope dynamic variables.
+7. The `surface_probe` op makes the next day log a full run.
+
+## What the page never names
+
+Hidden items, items in an undrawn window or category, buttons whose visibility depends on a list
+row (ROM's diplomacy list), targeted decisions whose targets the game computes when the target
+decides whether they are drawn, and anything whose visibility reads FROM or an unscoped PREV.
+They are counted at the end of the page.
