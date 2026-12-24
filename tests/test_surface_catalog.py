@@ -108,11 +108,28 @@ def test_414_decisions_keep_guards_cost_and_targeted_from(cat):
     scripts = {c.label: c.script for c in court.guard}
     assert scripts["target_trigger"] == "$TARGET$ = { is_neighbor_of = ROOT }"
     assert scripts["available"] == "$TARGET$ = { has_government = democratic }"
+    labels = [c.label for c in court.guard]
+    assert "not_active" not in labels         # has_decision is country-wide: one target would block all
+    assert ("target_exists", "exists = yes", "target") in [(c.label, c.script, c.scope) for c in court.guard]
+    listed = items["FIN_court_a_listed_one"]
+    assert [(c.script, c.scope) for c in listed.guard if c.label == "target_in_list"] == [
+        ("OR = { tag = SWE tag = GER }", "target")]
     assert court.action == ("activate_targeted_decision = { target = $TARGET$ "
                             "decision = FIN_court_a_neighbour }")
     priced = items["FIN_priced_by_script"]
     assert priced.fidelity == "no" and "FIN_vote_cost" in priced.fidelity_reason
     assert priced.cost.raw == "FIN_vote_cost" and not priced.pressable
+
+
+def test_414_review_once_only_from_var_and_neighbour_reach(cat):
+    items = _by_id(cat, "FIN")
+    once = items["FIN_once_only"]
+    assert once.fidelity == "steered" and "fire_only_once" in once.fidelity_reason
+    from_var = items["FIN_reads_from_var"]
+    assert from_var.fidelity == "no" and "FROM" in from_var.fidelity_reason
+    charm = items["FIN_council_gui.fin_charm_neighbours_click"]
+    assert charm.fidelity == "no" and charm.needs_allow_global
+    assert "every_neighbor_country" in charm.reach_detail
 
 
 def test_414_inlay_buttons_are_guarded_by_the_tree_they_sit_on(cat):
@@ -176,7 +193,7 @@ def test_414_row_order_is_stable_and_json_is_stamped(cat):
     assert data["playset_hash"] == cat.playset_hash and len(cat.playset_hash) == 16
     assert len({it["key"] for it in data["items"]}) == len(data["items"])
     counts = cat.counts("FIN")
-    assert counts["gui_button"] == {"total": 3, "yes": 2, "steered": 0, "no": 1}
+    assert counts["gui_button"] == {"total": 4, "yes": 2, "steered": 0, "no": 2}
 
 
 def test_414_the_hash_changes_with_the_mods_and_their_files(tmp_path):

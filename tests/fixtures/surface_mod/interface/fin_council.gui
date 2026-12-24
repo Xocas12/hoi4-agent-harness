@@ -10,6 +10,9 @@ guiTypes = {
 			name = "fin_end_the_world"
 			text = "FIN_end_the_world_button"
 		}
+		buttonType = {
+			name = "fin_charm_neighbours"
+		}
 		iconType = {
 			name = "fin_mood_icon"
 		}

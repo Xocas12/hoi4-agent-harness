@@ -216,6 +216,7 @@ def _reach_class(nodes: list, scripted: dict[str, list], tags: set[str], own: st
     detail = tuple(sorted(set(found.global_)))
     if any(not d.endswith("'s scope") for d in detail):
         return "global", detail, found.opaque
+    detail = tuple(sorted(set(detail) | set(_extra_reach(nodes, scripted, tags, own))))
     if detail:
         return "targets_other", detail, found.opaque
     return "own", detail, found.opaque
@@ -231,6 +232,10 @@ def _strip_is_ai(nodes: list) -> tuple[list, list[str]]:
         else:
             kept.append(node)
     return kept, gone
+
+
+def _mentions_is_ai(nodes) -> bool:
+    return any(k == "is_ai" or (isinstance(v, list) and _mentions_is_ai(v)) for k, _o, v in nodes)
 
 
 def _words(nodes) -> set[str]:
@@ -264,6 +269,51 @@ def _paid(nodes: list) -> tuple[str, ...]:
     return tuple(found)
 
 
+_FROM_ANY = re.compile(r"(^|[.:@])FROM($|[.@])")
+#: Country/state iterators that stay inside the country: everything else reaches others.
+_OWN_ITERATORS = re.compile(r"^(every|random)_(owned_state|controlled_state|core_state|"
+                            r"owned_controlled_state|army_leader|navy_leader|unit_leader|"
+                            r"character|country_division|operative|scientist|subject_of_mine)$")
+_ITERATOR = re.compile(r"^(every|random)_\w+$")
+
+
+def reads_from(nodes) -> bool:
+    """``FROM`` anywhere in keys or values: bare, ``FROM.owner``, ``var:FROM.x``, ``..._@FROM``."""
+    for key, _op, value in nodes:
+        if isinstance(key, str) and _FROM_ANY.search(key):
+            return True
+        if isinstance(value, str) and _FROM_ANY.search(value):
+            return True
+        if isinstance(value, list) and reads_from(value):
+            return True
+    return False
+
+
+def _extra_reach(nodes, scripted: dict[str, list], tags: set[str], own: str,
+                 depth: int = 0, seen: frozenset = frozenset()) -> list[str]:
+    """What ``gui.reach`` does not flag: iterators over other countries or states, a ``target``
+    argument naming another country, and dynamic scopes (``var:``, ``event_target:``, FROM,
+    PREV, owner, controller, a state id)."""
+    out: list[str] = []
+    for key, _op, value in nodes:
+        if key in (None, "limit"):
+            continue
+        if _ITERATOR.match(key) and not _OWN_ITERATORS.match(key) and key not in (
+                "every_country", "random_country", "every_other_country", "random_other_country",
+                "every_possible_country", "every_state", "random_state"):
+            out.append(key)
+        elif key == "target" and isinstance(value, str) and value not in (own, "ROOT", "THIS"):
+            out.append(f"target = {value}")
+        elif isinstance(value, list) and (key.startswith(("var:", "event_target:")) or key.isdigit()
+                                          or key in ("FROM", "PREV", "owner", "controller")):
+            out.append(f"{key} scope")
+        if isinstance(value, list):
+            out += _extra_reach(value, scripted, tags, own, depth, seen)
+        if key in scripted and value == "yes" and key not in seen and depth < 8:
+            out += _extra_reach(scripted[key], scripted, tags, own, depth + 1, seen | {key})
+    return out
+
+
 def _from_as_target(nodes: list) -> tuple[list, bool]:
     """``nodes`` with ``FROM`` (the target, in a targeted decision's triggers) written as
     ``$TARGET$``; False when ``FROM`` is used in a form that cannot be rewritten (``FROM.owner``,
@@ -286,7 +336,8 @@ def _from_as_target(nodes: list) -> tuple[list, bool]:
             out.append((new_key, op, new_value))
         return out
 
-    return walk(nodes), ok
+    rewritten = walk(nodes)
+    return rewritten, ok and not reads_from(rewritten)
 
 
 def playset_hash(playset, folders: Iterable[tuple[str, str]] = READ_FOLDERS) -> str:
@@ -655,8 +706,17 @@ class SurfaceCatalog:
             if cost_pp > 0:
                 guard.append(Clause("cost", f"has_political_power > {cost_pp - 0.01:g}",
                                     f"political power at least {cost_pp:g}"))
-            guard.append(Clause("not_active", f"NOT = {{ has_decision = {d.id} }}",
-                                "not already running"))
+            if not targeted:
+                guard.append(Clause("not_active", f"NOT = {{ has_decision = {d.id} }}",
+                                    "not already running"))
+            state_trigger = S.text(spec, "state_trigger")
+            if targeted:
+                if d.targets:
+                    test = " ".join(f"state = {t}" if t.isdigit() else f"tag = {t}" for t in d.targets)
+                    guard.append(Clause("target_in_list", f"OR = {{ {test} }}",
+                                        "the target is one of " + ", ".join(d.targets), "target"))
+                if S.text(spec, "target_non_existing") != "yes" and not state_trigger:
+                    guard.append(Clause("target_exists", "exists = yes", "the target exists", "target"))
             effect_nodes = [n for k in ("complete_effect", "remove_effect") for n in (S.block(spec, k) or [])]
             reach_class, detail, _opaque = _reach_class(effect_nodes, scripted, tags, tag)
             if targeted and reach_class == "own":
@@ -691,7 +751,7 @@ class SurfaceCatalog:
             elif d.pays and not d.custom_cost_trigger:
                 fidelity, why = "no", ("its own effect takes " + ", ".join(d.pays) + " but it names no "
                                        "custom_cost_trigger, so nothing tests the country can pay")
-            elif not targeted and S.mentions(every, {"FROM"}):
+            elif not targeted and reads_from(every):
                 fidelity, why = "no", ("its conditions read FROM, which has no value outside the "
                                        "decisions screen")
             elif unscoped_prev(every + list(d.target_trigger) + root_trigger):
@@ -703,9 +763,25 @@ class SurfaceCatalog:
             elif targeted and (d.targets_dynamic or S.get(spec, "target_array") is not None):
                 fidelity, why = "no", ("its targets are computed by the game (target_array or "
                                        "targets_dynamic), so the harness cannot list or check them")
+            elif targeted and state_trigger not in (None, "no") and not d.targets:
+                fidelity, why = "no", (f"a state-targeted decision (state_trigger = {state_trigger}): "
+                                       "the states the game offers are not translated into a guard yet")
+            elif _mentions_is_ai(every):
+                fidelity, why = "no", ("its conditions test is_ai, and the country the harness drives "
+                                       "is an AI country to the game")
             if targeted and fidelity == "yes":
                 why = (f"the target is supplied as {TARGET}: FROM in the conditions is written as the "
                        "target" + ("" if d.targets else "; any target the target_trigger accepts"))
+            if fidelity == "yes" and (d.fire_only_once or d.days_re_enable):
+                # activate_(targeted_)decision ignores fire_only_once and the cooldown (effects
+                # documentation), and no trigger can stand in for either.
+                fidelity = "steered"
+                rule = " and ".join(x for x in (
+                    "fire_only_once" if d.fire_only_once else "",
+                    f"its {d.days_re_enable}-day cooldown" if d.days_re_enable else "") if x)
+                why = ((why + "; ") if why else "") + (
+                    f"{rule}: the activate effect ignores it and no trigger tests it, so the harness "
+                    "must track its own takes")
             if targeted:
                 action = f"activate_targeted_decision = {{ target = {TARGET} decision = {d.id} }}"
             else:
@@ -807,6 +883,8 @@ class SurfaceCatalog:
                 row = spec
         list_names = gui.list_names
         words = _words([*button.visible, *button.enabled]) | reach(button.effect, scripted, tags, tag).reads
+        main = boxes.get(gui.window or "")
+        unplaced = bool(lists) and row is None and not (main and button.element in main.elements)
         if row is None and list_names and words & list_names:
             row = next(iter(lists.values()), {"array": None, "change_scope": False})
         row_scope = "row" if row is not None and row.get("change_scope") else "ROOT"
@@ -817,6 +895,11 @@ class SurfaceCatalog:
         if button.enabled:
             guard.append(_clause("click_enabled", button.enabled, row_scope))
         reach_class, detail, opaque = _reach_class(button.effect, scripted, tags, tag)
+        row_reach = None
+        if row is not None and row.get("change_scope") and reach_class == "own":
+            # The effect runs in the row's scope (another country): that is what the window is
+            # for, so it is reported, not refused.
+            reach_class, row_reach = "targets_other", "runs in the list row's scope"
         fidelity, why, needs_global = "yes", "", False
         gone = self.ctx.needs(gui.visible, button.visible, button.enabled)
         if gui.context not in PLAYER_CONTEXTS:
@@ -831,11 +914,19 @@ class SurfaceCatalog:
                                                *button.effect]):
             fidelity, why = "no", ("its script or conditions read FROM (or PREV outside a scope "
                                    "change), which have no value outside the window")
+        elif unplaced:
+            fidelity, why = "no", ("the window has dynamic lists and the button was not found in its "
+                                   ".gui window or a list entry, so the scope it runs in is unknown")
+        elif _mentions_is_ai([*window_visible, *element_visible, *button.enabled]):
+            fidelity, why = "no", ("its conditions test is_ai inside a block, and the country the "
+                                   "harness drives is an AI country to the game")
         elif row is not None and not row.get("array"):
             fidelity, why = "no", ("a button in a list row whose list has no array the harness can "
                                    "read the rows from")
-        else:
+        elif row_reach is None:
             fidelity, why, needs_global = self._verdict_from_reach(reach_class, detail)
+        if row_reach:
+            detail = (*detail, row_reach)
         notes = []
         if fidelity == "yes" and row is not None:
             if row.get("change_scope"):
@@ -920,7 +1011,7 @@ class SurfaceCatalog:
                     fidelity, why = "no", "its id has characters the harness will not write into script"
                 elif gone:
                     fidelity, why = "no", needs_message(f"Button '{button.name}'", gone)
-                elif S.mentions([*window.visible, *button.available], {"FROM"}) or unscoped_prev(
+                elif reads_from([*window.visible, *button.available, *button.click_effect]) or unscoped_prev(
                         [*window.visible, *button.available, *button.click_effect]):
                     fidelity, why = "no", ("its script reads FROM (or PREV outside a scope change), "
                                            "which have no value outside the focus tree")

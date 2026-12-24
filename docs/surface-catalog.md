@@ -86,7 +86,7 @@ and `FROM`, which means the target there, is written as `$TARGET$`.
 | Kind | Source | Guard clauses | Notes / `extra` |
 |---|---|---|---|
 | `decision` | `common/decisions` | `category.allowed`, `category.visible`, `allowed`, `visible`, `available`, `custom_cost_trigger`, `cost`, `not_active` | `action = activate_decision = X`. `extra`: `fire_only_once`, `days_remove`, `days_re_enable`, `priority`. |
-| `targeted_decision` | same | the same, plus `target_root_trigger` and `target_trigger`. `FROM` is written as `$TARGET$` | `action = activate_targeted_decision = { target = $TARGET$ decision = X }`. Refused for `target_array` or `targets_dynamic`, and for `FROM.x`. |
+| `targeted_decision` | same | the same without `not_active` (it is country-wide), plus `target_root_trigger`, `target_trigger`, `target_in_list` (static `targets`) and `target_exists` (unless `target_non_existing = yes`), the last two in scope `target`. `FROM` is written as `$TARGET$` | `action = activate_targeted_decision = { target = $TARGET$ decision = X }`. Refused for `target_array`, `targets_dynamic`, a `state_trigger` without static targets, and any `FROM` that is not a plain token (`FROM.owner`, `var:FROM.x`, `_@FROM`). |
 | `gui_button` | `common/scripted_guis` | `category.*`, `window.visible`, `element.visible`, `click_enabled` | `extra`: `combo`, `ui_only`, `context` and `opaque` (scripted effects nested too deep to read). |
 | `inlay_button` | `common/focus_inlay_windows` + `focus_tree.inlay_window` | `focus_tree` (`has_focus_tree`), `inlay.visible`, `available` | There is no AI hook. `extra`: `internal`, `trees`. |
 | `scripted_diplo` | `common/scripted_diplomatic_actions` | `allowed`, `visible`, `selectable`, `can_be_sent`, all in scope `target` | Always `steered`. `extra`: `requires_acceptance`, `ai_acceptance`, `send_scripted_gui`, `receive_scripted_gui`. |
@@ -106,7 +106,9 @@ and `FROM`, which means the target there, is written as `$TARGET$`.
     scripted diplomatic actions, because no effect selects a continuous focus or sends a request.
   - The guard runs with a documented deviation:
     - the UI-only `is_ai = no` is stripped, as in `ROM_diplomacy`;
-    - a list row's `v`/`i` is set by the harness when the list does not change scope.
+    - a list row's `v`/`i` is set by the harness when the list does not change scope;
+  - a decision with `fire_only_once` or `days_re_enable`: the activate effects ignore both and no
+    trigger tests them, so the harness has to track its own takes.
   - For read kinds, the value is a getter or scripted loc expanded in a log line. This is
     unverified live.
 - **`no`**: refused, and the reason is given. Refused items stay listed, so the model knows the
@@ -120,7 +122,9 @@ and `FROM`, which means the target there, is written as `$TARGET$`.
   - a window context that is not the player's;
   - a list with no array;
   - an inactive DLC;
-  - global reach without `allow_global`;
+  - global or other-country reach without `allow_global` (GUI and inlay buttons only, see below);
+  - an `is_ai` test inside a block (only a top-level `is_ai = no` is stripped);
+  - a list-row button whose `.gui` element was not found;
   - a list-row value in a read kind.
 
 `ai_enabled = no` is never a refusal: it only means the game's AI does not press the button,
@@ -137,19 +141,35 @@ Per country, as `{kind: total (yes/steered/no)}`:
 
 | Tag | decision | targeted | gui_button | inlay_button | continuous | bop_range | window_var |
 |---|---|---|---|---|---|---|---|
-| ROM | 327 (285/0/42) | 85 (32/0/53) | 3 (0/3/0) | - | 9 (0/9/0) | - | 11 (2/6/3) |
-| JAP | 345 (293/0/52) | 96 (42/0/54) | - | 8 (8/0/0) | 9 (0/9/0) | - | 5 (0/5/0) |
-| CZE | 284 (253/0/31) | 64 (36/0/28) | - | 5 (5/0/0) | 9 (0/9/0) | 5 (5/0/0) | 6 (0/6/0) |
-| AST | 292 (251/0/41) | 55 (24/0/31) | - | 3 (3/0/0) | 9 (0/9/0) | - | 21 (5/16/0) |
-| USA | 298 (251/0/47) | 65 (35/0/30) | - | - | 9 (0/9/0) | - | 13 (6/7/0) |
-| SOV | 416 (280/0/136) | 104 (61/0/43) | - | - | 9 (0/9/0) | - | 46 (22/24/0) |
-| GER | 389 (358/0/31) | 101 (51/0/50) | - | - | 9 (0/9/0) | - | 23 (3/20/0) |
+| ROM | 327 (81/204/42) | 85 (9/23/53) | 3 (0/3/0) | - | 9 (0/9/0) | - | 11 (2/6/3) |
+| JAP | 345 (96/193/56) | 96 (8/34/54) | - | 8 (8/0/0) | 9 (0/9/0) | - | 5 (0/5/0) |
+| CZE | 284 (82/171/31) | 64 (15/21/28) | - | 5 (5/0/0) | 9 (0/9/0) | 5 (5/0/0) | 6 (0/6/0) |
+| AST | 292 (76/173/43) | 55 (7/17/31) | - | 3 (3/0/0) | 9 (0/9/0) | - | 21 (5/16/0) |
+| USA | 298 (71/180/47) | 65 (12/23/30) | - | - | 9 (0/9/0) | - | 13 (6/7/0) |
+| SOV | 416 (99/181/136) | 104 (31/30/43) | - | - | 9 (0/9/0) | - | 46 (22/24/0) |
+| GER | 389 (98/260/31) | 101 (8/43/50) | - | - | 9 (0/9/0) | - | 23 (3/20/0) |
+
+Most `steered` decisions are `fire_only_once` or have a cooldown.
 
 `tests/test_surface_catalog.py` pins the definition counts and the ROM, JAP, CZE and AST items
 against the install. Those tests are skipped when the install is absent; the fake-mod tests
 always run.
 
 ## Known limits
+
+- The reach gate applies to GUI and inlay buttons. Decisions are exempt: a decision that changes
+  other countries is an ordinary player action, so its `reach` is reported, not refused. A button
+  in a list row that changes scope runs in that row's country. That is what the window is for, so
+  its reach is `targets_other` with the detail "runs in the list row's scope", and it is not refused.
+- Reach is read by `gui.reach`, plus iterators over other countries or states, `target = X`
+  arguments and dynamic scopes (`var:`, `event_target:`, FROM, PREV, owner, controller, a state
+  id). A scripted effect nested more than 8 deep is listed in `extra["opaque"]`.
+- A button's guard does not include the `<container>_visible` triggers of the `.gui` containers
+  around it, or a parent GUI's `visible` (`parent_scripted_gui`). Neither occurs in vanilla 1.20.
+- Continuous focuses are listed from every palette whose `available` does not rule the tag out.
+  The palette's `country` weighting and a focus tree's `continuous_focus_palette` are not read.
+  The capitulation rule implied when `available_if_capitulated` is absent is not in the guard.
+  These items are `steered`, so the game decides in the end.
 
 - An item's tag set is a superset of what the country can have. As in `ModContext.decision_for`,
   only tag tests rule a country out.

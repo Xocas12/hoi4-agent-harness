@@ -27,6 +27,9 @@ scripted_gui = {
 			fin_end_the_world_click = {
 				set_global_flag = FIN_world_ended
 			}
+			fin_charm_neighbours_click = {
+				every_neighbor_country = { add_opinion_modifier = { target = ROOT modifier = medium_increase } }
+			}
 			fin_member_pick_click = {
 				ROOT = { set_variable = { FIN_picked_member = PREV } }
 			}
