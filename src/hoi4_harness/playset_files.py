@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from pathlib import Path
 
 STAMP = "playset.json"
@@ -30,15 +31,55 @@ def playset_hash(game_dir: Path, mod_folders) -> str:
     """A short hash of the playset the game runs: the game's version and, for every mod in load
     order, each file's path inside the mod, size and modification time. Two installs of the same
     mods hash alike; a mod updated, added, removed or reordered changes it. The harness's own
-    mod is never part of it (it is what the tables are written into). Read only."""
-    digest = hashlib.sha1(b"playset v1")
-    game = Path(game_dir)
-    for name in ("launcher-settings.json",):
+    mod is never part of it (it is what the tables are written into). Read only. Remembered per
+    process for the same folders (one session hashes the same playset several times; a big
+    Workshop mod is tens of thousands of files)."""
+    key = (str(Path(game_dir)), tuple(str(Path(f)) for f in mod_folders))
+    with _HASH_LOCK:
+        if key not in _HASHES:
+            _HASHES[key] = _playset_hash(Path(game_dir), [Path(f) for f in mod_folders])
+        return _HASHES[key]
+
+
+_HASHES: dict[tuple, str] = {}
+_HASH_LOCK = threading.Lock()
+
+
+def forget_hashes() -> None:
+    """Drop the remembered hashes (a test that changes a mod's files in place)."""
+    with _HASH_LOCK:
+        _HASHES.clear()
+
+
+def _files(folder: Path):
+    """``(path inside folder, size, mtime_ns)`` of every file, by ``os.scandir`` (on Windows its
+    entries carry size and time from the directory listing: no file is opened)."""
+    stack = [(folder, "")]
+    while stack:
+        here, prefix = stack.pop()
         try:
-            data = json.loads((game / name).read_text(encoding="utf-8-sig"))
-            digest.update(str(data.get("rawVersion") or data.get("version") or "").encode())
-        except (OSError, ValueError, AttributeError):
-            pass
+            entries = list(os.scandir(here))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if not entry.name.startswith("."):
+                        stack.append((Path(entry.path), f"{prefix}{entry.name}/"))
+                elif entry.is_file():
+                    st = entry.stat()
+                    yield f"{prefix}{entry.name}", st.st_size, st.st_mtime_ns
+            except OSError:
+                continue
+
+
+def _playset_hash(game: Path, mod_folders: list[Path]) -> str:
+    digest = hashlib.sha1(b"playset v1")
+    try:
+        data = json.loads((game / "launcher-settings.json").read_text(encoding="utf-8-sig"))
+        digest.update(str(data.get("rawVersion") or data.get("version") or "").encode())
+    except (OSError, ValueError, AttributeError):
+        pass
     try:
         exe = (game / "hoi4.exe").stat()
         digest.update(f"exe:{exe.st_size}".encode())
@@ -46,25 +87,12 @@ def playset_hash(game_dir: Path, mod_folders) -> str:
         pass
     i = 0
     for folder in mod_folders:
-        folder = Path(folder)
         if folder.name == OWN or not folder.is_dir():
             continue                    # the harness's own mod; a mod not on disk does not load
         i += 1
         digest.update(f"\x00mod{i}\x00".encode())
-        rows = []
-        for root, dirs, files in os.walk(folder):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-            for name in files:
-                path = Path(root) / name
-                try:
-                    st = path.stat()
-                except OSError:
-                    continue
-                rel = path.relative_to(folder).as_posix()
-                rows.append(f"{rel}|{st.st_size}|{st.st_mtime_ns}")
-        for row in sorted(rows):
-            digest.update(row.encode("utf-8", "replace"))
-            digest.update(b"\n")
+        for rel, size, mtime in sorted(_files(folder)):
+            digest.update(f"{rel}|{size}|{mtime}\n".encode("utf-8", "replace"))
     return digest.hexdigest()[:16]
 
 

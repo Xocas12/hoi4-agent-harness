@@ -97,17 +97,28 @@ def test_435_cli_has_the_vanilla_flag():
 
 
 def test_435_a_user_dir_session_reads_and_writes_only_that_folder(tmp_path, real_live, monkeypatch):
-    """The rig rule: the mods come from --user-dir's own dlc_load.json, never the real folder's."""
+    """The rig rule: the session and its responders (HOI4_USER_DIR, which start_helpers sets) take
+    the mods from --user-dir's own dlc_load.json, never the real folder's, and write nothing there."""
+    from hoi4_harness import paths
+
     game = write_grid_game(tmp_path / "game")
     real = tmp_path / "real-documents"
     (real / "mod").mkdir(parents=True)
+    other = tmp_path / "workshop" / "999"
+    other.mkdir(parents=True)
+    (real / "mod" / "ugc_999.mod").write_text(f'path="{other.as_posix()}"\n', encoding="utf-8")
     (real / "dlc_load.json").write_text(json.dumps({"enabled_mods": ["mod/ugc_999.mod"]}), encoding="utf-8")
     before = {p: p.read_bytes() for p in real.rglob("*") if p.is_file()}
-    monkeypatch.setattr("hoi4_harness.paths.find_game_dir", lambda *a, **k: real)
     user = _user_with_mod(tmp_path, _sea_mod(tmp_path))
     session = _session(tmp_path, user, game)
     session.prepare_playset()
     assert [f.name for f in session.mod_folders] == ["123"]
+    # a responder: the user folder is found through HOI4_USER_DIR, then its mods read from it
+    monkeypatch.setenv(paths.USER_DIR_ENV, str(user))
+    found = paths.find_game_dir()
+    assert Path(found) == user
+    assert [f.name for f in cli._playset_mods(found)] == ["123"]
+    assert cli._playset_mods(real) == [other]           # the real folder would have meant another
     assert {p: p.read_bytes() for p in real.rglob("*") if p.is_file()} == before
 
 
@@ -202,6 +213,8 @@ def test_435_the_hash_follows_mod_changes_and_order(tmp_path):
     assert h != playset_files.playset_hash(game, [a])
     assert playset_files.playset_hash(game, [a, tmp_path / "gone"]) == playset_files.playset_hash(game, [a])
     (b / "common" / "x.txt").write_text("x = 22\n", encoding="utf-8")
+    assert h == playset_files.playset_hash(game, [a, b])        # remembered for the process
+    playset_files.forget_hashes()
     assert h != playset_files.playset_hash(game, [a, b])
 
 
@@ -230,3 +243,22 @@ def test_435_play_ai_refuses_to_launch_on_stale_tables_and_puts_the_settings_bac
     assert session.run() == 1
     assert launched == [] and restored == ["b9"]
     assert any("Cannot start the game" in s and "llmb_mb_tables_GER.json" in s for s in said)
+    # a country whose responder never got ready posts nothing: its leftover tables do not block
+    session.check_tables(["GER"])
+
+
+def test_435_a_stub_install_does_not_restamp_a_leftover_rows_file(tmp_path, monkeypatch):
+    channel = baked.offline_channel(GAME, "FIN", [FIXTURE_MOD])
+    (tmp_path / "llmb_surface_FIN.json").write_text(
+        json.dumps({playset_files.STAMP_KEY: "old0old0old0old0"}), encoding="utf-8")
+
+    def boom(*a, **k):
+        raise RuntimeError("no catalog")
+
+    monkeypatch.setattr(surface_ops, "install", boom)
+    mb_ops.install_live(tmp_path, ["FIN"], channel)
+    raw = json.loads((tmp_path / "llmb_surface_FIN.json").read_text(encoding="utf-8"))
+    assert raw[playset_files.STAMP_KEY] == "old0old0old0old0"
+    stamp = json.loads((tmp_path / "llmb_mb_tables_FIN.json").read_text(encoding="utf-8"))
+    assert stamp[playset_files.STAMP_KEY] == playset_files.playset_hash(GAME, [FIXTURE_MOD])
+    assert playset_files.check_installed(tmp_path, ["FIN"], stamp[playset_files.STAMP_KEY])

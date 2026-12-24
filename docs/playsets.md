@@ -143,8 +143,10 @@ enabled mod's file paths, sizes and modification times, in load order) under `pl
 `llmb_<TAG>_surface_layout.txt`. Before launching, `play-ai` compares the hash of what the game will
 load with the installed tables' stamps, and each responder does the same before it opens its chat.
 A mismatch (a mod updated or reordered since the tables were built, or a failed install that left
-an older table) refuses the start and names the file; `play-ai` then puts the settings back. DLC
-choices are not in the hash.
+an older table) refuses the start and names the file; `play-ai` then puts the settings back. A
+country whose responder never got ready is not checked (it posts nothing; its chat is off). The
+hash is taken with `os.scandir` (no file is opened) and remembered per process. DLC choices are not
+in the hash.
 
 To be shown in a running game: with one Workshop mod enabled, the mod loads, `llm_bridge` loads
 after it (game.log), and a live order naming a mod-only item is acknowledged.

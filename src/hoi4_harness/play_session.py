@@ -502,9 +502,11 @@ class Session:
                      + (f" {missing} enabled mod(s) were not found on disk and will not load."
                         if missing else ""))
 
-    def check_tables(self) -> None:
+    def check_tables(self, late=()) -> None:
         """Wave 3d: refuse to launch when the installed tables were built for another playset
-        than the one the game will load (LaunchRefused, which restores the settings)."""
+        than the one the game will load (LaunchRefused, which restores the settings). ``late``:
+        the countries whose responder never got ready (wait_ready): they post nothing, and the
+        person was told their chat is off, so their leftover tables do not stop the game."""
         from .playset_files import check_installed, running_hash
 
         if self.playset_hash is None:
@@ -514,7 +516,8 @@ class Session:
             raise LaunchRefused("the mods in dlc_load.json changed while play-ai was setting up "
                                 f"(playset {self.playset_hash}, now {now}): close the launcher "
                                 "and start play-ai again")
-        why = check_installed(self.mod_dir, self.ais, now, live=self.live_channel)
+        ready = [t for t in self.ais if t not in set(late or ())]
+        why = check_installed(self.mod_dir, ready, now, live=self.live_channel)
         if why:
             raise LaunchRefused(why)
 
@@ -853,8 +856,8 @@ class Session:
         try:
             self.plans()
             self.start_helpers()
-            self.wait_ready()
-            self.check_tables()
+            late = self.wait_ready()
+            self.check_tables(late or ())
             self.launch()
             self.played = self.launch_game
             if self.launch_game:
