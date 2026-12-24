@@ -14,9 +14,20 @@ from pathlib import Path
 
 import pytest
 
+import hoi4_harness
 from hoi4_harness import live_routes, mb_ops, mod_docs, surface_ops, tools
 from hoi4_harness.modcontext.catalog import SurfaceCatalog
 from hoi4_harness.surface_ops import PressError
+
+
+def _steer_patch(monkeypatch, module) -> None:
+    """Stand in for steer_patch (None: absent). ``from . import steer_patch`` reads the package
+    attribute before sys.modules, so both are replaced once the real module exists (#417)."""
+    monkeypatch.setitem(sys.modules, "hoi4_harness.steer_patch", module)
+    if module is None:
+        monkeypatch.delattr(hoi4_harness, "steer_patch", raising=False)
+    else:
+        monkeypatch.setattr(hoi4_harness, "steer_patch", module, raising=False)
 
 HERE = Path(__file__).parent
 GAME = HERE / "fixtures" / "modctx" / "game"
@@ -201,14 +212,14 @@ def test_428_refused_items_say_why_and_steered_items_go_to_the_ai(cat, monkeypat
         press(cat, "FIN", {"item": "FIN_no_such_thing"})
     with pytest.raises(PressError, match="not a decision"):
         press(cat, "FIN", {"decision_id": "fin_reform_inlay.fin_push_reform"}, kind="take_decision")
-    monkeypatch.setitem(sys.modules, "hoi4_harness.steer_patch", None)
+    _steer_patch(monkeypatch, None)
     with pytest.raises(PressError, match="game's AI.*steer_patch.py"):
         press(cat, "FIN", {"item": "FIN_council_continuous"})
     fake = types.SimpleNamespace(
         STEPS=("clear", "forbid", "more", "much_more", "only"),
         lookup=lambda index, kind, ident: types.SimpleNamespace(row=7),
         variable=lambda kind, row: f"llmb_w_{kind}_{row}")
-    monkeypatch.setitem(sys.modules, "hoi4_harness.steer_patch", fake)
+    _steer_patch(monkeypatch, fake)
     script = press(cat, "FIN", {"item": "FIN_council_continuous"})
     assert script.startswith("set_variable = { llmb_w_continuous_7 = 4 }")
     assert "|ok=1|via=ai_steer|note=steered: the game's AI picks it" in script
@@ -238,14 +249,14 @@ def test_428_plan_order_compiles_through_the_hooks_registry(cat):
 
 
 def test_428_press_tool_offers_the_country_item_list(cat, monkeypatch):
-    monkeypatch.setitem(sys.modules, "hoi4_harness.steer_patch", types.SimpleNamespace())
+    _steer_patch(monkeypatch, types.SimpleNamespace())
     text = surface_ops.offer_text("FIN", cat)
     assert "FIN has 9 items to press (5 more are listed but cannot be pressed)" in text
     assert "FIN_court_a_listed_one (target: SWE, GER)" in text
     assert "FIN_council_gui.fin_member_pick_click (row)" in text
     assert "FIN_council_continuous (AI-steered)" in text
     assert "FIN_priced_by_script" not in text
-    monkeypatch.setitem(sys.modules, "hoi4_harness.steer_patch", None)
+    _steer_patch(monkeypatch, None)
     bare = surface_ops.offer_text("FIN", cat)
     assert "FIN has 7 items to press (7 more are listed but cannot be pressed)" in bare
     assert "AI-steered" not in bare
@@ -265,7 +276,7 @@ def test_428_install_writes_a_documented_tree_and_items_encode_to_their_rows(cat
         STEPS=("clear", "forbid", "more", "much_more", "only"),
         lookup=lambda index, kind, ident: types.SimpleNamespace(row=3),
         variable=lambda kind, row: f"llmb_w_{kind}_{row}")
-    monkeypatch.setitem(sys.modules, "hoi4_harness.steer_patch", fake)
+    _steer_patch(monkeypatch, fake)
     op = next(o for o in mb_ops.all_ops() if o.name == surface_ops.OP_NAME)
     tables = mb_ops.Tables(tags=("FIN", "GER", "SWE"))
     mb_ops.install(tmp_path, ["FIN"], tables, [op])
