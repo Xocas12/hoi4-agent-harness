@@ -7,13 +7,13 @@ grouped by game area, and marks whether the harness gives the same thing to an L
 into mod script, and they run from `on_weekly`. Nothing is sent to the game while it runs.
 
 > **Re-graded 2026-12-24** (parity audit, #408). The per-item checkboxes below are still the
-> 12-16 marks. The world tree, the fog/intel ledger (`fog.py`), the domain pages, the hooks views
+> 12-16 marks (plus one section-25 line added with #395 on 12-19). The world tree, the fog/intel ledger (`fog.py`), the domain pages, the hooks views
 > and the news work of #340-#401 landed after them, so many `[ ]` SEE items are now covered or
 > partial. The re-grade read the code paths the model's prompt and looks actually use
 > (`responder._tree_text`, `baked.LOOK_VIEWS` + `hooks.view_descriptions`, `world_file` pages,
 > `world_news`, `war_ledger`, the mod's `LLMB|v5` lines, `tools.kinds()` and
 > `live_routes.routes()`). Its per-section counts are in [Counts](#counts): **154 covered, 59
-> partial, 61 missing of 274**, against 110 covered of 274 on 12-16.
+> partial, 61 missing of 274**, against 110 covered of 273 on 12-16.
 
 ## How this was judged
 
@@ -473,10 +473,11 @@ Wiki: https://hoi4.paradoxwikis.com/Commander , https://hoi4.paradoxwikis.com/Id
 Re-graded 2026-12-24 (#408), per section. **Covered**: the model sees or does it as a human
 would in a play-ai game. **Partial**: some of it (one part of a screen, a figure without its
 breakdown, or an order that steers the AI without the human's exact control). **Missing**:
-nothing reaches it. The 12-16 columns are the checkbox counts above (`[x]` / `[ ]`), recounted:
-the 12-16 table had section 25 as 0 / 3, but it has 4 lines, so 12-16 was 110 / 164 of 274.
+nothing reaches it. The last two columns count the checkboxes above as they stand (`[x]` /
+`[ ]`, the 12-16 marks): the 12-16 table was 110 / 163 of 273, and section 25 gained its fourth
+line (Conditional Surrender) with #395 on 12-19, hence 110 / 164 of 274.
 
-| Area | Covered | Partial | Missing | 12-16 covered | 12-16 missing |
+| Area | Covered | Partial | Missing | `[x]` lines | `[ ]` lines |
 |---|---|---|---|---|---|
 | 1 Top bar and alerts | 13 | 5 | 2 | 11 | 9 |
 | 2 Map and map modes | 11 | 5 | 2 | 8 | 10 |
@@ -512,10 +513,12 @@ the 12-16 table had section 25 as 0 / 3, but it has 4 lines, so 12-16 was 110 / 
 
 **Covered counted strictly for a live game.** play-ai turns the live channel on by default
 (#360/#364), and an order kind with no live route is then not offered while the game runs
-(`tools.order_specs(live=True)`, `live_routes.filter_levers`). These `[x]` DO items are therefore
-plan-at-launch only: `take_decision`, `set_focus_path`, `hire_advisor` / `fire_advisor`,
-`set_occupation_law`, `design_division_template`, `steer_air` and `add_production_line`. Counted
-strictly, covered is about 145. Waves 1-3 of the parity audit give them live routes.
+(`tools.order_specs(live=True)`, `live_routes.filter_levers`). These kinds have no live route:
+`take_decision`, `set_focus_path`, `hire_advisor` / `fire_advisor`, `set_occupation_law`,
+`design_division_template`, `steer_air` and `add_production_line`. Nine `[x]` DO lines rest on
+them alone and are plan-at-launch only (two more also name a live order: air superiority through
+`set_region_order`, trucks and trains through `steer_army`). Counted strictly, covered is about
+145. Waves 1-3 of the parity audit give these kinds live routes.
 
 ## Build list, in priority order
 
@@ -523,15 +526,12 @@ These are the gaps that matter most for an LLM playing a whole campaign against 
 fixes that unlock many items come first. Then come the decisions that turn a war (events, peace,
 diplomacy), then wartime control.
 
-1. **(Done 12-17: `fog.py`.) Read the intel ledger in baked mode.** `OwnView` passes `{}` as intel, so every foreign army,
-   navy, air force, economy and politics figure is "unknown". Read
-   `countries.<me>.intel.intel[world_full.country_order index]` (`civilian/army/navy/airforce`) from
-   the same save, or the weekly `LLMB|v5|intel` lines, and pass it to `W.picture`. Unlocks sections
-   3, 4, 17, 18, 19 and 29.
-2. **(Done for a start-day save: #406.) Give the plan-time call the save views.** `make_plan` uses `ask`, not `ask_looking`, so the
-   plan that governs a whole session is written without a look at the world (not even the start
-   save). Pass a `WorldWatch`/`OwnView` lookup to `make_plan` and read the newest save, or the
-   bookmark's start save, before launch.
+1. **Read the intel ledger in baked mode.** Done 12-17 (`fog.py`): `OwnView` used to pass `{}` as
+   intel, so every foreign figure was "unknown"; the picture now reads the published ledger
+   (`intel_from`).
+2. **Give the plan-time call the save views.** Done for a start-day save (#406): a new game's plan
+   gets the world and the look views of a text save of the bookmark's start day when one exists
+   (never the newest save, #384); without one it is still written from the bookmark alone.
 3. **Read the mod lines the game already writes.** World tension (`tension`), resource balance
    (`res`), equipment need against stock (`equip`), garrison need (`garrison`), intel (`intel`),
    and the on_action `evt` lines (state control changes, capitulations, invasions, nukes, captured

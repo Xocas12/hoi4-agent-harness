@@ -33,12 +33,13 @@ def test_408_the_counts_table_is_the_1224_regrade_and_adds_up():
     assert [r[0] for r in rows] == list(range(1, 31))
     boxes = checkboxes(text)
     for n, covered, partial, missing, old_x, old_open in rows:
-        assert [old_x, old_open] == boxes[n], n                    # 12-16 columns: the checkboxes
+        assert [old_x, old_open] == boxes[n], n                    # last columns: the checkboxes
         assert covered + partial + missing == old_x + old_open, n  # same items, re-graded
     total = tuple(map(int, TOTAL.search(text).groups()))
     assert total == (154, 59, 61, 110, 164)
     assert total == tuple(sum(r[i] for r in rows) for i in range(1, 6))
-    assert rows[24][1:] == (1, 2, 1, 0, 4)                         # section 25 has 4 lines
+    assert rows[24][1:] == (1, 2, 1, 0, 4)                         # section 25: 4 lines since #395
+    assert "110 / 163 of 273" in text                              # the 12-16 table, as it was
 
 
 def test_408_the_doc_names_partial_the_strict_count_and_drops_stale_claims():
@@ -50,4 +51,5 @@ def test_408_the_doc_names_partial_the_strict_count_and_drops_stale_claims():
                  "design_division_template", "steer_air", "add_production_line"):
         assert f"`{kind}`" in counts, kind
     assert "so the plan is written without any save view at all" not in text
-    assert "#406" in text
+    assert "#406" in text and "`make_plan` uses `ask`, not `ask_looking`" not in text
+    assert "`OwnView` passes `{}` as intel" not in text
