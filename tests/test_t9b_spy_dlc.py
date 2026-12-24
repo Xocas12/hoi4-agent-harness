@@ -264,7 +264,8 @@ def test_scope_errors_find_mio_flag_checks_in_the_wrong_scope():
 def test_every_live_op_compiles_to_the_plan_orders_lines():
     ops = {m.__name__.rsplit(".", 1)[1]: {o.name: o for o in m.LIVE_OPS}
            for m in (espionage, mio, projects_raids, faction_detail)}
-    assert set(ops["espionage"]) == {"recruit_operative", "agency_branch"}
+    assert set(ops["espionage"]) == {"recruit_operative", "agency_branch", "spy_mission", "spy_operation",
+                                     "decrypt_cipher", "agency_upgrade", "spy_tables"}
     assert set(ops["mio"]) == {"unlock_mio_trait", "attach_mio_policy"}
     assert ops["mio"]["unlock_mio_trait"].routes == ("unlock_mio_trait", "prefer_mio_trait")
     assert ops["espionage"]["recruit_operative"].effect_body("GER", {"count": 2}) == \
