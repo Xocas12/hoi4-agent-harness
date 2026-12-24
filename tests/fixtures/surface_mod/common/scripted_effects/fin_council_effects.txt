@@ -1,0 +1,3 @@
+FIN_council_refresh = {
+	set_country_flag = FIN_council_redraw
+}

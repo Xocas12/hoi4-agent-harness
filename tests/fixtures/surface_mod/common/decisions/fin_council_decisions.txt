@@ -1,0 +1,29 @@
+FIN_council_category = {
+	FIN_hold_a_vote = {
+		cost = 25
+		available = { has_political_power > 10 }
+		complete_effect = { add_to_variable = { FIN_council_support = 5 } }
+	}
+	FIN_court_a_neighbour = {
+		target_trigger = { FROM = { is_neighbor_of = ROOT } }
+		available = { FROM = { has_government = democratic } }
+		complete_effect = { FROM = { add_opinion_modifier = { target = ROOT modifier = medium_increase } } }
+	}
+	FIN_priced_by_script = {
+		cost = FIN_vote_cost
+		complete_effect = { add_stability = 0.01 }
+	}
+	FIN_once_only = {
+		fire_only_once = yes
+		complete_effect = { add_stability = 0.02 }
+	}
+	FIN_reads_from_var = {
+		available = { check_variable = { var:FROM.FIN_loyalty > 1 } }
+		complete_effect = { add_stability = 0.02 }
+	}
+	FIN_court_a_listed_one = {
+		targets = { SWE GER }
+		target_trigger = { FROM = { has_war = no } }
+		complete_effect = { add_stability = 0.01 }
+	}
+}
