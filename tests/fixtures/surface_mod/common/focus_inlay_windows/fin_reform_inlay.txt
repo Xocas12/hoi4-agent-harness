@@ -1,0 +1,21 @@
+fin_reform_inlay = {
+	window_name = fin_reform_inlay_container
+	internal = yes
+	visible = { has_country_flag = FIN_reform_started }
+	scripted_buttons = {
+		fin_push_reform = {
+			available = { has_political_power > 49 }
+			click_effect = {
+				add_political_power = -50
+				add_to_variable = { FIN_reform_progress = 0.1 }
+			}
+		}
+		fin_reform_for_everyone = {
+			available = { always = yes }
+			click_effect = { every_country = { add_stability = 0.01 } }
+		}
+	}
+	scripted_progressbars = {
+		fin_reform_bar = { progress = FIN_reform_progress }
+	}
+}
