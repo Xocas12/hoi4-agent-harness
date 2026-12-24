@@ -2,7 +2,7 @@
 # llmb_raid_w: the weight in percent (100 = unchanged); llmb_raid_r: its value (weight - 100) at the nearest step of 25;
 # llmb_raid_cur_<TAG>: the value applied last; only the difference is added.
 
-llmb_raid_ladder_GER = {
+llm_bridge_raid_ladder_GER = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -81,7 +81,7 @@ llmb_raid_ladder_GER = {
 	set_variable = { llmb_raid_cur_GER = llmb_raid_r }
 }
 
-llmb_raid_ladder_ENG = {
+llm_bridge_raid_ladder_ENG = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -160,7 +160,7 @@ llmb_raid_ladder_ENG = {
 	set_variable = { llmb_raid_cur_ENG = llmb_raid_r }
 }
 
-llmb_raid_ladder_FRA = {
+llm_bridge_raid_ladder_FRA = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -239,7 +239,7 @@ llmb_raid_ladder_FRA = {
 	set_variable = { llmb_raid_cur_FRA = llmb_raid_r }
 }
 
-llmb_raid_ladder_ITA = {
+llm_bridge_raid_ladder_ITA = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -318,7 +318,7 @@ llmb_raid_ladder_ITA = {
 	set_variable = { llmb_raid_cur_ITA = llmb_raid_r }
 }
 
-llmb_raid_ladder_SOV = {
+llm_bridge_raid_ladder_SOV = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -397,7 +397,7 @@ llmb_raid_ladder_SOV = {
 	set_variable = { llmb_raid_cur_SOV = llmb_raid_r }
 }
 
-llmb_raid_ladder_USA = {
+llm_bridge_raid_ladder_USA = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -476,7 +476,7 @@ llmb_raid_ladder_USA = {
 	set_variable = { llmb_raid_cur_USA = llmb_raid_r }
 }
 
-llmb_raid_ladder_JAP = {
+llm_bridge_raid_ladder_JAP = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -555,7 +555,7 @@ llmb_raid_ladder_JAP = {
 	set_variable = { llmb_raid_cur_JAP = llmb_raid_r }
 }
 
-llmb_raid_ladder_CHI = {
+llm_bridge_raid_ladder_CHI = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -634,7 +634,7 @@ llmb_raid_ladder_CHI = {
 	set_variable = { llmb_raid_cur_CHI = llmb_raid_r }
 }
 
-llmb_raid_ladder_PRC = {
+llm_bridge_raid_ladder_PRC = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -713,7 +713,7 @@ llmb_raid_ladder_PRC = {
 	set_variable = { llmb_raid_cur_PRC = llmb_raid_r }
 }
 
-llmb_raid_ladder_MAN = {
+llm_bridge_raid_ladder_MAN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -792,7 +792,7 @@ llmb_raid_ladder_MAN = {
 	set_variable = { llmb_raid_cur_MAN = llmb_raid_r }
 }
 
-llmb_raid_ladder_POL = {
+llm_bridge_raid_ladder_POL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -871,7 +871,7 @@ llmb_raid_ladder_POL = {
 	set_variable = { llmb_raid_cur_POL = llmb_raid_r }
 }
 
-llmb_raid_ladder_CZE = {
+llm_bridge_raid_ladder_CZE = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -950,7 +950,7 @@ llmb_raid_ladder_CZE = {
 	set_variable = { llmb_raid_cur_CZE = llmb_raid_r }
 }
 
-llmb_raid_ladder_AUS = {
+llm_bridge_raid_ladder_AUS = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1029,7 +1029,7 @@ llmb_raid_ladder_AUS = {
 	set_variable = { llmb_raid_cur_AUS = llmb_raid_r }
 }
 
-llmb_raid_ladder_HUN = {
+llm_bridge_raid_ladder_HUN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1108,7 +1108,7 @@ llmb_raid_ladder_HUN = {
 	set_variable = { llmb_raid_cur_HUN = llmb_raid_r }
 }
 
-llmb_raid_ladder_ROM = {
+llm_bridge_raid_ladder_ROM = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1187,7 +1187,7 @@ llmb_raid_ladder_ROM = {
 	set_variable = { llmb_raid_cur_ROM = llmb_raid_r }
 }
 
-llmb_raid_ladder_YUG = {
+llm_bridge_raid_ladder_YUG = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1266,7 +1266,7 @@ llmb_raid_ladder_YUG = {
 	set_variable = { llmb_raid_cur_YUG = llmb_raid_r }
 }
 
-llmb_raid_ladder_GRE = {
+llm_bridge_raid_ladder_GRE = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1345,7 +1345,7 @@ llmb_raid_ladder_GRE = {
 	set_variable = { llmb_raid_cur_GRE = llmb_raid_r }
 }
 
-llmb_raid_ladder_BUL = {
+llm_bridge_raid_ladder_BUL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1424,7 +1424,7 @@ llmb_raid_ladder_BUL = {
 	set_variable = { llmb_raid_cur_BUL = llmb_raid_r }
 }
 
-llmb_raid_ladder_ALB = {
+llm_bridge_raid_ladder_ALB = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1503,7 +1503,7 @@ llmb_raid_ladder_ALB = {
 	set_variable = { llmb_raid_cur_ALB = llmb_raid_r }
 }
 
-llmb_raid_ladder_TUR = {
+llm_bridge_raid_ladder_TUR = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1582,7 +1582,7 @@ llmb_raid_ladder_TUR = {
 	set_variable = { llmb_raid_cur_TUR = llmb_raid_r }
 }
 
-llmb_raid_ladder_SPR = {
+llm_bridge_raid_ladder_SPR = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1661,7 +1661,7 @@ llmb_raid_ladder_SPR = {
 	set_variable = { llmb_raid_cur_SPR = llmb_raid_r }
 }
 
-llmb_raid_ladder_POR = {
+llm_bridge_raid_ladder_POR = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1740,7 +1740,7 @@ llmb_raid_ladder_POR = {
 	set_variable = { llmb_raid_cur_POR = llmb_raid_r }
 }
 
-llmb_raid_ladder_BEL = {
+llm_bridge_raid_ladder_BEL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1819,7 +1819,7 @@ llmb_raid_ladder_BEL = {
 	set_variable = { llmb_raid_cur_BEL = llmb_raid_r }
 }
 
-llmb_raid_ladder_HOL = {
+llm_bridge_raid_ladder_HOL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1898,7 +1898,7 @@ llmb_raid_ladder_HOL = {
 	set_variable = { llmb_raid_cur_HOL = llmb_raid_r }
 }
 
-llmb_raid_ladder_LUX = {
+llm_bridge_raid_ladder_LUX = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -1977,7 +1977,7 @@ llmb_raid_ladder_LUX = {
 	set_variable = { llmb_raid_cur_LUX = llmb_raid_r }
 }
 
-llmb_raid_ladder_DEN = {
+llm_bridge_raid_ladder_DEN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2056,7 +2056,7 @@ llmb_raid_ladder_DEN = {
 	set_variable = { llmb_raid_cur_DEN = llmb_raid_r }
 }
 
-llmb_raid_ladder_NOR = {
+llm_bridge_raid_ladder_NOR = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2135,7 +2135,7 @@ llmb_raid_ladder_NOR = {
 	set_variable = { llmb_raid_cur_NOR = llmb_raid_r }
 }
 
-llmb_raid_ladder_SWE = {
+llm_bridge_raid_ladder_SWE = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2214,7 +2214,7 @@ llmb_raid_ladder_SWE = {
 	set_variable = { llmb_raid_cur_SWE = llmb_raid_r }
 }
 
-llmb_raid_ladder_FIN = {
+llm_bridge_raid_ladder_FIN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2293,7 +2293,7 @@ llmb_raid_ladder_FIN = {
 	set_variable = { llmb_raid_cur_FIN = llmb_raid_r }
 }
 
-llmb_raid_ladder_EST = {
+llm_bridge_raid_ladder_EST = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2372,7 +2372,7 @@ llmb_raid_ladder_EST = {
 	set_variable = { llmb_raid_cur_EST = llmb_raid_r }
 }
 
-llmb_raid_ladder_LAT = {
+llm_bridge_raid_ladder_LAT = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2451,7 +2451,7 @@ llmb_raid_ladder_LAT = {
 	set_variable = { llmb_raid_cur_LAT = llmb_raid_r }
 }
 
-llmb_raid_ladder_LIT = {
+llm_bridge_raid_ladder_LIT = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2530,7 +2530,7 @@ llmb_raid_ladder_LIT = {
 	set_variable = { llmb_raid_cur_LIT = llmb_raid_r }
 }
 
-llmb_raid_ladder_SWI = {
+llm_bridge_raid_ladder_SWI = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2609,7 +2609,7 @@ llmb_raid_ladder_SWI = {
 	set_variable = { llmb_raid_cur_SWI = llmb_raid_r }
 }
 
-llmb_raid_ladder_IRE = {
+llm_bridge_raid_ladder_IRE = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2688,7 +2688,7 @@ llmb_raid_ladder_IRE = {
 	set_variable = { llmb_raid_cur_IRE = llmb_raid_r }
 }
 
-llmb_raid_ladder_CAN = {
+llm_bridge_raid_ladder_CAN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2767,7 +2767,7 @@ llmb_raid_ladder_CAN = {
 	set_variable = { llmb_raid_cur_CAN = llmb_raid_r }
 }
 
-llmb_raid_ladder_AST = {
+llm_bridge_raid_ladder_AST = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2846,7 +2846,7 @@ llmb_raid_ladder_AST = {
 	set_variable = { llmb_raid_cur_AST = llmb_raid_r }
 }
 
-llmb_raid_ladder_NZL = {
+llm_bridge_raid_ladder_NZL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -2925,7 +2925,7 @@ llmb_raid_ladder_NZL = {
 	set_variable = { llmb_raid_cur_NZL = llmb_raid_r }
 }
 
-llmb_raid_ladder_SAF = {
+llm_bridge_raid_ladder_SAF = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3004,7 +3004,7 @@ llmb_raid_ladder_SAF = {
 	set_variable = { llmb_raid_cur_SAF = llmb_raid_r }
 }
 
-llmb_raid_ladder_RAJ = {
+llm_bridge_raid_ladder_RAJ = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3083,7 +3083,7 @@ llmb_raid_ladder_RAJ = {
 	set_variable = { llmb_raid_cur_RAJ = llmb_raid_r }
 }
 
-llmb_raid_ladder_SIA = {
+llm_bridge_raid_ladder_SIA = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3162,7 +3162,7 @@ llmb_raid_ladder_SIA = {
 	set_variable = { llmb_raid_cur_SIA = llmb_raid_r }
 }
 
-llmb_raid_ladder_PHI = {
+llm_bridge_raid_ladder_PHI = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3241,7 +3241,7 @@ llmb_raid_ladder_PHI = {
 	set_variable = { llmb_raid_cur_PHI = llmb_raid_r }
 }
 
-llmb_raid_ladder_MEX = {
+llm_bridge_raid_ladder_MEX = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3320,7 +3320,7 @@ llmb_raid_ladder_MEX = {
 	set_variable = { llmb_raid_cur_MEX = llmb_raid_r }
 }
 
-llmb_raid_ladder_BRA = {
+llm_bridge_raid_ladder_BRA = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3399,7 +3399,7 @@ llmb_raid_ladder_BRA = {
 	set_variable = { llmb_raid_cur_BRA = llmb_raid_r }
 }
 
-llmb_raid_ladder_ARG = {
+llm_bridge_raid_ladder_ARG = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3478,7 +3478,7 @@ llmb_raid_ladder_ARG = {
 	set_variable = { llmb_raid_cur_ARG = llmb_raid_r }
 }
 
-llmb_raid_ladder_PER = {
+llm_bridge_raid_ladder_PER = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3557,7 +3557,7 @@ llmb_raid_ladder_PER = {
 	set_variable = { llmb_raid_cur_PER = llmb_raid_r }
 }
 
-llmb_raid_ladder_IRQ = {
+llm_bridge_raid_ladder_IRQ = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3636,7 +3636,7 @@ llmb_raid_ladder_IRQ = {
 	set_variable = { llmb_raid_cur_IRQ = llmb_raid_r }
 }
 
-llmb_raid_ladder_SAU = {
+llm_bridge_raid_ladder_SAU = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3715,7 +3715,7 @@ llmb_raid_ladder_SAU = {
 	set_variable = { llmb_raid_cur_SAU = llmb_raid_r }
 }
 
-llmb_raid_ladder_EGY = {
+llm_bridge_raid_ladder_EGY = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3794,7 +3794,7 @@ llmb_raid_ladder_EGY = {
 	set_variable = { llmb_raid_cur_EGY = llmb_raid_r }
 }
 
-llmb_raid_ladder_ETH = {
+llm_bridge_raid_ladder_ETH = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3873,7 +3873,7 @@ llmb_raid_ladder_ETH = {
 	set_variable = { llmb_raid_cur_ETH = llmb_raid_r }
 }
 
-llmb_raid_ladder_AFA = {
+llm_bridge_raid_ladder_AFA = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -3952,7 +3952,7 @@ llmb_raid_ladder_AFA = {
 	set_variable = { llmb_raid_cur_AFA = llmb_raid_r }
 }
 
-llmb_raid_ladder_AFG = {
+llm_bridge_raid_ladder_AFG = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4031,7 +4031,7 @@ llmb_raid_ladder_AFG = {
 	set_variable = { llmb_raid_cur_AFG = llmb_raid_r }
 }
 
-llmb_raid_ladder_BHU = {
+llm_bridge_raid_ladder_BHU = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4110,7 +4110,7 @@ llmb_raid_ladder_BHU = {
 	set_variable = { llmb_raid_cur_BHU = llmb_raid_r }
 }
 
-llmb_raid_ladder_BOL = {
+llm_bridge_raid_ladder_BOL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4189,7 +4189,7 @@ llmb_raid_ladder_BOL = {
 	set_variable = { llmb_raid_cur_BOL = llmb_raid_r }
 }
 
-llmb_raid_ladder_BRM = {
+llm_bridge_raid_ladder_BRM = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4268,7 +4268,7 @@ llmb_raid_ladder_BRM = {
 	set_variable = { llmb_raid_cur_BRM = llmb_raid_r }
 }
 
-llmb_raid_ladder_CHL = {
+llm_bridge_raid_ladder_CHL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4347,7 +4347,7 @@ llmb_raid_ladder_CHL = {
 	set_variable = { llmb_raid_cur_CHL = llmb_raid_r }
 }
 
-llmb_raid_ladder_COL = {
+llm_bridge_raid_ladder_COL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4426,7 +4426,7 @@ llmb_raid_ladder_COL = {
 	set_variable = { llmb_raid_cur_COL = llmb_raid_r }
 }
 
-llmb_raid_ladder_COS = {
+llm_bridge_raid_ladder_COS = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4505,7 +4505,7 @@ llmb_raid_ladder_COS = {
 	set_variable = { llmb_raid_cur_COS = llmb_raid_r }
 }
 
-llmb_raid_ladder_CUB = {
+llm_bridge_raid_ladder_CUB = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4584,7 +4584,7 @@ llmb_raid_ladder_CUB = {
 	set_variable = { llmb_raid_cur_CUB = llmb_raid_r }
 }
 
-llmb_raid_ladder_DOM = {
+llm_bridge_raid_ladder_DOM = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4663,7 +4663,7 @@ llmb_raid_ladder_DOM = {
 	set_variable = { llmb_raid_cur_DOM = llmb_raid_r }
 }
 
-llmb_raid_ladder_ECU = {
+llm_bridge_raid_ladder_ECU = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4742,7 +4742,7 @@ llmb_raid_ladder_ECU = {
 	set_variable = { llmb_raid_cur_ECU = llmb_raid_r }
 }
 
-llmb_raid_ladder_ELS = {
+llm_bridge_raid_ladder_ELS = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4821,7 +4821,7 @@ llmb_raid_ladder_ELS = {
 	set_variable = { llmb_raid_cur_ELS = llmb_raid_r }
 }
 
-llmb_raid_ladder_GUA = {
+llm_bridge_raid_ladder_GUA = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4900,7 +4900,7 @@ llmb_raid_ladder_GUA = {
 	set_variable = { llmb_raid_cur_GUA = llmb_raid_r }
 }
 
-llmb_raid_ladder_GXC = {
+llm_bridge_raid_ladder_GXC = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -4979,7 +4979,7 @@ llmb_raid_ladder_GXC = {
 	set_variable = { llmb_raid_cur_GXC = llmb_raid_r }
 }
 
-llmb_raid_ladder_HAI = {
+llm_bridge_raid_ladder_HAI = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5058,7 +5058,7 @@ llmb_raid_ladder_HAI = {
 	set_variable = { llmb_raid_cur_HAI = llmb_raid_r }
 }
 
-llmb_raid_ladder_HON = {
+llm_bridge_raid_ladder_HON = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5137,7 +5137,7 @@ llmb_raid_ladder_HON = {
 	set_variable = { llmb_raid_cur_HON = llmb_raid_r }
 }
 
-llmb_raid_ladder_ICE = {
+llm_bridge_raid_ladder_ICE = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5216,7 +5216,7 @@ llmb_raid_ladder_ICE = {
 	set_variable = { llmb_raid_cur_ICE = llmb_raid_r }
 }
 
-llmb_raid_ladder_INS = {
+llm_bridge_raid_ladder_INS = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5295,7 +5295,7 @@ llmb_raid_ladder_INS = {
 	set_variable = { llmb_raid_cur_INS = llmb_raid_r }
 }
 
-llmb_raid_ladder_JOR = {
+llm_bridge_raid_ladder_JOR = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5374,7 +5374,7 @@ llmb_raid_ladder_JOR = {
 	set_variable = { llmb_raid_cur_JOR = llmb_raid_r }
 }
 
-llmb_raid_ladder_KUW = {
+llm_bridge_raid_ladder_KUW = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5453,7 +5453,7 @@ llmb_raid_ladder_KUW = {
 	set_variable = { llmb_raid_cur_KUW = llmb_raid_r }
 }
 
-llmb_raid_ladder_LEB = {
+llm_bridge_raid_ladder_LEB = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5532,7 +5532,7 @@ llmb_raid_ladder_LEB = {
 	set_variable = { llmb_raid_cur_LEB = llmb_raid_r }
 }
 
-llmb_raid_ladder_LIB = {
+llm_bridge_raid_ladder_LIB = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5611,7 +5611,7 @@ llmb_raid_ladder_LIB = {
 	set_variable = { llmb_raid_cur_LIB = llmb_raid_r }
 }
 
-llmb_raid_ladder_MAL = {
+llm_bridge_raid_ladder_MAL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5690,7 +5690,7 @@ llmb_raid_ladder_MAL = {
 	set_variable = { llmb_raid_cur_MAL = llmb_raid_r }
 }
 
-llmb_raid_ladder_MEN = {
+llm_bridge_raid_ladder_MEN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5769,7 +5769,7 @@ llmb_raid_ladder_MEN = {
 	set_variable = { llmb_raid_cur_MEN = llmb_raid_r }
 }
 
-llmb_raid_ladder_MON = {
+llm_bridge_raid_ladder_MON = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5848,7 +5848,7 @@ llmb_raid_ladder_MON = {
 	set_variable = { llmb_raid_cur_MON = llmb_raid_r }
 }
 
-llmb_raid_ladder_NEP = {
+llm_bridge_raid_ladder_NEP = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -5927,7 +5927,7 @@ llmb_raid_ladder_NEP = {
 	set_variable = { llmb_raid_cur_NEP = llmb_raid_r }
 }
 
-llmb_raid_ladder_NIC = {
+llm_bridge_raid_ladder_NIC = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6006,7 +6006,7 @@ llmb_raid_ladder_NIC = {
 	set_variable = { llmb_raid_cur_NIC = llmb_raid_r }
 }
 
-llmb_raid_ladder_OMA = {
+llm_bridge_raid_ladder_OMA = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6085,7 +6085,7 @@ llmb_raid_ladder_OMA = {
 	set_variable = { llmb_raid_cur_OMA = llmb_raid_r }
 }
 
-llmb_raid_ladder_PAL = {
+llm_bridge_raid_ladder_PAL = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6164,7 +6164,7 @@ llmb_raid_ladder_PAL = {
 	set_variable = { llmb_raid_cur_PAL = llmb_raid_r }
 }
 
-llmb_raid_ladder_PAN = {
+llm_bridge_raid_ladder_PAN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6243,7 +6243,7 @@ llmb_raid_ladder_PAN = {
 	set_variable = { llmb_raid_cur_PAN = llmb_raid_r }
 }
 
-llmb_raid_ladder_PAR = {
+llm_bridge_raid_ladder_PAR = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6322,7 +6322,7 @@ llmb_raid_ladder_PAR = {
 	set_variable = { llmb_raid_cur_PAR = llmb_raid_r }
 }
 
-llmb_raid_ladder_PRU = {
+llm_bridge_raid_ladder_PRU = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6401,7 +6401,7 @@ llmb_raid_ladder_PRU = {
 	set_variable = { llmb_raid_cur_PRU = llmb_raid_r }
 }
 
-llmb_raid_ladder_SHX = {
+llm_bridge_raid_ladder_SHX = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6480,7 +6480,7 @@ llmb_raid_ladder_SHX = {
 	set_variable = { llmb_raid_cur_SHX = llmb_raid_r }
 }
 
-llmb_raid_ladder_SIK = {
+llm_bridge_raid_ladder_SIK = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6559,7 +6559,7 @@ llmb_raid_ladder_SIK = {
 	set_variable = { llmb_raid_cur_SIK = llmb_raid_r }
 }
 
-llmb_raid_ladder_SLO = {
+llm_bridge_raid_ladder_SLO = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6638,7 +6638,7 @@ llmb_raid_ladder_SLO = {
 	set_variable = { llmb_raid_cur_SLO = llmb_raid_r }
 }
 
-llmb_raid_ladder_SYR = {
+llm_bridge_raid_ladder_SYR = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6717,7 +6717,7 @@ llmb_raid_ladder_SYR = {
 	set_variable = { llmb_raid_cur_SYR = llmb_raid_r }
 }
 
-llmb_raid_ladder_TAN = {
+llm_bridge_raid_ladder_TAN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6796,7 +6796,7 @@ llmb_raid_ladder_TAN = {
 	set_variable = { llmb_raid_cur_TAN = llmb_raid_r }
 }
 
-llmb_raid_ladder_TIB = {
+llm_bridge_raid_ladder_TIB = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6875,7 +6875,7 @@ llmb_raid_ladder_TIB = {
 	set_variable = { llmb_raid_cur_TIB = llmb_raid_r }
 }
 
-llmb_raid_ladder_URG = {
+llm_bridge_raid_ladder_URG = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -6954,7 +6954,7 @@ llmb_raid_ladder_URG = {
 	set_variable = { llmb_raid_cur_URG = llmb_raid_r }
 }
 
-llmb_raid_ladder_VEN = {
+llm_bridge_raid_ladder_VEN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7033,7 +7033,7 @@ llmb_raid_ladder_VEN = {
 	set_variable = { llmb_raid_cur_VEN = llmb_raid_r }
 }
 
-llmb_raid_ladder_XSM = {
+llm_bridge_raid_ladder_XSM = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7112,7 +7112,7 @@ llmb_raid_ladder_XSM = {
 	set_variable = { llmb_raid_cur_XSM = llmb_raid_r }
 }
 
-llmb_raid_ladder_YEM = {
+llm_bridge_raid_ladder_YEM = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7191,7 +7191,7 @@ llmb_raid_ladder_YEM = {
 	set_variable = { llmb_raid_cur_YEM = llmb_raid_r }
 }
 
-llmb_raid_ladder_YUN = {
+llm_bridge_raid_ladder_YUN = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7270,7 +7270,7 @@ llmb_raid_ladder_YUN = {
 	set_variable = { llmb_raid_cur_YUN = llmb_raid_r }
 }
 
-llmb_raid_ladder_D01 = {
+llm_bridge_raid_ladder_D01 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7349,7 +7349,7 @@ llmb_raid_ladder_D01 = {
 	set_variable = { llmb_raid_cur_D01 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D02 = {
+llm_bridge_raid_ladder_D02 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7428,7 +7428,7 @@ llmb_raid_ladder_D02 = {
 	set_variable = { llmb_raid_cur_D02 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D03 = {
+llm_bridge_raid_ladder_D03 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7507,7 +7507,7 @@ llmb_raid_ladder_D03 = {
 	set_variable = { llmb_raid_cur_D03 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D04 = {
+llm_bridge_raid_ladder_D04 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7586,7 +7586,7 @@ llmb_raid_ladder_D04 = {
 	set_variable = { llmb_raid_cur_D04 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D05 = {
+llm_bridge_raid_ladder_D05 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7665,7 +7665,7 @@ llmb_raid_ladder_D05 = {
 	set_variable = { llmb_raid_cur_D05 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D06 = {
+llm_bridge_raid_ladder_D06 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7744,7 +7744,7 @@ llmb_raid_ladder_D06 = {
 	set_variable = { llmb_raid_cur_D06 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D07 = {
+llm_bridge_raid_ladder_D07 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7823,7 +7823,7 @@ llmb_raid_ladder_D07 = {
 	set_variable = { llmb_raid_cur_D07 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D08 = {
+llm_bridge_raid_ladder_D08 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7902,7 +7902,7 @@ llmb_raid_ladder_D08 = {
 	set_variable = { llmb_raid_cur_D08 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D09 = {
+llm_bridge_raid_ladder_D09 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -7981,7 +7981,7 @@ llmb_raid_ladder_D09 = {
 	set_variable = { llmb_raid_cur_D09 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D10 = {
+llm_bridge_raid_ladder_D10 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8060,7 +8060,7 @@ llmb_raid_ladder_D10 = {
 	set_variable = { llmb_raid_cur_D10 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D11 = {
+llm_bridge_raid_ladder_D11 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8139,7 +8139,7 @@ llmb_raid_ladder_D11 = {
 	set_variable = { llmb_raid_cur_D11 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D12 = {
+llm_bridge_raid_ladder_D12 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8218,7 +8218,7 @@ llmb_raid_ladder_D12 = {
 	set_variable = { llmb_raid_cur_D12 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D13 = {
+llm_bridge_raid_ladder_D13 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8297,7 +8297,7 @@ llmb_raid_ladder_D13 = {
 	set_variable = { llmb_raid_cur_D13 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D14 = {
+llm_bridge_raid_ladder_D14 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8376,7 +8376,7 @@ llmb_raid_ladder_D14 = {
 	set_variable = { llmb_raid_cur_D14 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D15 = {
+llm_bridge_raid_ladder_D15 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8455,7 +8455,7 @@ llmb_raid_ladder_D15 = {
 	set_variable = { llmb_raid_cur_D15 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D16 = {
+llm_bridge_raid_ladder_D16 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8534,7 +8534,7 @@ llmb_raid_ladder_D16 = {
 	set_variable = { llmb_raid_cur_D16 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D17 = {
+llm_bridge_raid_ladder_D17 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8613,7 +8613,7 @@ llmb_raid_ladder_D17 = {
 	set_variable = { llmb_raid_cur_D17 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D18 = {
+llm_bridge_raid_ladder_D18 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8692,7 +8692,7 @@ llmb_raid_ladder_D18 = {
 	set_variable = { llmb_raid_cur_D18 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D19 = {
+llm_bridge_raid_ladder_D19 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }
@@ -8771,7 +8771,7 @@ llmb_raid_ladder_D19 = {
 	set_variable = { llmb_raid_cur_D19 = llmb_raid_r }
 }
 
-llmb_raid_ladder_D20 = {
+llm_bridge_raid_ladder_D20 = {
 	if = { limit = { check_variable = { llmb_raid_w < 13 } } set_temp_variable = { llmb_raid_r = -100 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 38 } } set_temp_variable = { llmb_raid_r = -75 } }
 	else_if = { limit = { check_variable = { llmb_raid_w < 63 } } set_temp_variable = { llmb_raid_r = -50 } }

@@ -289,7 +289,7 @@ def test_419_the_raid_post_carries_the_weight_and_the_ladder_runs_the_plans_stra
     assert numbers[:2] == [tables.number("ai.targets", "SOV"), 300]
     leaf = _leaf_for(raid, tables, numbers)
     assert leaf.startswith("if = { limit = { country_exists = SOV } set_variable = { llmb_raid_w = "
-                           "llmb_mb_a1 } llmb_raid_ladder_SOV = yes")
+                           "llmb_mb_a1 } llm_bridge_raid_ladder_SOV = yes")
     ladder = projects_raids.mod_texts()[projects_raids.RAID_LADDER_FILE]
     # Entries of one type and id are summed by the game, so the live ladder adds only the change:
     # after each post the sum of what it added is the value that post asks for, the same value the
@@ -323,7 +323,7 @@ def test_419_the_raid_post_carries_the_weight_and_the_ladder_runs_the_plans_stra
 def _ladder_run(ladder: str, target: str, weight: int, cur: int) -> tuple[list[int], int]:
     """Run the target's ladder from its text: (the strategy values it adds, the new
     llmb_raid_cur_<T>). check_variable ``<`` is strict, ``=`` exact."""
-    body = ladder.split(f"llmb_raid_ladder_{target} = {{", 1)[1].split("\n}", 1)[0]
+    body = ladder.split(f"llm_bridge_raid_ladder_{target} = {{", 1)[1].split("\n}", 1)[0]
     lines = body.strip().splitlines()
     r = None
     for line in lines:
@@ -346,7 +346,7 @@ def test_419_the_committed_ladder_is_the_generators_output_and_covers_every_defa
         committed = (MOD / rel).read_text(encoding="utf-8").replace("\r\n", "\n")
         assert committed == text, rel
     ladder = projects_raids.mod_texts()[projects_raids.RAID_LADDER_FILE]
-    assert set(re.findall(r"^llmb_raid_ladder_([A-Z0-9]{3}) = \{", ladder, re.M)) == set(DEFAULT_TAGS)
+    assert set(re.findall(r"^llm_bridge_raid_ladder_([A-Z0-9]{3}) = \{", ladder, re.M)) == set(DEFAULT_TAGS)
 
 
 def test_419_the_generated_script_is_documented_1_20_script(bound):
@@ -361,7 +361,7 @@ def test_419_the_generated_script_is_documented_1_20_script(bound):
     extra += sorted(files.items())
     checker = mod_docs.check(MOD, extra=extra)
     assert checker.missing == [], checker.missing[:5]
-    assert "llmb_raid_ladder_SOV = yes" in extra[0][1]
+    assert "llm_bridge_raid_ladder_SOV = yes" in extra[0][1]
     # no leaf shows the player anything or touches the console
     for word in ("country_event", "news_event", "popup", "custom_effect_tooltip", "console"):
         assert word not in extra[0][1]

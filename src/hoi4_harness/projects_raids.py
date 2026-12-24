@@ -670,7 +670,7 @@ RAID_LADDER_FILE = "common/scripted_effects/llm_bridge_raid_ladder.txt"
 
 
 def raid_ladder_effect(target: str) -> str:
-    return f"llmb_raid_ladder_{target}"
+    return f"llm_bridge_raid_ladder_{target}"
 
 
 def raid_cur_var(target: str) -> str:
