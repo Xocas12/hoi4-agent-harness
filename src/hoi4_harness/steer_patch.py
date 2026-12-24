@@ -42,6 +42,7 @@ peace aims (2d) build on.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -83,16 +84,20 @@ class KindSpec:
     block: str
     #: The scope the variable is read through (``""``: the block's own scope is the country).
     scope: str = ""
-    #: The opening of the block written when an entry has none (``""``: such an entry is not
-    #: steerable, because the game's weight without the block is not documented, and adding a
-    #: block could change the unsteered game).
+    #: The opening of the block written when an entry has none, used only with ``add_missing``.
     missing: str = ""
+    #: Write ``missing`` into an entry without a weight block. Off for every kind: the game's
+    #: weight without the block is documented nowhere in the install, so adding one could change
+    #: the unsteered game for every country (review of #417: 5,450 vanilla options and 3,645
+    #: focuses have none). Such an entry is listed with ``steerable = False``. Turn it on for a
+    #: kind once a live test shows the default weight is the block's (docs/steer-patch.md).
+    add_missing: bool = False
 
 
 KIND_SPECS: dict[str, KindSpec] = {
-    # focus_steer.py's precedent: a focus without ai_will_do weighs 1
+    # focus_steer.py's assumption (a focus without ai_will_do weighs 1), not yet on: add_missing
     "focus": KindSpec("focus", "common/national_focus", "ai_will_do", missing="ai_will_do = { base = 1"),
-    # event_steer.py's precedent: an option without ai_chance weighs 1
+    # event_steer.py's assumption (an option without ai_chance weighs 1), not yet on: add_missing
     "event": KindSpec("event", "events", "ai_chance", missing="ai_chance = { factor = 1"),
     "decision": KindSpec("decision", "common/decisions", "ai_will_do"),
     "continuous": KindSpec("continuous", "common/continuous_focus", "ai_will_do"),
@@ -135,6 +140,8 @@ class Item:
 class Catalog:
     """Every entry of the playset, numbered (:func:`build`)."""
     items: tuple[Item, ...] = ()
+    #: ``rel path: why`` for the files that could not be read or parsed (no rows).
+    skipped: dict[str, str] = field(default_factory=dict)
     _tags: dict[str, tuple[tuple[str, int], ...]] = field(default_factory=dict, repr=False)
     _index: object = field(default=None, repr=False)
 
@@ -297,15 +304,28 @@ def _verdict(kind: str, doc: _Doc, entry: _Entry) -> tuple[str, list[int], bool]
         return "", [close for _open, close in blocks], True
     if doc.value(entry.open + 1, entry.close, spec.block) is not None:
         return f"its {spec.block} is a single value, not a block", [], False
-    if spec.missing:
+    if spec.missing and spec.add_missing:
         return "", [entry.close], False
     return (f"it has no {spec.block}: the game's weight without one is not documented, so adding "
             "one could change the unsteered game"), [], False
 
 
 def read_text(path: Path) -> str:
-    """A playset file as the game reads it (UTF-8, a byte-order mark dropped)."""
-    return Path(path).read_text(encoding="utf-8-sig")
+    """A playset file's text exactly: UTF-8, its byte-order mark and line endings kept (the
+    parser skips both), so a copy written back with :func:`write_copy` differs from the
+    original only by what was inserted."""
+    with Path(path).open(encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
+_BOM = "\ufeff"
+
+
+def with_header(text: str) -> str:
+    """``text`` with :data:`HEADER` as its first line (after the byte-order mark, if any)."""
+    bom = _BOM if text.startswith(_BOM) else ""
+    newline = "\r\n" if "\r\n" in text[:4096] else "\n"
+    return bom + HEADER + newline + text[len(bom):]
 
 
 def scan(kind: str, text: str, rel: str = "", first_row: int = 1) -> list[Item]:
@@ -377,16 +397,18 @@ def build(index) -> Catalog:
         if cached is not None and cached._index is index:
             return cached
         found: list[Item] = []
+        skipped: dict[str, str] = {}
         for kind in KINDS:
             row = 1
             for rel, path in source_files(index, kind).items():
                 try:
                     got = scan(kind, read_text(path), rel, row)
-                except (OSError, UnicodeDecodeError, ValueError):
+                except (OSError, UnicodeDecodeError, ValueError) as exc:
+                    skipped[rel] = f"{type(exc).__name__}: {exc}"
                     continue
                 found += got
                 row += len(got)
-        catalog = Catalog(tuple(found))
+        catalog = Catalog(tuple(found), skipped)
         catalog._index = index
         _CACHE[id(index)] = catalog
         return catalog
@@ -525,7 +547,11 @@ def generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
     :data:`HEADER`; and :data:`DISPATCH_FILE`. ``refused`` collects the files that could not be
     patched (their weights stay the game's own)."""
     catalog = build(index)
+    tags = list(tags)
     wanted = {(i.kind, i.file) for t in tags for i in tag_rows(index, t) if i.kind in kinds}
+    if refused is not None:
+        refused += [f"steer_patch: {rel} was not read ({why}); its entries cannot be weighed"
+                    for rel, why in sorted(catalog.skipped.items())]
     out: dict[str, str] = {}
     for kind, rel in sorted(wanted):
         path = source_files(index, kind).get(rel)
@@ -539,7 +565,7 @@ def generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
                 refused.append(f"steer_patch: {rel} could not be patched ({exc}); its {kind} "
                                "weights stay the game's own")
             continue
-        out[rel] = HEADER + "\n" + patched
+        out[rel] = with_header(patched)
     out[DISPATCH_FILE] = dispatch_text(catalog)
     return out
 
@@ -558,11 +584,12 @@ def dispatch_text(catalog: Catalog) -> str:
             continue
         leaves = [(i.row, f"set_variable = {{ {i.variable} = llmb_mb_a2 }}") for i in rows]
         top = max(i.row for i in rows)
-        body = [f"\tif = {{ limit = {{ check_variable = {{ llmb_mb_a1 > {top} }} }} "
-                "set_variable = { llmb_mb_ok = 2 } }", "\telse = {",
+        body = [f"\tif = {{ limit = {{ OR = {{ check_variable = {{ llmb_mb_a1 > {top} }} "
+                "check_variable = { llmb_mb_a1 < 1 } } } set_variable = { llmb_mb_ok = 2 } }",
+                "\telse = {",
                 *tree("llmb_mb_a1", leaves, "\t\t"), "\t}"]
         kinds.append((kind_number(kind), "\n".join(body)))
-    out = [HEADER,
+    out = [HEADER, f"{_STAMP}{fingerprint(catalog)}",
            "# The live op steer_patch.want (docs/steer-patch.md): a0 kind, a1 row, a2 step.",
            "# check_variable: triggers_documentation.md:2136; set_variable: effects_documentation.md:7890.",
            "", f"{DISPATCH_EFFECT} = {{"]
@@ -574,10 +601,35 @@ def dispatch_text(catalog: Catalog) -> str:
     return "\n".join(out)
 
 
+_STAMP = "# catalog "
+
+
+def fingerprint(catalog: Catalog) -> str:
+    """12 hex digits naming the catalog's numbering (every kind, row, id and verdict): the
+    dispatch and the row table carry it, and the op stays off when the bound playset numbers its
+    rows differently from the installed files (:func:`mark_installed`)."""
+    digest = hashlib.sha1()
+    for i in catalog.items:
+        digest.update(f"{i.kind}|{i.row}|{i.id}|{int(i.steerable)}\n".encode())
+    return digest.hexdigest()[:12]
+
+
+def installed_fingerprint(mod_dir: Path) -> str | None:
+    """The fingerprint in the installed dispatch file, or None."""
+    path = Path(mod_dir) / DISPATCH_FILE
+    if not owned(path):
+        return None
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        handle.readline()
+        second = handle.readline().strip()
+    return second[len(_STAMP):] if second.startswith(_STAMP) else None
+
+
 def write_rows(mod_dir: Path, index, tags: Iterable[str]) -> Path:
-    """Write :data:`ROWS_FILE`: ``{"kinds", "steps", "op", "tags": {TAG: [[kind, row, id],
-    ...]}}``, the numbers the installed files use, for the helper."""
+    """Write :data:`ROWS_FILE`: ``{"kinds", "steps", "op", "catalog", "tags": {TAG: [[kind,
+    row, id], ...]}}``, the numbers the installed files use, for the helper."""
     body = {"kinds": list(KINDS), "steps": list(STEPS), "op": OP_NAME,
+            "catalog": fingerprint(build(index)),
             "tags": {t: [[i.kind, i.row, i.id] for i in tag_rows(index, t)]
                      for t in sorted({str(t).upper() for t in tags})}}
     path = Path(mod_dir) / ROWS_FILE
@@ -590,14 +642,31 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
     """Write the patched copies, the dispatch effect and the row table into ``mod_dir``, and turn
     the op on for this playset (:func:`bind_index`, :func:`mark_installed`). Call before
     ``mb_ops.install_live``, under the same install lock, and before the game starts (the game
-    reads these files at launch)."""
+    reads these files at launch).
+
+    A file at a copy's path that another patcher wrote (event_steer's event copies, focus_steer's
+    tree) is left alone and named in ``refused``: two whole-file copies of one path cannot both
+    load, so the owner of that path must compose with :func:`patch_text` instead. A copy of ours
+    the new install does not produce (another set of tags, a changed playset) is removed."""
     tags = [str(t).upper() for t in tags]
+    root = Path(mod_dir)
+    files = generate_files(index, tags, refused=refused)
     written = []
-    for rel, text in generate_files(index, tags, refused=refused).items():
-        path = Path(mod_dir) / rel
+    for rel, text in files.items():
+        path = root / rel
+        if path.exists() and not owned(path):
+            if refused is not None:
+                refused.append(f"steer_patch: {rel} is another patcher's copy; it was left alone "
+                               "and its weights do not answer to wants")
+            continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="\n")
+        with path.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
         written.append(path)
+    keep = {(root / rel).resolve() for rel in files}
+    for path in _owned_files(root):
+        if path.resolve() not in keep:
+            path.unlink()
     written.append(write_rows(mod_dir, index, tags))
     bind_index(index)
     mark_installed(mod_dir)
@@ -607,21 +676,28 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
 def owned(path: Path) -> bool:
     """A file this module wrote (its first line is :data:`HEADER`)."""
     try:
-        with Path(path).open(encoding="utf-8", errors="replace") as handle:
-            return handle.readline().rstrip("\n") == HEADER
+        with Path(path).open(encoding="utf-8-sig", errors="replace") as handle:
+            return handle.readline().rstrip("\r\n") == HEADER
     except OSError:
         return False
+
+
+def _owned_files(root: Path) -> list[Path]:
+    out = []
+    for folder in sorted({spec.folder for spec in KIND_SPECS.values()} | {"common/scripted_effects"}):
+        base = root / folder
+        if base.exists():
+            out += [p for p in sorted(base.rglob("*.txt")) if owned(p)]
+    return out
 
 
 def uninstall(mod_dir: Path) -> list[Path]:
     """Remove every file :func:`install` wrote (by its header) and the row table; unbind."""
     removed = []
     root = Path(mod_dir)
-    for folder in {spec.folder for spec in KIND_SPECS.values()} | {"common/scripted_effects"}:
-        for path in sorted((root / folder).rglob("*.txt")) if (root / folder).exists() else ():
-            if owned(path):
-                path.unlink()
-                removed.append(path)
+    for path in _owned_files(root):
+        path.unlink()
+        removed.append(path)
     rows = root / ROWS_FILE
     if rows.exists():
         rows.unlink()
@@ -647,8 +723,13 @@ def bind_index(index) -> None:
 
 def mark_installed(mod_dir: Path) -> bool:
     """Turn the op on when :data:`DISPATCH_FILE` is in ``mod_dir`` (written by :func:`install`,
-    possibly by another process). Returns whether it is on."""
-    on = owned(Path(mod_dir) / DISPATCH_FILE)
+    possibly by another process) and, with a playset bound, numbers the rows as that playset
+    does (:func:`fingerprint`). Returns whether it is on. The switch is per process: the op's
+    leaf goes into every op file ``mb_ops.install_live`` writes while it is on, so a process
+    installing into two mod folders must install the dispatch into both."""
+    stamp = installed_fingerprint(mod_dir)
+    index = _BOUND.get("index")
+    on = stamp is not None and (index is None or stamp == fingerprint(build(index)))
     with _LOCK:
         if on:
             _BOUND["installed"] = str(mod_dir)

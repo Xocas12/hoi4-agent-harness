@@ -19,17 +19,36 @@ from hoi4_harness.modcontext import script as S
 INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
 MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
 
-_MISSING = re.compile(r" (?:ai_will_do = \{ base = 1|ai_chance = \{ factor = 1)("
-                      + sp.GATE_RE.pattern + r") \} ")
+# The gate as docs/steer-patch.md writes it, by hand (not from steer_patch): five modifiers on
+# one variable, the check wrapped in FROM/ROOT for abilities/diplomatic actions.
+_CHECK = (r"(?:check_variable = \{ V T \}|FROM = \{ check_variable = \{ V T \} \}"
+          r"|ROOT = \{ check_variable = \{ V T \} \})")
+
+
+def _check(test: str) -> str:
+    return _CHECK.replace("V", r"llmb_w_[a-z]+_\d+").replace("T", test)
+
+
+DOC_GATE = (rf" modifier = \{{ factor = 0 {_check('= 1')} \}}"
+            rf" modifier = \{{ add = 10 {_check('> 1')} \}}"
+            rf" modifier = \{{ factor = 10 {_check('> 1')} \}}"
+            rf" modifier = \{{ factor = 10 {_check('> 2')} \}}"
+            rf" modifier = \{{ factor = 100 {_check('> 3')} \}}")
 
 
 def strip(text: str) -> str:
-    """The patched text with the header, every added block and every gate removed. Written from
-    the gate's documented shape (docs/steer-patch.md), not from patch_text's insert list."""
-    assert text.startswith(sp.HEADER + "\n")
-    text = text[len(sp.HEADER) + 1:]
-    text = _MISSING.sub("", text)
-    return re.sub("(?:" + sp.GATE_RE.pattern + ") ", "", text)
+    """The patched text with the header and every gate removed, from the gate's documented
+    shape, not from patch_text's insert list or steer_patch's own regex."""
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    body = text[len(bom):]
+    head, _, rest = body.partition("\n")
+    assert head.rstrip("\r") == sp.HEADER
+    return bom + re.sub(DOC_GATE + " ", "", rest)
+
+
+def raw(path: Path) -> str:
+    """The original file's bytes as text (BOM and line endings kept)."""
+    return path.read_bytes().decode("utf-8")
 
 
 def fake_body(tag, order):
@@ -61,7 +80,7 @@ def test_417_the_catalog_of_the_install_has_every_kind_and_gates_every_steerable
         rows = [i.row for i in catalog.for_kind(kind)]
         assert rows == list(range(1, len(rows) + 1)), kind
     # known entries, named the way the model and the other PRs name them
-    focus = sp.lookup(ger.index, "focus", "GER_currency_reforms")
+    focus = sp.lookup(ger.index, "focus", "GER_remilitarize_the_rhineland")
     assert focus and focus.steerable and focus.parent == "german_focus"
     assert focus.file == "common/national_focus/germany.txt"
     assert focus.variable == f"llmb_w_focus_{focus.row}"
@@ -79,7 +98,9 @@ def test_417_the_catalog_of_the_install_has_every_kind_and_gates_every_steerable
         mine = [i for i in catalog.items if i.file == rel]
         for item in mine:
             assert (f"{item.variable} = 1 }}" in text) == item.steerable, (rel, item.id)
-    assert ger.refused == []
+    # the one vanilla file the strict reader refuses (unbalanced braces) is named, not dropped
+    assert ger.refused == [r for r in ger.refused if "was not read" in r]
+    assert set(ger.catalog.skipped) <= {"common/national_focus/TSR_lingguang_incident_joint_branch.txt"}
 
 
 def test_417_the_per_country_table(ger):
@@ -87,15 +108,18 @@ def test_417_the_per_country_table(ger):
     kinds = {k: sum(1 for i in rows if i.kind == k) for k in sp.KINDS}
     print("GER table:", kinds)
     ids = {(i.kind, i.id) for i in rows}
-    assert ("focus", "GER_currency_reforms") in ids
+    assert ("focus", "GER_remilitarize_the_rhineland") in ids
     assert ("focus", "SOV_collectivization") not in ids        # another country's tree
     assert all(i.steerable for i in rows)
-    assert kinds["focus"] == len(ger.index.trees_for("GER")[0].focuses)
+    tree = ger.index.trees_for("GER")[0]
+    assert kinds["focus"] == sum(1 for i in ger.catalog.for_kind("focus")
+                                 if i.parent == tree.id and i.steerable) > 100
     decisions = {d.id for d in ger.index.mod_context().decision_for("GER")}
     assert {i.id for i in rows if i.kind == "decision"} == decisions & {
         i.id for i in ger.catalog.for_kind("decision") if i.steerable}
     # a GER event is in, a SOV-only event is out, a generic one is in
-    assert ("event", "germany.4#1") in ids
+    named = sp._event_scan(ger.index, ger.catalog)
+    assert any(i.kind == "event" and "GER" in named[i.parent] for i in rows)
     sov_only = [e for e, tags in sp._event_scan(ger.index, ger.catalog).items() if tags == {"SOV"}]
     assert sov_only and not any(("event", f"{e}#1") in ids for e in sov_only)
     # the files copied for GER are exactly the files of its rows (and the dispatch)
@@ -111,15 +135,17 @@ def test_417_every_copy_is_the_original_plus_the_gates_byte_for_byte(ger):
         if rel == sp.DISPATCH_FILE:
             continue
         kind = next(k for k in sp.KINDS if rel.startswith(sp.KIND_SPECS[k].folder + "/"))
-        original = sp.read_text(sp.source_files(ger.index, kind)[rel])
+        original = raw(sp.source_files(ger.index, kind)[rel])
         assert strip(patched) == original, rel
-        body = patched[len(sp.HEADER) + 1:]
+        assert patched.startswith("\ufeff") == original.startswith("\ufeff")
+        body = patched.lstrip("\ufeff").partition("\n")[2]
         S.parse(body)                                       # the game-style reader takes it
         event_steer._Doc(body)                              # strict: braces balance
         before, after = sp.scan(kind, original, rel), sp.scan(kind, body, rel)
         assert [(i.id, i.steerable) for i in before] == [(i.id, i.steerable) for i in after], rel
         # one gate per weight block of a steerable entry
-        gates = len(sp.GATE_RE.findall(body))
+        gates = len(re.findall(DOC_GATE, body))
+        assert gates == len(sp.GATE_RE.findall(body))
         doc = event_steer._Doc(original)
         want = sum(len(sp._verdict(kind, doc, e)[1]) for e in sp._entries(kind, doc))
         assert gates == want, rel
@@ -136,9 +162,8 @@ def test_417_patch_text_composes_over_event_steers_patch(ger):
     both, count = sp.patch_text("event", logged, rows)
     alone, count_alone = sp.patch_text("event", original, rows)
     assert count == count_alone > 0
-    # every option now has one ai_chance with the gate (event_steer does not add one)
     assert both.count("llmb_w_event_") == alone.count("llmb_w_event_")
-    assert re.sub("(?:" + sp.GATE_RE.pattern + ") ", "", _MISSING.sub("", both)) == logged
+    assert re.sub(DOC_GATE + " ", "", both) == logged
 
 
 # --- the scopes and the missing blocks ---------------------------------------------------------
@@ -157,11 +182,16 @@ SAMPLE = {
 }
 
 
+#: Written by hand from the docs: ability weights read the country through FROM (vanilla's
+#: generic_leader_abilities.txt), ai_desire through ROOT (the sender).
+SCOPES = {"ability": "FROM", "diplo": "ROOT"}
+
+
 def test_417_each_kind_reads_the_variable_in_its_own_scope():
     for kind, text in SAMPLE.items():
         patched, count = sp.patch_text(kind, text)
         assert count >= 1, kind
-        scope = sp.KIND_SPECS[kind].scope
+        scope = SCOPES.get(kind, "")
         if scope:
             assert f"{scope} = {{ check_variable = {{ llmb_w_{kind}_1 = 1 }} }}" in patched, kind
             assert patched.count(f"{scope} = {{ check_variable") == 5 * count
@@ -171,12 +201,19 @@ def test_417_each_kind_reads_the_variable_in_its_own_scope():
     assert "x_hold" in ability and "llmb_w_ability_2" not in ability      # no ai_will_do: refused
     decision = sp.scan("decision", SAMPLE["decision"])
     assert [(i.id, i.steerable) for i in decision] == [("dec_one", True), ("dec_two", False)]
+    # an entry without its weight block is refused for every kind: the default weight is not
+    # documented, so adding a block could change the unsteered game (review of #417)
     focus, n = sp.patch_text("focus", SAMPLE["focus"])
-    assert n == 3 and re.search(r"id = f_one\s+ai_will_do = \{ base = 1 modifier", focus)
-    assert sp.scan("focus", SAMPLE["focus"])[2].parent == "shared"
+    assert n == 1 and "ai_will_do = { base = 1" not in focus and "f_one }" in focus
+    scanned = sp.scan("focus", SAMPLE["focus"])
+    assert [(i.id, i.steerable, i.parent) for i in scanned] == [
+        ("f_one", False, "t"), ("f_two", True, "t"), ("s_one", False, "shared")]
     event, n = sp.patch_text("event", SAMPLE["event"])
-    assert n == 2 and re.search(r"x\.1\.a\s+ai_chance = \{ factor = 1 modifier", event)
-    assert [i.id for i in sp.scan("event", SAMPLE["event"])] == ["x.1#1", "x.1#2"]
+    assert n == 1 and "ai_chance = { factor = 1" not in event
+    assert [(i.id, i.steerable) for i in sp.scan("event", SAMPLE["event"])] == [
+        ("x.1#1", False), ("x.1#2", True)]
+    for kind in sp.KINDS:
+        assert not sp.KIND_SPECS[kind].add_missing, kind
 
 
 def weight(vm: ScriptVM, country: Country, block: list) -> float:
@@ -236,12 +273,12 @@ def test_417_the_want_op_is_one_leaf_and_its_dispatch_sets_the_variable(ger, mon
     assert (ger.mod / sp.DISPATCH_FILE) in written and (ger.mod / sp.ROWS_FILE).exists()
     leaf = mb_ops.op_tree(op, "GER", tables)
     assert leaf == ["set_variable = { llmb_mb_ok = 1 }", f"{sp.DISPATCH_EFFECT} = yes"]
-    args = sp.want_args(ger.index, "focus", "GER_currency_reforms", "only", tag="GER")
-    item = sp.lookup(ger.index, "focus", "GER_currency_reforms")
+    args = sp.want_args(ger.index, "focus", "GER_remilitarize_the_rhineland", "only", tag="GER")
+    item = sp.lookup(ger.index, "focus", "GER_remilitarize_the_rhineland")
     number, cells = mb_ops.encode(sp.OP_NAME, args, ops, tables)
     assert number == op.op and cells[:3] == [1, item.row, 4]
     with pytest.raises(ValueError, match="not in SOV's table"):
-        sp.want_args(ger.index, "focus", "GER_currency_reforms", "more", tag="SOV")
+        sp.want_args(ger.index, "focus", "GER_remilitarize_the_rhineland", "more", tag="SOV")
     with pytest.raises(ValueError, match="cannot be weighed"):
         bad = next(i for i in ger.catalog.for_kind("decision") if not i.steerable)
         sp.want_args(ger.index, "decision", bad.id, "more")
@@ -249,7 +286,7 @@ def test_417_the_want_op_is_one_leaf_and_its_dispatch_sets_the_variable(ger, mon
     vm = ScriptVM(FakeMemory(), [(ger.mod / sp.DISPATCH_FILE).read_text(encoding="utf-8")])
     g = vm.countries["GER"] = Country("GER")
     s = vm.countries["SOV"] = Country("SOV")
-    option = sp.lookup(ger.index, "event", "germany.4#1")
+    option = next(i for i in sp.tag_rows(ger.index, "GER") if i.kind == "event")
     for kind, row, step in ((1, item.row, 4), (2, option.row, 1)):
         vm.set(g, "llmb_mb_a0", kind)
         vm.set(g, "llmb_mb_a1", row)
@@ -259,9 +296,19 @@ def test_417_the_want_op_is_one_leaf_and_its_dispatch_sets_the_variable(ger, mon
         assert vm.get(g, "llmb_mb_ok") == 1
     assert vm.get(g, item.variable) == 4 and vm.get(g, option.variable) == 1
     assert vm.get(s, item.variable) == 0 and vm.unknown == []
-    vm.set(g, "llmb_mb_a1", sp.ROW_LIMIT)                     # past the kind's rows
-    vm.run("GER", sp.DISPATCH_EFFECT)
-    assert vm.get(g, "llmb_mb_ok") == 2
+    for row in (sp.ROW_LIMIT, 0):                             # past the kind's rows, or none
+        vm.set(g, "llmb_mb_a1", row)
+        vm.set(g, "llmb_mb_ok", 1)
+        vm.run("GER", sp.DISPATCH_EFFECT)
+        assert vm.get(g, "llmb_mb_ok") == 2
+    # the op stays off when the bound playset numbers rows unlike the installed dispatch
+    stamp = sp.installed_fingerprint(ger.mod)
+    assert stamp == sp.fingerprint(ger.catalog)
+    monkeypatch.setattr(sp, "fingerprint", lambda catalog: "000000000000")
+    assert not sp.mark_installed(ger.mod) and mb_ops.op_tree(op, "GER", tables) == []
+    monkeypatch.undo()
+    monkeypatch.setattr(sp, "_BOUND", {})
+    sp.install(ger.mod, ger.index, ["GER"])
     removed = sp.uninstall(ger.mod)
     assert ger.mod / sp.DISPATCH_FILE in removed and not sp.bound()
     assert not any(p.suffix == ".txt" for p in ger.mod.rglob("*"))
@@ -291,3 +338,23 @@ def test_417_the_live_op_leaves_the_country_op_file_budget_alone(ger, monkeypatc
     size = len(ger.files[sp.DISPATCH_FILE].encode())
     print(f"dispatch {size / 1e6:.2f} MB")
     assert size < 6_000_000
+
+
+def test_417_install_leaves_another_patchers_copy_alone_and_drops_its_own_stale_copies(ger, tmp_path,
+                                                                                      monkeypatch):
+    monkeypatch.setattr(sp, "_BOUND", {})
+    rows = sp.tag_rows(ger.index, "GER")
+    theirs = next(i.file for i in rows if i.kind == "event")
+    (tmp_path / theirs).parent.mkdir(parents=True)
+    (tmp_path / theirs).write_text(event_steer.HEADER + " tags=GER\nfoo\n", encoding="utf-8")
+    stale = tmp_path / "common/national_focus/llmb_old.txt"
+    stale.parent.mkdir(parents=True)
+    stale.write_text(sp.HEADER + "\n", encoding="utf-8")
+    refused: list[str] = []
+    sp.install(tmp_path, ger.index, ["GER"], refused=refused)
+    assert (tmp_path / theirs).read_text(encoding="utf-8").startswith(event_steer.HEADER)
+    assert any(theirs in r and "another patcher" in r for r in refused)
+    assert not stale.exists()
+    ours = next(i.file for i in rows if i.kind == "focus")
+    assert sp.owned(tmp_path / ours)
+    sp.uninstall(tmp_path)

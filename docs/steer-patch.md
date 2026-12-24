@@ -36,12 +36,14 @@ game's own, so installing the copies changes nothing until the model posts a wan
 there because some weights start at or below zero (vanilla abilities use `factor = -1`), which
 a factor alone would never raise.
 
-Missing blocks: a focus without `ai_will_do` gets `ai_will_do = { base = 1 <gate> }`
-(focus_steer's precedent), an option without `ai_chance` gets `ai_chance = { factor = 1 <gate> }`
-(event_steer's precedent). A decision, continuous focus, ability or diplomatic action without
-its block is listed with `steerable = False`: the game's weight without the block is not
-documented, and adding one could change the unsteered game. On vanilla 1.20 that is 1,164
-decisions and 7 abilities.
+Missing blocks: an entry without its weight block is listed with `steerable = False` and is not
+gated, for every kind. The game's weight without the block is documented nowhere in the install,
+and the copies serve every country, so adding a block could change the unsteered game for all of
+them. focus_steer and event_steer assume a missing block weighs 1, but they add one only where a
+plan steers. On vanilla 1.20 this refuses 3,645 focuses, 5,450 event options, 1,164 decisions
+and 7 abilities. `KindSpec.add_missing` (off everywhere) turns the added block on for one kind;
+turn it on only after a live test shows the AI's choices in such events and trees are unchanged
+with the block (test 8 below).
 
 ## Sources checked in the 1.20 install (`documentation/*.md`, `common/**/_documentation.md`)
 
@@ -87,6 +89,7 @@ class Item:
 
 class Catalog:          # build(index) -> Catalog, cached per index
     items: tuple[Item, ...]
+    skipped: dict[str, str]   # rel path -> why it could not be read
     def for_kind(kind) -> list[Item]
     def lookup(kind, item_id) -> Item | None
     def by_row(kind, row) -> Item | None
@@ -105,6 +108,8 @@ patch_text(kind, text, rows: Mapping[id, row] | None = None) -> (text, count)   
 generate_files(index, tags, kinds=KINDS, refused=None) -> {rel: text}
 dispatch_text(catalog) -> str
 install(mod_dir, index, tags, refused=None) -> list[Path]   # files + rows + binds, op on
+fingerprint(catalog) -> str; installed_fingerprint(mod_dir) -> str | None
+with_header(text) -> str; read_text(path) -> str
 uninstall(mod_dir) -> list[Path]
 write_rows(mod_dir, index, tags) -> Path
 bind_index(index); mark_installed(mod_dir) -> bool; bound() -> bool
@@ -115,6 +120,24 @@ Encoding a want: `mb_ops.encode(steer_patch.OP_NAME, steer_patch.want_args(index
 "GER_rhineland", "more", tag="GER"), ops, tables)`. The op carries all three arguments
 unbranched (`value` tables), so its leaf in every country's op file is one line,
 `llmb_steer_want = yes`, and the 12 MB per-country budget (docs/live-channel.md) is untouched.
+
+`install` never overwrites a file at a copy's path that another patcher wrote (event_steer's
+event copies, focus_steer's tree copy): it leaves it, names it in `refused`, and that file's
+weights do not answer to wants. Two whole-file copies of one path cannot both load, so the
+owner of a path composes instead. `install` also removes its own copies that the new install
+does not produce. It takes no lock: call it under the caller's install lock.
+
+The dispatch file's second line is `# catalog <fingerprint>` (`fingerprint(catalog)`: 12 hex
+digits over every kind, row, id and verdict), and the row table carries the same value.
+`mark_installed` keeps the op off when the bound playset numbers rows differently, so a want
+never sets a variable that gates a different entry. The switch is per process.
+
+Copies keep the original's byte-order mark and line endings (`read_text` reads with
+`newline=""`); the header line goes after the BOM.
+
+`Catalog.skipped` names the files the strict reader refused (vanilla:
+`common/national_focus/TSR_lingguang_incident_joint_branch.txt`, unbalanced braces);
+`generate_files` reports them in `refused`.
 
 `patch_text` finds entries by id, so it composes with another patcher: 2c runs
 event_steer's option log patch first and `patch_text("event", ...)` over the result, writing one
@@ -136,16 +159,16 @@ op's `routes` (one line in `_live_ops`).
 
 | | |
 |---|---|
-| entries | 27,237: 11,184 focuses, 11,720 event options, 4,297 decisions (3,133 steerable), 14 continuous focuses, 22 abilities (15), 0 diplomatic actions |
-| scan of the playset (`build`) | 8-18 s, once per process |
-| GER's table | 7,421 rows: 438 focuses, 6,617 options, 337 decisions, 14 continuous, 15 abilities |
-| GER's copies | 149 files (124 event files, 18 decision files, 5 ability files, 1 focus file, the continuous palette): 10.98 MB of originals, 15.72 MB copied (+4.74 MB) |
-| seven majors' copies | 170 files: 14.73 MB of originals, 20.32 MB copied (+5.59 MB) |
-| `llmb_steer_want.txt` | 3.99 MB (every steerable row of the playset; the same file for every country) |
+| entries | 27,237, of which 16,971 steerable: focuses 11,184 (7,539), event options 11,720 (6,270), decisions 4,297 (3,133), continuous focuses 14 (14), abilities 22 (15), diplomatic actions 0 |
+| scan of the playset (`build`) | 8-28 s, once per process |
+| GER's table | 3,925 rows: 112 focuses (of the 438 in its tree; the rest have no `ai_will_do`), 3,447 options, 337 decisions, 14 continuous, 15 abilities |
+| GER's copies | 122 files (97 event files, 18 decision files, 5 ability files, 1 focus file, the continuous palette): 10.28 MB of originals, 12.82 MB copied (+2.53 MB) |
+| seven majors' copies | 146 files: 13.69 MB of originals, 16.89 MB copied (+3.20 MB) |
+| `llmb_steer_want.txt` | 2.53 MB (every steerable row of the playset; the same file for every country) |
 | GER's op file | unchanged (11.80 MB); the want op is one leaf |
 
-The copies replace the originals, so the game parses about 4.7-5.6 MB more of these files plus
-the 4 MB dispatch at load: a few percent of a vanilla load. The event files dominate (generic
+The copies replace the originals, so the game parses about 2.5-3.2 MB more of these files plus
+the 2.5 MB dispatch at load: a few percent of a vanilla load. The event files dominate (generic
 events name no country, so every country's table offers them). Each gated entry costs about
 300 bytes.
 
@@ -165,3 +188,6 @@ events name no country, so every country's table offers them). Each gated entry 
 6. An ability gated through `FROM`: error.log has no "Invalid scope" line from
    common/abilities and `only` makes the AI use the ability when its `allowed` holds.
 7. The non-LLM countries play as before (their variables are never set).
+8. Before `add_missing` is turned on for focuses or events: an event with no `ai_chance` on any
+   option, and a focus tree whose focuses have no `ai_will_do`, are answered and taken the same
+   with and without `ai_chance = { factor = 1 }` / `ai_will_do = { base = 1 }` added.
