@@ -48,6 +48,8 @@ PLUGINS: tuple[str, ...] = (
     "leader_info",
     "projects_raids",
     "world_file_view",
+    "surface_probe",
+    "surface_page",
 )
 
 

@@ -174,6 +174,7 @@ def _sources() -> dict[str, tuple[str, dict]]:
     from .actions import catalog
 
     hooks.load()
+    from . import surface_ops  # noqa: F401 - registers press and its aliases take_decision, click_gui_button
     out: dict[str, tuple[str, dict]] = {}
     for name in baked.ACTIONS:
         spec = catalog.get(name)
@@ -545,13 +546,14 @@ def order_specs(tag: str, live: bool = False) -> list[ToolSpec]:
     """The planner's tools: add_rule, drop_rule, plan, look, say, check_order, and one per order
     kind (which checks and compiles the order; it does not stage it). ``live``: the live channel
     is configured, so the kinds with no live route are left out (live_routes)."""
-    from . import live_routes
+    from . import live_routes, surface_ops
 
     specs = _meta_specs(tag, live) + [CHECK_ORDER]
     for kind in kinds():
         if live and not live_routes.is_live(kind):
             continue
-        specs.append(ToolSpec(kind, _description(kind, live) + " Checks the order and returns what "
+        offer = surface_ops.offer_text(tag) if kind == surface_ops.ORDER else ""
+        specs.append(ToolSpec(kind, _description(kind, live) + offer + " Checks the order and returns what "
                               "it compiles to; it does not run it: put it in add_rule.",
                               order_schema(kind)))
     return specs
@@ -902,9 +904,10 @@ def _baked_condition(when) -> None:
 def compile_with_channel(channel) -> Callable[[str, dict], dict]:
     """A ``compile_fn`` over a console channel (baked.offline_channel): baked._order, and the
     plan's focus path and event answers checked as compile_plan checks them."""
-    from . import baked
+    from . import baked, surface_ops
 
     index = getattr(channel, "index", None)
+    surface_ops.bind(index=index)
 
     def compile_fn(tag: str, order: dict) -> dict:
         name = order.get("name")
