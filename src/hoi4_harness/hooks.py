@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import importlib
 import io
+import threading
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -141,16 +142,28 @@ def government(fn):
 
 
 _loaded = False
+_loading = False
+_LOAD_LOCK = threading.RLock()
 
 
 def load() -> None:
-    """Import every plugin once (their decorators fill the registries)."""
-    global _loaded
+    """Import every plugin once (their decorators fill the registries). Thread-safe: another
+    thread waits until every plugin is in, rather than read half-filled registries (planning
+    reads saves in parallel threads, #406); a plugin that calls load() while importing (the same
+    thread) returns at once. A plugin that fails to import fails this call only, as before."""
+    global _loaded, _loading
     if _loaded:
         return
-    _loaded = True
-    for name in PLUGINS:
-        importlib.import_module(f"{__package__}.{name}")
+    with _LOAD_LOCK:
+        if _loaded or _loading:
+            return
+        _loading = True
+        try:
+            for name in PLUGINS:
+                importlib.import_module(f"{__package__}.{name}")
+        finally:
+            _loading = False
+            _loaded = True
 
 
 def view_descriptions() -> str:
