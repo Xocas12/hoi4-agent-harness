@@ -1209,6 +1209,10 @@ def normalise_order(order: dict, index) -> dict:
 
     name = str((order or {}).get("name"))
     args = dict((order or {}).get("arguments") or {})
+    if name in ("press", "take_decision", "click_gui_button"):
+        from .surface_ops import normalise_args
+
+        args = normalise_args(name, args)       # decision_id / gui + button -> item (#428)
     if index is not None:
         if "state" in args and not str(args["state"]).strip().isdigit():
             resolve = getattr(index, "resolve_state", None)

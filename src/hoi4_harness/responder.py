@@ -838,6 +838,39 @@ class Responder:
     def _plan_off(self, rid: str):
         return self.delivery.probe("plan_off", {"rule": rid}, f"plan_off|{rid}", rid)
 
+    def probe_after_reload(self) -> bool:
+        """#427: an earlier save was loaded (the probe's ``surfbegin`` date went back, so
+        ``SurfaceState.rewound``): the probe's numbers belong to a timeline that is gone and a
+        weekly run logs only what changed, so post ``surface_probe`` once; the next day logs a
+        full run, which clears ``rewound``. One post per reload: the flag rearms once a full run
+        has come in. True when it was queued."""
+        if not self.live:
+            return False
+        try:
+            from . import surface_page
+
+            state = surface_page.state_for(self.tag)
+        except Exception:  # noqa: BLE001 - no surface layer: nothing to probe
+            return False
+        if not state.rewound:
+            self._surface_reprobed = False
+            return False
+        if getattr(self, "_surface_reprobed", False):
+            return False
+        try:
+            item = self.delivery.probe("surface_probe", {}, f"surface_probe|{state.date}")
+        except Exception as exc:  # noqa: BLE001 - a probe never stops the tick
+            self._log(f"responder {self.tag}: surface probe after a reload: {type(exc).__name__}: {exc}")
+            return False
+        if item is None:
+            return False
+        self._surface_reprobed = True
+        try:
+            self.mark("surface_probe_after_reload", date=state.date)
+        except AttributeError:      # a responder built without its timeline (tests)
+            pass
+        return True
+
     def _on_probe(self, item, result) -> None:
         ok = getattr(result, "ok", None)
         if item.op == "cond" and self.live_rules is not None and ok is not None:
@@ -2764,6 +2797,7 @@ class Responder:
                             self._rebuilt_at[role] = self.clock()
                     except Exception:  # noqa: BLE001
                         pass
+        self.probe_after_reload()
         # Every chat line is stamped with the game date at sending, the person's too (#338).
         self._write_game_date(self._date())
         self.warm()

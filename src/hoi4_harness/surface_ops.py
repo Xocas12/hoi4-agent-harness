@@ -54,14 +54,13 @@ from pathlib import Path
 from . import hooks
 from .modcontext.catalog import PRESSABLE_KINDS, TARGET, SurfaceItem
 
-#: The order kinds the op carries live. Empty until the live install runs :func:`install` after
-#: ``mb_ops.install_live`` (baked.py / live_setup, outside this module): without the press tree
-#: and the row table a live press cannot encode, and a kind marked Live would be promised "within
-#: a second or two" and then fall back to the next launch (#349). Wiring that call makes this
-#: ``(ORDER, *ALIASES)``, with a normaliser that writes an alias's old arguments as ``item``.
-ROUTES: tuple[str, ...] = ()
-#: What ROUTES becomes once the install is wired.
-LIVE_KINDS: tuple[str, ...] = ("press", "take_decision", "click_gui_button")
+#: The order kinds the op carries live. The live install (``baked.install_live_for``) runs
+#: :func:`install` after ``mb_ops.install_live`` for every LLM country, so the press tree and the
+#: row table are there; an alias's old arguments are written as ``item`` by :func:`normalise_args`
+#: (``mb_ops.normalise_order``) before ``order_to_op``, which keeps only the op's argument names.
+ROUTES: tuple[str, ...] = ("press", "take_decision", "click_gui_button")
+#: The kinds this op carries live (the same as ROUTES since the install is wired).
+LIVE_KINDS: tuple[str, ...] = ROUTES
 #: The op's name in this module's LIVE_OPS, and as mb_ops numbers and names it.
 OP = "surface"
 OP_NAME = "surface_ops.surface"
@@ -128,6 +127,24 @@ def item_table(cat, tag: str) -> list[SurfaceItem]:
 
 
 # --- resolving an order ----------------------------------------------------------------------------
+
+
+def normalise_args(kind: str, args: dict) -> dict:
+    """``args`` of a press or an alias with the item written as ``item`` (the op's argument): a
+    ``take_decision`` names it ``decision_id``, a ``click_gui_button`` ``gui`` + ``button``. The
+    alias keys are dropped; anything that names no item is left as it is (the encode says why)."""
+    args = dict(args or {})
+    if kind not in (ORDER, *ALIASES):
+        return args
+    try:
+        ident = _item_arg(kind, args)
+    except PressError:
+        return args
+    for key in ("decision_id", "gui", "button"):
+        args.pop(key, None)
+    args["item"] = ident
+    return args
+
 
 
 def _item_arg(kind: str, args: dict) -> str:

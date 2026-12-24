@@ -37,8 +37,13 @@ def installed(tmp_path_factory):
 def test_349_an_offline_install_is_documented_script(installed):
     for text in installed.files.values():
         assert "not generated" not in text, re.findall(r"# op .*not generated.*", text)
+    # The surface op's leaf calls the press tree baked.install_live_for writes next to the op
+    # tables (surface_ops.install, #428); that file's own script is checked in test_surface_ops.
+    from hoi4_harness import surface_ops
+
     checker = mod_docs.check(MOD, extra=list(installed.files.items()),
-                             also_defined=mod_docs.playset_defined(INSTALL))
+                             also_defined=set(mod_docs.playset_defined(INSTALL))
+                             | {surface_ops.press_effect("GER")})
     assert checker.missing == [], checker.missing[:5]
     ops = installed.files[mb_ops.ops_file("GER")]
     for op in range(16, 27):

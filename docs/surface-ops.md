@@ -13,19 +13,19 @@ console.
 | `click_gui_button` | the same; the old `gui` + `button` are still read | Alias of `press` for window and inlay buttons only. |
 
 The three are registered as `hooks.ORDERS` plan orders, so the plan compiles them through the
-same function. The op `surface_ops.surface` is built to carry them live, but `ROUTES` stays empty
-(the three kinds stay Hidden) until the live install calls `surface_ops.install`. Without the press
-tree and the row table a live press cannot encode, and a Live kind would be promised "within a
-second or two" and then fall back to the next launch (#349). When that call is wired:
-- set `ROUTES = LIVE_KINDS`;
-- add a normaliser that writes an alias's old arguments (`decision_id`, `gui` + `button`) as
-  `item` before `mb_ops.order_to_op`, which keeps only the op's argument names.
+same function, and they are Live on the op `surface_ops.surface` (`ROUTES = LIVE_KINDS`):
+- the live install, `baked.install_live_for` (each LLM country's responder runs it), calls
+  `surface_ops.install` right after `mb_ops.install_live`, so the press tree and the row table are
+  in the mod before the first order; a failed install is said in `chat.out` and a press then
+  falls back to the plan;
+- `mb_ops.normalise_order` runs `surface_ops.normalise_args`, which writes an alias's old
+  arguments (`decision_id`, `gui` + `button`) as `item` before `mb_ops.order_to_op`, which
+  keeps only the op's argument names.
 
-Registration happens when `surface_ops` is imported (by `tools.py` and by `mb_ops`' domain scan).
-`baked._order` checks `hooks.ORDERS` first, so a process that compiles a plan before importing
-either one still compiles `take_decision` the old console way. Adding `surface_ops` to
-`hooks.PLUGINS` makes this deterministic; this PR does not touch `hooks.py`. The press tool's
-description lists the country's pressable items (`offer_text`, up to 150 by name).
+`surface_ops` is in `hooks.PLUGINS`, so `hooks.load()` registers the three in any process and
+`baked._order` (which checks `hooks.ORDERS` first) never compiles `take_decision` the old console
+way. The press tool's description lists the country's pressable items (`offer_text`, up to 150 by
+name).
 
 ## What one press runs
 
@@ -89,13 +89,11 @@ Rows that are not live are listed as comments at the top of the file:
 - AI-steered items while the steering patch is absent;
 - targeted decisions whose listed targets are states, which the `tags` table cannot carry.
 
-## Open: wiring and a live game
+## Open: a live game
 
-- Nothing calls `surface_ops.install` yet. The call belongs next to `mb_ops.install_live` in
-  `baked.py` or in 3d's `live_setup`, together with `ROUTES = LIVE_KINDS` and the alias normaliser.
-- To be shown in a running game:
-  - a press of a vanilla decision and of a ROM GUI list-row button logs its `act` line with ok=1;
-  - the cost is charged exactly once: `activate_decision` does not charge it again (unverified,
-    as in `execute.py`);
-  - `activate_targeted_decision` takes `target = var:<TAG>.llmb_sf_target`;
-  - temp variables keep their value inside `for_each_scope_loop`.
+The install is wired (above). To be shown in a running game:
+- a press of a vanilla decision and of a ROM GUI list-row button logs its `act` line with ok=1;
+- the cost is charged exactly once: `activate_decision` does not charge it again (unverified,
+  as in `execute.py`);
+- `activate_targeted_decision` takes `target = var:<TAG>.llmb_sf_target`;
+- temp variables keep their value inside `for_each_scope_loop`.
