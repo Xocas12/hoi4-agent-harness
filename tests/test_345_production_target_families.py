@@ -1,6 +1,6 @@
 """#345 (after #342): production_target takes the derived families of ``duplicate_archetypes``
-(medium_tank_destroyer_chassis, as vanilla GER.txt does) and refuses ship, plane and convoy
-families, which the game's own AI files never steer with the archetype strategy."""
+(medium_tank_destroyer_chassis, as vanilla GER.txt does). Its refusal of ship, plane and convoy
+families was replaced in #412 by hull and role targets (test_412_production_naval_air.py)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hoi4_harness import baked, hooks, production
+from hoi4_harness import baked, production
 from hoi4_harness.identifiers import IdentifierIndex, Playset
 
 BASE = """equipments = {
@@ -75,23 +75,11 @@ def test_345_a_derived_land_family_is_a_family_and_one_target_with_its_equipment
             "id = medium_tank_destroyer_chassis value = 6") in strategy
 
 
-def test_345_a_derived_plane_family_is_known_and_refused_as_a_plane(index):
+def test_345_a_derived_plane_family_is_known_not_a_nonexistent_equipment(index):
+    # #412 reversed the refusal of ship, plane and convoy families: a plane family now names its
+    # role (tests/test_412_production_naval_air.py)
     assert index.equipment_archetype("small_plane_cas_airframe") == "small_plane_cas_airframe"
-    with pytest.raises(hooks.OrderError) as err:
-        _target(index, "small_plane_cas_airframe")
-    text = str(err.value)
-    assert "there is no equipment" not in text
-    assert "steer_production kind=min_factories id=cas" in text
-
-
-@pytest.mark.parametrize("equipment,steer", [("ship_hull_light_1", "screen_ship"),
-                                             ("convoy_1", "convoy"),
-                                             ("small_plane_airframe_1", "fighter"),
-                                             ("CAS_equipment_1", "cas")])
-def test_345_ship_plane_and_convoy_families_are_refused_toward_the_type_steer(index, equipment, steer):
-    with pytest.raises(hooks.OrderError) as err:
-        _target(index, equipment)
-    assert f"steer_production kind=min_factories id={steer}" in str(err.value)
+    assert _target(index, "small_plane_cas_airframe") == ["set_variable = { llmb_pt_cas = 6 }"]
 
 
 def test_345_land_families_and_transport_planes_still_compile(index):
@@ -99,12 +87,3 @@ def test_345_land_families_and_transport_planes_still_compile(index):
         "set_variable = { llmb_pt_medium_tank_chassis = 6 }"]
     assert _target(index, "transport_plane_equipment_1") == [
         "set_variable = { llmb_pt_transport_plane_equipment = 6 }"]
-
-
-def test_345_the_description_offers_no_ship_plane_or_convoy_examples():
-    hooks.load()
-    order = hooks.ORDERS["production_target"]
-    text = order.description + order.parameters["properties"]["equipment"]["description"]
-    for word in ("ship_hull_light_1", "small_plane_airframe_1", "convoy_1", "dockyards for ships"):
-        assert word not in text
-    assert "medium_tank_destroyer_chassis" in text and "steer_production kind=min_factories" in text

@@ -310,7 +310,7 @@ def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
     pages = _rendered_pages(monkeypatch)
     raw = {name: _offered(page) for name, page in pages.items()}
     assert {"spy_mission", "spy_operation", "take_decision"} <= raw["espionage"]
-    assert "steer_air" in raw["air"] and "take_decision" in raw["decisions"]
+    assert "take_decision" in raw["decisions"]
     for name, page in pages.items():
         out = live_routes.filter_levers(page)
         assert _offered(out) == set(), (name, _offered(out))
@@ -318,7 +318,7 @@ def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
     assert "- not while the game runs: spy_mission (no live route)" in spy
     assert "- recruit_operative: recruit as soon as" in spy
     air = live_routes.filter_levers(pages["air"])
-    assert "- set_region_order air_superiority (not while the game runs: steer_air; no live route)" in air
+    assert "- set_region_order air_superiority {region}: the standing order" in air     # #412
     assert "- air_mission {mission, region, level more|much_more|avoid|clear}: raises" in air
     navy = live_routes.filter_levers(pages["navy"])
     assert "- coast_defense {region, level} (not while the game runs: naval_blockade" in navy

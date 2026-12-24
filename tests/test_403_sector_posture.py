@@ -68,12 +68,12 @@ def test_403_filter_levers_drops_a_call_that_is_no_order_kind_channel_on_or_off(
         out = live_routes.filter_levers(page, kinds, live=on)
         assert "set_sector_posture(" not in out and "not an order: set_sector_posture" in out, out
         assert "set_front_order (state, order)" in out
-    bullets = "## Levers\n- made_up_order(x): does things\n- steer_air importance {region}"
+    bullets = "## Levers\n- made_up_order(x): does things\n- naval_blockade {region}"
     off = live_routes.filter_levers(bullets, kinds, live=False)
     assert "made_up_order(" not in off and "not an order: made_up_order" in off
-    assert "- steer_air importance {region}" in off          # hidden kinds stay while channel off
+    assert "- naval_blockade {region}" in off          # hidden kinds stay while channel off
     on = live_routes.filter_levers(bullets, kinds, live=True)
-    assert "steer_air importance" not in on
+    assert "naval_blockade {region}" not in on
     # prose and plain words are untouched
     prose = "Levers: steer_market buy (the AI trades), a word_like thing"
     assert live_routes.filter_levers(prose, kinds, live=False) == prose

@@ -16,7 +16,7 @@ listed by `hoi4-harness actions` (add `--json` for schemas).
 | `design_division_template` | army | Creates a template (a new name; battalions one type per column, up to five support companies; each unit unlocked); free, guarded, marked. Editing is refused (it costs army experience on the screen). Console/inbox |
 | `deploy_divisions` | army | Consumes equipment. Simulator only: a live game does not offer it (the deployment screen is mouse-only) |
 | `set_army_order` | army | Confirmation-gated. Simulator only |
-| `set_air_mission` | air | Simulator only (live: `steer_air`, `set_region_order`) |
+| `set_air_mission` | air | Simulator only (live: `air_mission`, `set_region_order`) |
 | `set_naval_mission` | navy | Simulator only (live: `steer_navy`, `set_region_order`) |
 | `hire_advisor` | politics | Costs political power; guarded by the advisor's own allowed, visible and available blocks, marker-verified |
 | `take_decision` | politics | Console path guarded by the decision's own conditions and cost (`docs/mods.md`) |
@@ -33,7 +33,6 @@ listed by `hoi4-harness actions` (add `--json` for schemas).
 | `steer_market` | steer | How the AI buys and sells equipment on the international market (archetype, seller, trade desire, spend); per-playset blocks |
 | `steer_army` | steer | Which division templates and roles the AI builds, how many divisions, fuel stockpiling and supply trucks and trains |
 | `steer_navy` | steer | Where the AI's navy seeks sea control (a sea region) and whose convoys its raiders hunt; per-playset blocks (`docs/interaction.md`) |
-| `steer_air` | steer | Which strategic region's air war the AI weighs most (`docs/interaction.md`) |
 | `steer_research` | steer | Research one technology first when a slot is free; one `research_tech` block per technology |
 | `send_message` | memory | Single-player chat with the person and other LLM countries; free, never touches the game (`docs/chat.md`) |
 | `set_region_order` | steer | Steers the navy or air force by strategic region (dominate, raid_convoys, avoid, home_base, air_superiority) through the game's own AI; inbox or console (`docs/front-control.md`) |
@@ -65,7 +64,7 @@ listed by `hoi4-harness actions` (add `--json` for schemas).
 | `set_army_execution` | army | Careful, balanced or rush: `shift+s` and a recorded pace button; as above |
 | `release_army` | army | `ctrl+h` with the army selected: its divisions come off the plan; as above |
 
-The four `strategy` verbs are the hybrid vocabulary (`docs/hybrid-control.md`); the `steer` verbs extend it (`set_front_order`, `steer_production`, `steer_intelligence`, `steer_research`, `steer_navy`, `steer_air`, `steer_spending`, `steer_market`, `steer_army`), and `set_ai_directive` also carries diplomacy (`prepare_war`, `declare_war`, `volunteers`, `lend_lease`, `ally`) and intelligence (`spy_on`, `sabotage`, `steal_tech`) intent.
+The four `strategy` verbs are the hybrid vocabulary (`docs/hybrid-control.md`); the `steer` verbs extend it (`set_front_order`, `steer_production`, `steer_intelligence`, `steer_research`, `steer_navy`, `steer_spending`, `steer_market`, `steer_army`), and `set_ai_directive` also carries diplomacy (`prepare_war`, `declare_war`, `volunteers`, `lend_lease`, `ally`) and intelligence (`spy_on`, `sabotage`, `steal_tech`) intent.
 
 ## Design rules
 

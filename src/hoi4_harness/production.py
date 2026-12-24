@@ -18,7 +18,9 @@ player does, with civilian factories over time; nothing is built by script):
 * ``construction_level_target``: ``ai_strategy`` ``building_level_target``, "build this building
   in this state (or province) up to level N", queued before the AI's other construction.
 * ``production_target``: ``ai_strategy`` ``equipment_production_min_factories_archetype``, "keep
-  at least N factories producing this equipment family" (#342). It is how a plan sets its
+  at least N factories producing this equipment family" (#342), for a land family or a ship hull;
+  ``equipment_production_min_factories`` (by equipment type) for a ship or plane role and convoys
+  (#412: ships by hull or role, planes by role). It is how a plan sets its
   production: the AI that runs the country assigns the factories itself and keeps them there.
   A line opened by script (``add_production_line``) is the AI's to keep or not, and in the runs
   measured with ``scripts/contested_report.py`` it removed them within days (CHI 1939: both lines,
@@ -35,14 +37,15 @@ same building and target), and ``clear`` sets it to 0. Strategy types and fields
 Not done, and why: queuing a building directly is ``queue_construction`` (the console planner,
 already an order); reordering or cancelling the queue and editing a production line's factories
 have no effect at all (mouse only); ``build_railway`` builds instantly (no civilian-factory time),
-so it is not used.
+so it is not used. The production view's ``your_actions`` (:data:`SCREEN_ACTIONS`) tells the model,
+for each thing a person does on the production screen, which route it has and what kind.
 """
 
 from __future__ import annotations
 
 import re
 
-from . import hooks, steering
+from . import hooks
 from . import industry_files as files
 from . import industry_save as save
 
@@ -254,6 +257,39 @@ def _line(industry, kind: str, body, mios: dict[str, str], full: bool = False) -
     return out
 
 
+#: What a person does on the production screen, and the route the model has for each (#412):
+#: ``direct`` (an effect with the guards the click has), ``AI steering`` (the AI that runs the
+#: country does it, steered by a strategy) or ``none`` (no effect or strategy reaches it).
+SCREEN_ACTIONS = {
+    "open a line / keep factories on an equipment": (
+        "AI steering: production_target (a land family, a ship hull, or a ship or plane role) "
+        "keeps at least that many factories or dockyards on it; the AI opens the line"),
+    "close a line / take factories off": (
+        "AI steering: production_target clear: true (or a lower number) drops the floor, and "
+        "steer_production kind=equipment level=less lowers the AI's wish for the category; the AI "
+        "closes the line itself"),
+    "line priority (the arrows)": (
+        "none: no effect or strategy sets a line's priority; the AI orders its lines"),
+    "factories on one line (+/-)": (
+        "AI steering: production_target sets the floor for the line's family, hull or role; a "
+        "line's own count has no effect"),
+    "ship and plane mix": (
+        "AI steering: steer_production kind=units (unit_ratio) and production_target on the role"),
+    "which design a line builds": (
+        "AI steering: the AI builds the newest design of the family that is not obsolete "
+        "(design_equipment obsolete_older arranges it, in a launch plan only: its list arguments "
+        "do not fit the live channel); steer_production kind=variant weighs one chassis or "
+        "airframe family against the others"),
+    "licensed production": (
+        "none: a licence is asked for or granted on the diplomacy screen; the AI uses a licence "
+        "it holds when it chooses designs"),
+    "equipment deficits": (
+        "not in the save: the stockpile below is what is in store. The mod's weekly equip line "
+        "(land families only: what the armies need against what they hold) is the brief's "
+        "Equipment gap line where the brief carries it"),
+}
+
+
 @hooks.view("production", "your production lines (design, factories, efficiency, output, MIO), "
                           "licences held and given, equipment stockpile; id=<line id> for one line")
 def production_view(ctx, ident):
@@ -289,6 +325,7 @@ def production_view(ctx, ident):
            "lines": [_line(industry, k.split("_")[0], v, mios) for k, v in lines[:MAX_LINES]],
            "licences_held": held, "licences_given": given,
            "stockpile": dict(ranked[:MAX_STOCK]),
+           "your_actions": dict(SCREEN_ACTIONS),
            "notes": ["output is the line's IC a day (the save's speed) and that over one unit's "
                      "cost; efficiency is the average of the line's factories",
                      "the stockpile is what is in store, not what the army still needs (that is "
@@ -386,68 +423,144 @@ def construction_level_target(args, tag, index):
 MAX_FACTORIES = 300
 #: Equipment ``type`` values of ships, planes and convoys. Across 1.20's common/ai_strategy,
 #: equipment_production_min_factories_archetype is used only on land families, missiles and
-#: transport_plane_equipment; ships, planes and convoys are steered by type
-#: (equipment_production_min_factories id = convoy, 8 uses), which steer_production min_factories
-#: compiles to. small_plane_airframe is the family of fighters, CAS and naval bombers alike.
+#: transport_plane_equipment; planes and convoys are steered by type
+#: (equipment_production_min_factories id = convoy, 8 uses; id = fighter / cas / cv_fighter /
+#: cv_naval_bomber / tactical_bomber / strategic_bomber / scout_plane in ENG.txt and GER.txt).
+#: small_plane_airframe is the family of fighters, CAS and naval bombers alike.
 SEA_AIR_TYPES = frozenset({
     "convoy", "screen_ship", "capital_ship", "submarine", "carrier", "support_ship",
     "fighter", "heavy_fighter", "interceptor", "cas", "tactical_bomber", "strategic_bomber",
     "naval_bomber", "scout_plane", "maritime_patrol_plane", "suicide"})
+#: The ship types whose families are hulls (common/units/equipment/ship_hull_*.txt,
+#: support_ships.txt, repair_ships.txt): a target on a hull keeps factories on that archetype.
+SHIP_TYPES = frozenset({"screen_ship", "capital_ship", "submarine", "carrier", "support_ship"})
+#: The roles a ship, plane or convoy target can name (#412): script_enum_equipment_category's
+#: naval and air entries, plus the carrier-plane ``ai_type`` values of plane_airframes.txt and
+#: x_plane_airframes.txt (vanilla ENG.txt keeps factories on cv_fighter and cv_naval_bomber).
+#: Each compiles to ``equipment_production_min_factories id = <role>``: "at least N factories
+#: (dockyards, for ships) on equipment of that type".
+ROLES = ("convoy", "screen_ship", "capital_ship", "submarine", "carrier", "support_ship",
+         "fighter", "heavy_fighter", "interceptor", "cas", "tactical_bomber", "strategic_bomber",
+         "naval_bomber", "scout_plane", "maritime_patrol_plane", "suicide",
+         "cv_fighter", "cv_cas", "cv_naval_bomber")
+#: Words a model writes for a role. Cruisers are left out on purpose: a light cruiser is a screen
+#: and a heavy-battery cruiser a capital ship (00_ship_modules.txt add_equipment_type), so the
+#: word alone does not say which; name the role, or the hull (ship_hull_cruiser).
+ROLE_ALIASES = {"destroyer": "screen_ship", "destroyers": "screen_ship", "screens": "screen_ship",
+                "light_cruiser": "screen_ship", "heavy_cruiser": "capital_ship",
+                "battleship": "capital_ship", "battleships": "capital_ship",
+                "battlecruiser": "capital_ship", "capital_ships": "capital_ship",
+                "sub": "submarine", "subs": "submarine", "submarines": "submarine",
+                "carriers": "carrier", "aircraft_carrier": "carrier", "convoys": "convoy",
+                "fighters": "fighter", "close_air_support": "cas", "naval_bombers": "naval_bomber",
+                "tactical_bombers": "tactical_bomber", "strategic_bombers": "strategic_bomber",
+                "heavy_fighters": "heavy_fighter", "interceptors": "interceptor",
+                "carrier_fighter": "cv_fighter", "carrier_naval_bomber": "cv_naval_bomber",
+                "carrier_cas": "cv_cas"}
+#: What a target's id is: a land family or a ship hull (the archetype strategy), or a role
+#: (the type strategy).
+FAMILY, HULL, ROLE = "family", "hull", "role"
 
 
 def production_variable(archetype: str) -> str:
+    """The country variable a target sets: one per family, hull or role (their ids never clash:
+    the one archetype named like a role, convoy, is targeted as the role)."""
     return f"llmb_pt_{archetype}"
 
 
-def _family(args, index) -> str:
-    """The equipment family (archetype) an equipment id or a family id names."""
-    ident = str(args.get("equipment") or "").strip()
-    lookup = getattr(index, "equipment_archetype", None)
+def _role_of(family: str, types) -> str | None:
+    """The role a plane or convoy family is built for: its type, ``cv_<type>`` for a carrier
+    airframe (cv_small_plane_airframe is type fighter and ai_type cv_fighter)."""
+    kinds = sorted(t for t in types if t in SEA_AIR_TYPES and t not in SHIP_TYPES)
+    if not kinds:
+        return None
+    if family.startswith("cv_") and f"cv_{kinds[0]}" in ROLES:
+        return f"cv_{kinds[0]}"
+    return kinds[0]
+
+
+def target_id(ident: str, index) -> tuple[str, str]:
+    """``(id, FAMILY | HULL | ROLE)`` of what a production_target names: a land family (or any
+    equipment of it), a ship hull (or any equipment of it), or a ship/plane/convoy role (named, or
+    found from a plane or convoy equipment). Raises OrderError with the reason otherwise."""
+    ident = str(ident or "").strip()
     if not _ID.match(ident):
         raise hooks.OrderError(f"{ident!r} is not an equipment id (e.g. infantry_equipment_1, "
-                               "medium_tank_chassis_2, or a family such as artillery_equipment)")
+                               "medium_tank_chassis_2, ship_hull_light_2, a family such as "
+                               "artillery_equipment, or a role such as fighter or screen_ship)")
+    role = ROLE_ALIASES.get(ident.lower(), ident.lower())
+    if role in ROLES:
+        return role, ROLE
+    lookup = getattr(index, "equipment_archetype", None)
     if lookup is None:
         raise hooks.OrderError("production_target needs the playset's equipment files to find the "
                                "equipment's family, and none were read")
     family = lookup(ident)
+    if not family:
+        # A design's equipment as a save names it: a numbered derived family
+        # (small_plane_cas_airframe_1, docs/world-file-sample) that no file defines.
+        base = re.sub(r"_\d+$", "", ident)
+        family = base if base != ident and lookup(base) == base else None
     if not family or not _ID.match(family):
         raise hooks.OrderError(f"there is no equipment {ident!r} in this playset (ids are those of "
-                               "common/units/equipment, e.g. infantry_equipment_1)")
+                               "common/units/equipment, e.g. infantry_equipment_1, or a role: "
+                               + ", ".join(ROLES) + ")")
     kinds = getattr(index, "equipment_archetype_types", None)
-    sea_air = [t for t in (kinds(family) if kinds else ()) if t in SEA_AIR_TYPES]
-    if sea_air:
-        steer = next((t for t in sea_air if t in steering.EQUIPMENT), None)
-        raise hooks.OrderError(
-            f"{family} is a ship, plane or convoy family ({', '.join(sea_air)}): the game's own AI "
-            "files use this strategy only for land equipment, missiles and transport planes, so "
-            "nothing shows it holds factories on ships, planes or convoys. "
-            + (f"Use steer_production kind=min_factories id={steer} (the AI's own way to keep "
-               "factories on that type), and steer_production kind=units for the mix."
-               if steer else "Use steer_production kind=units for the mix."))
-    return family
+    types = tuple(kinds(family)) if kinds else ()
+    if any(t in SHIP_TYPES for t in types):
+        return family, HULL
+    if any(t in SEA_AIR_TYPES for t in types):
+        found = _role_of(family, types)
+        if found:
+            return found, ROLE
+    return family, FAMILY
+
+
+def _family(args, index) -> str:
+    """The id a production_target sets: the family, hull or role (:func:`target_id`)."""
+    return target_id(args.get("equipment"), index)[0]
+
+
+def target_strategy(ident: str, value: int | None = None) -> str:
+    """The ai_strategy of a target id (``value`` appended when given): the type strategy for a
+    role, the archetype strategy for a land family or a hull."""
+    if ident in ROLES:
+        text = f"type = equipment_production_min_factories id = {ident}"
+    else:
+        text = f"type = equipment_production_min_factories_archetype id = {ident}"
+    return text if value is None else f"{text} value = {value}"
 
 
 @hooks.order("production_target",
-             "Keep at least `factories` military factories producing a land equipment family "
-             "(guns, artillery, support, trucks, tanks and their tank destroyer, SPG and SPAA "
-             "chassis, missiles, transport planes). The game's AI, which runs your production, "
-             "assigns them itself and keeps them there, opening a line if there is none, and builds "
-             "the newest version of the family you have researched (it cannot build what is not "
-             "researched). Name the family or any equipment of it: infantry_equipment_1 and "
-             "infantry_equipment are the same target, as are medium_tank_destroyer_equipment_1 and "
-             "medium_tank_destroyer_chassis. Ships, planes and convoys are refused: steer them with "
-             "steer_production kind=min_factories (id=convoy, cas, fighter, screen_ship, ...) and "
-             "kind=units. It stands until a later production_target "
-             "for the same family replaces it (clear: true drops it). The game does not check how "
-             "many factories you own: keep the sum of your targets below your military factories. "
-             "This is how a plan sets production; use add_production_line only for a one-off line "
-             "(the AI often removes those within days).",
+             "Keep at least `factories` factories producing something, as the production screen's lines do: "
+             "the game's AI, which runs your production, assigns them itself and keeps them there, opening a"
+             " line if there is none, and builds the newest version you have researched (it cannot build "
+             "what is not researched). Name one of: a land equipment family or any equipment of it "
+             "(infantry_equipment_1 and infantry_equipment are the same target; tanks, tank "
+             "destroyer/SPG/SPAA chassis, missiles, transport planes too); a ship hull or any ship of it "
+             "(ship_hull_light, ship_hull_cruiser_2, ship_hull_submarine_1: dockyards on that hull); a ship "
+             "role (screen_ship, capital_ship, submarine, carrier, convoy: dockyards on every hull built for"
+             " it); a plane role (fighter, heavy_fighter, interceptor, cas, tactical_bomber, "
+             "strategic_bomber, naval_bomber, scout_plane, maritime_patrol_plane, cv_fighter, cv_cas, "
+             "cv_naval_bomber), or any plane or airframe, which names its role (CAS_equipment_1 and "
+             "small_plane_cas_airframe_1 are cas, cv_small_plane_airframe_2 is cv_fighter). Ships by hull "
+             "and the cv_cas role are documented for this strategy but not used by the game's own AI files "
+             "(unverified live). It stands until a later production_target for the same id replaces it "
+             "(clear: true drops it). The game does not check how many factories or dockyards you own: keep "
+             "the sum of your targets below them. steer_production kind=min_factories adds to a role target "
+             "(the game adds both); steer_production kind=units sets the mix. This is how a plan sets "
+             "production; add_production_line is only a one-off line (the AI often removes those within "
+             "days).",
              {"type": "object", "properties": {
                  "equipment": {"type": "string", "description": (
-                     "a land equipment id (infantry_equipment_1, medium_tank_chassis_2, "
-                     "medium_tank_destroyer_equipment_1, artillery_equipment_1) or its family "
-                     "(infantry_equipment, medium_tank_chassis, medium_tank_destroyer_chassis)")},
-                 "factories": {"type": "integer", "minimum": 1, "maximum": MAX_FACTORIES},
+                     "a land equipment id or family (infantry_equipment_1, medium_tank_chassis_2, "
+                     "medium_tank_destroyer_chassis), a ship hull or a ship of it "
+                     "(ship_hull_light, ship_hull_heavy_2), a ship or plane role (screen_ship, "
+                     "submarine, convoy, fighter, cas, naval_bomber, cv_fighter), or a plane or "
+                     "airframe id (CAS_equipment_1, small_plane_cas_airframe_1), which names its role")},
+                 "factories": {"type": "integer", "minimum": 1, "maximum": MAX_FACTORIES,
+                               "description": "military factories, or dockyards for ships and "
+                                              "convoys"},
                  "clear": {"type": "boolean"}},
               "required": ["equipment"]})
 def production_target(args, tag, index):
@@ -528,10 +641,21 @@ def _bands(tag: str, variable: str, block: str, strategy: str, edges: list[int])
 
 
 def live_families(index) -> list[str]:
-    """The land equipment families production_target can name (mb_ops' prod.families table)."""
-    from .mb_ops import _land_families
-
-    return sorted(_land_families(index))
+    """Every id production_target can set (mb_ops' prod.families table, and the bands): the land
+    families, the ship hulls and the ship/plane/convoy roles (#412), sorted."""
+    try:
+        families = set(index.equipment_archetypes())
+    except Exception:  # noqa: BLE001 - no equipment files read: the roles still stand
+        families = set()
+    kinds = getattr(index, "equipment_archetype_types", None)
+    out = set(ROLES)
+    for family in families:
+        if not _ID.match(family):
+            continue
+        types = tuple(kinds(family)) if kinds else ()
+        if any(t in SHIP_TYPES for t in types) or not any(t in SEA_AIR_TYPES for t in types):
+            out.add(family)
+    return sorted(out)
 
 
 #: The state buildings a live country gets bands for, by their ``common/buildings`` ids (the ids
@@ -565,7 +689,7 @@ def band_text(index, tag: str, plan: dict) -> list[str]:
     edges = band_edges(BAND_EDGES, exact_pt)
     for family in live_families(index):
         out += _bands(tag, production_variable(family), f"llmb_{tag}_pt_{family}",
-                      f"type = equipment_production_min_factories_archetype id = {family}", edges)
+                      target_strategy(family), edges)
     edges = band_edges(BUILDING_EDGES, exact_bt)
     for building in live_buildings(index, plan):
         out += _bands(tag, target_variable(building), f"llmb_{tag}_bt_{building}",
@@ -608,7 +732,7 @@ def strategies(index, tag, plan, refused):
     for name, building, value, location in targets:
         if name == "production_target":
             variable, block = production_variable(building), f"llmb_{tag}_pt_{building}_{value}"
-            strategy = f"type = equipment_production_min_factories_archetype id = {building} value = {value}"
+            strategy = target_strategy(building, value)
         elif name == "construction_target":
             variable, block = target_variable(building), f"llmb_{tag}_bt_{building}_{value}"
             strategy = f"type = building_target id = {building} value = {value}"

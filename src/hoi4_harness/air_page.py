@@ -199,7 +199,8 @@ def render(ctx) -> str:
             "in your AI's air plan (or keeps planes out); the AI flies what the region calls for "
             "with the planes that suit it and re-plans every 4 days. Reaches the game within the "
             "hour through the live channel.",
-            "- steer_air importance {region}; set_region_order air_superiority",
+            "- set_region_order air_superiority {region}: the standing order for the same region "
+            "weight as air_mission much_more",
             "- steer_production units / air_balance: the plane mix; steer_spending air_xp",
             "- not reachable: one wing's mission or base by hand (the AI re-plans them), aces "
             "(the game assigns them)"]

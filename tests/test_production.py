@@ -386,6 +386,12 @@ def test_production_view(game):
     assert "error" in production.production_view(_ctx(game), "999")
 
 
+def test_412_the_production_view_says_which_route_each_screen_action_has(game):
+    out = production.production_view(_ctx(game), None)
+    assert out["your_actions"] == production.SCREEN_ACTIONS
+    assert out["your_actions"]["line priority (the arrows)"].startswith("none")
+
+
 def test_views_without_a_save(game):
     ctx = hooks.ViewContext(game.index, "SOV", "GER", None, None)
     assert "error" in production.construction_view(ctx, None)

@@ -51,8 +51,10 @@ mailbox op (``LIVE_OPS``) both reach the game within the hour; each prints an
 The world-tree pages are navy_page.py and air_page.py.
 
 Not duplicated here: naval_dominance, naval_convoy_raid_region, naval_avoid_region,
-strike_force_home_base and strategic_air_importance as such (set_region_order, steer_navy,
-steer_air), ``invade`` (set_ai_directive invade).
+strike_force_home_base and strategic_air_importance as such (set_region_order, steer_navy),
+``invade`` (set_ai_directive invade). There is no separate region steer for the air
+(``steer_air`` was removed as a duplicate of air_mission, #412): steering.py's ``air`` area holds
+the importance blocks air_mission sets.
 """
 
 from __future__ import annotations

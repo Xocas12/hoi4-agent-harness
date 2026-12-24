@@ -40,10 +40,6 @@ _PER_TAG = "it needs a per-country table that is not built yet"
 #: defines ``LIVE_OPS`` with ``order=`` (or ``routes=``) makes its kinds live without editing this
 #: file. A derived Live route wins over an entry here.
 HIDDEN: dict[str, Hidden] = {
-    # op 16 (steer) leaves it out: its one kind (importance) is region-sourced, which op 16's
-    # table leaves out
-    "steer_air": Hidden("a region steer has no live table; air_mission (or set_region_order "
-                        "air_superiority) sets the same strategic_air_importance live"),
     # always hidden while live
     "design_equipment": Hidden(_LIST_ARGS),
     "edit_template": Hidden(_LIST_ARGS),
@@ -153,8 +149,8 @@ def route(kind: str) -> Live | Hidden:
 
 
 #: Steer kinds op 16 does not carry (their ids are regions: mb_ops.live_tables leaves them out of
-#: steer.pairs), with the live order that sets the same strategy. steer_air has no other kind, so
-#: it is Hidden as a whole (ROUTES).
+#: steer.pairs), with the live order that sets the same strategy. (The air region weight has no
+#: steer kind: air_mission is its order, #412.)
 REGION_STEERS = {
     ("steer_navy", "dominance"): "set_region_order (order dominate, a sea region)",
 }
