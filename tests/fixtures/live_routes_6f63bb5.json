@@ -103,6 +103,10 @@
   [
    107,
    "espionage.recruit_operative"
+  ],
+  [
+   115,
+   "surface_probe.surface_probe"
   ]
  ],
  "routes": {
