@@ -197,9 +197,10 @@ def gate(kind: str, row: int) -> str:
     """The five modifiers added at the end of one entry's weight block (one line, leading
     space). Weight blocks apply their modifiers in order, so the gate, last, acts on the
     game's own weight."""
-    var = variable(kind, row)
-    scope = KIND_SPECS[kind].scope
+    return _gate_text(variable(kind, row), KIND_SPECS[kind].scope)
 
+
+def _gate_text(var: str, scope: str) -> str:
     def check(test: str) -> str:
         inner = f"check_variable = {{ {var} {test} }}"
         return f"{scope} = {{ {inner} }}" if scope else inner
@@ -212,10 +213,9 @@ def gate(kind: str, row: int) -> str:
 
 
 #: One inserted gate, exactly (the fidelity tests remove these and compare with the original).
-GATE_RE = re.compile(
-    r" modifier = \{ factor = 0 (?:(?:FROM|ROOT) = \{ )?check_variable = \{ llmb_w_[a-z]+_\d+ = 1 \}"
-    r"(?: \})? \}(?: modifier = \{ (?:add|factor) = \d+ (?:(?:FROM|ROOT) = \{ )?check_variable = "
-    r"\{ llmb_w_[a-z]+_\d+ > \d \}(?: \})? \}){4}")
+GATE_RE = re.compile("|".join(
+    "(?:" + re.escape(_gate_text("VAR", scope)).replace("VAR", r"llmb_w_[a-z]+_\d+") + ")"
+    for scope in sorted({spec.scope for spec in KIND_SPECS.values()})))
 
 
 # --- reading the files -----------------------------------------------------------------------
