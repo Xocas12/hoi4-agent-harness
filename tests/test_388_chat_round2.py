@@ -176,7 +176,8 @@ def test_388_the_war_ledger_says_how_each_war_began():
     text = p.war_text()
     assert "POL (since 1939-08-30, 14 months ago, you declared war on them)" in text
     assert "ENG (since 1939-08-30, 14 months ago, your side is the attacker)" in text
-    assert "GRE (since 1940-10-08, 4 weeks ago, your side is the attacker)" in text
+    # ITA declared on GRE the day before GER came in: GER joined Italy's war (#410).
+    assert "GRE (since 1940-10-08, 4 weeks ago, you joined ITA's war on them" in text
     assert "don't say who started it" in text
 
 

@@ -246,6 +246,8 @@ class TurnResult:
     timed_out: bool = False
     error: str = ""
     queued_plan: bool = False
+    #: A speak turn's lines held back because the person is owed an answer (rehearsal 7).
+    held: bool = False
 
 
 #: #371: on 12-18 GER told the person Britain had not joined, Poland was still being mopped up and
@@ -545,6 +547,8 @@ class Responder:
         #: Chat turns that got no answer in a row, and when the next try may run (RETRY_S).
         self._chat_fails = 0
         self._chat_retry_at = float("-inf")
+        #: Tries in a row that sent the person nothing, by their oldest owed line's id.
+        self._person_tries: dict[int, int] = {}
         self._warm_at = float("-inf")
         #: News since the last speak turn and key events waiting for one, as (game date, text)
         #: pairs (#362): they age out against the log's date.
@@ -1232,7 +1236,8 @@ class Responder:
         if world:
             war = "\n\n".join(t for t in (war, world) if t)
         # Every tag with the game's name at its first mention (rehearsal 7: "rng", "sikkim").
-        names = self._tag_names()
+        tag_names = getattr(self, "_tag_names", None)
+        names = tag_names() if tag_names is not None else {}
         if war and names:
             war = world_news.label_tags(war, names, self.tag) + "\n" + world_news.NAMES_RULE
         if world:
@@ -1306,9 +1311,8 @@ class Responder:
         party (world_news.tag_names). Rebuilt when the save changes."""
         tree = getattr(self.sight, "tree", None) if self.sight is not None else None
         public = getattr(tree, "_public", None)
-        key = id(public)
         cached = getattr(self, "_names_cache", None)
-        if cached is not None and cached[0] == key:
+        if cached is not None and cached[0] is public:
             return cached[1]
         try:
             game_dir = getattr(tree, "game_dir", None)
@@ -1326,12 +1330,14 @@ class Responder:
                 raw = read_names(game_dir)
             parties = getattr(self, "_parties", None)
             if parties is None:
-                parties = self._parties = world_news.history_parties(game_dir)
+                parties = world_news.history_parties(game_dir)
+                if game_dir is not None:
+                    self._parties = parties
             names = world_news.tag_names(raw or {}, parties, public)
         except Exception as exc:  # noqa: BLE001 - a name is a help, never a blocker
             self._log(f"responder {self.tag}: country names: {type(exc).__name__}: {exc}")
             names = {}
-        self._names_cache = (key, names)
+        self._names_cache = (public, names)
         return names
 
     def _world_text(self) -> str:
@@ -1561,8 +1567,8 @@ class Responder:
 
     def _missed(self, waking, sent) -> list:
         """The person's lines (``_questions``) that the lines ``sent`` to the person leave
-        unanswered: a line that names a country no sent line names, or, past what the sent lines
-        can answer one each, the oldest of those that name none. [] when nothing is owed."""
+        unanswered: a line that names a country no sent line names (all of them when nothing was
+        sent). [] when nothing is owed."""
         asked = self._questions([m for m in waking or () if m.frm == "person"])
         texts = [s.message.text for s in sent or () if s.message.to == "person"]
         if not asked:
@@ -1571,16 +1577,12 @@ class Responder:
             return asked
         said = " ".join(texts)
         named = set(chat_facts.named_tags(said, self.tag))
-        missed, plain = [], []
-        for m in asked:
-            tags = chat_facts.named_tags(m.text or "", self.tag)
-            if tags and not named & set(tags):
-                missed.append(m)
-            elif not tags:
-                plain.append(m)
-        spare = max(0, len(texts) - (len(asked) - len(missed) - len(plain)))
-        missed += plain[:max(0, len(plain) - spare)]
-        return sorted(missed, key=lambda m: m.id)
+        if re.search(r"\b(?:us|u\.s\.?|states)\b", said, re.I):
+            named.add("USA")
+        # Only a line that names a country can be told apart: "hey" or "you there?" beside a
+        # question is answered by the answer to it (PR #411 review).
+        return [m for m in asked if (tags := chat_facts.named_tags(m.text or "", self.tag))
+                and not named & set(tags)]
 
     def _honest(self, line, n: int = 0) -> str:
         """A short honest answer for a line the models could not answer in time: no claim, no
@@ -1877,6 +1879,19 @@ class Responder:
             return result
         self._mark_read("speak")
         answer = _parse_answer(reply) or {"messages": [], "wants_plan_change": False}
+        if answer.get("messages") and self._person_owed():
+            # Rehearsal 7 (12-24): a speak turn that began two seconds before "whats italy up to
+            # lately?" posted "did a quick check on who's at war with who..." to the person while
+            # the question went unanswered, and another went to global while "what happened
+            # with yugoslavia?" waited. An own line never goes out ahead of an owed answer; the
+            # key events it was for wait for the next turn.
+            for item in answer["messages"]:
+                if isinstance(item, dict):
+                    self._log(f"responder {self.tag}: speak line held (the person's line is owed an "
+                              f"answer first): to {item.get('to')}: {str(item.get('text') or '')[:120]}")
+            self._keep_reserved(reserved)
+            result.held = True
+            return result
         # What the turn showed: the tree's facts, the reasons and the news (chat_facts.py).
         facts = self._facts.get("speak")
         if facts is not None:
@@ -1958,16 +1973,6 @@ class Responder:
         from .chat import _norm
 
         replies = {_norm(str(p)) for p in replies_to or ()}
-        if messages and "person" not in replies and self._person_owed():
-            # Rehearsal 7 (12-24): a speak turn that began two seconds before "whats italy up to
-            # lately?" posted "did a quick check on who's at war with who..." to the person while
-            # the question went unanswered, and another went to global while "what happened
-            # with yugoslavia?" waited. An own line never goes out ahead of an owed answer.
-            for item in messages:
-                if isinstance(item, dict):
-                    self._log(f"responder {self.tag}: held (the person's line is owed an answer "
-                              f"first): to {item.get('to')}: {str(item.get('text') or '')[:120]}")
-            return [], []
         clean, voiced = [], []
         recent = self._own_recent()
         for item in messages or []:
@@ -2183,14 +2188,18 @@ class Responder:
         refused_person = ("person" in senders
                           and not any(s.message.to == "person" for s in result.sent)
                           and any(r.to == "person" for r in result.refused))
-        if ((answer is None and not result.sent) or refused_person) and "person" in senders \
-                and self._chat_fails + 1 >= HONEST_AFTER:
+        owed_id = min((m.id for m in waking or () if m.frm == "person"), default=None)
+        if ((answer is None and not result.sent) or refused_person) and owed_id is not None \
+                and self._person_tries.get(owed_id, 0) + 1 >= HONEST_AFTER:
             # Rehearsal 7 (12-24): two questions were never answered after a chat and a quick
             # timeout each. The second try that gets nothing answers each owed line honestly.
             result.sent += self._send_honest(self._questions(
                 [m for m in waking or () if m.frm == "person"]), reply_ids)
             refused_person = False
         if (answer is None and not result.sent) or refused_person:
+            if owed_id is not None:
+                # Counted per person line, not shared with other senders' failures (PR #411 review).
+                self._person_tries = {owed_id: self._person_tries.get(owed_id, 0) + 1}
             self._chat_fails += 1
             what = "answer refused" if refused_person else "no answer"
             if self._chat_fails < REPLY_TRIES:
@@ -2206,6 +2215,7 @@ class Responder:
                       f"{REPLY_TRIES} tries; marked read")
         self._chat_fails = 0
         self._chat_retry_at = float("-inf")
+        self._person_tries = {}
         self.chat.mark_seen()
         waited, turn_s = self._waited(waking), round(time.monotonic() - began, 1)
         for sent in result.sent:
@@ -2235,9 +2245,6 @@ class Responder:
                                          focus=focus, reply_ids=reply_ids)
         result.sent += sent
         result.refused += refused
-        still = self._missed(missed, sent)
-        if still:
-            result.sent += self._send_honest(still, reply_ids)
 
     def _send_honest(self, lines, reply_ids) -> list:
         """An honest short line to the person for each of ``lines`` (``_honest``)."""

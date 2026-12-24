@@ -718,13 +718,18 @@ class Perception:
                 many = 's' if len(states) > 1 else ''
                 if self.ledger.pair_at_war(frm, to):
                     text = f"{to} took {len(states)} state{many} from {frm}: {_list(states)}"
+                elif not (self._on_our_side(frm) and self._on_our_side(to)):
+                    # Neither a war nor two of our own side: the log cannot say which (a war that
+                    # began before it, a peace conference), so it says neither (PR #411 review:
+                    # JAP and CHI read as "not at war").
+                    text = f"{len(states)} state{many} went from {frm} to {to}: {_list(states)}"
                 else:
                     # Rehearsal 7 (12-24): ITA handed BUL four of BUL's own states, two allies of
                     # GER, and GER told the person "they've already taken four states off italy",
                     # then confirmed "bulgaria's been fighting italy". No war, no taking.
                     text = (f"{frm} handed {len(states)} state{many} over to {to}: {_list(states)} "
-                            f"({frm} and {to} are not at war: a handover, a deal or an award, "
-                            "not a battle)")
+                            f"({frm} and {to} are both on your side, not at war: a handover, a deal "
+                            "or an award, not a battle)")
                 filed.append(("wake", Alert("control", WAKE, me, text, iso,
                                             f"ctl|{frm}|{to}|{_ids(states)}")))
             filed += events
@@ -844,6 +849,16 @@ class Perception:
     def world_text(self, today: str | None = None) -> str:
         """The World news section for a prompt (world_news.py); '' while there is none."""
         return self.world.text(today or max(self.ledger.day, self.world.day) or None)
+
+    def _on_our_side(self, tag: str) -> bool:
+        """``tag`` is us, fights our enemies, or is in our faction (as the lines told it)."""
+        if tag == self.tag or tag in getattr(self.ledger, "allies", {}):
+            return True
+        try:
+            lead = self.world._lead(self.tag)
+            return bool(lead) and self.world._lead(tag) == lead
+        except (AttributeError, TypeError):
+            return False
 
     def _world_text(self, raw: bytes) -> None:
         try:

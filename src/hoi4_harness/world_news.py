@@ -93,8 +93,11 @@ R_WAR_MAJOR, R_FACTION, R_TREATY, R_GOVERNMENT, R_NEWS, R_OWN = 0, 1, 2, 3, 4, 5
 #: Game days an item stays, by rank: then it is old news.
 #: Rehearsal 7 (12-24): news windows were kept 60 days, so the Second Vienna Award (1940-07-23),
 #: the Treaty of Craiova (07-28) and Bessarabia ceded (10-08) were gone when the person asked who got
-#: Romania's land on 12-16, and GER said "nothing says romania lost land". A year, like a war.
-KEEP_DAYS = {R_WAR_MAJOR: 365, R_FACTION: 365, R_TREATY: 180, R_GOVERNMENT: 90, R_NEWS: 365, R_OWN: 45}
+#: Romania's land on 12-16, and GER said "nothing says romania lost land": NEWS_KEEP_DAYS below.
+KEEP_DAYS = {R_WAR_MAJOR: 365, R_FACTION: 365, R_TREATY: 180, R_GOVERNMENT: 90, R_NEWS: 60, R_OWN: 45}
+#: A World News window itself is kept this long, whatever its rank (others' lend-lease, also R_NEWS,
+#: stays churn at 60 days).
+NEWS_KEEP_DAYS = 365
 #: What a counted kind is called in the "+N more" line.
 KIND_NAMES = {
     "war": "wars", "faction": "faction changes", "peace": "peace conferences",
@@ -141,7 +144,7 @@ _DIPLO_RANK = {"treaty": R_TREATY, "access": R_GOVERNMENT, "faction": R_FACTION,
 SAME_SIDE = ("{a} and {b} are on the same side now (allies or co-belligerents against a common "
              "enemy; the game counts them as at peace with each other)")
 #: States going to their owner between two countries not at war (rehearsal 7).
-HANDED = ("{frm} handed {n} state{s} over to {to} ({to}'s own now; {frm} and {to} are not at war: "
+HANDED = ("{frm} handed {n} state{s} over to {to} ({to}'s own now; no war between them in the log: "
           "a handover, a deal or an award, not a battle)")
 
 
@@ -539,6 +542,8 @@ class WorldNews:
         self._xfer: dict[str, set[str]] = {}
         #: (from, to) of states moving between two other countries -> the last day (``_flow``).
         self._flows: dict[tuple[str, str], str] = {}
+        #: Pairs whose states moved both ways: a front the log never declared (``_flow``).
+        self._fronts: set[frozenset] = set()
 
     def _events(self):
         if self.events is None and self.events_fn is not None:
@@ -757,7 +762,7 @@ class WorldNews:
                 continue
             self._conf_item(conf)
             return
-        if frozenset((frm, to)) in self._wars:
+        if frozenset((frm, to)) in self._wars or frozenset((frm, to)) in self._fronts:
             return
         for it in self.items.values():
             if it.key.startswith(f"xfer|{frm}|{to}|") and abs(_days(it.day, day)) <= SAME_DAYS:
@@ -779,10 +784,13 @@ class WorldNews:
         back = self._flows.get((to, frm))
         if back is None or abs(_days(back, day)) > FRONT_DAYS:
             return
+        if self._find_conf(frm, day) is not None or self._find_conf(to, day) is not None:
+            return                          # a peace conference moves states both ways
         pair = frozenset((frm, to))
-        if pair in self._wars:
+        if pair in self._fronts:
             return
-        self._wars.add(pair)
+        # Its own set, not ``_wars``: a guess must not mute pacts or make allies (review).
+        self._fronts.add(pair)
         for key in [k for k in self.items if k.startswith((f"xfer|{frm}|{to}|", f"xfer|{to}|{frm}|"))]:
             del self.items[key]
             self._xfer.pop(key, None)
@@ -898,7 +906,7 @@ class WorldNews:
     def _expire(self) -> None:
         if self.day:
             old = [k for k, it in self.items.items() if it.day and not self._standing(it)
-                   and _days(it.day, self.day) > KEEP_DAYS.get(it.rank, 60)]
+                   and _days(it.day, self.day) > _keep(it)]
             for k in old:
                 del self.items[k]
                 self._confs.pop(k, None)
@@ -917,7 +925,7 @@ class WorldNews:
         with self._lock:
             items = [it for it in self.items.values() if it.kind not in LEDGER_KINDS
                      and (self._standing(it) or not (
-                         today and it.day and _days(it.day, today) > KEEP_DAYS.get(it.rank, 60)))]
+                         today and it.day and _days(it.day, today) > _keep(it)))]
         return sorted(items, key=lambda it: (it.rank, _neg(it.day), it.text))
 
     def text(self, today: str | None = None, shown: int = SHOWN) -> str:
@@ -1016,13 +1024,17 @@ class WorldNews:
             new = [it for it in hits if it.key not in shown]
             out += [self._row(it, today) for it in new[:per_tag]]
             shown.update(it.key for it in new[:per_tag])
-            if not hits and blind:
+            if blind and not any(it.kind == "news" for it in hits):
+                # Rehearsal 7: a handover item for HUN is a hit, and the Second Vienna Award window
+                # (no country in its title) must still be offered.
                 rest = [it for it in blind[:per_tag] if it.key not in shown]
-                out.append(f"- {tag}: no item names it, but "
+                out.append(f"- {tag}: {'no item names it, but ' if not hits else 'and '}"
                            + ("these news windows don't say whose they are:" if rest else
                               "the news windows above that don't say whose they are may be about it"))
                 out += [self._row(it, today) for it in rest]
                 shown.update(it.key for it in rest)
+                if hits and len(new) > per_tag:
+                    out.append(f"- {tag}: +{len(new) - per_tag} older")
             elif not hits:
                 out.append(f"- {tag}: nothing in the World news names it (see the State of the war)")
             elif not new:
@@ -1044,6 +1056,11 @@ _ASK_STOP = frozenset(
 #: The peace plugin's note (peace.peace_news), raw tags.
 _PEACE_NOTE = re.compile(r"^peace conference (?P<what>began|ended|is about to begin): "
                          r"(?P<a>[A-Z][A-Z0-9]{2}) \(a winner\) and (?P<b>[A-Z][A-Z0-9]{2}) \(a loser\)$")
+
+
+def _keep(it: Item) -> int:
+    """Game days ``it`` stays: a World News window NEWS_KEEP_DAYS, the rest by rank (KEEP_DAYS)."""
+    return NEWS_KEEP_DAYS if it.kind == "news" else KEEP_DAYS.get(it.rank, 60)
 
 
 def _conference_part(it: Item) -> bool:

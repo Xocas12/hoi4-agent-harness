@@ -295,8 +295,9 @@ def _clauses(sentence: str) -> tuple[list[str], list[str]]:
 #: when ITA had handed BUL four of BUL's own states and the two were never at war.
 _PAIR = re.compile(
     r"\b(?:fight(?:ing|s)?|fought|at war with|(?:been )?in it against|went to war with|"
-    r"(?:took|taken|taking|take|takes|grabbed|grabbing|got|getting)\s+(?:\w+\s+){0,3}?"
-    r"(?:states?|land|territory|provinces?|bits?|chunks?|pieces?)\s+(?:off|from)(?:\s+of)?)\s+",
+    # "off", not "from": "hungary got a chunk of land from romania" is how a handover is told.
+    r"(?:took|taken|taking|take|takes|grabbed|grabbing)\s+(?:\w+\s+){0,3}?"
+    r"(?:states?|land|territory|provinces?|bits?|chunks?|pieces?)\s+off(?:\s+of)?)\s+",
     re.I)
 #: A facts event that backs a war between two countries: it names both and says war, not a handover.
 _PAIR_BACK = re.compile(r"\bwar\b|declar|fighting|\btook\b|attack|capitulated to", re.I)
@@ -304,16 +305,32 @@ _PAIR_NOT = re.compile(r"handed|not at war|same side|transfer", re.I)
 
 
 def _pair_backed(a: str, b: str, facts_lines: list[str]) -> bool:
-    def named(tag: str, seg: str) -> bool:
-        return bool(re.search(rf"\b{tag}\b", seg)) or any(_pattern(n).search(seg) for n in NAMES.get(tag, ()))
-
-    return any(_PAIR_BACK.search(seg) and not _PAIR_NOT.search(seg) and named(a, seg) and named(b, seg)
+    return any(_PAIR_BACK.search(seg) and not _PAIR_NOT.search(seg) and _named(a, seg) and _named(b, seg)
                for line in facts_lines for seg in _segments(line))
+
+
+def _named(tag: str, text: str) -> bool:
+    return bool(re.search(rf"\b{tag}\b", text)) or any(_pattern(n).search(text) for n in NAMES.get(tag, ()))
+
+
+def _pair_contrary(a: str, b: str, facts_lines: list[str]) -> bool:
+    """``facts_lines`` show ``a`` and ``b`` not at war: an event naming both says a handover or
+    one side, both are listed as fighting our enemies, or both joined our faction. Without such a
+    line a war between them is not checked: one the log never declared (JAP and CHI) is real
+    (PR #411 review: "britain is at war with italy in africa" was sent back)."""
+    for line in facts_lines:
+        if line.lstrip("- ").startswith("Also fighting your enemies") and _named(a, line) and _named(b, line):
+            return True
+        if any(_PAIR_NOT.search(seg) and _named(a, seg) and _named(b, seg) for seg in _segments(line)):
+            return True
+    joined = [seg for line in facts_lines for seg in _segments(line) if "joined your faction" in seg]
+    return any(_named(a, seg) for seg in joined) and any(_named(b, seg) for seg in joined)
 
 
 def _pair_claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
     """(the second country as written, "pair") for each "X fighting / took states off Y" of
-    ``sentence`` between two other countries that no event of ``facts_lines`` shows at war. X is
+    ``sentence`` between two other countries that ``facts_lines`` show not at war
+    (``_pair_contrary``) and no event of them shows at war. X is
     the last country named before the verb in the sentence (a "they" after "bulgaria joined my
     side and"), Y the first after it; our own fights are not checked here."""
     out = []
@@ -331,7 +348,9 @@ def _pair_claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[s
         between = lead[last:]
         if not subject or not obj or (_US.search(between) and not re.search(r"\bthey\b", between, re.I)):
             continue
-        if not any(_pair_backed(x, y, facts_lines) for x in subject for y in obj if x != y):
+        pairs = [(x, y) for x in subject for y in obj if x != y]
+        if pairs and not any(_pair_backed(x, y, facts_lines) for x, y in pairs) \
+                and any(_pair_contrary(x, y, facts_lines) for x, y in pairs):
             out.append((sentence[after[0][0]:after[0][1]], "pair"))
     return out
 

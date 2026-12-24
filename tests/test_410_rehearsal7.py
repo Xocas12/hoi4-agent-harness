@@ -193,16 +193,48 @@ def test_410_missed_names_the_question_the_answer_left_out(tmp_path, monkeypatch
 
 
 def test_410_an_own_line_waits_while_the_person_is_owed_an_answer(tmp_path, monkeypatch):
-    """#57 "so is it december there, japan do anything crazy?" got #58, an own line, first."""
+    """#57 "so is it december there, japan do anything crazy?" got #58, an own line, first. The
+    key event the speak turn was for waits for the next one; a reply still goes out."""
+    def script(text, session, **_):
+        return {"messages": [{"to": "person", "text": YOU_LOT}], "wants_plan_change": False}
+
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, script)
+    news.set("1941-12-10")
+    ger.tick()
+    w.log.post("person", "GER", "so is it december there, japan do anything crazy?", "1941-12-10")
+    key = ("war", "1941-12-10")
+    out = ger.speak_turn(["key event"], reserved=[key])
+    assert out.held and out.sent == [] and key in ger._returned_key
+    assert YOU_LOT not in [t for _to, t in _sent(w)]
+    sent, _ = ger._send_own([{"to": "person", "text": "yeah it's december here, 11th."}], ["person"],
+                            reply_ids={"person": w.log.messages()[-1].id})
+    assert [s.message.to for s in sent] == ["person"]
+
+
+def test_410_a_reply_to_another_country_is_not_held_by_the_persons_line(tmp_path, monkeypatch):
+    """PR #411 review: the hold is for own lines only; a chat turn's answer to ITA goes out."""
     w, clock, news, ger = _ger(tmp_path, monkeypatch, lambda *a, **k: {"messages": []})
     news.set("1941-12-10")
     ger.tick()
     w.log.post("person", "GER", "so is it december there, japan do anything crazy?", "1941-12-10")
-    sent, refused = ger._send_own([{"to": "person", "text": YOU_LOT}], (), reply_ids={})
-    assert sent == [] and refused == []
-    sent, _ = ger._send_own([{"to": "person", "text": "yeah it's december here, 11th."}], ["person"],
-                            reply_ids={"person": w.log.messages()[-1].id})
-    assert [s.message.to for s in sent] == ["person"]
+    sent, _ = ger._send_own([{"to": "ITA", "text": "holding the line east, you?"}], ["ITA"],
+                            reply_ids={"ITA": 1})
+    assert [s.message.to for s in sent] == ["ITA"]
+
+
+def test_410_missed_ignores_lines_that_name_no_country(tmp_path, monkeypatch):
+    """PR #411 review: "hey" beside a question, and "us" for the Americans."""
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, lambda *a, **k: {"messages": []})
+    a = w.log.post("person", "GER", "hey", "1941-01-01")
+    b = w.log.post("person", "GER", "how's the war going?", "1941-01-01")
+    c = w.log.post("person", "GER", "whats up with the brits?", "1941-01-01")
+    d = w.log.post("person", "GER", "and the americans?", "1941-01-01")
+    reply = w.log.post("GER", "person", "england's quiet, us still neutral", "1941-01-02", reply_to=d.id)
+
+    class S:
+        message = reply
+
+    assert ger._missed([a, b, c, d], [S]) == []
 
 
 # --- 2: a handover between allies is not a war ------------------------------------------------------
@@ -212,12 +244,12 @@ def test_410_ita_handing_bul_its_states_reads_as_a_handover_not_taking():
     p = _replay("1941-08-05")
     text = p.world_text("1941-08-05")
     assert "ITA handed 4 states over to BUL" in text, text
-    assert "ITA and BUL are not at war" in text
+    assert "no war between them in the log" in text
     assert not re.search(r"BUL took \d+ states? from ITA", text)
 
 
 def test_410_the_perception_alert_for_a_handover_says_handed():
-    p = P.Perception(None, "GER")
+    p = _replay("1941-07-20")                                 # BUL and ITA both fight our enemies
     p.set_interest(lambda: {"GER", "BUL", "ITA"})
     stamp = "[20:19:30][1941.07.21.01]: "
     alerts = p.feed([stamp + f"LLMB|v5|ctl|state={s}|to=BUL|from=ITA|owner=BUL"
@@ -225,6 +257,16 @@ def test_410_the_perception_alert_for_a_handover_says_handed():
     texts = [a.text for a in alerts]
     assert any(t.startswith("ITA handed 4 states over to BUL") for t in texts), texts
     assert not any("BUL took" in t for t in texts)
+
+
+def test_410_a_move_between_countries_not_known_on_one_side_is_worded_neutrally():
+    """PR #411 review: JAP and CHI, at war since before the log, must not read "not at war"."""
+    p = P.Perception(None, "GER")
+    p.set_interest(lambda: {"GER", "JAP", "CHI"})
+    alerts = p.feed(["[20:00:00][1940.06.11.01]: LLMB|v5|ctl|state=600|to=CHI|from=JAP|owner=CHI"])
+    texts = [a.text for a in alerts]
+    assert any(t.startswith("1 state went from JAP to CHI") for t in texts), texts
+    assert not any("not at war" in t or "took" in t for t in texts)
 
 
 def test_410_the_fact_guard_stops_taken_states_off_and_fighting_without_a_war():
@@ -269,7 +311,8 @@ def test_410_romanias_losses_are_in_the_news_when_the_person_asks():
 
 
 def test_410_news_windows_stay_a_year():
-    assert world_news.KEEP_DAYS[world_news.R_NEWS] >= 365
+    assert world_news.NEWS_KEEP_DAYS >= 365
+    assert world_news.KEEP_DAYS[world_news.R_NEWS] <= 60          # others' lend-lease stays churn
 
 
 def test_410_greece_is_a_war_gers_side_joined_after_italy_declared():
@@ -322,7 +365,7 @@ def test_410_tags_are_shown_with_the_games_names():
 
 def test_410_the_chat_prompt_names_the_countries(tmp_path, monkeypatch):
     w, clock, news, ger = _ger(tmp_path, monkeypatch, lambda *a, **k: {"messages": []})
-    ger._names_cache = (id(None), {"SIK": "Sinkiang", "SOV": "Soviet Union"})
+    ger._names_cache = (None, {"SIK": "Sinkiang", "SOV": "Soviet Union"})
     ger.world_news.line("[20:17:30][1941.06.09.01]: LLMB|v5|diplo|k=faction_join|tag=SIK|other=SOV|on=1")
     text = ger._tree_text("chat")
     assert "Sinkiang (SIK)" in text and world_news.NAMES_RULE in text, text
