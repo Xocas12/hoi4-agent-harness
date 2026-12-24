@@ -145,6 +145,14 @@
    "faction_detail.set_faction_rule"
   ],
   [
+   120,
+   "mio.attach_mio_policy"
+  ],
+  [
+   121,
+   "mio.unlock_mio_trait"
+  ],
+  [
    122,
    "projects_raids.prefer_prototype_option"
   ],
@@ -187,8 +195,8 @@
    "its per-plan event files are read at launch (the game reads its files only at launch)"
   ],
   "attach_mio_policy": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "mio.attach_mio_policy"
   ],
   "change_law": [
    "Live",
@@ -283,8 +291,8 @@
    "its per-plan files are read at launch (the game reads its files only at launch)"
   ],
   "prefer_mio_trait": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "mio.unlock_mio_trait"
   ],
   "prefer_prototype_option": [
    "Live",
@@ -407,8 +415,8 @@
    "it needs a per-country table that is not built yet"
   ],
   "unlock_mio_trait": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "mio.unlock_mio_trait"
   ],
   "x": [
    "Hidden",

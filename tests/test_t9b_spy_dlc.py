@@ -16,6 +16,7 @@ from hoi4_harness import (
     espionage,
     faction_detail,
     hooks,
+    mb_ops,
     mio,
     projects_raids,
     spy_page,
@@ -157,8 +158,11 @@ def test_the_three_former_refusals_now_compile_into_a_plan(tmp_path):
     effects = compiled.files[baked.effects_file("SOV")]
     assert "llm_bridge_spy_recruit_tick = yes" in effects
     assert "set_mio_flag = { flag = llmb_pref_t_deep value = 1 }" in effects
-    b = mio.flag_value("mio_policy_b")
-    assert f"mio:SOV_tank_org = {{ set_mio_flag = {{ flag = llmb_pol value = {b} }} }}" in effects
+    b = 2       # mio_policy_b's row in the sorted policy table (mio_policy_a, mio_policy_b)
+    assert ("if = { limit = { any_military_industrial_organization = { is_military_industrial_organization "
+            "= SOV_tank_org is_mio_available = yes has_mio_policy = mio_policy_b } } "
+            "every_military_industrial_organization = { limit = { is_military_industrial_organization = "
+            f"SOV_tank_org }} set_mio_flag = {{ flag = llmb_pol value = {b} }} }}") in effects
     policy_rel = "common/military_industrial_organization/policies/_general_policies.txt"
     text = compiled.files[policy_rel]
     assert text.startswith(hooks.patched_header("mio", "SOV"))
@@ -179,12 +183,13 @@ def test_policy_orders_check_the_playset_and_clear(tmp_path):
         mio.attach_mio_policy({"mio": "SOV_tank_org", "policy": "mio_policy_zz"}, "SOV", index)
     with pytest.raises(hooks.OrderError, match="no MIO GER_x"):
         mio.attach_mio_policy({"mio": "GER_x", "policy": "mio_policy_a"}, "SOV", index)
-    a = mio.flag_value("mio_policy_a")
-    # clear drops the flag only while it still names this policy.
-    assert mio.attach_mio_policy({"mio": "SOV_tank_org", "policy": "mio_policy_a", "clear": True},
-                                 "SOV", index) == \
-        [f"mio:SOV_tank_org = {{ if = {{ limit = {{ has_mio_flag = {{ flag = llmb_pol value < {a + 1} }} "
-         f"NOT = {{ has_mio_flag = {{ flag = llmb_pol value < {a} }} }} }} clr_mio_flag = llmb_pol }} }}"]
+    # clear drops the MIO's standing policy order (one flag per MIO, whatever policy it names).
+    line, = mio.attach_mio_policy({"mio": "SOV_tank_org", "policy": "mio_policy_a", "clear": True},
+                                  "SOV", index)
+    assert ("every_military_industrial_organization = { limit = { is_military_industrial_organization = "
+            "SOV_tank_org } clr_mio_flag = llmb_pol }") in line
+    with pytest.raises(hooks.OrderError, match="needs the playset"):
+        mio.attach_mio_policy({"mio": "SOV_tank_org", "policy": "mio_policy_a"}, "SOV", None)
     # Without the order in the plan no policy file is overridden.
     assert not any("policies" in k for k in mio.organisation_files(index, "SOV", {"rules": []}, []))
 
@@ -193,37 +198,36 @@ def test_live_mod_files_weight_every_trait_and_policy(tmp_path):
     index = _mio_index(tmp_path)
     files = mio.live_mod_files(index, "SOV")
     org = files["common/military_industrial_organization/organizations/SOV_organization.txt"]
-    # t_root and t_left lead to t_deep: boosted on its live flag; t_right does not.
-    deep = (f"modifier = {{ factor = 1000 {mio.flag_is('llmb_live', 't_deep')} NOT = {{ "
+    assert mio.trait_table(mio.library(index)) == ("t_deep", "t_left", "t_right", "t_root")
+    # t_root and t_left lead to t_deep (row 1): boosted on its live flag; t_right does not.
+    deep = (f"modifier = {{ factor = 1000 {mio.flag_is('llmb_live', 1)} NOT = {{ "
             "is_mio_trait_completed = t_deep } }")
     assert org.count(deep) == 3
-    assert mio.flag_is("llmb_live", "t_right") in org
-    assert mio.LIVE_OPS[0].effect_body("SOV", {"mio": "SOV_tank_org", "trait": "t_deep"}) == \
-        f"mio:SOV_tank_org = {{ set_mio_flag = {{ flag = llmb_live value = {mio.flag_value('t_deep')} }} }}"
+    assert mio.flag_is("llmb_live", 3) in org                       # t_right's row
     assert "common/military_industrial_organization/policies/_general_policies.txt" in files
 
 
-def test_a_second_live_mio_order_replaces_the_first():
-    """The live ops have no index, yet a second policy (or trait) order must leave the first
-    unweighted: one flag per MIO, its value naming the policy, so setting it again replaces it."""
-    op = {o.name: o for o in mio.LIVE_OPS}
-    first = op["attach_mio_policy"].effect_body("GER", {"mio": "GER_krupp", "policy": "pol_a"})
-    second = op["attach_mio_policy"].effect_body("GER", {"mio": "GER_krupp", "policy": "pol_b"})
-    flags = [re.findall(r"set_mio_flag = \{ flag = (\w+) value = (\d+) \}", b) for b in (first, second)]
-    assert flags[0][0][0] == flags[1][0][0] == "llmb_pol"          # the same flag, overwritten
-    assert flags[0][0][1] != flags[1][0][1]
-    assert "llmb_pol_" not in first + second                       # no per-policy flag to pile up
-    # The patched policy weighs exactly the one the flag names: pol_a's modifier needs pol_a's
-    # value, which the second order replaced.
-    text = mio.policy_patch("pol_a = {\n\tallowed = { always = yes }\n}\npol_b = {\n}\n")
-    a, b = mio.flag_value("pol_a"), mio.flag_value("pol_b")
-    assert f"value < {a + 1} }} NOT = {{ has_mio_flag = {{ flag = llmb_pol value < {a} }}" in text
-    assert f"value < {b + 1} }} NOT = {{ has_mio_flag = {{ flag = llmb_pol value < {b} }}" in text
-    t1 = op["unlock_mio_trait"].effect_body("GER", {"mio": "GER_krupp", "trait": "t_one"})
-    t2 = op["unlock_mio_trait"].effect_body("GER", {"mio": "GER_krupp", "trait": "t_two"})
-    assert re.findall(r"flag = (\w+) value", t1) == re.findall(r"flag = (\w+) value", t2) == ["llmb_live"]
-    assert t1 != t2 and "llmb_live_" not in t1 + t2
-    assert mio.collisions(["pol_a", "pol_b", "t_one", "t_two"]) == []
+def test_a_second_live_mio_order_replaces_the_first(tmp_path):
+    """One flag per MIO, its value the policy's (or trait's) row: a second order sets the same
+    flag to another row, so the first stops weighing. The row is the op's loop count."""
+    index = _mio_index(tmp_path)
+    mio.bind_index(index)
+    try:
+        ops = mb_ops.collect_domain_ops(["mio"])
+        tables = mb_ops.with_op_tables(mb_ops.Tables(), ops)
+        first = mb_ops.encode("mio.attach_mio_policy", {"mio": "SOV_tank_org", "policy": "mio_policy_a"},
+                              ops, tables)
+        second = mb_ops.encode("mio.attach_mio_policy", {"mio": "SOV_tank_org", "policy": "mio_policy_b"},
+                               ops, tables)
+    finally:
+        mio.bind_index(None)
+    assert first[0] == second[0] and first[1][0] == second[1][0]     # same op, same MIO leaf
+    assert (first[1][1], second[1][1]) == (1, 2)                     # the loop count: the rows
+    text = mio.policy_patch("mio_policy_a = {\n\tallowed = { always = yes }\n}\nmio_policy_b = {\n}\n",
+                            ("mio_policy_a", "mio_policy_b"))
+    assert "value < 2 } NOT = { has_mio_flag = { flag = llmb_pol value < 1 }" in text
+    assert "value < 3 } NOT = { has_mio_flag = { flag = llmb_pol value < 2 }" in text
+    assert "llmb_pol_" not in text                                   # no per-policy flag to pile up
 
 
 def test_plan_and_live_organisation_files_agree(tmp_path):
@@ -236,10 +240,10 @@ def test_plan_and_live_organisation_files_agree(tmp_path):
     rel = "common/military_industrial_organization/organizations/SOV_organization.txt"
     planned = mio.organisation_files(index, "SOV", plan, [])[rel]
     assert "has_mio_flag = llmb_pref_t_deep" in planned            # the plan's weights
-    assert mio.flag_is("llmb_live", "t_deep") in planned           # and the live ones
+    assert mio.flag_is("llmb_live", 1) in planned                  # and the live ones (t_deep: row 1)
     assert mio.live_mod_files(index, "SOV", plan)[rel] == planned
     live_only = mio.live_mod_files(index, "SOV")[rel]
-    assert "llmb_pref_" not in live_only and mio.flag_is("llmb_live", "t_deep") in live_only
+    assert "llmb_pref_" not in live_only and mio.flag_is("llmb_live", 1) in live_only
 
 
 def test_scope_errors_find_mio_flag_checks_in_the_wrong_scope():
@@ -263,6 +267,7 @@ def test_every_live_op_compiles_to_the_plan_orders_lines():
     assert set(ops["espionage"]) == {"recruit_operative", "agency_branch", "spy_mission", "spy_operation",
                                      "decrypt_cipher", "agency_upgrade", "spy_tables"}
     assert set(ops["mio"]) == {"unlock_mio_trait", "attach_mio_policy"}
+    assert ops["mio"]["unlock_mio_trait"].routes == ("unlock_mio_trait", "prefer_mio_trait")
     assert ops["espionage"]["recruit_operative"].effect_body("GER", {"count": 2}) == \
         " ".join(espionage.recruit_operative({"count": 2}, "GER", None))
     # the live raid leaf is one call to the committed ladder, which reads the weight from its cell
