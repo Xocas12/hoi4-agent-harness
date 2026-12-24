@@ -6,6 +6,15 @@ grouped by game area, and marks whether the harness gives the same thing to an L
 **baked plan**. That is the console-free mode: the LLM writes rules before launch, they are compiled
 into mod script, and they run from `on_weekly`. Nothing is sent to the game while it runs.
 
+> **Re-graded 2026-12-24** (parity audit, #408). The per-item checkboxes below are still the
+> 12-16 marks (plus one section-25 line added with #395 on 12-19). The world tree, the fog/intel ledger (`fog.py`), the domain pages, the hooks views
+> and the news work of #340-#401 landed after them, so many `[ ]` SEE items are now covered or
+> partial. The re-grade read the code paths the model's prompt and looks actually use
+> (`responder._tree_text`, `baked.LOOK_VIEWS` + `hooks.view_descriptions`, `world_file` pages,
+> `world_news`, `war_ledger`, the mod's `LLMB|v5` lines, `tools.kinds()` and
+> `live_routes.routes()`). Its per-section counts are in [Counts](#counts): **154 covered, 59
+> partial, 61 missing of 274**, against 110 covered of 273 on 12-16.
+
 ## How this was judged
 
 **Wiki source.** The live wiki (hoi4.paradoxwikis.com) answers automated clients with a "Client
@@ -24,8 +33,11 @@ do not count, because that mode may not use them. The LLM sees the game in two w
 1. **Plan time (before launch):** the system prompt, the `baked.reference()` sheet (focus ids and
    prerequisites, law ids, advisors with slot and cost, decision ids, equipment ids, battalions and
    support companies, the states owned at the 1936 start, technology ids). A plan is only ever
-   written for a new game, from its bookmark (#384): a game in progress keeps its plan. **`make_plan` calls `ask` without a
-   `lookup`, so the plan is written without any save view at all.**
+   written for a new game, from its bookmark (#384): a game in progress keeps its plan. 12-16:
+   `make_plan` was called without a `lookup`, so the plan was written without any save view.
+   Since #406 it gets the world of the bookmark's start day (tier A, government, own country and
+   the look views) when a text save of that day exists, and never the newest save; without one it
+   is still written from the bookmark alone.
 2. **Chat time (game running):** `baked.chat_once` → `ask_looking`. The prompt holds the plan, the
    latest state line (`baked.latest_state`: pp, stab, ws, civ, mil, doc, owned, mp, techs, built_*,
    rslots, surr) and `WorldWatch.text`, which is `OwnView.brief` (`world.brief_lines` +
@@ -36,8 +48,9 @@ do not count, because that mode may not use them. The LLM sees the game in two w
 
 Two limits of `baked.OwnView` (`src/hoi4_harness/baked.py`) shape many of the SEE lines below:
 
-- It builds the picture with `W.picture(found, tag, {}, layer)`, an **empty intel dict**, so every
-  foreign army, navy, air, economy and politics figure comes back "unknown". The save holds the intel
+- (12-16; fixed by the fog/intel ledger, `fog.py`, 12-17.) It built the picture with
+  `W.picture(found, tag, {}, layer)`, an **empty intel dict**, so every foreign army, navy, air,
+  economy and politics figure came back "unknown". The save holds the intel
   ledger anyway (`countries.<TAG>.intel.intel`, a list indexed by `world_full.country_order`, with
   `civilian/army/navy/airforce` percent).
 - It calls `W.query` without `odds`, `encirclement` or `history`, so the `odds`, `pockets` and
@@ -457,41 +470,55 @@ Wiki: https://hoi4.paradoxwikis.com/Commander , https://hoi4.paradoxwikis.com/Id
 
 ## Counts
 
-Counted from the checkbox lines above (`[x]` / total).
+Re-graded 2026-12-24 (#408), per section. **Covered**: the model sees or does it as a human
+would in a play-ai game. **Partial**: some of it (one part of a screen, a figure without its
+breakdown, or an order that steers the AI without the human's exact control). **Missing**:
+nothing reaches it. The last two columns count the checkboxes above as they stand (`[x]` /
+`[ ]`, the 12-16 marks): the 12-16 table was 110 / 163 of 273, and section 25 gained its fourth
+line (Conditional Surrender) with #395 on 12-19, hence 110 / 164 of 274.
 
-| Area | Covered | Missing |
-|---|---|---|
-| 1 Top bar and alerts | 11 | 9 |
-| 2 Map and map modes | 8 | 10 |
-| 3 Units, outliner, battles | 4 | 5 |
-| 4 Politics and government | 11 | 5 |
-| 5 National focus | 4 | 4 |
-| 6 Decisions and missions | 3 | 2 |
-| 7 Events and news | 0 | 3 |
-| 8 Research, doctrines, officer corps | 5 | 9 |
-| 9 Production | 4 | 7 |
-| 10 Construction | 3 | 6 |
-| 11 Trade and resources | 2 | 4 |
-| 12 International market | 1 | 2 |
-| 13 Logistics, supply, fuel | 5 | 3 |
-| 14 Recruit and deploy | 1 | 4 |
-| 15 Designers and MIOs | 3 | 8 |
-| 16 Land warfare | 5 | 9 |
-| 17 Naval warfare | 3 | 5 |
-| 18 Air warfare | 4 | 4 |
-| 19 Intelligence | 5 | 6 |
-| 20 Raids, railway guns, nuclear | 1 | 5 |
-| 21 Special projects | 1 | 4 |
-| 22 Diplomacy | 7 | 10 |
-| 23 Factions | 5 | 10 |
-| 24 War goals and tension | 1 | 3 |
-| 25 Peace conference | 0 | 3 |
-| 26 Occupation | 4 | 4 |
-| 27 Subjects and exile | 1 | 5 |
-| 28 Volunteers, lend-lease, expeditions | 4 | 7 |
-| 29 Civil wars and ideology | 2 | 3 |
-| 30 Characters | 2 | 4 |
-| **Total** | **110** | **163** |
+| Area | Covered | Partial | Missing | `[x]` lines | `[ ]` lines |
+|---|---|---|---|---|---|
+| 1 Top bar and alerts | 13 | 5 | 2 | 11 | 9 |
+| 2 Map and map modes | 11 | 5 | 2 | 8 | 10 |
+| 3 Units, outliner, battles | 8 | 0 | 1 | 4 | 5 |
+| 4 Politics and government | 14 | 1 | 1 | 11 | 5 |
+| 5 National focus | 6 | 0 | 2 | 4 | 4 |
+| 6 Decisions and missions | 4 | 1 | 0 | 3 | 2 |
+| 7 Events and news | 2 | 1 | 0 | 0 | 3 |
+| 8 Research, doctrines, officer corps | 5 | 2 | 7 | 5 | 9 |
+| 9 Production | 7 | 3 | 1 | 4 | 7 |
+| 10 Construction | 5 | 1 | 3 | 3 | 6 |
+| 11 Trade and resources | 3 | 0 | 3 | 2 | 4 |
+| 12 International market | 2 | 1 | 0 | 1 | 2 |
+| 13 Logistics, supply, fuel | 5 | 1 | 2 | 5 | 3 |
+| 14 Recruit and deploy | 1 | 0 | 4 | 1 | 4 |
+| 15 Designers and MIOs | 6 | 4 | 1 | 3 | 8 |
+| 16 Land warfare | 5 | 3 | 6 | 5 | 9 |
+| 17 Naval warfare | 4 | 2 | 2 | 3 | 5 |
+| 18 Air warfare | 5 | 1 | 2 | 4 | 4 |
+| 19 Intelligence | 7 | 4 | 0 | 5 | 6 |
+| 20 Raids, railway guns, nuclear | 2 | 2 | 2 | 1 | 5 |
+| 21 Special projects | 2 | 1 | 2 | 1 | 4 |
+| 22 Diplomacy | 10 | 4 | 3 | 7 | 10 |
+| 23 Factions | 6 | 5 | 4 | 5 | 10 |
+| 24 War goals and tension | 3 | 1 | 0 | 1 | 3 |
+| 25 Peace conference | 1 | 2 | 1 | 0 | 4 |
+| 26 Occupation | 5 | 2 | 1 | 4 | 4 |
+| 27 Subjects and exile | 2 | 2 | 2 | 1 | 5 |
+| 28 Volunteers, lend-lease, expeditions | 6 | 1 | 4 | 4 | 7 |
+| 29 Civil wars and ideology | 2 | 3 | 0 | 2 | 3 |
+| 30 Characters | 2 | 1 | 3 | 2 | 4 |
+| **Total** | **154** | **59** | **61** | **110** | **164** |
+
+**Covered counted strictly for a live game.** play-ai turns the live channel on by default
+(#360/#364), and an order kind with no live route is then not offered while the game runs
+(`tools.order_specs(live=True)`, `live_routes.filter_levers`). These kinds have no live route:
+`take_decision`, `set_focus_path`, `hire_advisor` / `fire_advisor`, `set_occupation_law`,
+`design_division_template`, `steer_air` and `add_production_line`. Nine `[x]` DO lines rest on
+them alone and are plan-at-launch only (two more also name a live order: air superiority through
+`set_region_order`, trucks and trains through `steer_army`). Counted strictly, covered is about
+145. Waves 1-3 of the parity audit give these kinds live routes.
 
 ## Build list, in priority order
 
@@ -499,15 +526,12 @@ These are the gaps that matter most for an LLM playing a whole campaign against 
 fixes that unlock many items come first. Then come the decisions that turn a war (events, peace,
 diplomacy), then wartime control.
 
-1. **Read the intel ledger in baked mode.** `OwnView` passes `{}` as intel, so every foreign army,
-   navy, air force, economy and politics figure is "unknown". Read
-   `countries.<me>.intel.intel[world_full.country_order index]` (`civilian/army/navy/airforce`) from
-   the same save, or the weekly `LLMB|v5|intel` lines, and pass it to `W.picture`. Unlocks sections
-   3, 4, 17, 18, 19 and 29.
-2. **Give the plan-time call the save views.** `make_plan` uses `ask`, not `ask_looking`, so the
-   plan that governs a whole session is written without a look at the world (not even the start
-   save). Pass a `WorldWatch`/`OwnView` lookup to `make_plan` and read the newest save, or the
-   bookmark's start save, before launch.
+1. **Read the intel ledger in baked mode.** Done 12-17 (`fog.py`): `OwnView` used to pass `{}` as
+   intel, so every foreign figure was "unknown"; the picture now reads the published ledger
+   (`intel_from`).
+2. **Give the plan-time call the save views.** Done for a start-day save (#406): a new game's plan
+   gets the world and the look views of a text save of the bookmark's start day when one exists
+   (never the newest save, #384); without one it is still written from the bookmark alone.
 3. **Read the mod lines the game already writes.** World tension (`tension`), resource balance
    (`res`), equipment need against stock (`equip`), garrison need (`garrison`), intel (`intel`),
    and the on_action `evt` lines (state control changes, capitulations, invasions, nukes, captured
