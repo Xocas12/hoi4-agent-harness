@@ -679,10 +679,17 @@ def mod_files_for(catalog, tag: str) -> dict[str, str]:
     ``.txt`` at the mod root, outside every folder the game reads)."""
     tag = tag.upper()
     layout = build_layout(catalog, tag)
+    raw = layout.to_json()
+    try:
+        from .playset_files import STAMP_KEY, playset_stamp
+
+        raw[STAMP_KEY] = playset_stamp(catalog.playset)    # wave 3d: the playset it was built from
+    except Exception:  # noqa: BLE001 - a catalog without a playset (tests) is not stamped
+        pass
     return {
         f"common/scripted_effects/{effect_name(tag)}.txt": probe_script(catalog, tag, layout),
         f"common/on_actions/llmb_{tag}_surface_on_actions.txt": on_actions(tag, layout.playset_hash),
-        f"llmb_{tag}_surface_layout.txt": json.dumps(layout.to_json(), indent=1),
+        f"llmb_{tag}_surface_layout.txt": json.dumps(raw, indent=1),
     }
 
 
@@ -846,6 +853,8 @@ class SurfaceState:
     full: bool = False
     #: The game went back in time (a save was loaded) since the last full run.
     rewound: bool = False
+    #: How many times it went back (a second reload before the full run counts again).
+    rewinds: int = 0
 
     def feed(self, lines: Iterable[str]) -> int:
         """Read probe lines for this country; returns how many were taken."""
@@ -876,6 +885,7 @@ class SurfaceState:
                     self.windows.clear()
                     self.bar.clear()
                     self.rewound = True
+                    self.rewinds += 1
                 self.date = day or self.date
                 self.full = _int(row.get("full")) == 1
                 if self.full:

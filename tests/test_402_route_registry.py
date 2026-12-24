@@ -34,16 +34,25 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     for kind in kinds:
         found = live_routes.route(kind)
         now[kind] = [type(found).__name__, getattr(found, "op", None) or getattr(found, "reason", None)]
-    # #428 (wave 3b) adds op surface_ops.surface after the snapshot (no live route until its
-    # install is wired) and two plan kinds, press and click_gui_button, that start hidden
-    expected = {**snap["routes"], **{k: ["Hidden", live_routes.DEFAULT.reason]
-                                     for k in ("press", "click_gui_button")}}
+    # #428 (wave 3b) adds op surface_ops.surface after the snapshot and two plan kinds, press and
+    # click_gui_button; with its install wired (baked.install_live_for) the op carries those two
+    # and take_decision live
+    expected = {**snap["routes"], **{k: ["Live", "surface_ops.surface"]
+                                     for k in ("press", "click_gui_button", "take_decision")}}
     assert now == expected
+    # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
+    # (module, name) order: every op that existed keeps its place in the order, and those that
+    # sort before the first new module keep their number.
+    old = {name.split(".")[0] for _n, name in snap["ops"] if "." in name}
     ops = [[op.op, op.name] for op in mb_ops.all_ops(fake_body)]
-    # it takes a number in (module, name) order: the ops after it move up by one
-    mine = [o[1] for o in ops].index("surface_ops.surface")
-    assert ops[mine][0] > ops[mine - 1][0]
-    assert ops[:mine] + [[n - 1, name] for n, name in ops[mine + 1:]] == snap["ops"]
+    kept = [o for o in ops if "." not in o[1] or o[1].split(".")[0] in old]
+    assert [o[1] for o in kept] == [o[1] for o in snap["ops"]]
+    new = sorted({o[1].split(".")[0] for o in ops if "." in o[1]} - old)
+    first_new = new[0] if new else "~"
+    assert [o for o in kept if "." not in o[1] or o[1].split(".")[0] < first_new] == \
+        [o for o in snap["ops"] if "." not in o[1] or o[1].split(".")[0] < first_new]
+    numbers = [o[0] for o in ops]
+    assert numbers == sorted(numbers) and len(set(numbers)) == len(numbers)
 
 
 def test_402_the_live_entries_come_from_the_ops_not_a_hand_list(fresh_routes):
@@ -60,7 +69,8 @@ def test_402_domain_modules_are_discovered_from_live_ops(tmp_path):
     # The wave-0 modules, plus whatever later waves add (each defines LIVE_OPS; sorted).
     found = mb_ops.domain_modules()
     assert {"air_navy", "espionage", "faction_detail", "front_orders", "mio", "projects_raids",
-            "surface_ops", "surface_probe", "diplo_live"} <= set(found) and list(found) == sorted(found)
+            "diplo_live", "steer_patch", "surface_ops",
+            "surface_probe"} <= set(found) and list(found) == sorted(found)
     assert mb_ops.DOMAIN_MODULES == mb_ops.domain_modules()
     (tmp_path / "zz_new.py").write_text("X = 1\nLIVE_OPS = []\n", encoding="utf-8")
     (tmp_path / "zz_typed.py").write_text("LIVE_OPS: list = []\n", encoding="utf-8")

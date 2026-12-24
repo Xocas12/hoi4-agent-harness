@@ -178,11 +178,10 @@ def render(ctx) -> str:
 
 
 LEVERS = [
-    "- spy_mission (build_intel_network, counter_intelligence, root_out_resistance, propaganda, "
-    "boost_ideology, control_trade, diplomatic_pressure ...): steers the agency's AI, which assigns "
-    "free operatives.",
+    "- spy_mission (build_intel_network, counter_intelligence, root_out_resistance, propaganda: "
+    "the missions the game's AI runs): steers the agency's AI, which assigns free operatives.",
     "- spy_operation: an operation against a country; the AI builds the network it needs and pays "
-    "the game's costs.",
+    "the game's costs. While the game runs: no states, regions or times.",
     "- agency_upgrade: the next upgrade's branch; 30 days and its factories, as a player pays.",
     "- decrypt_cipher: the cryptology department's target.",
     "- recruit_operative: recruit as soon as an operative slot is free (num_free_operative_slots > "
@@ -438,6 +437,112 @@ llm_bridge_spy_hourly = {{
 	}}
 	set_variable = {{ llmb_spy_free = llmb_spy_f }}
 }}
+""" + _live_effects_text()
+
+
+def _live_effects_text() -> str:
+    """The live espionage orders (#413, espionage.LIVE_OPS): each op's one leaf calls one of these,
+    which computes the steer's number from the mailbox cells (llmb_mb_a0..a2, set by the dispatch
+    before it branches) and moves it between the country's level arrays. The per-country blocks
+    that test those arrays are written by the plan install (espionage.live_strategy_file).
+    is_in_array / add_to_array / remove_from_array: triggers_documentation.md:5750,
+    effects_documentation.md:2279, :6017; multiply_temp_variable, add_to_temp_variable."""
+
+    def number(base: int, row_cell: str | None, target_cell: str | None) -> str:
+        out = []
+        if row_cell:
+            out += [f"\tset_temp_variable = {{ llmb_esp_v = {row_cell} }}",
+                    "\tmultiply_temp_variable = { llmb_esp_v = 1000 }"]
+            if target_cell:
+                out.append(f"\tadd_to_temp_variable = {{ llmb_esp_v = {target_cell} }}")
+        else:
+            out.append(f"\tset_temp_variable = {{ llmb_esp_v = {target_cell} }}")
+        out.append(f"\tadd_to_temp_variable = {{ llmb_esp_v = {base} }}")
+        return "\n".join(out)
+
+    fill = {
+        "@MORE@": E.LIVE_ARRAYS["more"], "@MUCH@": E.LIVE_ARRAYS["much_more"], "@LOGP@": _LOGP,
+        "@NET@": str(E.steer_number("mission", E.NETWORK_ROW)),
+        "@ACTIVATE@": str(E.BASE["activate"] - E.BASE["decrypt"]),
+        "@MISSION@": number(E.BASE["mission"], "llmb_mb_a0", "llmb_mb_a1"),
+        "@OPERATION@": number(E.BASE["operation"], "llmb_mb_a0", "llmb_mb_a1"),
+        "@DECRYPT@": number(E.BASE["decrypt"], None, "llmb_mb_a0"),
+        "@UPGRADE@": number(E.BASE["upgrade"], "llmb_mb_a0", None),
+    }
+    text = _LIVE_EFFECTS
+    for key, value in fill.items():
+        text = text.replace(key, value)
+    return text
+
+
+_LIVE_EFFECTS = """
+# The live espionage orders (espionage.LIVE_OPS, #413). The number of a steer is in llmb_esp_v,
+# its level in llmb_esp_lv (0 or 1 more, 2 much_more, 3 stop: the level table's rows). It is taken
+# out of both level arrays, then put in the one its level names; stop leaves it in neither, which
+# turns the blocks of llmb_<TAG>_espionage_live.txt off (abort_when_not_enabled).
+llm_bridge_esp_set = {
+	if = {
+		limit = { is_in_array = { array = @MORE@ value = llmb_esp_v } }
+		remove_from_array = { array = @MORE@ value = llmb_esp_v }
+	}
+	if = {
+		limit = { is_in_array = { array = @MUCH@ value = llmb_esp_v } }
+		remove_from_array = { array = @MUCH@ value = llmb_esp_v }
+	}
+	if = {
+		limit = { check_variable = { llmb_esp_lv < 2 } }
+		add_to_array = { array = @MORE@ value = llmb_esp_v }
+	}
+	else_if = {
+		limit = { check_variable = { llmb_esp_lv = 2 } }
+		add_to_array = { array = @MUCH@ value = llmb_esp_v }
+	}
+	log = "@LOGP@|tag=[THIS.GetTag]|k=steer|v=[?llmb_esp_v]|lv=[?llmb_esp_lv]"
+}
+
+# spy_mission: a0 mission row, a1 target row (0: the country itself), a2 level.
+llm_bridge_esp_mission = {
+@MISSION@
+	set_temp_variable = { llmb_esp_lv = llmb_mb_a2 }
+	llm_bridge_esp_set = yes
+}
+
+# spy_operation: a0 operation row, a1 target row, a2 level. Unless it stops the operation, it also
+# builds the intel network on the target at the same level, as the plan's block does; a network
+# steer already on (a spy_mission order) keeps its own level.
+llm_bridge_esp_operation = {
+@OPERATION@
+	set_temp_variable = { llmb_esp_lv = llmb_mb_a2 }
+	llm_bridge_esp_set = yes
+	set_temp_variable = { llmb_esp_v = llmb_mb_a1 }
+	add_to_temp_variable = { llmb_esp_v = @NET@ }
+	if = {
+		limit = {
+			check_variable = { llmb_mb_a2 < 3 }
+			NOT = { is_in_array = { array = @MORE@ value = llmb_esp_v } }
+			NOT = { is_in_array = { array = @MUCH@ value = llmb_esp_v } }
+		}
+		llm_bridge_esp_set = yes
+	}
+}
+
+# decrypt_cipher: a0 target row, a1 level, a2 activate (2 = yes: the decrypt-and-activate steer).
+llm_bridge_esp_decrypt = {
+@DECRYPT@
+	if = {
+		limit = { check_variable = { llmb_mb_a2 = 2 } }
+		add_to_temp_variable = { llmb_esp_v = @ACTIVATE@ }
+	}
+	set_temp_variable = { llmb_esp_lv = llmb_mb_a1 }
+	llm_bridge_esp_set = yes
+}
+
+# agency_upgrade: a0 upgrade row, a1 level.
+llm_bridge_esp_upgrade = {
+@UPGRADE@
+	set_temp_variable = { llmb_esp_lv = llmb_mb_a1 }
+	llm_bridge_esp_set = yes
+}
 """
 
 

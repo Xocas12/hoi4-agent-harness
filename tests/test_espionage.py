@@ -369,7 +369,8 @@ def test_stop_clears_every_level_and_writes_no_block(index):
     assert f"clr_country_flag = {flag}" in stop
     assert not any(line.startswith("set_country_flag") for line in stop)
     plan = {"rules": [{"do": [{"name": "spy_mission", "arguments": {**args, "level": "stop"}}]}]}
-    assert espionage.mod_files(index, "SOV", plan, []) == {}
+    # no plan block; the live table (#413) is written with every plan install
+    assert set(espionage.mod_files(index, "SOV", plan, [])) == {espionage.live_file_for("SOV")}
 
 
 def test_instant_and_free_outcomes_are_refused(index):
@@ -387,7 +388,8 @@ def test_the_files_are_owned_by_the_country(tmp_path, index):
         path = tmp_path / "mod" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    assert [p.name for p in hooks.owned_files(tmp_path / "mod", "SOV")] == ["llmb_SOV_espionage.txt"]
+    assert [p.name for p in hooks.owned_files(tmp_path / "mod", "SOV")] == [
+        "llmb_SOV_espionage.txt", "llmb_SOV_espionage_live.txt"]
 
 
 def test_two_countries_giving_the_same_order_get_their_own_blocks(index):

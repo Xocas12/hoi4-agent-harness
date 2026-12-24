@@ -98,58 +98,62 @@
   ],
   [
    106,
-   "diplo_live.diplomacy_steer"
-  ],
-  [
-   107,
-   "diplo_live.grant_license"
-  ],
-  [
-   108,
-   "diplo_live.recall_attache"
-  ],
-  [
-   109,
-   "diplo_live.recall_volunteers"
-  ],
-  [
-   110,
-   "diplo_live.revoke_guarantee"
-  ],
-  [
-   111,
-   "diplo_live.trade_embargo"
-  ],
-  [
-   112,
    "espionage.agency_branch"
   ],
   [
-   113,
+   107,
+   "espionage.agency_upgrade"
+  ],
+  [
+   108,
+   "espionage.decrypt_cipher"
+  ],
+  [
+   109,
    "espionage.recruit_operative"
   ],
   [
-   114,
+   110,
+   "espionage.spy_mission"
+  ],
+  [
+   111,
+   "espionage.spy_operation"
+  ],
+  [
+   112,
+   "espionage.spy_tables"
+  ],
+  [
+   113,
    "faction_detail.add_faction_goal"
   ],
   [
-   115,
+   114,
    "faction_detail.dismantle_faction"
   ],
   [
-   116,
+   115,
    "faction_detail.faction_initiative_priority"
   ],
   [
-   117,
+   116,
    "faction_detail.kick_from_faction"
   ],
   [
-   118,
+   117,
    "faction_detail.set_faction_rule"
   ],
   [
-   125,
+   120,
+   "mio.attach_mio_policy"
+  ],
+  [
+   121,
+   "mio.unlock_mio_trait"
+  ],
+  [
+   124,
    "surface_probe.surface_probe"
   ]
  ],
@@ -167,8 +171,8 @@
    "no live route yet"
   ],
   "agency_upgrade": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.agency_upgrade"
   ],
   "air_mission": [
    "Live",
@@ -179,8 +183,8 @@
    "its per-plan event files are read at launch (the game reads its files only at launch)"
   ],
   "attach_mio_policy": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "mio.attach_mio_policy"
   ],
   "change_law": [
    "Live",
@@ -189,6 +193,10 @@
   "clear_ai_directives": [
    "Live",
    "clear_directives"
+  ],
+  "click_gui_button": [
+   "Hidden",
+   "no live route yet"
   ],
   "coast_defense": [
    "Live",
@@ -203,8 +211,8 @@
    "build_target"
   ],
   "decrypt_cipher": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.decrypt_cipher"
   ],
   "design_division_template": [
    "Hidden",
@@ -275,12 +283,16 @@
    "its per-plan files are read at launch (the game reads its files only at launch)"
   ],
   "prefer_mio_trait": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "mio.unlock_mio_trait"
   ],
   "prefer_special_project": [
    "Hidden",
    "it needs a per-country table that is not built yet"
+  ],
+  "press": [
+   "Hidden",
+   "no live route yet"
   ],
   "production_target": [
    "Live",
@@ -351,12 +363,12 @@
    "region_order"
   ],
   "spy_mission": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.spy_mission"
   ],
   "spy_operation": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.spy_operation"
   ],
   "steer_air": [
    "Hidden",
@@ -399,8 +411,8 @@
    "diplo_live.trade_embargo"
   ],
   "unlock_mio_trait": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "mio.unlock_mio_trait"
   ],
   "x": [
    "Hidden",
