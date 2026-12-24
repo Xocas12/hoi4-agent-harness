@@ -252,3 +252,33 @@ def test_412_a_role_and_a_hull_target_posted_live_set_their_variables_in_the_fak
         assert getattr(ack, "ok", None) == 1, (family, ack)
         assert game.vm.get(ger, f"llmb_pt_{family}") == factories
     assert game.vm.unknown == [], game.vm.unknown[:5]
+
+
+def test_412_review_carrier_suicide_planes_and_derived_land_families(index, tmp_path):
+    # review of #412: ai_type cv_suicide is its own role, and duplicate_archetypes' land families
+    # (medium_tank_destroyer_chassis) get a live table entry and bands like any family
+    assert "cv_suicide" in production.ROLES and "cv_interceptor" in production.ROLES
+    game = tmp_path / "g2"
+    for folder in ("country_tags", "units/equipment"):
+        (game / "common" / folder).mkdir(parents=True)
+    (game / "common" / "country_tags" / "t.txt").write_text('GER = "countries/Germany.txt"\n',
+                                                            encoding="utf-8")
+    (game / "common" / "units" / "equipment" / "a.txt").write_text(EQUIPMENT + """
+duplicate_archetypes = {
+	cv_small_plane_suicide_airframe = { archetype = cv_small_plane_airframe type = suicide }
+}
+equipments = {
+	medium_tank_chassis = { is_archetype = yes is_buildable = no type = armor }
+}
+duplicate_archetypes = {
+	medium_tank_destroyer_chassis = { archetype = medium_tank_chassis type = { armor anti_tank } }
+}
+""", encoding="utf-8")
+    idx = IdentifierIndex.build(Playset.from_paths(game))
+    assert production.target_id("cv_small_plane_suicide_airframe", idx) == ("cv_suicide", production.ROLE)
+    families = production.live_families(idx)
+    assert "medium_tank_destroyer_chassis" in families
+    assert "cv_small_plane_suicide_airframe" not in families and "small_plane_cas_airframe" not in families
+    text = "\n".join(production.band_text(idx, "GER", {"rules": []}))
+    assert ("type = equipment_production_min_factories_archetype id = medium_tank_destroyer_chassis "
+            "value = 6") in text

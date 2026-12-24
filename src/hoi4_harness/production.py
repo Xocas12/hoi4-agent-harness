@@ -442,7 +442,7 @@ SHIP_TYPES = frozenset({"screen_ship", "capital_ship", "submarine", "carrier", "
 ROLES = ("convoy", "screen_ship", "capital_ship", "submarine", "carrier", "support_ship",
          "fighter", "heavy_fighter", "interceptor", "cas", "tactical_bomber", "strategic_bomber",
          "naval_bomber", "scout_plane", "maritime_patrol_plane", "suicide",
-         "cv_fighter", "cv_cas", "cv_naval_bomber")
+         "cv_fighter", "cv_cas", "cv_naval_bomber", "cv_suicide", "cv_interceptor")
 #: Words a model writes for a role. Cruisers are left out on purpose: a light cruiser is a screen
 #: and a heavy-battery cruiser a capital ship (00_ship_modules.txt add_equipment_type), so the
 #: word alone does not say which; name the role, or the hull (ship_hull_cruiser).
@@ -544,7 +544,7 @@ def target_strategy(ident: str, value: int | None = None) -> str:
              "strategic_bomber, naval_bomber, scout_plane, maritime_patrol_plane, cv_fighter, cv_cas, "
              "cv_naval_bomber), or any plane or airframe, which names its role (CAS_equipment_1 and "
              "small_plane_cas_airframe_1 are cas, cv_small_plane_airframe_2 is cv_fighter). Ships by hull "
-             "and the cv_cas role are documented for this strategy but not used by the game's own AI files "
+             "and the cv_cas role are documented for this strategy, never used with it by the game's files "
              "(unverified live). It stands until a later production_target for the same id replaces it "
              "(clear: true drops it). The game does not check how many factories or dockyards you own: keep "
              "the sum of your targets below them. steer_production kind=min_factories adds to a role target "
@@ -647,6 +647,9 @@ def live_families(index) -> list[str]:
         families = set(index.equipment_archetypes())
     except Exception:  # noqa: BLE001 - no equipment files read: the roles still stand
         families = set()
+    # the families of duplicate_archetypes (medium_tank_destroyer_chassis, the SPG/SPAA/flame
+    # chassis), which production_target takes as families too (#345): their types are known
+    families |= set(getattr(index, "_archetype_types", None) or ())
     kinds = getattr(index, "equipment_archetype_types", None)
     out = set(ROLES)
     for family in families:
