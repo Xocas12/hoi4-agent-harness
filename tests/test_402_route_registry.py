@@ -34,8 +34,16 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     for kind in kinds:
         found = live_routes.route(kind)
         now[kind] = [type(found).__name__, getattr(found, "op", None) or getattr(found, "reason", None)]
-    assert now == snap["routes"]
-    assert [[op.op, op.name] for op in mb_ops.all_ops(fake_body)] == snap["ops"]
+    # #428 (wave 3b) adds op surface_ops.surface after the snapshot (no live route until its
+    # install is wired) and two plan kinds, press and click_gui_button, that start hidden
+    expected = {**snap["routes"], **{k: ["Hidden", live_routes.DEFAULT.reason]
+                                     for k in ("press", "click_gui_button")}}
+    assert now == expected
+    ops = [[op.op, op.name] for op in mb_ops.all_ops(fake_body)]
+    # it takes a number in (module, name) order: the ops after it move up by one
+    mine = [o[1] for o in ops].index("surface_ops.surface")
+    assert ops[mine][0] > ops[mine - 1][0]
+    assert ops[:mine] + [[n - 1, name] for n, name in ops[mine + 1:]] == snap["ops"]
 
 
 def test_402_the_live_entries_come_from_the_ops_not_a_hand_list(fresh_routes):
@@ -52,7 +60,7 @@ def test_402_domain_modules_are_discovered_from_live_ops(tmp_path):
     # The wave-0 modules, plus whatever later waves add (each defines LIVE_OPS; sorted).
     found = mb_ops.domain_modules()
     assert {"air_navy", "espionage", "faction_detail", "front_orders", "mio", "projects_raids",
-            "surface_probe"} <= set(found) and list(found) == sorted(found)
+            "surface_ops", "surface_probe"} <= set(found) and list(found) == sorted(found)
     assert mb_ops.DOMAIN_MODULES == mb_ops.domain_modules()
     (tmp_path / "zz_new.py").write_text("X = 1\nLIVE_OPS = []\n", encoding="utf-8")
     (tmp_path / "zz_typed.py").write_text("LIVE_OPS: list = []\n", encoding="utf-8")
