@@ -98,10 +98,34 @@
   ],
   [
    106,
-   "espionage.agency_branch"
+   "diplo_live.diplomacy_steer"
   ],
   [
    107,
+   "diplo_live.grant_license"
+  ],
+  [
+   108,
+   "diplo_live.recall_attache"
+  ],
+  [
+   109,
+   "diplo_live.recall_volunteers"
+  ],
+  [
+   110,
+   "diplo_live.revoke_guarantee"
+  ],
+  [
+   111,
+   "diplo_live.trade_embargo"
+  ],
+  [
+   112,
+   "espionage.agency_branch"
+  ],
+  [
+   113,
    "espionage.recruit_operative"
   ]
  ],
@@ -170,6 +194,10 @@
    "Live",
    "diplomacy"
   ],
+  "diplomacy_steer": [
+   "Live",
+   "diplo_live.diplomacy_steer"
+  ],
   "dismantle_faction": [
    "Hidden",
    "it needs a per-country table that is not built yet"
@@ -187,8 +215,8 @@
    "it needs a per-country table that is not built yet"
   ],
   "grant_license": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "diplo_live.grant_license"
   ],
   "hire_advisor": [
    "Hidden",
@@ -246,9 +274,13 @@
    "Hidden",
    "it needs a per-country table that is not built yet"
   ],
+  "recall_attache": [
+   "Live",
+   "diplo_live.recall_attache"
+  ],
   "recall_volunteers": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "diplo_live.recall_volunteers"
   ],
   "recruit_operative": [
    "Live",
@@ -257,6 +289,10 @@
   "release_subject": [
    "Hidden",
    "it needs a per-country table that is not built yet"
+  ],
+  "revoke_guarantee": [
+   "Live",
+   "diplo_live.revoke_guarantee"
   ],
   "set_ai_directive": [
    "Live",
@@ -331,8 +367,8 @@
    "it needs a per-country table that is not built yet"
   ],
   "trade_embargo": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "diplo_live.trade_embargo"
   ],
   "unlock_mio_trait": [
    "Hidden",

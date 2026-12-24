@@ -49,8 +49,8 @@ def test_402_the_live_entries_come_from_the_ops_not_a_hand_list(fresh_routes):
 
 
 def test_402_domain_modules_are_discovered_from_live_ops(tmp_path):
-    assert mb_ops.domain_modules() == ("air_navy", "espionage", "faction_detail", "front_orders",
-                                       "mio", "projects_raids")
+    assert mb_ops.domain_modules() == ("air_navy", "diplo_live", "espionage", "faction_detail",
+                                       "front_orders", "mio", "projects_raids")
     assert mb_ops.DOMAIN_MODULES == mb_ops.domain_modules()
     (tmp_path / "zz_new.py").write_text("X = 1\nLIVE_OPS = []\n", encoding="utf-8")
     (tmp_path / "zz_typed.py").write_text("LIVE_OPS: list = []\n", encoding="utf-8")
