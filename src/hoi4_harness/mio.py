@@ -778,34 +778,86 @@ ROW_CELL = "llmb_mb_a1"
 MAX_LOOP = 1000
 
 
-def _rows(rows: list[tuple[int, str]]) -> str:
+def _rows(rows: list[tuple[int, str]]) -> str | None:
     """Trigger (country scope): the row cell holds one of ``rows``, each with its own MIO-scope
-    check (``(row, any_military_industrial_organization trigger)``). Rows past MAX_LOOP drop."""
+    check (``(row, any_military_industrial_organization trigger)``). Rows past MAX_LOOP drop;
+    None when no row is left."""
     parts = [f"AND = {{ check_variable = {{ {ROW_CELL} = {n} }} {check} }}" for n, check in rows
              if 0 < n <= MAX_LOOP]
-    if not parts:
-        raise ValueError("no row this MIO can take")
-    return f"OR = {{ {' '.join(parts)} }}"
+    return f"OR = {{ {' '.join(parts)} }}" if parts else None
 
 
-def _counted(token: str, flag: str, marker: str, clear: bool, rows: list[tuple[int, str]],
-             drop: str = "") -> str:
+def _trait_rows(lib: Library, token: str) -> str | None:
+    tree, table = lib.tree(token), trait_table(lib)
+    return _rows([(row(table, t), has_mio(token, extra=_open(t, tree))) for t in sorted(tree)])
+
+
+def _policy_rows(index, token: str) -> str | None:
+    table = policy_table(index)
+    return _rows([(row(table, p), has_mio(token, extra=f"has_mio_policy = {p}")) for p in table])
+
+
+#: The two live flags and what each pass does to them (see :func:`_counted`).
+_KINDS = {"t": LIVE_FLAG, "p": POLICY_FLAG}
+
+
+def live_name(lib: Library, tag: str, token: str, what: str) -> str:
+    """A scripted trigger or effect of ``tag``'s MIO ``token`` (its place in :func:`tag_mios`):
+    ``t``/``p`` the per-row guard of the trait/policy op, ``ts``/``ta``/``tc`` and ``ps``/``pa``/
+    ``pc`` the first pass, a later pass and the clear of each. Kept out of the dispatch, which has
+    a 12 MB budget per country (test_349)."""
+    return f"llmb_mio_{tag.upper()}_{what}{tag_mios(lib, tag).index(token) + 1}"
+
+
+def _bodies(lib: Library, token: str, kind: str) -> dict[str, str]:
+    """The three MIO-scope effects of one live flag: first pass, later pass, clear. A trait order
+    (and its clear) also drops the plan's trait preferences of the MIO: the latest order wins."""
+    flag = _KINDS[kind]
+    drop = (" " + " ".join(f"clr_mio_flag = {FLAG}{t}" for t in sorted(lib.tree(token)))) \
+        if kind == "t" else ""
+    return {f"{kind}s": on_mio(token, f"set_mio_flag = {{ flag = {flag} value = 1 }}{drop}"),
+            f"{kind}a": on_mio(token, f"modify_mio_flag = {{ flag = {flag} value = 1 }}"),
+            f"{kind}c": on_mio(token, f"clr_mio_flag = {flag}{drop}")}
+
+
+def live_script_files(index, tag: str) -> dict[str, str]:
+    """``tag``'s scripted triggers (the per-row guards) and effects (the flag passes) the live
+    MIO leaves call, one set per MIO of :func:`tag_mios`."""
+    if not _has_playset(index):
+        return {}
+    lib, tag = library(index), tag.upper()
+    head = hooks.patched_header("mio", tag)
+    triggers, effects = [head.rstrip("\n"), ""], [head.rstrip("\n"), ""]
+    for token in tag_mios(lib, tag):
+        for kind, rows in (("t", _trait_rows(lib, token)), ("p", _policy_rows(index, token))):
+            triggers.append(f"{live_name(lib, tag, token, kind)} = {{ {rows or 'always = no'} }}")
+            for what, body in _bodies(lib, token, kind).items():
+                effects.append(f"{live_name(lib, tag, token, what)} = {{ {body} }}")
+    return {f"common/scripted_triggers/llmb_mio_live_{tag}.txt": "\n".join(triggers) + "\n",
+            f"common/scripted_effects/llmb_mio_live_{tag}.txt": "\n".join(effects) + "\n"}
+
+
+def _counted(lib: Library, tag: str, token: str, kind: str, rows: str | None, marker: str,
+             clear: bool) -> str:
     """One pass of the live op's loop (``LiveOp.repeat``: the dispatch runs it N times, N the
     wanted row, ``llmb_mb_i`` = 0..N-1): the first pass sets the MIO's flag to 1, every later one
     adds 1 (modify_mio_flag, effects_documentation.md:4898), so the flag ends at the row. The
-    guard is per row (``rows``: what the MIO screen checks for that trait or policy), so a row
-    this MIO cannot take acks ok=2 and changes nothing. ``drop``: MIO-scope effects run with the
-    first pass (the plan's trait preferences, so the latest order wins). Clear drops the flag
-    (and ``drop``) on the first pass, whatever row it holds."""
+    guard is per row (what the MIO screen checks for that trait or policy), so a row this MIO
+    cannot take acks ok=2 and changes nothing. Clear drops the flag on the first pass, whatever
+    row it holds. The guard and the passes are scripted (:func:`live_script_files`)."""
     first = "check_variable = { llmb_mb_i = 0 }"
-    extra = f" {drop}" if drop else ""
+
+    def name(what):
+        return live_name(lib, tag, token, what)
+
     if clear:
         return (f"if = {{ limit = {{ {first} {has_mio(token, available=False)} }} "
-                f"{on_mio(token, f'clr_mio_flag = {flag}{extra}')} {marker} }}")
-    setter = f"set_mio_flag = {{ flag = {flag} value = 1 }}{extra}"
-    return (f"if = {{ limit = {{ {_rows(rows)} }} "
-            f"if = {{ limit = {{ {first} }} {on_mio(token, setter)} {marker} }} "
-            f"else = {{ {on_mio(token, f'modify_mio_flag = {{ flag = {flag} value = 1 }}')} }} }}")
+                f"{name(kind + 'c')} = yes {marker} }}")
+    if rows is None:
+        raise ValueError(f"{token} can take no row of this op")
+    return (f"if = {{ limit = {{ {name(kind)} = yes }} "
+            f"if = {{ limit = {{ {first} }} {name(kind + 's')} = yes {marker} }} "
+            f"else = {{ {name(kind + 'a')} = yes }} }}")
 
 
 def _is_clear(args: dict) -> bool:
@@ -815,19 +867,15 @@ def _is_clear(args: dict) -> bool:
 def _live_trait(tag: str, args: dict) -> str:
     token, clear = _live_mio(tag, args), _is_clear(args)
     lib = library(_bound())
-    tree, table = lib.tree(token), trait_table(lib)
-    rows = [(row(table, t), has_mio(token, extra=_open(t, tree))) for t in sorted(tree)]
-    drop = " ".join(f"clr_mio_flag = {FLAG}{t}" for t in sorted(tree))
-    return _counted(token, LIVE_FLAG, _marker("unlock_mio_trait", {"mio": token, "clear": clear}), clear,
-                    rows, drop)
+    return _counted(lib, tag, token, "t", None if clear else _trait_rows(lib, token),
+                    _marker("unlock_mio_trait", {"mio": token, "clear": clear}), clear)
 
 
 def _live_policy(tag: str, args: dict) -> str:
     token, clear = _live_mio(tag, args), _is_clear(args)
-    table = policy_table(_bound())
-    rows = [(row(table, p), has_mio(token, extra=f"has_mio_policy = {p}")) for p in table]
-    return _counted(token, POLICY_FLAG, _marker("attach_mio_policy", {"mio": token, "clear": clear}),
-                    clear, rows)
+    index = _bound()
+    return _counted(library(index), tag, token, "p", None if clear else _policy_rows(index, token),
+                    _marker("attach_mio_policy", {"mio": token, "clear": clear}), clear)
 
 
 def live_ops(index=None) -> list:
@@ -997,13 +1045,15 @@ def live_patch(lib: Library, rel: str) -> str:
 
 
 def live_mod_files(index, tag: str, plan: dict | None = None) -> dict[str, str]:
-    """The files the live channel's MIO ops need in place before launch: every policy file, and
-    every organisation file with each trait boosted while the MIO's live flag (``llmb_live``)
-    names a trait it leads to. With the baked ``plan``, the plan's preferred MIOs' files carry its
-    weights too: the same text ``organisation_files`` writes for them."""
+    """The files the live channel's MIO ops need in place before launch: ``tag``'s scripted
+    triggers and effects the live leaves call, every policy file, and every organisation file
+    with each trait boosted while the MIO's live flag (``llmb_live``) names a trait it leads to.
+    With the baked ``plan``, the plan's preferred MIOs' files carry its weights too: the same
+    text ``organisation_files`` writes for them."""
     out = policy_files(index, tag)
     if index is None or not hasattr(index, "playset"):
         return out
+    out.update(live_script_files(index, tag))
     lib = library(index)
     prefs = preferences(plan or {})
     for rel in sorted({m.rel for m in lib.mios.values()}):

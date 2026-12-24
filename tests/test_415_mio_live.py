@@ -107,30 +107,39 @@ def test_415_the_live_leaf_loops_the_flag_up_to_the_traits_row(bound):
     # Leaves only for SOV's MIO: three per op (no clear, clear=no, clear=yes).
     assert "GER_works_org" not in text and "generic_org" not in text
     assert text.count("for_loop_effect = { end = llmb_mb_a1 value = llmb_mb_i") == 2 * 3
-    # First pass: set the flag to 1 (a live trait order also drops the plan's preferences of the
-    # MIO, so the latest order wins); every later pass adds 1.
-    assert ("if = { limit = { check_variable = { llmb_mb_i = 0 } } every_military_industrial_organization"
-            " = { limit = { is_military_industrial_organization = SOV_tank_org } set_mio_flag = { "
-            "flag = llmb_live value = 1 } clr_mio_flag = llmb_pref_t_deep clr_mio_flag = llmb_pref_t_left "
-            "clr_mio_flag = llmb_pref_t_right clr_mio_flag = llmb_pref_t_root }") in text
-    assert ("else = { every_military_industrial_organization = { limit = { "
+    # The leaf: per-row guard, then the first pass sets the flag and every later one adds 1. The
+    # guard and the passes are SOV's scripted triggers and effects (out of the 12 MB dispatch).
+    assert ("if = { limit = { llmb_mio_SOV_t1 = yes } if = { limit = { check_variable = { llmb_mb_i = 0 } } "
+            "llmb_mio_SOV_ts1 = yes set_variable = { llmb_mb_ok = 1 } log = ") in text
+    assert "else = { llmb_mio_SOV_ta1 = yes }" in text and "else = { llmb_mio_SOV_pa1 = yes }" in text
+    script = mio.live_script_files(bound, "SOV")
+    triggers = script["common/scripted_triggers/llmb_mio_live_SOV.txt"]
+    effects = script["common/scripted_effects/llmb_mio_live_SOV.txt"]
+    assert set(re.findall(r"(?m)^(llmb_mio_\w+) = ", triggers)) == {"llmb_mio_SOV_t1", "llmb_mio_SOV_p1"}
+    # A live trait order also drops the plan's preferences of the MIO: the latest order wins.
+    assert ("llmb_mio_SOV_ts1 = { every_military_industrial_organization = { limit = { "
+            "is_military_industrial_organization = SOV_tank_org } set_mio_flag = { flag = llmb_live "
+            "value = 1 } clr_mio_flag = llmb_pref_t_deep clr_mio_flag = llmb_pref_t_left "
+            "clr_mio_flag = llmb_pref_t_right clr_mio_flag = llmb_pref_t_root } }") in effects
+    assert ("llmb_mio_SOV_ta1 = { every_military_industrial_organization = { limit = { "
             "is_military_industrial_organization = SOV_tank_org } modify_mio_flag = { flag = llmb_live "
-            "value = 1 } } }") in text
+            "value = 1 } } }") in effects
+    assert ("llmb_mio_SOV_pc1 = { every_military_industrial_organization = { limit = { "
+            "is_military_industrial_organization = SOV_tank_org } clr_mio_flag = llmb_pol } }") in effects
     # The guard is per row: only this MIO's own traits (rows 2-5, not g_one or x_one), each while
     # it and the traits exclusive with it are not taken; policies only where has_mio_policy allows.
     assert ("AND = { check_variable = { llmb_mb_a1 = 3 } any_military_industrial_organization = { "
             "is_military_industrial_organization = SOV_tank_org is_mio_available = yes NOT = { "
-            "is_mio_trait_completed = t_left } NOT = { is_mio_trait_completed = t_right } } }") in text
+            "is_mio_trait_completed = t_left } NOT = { is_mio_trait_completed = t_right } } }") in triggers
     trait_rows = set(re.findall(r"check_variable = \{ llmb_mb_a1 = (\d+) \} any_military_industrial_"
                                 r"organization = \{ is_military_industrial_organization = SOV_tank_org "
-                                r"is_mio_available = yes NOT", text))
+                                r"is_mio_available = yes NOT", triggers))
     assert trait_rows == {"2", "3", "4", "5"}
     assert ("AND = { check_variable = { llmb_mb_a1 = 2 } any_military_industrial_organization = { "
             "is_military_industrial_organization = SOV_tank_org is_mio_available = yes has_mio_policy = "
-            "mio_policy_b } }") in text
-    # Clear drops the MIO's flag whatever row it holds, guarded only by having the MIO.
-    assert ("every_military_industrial_organization = { limit = { is_military_industrial_organization = "
-            "SOV_tank_org } clr_mio_flag = llmb_pol }") in text
+            "mio_policy_b } }") in triggers
+    # They are installed with the other live MIO files.
+    assert set(script) <= set(mio.live_mod_files(bound, "SOV"))
     # The trait travels as its row in the sorted trait table: the loop count.
     assert mio.trait_table(mio.library(bound)) == ("g_one", "t_deep", "t_left", "t_right", "t_root",
                                                    "x_one")
@@ -300,7 +309,8 @@ def test_415_every_effect_and_trigger_the_mio_orders_write_is_documented_in_1_20
                     + mio.attach_mio_policy({"mio": henschel,
                                              "policy": "mio_policy_general_ruthless_contracts"},
                                             "GER", index))
-    words = _keywords(live) | _keywords(plan)
+    words = _keywords(live) | _keywords(plan) | _keywords("\n".join(
+        mio.live_script_files(index, "GER").values()))
     assert {"for_loop_effect", "modify_mio_flag", "set_mio_flag", "clr_mio_flag", "has_mio_policy",
             "every_military_industrial_organization", "any_military_industrial_organization",
             "is_military_industrial_organization", "is_mio_available", "check_variable"} <= words
