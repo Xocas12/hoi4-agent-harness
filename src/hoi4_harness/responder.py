@@ -841,9 +841,10 @@ class Responder:
     def probe_after_reload(self) -> bool:
         """#427: an earlier save was loaded (the probe's ``surfbegin`` date went back, so
         ``SurfaceState.rewound``): the probe's numbers belong to a timeline that is gone and a
-        weekly run logs only what changed, so post ``surface_probe`` once; the next day logs a
-        full run, which clears ``rewound``. One post per reload: the flag rearms once a full run
-        has come in. True when it was queued."""
+        weekly run logs only what changed, so post ``surface_probe``; the next day logs a full
+        run, which clears ``rewound``. Once per reload (``SurfaceState.rewinds``): a second
+        reload before that full run, which loses the flag the first post set, posts again.
+        True when it was queued."""
         if not self.live:
             return False
         try:
@@ -852,10 +853,7 @@ class Responder:
             state = surface_page.state_for(self.tag)
         except Exception:  # noqa: BLE001 - no surface layer: nothing to probe
             return False
-        if not state.rewound:
-            self._surface_reprobed = False
-            return False
-        if getattr(self, "_surface_reprobed", False):
+        if not state.rewound or getattr(self, "_surface_reprobed", None) == state.rewinds:
             return False
         try:
             item = self.delivery.probe("surface_probe", {}, f"surface_probe|{state.date}")
@@ -864,7 +862,7 @@ class Responder:
             return False
         if item is None:
             return False
-        self._surface_reprobed = True
+        self._surface_reprobed = state.rewinds
         try:
             self.mark("surface_probe_after_reload", date=state.date)
         except AttributeError:      # a responder built without its timeline (tests)

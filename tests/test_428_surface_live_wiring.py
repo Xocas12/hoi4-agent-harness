@@ -119,7 +119,8 @@ def test_427_write_live_files_puts_back_probe_files_a_plan_install_removed(chann
     assert not set(PROBE_FILES) & {p.relative_to(tmp_path).as_posix() for p in again}
 
 
-def test_428_a_failed_press_install_says_so_and_keeps_the_rest(channel, tmp_path, monkeypatch, capsys):
+def test_428_a_failed_press_install_writes_a_stub_and_refuses_presses_saying_why(
+        channel, tmp_path, monkeypatch, capsys):
     def boom(*a, **k):
         raise RuntimeError("no catalog")
 
@@ -128,6 +129,67 @@ def test_428_a_failed_press_install_says_so_and_keeps_the_rest(channel, tmp_path
     assert (tmp_path / mb_ops.ops_file("FIN")).is_file()
     assert set(PROBE_FILES) <= {p.relative_to(tmp_path).as_posix() for p in written}
     assert "press tree was not written (RuntimeError: no catalog)" in capsys.readouterr().out
+    # the op file's leaf still has its effect: the mod loads
+    stub = (tmp_path / surface_ops.dispatch_file("FIN")).read_text(encoding="utf-8")
+    assert "llmb_sf_press_FIN = {" in stub and "ok=0" in stub
+    tables, op_table = mb_ops.load_installed(tmp_path, "FIN")
+    order = mb_ops.normalise_order({"name": "take_decision",
+                                    "arguments": {"decision_id": "FIN_hold_a_vote"}}, None)
+    with pytest.raises(mb_ops.OpError, match=mb_ops.NOT_LIVE_ITEM):
+        mb_ops.encode_installed(*mb_ops.order_to_op(order, op_table), tables, op_table)
+
+
+def test_428_an_op_leaf_is_never_written_without_its_effect(channel, tmp_path):
+    """mb_ops.install_live alone (no baked wrapper) writes the press tree with the op file."""
+    import re
+
+    mb_ops.install_live(tmp_path, ["FIN"], channel)
+    ops = (tmp_path / mb_ops.ops_file("FIN")).read_text(encoding="utf-8")
+    called = set(re.findall(r"\b(llmb_sf_\w+) = yes", ops))
+    assert called == {"llmb_sf_press_FIN"}
+    defined = "\n".join(p.read_text(encoding="utf-8")
+                        for p in (tmp_path / "common" / "scripted_effects").glob("*.txt"))
+    for name in called:
+        assert re.search(rf"^{name} = \{{", defined, re.M), name
+
+
+def test_428_rows_with_no_live_leaf_are_refused_before_they_are_posted(installed):
+    """A targeted decision whose listed target is not in the tags table, and AI-steered items
+    without the steering patch, have no leaf: the encode refuses them with the reason, and the
+    Delivery says it will not happen while this game runs (not "at the next launch")."""
+    mod_dir, _ = installed
+    raw = json.loads((mod_dir / "llmb_surface_FIN.json").read_text(encoding="utf-8"))
+    rows = {r["id"]: r for r in raw["rows"]}
+    assert rows["FIN_hold_a_vote"]["live"] is True
+    steered = rows["FIN_council_continuous"]
+    assert steered["live"] is False and "steer" in steered["why"]
+    tables, op_table = mb_ops.load_installed(mod_dir, "FIN")
+    for item in [i for i, r in rows.items() if not r["live"]]:
+        args = mb_ops.order_to_op({"name": "press", "arguments": {"item": item}}, op_table)[1]
+        with pytest.raises(mb_ops.OpError, match=mb_ops.NOT_LIVE_ITEM) as err:
+            mb_ops.encode_installed(surface_ops.OP_NAME, args, tables, op_table)
+        out = baked.Delivery._plan("press", str(err.value))
+        assert out.ok is False and "will not happen while this game runs" in out.text
+
+
+@pytest.mark.parametrize("first", [
+    "", "from hoi4_harness import surface_ops", "from hoi4_harness import hooks; hooks.load()",
+    "from hoi4_harness import tools", "from hoi4_harness import baked",
+    "from hoi4_harness import live_routes; live_routes.routes()",
+    "from hoi4_harness.modcontext import catalog", "from hoi4_harness import surface_probe"])
+def test_428_all_ops_collects_the_surface_op_whatever_is_imported_first(first):
+    import subprocess
+    import sys
+
+    code = (f"{first}\nfrom hoi4_harness import mb_ops, live_routes\n"
+            "names = [o.name for o in mb_ops.all_ops()]\n"
+            "assert 'surface_ops.surface' in names, names\n"
+            "assert live_routes.route('take_decision') == live_routes.Live('surface_ops.surface')\n")
+    src = str(HERE.parent / "src")
+    env = {**__import__("os").environ, "PYTHONPATH": src}
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
+                          cwd=str(HERE.parent), timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
 
 
 def _bare_responder(live=True):
@@ -150,10 +212,12 @@ def test_427_after_a_save_reload_the_responder_posts_surface_probe_once():
     assert state.rewound
     assert r.probe_after_reload() and posted == [("surface_probe", {}, "surface_probe|1936-06-01")]
     assert not r.probe_after_reload() and len(posted) == 1                # once per reload
-    state.feed(["LLMB|v5|surfbegin|tag=FIN|h=x|date=1936.6.2|full=1"])     # the full run came
+    state.feed(["LLMB|v5|surfbegin|tag=FIN|h=x|date=1936.3.1|full=0"])     # reloaded again first
+    assert r.probe_after_reload() and len(posted) == 2                    # the flag was lost: again
+    state.feed(["LLMB|v5|surfbegin|tag=FIN|h=x|date=1936.3.2|full=1"])     # the full run came
     assert not state.rewound and not r.probe_after_reload()
     state.feed(["LLMB|v5|surfbegin|tag=FIN|h=x|date=1936.1.5|full=0"])     # a second reload
-    assert r.probe_after_reload() and len(posted) == 2
+    assert r.probe_after_reload() and len(posted) == 3
     surface_page.reset()
 
 

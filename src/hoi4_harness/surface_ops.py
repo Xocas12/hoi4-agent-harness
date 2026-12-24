@@ -519,12 +519,20 @@ def _live_leaf(cat, item: SurfaceItem, tag: str, tags: list[str]) -> str | None:
 def dispatch_text(cat, tag: str, tags: list[str]) -> str:
     """``llmb_surface_<TAG>.txt``: the press tree over a0 (the country's rows), the target
     resolver over a1 (the install's tags table) and the shared setup (a2 times, a3 row)."""
+    return _dispatch(cat, tag, tags)[0]
+
+
+def _dispatch(cat, tag: str, tags: list[str]) -> tuple[str, dict[str, str]]:
+    """The press tree's text, and ``{item id: why}`` for the rows that have no live leaf (the
+    install writes these into the number tables, so such an order is refused before it is
+    posted instead of reaching no leaf and acking ok=0)."""
     from .mb_ops import tree
 
     tag = tag.upper()
     rows = item_table(cat, tag)
     leaves = []
     refused = []
+    not_live: dict[str, str] = {}
     for number, item in enumerate(rows, 1):
         try:
             leaf = _live_leaf(cat, item, tag, tags)
@@ -534,6 +542,7 @@ def dispatch_text(cat, tag: str, tags: list[str]) -> str:
             why = "its targets are states, which the live tags table cannot carry"
         if leaf is None:
             refused.append(f"# row {number} {item.id}: not live ({why})")
+            not_live[item.id] = why
             continue
         leaves.append((number, leaf))
     head = [
@@ -562,15 +571,18 @@ def dispatch_text(cat, tag: str, tags: list[str]) -> str:
         "}",
         "",
     ]
-    return "\n".join(head + body)
+    return "\n".join(head + body), not_live
 
 
-def rows_json(cat, tag: str, tags: list[str]) -> dict:
+def rows_json(cat, tag: str, tags: list[str], not_live: dict[str, str] | None = None) -> dict:
     rows = item_table(cat, tag)
+    not_live = _dispatch(cat, tag, tags)[1] if not_live is None else not_live
     return {"version": 1, "op": OP_NAME, "tag": tag.upper(), "playset_hash": cat.playset_hash,
             "table": ITEMS_TABLE, "tags": list(tags),
             "rows": [{"row": i, "id": it.id, "kind": it.kind, "fidelity": it.fidelity,
-                      "args": list(it.args), "targets": list(it.targets)}
+                      "args": list(it.args), "targets": list(it.targets),
+                      "live": it.id not in not_live,
+                      **({"why": not_live[it.id]} if it.id in not_live else {})}
                      for i, it in enumerate(rows, 1)]}
 
 
@@ -586,9 +598,12 @@ def _install_tags(mod_dir: Path, tag: str, index) -> list[str]:
     return list(mb_ops.Tables.from_index(index).tags) if index is not None else []
 
 
-def _patch_tables(mod_dir: Path, tag: str, ids: list[str]) -> Path | None:
+def _patch_tables(mod_dir: Path, tag: str, ids: list[str],
+                  not_live: dict[str, str] | None = None) -> Path | None:
     """Give the install's number tables the country's row table, so an order's item id encodes
-    to its row (mb_ops.encode_installed reads the op's argument tables from this file)."""
+    to its row (mb_ops.encode_installed reads the op's argument tables from this file), and the
+    rows with no live leaf with the reason (``mb_ops.not_live_table``: such an item is refused
+    at encode, saying it will not happen while this game runs)."""
     from . import mb_ops
 
     path = Path(mod_dir) / mb_ops.tables_file(tag)
@@ -596,6 +611,7 @@ def _patch_tables(mod_dir: Path, tag: str, ids: list[str]) -> Path | None:
         return None
     raw = json.loads(path.read_text(encoding="utf-8"))
     raw.setdefault("extra", {})[ITEMS_TABLE] = list(ids)
+    raw["extra"][mb_ops.not_live_table(ITEMS_TABLE)] = [f"{k}\t{v}" for k, v in (not_live or {}).items()]
     spec = (raw.get("ops") or {}).get(OP_NAME)
     if spec is not None:
         for arg in spec.get("args") or []:
@@ -616,14 +632,50 @@ def install(mod_dir: Path, index, tags, *, cat=None) -> list[Path]:
     for tag in tags:
         tag = tag.upper()
         numbers = _install_tags(mod_dir, tag, index)
-        files = {dispatch_file(tag): dispatch_text(cat, tag, numbers),
-                 rows_file(tag): json.dumps(rows_json(cat, tag, numbers), indent=1)}
-        for rel, text in files.items():
+        text, not_live = _dispatch(cat, tag, numbers)
+        files = {dispatch_file(tag): text,
+                 rows_file(tag): json.dumps(rows_json(cat, tag, numbers, not_live), indent=1)}
+        for rel, body in files.items():
             path = Path(mod_dir) / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8", newline="\n")
+            path.write_text(body, encoding="utf-8", newline="\n")
             written.append(path)
-        patched = _patch_tables(mod_dir, tag, [it.id for it in item_table(cat, tag)])
+        patched = _patch_tables(mod_dir, tag, [it.id for it in item_table(cat, tag)], not_live)
+        if patched is not None:
+            written.append(patched)
+    return written
+
+
+def stub_text(tag: str, why: str) -> str:
+    """A press tree with no rows: the op's leaf calls ``llmb_sf_press_<TAG>``, so the effect must
+    exist even when the catalog could not be built (an undefined scripted effect is a load error)."""
+    tag = tag.upper()
+    reason = _FLAG_CHARS.sub("_", why)[:60]
+    return ("# GENERATED by hoi4_harness.surface_ops at install: NO ROWS. The surface catalog could not\n"
+            f"# be built ({why.replace(chr(10), ' ')[:200]}); every press is refused before it is posted.\n"
+            f"{press_effect(tag)} = {{\n"
+            f'\tlog = "LLMB|v5|act|tag={tag}|item=none|ok=0|fail=not_installed_{reason}"\n'
+            "}\n")
+
+
+def install_or_stub(mod_dir: Path, index, tags) -> list[Path]:
+    """:func:`install`, or, when it cannot run, a stub ``llmb_sf_press_<TAG>`` per country and
+    every press refused at encode with the reason. Called by ``mb_ops.install_live`` whenever the
+    surface op is among the installed ops, so the op file's leaf never calls an undefined effect."""
+    try:
+        return install(mod_dir, index, tags)
+    except Exception as exc:  # noqa: BLE001 - the stub keeps the mod loadable; the reason is said
+        why = f"{type(exc).__name__}: {exc}"
+    print(f"live channel: the press tree was not written ({why}); press, take_decision and "
+          "click_gui_button go into the plan", flush=True)
+    written = []
+    for tag in tags:
+        tag = tag.upper()
+        path = Path(mod_dir) / dispatch_file(tag)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(stub_text(tag, why), encoding="utf-8", newline="\n")
+        written.append(path)
+        patched = _patch_tables(mod_dir, tag, [], {"*": f"the press tree was not installed ({why})"})
         if patched is not None:
             written.append(patched)
     return written

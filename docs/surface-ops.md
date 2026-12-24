@@ -14,10 +14,16 @@ console.
 
 The three are registered as `hooks.ORDERS` plan orders, so the plan compiles them through the
 same function, and they are Live on the op `surface_ops.surface` (`ROUTES = LIVE_KINDS`):
-- the live install, `baked.install_live_for` (each LLM country's responder runs it), calls
-  `surface_ops.install` right after `mb_ops.install_live`, so the press tree and the row table are
-  in the mod before the first order; a failed install is said in `chat.out` and a press then
-  falls back to the plan;
+- `mb_ops.install_live` (which `baked.install_live_for`, run by each LLM country's responder,
+  calls) runs `surface_ops.install_or_stub` whenever the surface op is installed, so the op file's
+  leaf is never written without the `llmb_sf_press_<TAG>` effect it calls. When the catalog
+  cannot be built, a stub effect with no rows is written, the failure is said in `chat.out`, and
+  every press is refused at encode;
+- rows with no live leaf (listed targets outside the tags table or states, AI-steered items
+  without the steering patch) are listed with the reason in `llmb_surface_<TAG>.json`
+  (`live: false`, `why`) and in the number tables (`surface.items.not_live`). Such an order is
+  refused at encode (`mb_ops.NOT_LIVE_ITEM`) and the Delivery says it will not happen while this
+  game runs, instead of acking ok=0 and being promised for a launch play-ai does not make;
 - `mb_ops.normalise_order` runs `surface_ops.normalise_args`, which writes an alias's old
   arguments (`decision_id`, `gui` + `button`) as `item` before `mb_ops.order_to_op`, which
   keeps only the op's argument names.

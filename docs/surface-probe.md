@@ -17,8 +17,10 @@ three files, and `baked.write_live_files` puts them back after a plan install th
 the probe does not depend on the plan's compile having had the playset index.
 
 After a save reload (`SurfaceState.rewound`: a `surfbegin` dated before the last run), the
-responder posts the `surface_probe` op once (`Responder.probe_after_reload`, through the live
-queue as a probe); the next day logs a full run, which clears the flag.
+responder posts the `surface_probe` op once per reload (`Responder.probe_after_reload`, through the
+live queue as a probe; `SurfaceState.rewinds` counts reloads, so a second reload before the full run,
+which loses the flag the first post set, posts again); the next day logs a full run, which clears
+the flag.
 
 ## Log lines
 

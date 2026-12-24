@@ -587,8 +587,14 @@ class Delivery:
 
     @staticmethod
     def _plan(name: str, why: str) -> Delivered:
-        from .mb_ops import NOT_LIVE_PROVINCE
+        from .mb_ops import NOT_LIVE_ITEM, NOT_LIVE_PROVINCE
 
+        if NOT_LIVE_ITEM in str(why):
+            # An item the live tree has no leaf for (#428): the plan is read only at a launch,
+            # which play-ai does not do during a match.
+            return Delivered("plan", False, text=f"{name} is not live: {why}. It stays in the plan "
+                                                 "for a relaunch only, so it will not happen "
+                                                 "while this game runs")
         if NOT_LIVE_PROVINCE in str(why):
             # Rehearsal 1: GER's supply hubs in Norway went "into the plan" with ok=true, and
             # play-ai never relaunches during a match, so they never happened.
@@ -706,26 +712,11 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
 
 
 def _install_surface(mod_dir: Path, tag: str, index) -> list[Path]:
-    """The surface layer for one LLM country (wave 3b/3c, #427/#428): the press tree, its rows and
-    the row table the ``press`` op encodes through (``surface_ops.install``, after
-    ``mb_ops.install_live`` wrote the number tables it patches), and the probe's three files
-    (``surface_probe.mod_files_for``). Every LLM country's responder runs this at its live
-    install, so neither depends on the plan's ``mod_files`` hook having run with an index.
-    A failure is logged and leaves the rest of the install alone: without the tree a press
-    falls back to the plan, and without the probe the surfaces page shows nothing live."""
-    written: list[Path] = []
-    if index is None or not hasattr(index, "mod_context"):
-        return written
-    try:
-        from . import surface_ops
-
-        written += surface_ops.install(mod_dir, index, [tag.upper()])
-    except Exception as exc:  # noqa: BLE001 - a press then falls back to the plan, with the reason
-        _logger.warning("surface_ops.install %s failed: %s: %s", tag, type(exc).__name__, exc)
-        print(f"live channel: {tag}'s press tree was not written ({type(exc).__name__}: {exc}); "
-              "press, take_decision and click_gui_button go into the plan", flush=True)
-    written += _write_surface_probe(mod_dir, tag, index)
-    return written
+    """The probe's three files for one LLM country (wave 3c, #427), at its live install: every
+    LLM country's responder runs this, so the probe does not depend on the plan's ``mod_files``
+    hook having run with an index. The press tree (3b, #428) is written by
+    ``mb_ops.install_live`` itself, with the op file whose leaf calls it."""
+    return _write_surface_probe(mod_dir, tag, index)
 
 
 def _write_surface_probe(mod_dir: Path, tag: str, index, *, only_missing: bool = False) -> list[Path]:
