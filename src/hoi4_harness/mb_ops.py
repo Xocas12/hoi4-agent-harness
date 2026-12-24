@@ -20,8 +20,9 @@ Ops:
   22 ``build_target`` (a ``value`` argument copied into the target variable), 24
   ``province_building``, 25 ``cond`` (one in-game condition check: ok=1 true, ok=2 false) and 26
   ``plan_off`` (switches a launch-plan rule off); 23 and 27 are kept for the focus path;
-* 100 and up: ``LIVE_OPS`` exposed by the domain modules (front_orders, air_navy, espionage, mio,
-  projects_raids, faction_detail), numbered in a fixed order so a table is stable between runs.
+* 100 and up: ``LIVE_OPS`` exposed by the domain modules (every module of the package that defines
+  ``LIVE_OPS``: :func:`domain_modules`), numbered in (module, name) order so a table is stable
+  between runs.
 
 Tables are 1-based (0 = "none"); state ids travel as themselves. ``Tables.to_json`` is written
 next to the installed mod so the helper and the mod agree on every number.
@@ -34,7 +35,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 _log = logging.getLogger(__name__)
@@ -45,8 +46,44 @@ NARGS = 8
 OP_ECHO = 1
 OP_NOOP = 2
 FIRST_DOMAIN_OP = 100
-#: The domain modules whose LIVE_OPS the dispatch collects (ImportError tolerant).
-DOMAIN_MODULES = ("front_orders", "air_navy", "espionage", "mio", "projects_raids", "faction_detail")
+#: The registry of domain modules: every module of this package that defines ``LIVE_OPS`` at its
+#: top level is collected (:func:`domain_modules`), so a new per-domain module adds itself by
+#: defining ``LIVE_OPS`` and never edits this file. ``DOMAIN_MODULES`` (module attribute) is the
+#: discovered tuple.
+_LIVE_OPS_LINE = re.compile(r"^LIVE_OPS\s*(?::[^=\n]*)?=", re.MULTILINE)
+_DOMAIN_CACHE: list[tuple[str, ...]] = []
+
+
+def domain_modules() -> tuple[str, ...]:
+    """The modules of this package that define ``LIVE_OPS`` at their top level, sorted by name.
+
+    Found from the source files (no import), so discovery has no side effects; the modules are
+    imported only when their ops are collected (:func:`collect_domain_ops`, ImportError tolerant).
+    Cached for the process."""
+    if not _DOMAIN_CACHE:
+        _DOMAIN_CACHE.append(scan_domain_modules(Path(__file__).resolve().parent))
+    return _DOMAIN_CACHE[0]
+
+
+def scan_domain_modules(root: Path) -> tuple[str, ...]:
+    """The ``.py`` modules directly in ``root`` with a top-level ``LIVE_OPS =``, sorted."""
+    found = []
+    for path in sorted(Path(root).glob("*.py")):
+        if path.stem.startswith("_") or path.stem == "mb_ops":
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if _LIVE_OPS_LINE.search(text):
+            found.append(path.stem)
+    return tuple(found)
+
+
+def __getattr__(name: str):
+    if name == "DOMAIN_MODULES":
+        return domain_modules()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 #: A generated op with more leaves than this is refused (the file would be huge). The front order
 #: over every state of 1.20 is 10.8k leaves since #349 added exploit and careful; the shared
 #: state-scoped bodies keep each leaf small, and the 12 MB budget per country is tested.
@@ -131,6 +168,16 @@ class LiveOp:
     tables: tuple[tuple[str, tuple[str, ...]], ...] = ()
     #: The body sets ``llmb_mb_ok`` itself (the cond op's answer): not wrapped by ran_body.
     raw: bool = False
+    #: The order kinds this op is the live route for (live_routes derives its Live entries from
+    #: these). ``None``: ``(order,)`` when the op names an order, else none (:func:`route_kinds`).
+    routes: tuple[str, ...] | None = None
+
+
+def route_kinds(op: LiveOp) -> tuple[str, ...]:
+    """The order kinds ``op`` carries live (``LiveOp.routes``, else its ``order``)."""
+    if op.routes is not None:
+        return tuple(op.routes)
+    return (op.order,) if op.order else ()
 
 
 @dataclass
@@ -288,6 +335,11 @@ def _plan_off_body(tag: str, args: dict) -> str:
             f'log = "LLMB|v5|plan|tag=[ROOT.GetTag]|rule={version}|off"')
 
 
+#: The order kinds op 16 (``steer``) carries.
+STEER_ROUTES = ("steer_production", "steer_army", "steer_spending", "steer_navy",
+                "steer_intelligence", "steer_market")
+
+
 def _core_ops() -> list[LiveOp]:
     return [
         LiveOp("echo", (), op=OP_ECHO),
@@ -295,8 +347,9 @@ def _core_ops() -> list[LiveOp]:
         LiveOp("research", (Arg("technology", "technologies"), Arg("level", "research_levels")),
                op=10, order="steer_research"),
         LiveOp("change_law", (Arg("law", "laws"),), op=11, order="change_law"),
+        # the v1 production steer; op 16 is the route for steer_production now (routes=())
         LiveOp("steer_production", (Arg("id", "equipment"), Arg("level", "steer_levels")),
-               op=12, order="steer_production"),
+               op=12, order="steer_production", routes=()),
         LiveOp("front_order", (Arg("state", "state"), Arg("order", "front_orders")),
                op=13, order="set_front_order"),
         LiveOp("construction", (Arg("state", "state"), Arg("building", "buildings"),
@@ -305,8 +358,11 @@ def _core_ops() -> list[LiveOp]:
         LiveOp("diplomacy", (Arg("action", "diplomacy"), Arg("target", "tags")),
                op=15, order="diplomacy_act"),
         # #349
+        # every steer area but air: steer_air's one kind (importance) is region-sourced, which
+        # steer.pairs leaves out (live_routes keeps its Hidden reason); steer_navy's dominance is
+        # refused per order (live_routes.route_order)
         LiveOp("steer", (Arg("pair", "steer.pairs"), Arg("level", "steer_levels")),
-               op=OP_STEER, order="steer"),
+               op=OP_STEER, order="steer", routes=STEER_ROUTES),
         LiveOp("ai_directive", (Arg("directive", "ai.directives"), Arg("target", "ai.targets")),
                op=OP_DIRECTIVE, order="set_ai_directive"),
         LiveOp("ai_posture", (Arg("posture", "ai.postures"),
@@ -395,8 +451,7 @@ def core_ops(body_fn: Callable[[str, dict], tuple[str, float]] | None = None) ->
             def cost(tag, args, _op=op):
                 return body_fn(tag, _order_of(_op, args))[1]
 
-            op = LiveOp(op.name, op.args_schema, effect, op.op, op.repeat, op.order, cost,
-                        op.tables, op.raw)
+            op = replace(op, effect_body=effect, cost=cost)
         out.append(op)
     return out
 
@@ -473,13 +528,13 @@ def with_op_tables(tables: Tables, ops: Iterable[LiveOp]) -> Tables:
     return replace(tables, extra=extra)
 
 
-def collect_domain_ops(modules: Sequence[str] = DOMAIN_MODULES) -> list[LiveOp]:
+def collect_domain_ops(modules: Sequence[str] | None = None) -> list[LiveOp]:
     """LIVE_OPS from the domain modules, numbered 100+ in (module, name) order.
 
     A module that is missing, fails to import, or has no LIVE_OPS adds nothing. An entry that is
     not LiveOp-shaped is skipped with a warning, never crashes the generator."""
     found: list[tuple[str, object]] = []
-    for name in modules:
+    for name in (domain_modules() if modules is None else modules):
         try:
             module = importlib.import_module(f"{__package__}.{name}")
         except Exception as exc:  # noqa: BLE001 - a domain module is optional here
@@ -507,14 +562,16 @@ def collect_domain_ops(modules: Sequence[str] = DOMAIN_MODULES) -> list[LiveOp]:
             _log.info("mb_ops: %s stays plan-only (%s)", name, exc)
             next_op += 1
             continue
+        routes = getattr(item, "routes", None)
         out.append(LiveOp(name, schema, item.effect_body, next_op,
                           getattr(item, "repeat", None), getattr(item, "order", ""),
-                          getattr(item, "cost", None), own_tables))
+                          getattr(item, "cost", None), own_tables,
+                          routes=None if routes is None else tuple(routes)))
         next_op += 1
     return out
 
 
-def all_ops(body_fn=None, modules: Sequence[str] = DOMAIN_MODULES) -> list[LiveOp]:
+def all_ops(body_fn=None, modules: Sequence[str] | None = None) -> list[LiveOp]:
     ops = core_ops(body_fn) + collect_domain_ops(modules)
     seen: dict[int, str] = {}
     for op in ops:
@@ -1091,17 +1148,6 @@ def _own_provinces(index, tag: str) -> set[int]:
 
 # --- what Track 3 calls ---------------------------------------------------------------------------
 
-#: Baked order name -> the live op that carries it (live_routes.ROUTES is the full table).
-ORDER_OPS = {
-    "steer_research": "research",
-    "change_law": "change_law",
-    "steer_production": "steer",
-    "set_front_order": "front_order",
-    "queue_construction": "construction",
-    "diplomacy_act": "diplomacy",
-}
-
-
 def order_to_op(order: dict, op_table_: dict[str, dict] | None = None) -> tuple[str, dict]:
     """A baked order (``{"name", "arguments"}``) as ``(op name, op args)``, or OpError when no
     live op carries it. The route table (live_routes) first; otherwise any installed op
@@ -1209,7 +1255,7 @@ def region_id(index, text: str) -> int | None:
 
 
 def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
-                 modules: Sequence[str] = DOMAIN_MODULES, plan: dict | None = None,
+                 modules: Sequence[str] | None = None, plan: dict | None = None,
                  target_tags: Sequence[str] | None = None, person: str | None = None,
                  first: Sequence[str] = ()) -> list[Path]:
     """Everything ``--live-channel`` needs in the installed mod: the switch on, the per-country
@@ -1229,6 +1275,9 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
                                                      plan=plan, person=person, first=first)
         provinces[tag.upper()] = domains["province"]
     ops = all_ops(baked_body_fn(channel), modules=modules)
+    from .live_routes import live_ops_routes
+
+    live_ops_routes(ops)        # two ops carrying one order kind fail the install, not a later turn
     written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces})
     written.append(write_live_config(mod_dir, True))
     return written

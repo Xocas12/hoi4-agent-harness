@@ -1,0 +1,107 @@
+"""#402 (parity audit wave 0a): the live routes are derived from the ops mb_ops installs, and the
+domain modules register themselves by defining LIVE_OPS, so a per-domain PR edits neither
+live_routes.py nor mb_ops.py."""
+
+from __future__ import annotations
+
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+from hoi4_harness import live_routes, mb_ops, tools
+
+SNAPSHOT = Path(__file__).parent / "fixtures" / "live_routes_6f63bb5.json"
+
+
+def fake_body(tag, order):
+    return "", 0.0
+
+
+@pytest.fixture
+def fresh_routes():
+    live_routes.refresh()
+    yield
+    live_routes.refresh()
+
+
+def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
+    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    kinds = sorted(set(tools.kinds(include_refused=True)) | {"steer_air", "agency_branch", "x"})
+    now = {}
+    for kind in kinds:
+        found = live_routes.route(kind)
+        now[kind] = [type(found).__name__, getattr(found, "op", None) or getattr(found, "reason", None)]
+    assert now == snap["routes"]
+    assert [[op.op, op.name] for op in mb_ops.all_ops(fake_body)] == snap["ops"]
+
+
+def test_402_the_live_entries_come_from_the_ops_not_a_hand_list(fresh_routes):
+    assert not any(isinstance(v, live_routes.Live) for v in live_routes.HIDDEN.values())
+    derived = live_routes.live_ops_routes(mb_ops.all_ops())
+    assert derived["steer_market"] == live_routes.Live("steer")
+    assert derived["steer_production"] == live_routes.Live("steer")     # op 16, not v1 op 12
+    assert "steer_air" not in derived
+    assert derived["recruit_operative"] == live_routes.Live("espionage.recruit_operative")
+    assert live_routes.ROUTES == live_routes.routes()
+
+
+def test_402_domain_modules_are_discovered_from_live_ops(tmp_path):
+    assert mb_ops.domain_modules() == ("air_navy", "espionage", "faction_detail", "front_orders",
+                                       "mio", "projects_raids")
+    assert mb_ops.DOMAIN_MODULES == mb_ops.domain_modules()
+    (tmp_path / "zz_new.py").write_text("X = 1\nLIVE_OPS = []\n", encoding="utf-8")
+    (tmp_path / "zz_typed.py").write_text("LIVE_OPS: list = []\n", encoding="utf-8")
+    (tmp_path / "zz_not.py").write_text("def f():\n    LIVE_OPS = []\n# LIVE_OPS = x\n",
+                                        encoding="utf-8")
+    assert mb_ops.scan_domain_modules(tmp_path) == ("zz_new", "zz_typed")
+
+
+def test_402_a_new_module_with_live_ops_makes_its_kind_live_untouched(monkeypatch, fresh_routes):
+    name = "zz_wave0a_fake"
+    module = types.ModuleType(f"hoi4_harness.{name}")
+    module.LIVE_OPS = [mb_ops.LiveOp("zz_op", {"level": {"type": "string", "enum": ["a", "b"]}},
+                                     lambda tag, args: "log = x", order="zz_new_kind")]
+    monkeypatch.setitem(sys.modules, f"hoi4_harness.{name}", module)
+    monkeypatch.setattr(mb_ops, "_DOMAIN_CACHE", [(*mb_ops.domain_modules(), name)])
+    assert live_routes.route("zz_new_kind") == live_routes.Live(f"{name}.zz_op")
+    assert live_routes.is_live("zz_new_kind")
+    # a kind in the hand list goes live the same way: the derived route wins
+    module.LIVE_OPS.append(mb_ops.LiveOp("zz_adv", {"level": {"type": "string", "enum": ["a"]}},
+                                         lambda tag, args: "log = y", order="hire_advisor"))
+    live_routes.refresh()
+    assert live_routes.route("hire_advisor") == live_routes.Live(f"{name}.zz_adv")
+    # and mb_ops.order_to_op follows it
+    op, _args = mb_ops.order_to_op({"name": "hire_advisor", "arguments": {"level": "a"}})
+    assert op == f"{name}.zz_adv"
+
+
+def test_402_two_ops_claiming_one_kind_raise():
+    a = mb_ops.LiveOp("a", (), order="steer_market")
+    b = mb_ops.LiveOp("b", (), routes=("steer_market",))
+    with pytest.raises(live_routes.RouteConflict):
+        live_routes.live_ops_routes([a, b])
+    assert live_routes.live_ops_routes([a, mb_ops.LiveOp("c", (), order="x", routes=())]) == {
+        "steer_market": live_routes.Live("a")}
+
+
+def test_402_threads_wait_for_the_first_build_instead_of_seeing_hidden(monkeypatch, fresh_routes):
+    import threading
+    import time
+
+    real = mb_ops.all_ops
+    started = threading.Event()
+
+    def slow(*a, **k):
+        started.set()
+        time.sleep(0.3)
+        return real(*a, **k)
+
+    monkeypatch.setattr(mb_ops, "all_ops", slow)
+    builder = threading.Thread(target=live_routes.routes)
+    builder.start()
+    assert started.wait(5)
+    assert live_routes.route("steer_research") == live_routes.Live("research")
+    builder.join()

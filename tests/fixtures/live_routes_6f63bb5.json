@@ -1,0 +1,347 @@
+{
+ "ops": [
+  [
+   1,
+   "echo"
+  ],
+  [
+   2,
+   "noop"
+  ],
+  [
+   10,
+   "research"
+  ],
+  [
+   11,
+   "change_law"
+  ],
+  [
+   12,
+   "steer_production"
+  ],
+  [
+   13,
+   "front_order"
+  ],
+  [
+   14,
+   "construction"
+  ],
+  [
+   15,
+   "diplomacy"
+  ],
+  [
+   16,
+   "steer"
+  ],
+  [
+   17,
+   "ai_directive"
+  ],
+  [
+   18,
+   "ai_posture"
+  ],
+  [
+   19,
+   "clear_directives"
+  ],
+  [
+   20,
+   "region_order"
+  ],
+  [
+   21,
+   "prod_target"
+  ],
+  [
+   22,
+   "build_target"
+  ],
+  [
+   24,
+   "province_building"
+  ],
+  [
+   25,
+   "cond"
+  ],
+  [
+   26,
+   "plan_off"
+  ],
+  [
+   100,
+   "air_navy.an_air_mission"
+  ],
+  [
+   101,
+   "air_navy.an_coast_defense"
+  ],
+  [
+   102,
+   "air_navy.an_invasion_sea_control"
+  ],
+  [
+   103,
+   "air_navy.an_naval_invasion_priority"
+  ],
+  [
+   104,
+   "air_navy.an_naval_mission_priority"
+  ],
+  [
+   105,
+   "air_navy.an_navy_reflex"
+  ],
+  [
+   106,
+   "espionage.agency_branch"
+  ],
+  [
+   107,
+   "espionage.recruit_operative"
+  ]
+ ],
+ "routes": {
+  "add_faction_goal": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "add_production_line": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "agency_branch": [
+   "Hidden",
+   "no live route yet"
+  ],
+  "agency_upgrade": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "air_mission": [
+   "Live",
+   "air_navy.an_air_mission"
+  ],
+  "answer_events": [
+   "Hidden",
+   "its per-plan event files are read at launch (the game reads its files only at launch)"
+  ],
+  "attach_mio_policy": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "change_law": [
+   "Live",
+   "change_law"
+  ],
+  "clear_ai_directives": [
+   "Live",
+   "clear_directives"
+  ],
+  "coast_defense": [
+   "Live",
+   "air_navy.an_coast_defense"
+  ],
+  "construction_level_target": [
+   "Hidden",
+   "one target per building and place is too many combinations for a table the game loads at launch"
+  ],
+  "construction_target": [
+   "Live",
+   "build_target"
+  ],
+  "decrypt_cipher": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "design_division_template": [
+   "Hidden",
+   "its arguments are lists, which do not fit the mailbox's 8 numbers"
+  ],
+  "design_equipment": [
+   "Hidden",
+   "its arguments are lists, which do not fit the mailbox's 8 numbers"
+  ],
+  "diplomacy_act": [
+   "Live",
+   "diplomacy"
+  ],
+  "dismantle_faction": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "edit_template": [
+   "Hidden",
+   "its arguments are lists, which do not fit the mailbox's 8 numbers"
+  ],
+  "faction_initiative_priority": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "fire_advisor": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "grant_license": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "hire_advisor": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "invasion_sea_control": [
+   "Live",
+   "air_navy.an_invasion_sea_control"
+  ],
+  "kick_from_faction": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "naval_blockade": [
+   "Hidden",
+   "its blocks are written per plan (a country times a sea region), and the game reads its files only at launch"
+  ],
+  "naval_invasion_priority": [
+   "Live",
+   "air_navy.an_naval_invasion_priority"
+  ],
+  "naval_mission_priority": [
+   "Live",
+   "air_navy.an_naval_mission_priority"
+  ],
+  "navy_reflex": [
+   "Live",
+   "air_navy.an_navy_reflex"
+  ],
+  "peace_aims": [
+   "Hidden",
+   "its per-plan files are read at launch (the game reads its files only at launch)"
+  ],
+  "prefer_mio_trait": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "prefer_special_project": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "production_target": [
+   "Live",
+   "prod_target"
+  ],
+  "queue_construction": [
+   "Live",
+   "construction"
+  ],
+  "queue_province_building": [
+   "Live",
+   "province_building"
+  ],
+  "raid_priority": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "recall_volunteers": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "recruit_operative": [
+   "Live",
+   "espionage.recruit_operative"
+  ],
+  "release_subject": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "set_ai_directive": [
+   "Live",
+   "ai_directive"
+  ],
+  "set_ai_posture": [
+   "Live",
+   "ai_posture"
+  ],
+  "set_doctrine": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "set_focus_path": [
+   "Hidden",
+   "the national focus path is patched into the focus tree, which the game reads it only at launch"
+  ],
+  "set_front_order": [
+   "Live",
+   "front_order"
+  ],
+  "set_occupation_law": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "set_region_order": [
+   "Live",
+   "region_order"
+  ],
+  "spy_mission": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "spy_operation": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "steer_air": [
+   "Hidden",
+   "a region steer has no live table; air_mission (or set_region_order air_superiority) sets the same strategic_air_importance live"
+  ],
+  "steer_army": [
+   "Live",
+   "steer"
+  ],
+  "steer_intelligence": [
+   "Live",
+   "steer"
+  ],
+  "steer_market": [
+   "Live",
+   "steer"
+  ],
+  "steer_navy": [
+   "Live",
+   "steer"
+  ],
+  "steer_production": [
+   "Live",
+   "steer"
+  ],
+  "steer_research": [
+   "Live",
+   "research"
+  ],
+  "steer_spending": [
+   "Live",
+   "steer"
+  ],
+  "take_decision": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "trade_embargo": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "unlock_mio_trait": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "x": [
+   "Hidden",
+   "no live route yet"
+  ]
+ },
+ "source": "origin/main 6f63bb5, before #402"
+}

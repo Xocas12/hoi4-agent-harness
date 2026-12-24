@@ -1,18 +1,21 @@
 """Which order kinds reach a running game through the live channel, and how (#349).
 
-One table, read by the tool text (tools.py), the responder's replies and the tests: every order
-kind the model can choose is either :class:`Live` (a mailbox op the mod runs within a second or
-two, mb_ops) or :class:`Hidden` with the reason it cannot go live. While ``--live-channel`` is
-configured the hidden kinds are not offered to the model (tools.py), so an order is never
-accepted on the promise of a relaunch that does not come in a person-vs-LLM game.
+One table (:func:`routes`), read by the tool text (tools.py), the responder's replies and the
+tests: every order kind the model can choose is either :class:`Live` (a mailbox op the mod runs
+within a second or two, mb_ops) or :class:`Hidden` with the reason it cannot go live. While
+``--live-channel`` is configured the hidden kinds are not offered to the model (tools.py), so an
+order is never accepted on the promise of a relaunch that does not come in a person-vs-LLM game.
 
-A kind not listed is Hidden("no live route yet"): a new order kind starts hidden until its op
-lands with a test.
+The Live entries are derived from the ops mb_ops installs (an op's ``order`` / ``routes``), so
+an order kind is live exactly when an installed op carries it; :data:`HIDDEN` holds only the
+reasons for the rest. A kind in neither is Hidden("no live route yet"): a new order kind starts
+hidden until its op lands with a test.
 """
 
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 
 
@@ -32,39 +35,15 @@ _LIST_ARGS = "its arguments are lists, which do not fit the mailbox's 8 numbers"
 _AT_LAUNCH = "the game reads its files only at launch"
 _PER_TAG = "it needs a per-country table that is not built yet"
 
-ROUTES: dict[str, Live | Hidden] = {
-    # the v1 ops
-    "steer_research": Live("research"),
-    "change_law": Live("change_law"),
-    "set_front_order": Live("front_order"),
-    "queue_construction": Live("construction"),
-    "diplomacy_act": Live("diplomacy"),
-    # op 16: every steer area
-    "steer_production": Live("steer"),
-    "steer_army": Live("steer"),
-    "steer_spending": Live("steer"),
-    "steer_navy": Live("steer"),        # not kind=dominance: see route_order
-    # its one kind (importance) is region-sourced, which op 16's table leaves out
+#: The hand list: the kinds with no live op, and why. The Live routes are not listed here: they are
+#: derived from the ops mb_ops installs (:func:`live_ops_routes`), so a new domain module that
+#: defines ``LIVE_OPS`` with ``order=`` (or ``routes=``) makes its kinds live without editing this
+#: file. A derived Live route wins over an entry here.
+HIDDEN: dict[str, Hidden] = {
+    # op 16 (steer) leaves it out: its one kind (importance) is region-sourced, which op 16's
+    # table leaves out
     "steer_air": Hidden("a region steer has no live table; air_mission (or set_region_order "
                         "air_superiority) sets the same strategic_air_importance live"),
-    "steer_intelligence": Live("steer"),
-    "steer_market": Live("steer"),
-    # ops 17-22, 24
-    "set_ai_directive": Live("ai_directive"),
-    "set_ai_posture": Live("ai_posture"),
-    "clear_ai_directives": Live("clear_directives"),
-    "set_region_order": Live("region_order"),
-    "production_target": Live("prod_target"),
-    "construction_target": Live("build_target"),
-    "queue_province_building": Live("province_building"),
-    # the domain ops (mb_ops.collect_domain_ops, 100 and up)
-    "air_mission": Live("air_navy.an_air_mission"),
-    "naval_invasion_priority": Live("air_navy.an_naval_invasion_priority"),
-    "naval_mission_priority": Live("air_navy.an_naval_mission_priority"),
-    "coast_defense": Live("air_navy.an_coast_defense"),
-    "navy_reflex": Live("air_navy.an_navy_reflex"),
-    "invasion_sea_control": Live("air_navy.an_invasion_sea_control"),
-    "recruit_operative": Live("espionage.recruit_operative"),
     # always hidden while live
     "design_equipment": Hidden(_LIST_ARGS),
     "edit_template": Hidden(_LIST_ARGS),
@@ -103,11 +82,74 @@ ROUTES: dict[str, Live | Hidden] = {
     "add_faction_goal": Hidden(_PER_TAG),
 }
 
+
+class RouteConflict(ValueError):
+    """Two installed ops claim to be the live route of the same order kind."""
+
+
+def live_ops_routes(ops) -> dict[str, Live]:
+    """``{kind: Live(op name)}`` for every order kind an op in ``ops`` carries
+    (``mb_ops.route_kinds``). Two ops claiming one kind is an error, not a silent pick."""
+    from .mb_ops import route_kinds
+
+    out: dict[str, Live] = {}
+    for op in ops:
+        for kind in route_kinds(op):
+            if kind in out and out[kind].op != op.name:
+                raise RouteConflict(f"order kind {kind!r} is carried by both {out[kind].op} "
+                                    f"and {op.name}")
+            out[kind] = Live(op.name)
+    return out
+
+
+_CACHE: dict[str, dict] = {}
+_LOCK = threading.RLock()
+
+
+def routes() -> dict[str, Live | Hidden]:
+    """The full route table: :data:`HIDDEN`, with every kind an installed op carries made Live.
+    Built once per process from ``mb_ops.all_ops()`` (:func:`refresh` rebuilds it)."""
+    table = _CACHE.get("routes")
+    if table is not None:
+        return table
+    # Other threads (live queue, tool server) wait for the build rather than see a half table;
+    # the lock is re-entrant, so only the building thread itself can reach the fallback.
+    with _LOCK:
+        table = _CACHE.get("routes")
+        if table is not None:
+            return table
+        if _CACHE.get("building"):
+            # route() asked while a domain module is being imported for the table, in the same
+            # thread: the hand list, not cached
+            return dict(HIDDEN)
+        _CACHE["building"] = True
+        try:
+            from . import mb_ops
+
+            table = {**HIDDEN, **live_ops_routes(mb_ops.all_ops())}
+        finally:
+            _CACHE.pop("building", None)
+        _CACHE["routes"] = table
+        return table
+
+
+def refresh() -> None:
+    """Forget the derived table (a test that changes the registered ops)."""
+    with _LOCK:
+        _CACHE.pop("routes", None)
+
+
+def __getattr__(name: str):
+    if name == "ROUTES":
+        return routes()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 DEFAULT = Hidden("no live route yet")
 
 
 def route(kind: str) -> Live | Hidden:
-    return ROUTES.get(str(kind), DEFAULT)
+    return routes().get(str(kind), DEFAULT)
 
 
 #: Steer kinds op 16 does not carry (their ids are regions: mb_ops.live_tables leaves them out of

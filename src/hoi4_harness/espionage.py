@@ -489,7 +489,7 @@ def _live_ops():
     return [
         LiveOp("recruit_operative", {"count": {"type": "integer", "minimum": 0,
                                                "maximum": RECRUIT_MAX}}, _live_recruit,
-               "recruit into the next free operative slots"),
+               "recruit into the next free operative slots", order="recruit_operative"),
         LiveOp("agency_branch", {"branch": {"type": "string", "enum": list(BRANCHES)},
                                  "level": {"type": "string", "enum": [*LEVELS, STOP]}},
                _live_branch, "weigh an agency branch up for the AI's next upgrades"),
