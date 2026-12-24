@@ -57,6 +57,8 @@ def test_403_each_sector_row_names_its_states_and_the_suggested_ones():
     row = FP.sector_row(sec)
     assert "own 1 2 3 4 5 6 +3; enemy 50" in row
     assert "hold on 1, 2, 3, 50" in row
+    sec.reserve_state = 77                     # review: the reserve posture's state is named too
+    assert "; reserve 77)" in FP.sector_row(sec)
 
 
 def test_403_filter_levers_drops_a_call_that_is_no_order_kind_channel_on_or_off():

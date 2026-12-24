@@ -36,10 +36,10 @@ SUMMARY_SECTORS = 4
 POSTURES = ("push", "exploit", "attack", "careful", "probe", "hold", "reserve", "clear")
 HOW = ("Decide per sector, not per division: order set_front_order(state, order) on the sector's "
        "states, with order one of " + ", ".join(POSTURES) + " (offensive orders go on the enemy "
-       "states, hold and careful on your own and the enemy's, reserve on one own state behind the "
-       "line; each sector's suggestion names the states). The game's AI moves the divisions; an "
-       "order stands until changed and takes days to show. Leave a sector alone to let the AI run "
-       "it.")
+       "states, hold and careful on your own and the enemy's, reserve on the sector's reserve "
+       "state behind the line; each sector's suggestion names the states). The game's AI moves "
+       "the divisions; an order stands until changed and takes days to show. Leave a sector alone "
+       "to let the AI run it.")
 #: States named per side in a sector's cell; past it "+N".
 STATES_SHOWN = 6
 
@@ -56,6 +56,8 @@ def _states(sec: FM.Sector) -> str:
         parts.append(f"own {_ids(sec.own_states)}")
     if sec.foe_states:
         parts.append(f"enemy {_ids(sec.foe_states)}")
+    if sec.reserve_state is not None:
+        parts.append(f"reserve {int(sec.reserve_state)}")
     return f" (states: {'; '.join(parts)})" if parts else ""
 
 

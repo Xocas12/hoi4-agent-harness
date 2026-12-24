@@ -469,8 +469,8 @@ LEVERS: list[dict] = [
      "how": "set_front_order invade -> front_control ordertype = invasion + invasion_unit_request",
      "doc": "common/ai_strategy/_documentation.md:295,317", "evidence": "unmeasured live"},
     {"lever": "exploit a breakthrough / close an encirclement", "reach": "script",
-     "how": "set_front_order exploit (rush_weak, concentration 400) on the cut states the front "
-            "page names; the reflex retakes an empty lost state by itself",
+     "how": "set_front_order exploit (rush_weak, concentration 400) on the states the sector's "
+            "suggestion names on the front page; the reflex retakes an empty lost state by itself",
      "doc": "common/ai_strategy/_documentation.md:296,261", "evidence": "unmeasured live"},
     {"lever": "react within the hour to a lost state", "reach": "script",
      "how": "front_reflex: on_state_control_changed + llm_bridge_front_hourly",
