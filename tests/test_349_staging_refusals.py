@@ -177,8 +177,9 @@ def test_349_lever_lines_drop_the_kinds_with_no_live_route():
              "root_out_resistance, spy_operation operation_collaboration_government, take_decision "
              "(collaboration governments).")
     got = live_routes.filter_levers(mixed)
-    assert got.startswith("Levers: steer_production garrison.")
-    assert "not while the game runs: set_occupation_law, spy_mission, spy_operation, take_decision" in got
+    assert got.startswith("Levers: steer_production garrison, spy_mission root_out_resistance, "
+                          "spy_operation operation_collaboration_government.")   # live since #413
+    assert "not while the game runs: set_occupation_law, take_decision" in got
     kept = "Levers: diplomacy_act, set_ai_directive prepare_war"
     assert live_routes.filter_levers(kept) == kept
     # a lever text with parentheses holding commas stays one item
@@ -309,13 +310,14 @@ def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
     take_decision" reached the model unfiltered."""
     pages = _rendered_pages(monkeypatch)
     raw = {name: _offered(page) for name, page in pages.items()}
-    assert {"spy_mission", "spy_operation", "take_decision"} <= raw["espionage"]
+    assert "take_decision" in raw["espionage"]       # spy_mission/spy_operation are live (#413)
     assert "take_decision" in raw["decisions"]
     for name, page in pages.items():
         out = live_routes.filter_levers(page)
         assert _offered(out) == set(), (name, _offered(out))
     spy = live_routes.filter_levers(pages["espionage"])
-    assert "- not while the game runs: spy_mission (no live route)" in spy
+    assert "- spy_mission (build_intel_network" in spy                  # live since #413
+    assert "- not while the game runs: take_decision (no live route)" in spy
     assert "- recruit_operative: recruit as soon as" in spy
     air = live_routes.filter_levers(pages["air"])
     assert "- set_region_order air_superiority {region}: the standing order" in air     # #412

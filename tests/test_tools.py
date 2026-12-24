@@ -36,14 +36,15 @@ WRONG = [
 ]
 
 
-def test_there_are_57_kinds_and_every_one_is_a_tool():
+def test_there_are_59_kinds_and_every_one_is_a_tool():
     # 53 + Track 9a's coast_defense, naval_blockade, navy_reflex + Track 9b's
     # prefer_special_project. air_mission (9a) and recruit_operative, unlock_mio_trait,
     # attach_mio_policy (9b) left CANNOT_DO when they became real orders.
     # set_production left (#330): a plan can never compile it; add_production_line stays, and
     # production_target (#342) is how a plan sets production. set_faction_rule (#420) is new.
-    # steer_air left (#412): it duplicated air_mission.
-    assert len(tools.kinds(include_refused=True)) == 57
+    # #428: press, and click_gui_button (its alias) as a plan order kind: 60; steer_air left
+    # (#412, it duplicated air_mission): 59.
+    assert len(tools.kinds(include_refused=True)) == 59
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:

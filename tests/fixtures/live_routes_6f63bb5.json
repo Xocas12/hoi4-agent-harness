@@ -102,27 +102,51 @@
   ],
   [
    107,
-   "espionage.recruit_operative"
+   "espionage.agency_upgrade"
   ],
   [
    108,
-   "faction_detail.add_faction_goal"
+   "espionage.decrypt_cipher"
   ],
   [
    109,
-   "faction_detail.dismantle_faction"
+   "espionage.recruit_operative"
   ],
   [
    110,
-   "faction_detail.faction_initiative_priority"
+   "espionage.spy_mission"
   ],
   [
    111,
-   "faction_detail.kick_from_faction"
+   "espionage.spy_operation"
   ],
   [
    112,
+   "espionage.spy_tables"
+  ],
+  [
+   113,
+   "faction_detail.add_faction_goal"
+  ],
+  [
+   114,
+   "faction_detail.dismantle_faction"
+  ],
+  [
+   115,
+   "faction_detail.faction_initiative_priority"
+  ],
+  [
+   116,
+   "faction_detail.kick_from_faction"
+  ],
+  [
+   117,
    "faction_detail.set_faction_rule"
+  ],
+  [
+   124,
+   "surface_probe.surface_probe"
   ]
  ],
  "routes": {
@@ -139,8 +163,8 @@
    "no live route yet"
   ],
   "agency_upgrade": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.agency_upgrade"
   ],
   "air_mission": [
    "Live",
@@ -162,6 +186,10 @@
    "Live",
    "clear_directives"
   ],
+  "click_gui_button": [
+   "Hidden",
+   "no live route yet"
+  ],
   "coast_defense": [
    "Live",
    "air_navy.an_coast_defense"
@@ -175,8 +203,8 @@
    "build_target"
   ],
   "decrypt_cipher": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.decrypt_cipher"
   ],
   "design_division_template": [
    "Hidden",
@@ -250,6 +278,10 @@
    "Hidden",
    "it needs a per-country table that is not built yet"
   ],
+  "press": [
+   "Hidden",
+   "no live route yet"
+  ],
   "production_target": [
    "Live",
    "prod_target"
@@ -311,12 +343,12 @@
    "region_order"
   ],
   "spy_mission": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.spy_mission"
   ],
   "spy_operation": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.spy_operation"
   ],
   "steer_army": [
    "Live",
