@@ -1233,6 +1233,10 @@ def normalise_order(order: dict, index) -> dict:
         from .surface_ops import normalise_args
 
         args = normalise_args(name, args)       # decision_id / gui + button -> item (#428)
+    if name == "peace_aims" and index is not None:
+        from .peace import live_args
+
+        args = live_args(args, index)       # the whole order in the op's eight cells (wave 2d)
     if index is not None:
         if "state" in args and not str(args["state"]).strip().isdigit():
             resolve = getattr(index, "resolve_state", None)

@@ -1,6 +1,7 @@
 # Peace conferences
 
-Module: `src/hoi4_harness/peace.py` (listed in `hooks.PLUGINS`). Tests: `tests/test_peace.py`.
+Module: `src/hoi4_harness/peace.py` (listed in `hooks.PLUGINS`). Tests: `tests/test_peace.py`,
+`tests/test_394_peace_surrender.py`, `tests/test_440_peace_aims_live.py`.
 
 The AI player's country is run by the game's AI, so at a peace conference the game's AI bids for
 it. This feature shows the model what a conference would split and the rules the AI bids by. It
@@ -116,7 +117,7 @@ term is shown to the other side on the tooltip (`DR_STRATEGY_ACCEPTANCE` / `_REL
 +/-1000 term would show the person the answer before the game's own reasons (each -20 to +20 per
 unit) are read.
 
-## What the model can do: order `peace_aims`
+## What the model can do: order `peace_aims` (live since #440, parity wave 2d)
 
 ```json
 {"name": "peace_aims", "arguments": {
@@ -124,43 +125,61 @@ unit) are read.
   "give_states": {"LIT": [11]},        // states for an ally or subject to take
   "puppet": ["POL"], "liberate": ["EST"], "force_government": ["HUN"],
   "leave_states": [64],                // never bid on these
-  "only": true                         // bid on nothing that is not listed
+  "drop_states": [12], "drop_countries": ["ROM"],   // forget the aims set on these
+  "only": true,                        // bid on nothing outside the aims in force (false: lift it)
+  "clear": true                        // drop every aim first
 }}
 ```
 
-- **The rule's effect.** The order compiles to `set_country_flag = llmb_peace_aims_<N>`, where N is a
-  stable number (1 to 2^20) naming these aims. When the rule runs, that set of aims is in force.
-- **Aims add up (#394).** Every set whose flag is set is in force: two rules with different aims
-  both count. Until #394 the order set one flag `llmb_peace_aims` to the value N, so each order
-  replaced the last and only the latest rule's aims counted.
-- **Clear.** `{"clear": true}` runs `llmb_<TAG>_peace_clear`, a scripted effect in
-  `common/scripted_effects/llmb_<TAG>_peace_clear.txt` that clears the flag of every set of aims in
-  the plan (and the old single flag). With aims in the same order it clears first and then sets
-  these: the old "replace" on demand. `clear` is not part of the aims' number.
-- **The mod file.** `common/peace_conference/ai_peace/llmb_<TAG>_peace.txt` holds one
-  `peace_ai_desires` entry per aim. Each one is gated with `tag = <TAG>` and `has_country_flag =
-  llmb_peace_aims_<N>`.
-  - Wanted actions get `ai_desire = 5000`.
-  - `leave_states` gets `-10000` for every action type (take, puppet, liberate, force government).
-  - `only` adds a `-10000` entry for each action type that matches nothing listed. What another
-    set of aims of the plan wants is spared while that set's flag is set (`AND = { has_country_flag
-    = llmb_peace_aims_<M> ... }`), so `only` means "nothing outside all the aims in force".
-  - A state both left alone by one set and wanted by another sums to 5000 - 10000: left alone.
-  - Scopes follow the documentation. `FROM` is the taker, so `take_states` and `give_states` use
-    `FROM = { tag = X } FROM.FROM.FROM = { state = N }`, and `puppet` and `liberate` use `FROM = {
-    tag = X }`. `force_government` also uses `FROM = { tag = X }`: FROM is the country the
-    government is forced on, as vanilla reads it (`democracy_force_government_on_austria` checks
-    `ROOT.FROM = { tag = AUS }`; the cost modifiers `democracy_force_government_on_evil_*` read
-    the ideology of `ROOT.FROM`). `FROM.FROM` is the state's owner before the conference, which is
-    some other country when the target had been annexed.
-- **Install and uninstall.** The file is a new file of our own, so no vanilla file is overridden and
-  no `patched_header` is needed. `hooks.owned_files` finds it by name. A plan with no `peace_aims`
-  drops the file at the next install.
+- **Each aim is a variable.** Nothing is compiled per plan; the order sets variables that the
+  desires in the mod's own `common/peace_conference/ai_peace/llmb_<TAG>_peace.txt` read. That file
+  is the same for every plan, so aims set while the game runs count at the next conference.
+  - On a state, `llmb_pa_<TAG>`: 1 take it, 2 leave it alone, 100 + n give it to country n (n is
+    the country's place, from 1, in the playset's sorted tags: `peace.tag_numbers`, the same list
+    as the mailbox's `tags` table).
+  - On a target country, `llmb_pa_<TAG>_puppet`, `_liberate` and `_govt` = 1.
+  - On the country itself, `llmb_pa_<TAG>_only` = 1 while `only` is on.
+  - Unset, every desire is off and the AI bids as the game's own rules say.
+- **Live.** The route table lists `peace_aims` as Live through the op `peace.aims`. One post
+  carries a whole order: a0 (`head`) is the switches (1 clear first, 2 only on, 4 only off), a1-a7
+  one aim each as `kind * 100000 + id` (1 take, 2 leave, 3 give, 4 drop a state; 5 the country
+  the next gives go to; 6 puppet, 7 liberate, 8 force government, 9 drop a country). Every
+  argument is carried, not branched on, so the op is one leaf in the country's op file, a call
+  of `llmb_<TAG>_peace_live`; the decoder and the trees over every state and every country are in
+  `common/scripted_effects/llmb_<TAG>_peace.txt`, written at every live install
+  (`baked.install_live_for` / `write_live_files`) and at every plan install. `mb_ops.normalise_order`
+  turns the order's arguments into the cells (`peace.live_args`). An order of more than 7 aims (a
+  country you give states to takes one more) is refused before the post with how to split it:
+  several orders add up.
+- **The plan path sets the same variables** (`64 = { set_variable = { llmb_pa_GER = 1 } }`,
+  `POL = { set_variable = { llmb_pa_GER_puppet = 1 } }`, ...), in the same order as a post:
+  clear, drops, aims, `only`.
+- **Aims add up; the newest aim on a state or country wins.** A state left alone by one order and
+  wanted by a later one is wanted. Until 2d each order was a set of desires behind its own flag
+  (`llmb_peace_aims_<N>`) and a leave outweighed a later want while both were in force; the
+  flags are no longer read.
+- **Drop and clear.** `drop_states` / `drop_countries` forget the aims set on those. `clear: true`
+  runs `llmb_<TAG>_peace_clear` (every state's and every country's variables of this country
+  cleared, `only` off); with aims in the same order it clears first.
+- **The desires.** Every entry starts with `tag = <TAG>`.
+  - Wanted actions get `ai_desire = 5000`: take (`FROM = { tag = <TAG> }` and the state's value 1),
+    give (one entry per country of the playset: `FROM = { tag = X }` and the state's value
+    100 + n), puppet / liberate / force government (`FROM` holds the variable).
+  - Left alone gets `-10000` for every action type on that state.
+  - `only` adds a `-10000` entry per action type for what no aim in force wants. A state given to
+    an ally is spared for any taker but the country itself (one entry per ally there would
+    repeat them all).
+  - Scopes follow the documentation: `FROM` is the taker, `FROM.FROM.FROM` the state.
+    `force_government` reads `FROM` as the country the government is forced on, as vanilla
+    does (`democracy_force_government_on_austria` checks `ROOT.FROM = { tag = AUS }`).
+- **Size.** On vanilla 1.20 GER's two files are 83 kB (desires) and 232 kB (effects); the op file
+  gains one leaf.
 - **Refusals.**
   - Demands that ai_peace has no type for are refused with `OrderError`: `take_navy`, `reparations`,
     `demilitarize`, `resource_rights`, `dismantle_industry` and `annex`.
-  - So are unknown keys, unknown states or tags, your own tag, a state both wanted and left alone,
-    and an order with no aims.
+  - So are unknown keys, unknown states or tags, your own tag (in the plan; a live post does not
+    know the posting country, and the decoder has no leaf for it), a state both wanted and left
+    alone, given to two countries, or both dropped and set, and an order with no aim or switch.
 
 **Faithfulness.** A desire changes what the AI wants and nothing else. The ai_peace documentation
 says: "This affects AI behavior but not the cost". The AI still pays each action from its own
@@ -191,22 +210,23 @@ countries' bids are untouched: every entry needs the country's own tag.
 | `tag = SOV` at the top of `enable` (ROOT scope), `FROM = { tag = ROOT }`, `FROM.FROM.FROM = { OR = { state = 73 ... } }` | `ai_peace/SOV.txt` (`SOV_wants_konigsberg`, `SOV_claims_histo`) |
 | `FROM` is the target of `force_government` | `ai_peace/00_misc.txt` `democracy_force_government_on_austria` (`ROOT.FROM = { tag = AUS }`), `cost_modifiers/00_generic_peace.txt` `democracy_force_government_on_evil_fascism` (`ROOT.FROM = { has_government = fascism }`) |
 | `FROM` is the released tag for `puppet` / `liberate` | `ai_peace/00_misc.txt` comment on `generic_influence_cutoff_force_government_fascism_unaligned`, `:1122-1125` |
-| `has_country_flag = { flag = x value = n }` | `documentation/triggers_documentation.md:3660`; `common/ai_strategy/BUL.txt:616` |
-| `has_country_flag` inside an ai_peace `enable` | `ai_peace/00_misc.txt:240` |
-| `set_country_flag = { flag = x value = n }` | `common/decisions/AFG.txt:1229` |
+| `set_variable`, `subtract_from_variable`, `clear_variable`, `every_state`, `every_country` (scopes any) | `documentation/effects_documentation.md` (`## set_variable` :7890, `## subtract_from_variable`, `## clear_variable`, `## every_state`, `## every_country`) |
+| `check_variable = { v > n }` in any scope (a state's, the taker's) | `triggers_documentation.md:2136` |
+| `set_variable = { x = ROOT.y }` (another scope's variable as the value) | `events/TOA_Generic_Events.txt:2836` (`ROOT.monroe_defender`); `:2733` (`PREV.`) |
+| `<state id> = { ... }` and `<TAG> = { ... }` as effect scopes | the mailbox's own ops (op 13, op 14) and vanilla events throughout |
 | `always`, `tag`, `state`, `AND`/`OR`/`NOT` in ai_peace | `triggers_documentation.md:1184, 7727, 7639`; `ai_peace/00_misc.txt:38` |
 | `peace_action_modifiers`, `cost_multiplier`, `category` | `common/peace_conference/cost_modifiers/_documentation.md` |
 | `on_peaceconference_started/_ended` (the bridge's kind 34/35 lines) | `common/on_actions/00_on_actions.txt:5112, 5981` |
 | `on_before_peace_conference_start` (kind 39), ROOT winner, FROM loser | `common/on_actions/_documentation.md:26`; vanilla `05_lar`, `12_wuw`, `14_sea`, `16_taog` |
 | `add_to_variable = { global.x = 1 }`, `[?global.x]`, `check_variable` | `00_on_actions.txt:269`; `decisions/_debug_decisions.txt:149`; `triggers_documentation.md:2136` |
-| `clr_country_flag`, `set_country_flag = name` | `effects_documentation.md:2793, 6732` |
 | Conditional Surrender rules and wording | `localisation/english/diplomacy_l_english.yml:52-56, 956-959, 1622-1628`; `00_defines.lua:171-172, 2464-2469` |
 | `target = peace_proposal` | **unproven**: no vanilla use; live tests A and B |
 
 ## Limits
 
-- **Aims are compiled before launch.** A revised plan takes effect at the next launch, like every
-  baked order. The rule has to run (weekly) before the conference starts.
+- **Aims apply at the next conference, not at once.** A post sets the variables within a second
+  or two; the AI reads them only when a conference opens. AI-only conferences resolve at once, so
+  aims must be set before the war ends.
 - **The desire is a want, not a guarantee.** The AI still runs out of score, loses contests, and can
   bid only on states the conference offers. `PEACE_AI_EVALUATE_FOR_NON_ALLIES = false`, so
   `give_states` reaches only allies and subjects.
@@ -221,10 +241,11 @@ countries' bids are untouched: every entry needs the country's own tag.
   not in the save.
 - **Aims apply only when a whole war ends.** See "When a conference happens": a capitulation
   splits nothing.
-- **A flag outlives its rule.** A set of aims dropped from the plan loses its desires at the next
-  launch, but its flag stays set in the save. If the same aims come back in a later plan they are
-  in force from that launch, before the rule runs again. A clear order clears only the plan's own
-  sets.
+- **The model does not see its aims in force.** The variables are in the save, but the view
+  does not read them yet; the orders it sent are in its own history.
+- **A live post trusts the playset.** The cells number countries as the bound playset does; the
+  files are written from the same index at the same install. A stale effects file from another
+  playset would give states to the wrong country (the wave 3d stamp refuses stale tables).
 - **Live conferences are not shown live.** AI-only conferences resolve at once, and `on_weekly` does
   not run during one. The bridge's old weekly `peace` line was removed because `pc_current_score`
   errors outside a conference.
