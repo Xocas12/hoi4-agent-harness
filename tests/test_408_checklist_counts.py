@@ -45,7 +45,7 @@ def test_408_the_counts_table_is_the_1224_regrade_and_adds_up():
 def test_408_the_doc_names_partial_the_strict_count_and_drops_stale_claims():
     text = DOC.read_text(encoding="utf-8")
     assert "**Partial**:" in text and "Re-graded 2026-12-24" in text
-    assert "covered is about 145" in text
+    assert "covered is about 145" in " ".join(text.split())
     counts = text.split("\n## Counts\n", 1)[1].split("## Build list", 1)[0]
     for kind in ("take_decision", "set_focus_path", "hire_advisor", "set_occupation_law",
                  "design_division_template", "steer_air", "add_production_line"):
