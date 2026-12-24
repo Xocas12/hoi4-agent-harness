@@ -874,10 +874,15 @@ def cmd_baked(args: argparse.Namespace) -> int:
         rival = (f"the person plays {player}" if person else
                  f"no person; the other LLM country is {player}")
         print(f"asking {args.model} for {tag}'s plan ({rival})...", flush=True)
-        # A new game's plan, from the bookmark alone (#384): a saved plan for this bookmark is
-        # kept above, and any other was set aside with its game.
+        # A new game's plan (#384): a saved plan for this bookmark is kept above, and any other
+        # was set aside with its game. It sees the bookmark's start-day world when a save of that
+        # day exists (X2, #406), never the newest save.
+        world, lookup, start_save = baked.start_context(
+            user, Path(args.game_dir), channel.index, tag, player, args.start, keep_dir=run_dir,
+            person=person is not None)
+        print(f"planning from {start_save.name if start_save else 'the bookmark alone'}", flush=True)
         plan, compiled = baked.make_plan(client, channel, tag, player, request="",
-                                         instructions=instructions, world=None, lookup=None,
+                                         instructions=instructions, world=world, lookup=lookup,
                                          person=person is not None, start=args.start)
     else:
         compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())

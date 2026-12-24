@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -1455,6 +1456,101 @@ def game_context(user_dir: Path | None, game_dir: Path, index, tag: str, player:
     # Tier A, then the government and own-country parts of tier B (a plan needs the detail),
     # and where the rest is.
     return sight.plan_world(), sight.lookup
+
+
+#: Where a bookmark's start save is kept under a country's run dir (start_context): a folder of
+#: its own per bookmark, laid out as a user folder, so the sight reads that one file and nothing
+#: else.
+START_SAVE = "start_{start}/save games/start.hoi4"
+
+
+def _start_day(start: str | None) -> str:
+    year, month, day = START_DATES[str(start or "1936")]
+    return f"{year:04d}-{month:02d}-{day:02d}"
+
+
+def _save_day(path: Path) -> str | None:
+    """The day a text save is dated (``1936-01-01``), or None (binary, unreadable, no date)."""
+    from .adapters.savegame import save_date
+
+    try:
+        with Path(path).open("rb") as handle:
+            head = handle.read(4096).decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    if not head.startswith("HOI4txt"):
+        return None
+    match = re.search(r'\bdate="?([\d.]+)', head)
+    return save_date(match.group(1)) if match else None
+
+
+def bookmark_save(save_dir: Path | None, start: str | None, keep_dir: Path | None = None
+                  ) -> Path | None:
+    """A text save dated the bookmark's start day (any hour), or None: the world as the start
+    screen shows it, before anything of any game has happened (X2: a human looks at the start
+    screen before playing). The copy kept in ``keep_dir`` (from an earlier session) comes first;
+    otherwise the newest such save in ``save_dir``, which is then copied there. A save of any
+    other date is never taken: that is another game's progress (#384)."""
+    from .adapters.savegame import save_files
+
+    day = _start_day(start)
+    kept = Path(keep_dir) / START_SAVE.format(start=str(start or "1936")) if keep_dir else None
+    if kept is not None and kept.is_file() and _save_day(kept) == day:
+        return kept
+    if save_dir is None or not Path(save_dir).is_dir():
+        return None
+    for path, _mtime in save_files(Path(save_dir)):
+        if _save_day(path) != day:
+            continue
+        if kept is None:
+            return path
+        try:
+            import shutil
+
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, kept)
+            return kept
+        except OSError:
+            return path
+    return None
+
+
+def start_context(user_dir: Path | None, game_dir: Path, index, tag: str, player: str,
+                  start: str | None, *, keep_dir: Path, person: bool = True):
+    """``(text, lookup, save)`` for a new game's plan: the world read from the bookmark's start
+    save (:func:`bookmark_save`) through the same sight and views a plan written mid-game gets
+    (:func:`game_context`), headed so the model knows nothing has happened yet; ``(None, None,
+    None)`` without such a save (the plan is then written from the bookmark alone, as before).
+
+    The save is read from the kept copy's own folder under ``keep_dir`` (touched, so the session
+    filter of world.fits takes it as this session's), never from the save folder, where the
+    newest save may be another game's."""
+    if user_dir is None:
+        return None, None, None
+    save = bookmark_save(Path(user_dir) / "save games", start, keep_dir)
+    if save is None:
+        return None, None, None
+    try:
+        kept = Path(keep_dir) / START_SAVE.format(start=str(start or "1936"))
+        if save != kept:            # the kept copy could not be written: read a fresh one there
+            import shutil
+
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(save, kept)
+        os.utime(kept)              # this session's file for world.fits' session filter
+        root = kept.parent.parent
+        sight = GameSight.build(root, Path(game_dir), index, tag, player, None, person=person)
+        text, lookup = game_context(root, Path(game_dir), index, tag, player, None, sight,
+                                    person=person)
+    except Exception as exc:  # noqa: BLE001 - the plan is then written from the bookmark alone
+        _log(f"start save {save} not read for {tag}: {type(exc).__name__}: {exc}")
+        return None, None, None
+    if not text:
+        return None, None, None
+    head = (f"The game has not started yet. Below is the world on the start day of the "
+            f"{start or '1936'} bookmark ({_start_day(start)}), read from a save of that day: what "
+            "the start screen shows. Nothing in it has happened in this game; plan from it.")
+    return f"{head}\n\n{text}", lookup, save
 
 
 def focus_view(index, tag: str):
