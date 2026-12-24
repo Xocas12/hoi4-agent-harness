@@ -105,17 +105,32 @@ def test_415_the_live_leaf_loops_the_flag_up_to_the_traits_row(bound):
     ops, tables, text = _dispatch("SOV")
     assert "not generated" not in text and "refused every combination" not in text
     # Leaves only for SOV's MIO: three per op (no clear, clear=no, clear=yes).
-    assert text.count("is_military_industrial_organization = SOV_tank_org }") == 2 * 3 * 2
     assert "GER_works_org" not in text and "generic_org" not in text
     assert text.count("for_loop_effect = { end = llmb_mb_a1 value = llmb_mb_i") == 2 * 3
+    # First pass: set the flag to 1 (a live trait order also drops the plan's preferences of the
+    # MIO, so the latest order wins); every later pass adds 1.
     assert ("if = { limit = { check_variable = { llmb_mb_i = 0 } } every_military_industrial_organization"
             " = { limit = { is_military_industrial_organization = SOV_tank_org } set_mio_flag = { "
-            "flag = llmb_live value = 1 } }") in text
+            "flag = llmb_live value = 1 } clr_mio_flag = llmb_pref_t_deep clr_mio_flag = llmb_pref_t_left "
+            "clr_mio_flag = llmb_pref_t_right clr_mio_flag = llmb_pref_t_root }") in text
     assert ("else = { every_military_industrial_organization = { limit = { "
             "is_military_industrial_organization = SOV_tank_org } modify_mio_flag = { flag = llmb_live "
             "value = 1 } } }") in text
-    assert "any_military_industrial_organization = { is_military_industrial_organization = SOV_tank_org " \
-           "is_mio_available = yes }" in text
+    # The guard is per row: only this MIO's own traits (rows 2-5, not g_one or x_one), each while
+    # it and the traits exclusive with it are not taken; policies only where has_mio_policy allows.
+    assert ("AND = { check_variable = { llmb_mb_a1 = 3 } any_military_industrial_organization = { "
+            "is_military_industrial_organization = SOV_tank_org is_mio_available = yes NOT = { "
+            "is_mio_trait_completed = t_left } NOT = { is_mio_trait_completed = t_right } } }") in text
+    trait_rows = set(re.findall(r"check_variable = \{ llmb_mb_a1 = (\d+) \} any_military_industrial_"
+                                r"organization = \{ is_military_industrial_organization = SOV_tank_org "
+                                r"is_mio_available = yes NOT", text))
+    assert trait_rows == {"2", "3", "4", "5"}
+    assert ("AND = { check_variable = { llmb_mb_a1 = 2 } any_military_industrial_organization = { "
+            "is_military_industrial_organization = SOV_tank_org is_mio_available = yes has_mio_policy = "
+            "mio_policy_b } }") in text
+    # Clear drops the MIO's flag whatever row it holds, guarded only by having the MIO.
+    assert ("every_military_industrial_organization = { limit = { is_military_industrial_organization = "
+            "SOV_tank_org } clr_mio_flag = llmb_pol }") in text
     # The trait travels as its row in the sorted trait table: the loop count.
     assert mio.trait_table(mio.library(bound)) == ("g_one", "t_deep", "t_left", "t_right", "t_root",
                                                    "x_one")
@@ -157,19 +172,32 @@ def test_415_without_a_playset_the_ops_exist_but_compile_no_leaf(fresh_routes):
         air_navy._LIVE_INDEX[0] = saved
 
 
-def test_415_install_live_binds_the_playset_the_tables_come_from(tmp_path):
-    """mb_ops.install_live binds air_navy's index before it collects the ops; mio reads it."""
+def test_415_install_live_binds_the_playset_the_tables_come_from(tmp_path, monkeypatch):
+    """mb_ops.install_live binds the channel's index (air_navy's) before it collects the ops, and
+    the MIO ops build their tables from it."""
     index = _index(tmp_path)
     mio.bind_index(None)
     saved = air_navy._LIVE_INDEX[0]
+    air_navy._LIVE_INDEX[0] = None
+    seen = {}
+
+    def tables(_index, tag, **_kw):
+        return mb_ops.Tables(tags=("GER", "SOV")), {"province": []}
+
+    def install(_mod_dir, _tags, _tables, ops, **_kw):
+        seen["ops"] = {o.name: o for o in ops}
+        return []
+
+    monkeypatch.setattr(mb_ops, "live_tables", tables)
+    monkeypatch.setattr(mb_ops, "install", install)
     try:
-        air_navy.bind_index(index)
-        op = {o.name: o for o in mb_ops.collect_domain_ops(["mio"])}["mio.unlock_mio_trait"]
-        assert dict(op.tables)["mio.unlock_mio_trait.mio"] == ("GER_works_org", "SOV_tank_org",
-                                                               "generic_org")
-        assert op.repeat == "trait" and op.routes == ("unlock_mio_trait", "prefer_mio_trait")
+        mb_ops.install_live(tmp_path / "mod", ["SOV"], SimpleNamespace(index=index),
+                            modules=["mio"])
     finally:
         air_navy._LIVE_INDEX[0] = saved
+    op = seen["ops"]["mio.unlock_mio_trait"]
+    assert dict(op.tables)["mio.unlock_mio_trait.mio"] == ("GER_works_org", "SOV_tank_org", "generic_org")
+    assert op.repeat == "trait" and op.routes == ("unlock_mio_trait", "prefer_mio_trait")
 
 
 def test_415_plan_orders_reach_the_countrys_own_mio_guarded(tmp_path):

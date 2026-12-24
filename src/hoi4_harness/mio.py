@@ -48,7 +48,12 @@ up to it (``_counted``). The trait goes to a second flag, ``llmb_live`` (one per
 trait's row in ``trait_table``), which every organisation file's traits are weighted on
 (``live_mod_files``), so the live order needs no per-plan patch. The tables are the playset's,
 known at install: ``mb_ops.install_live`` binds the index (air_navy.bind_index; ``bind_index``
-here) before it collects ``LIVE_OPS``.
+here) before it collects ``LIVE_OPS``. Each leaf is guarded per row (the trait in this MIO's
+tree and still open, the policy one ``has_mio_policy`` allows), so a row the MIO cannot take acks
+ok=2. The latest trait order wins: a live one clears the plan's ``llmb_pref_*`` flags of that
+MIO, a plan one clears ``llmb_live``. The rows are positions in the playset's sorted tables, so a
+save continued after the mod list or the game adds a trait or policy reads its standing flags
+against the new rows (re-issue the orders then).
 
 UNVERIFIED: policies/_documentation.md:83-89 gives the scope of a policy's allowed/visible/
 available/on_add/on_remove ("MIO scope") but not of its ``ai_will_do``. has_mio_flag is
@@ -526,11 +531,13 @@ def prefer_mio_trait(args, tag, index):
     token, trait = _check(args, index)
     clear = bool(args.get("clear"))
     marker = _marker("prefer_mio_trait", {"mio": token, "trait": trait, "clear": clear})
+    # Either way the live preference (llmb_live) goes: the latest order wins, plan or live.
     if clear:
-        return [guarded(token, f"clr_mio_flag = {FLAG}{trait}", marker, available=False)]
+        return [guarded(token, f"clr_mio_flag = {FLAG}{trait} clr_mio_flag = {LIVE_FLAG}", marker,
+                        available=False)]
     tree = library(index).tree(token) if _has_playset(index) else {}
-    return [guarded(token, f"set_mio_flag = {{ flag = {FLAG}{trait} value = 1 }}", marker,
-                    extra=_open(trait, tree))]
+    return [guarded(token, f"set_mio_flag = {{ flag = {FLAG}{trait} value = 1 }} clr_mio_flag = {LIVE_FLAG}",
+                    marker, extra=_open(trait, tree))]
 
 
 @hooks.order("unlock_mio_trait",
@@ -764,18 +771,40 @@ def _live_mio(tag: str, args: dict) -> str:
     return token
 
 
-def _counted(token: str, flag: str, marker: str, clear: bool) -> str:
+#: The cell the trait or policy row travels in (its place in the op's arguments: mio, row, clear).
+ROW_CELL = "llmb_mb_a1"
+#: ``NDefines.NGame.MAX_EFFECT_ITERATION`` (common/defines/00_defines.lua:25): a loop stops there,
+#: so a row past it is given no guard branch (the post acks ok=2) rather than counted short.
+MAX_LOOP = 1000
+
+
+def _rows(rows: list[tuple[int, str]]) -> str:
+    """Trigger (country scope): the row cell holds one of ``rows``, each with its own MIO-scope
+    check (``(row, any_military_industrial_organization trigger)``). Rows past MAX_LOOP drop."""
+    parts = [f"AND = {{ check_variable = {{ {ROW_CELL} = {n} }} {check} }}" for n, check in rows
+             if 0 < n <= MAX_LOOP]
+    if not parts:
+        raise ValueError("no row this MIO can take")
+    return f"OR = {{ {' '.join(parts)} }}"
+
+
+def _counted(token: str, flag: str, marker: str, clear: bool, rows: list[tuple[int, str]],
+             drop: str = "") -> str:
     """One pass of the live op's loop (``LiveOp.repeat``: the dispatch runs it N times, N the
     wanted row, ``llmb_mb_i`` = 0..N-1): the first pass sets the MIO's flag to 1, every later one
-    adds 1 (modify_mio_flag, effects_documentation.md:4898), so the flag ends at the row. Clear
-    drops the flag on the first pass."""
+    adds 1 (modify_mio_flag, effects_documentation.md:4898), so the flag ends at the row. The
+    guard is per row (``rows``: what the MIO screen checks for that trait or policy), so a row
+    this MIO cannot take acks ok=2 and changes nothing. ``drop``: MIO-scope effects run with the
+    first pass (the plan's trait preferences, so the latest order wins). Clear drops the flag
+    (and ``drop``) on the first pass, whatever row it holds."""
     first = "check_variable = { llmb_mb_i = 0 }"
+    extra = f" {drop}" if drop else ""
     if clear:
         return (f"if = {{ limit = {{ {first} {has_mio(token, available=False)} }} "
-                f"{on_mio(token, f'clr_mio_flag = {flag}')} {marker} }}")
-    return (f"if = {{ limit = {{ {has_mio(token)} }} "
-            f"if = {{ limit = {{ {first} }} {on_mio(token, f'set_mio_flag = {{ flag = {flag} value = 1 }}')} "
-            f"{marker} }} "
+                f"{on_mio(token, f'clr_mio_flag = {flag}{extra}')} {marker} }}")
+    setter = f"set_mio_flag = {{ flag = {flag} value = 1 }}{extra}"
+    return (f"if = {{ limit = {{ {_rows(rows)} }} "
+            f"if = {{ limit = {{ {first} }} {on_mio(token, setter)} {marker} }} "
             f"else = {{ {on_mio(token, f'modify_mio_flag = {{ flag = {flag} value = 1 }}')} }} }}")
 
 
@@ -785,13 +814,20 @@ def _is_clear(args: dict) -> bool:
 
 def _live_trait(tag: str, args: dict) -> str:
     token, clear = _live_mio(tag, args), _is_clear(args)
-    return _counted(token, LIVE_FLAG, _marker("unlock_mio_trait", {"mio": token, "clear": clear}), clear)
+    lib = library(_bound())
+    tree, table = lib.tree(token), trait_table(lib)
+    rows = [(row(table, t), has_mio(token, extra=_open(t, tree))) for t in sorted(tree)]
+    drop = " ".join(f"clr_mio_flag = {FLAG}{t}" for t in sorted(tree))
+    return _counted(token, LIVE_FLAG, _marker("unlock_mio_trait", {"mio": token, "clear": clear}), clear,
+                    rows, drop)
 
 
 def _live_policy(tag: str, args: dict) -> str:
     token, clear = _live_mio(tag, args), _is_clear(args)
+    table = policy_table(_bound())
+    rows = [(row(table, p), has_mio(token, extra=f"has_mio_policy = {p}")) for p in table]
     return _counted(token, POLICY_FLAG, _marker("attach_mio_policy", {"mio": token, "clear": clear}),
-                    clear)
+                    clear, rows)
 
 
 def live_ops(index=None) -> list:

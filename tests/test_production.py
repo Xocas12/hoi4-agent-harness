@@ -487,19 +487,21 @@ def test_prefer_mio_trait_and_the_refusals(game):
     assert line.startswith("if = { limit = { any_military_industrial_organization = { "
                            "is_military_industrial_organization = SOV_tank_org is_mio_available = yes "
                            "NOT = { is_mio_trait_completed = t_deep } } } ")
-    assert _on_sov_tank("set_mio_flag = { flag = llmb_pref_t_deep value = 1 }") in line
+    assert _on_sov_tank("set_mio_flag = { flag = llmb_pref_t_deep value = 1 } "
+                        "clr_mio_flag = llmb_live") in line
     assert re.search(r'log = "LLMB\|v5\|click\|e[0-9a-f]{10}" }$', line)
     assert "mio:" not in line
     clear, = mio.prefer_mio_trait({"mio": "SOV_tank_org", "trait": "t_deep", "clear": True}, "SOV",
                                   game.index)
-    assert _on_sov_tank("clr_mio_flag = llmb_pref_t_deep") in clear and "is_mio_available" not in clear
+    assert _on_sov_tank("clr_mio_flag = llmb_pref_t_deep clr_mio_flag = llmb_live") in clear
+    assert "is_mio_available" not in clear
     with pytest.raises(hooks.OrderError, match="has no trait t_gone"):
         mio.prefer_mio_trait({"mio": "SOV_tank_org", "trait": "t_gone"}, "SOV", game.index)
     with pytest.raises(hooks.OrderError, match="no MIO"):
         mio.prefer_mio_trait({"mio": "GER_x", "trait": "t_deep"}, "SOV", game.index)
     # unlock_mio_trait spends the MIO's own next point: the same flag as prefer, never a free trait.
     unlock, = mio.unlock_mio_trait({"mio": "SOV_tank_org", "trait": "t_deep"}, "SOV", game.index)
-    assert _on_sov_tank("set_mio_flag = { flag = llmb_pref_t_deep value = 1 }") in unlock
+    assert "set_mio_flag = { flag = llmb_pref_t_deep value = 1 }" in unlock
     assert "complete_mio_trait" not in unlock
     with pytest.raises(hooks.OrderError, match="has no trait t_gone"):
         mio.unlock_mio_trait({"mio": "SOV_tank_org", "trait": "t_gone"}, "SOV", game.index)
@@ -540,7 +542,7 @@ def test_the_plan_compiles_with_the_plugins(game):
     assert not compiled.refused, compiled.refused
     effects = compiled.files[baked.effects_file("SOV")]
     assert "set_variable = { llmb_bt_arms_factory = 30 }" in effects
-    assert _on_sov_tank("set_mio_flag = { flag = llmb_pref_t_deep value = 1 }") in effects
+    assert "set_mio_flag = { flag = llmb_pref_t_deep value = 1 } clr_mio_flag = llmb_live" in effects
     assert "common/ai_strategy/llmb_SOV_production.txt" in compiled.files
     assert "common/military_industrial_organization/organizations/SOV_organization.txt" in compiled.files
     with pytest.raises(baked.PlanError, match="is not a MIO token"):

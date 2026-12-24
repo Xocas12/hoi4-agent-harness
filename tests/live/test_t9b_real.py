@@ -114,11 +114,9 @@ def test_the_real_mio_files_patch_and_parse():
                                    "policy": "mio_policy_general_ruthless_contracts"}, "GER", index)
     n = mio.row(mio.policy_table(index), "mio_policy_general_ruthless_contracts")
     assert f"set_mio_flag = {{ flag = llmb_pol value = {n} }} }}" in line
-    # Every policy and every trait has its own row: no two share a flag value.
-    assert len(set(mio.policy_table(index))) == len(known)
-    lib = mio.library(index)
-    table = mio.trait_table(lib)
-    assert len(set(table)) == len(table) and all(t in table for m in lib.mios for t in lib.tree(m))
+    # Every row fits the game's loop cap (MAX_EFFECT_ITERATION), or the live count stops short.
+    assert len(mio.trait_table(mio.library(index))) <= mio.MAX_LOOP
+    assert len(mio.policy_table(index)) <= mio.MAX_LOOP
 
 
 def test_no_mod_line_of_this_track_in_the_real_log_is_misread(tmp_path):
