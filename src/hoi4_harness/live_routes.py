@@ -15,6 +15,7 @@ hidden until its op lands with a test.
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 
 
@@ -102,15 +103,24 @@ def live_ops_routes(ops) -> dict[str, Live]:
 
 
 _CACHE: dict[str, dict] = {}
+_LOCK = threading.RLock()
 
 
 def routes() -> dict[str, Live | Hidden]:
     """The full route table: :data:`HIDDEN`, with every kind an installed op carries made Live.
     Built once per process from ``mb_ops.all_ops()`` (:func:`refresh` rebuilds it)."""
     table = _CACHE.get("routes")
-    if table is None:
+    if table is not None:
+        return table
+    # Other threads (live queue, tool server) wait for the build rather than see a half table;
+    # the lock is re-entrant, so only the building thread itself can reach the fallback.
+    with _LOCK:
+        table = _CACHE.get("routes")
+        if table is not None:
+            return table
         if _CACHE.get("building"):
-            # route() asked while a domain module is being imported for the table: the hand list
+            # route() asked while a domain module is being imported for the table, in the same
+            # thread: the hand list, not cached
             return dict(HIDDEN)
         _CACHE["building"] = True
         try:
@@ -120,12 +130,13 @@ def routes() -> dict[str, Live | Hidden]:
         finally:
             _CACHE.pop("building", None)
         _CACHE["routes"] = table
-    return table
+        return table
 
 
 def refresh() -> None:
     """Forget the derived table (a test that changes the registered ops)."""
-    _CACHE.pop("routes", None)
+    with _LOCK:
+        _CACHE.pop("routes", None)
 
 
 def __getattr__(name: str):

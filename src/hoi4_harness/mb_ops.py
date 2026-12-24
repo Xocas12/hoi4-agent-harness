@@ -1275,6 +1275,9 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
                                                      plan=plan, person=person, first=first)
         provinces[tag.upper()] = domains["province"]
     ops = all_ops(baked_body_fn(channel), modules=modules)
+    from .live_routes import live_ops_routes
+
+    live_ops_routes(ops)        # two ops carrying one order kind fail the install, not a later turn
     written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces})
     written.append(write_live_config(mod_dir, True))
     return written

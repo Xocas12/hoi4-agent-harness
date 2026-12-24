@@ -85,3 +85,23 @@ def test_402_two_ops_claiming_one_kind_raise():
         live_routes.live_ops_routes([a, b])
     assert live_routes.live_ops_routes([a, mb_ops.LiveOp("c", (), order="x", routes=())]) == {
         "steer_market": live_routes.Live("a")}
+
+
+def test_402_threads_wait_for_the_first_build_instead_of_seeing_hidden(monkeypatch, fresh_routes):
+    import threading
+    import time
+
+    real = mb_ops.all_ops
+    started = threading.Event()
+
+    def slow(*a, **k):
+        started.set()
+        time.sleep(0.3)
+        return real(*a, **k)
+
+    monkeypatch.setattr(mb_ops, "all_ops", slow)
+    builder = threading.Thread(target=live_routes.routes)
+    builder.start()
+    assert started.wait(5)
+    assert live_routes.route("steer_research") == live_routes.Live("research")
+    builder.join()
