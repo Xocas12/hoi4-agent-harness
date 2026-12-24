@@ -11,7 +11,7 @@ woken. Built offline on `prog/t8-front`; what is still to be shown live is liste
 | `front_model.py` | every front cut into sectors (one per strategic region), each read for own strength and condition, the enemy across the line (fog-correct), odds, a week's momentum, pockets, salients, cuts, air, the standing order, and a suggested posture |
 | `front_page.py` | `fronts/summary.md` (one screen, at most 1,500 characters) and `fronts/lines.md` (every sector, at most 12,000), registered with `world_file.register_page` |
 | `front_alerts.py` | wake detectors between two looks: state lost, breakthrough, sector and army collapse, enemy build-up, pockets, encirclement chances, a losing front |
-| `front_orders.py` | the postures (push, exploit, attack, careful, probe, hold, reserve, invade), the sector batch, the `set_sector_posture` tool shape, `LIVE_OPS` for the live channel, the lever audit |
+| `front_orders.py` | the postures (push, exploit, attack, careful, probe, hold, reserve, invade), the sector batch, the (unregistered) `set_sector_posture` tool shape, `LIVE_OPS` for the live channel, the lever audit |
 | `front_reflex.py` | the hourly reflex in the mod: hold next to a lost state, retake it if it is empty |
 | `front_eval.py` | S11: two runs compared (docs/s11-front-eval.md) |
 | `front_compat.py` | the other tracks' interfaces with stand-ins (fog shows "???", local page and detector lists) |
@@ -62,9 +62,12 @@ Every front lever a human has, how it is reached, and what is known of whether t
 
 ## Efficiency
 
-The model decides per sector, from the page, in one tool call: `set_sector_posture({sector:
-posture})`. A posture flags at most six states (enemy states for offensives, both sides for hold
-and careful, one own state behind the line for reserve). No division-level reasoning in the prompt.
+The model decides per sector, from the page: each sector row names its states (own and enemy) and
+the states its suggested posture would flag, and the model orders `set_front_order(state, order)`
+on them. A posture flags at most six states (enemy states for offensives, both sides for hold and
+careful, one own state behind the line for reserve). No division-level reasoning in the prompt.
+`set_sector_posture` (`front_orders.SECTOR_TOOL`) is not a registered order kind, so no page offers
+it (#403).
 
 Two LLM countries on one front: every order flag has an own role (`llmb_front_<order>`, on a
 state the orderer's side holds) and a foe role (`llmb_front_<order>_foe`, on a state its enemy

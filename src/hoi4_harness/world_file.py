@@ -1520,10 +1520,11 @@ def page_sections(ctx: PageContext, reserved=()) -> list[Section]:
         if pages:
             from . import live_routes
 
-            if live_routes.channel_on():
-                # #349: a page's "Levers:" never offers a kind the live channel refuses
-                pages = {rel: live_routes.filter_levers(text) if isinstance(text, str) else text
-                         for rel, text in pages.items()}
+            # #349: a page's "Levers:" never offers a kind the live channel refuses; #403: nor,
+            # channel on or off, a call-shaped name that is no order kind
+            live = live_routes.channel_on()
+            pages = {rel: live_routes.filter_levers(text, live=live) if isinstance(text, str)
+                     else text for rel, text in pages.items()}
         folder = path.rsplit("/", 1)[0] + "/" if "/" in path else ""
         refused = []
         for rel, text in pages.items():
