@@ -105,14 +105,34 @@
    "espionage.recruit_operative"
   ],
   [
-   115,
+   108,
+   "faction_detail.add_faction_goal"
+  ],
+  [
+   109,
+   "faction_detail.dismantle_faction"
+  ],
+  [
+   110,
+   "faction_detail.faction_initiative_priority"
+  ],
+  [
+   111,
+   "faction_detail.kick_from_faction"
+  ],
+  [
+   112,
+   "faction_detail.set_faction_rule"
+  ],
+  [
+   119,
    "surface_probe.surface_probe"
   ]
  ],
  "routes": {
   "add_faction_goal": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "faction_detail.add_faction_goal"
   ],
   "add_production_line": [
    "Hidden",
@@ -175,16 +195,16 @@
    "diplomacy"
   ],
   "dismantle_faction": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "faction_detail.dismantle_faction"
   ],
   "edit_template": [
    "Hidden",
    "its arguments are lists, which do not fit the mailbox's 8 numbers"
   ],
   "faction_initiative_priority": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "faction_detail.faction_initiative_priority"
   ],
   "fire_advisor": [
    "Hidden",
@@ -203,8 +223,8 @@
    "air_navy.an_invasion_sea_control"
   ],
   "kick_from_faction": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "faction_detail.kick_from_faction"
   ],
   "naval_blockade": [
    "Hidden",
@@ -273,6 +293,10 @@
   "set_doctrine": [
    "Hidden",
    "it needs a per-country table that is not built yet"
+  ],
+  "set_faction_rule": [
+   "Live",
+   "faction_detail.set_faction_rule"
   ],
   "set_focus_path": [
    "Hidden",
@@ -347,5 +371,5 @@
    "no live route yet"
   ]
  },
- "source": "origin/main 6f63bb5, before #402"
+ "source": "origin/main 6f63bb5, before #402; wave 1e: the five faction kinds live (ops 108-112)"
 }
