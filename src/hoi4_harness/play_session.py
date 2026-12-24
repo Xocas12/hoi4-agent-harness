@@ -524,11 +524,21 @@ class Session:
             if plan is None:
                 from .agent.llm.claude_cli import ClaudeCliClient
 
-                # Every plan written here is a new game's, from its bookmark alone (#384): a saved
-                # plan for this bookmark is kept above, and any other was set aside with its game.
+                # Every plan written here is a new game's (#384): a saved plan for this bookmark
+                # is kept above, and any other was set aside with its game. It sees the world of
+                # the bookmark's start day when a save of that day exists (X2, #406), never the
+                # newest save, which may be another game's.
+                world, lookup, start_save = baked.start_context(
+                    self.user_dir, self.game_dir, channel.index, tag, other, self.start,
+                    keep_dir=run_dir, person=self.me is not None)
+                if start_save is not None:
+                    self.out(f"{tag} plans from the {self.start} start's world ({start_save.name}).")
+                else:
+                    self.out(f"{tag} plans from the bookmark alone: no text save of the {self.start} "
+                             "start day was found to show it the start screen.")
                 client = ClaudeCliClient(model=self.model, timeout_seconds=900)
                 plan, compiled = baked.make_plan(client, channel, tag, other, request="",
-                                                 instructions=told, world=None, lookup=None,
+                                                 instructions=told, world=world, lookup=lookup,
                                                  person=self.me is not None, start=self.start)
                 verb = "wrote its plan"
             else:
