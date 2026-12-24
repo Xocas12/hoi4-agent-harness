@@ -595,8 +595,11 @@ class Perception:
                     ctl_states.append(state)
                     to, frm = f.get("to", "").upper(), f.get("from", "").upper()
                     owner = f.get("owner", "").upper()
-                    if frm == me or to == me:
-                        self._world_text(raw)      # a state won at a peace conference
+                    # Every state changing hands goes to the world feed: one won at a peace
+                    # conference, and elsewhere a cession, an award or a handover, told from a front
+                    # by states moving both ways (rehearsal 7: "nothing says romania lost land"
+                    # after the Second Vienna Award).
+                    self._world_text(raw)
                     if frm == me:
                         lost_seq.append(("ctl", to, owner))
                         if owner and owner != me and owner == to:
@@ -712,9 +715,18 @@ class Perception:
                     "control", WAKE, me, f"{to} took {len(states)} state{'s' if len(states) > 1 else ''} "
                     f"you own from {frm}: {_list(states)}", iso, f"ctl|{frm}|{to}|{_ids(states)}")))
             for (frm, to), states in near.items():
-                filed.append(("wake", Alert(
-                    "control", WAKE, me, f"{to} took {len(states)} state{'s' if len(states) > 1 else ''} "
-                    f"from {frm}: {_list(states)}", iso, f"ctl|{frm}|{to}|{_ids(states)}")))
+                many = 's' if len(states) > 1 else ''
+                if self.ledger.pair_at_war(frm, to):
+                    text = f"{to} took {len(states)} state{many} from {frm}: {_list(states)}"
+                else:
+                    # Rehearsal 7 (12-24): ITA handed BUL four of BUL's own states, two allies of
+                    # GER, and GER told the person "they've already taken four states off italy",
+                    # then confirmed "bulgaria's been fighting italy". No war, no taking.
+                    text = (f"{frm} handed {len(states)} state{many} over to {to}: {_list(states)} "
+                            f"({frm} and {to} are not at war: a handover, a deal or an award, "
+                            "not a battle)")
+                filed.append(("wake", Alert("control", WAKE, me, text, iso,
+                                            f"ctl|{frm}|{to}|{_ids(states)}")))
             filed += events
             order = {lane: n for n, lane in enumerate(LANES)}
             filed.sort(key=lambda item: order[item[0]])

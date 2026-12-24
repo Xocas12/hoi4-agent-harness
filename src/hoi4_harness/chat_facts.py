@@ -290,12 +290,79 @@ def _clauses(sentence: str) -> tuple[list[str], list[str]]:
     return parts[0::2], parts[1::2]
 
 
+#: Two other countries fighting each other (rehearsal 7, 12-24): "they've already taken four states
+#: off italy" (they: Bulgaria, named earlier in the sentence) and "bulgaria's been fighting italy",
+#: when ITA had handed BUL four of BUL's own states and the two were never at war.
+_PAIR = re.compile(
+    r"\b(?:fight(?:ing|s)?|fought|at war with|(?:been )?in it against|went to war with|"
+    r"(?:took|taken|taking|take|takes|grabbed|grabbing|got|getting)\s+(?:\w+\s+){0,3}?"
+    r"(?:states?|land|territory|provinces?|bits?|chunks?|pieces?)\s+(?:off|from)(?:\s+of)?)\s+",
+    re.I)
+#: A facts event that backs a war between two countries: it names both and says war, not a handover.
+_PAIR_BACK = re.compile(r"\bwar\b|declar|fighting|\btook\b|attack|capitulated to", re.I)
+_PAIR_NOT = re.compile(r"handed|not at war|same side|transfer", re.I)
+
+
+def _pair_backed(a: str, b: str, facts_lines: list[str]) -> bool:
+    def named(tag: str, seg: str) -> bool:
+        return bool(re.search(rf"\b{tag}\b", seg)) or any(_pattern(n).search(seg) for n in NAMES.get(tag, ()))
+
+    return any(_PAIR_BACK.search(seg) and not _PAIR_NOT.search(seg) and named(a, seg) and named(b, seg)
+               for line in facts_lines for seg in _segments(line))
+
+
+def _pair_claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
+    """(the second country as written, "pair") for each "X fighting / took states off Y" of
+    ``sentence`` between two other countries that no event of ``facts_lines`` shows at war. X is
+    the last country named before the verb in the sentence (a "they" after "bulgaria joined my
+    side and"), Y the first after it; our own fights are not checked here."""
+    out = []
+    spans = sorted(_spans(sentence))
+    for m in _PAIR.finditer(sentence):
+        before = [t for a, b, t in spans if b <= m.start()]
+        after = [(a, b, t) for a, b, t in spans if a >= m.end() - 1]
+        if not before or not after:
+            continue
+        subject = [t for t in before[-1] if t != me]
+        obj = [t for t in after[0][2] if t != me]
+        # "i'm fighting stalin", "we took three states off them": our own deed.
+        lead = sentence[:m.start()]
+        last = max((b for a, b, t in spans if b <= m.start()), default=0)
+        between = lead[last:]
+        if not subject or not obj or (_US.search(between) and not re.search(r"\bthey\b", between, re.I)):
+            continue
+        if not any(_pair_backed(x, y, facts_lines) for x in subject for y in obj if x != y):
+            out.append((sentence[after[0][0]:after[0][1]], "pair"))
+    return out
+
+
+#: We started a war (rehearsal 7, 12-24): "i jumped greece around 8 oct", when ITA had declared on
+#: GRE the day before and GER came in on Italy's side.
+_WE_STARTED = re.compile(r"\b(?:i|we)(?:['’]ve| have)?\s+(?:just\s+)?(?:jumped|attacked|invaded|hit|"
+                         r"went after|went into|declared (?:war )?on)\s+", re.I)
+
+
+def _joined_claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
+    """(the country as written, "joined") for "i jumped X" where the State of the war says we
+    joined another country's war on X (war_ledger.JOINED)."""
+    out = []
+    for m in _WE_STARTED.finditer(sentence):
+        after = [(a, b, t) for a, b, t in sorted(_spans(sentence)) if a >= m.end()]
+        if not after:
+            continue
+        a, b, tags = after[0]
+        if any(re.search(rf"\b{t}\b[^;]*you joined \w+'s war on them", line)
+               for t in tags for line in facts_lines):
+            out.append((sentence[a:b], "joined"))
+    return out
+
+
 def _claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
     """The unbacked claims of one sentence, clause by clause; none when the sentence is a
     question, a hedge, a negation or a prediction."""
     if _NOT_A_CLAIM.search(sentence):
         return []
-    out = []
+    out = [c for c in _pair_claims(sentence, facts_lines, me) + _joined_claims(sentence, facts_lines, me)]
     for clause in _clauses(sentence)[0]:
         out += [c for c in _clause_claims(clause, facts_lines, me) if c not in out]
     return out
@@ -327,7 +394,11 @@ def unsupported(text: str, facts: str, me: str) -> list[tuple[str, str]]:
 def note(claims: list[tuple[str, str]]) -> str:
     """The send-back reason for a line with these unbacked claims."""
     what = {"fall": "fell or capitulated", "annex": "annexed or grabbed something",
-            "war": "joined a war or declared one"}
+            "war": "joined a war or declared one", "pair": "was fought or had land taken off it"}
+    joined = [w for w, k in claims if k == "joined"]
+    if joined:
+        return (f'you said you started the war with "{joined[0]}", but what you were shown says you '
+                "joined another country's war on them: say it that way, or drop it")
     turned = [w for w, k in claims if k == "on_us"]
     if turned:
         return (f'you said "{turned[0]}" started the war with you, but what you were shown says '
@@ -348,9 +419,11 @@ def drop_unsupported(text: str, facts: str, me: str) -> str:
             kept.append(sentence.strip())
             continue
         clauses, seps = _clauses(sentence)
+        pair = bool(_pair_claims(sentence, lines, me))
         out = ""
         for i, clause in enumerate(clauses):
-            if _clause_claims(clause, lines, me):
+            if _clause_claims(clause, lines, me) or (pair and _PAIR.search(clause + " ")) \
+                    or _joined_claims(clause, lines, me):
                 continue
             out += (seps[i - 1] if out and i else "") + clause
         out = out.strip(" ,;:-–—")

@@ -84,18 +84,23 @@ STANDING_KINDS = ("faction", "treaty", "access")
 RECENT = "What happened lately:"
 #: Days within which two lines are one join or one peace conference.
 SAME_DAYS = 3
+#: States moving both ways between two countries within this many days: a front, not a handover.
+FRONT_DAYS = 120
 #: Items kept at most (the oldest of the least important go first, counted in ``dropped``).
 KEPT = 400
 #: Ranks, most important first.
 R_WAR_MAJOR, R_FACTION, R_TREATY, R_GOVERNMENT, R_NEWS, R_OWN = 0, 1, 2, 3, 4, 5
 #: Game days an item stays, by rank: then it is old news.
-KEEP_DAYS = {R_WAR_MAJOR: 365, R_FACTION: 365, R_TREATY: 180, R_GOVERNMENT: 90, R_NEWS: 60, R_OWN: 45}
+#: Rehearsal 7 (12-24): news windows were kept 60 days, so the Second Vienna Award (1940-07-23),
+#: the Treaty of Craiova (07-28) and Bessarabia ceded (10-08) were gone when the person asked who got
+#: Romania's land on 12-16, and GER said "nothing says romania lost land". A year, like a war.
+KEEP_DAYS = {R_WAR_MAJOR: 365, R_FACTION: 365, R_TREATY: 180, R_GOVERNMENT: 90, R_NEWS: 365, R_OWN: 45}
 #: What a counted kind is called in the "+N more" line.
 KIND_NAMES = {
     "war": "wars", "faction": "faction changes", "peace": "peace conferences",
     "treaty": "guarantees and pacts", "access": "access and lend-lease", "government":
     "government changes", "news": "news windows", "own": "events of yours", "supply": "supply news",
-    "nuke": "nuclear strikes", "note": "other news",
+    "nuke": "nuclear strikes", "note": "other news", "transfer": "states handed over", "side": "sides",
 }
 #: A line stamped this many days before the newest one read is a save loaded: what came after the
 #: loaded day is another timeline (war_ledger.RELOAD_DAYS).
@@ -131,6 +136,14 @@ DIPLO = {
 }
 _DIPLO_RANK = {"treaty": R_TREATY, "access": R_GOVERNMENT, "faction": R_FACTION, "peace": R_FACTION,
                "supply": R_GOVERNMENT}
+
+#: Two majors the mod logs as a pact with ally=1: on one side (rehearsal 7).
+SAME_SIDE = ("{a} and {b} are on the same side now (allies or co-belligerents against a common "
+             "enemy; the game counts them as at peace with each other)")
+#: States going to their owner between two countries not at war (rehearsal 7).
+HANDED = ("{frm} handed {n} state{s} over to {to} ({to}'s own now; {frm} and {to} are not at war: "
+          "a handover, a deal or an award, not a battle)")
+
 
 #: News windows that say who joined which faction with the tags in their own title
 #: (localisation/english, 1.20): id -> (joiner, the faction's leader). Read from the game files.
@@ -522,6 +535,10 @@ class WorldNews:
         #: what it held of a loser going into a conference. Peace terms move ownership and print
         #: no ctl line for a state already held (review of #400).
         self._occupied: dict[str, set[str]] = {}
+        #: A handover item's key -> its states (``_elsewhere``).
+        self._xfer: dict[str, set[str]] = {}
+        #: (from, to) of states moving between two other countries -> the last day (``_flow``).
+        self._flows: dict[tuple[str, str], str] = {}
 
     def _events(self):
         if self.events is None and self.events_fn is not None:
@@ -638,6 +655,13 @@ class WorldNews:
             # The mod's ally=1 is the game's own answer; the lines' guess covers older logs.
             if it.on and (it.ally or self._allied(*it.tags)) and not self._guaranteed(*it.tags, it.day):
                 self._muted.add(it.key)
+                a, b = it.tags
+                if a in MAJORS and b in MAJORS and self.tag not in it.tags:
+                    # Rehearsal 7 (12-24): ENG and SOV, at war with GER, logged as a pact with
+                    # ally=1 and muted, and GER told the person "no pact or faction between them
+                    # that i've seen". Two majors on one side is the news, said as what it is.
+                    return Item(it.day, "side", SAME_SIDE.format(a=a, b=b), R_WAR_MAJOR,
+                                f"side|{'|'.join(sorted(it.tags))}", it.tags)
                 return None
             if not it.on and it.key in self._muted:
                 self._muted.discard(it.key)
@@ -694,6 +718,13 @@ class WorldNews:
             return
         f = _fields(m["rest"])
         state, owner = f.get("state", "?"), f.get("owner", "").upper()
+        frm, to = f.get("from", "").upper(), f.get("to", "").upper()
+        if self.tag not in (frm, to) and frm and to:
+            day = line_day(line) or self.day
+            self._flow(frm, to, day)
+            if owner == to:
+                self._elsewhere(frm, to, state, day)
+            return
         if f.get("from", "").upper() == self.tag:
             for held in self._occupied.values():
                 held.discard(state)
@@ -708,6 +739,57 @@ class WorldNews:
             conf["gained"].add(f.get("state", "?"))
             self._conf_item(conf)
 
+    def _elsewhere(self, frm: str, to: str, state: str, day: str) -> None:
+        """A state going to its owner between two other countries: part of a peace conference
+        of either (what the loser ceded, what a winner gave back), or, when the two are not at
+        war, a handover (rehearsal 7: the Second Vienna Award, Craiova, Bessarabia, and ITA
+        handing BUL its states read as nothing, then as BUL fighting ITA). Between countries at
+        war it is the front, not news."""
+        for loser, giver in ((frm, None), (to, frm)):
+            conf = self._find_conf(loser, day)
+            if conf is None or "annexed" not in conf or conf["annexed"]:
+                continue
+            if giver is None:
+                conf.setdefault("ceded", {}).setdefault(to, set()).add(state)
+            elif giver in conf["winners"]:
+                conf.setdefault("returned", set()).add(state)
+            else:
+                continue
+            self._conf_item(conf)
+            return
+        if frozenset((frm, to)) in self._wars:
+            return
+        for it in self.items.values():
+            if it.key.startswith(f"xfer|{frm}|{to}|") and abs(_days(it.day, day)) <= SAME_DAYS:
+                states = self._xfer.setdefault(it.key, set())
+                if state in states:
+                    return
+                states.add(state)
+                it.text = self._handed(frm, to, len(states))
+                return
+        key = f"xfer|{frm}|{to}|{day}"
+        self._xfer[key] = {state}
+        rank = R_FACTION if _major(frm, to) else R_TREATY
+        self._add(Item(day, "transfer", self._handed(frm, to, 1), rank, key, (frm, to)))
+
+    def _flow(self, frm: str, to: str, day: str) -> None:
+        """States moving both ways between two countries within FRONT_DAYS are a front: a war
+        the log never declared (JAP and CHI, at war since before 1939). Their handovers go."""
+        self._flows[(frm, to)] = day
+        back = self._flows.get((to, frm))
+        if back is None or abs(_days(back, day)) > FRONT_DAYS:
+            return
+        pair = frozenset((frm, to))
+        if pair in self._wars:
+            return
+        self._wars.add(pair)
+        for key in [k for k in self.items if k.startswith((f"xfer|{frm}|{to}|", f"xfer|{to}|{frm}|"))]:
+            del self.items[key]
+            self._xfer.pop(key, None)
+
+    def _handed(self, frm: str, to: str, n: int) -> str:
+        return HANDED.format(frm=_who(frm, self.tag), to=_who(to, self.tag), n=n, s="s" if n > 1 else "")
+
     def _conf_item(self, conf: dict) -> Item | None:
         me, loser = self.tag, conf["loser"]
         winners = conf["winners"] or ["?"]
@@ -717,6 +799,17 @@ class WorldNews:
             text += " (under way)"
         for a in conf["annexed"]:
             text += f"; {_who(a, me)} annexed {_who(loser, me)}"
+        for w, states in (conf.get("ceded") or {}).items():
+            n = len(states)
+            text += f"; {_who(loser, me)} ceded {n} state{'s' if n > 1 else ''} to {_who(w, me)}"
+        if conf.get("returned"):
+            n = len(conf["returned"])
+            text += (f"; {_who(loser, me)} got back {n} of its own state{'s' if n > 1 else ''} the "
+                     "winners held")
+        if conf["ended"] and not conf["annexed"] and loser != me:
+            # Rehearsal 7 (12-24): "peace conference over FIN: winner SOV" read as "finland went
+            # to the soviets"; Finland ceded two states and fought the USSR again in 1941.
+            text += f"; {_who(loser, me)} was not annexed: it is still its own country"
         if me in winners and conf["ended"] and me not in conf["annexed"]:
             # Only states that changed hands print a ctl line: the ones the country held of the
             # loser going in may have become its own with no line (review of #400).
@@ -888,19 +981,38 @@ class WorldNews:
         from .chat_facts import mentions
 
         tags = list(dict.fromkeys(t for _w, ts in mentions(text or "") for t in ts if t != self.tag))
-        if not tags:
-            return ""
         today = iso_day(today) or self.day or None
         items = sorted(self.current(today), key=lambda it: (_neg(it.day), it.text))
-        out = [f"Asked about {', '.join(tags)} (every item of the World news that names "
-               f"{'it' if len(tags) == 1 else 'them'}, newest first):"]
+        # A word of the question in a news window's title: "heard something about vienna" finds
+        # 'Second Vienna Award' (rehearsal 7: GER said "vienna i haven't heard about").
+        named = {w.lower() for w, _ts in mentions(text or "")}
+        words = [w for w in dict.fromkeys(re.findall(r"[a-z]{5,}", (text or "").lower()))
+                 if w not in _ASK_STOP and w not in named]
+        titled = []
+        for w in words:
+            hit = re.compile(rf"\b{w}", re.I)
+            titled += [it for it in items if it.kind == "news" and hit.search(it.text)
+                       and it not in titled]
+        if not tags and not titled:
+            return ""
+        out = []
         shown: set[str] = set()
+        if titled:
+            out.append("News windows whose title has a word of the question:")
+            out += [self._row(it, today) for it in titled[:per_tag]]
+            shown.update(it.key for it in titled[:per_tag])
+        if not tags:
+            return "\n".join(out)
+        out.append(f"Asked about {', '.join(tags)} (every item of the World news that names "
+                   f"{'it' if len(tags) == 1 else 'them'}, newest first):")
         # News windows whose title and text name no country: they may be about it (review of
         # #400: never "nothing names it" while such a window is in the section).
         blind = [it for it in items if it.kind == "news" and not it.tags]
         for tag in tags:
             word = re.compile(rf"\b{tag}\b")
             hits = [it for it in items if tag in it.tags or word.search(it.text)]
+            # Lend-lease churn last: it buried the Second Vienna Award under "+5 older" (rehearsal 7).
+            hits.sort(key=lambda it: "lend-lease" in it.text)
             new = [it for it in hits if it.key not in shown]
             out += [self._row(it, today) for it in new[:per_tag]]
             shown.update(it.key for it in new[:per_tag])
@@ -918,6 +1030,15 @@ class WorldNews:
             elif len(new) > per_tag:
                 out.append(f"- {tag}: +{len(new) - per_tag} older")
         return "\n".join(out)
+
+
+#: Words of a question that say nothing of what it is about (``asked_about``'s title match).
+_ASK_STOP = frozenset(
+    "about after again already anyone anything around asked being before between could doing during "
+    "every first going happened happen heard hears lately later maybe might never other really since "
+    "still their there these thing things think those though through today until where which while "
+    "whats what's would yours actually right something someone stuff guys whole lands state states "
+    "taken taking declare declared joined joins winning losing".split())
 
 
 #: The peace plugin's note (peace.peace_news), raw tags.
@@ -942,3 +1063,100 @@ def _days(earlier: str, later: str) -> int:
         return (_date.fromisoformat(later) - _date.fromisoformat(earlier)).days
     except (TypeError, ValueError):
         return 0
+
+
+# --- country names (rehearsal 7) ---------------------------------------------------------------
+#
+# Rehearsal 7 (12-24): GER told the person "romania and rng signing a non-aggression pact" (RNG,
+# the Reorganized National Government of China) and "sikkim joining stalin's faction" (SIK is
+# Sinkiang): the prompt showed bare tags and the model wrote one in lowercase or guessed. A tag in
+# a prompt is shown with the game's English name at its first mention: "Sinkiang (SIK)".
+
+#: The ideology forms a tag without a plain name is looked up in, in this order (RNG has only
+#: ``RNG_fascism`` "Reorganized National Government of the Republic of China" and the others).
+NAME_FORMS = ("fascism", "neutrality", "democratic", "communism")
+#: A tag the game makes during play (a civil war's side, a released country): no name in the files.
+_DYNAMIC = re.compile(r"^D\d\d$")
+_TAG_WORD = re.compile(r"(?<![A-Za-z0-9_'.])([A-Z][A-Z0-9]{2})(?![A-Za-z0-9_])")
+#: The line the labelled sections end with.
+NAMES_RULE = ("Three-letter codes are the game's country tags: in chat say the country's name "
+              "(the one beside its tag), never the tag.")
+
+
+def history_parties(game_dir) -> dict[str, str]:
+    """Tag -> its ruling party in the game's history files (the last ``ruling_party`` of
+    ``history/countries/<TAG> - *.txt``: the 1939 block comes after the 1936 one)."""
+    from pathlib import Path
+
+    out: dict[str, str] = {}
+    if not game_dir:
+        return out
+    for path in sorted((Path(game_dir) / "history" / "countries").glob("*.txt")):
+        tag = path.name[:3]
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        found = re.findall(r"^\s*ruling_party\s*=\s*([A-Za-z_]+)", text, re.M)
+        if found:
+            out[tag] = found[-1]
+    return out
+
+
+def tag_names(raw: dict[str, str], parties: dict[str, str] | None = None, public=None) -> dict[str, str]:
+    """Tag -> the name a player sees, from the game's localisation keys (world_public.country_names):
+    the ruling party's form (``parties``: tag -> party), the plain key, else an ideology form
+    (NAME_FORMS); a save's world (``public``, world_public.PublicWorld) says it best, as the game
+    shows it (world_public.display_name). Tags only (three characters)."""
+    from .world_public import _loc
+
+    parties = parties or {}
+    tags = {k for k in raw if len(k) == 3 and k.isupper()}
+    tags |= {k.split("_", 1)[0] for k in raw if len(k) > 4 and k[3] == "_" and k[:3].isupper()}
+    out = {}
+    for tag in sorted(tags):
+        party = parties.get(tag)
+        keys = ([f"{tag}_{party}"] if party else []) + [tag] + [f"{tag}_{form}" for form in NAME_FORMS]
+        for key in keys:
+            name = _loc(raw, key)
+            if name:
+                out[tag] = name
+                break
+    if public is not None:
+        from .world_public import display_name
+
+        for tag in getattr(public, "countries", {}) or {}:
+            try:
+                name = display_name(public, raw, tag)
+            except Exception:  # noqa: BLE001 - a name is a help, never a blocker
+                continue
+            if name and name != tag:
+                out[tag] = name
+    return out
+
+
+def label_tags(text: str, names: dict[str, str], me: str = "") -> str:
+    """``text`` with each country tag's first mention as "Name (TAG)"; a tag the game made during
+    play reads "TAG (a country formed during this game)". Other mentions stay tags. ``me`` (the
+    country itself) is left as it is."""
+    if not text or not names:
+        return text
+    seen: set[str] = set()
+
+    def one(m: re.Match) -> str:
+        tag = m.group(1)
+        if tag in seen or tag == me:
+            return tag
+        name = names.get(tag)
+        if name is None and not _DYNAMIC.match(tag):
+            return tag
+        seen.add(tag)
+        if name is None:
+            return f"{tag} (a country formed during this game)"
+        # Already named just before it ("Germany (GER)", "China (CHI)"): leave it.
+        before = text[max(0, m.start() - len(name) - 2):m.start()]
+        if before.lower().startswith(name.lower()):
+            return tag
+        return f"{name} ({tag})"
+
+    return _TAG_WORD.sub(one, text)

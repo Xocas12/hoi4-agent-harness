@@ -1049,7 +1049,10 @@ class MemChannel:
             return None
         raw = guard(self.mem, self.cells[name], name)
         if raw is None:
-            self._refind(f"{name} no longer carries its name (freed or reused: a load?)")
+            # Re-check the cells where they are first (rehearsal 7, 12-24: llmb_mb_slot failed
+            # its name check once, the full locate took 237 s, and every cell was found at the
+            # same address). A real load fails the re-check and gets the full locate.
+            self._refind(f"{name} no longer carries its name (freed or reused: a load?)", reverify=True)
         return raw
 
     def _put(self, name: str, value: int, mod_may_write: Iterable[int] = ()) -> bool:

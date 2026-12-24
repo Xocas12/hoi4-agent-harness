@@ -107,6 +107,12 @@ HOW = {
     ("21", "us"): "your side is the attacker",
     ("21", "them"): "their side is the attacker, you defend",
 }
+#: How a war of ours began when another country declared on the enemy just before we came in:
+#: we joined its war, we did not start one (rehearsal 7).
+#: No "declared" in it: chat_facts reads a tag before "declar" as that country declaring.
+JOINED = "you joined {x}'s war on them ({x} started it, you came in on its side)"
+#: Days between another country's declaration and our entry for the war to be that country's.
+JOIN_DAYS = 3
 
 
 def ago(day: str | None, today: str | None) -> str:
@@ -396,7 +402,16 @@ class WarLedger:
                 self.began.setdefault(enemy, day)
                 self._declared.setdefault(enemy, day)
                 # The mod prints evt 1 before evt 21 for the same war: the declaration wins.
-                self.how.setdefault(enemy, HOW[(code, "us" if a == me else "them")])
+                how = HOW[(code, "us" if a == me else "them")]
+                if code == "21" and a == me:
+                    # Rehearsal 7 (12-24): ITA declared on GRE on 1940-10-07, GER came in on
+                    # 10-08 (evt 21, GER the attacking side), and GER told the person "i jumped
+                    # greece around 8 oct". Another country's declaration on the same enemy just
+                    # before says whose war it was.
+                    first = self._declarer(enemy, day)
+                    if first:
+                        how = JOINED.format(x=first)
+                self.how.setdefault(enemy, how)
                 return
             # A third country entering a war against one of our enemies fights on our side (ITA
             # against ENG, 1940-04-04); so does one our enemy attacks.
@@ -430,6 +445,13 @@ class WarLedger:
         if text and a and b:
             self.world.append((day, text.format(a=a, b=b)))
 
+    def _declarer(self, enemy: str, day: str) -> str | None:
+        """Who else declared war on ``enemy`` at most JOIN_DAYS before ``day`` (None: nobody)."""
+        for (a, b), (began, how) in self.others.items():
+            if b == enemy and how == "declared" and 0 <= _days(began, day) <= JOIN_DAYS:
+                return a
+        return None
+
     def _current(self) -> dict[str, bool | None]:
         known = dict(self.enemies or {})
         if self._open is not None:
@@ -446,6 +468,19 @@ class WarLedger:
             if tag.upper() in self._current():
                 return True
             return False if self.complete else None
+
+    def pair_at_war(self, a: str, b: str) -> bool:
+        """Whether ``a`` and ``b`` are at war as far as the log shows: a war of ours, a war
+        between others, or a country fighting our enemies against one of them. False when
+        nothing shows one (two of our allies handing states over, rehearsal 7)."""
+        a, b = a.upper(), b.upper()
+        if self.tag in (a, b):
+            return bool(self.at_war_with(b if a == self.tag else a))
+        with self._lock:
+            if (a, b) in self.others or (b, a) in self.others:
+                return True
+            known = self._current()
+            return (a in self.allies and b in known) or (b in self.allies and a in known)
 
     def fighting(self) -> dict[str, bool | None]:
         """The enemies we are fighting now (not capitulated): tag -> shares a front with us (None

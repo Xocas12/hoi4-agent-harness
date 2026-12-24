@@ -69,11 +69,13 @@ from .chat_voice import (
     bot_speak,
     drop_repeats,
     drop_self_quote,
+    humanize,
     repeated_phrase,
     reply_opener,
     self_quote,
     strip_opener,
     tidy,
+    vary_opener,
 )
 from .frontreport import HISTORY_FILE as FRONT_HISTORY_FILE
 from .initiative import (
@@ -133,6 +135,13 @@ _SHORT_REACTION = re.compile(
 #: after this many seconds, at most REPLY_TRIES times, then logs that it gave up.
 RETRY_S = 20.0
 REPLY_TRIES = 3
+#: After this many tries in a row that sent the person nothing, each owed line gets an honest
+#: short answer from the harness instead of another wait (rehearsal 7).
+HONEST_AFTER = 2
+HONEST = ("honestly not sure what's going on with {what} right now",
+          "no idea about {what} at the moment, haven't been watching",
+          "can't really tell you about {what} right now")
+HONEST_PLAIN = ("honestly not sure on that one right now", "no idea on that one at the moment")
 #: The least time a late line to the person gives the quick session (#361): a little past the
 #: bound beats no answer.
 QUICK_MIN_S = 10.0
@@ -1157,6 +1166,40 @@ class Responder:
         return {c: list(row.get("members") or []) for c, row in self.factions.all().items()
                 if isinstance(row, dict)}
 
+    def _faction_route(self, messages, members: dict[str, list[str]]) -> list:
+        """Lines to a faction channel the world picture does not have go to ours. Rehearsal 7
+        (12-24): at 1939-08-28 no save had been read, the model wrote to "faction:axis" to welcome
+        Hungary, and the line was refused ("no faction by that id"). Our one channel takes it;
+        with none yet, the faction the log shows us leading (World news joins) is used, under
+        the id the model gave."""
+        from .chat import _norm
+
+        mine = [c for c, tags in members.items() if self.tag in tags]
+        out = []
+        for item in messages:
+            to = _norm(str(item.get("to") or "")) if isinstance(item, dict) else ""
+            if to.startswith(FACTION) and to not in members:
+                if len(mine) == 1:
+                    item = {**item, "to": mine[0]}
+                elif not mine:
+                    led = self._led_members()
+                    if led:
+                        members[to] = led
+                        self._log(f"responder {self.tag}: {to}: no faction in the world picture yet; "
+                                  f"sent to the members the log shows ({', '.join(led)})")
+            out.append(item)
+        return out
+
+    def _led_members(self) -> list[str]:
+        """Us and the countries the World news shows joining our faction ([] when none)."""
+        news = getattr(self, "world_news", None)
+        try:
+            with news._lock:
+                tags = sorted(t for t, lead in news._leader.items() if lead == self.tag and t != self.tag)
+        except (AttributeError, TypeError):
+            return []
+        return [self.tag, *tags] if tags else []
+
     def _history(self) -> list[str]:
         return [m.line() for m in self.chat.log.visible_to(self.tag)][-HISTORY_LINES:]
 
@@ -1188,7 +1231,12 @@ class Responder:
             world = "\n".join(t for t in (world, asked) if t)
         if world:
             war = "\n\n".join(t for t in (war, world) if t)
-            shown.append(world)
+        # Every tag with the game's name at its first mention (rehearsal 7: "rng", "sikkim").
+        names = self._tag_names()
+        if war and names:
+            war = world_news.label_tags(war, names, self.tag) + "\n" + world_news.NAMES_RULE
+        if world:
+            shown.append(war)
         if tree is not None:
             try:
                 self._tree_seen[role] = tree.read_point()
@@ -1251,6 +1299,40 @@ class Responder:
         except Exception as exc:  # noqa: BLE001 - the news is a help, never a blocker
             self._log(f"responder {self.tag}: asked about: {type(exc).__name__}: {exc}")
             return ""
+
+    def _tag_names(self) -> dict[str, str]:
+        """Tag -> the name the game shows ({} when the game files cannot be read): the latest
+        save's world when the tree has one, else the localisation with the history's ruling
+        party (world_news.tag_names). Rebuilt when the save changes."""
+        tree = getattr(self.sight, "tree", None) if self.sight is not None else None
+        public = getattr(tree, "_public", None)
+        key = id(public)
+        cached = getattr(self, "_names_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        try:
+            game_dir = getattr(tree, "game_dir", None)
+            if game_dir is None:
+                index = getattr(getattr(self.news, "events", None), "index", None)
+                game_dir = getattr(getattr(index, "playset", None), "game_dir", None)
+            raw = getattr(tree, "_names", None)
+            if raw is None and game_dir is not None:
+                from .world import country_names
+
+                raw = country_names(getattr(getattr(self.news, "events", None), "index", None)) or None
+            if raw is None and game_dir is not None:
+                from .world_public import country_names as read_names
+
+                raw = read_names(game_dir)
+            parties = getattr(self, "_parties", None)
+            if parties is None:
+                parties = self._parties = world_news.history_parties(game_dir)
+            names = world_news.tag_names(raw or {}, parties, public)
+        except Exception as exc:  # noqa: BLE001 - a name is a help, never a blocker
+            self._log(f"responder {self.tag}: country names: {type(exc).__name__}: {exc}")
+            names = {}
+        self._names_cache = (key, names)
+        return names
 
     def _world_text(self) -> str:
         """The World news section for a prompt; '' when there is none (or on any error)."""
@@ -1391,8 +1473,10 @@ class Responder:
     def _send(self, messages, date: str | None = None, replies: dict | None = None,
               reserved: bool = False) -> tuple[list, list]:
         policy = _ReservedCredit(self.policy) if reserved and self.policy is not None else self.policy
-        results = self.chat.send_many(self.tag, messages or [], policy, date or self._date(),
-                                      self._faction_members(), replies=replies)
+        members = self._faction_members()
+        messages = self._faction_route(messages or [], members)
+        results = self.chat.send_many(self.tag, messages, policy, date or self._date(),
+                                      members, replies=replies)
         sent = [r for r in results if r.ok]
         refused = [r for r in results if not r.ok]
         return sent, refused
@@ -1427,11 +1511,11 @@ class Responder:
         tail = (f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
                 "the faction channel they used): whoever wrote to you gets a line back, short, as "
                 "the player at the keyboard. Reply with the JSON object." + focus)
-        self._in_chat = True
+        self._in_chat, self._chat_senders = True, tuple(senders)
         try:
             return self._turn(head, tail, senders, kind="reply", waking=waking, focus=focus)
         finally:
-            self._in_chat = False
+            self._in_chat, self._chat_senders = False, ()
 
     def _answer_first(self, waking) -> str:
         """The end of a chat or quick prompt (#363): the line to answer, quoted last, so the
@@ -1443,8 +1527,18 @@ class Responder:
         person = [m for m in waking if m.frm == "person"]
         last = (person or waking)[-1]
         party = last.to if last.to.startswith(FACTION) else last.frm
-        text = (f"\n\nThe latest line to answer, from {self._label(last.frm)}: \"{last.text}\". "
-                "Answer that line first.")
+        asked = self._questions(person)
+        if len(asked) > 1:
+            # Rehearsal 7 (12-24): "whats italy up to lately?" timed out twice, "what happened to
+            # finland and the soviets?" came in meanwhile, and the retry answered only Finland.
+            # Every line still owed is named, and each gets its own answer.
+            text = (f"\n\nThe person wrote {len(asked)} lines you have not answered yet, oldest "
+                    "first:\n" + "\n".join(f"{i}. \"{m.text}\"" for i, m in enumerate(asked, 1))
+                    + "\nAnswer every one of them, one message each, in that order: none may be "
+                    "skipped. If you don't know, say so in a few words.")
+        else:
+            text = (f"\n\nThe latest line to answer, from {self._label(last.frm)}: \"{last.text}\". "
+                    "Answer that line first.")
         if _SHORT_REACTION.match(last.text or ""):
             mine = [m for m in self.chat.log.visible_to(self.tag)
                     if m.frm == self.tag and m.to == party and m.id < last.id]
@@ -1453,6 +1547,51 @@ class Responder:
                          f"\"{mine[-1].text}\": clarify what you meant or react to it. Don't "
                          "give a status update.")
         return text + " Don't repeat news you already gave in the chat above."
+
+    @staticmethod
+    def _questions(person) -> list:
+        """The person's lines a turn owes an answer to: all but a bare reaction ("ok", "lol")
+        that follows another of theirs."""
+        out = []
+        for m in person or ():
+            if out and _SHORT_REACTION.match(m.text or "") and "?" not in (m.text or ""):
+                continue
+            out.append(m)
+        return out
+
+    def _missed(self, waking, sent) -> list:
+        """The person's lines (``_questions``) that the lines ``sent`` to the person leave
+        unanswered: a line that names a country no sent line names, or, past what the sent lines
+        can answer one each, the oldest of those that name none. [] when nothing is owed."""
+        asked = self._questions([m for m in waking or () if m.frm == "person"])
+        texts = [s.message.text for s in sent or () if s.message.to == "person"]
+        if not asked:
+            return []
+        if not texts:
+            return asked
+        said = " ".join(texts)
+        named = set(chat_facts.named_tags(said, self.tag))
+        missed, plain = [], []
+        for m in asked:
+            tags = chat_facts.named_tags(m.text or "", self.tag)
+            if tags and not named & set(tags):
+                missed.append(m)
+            elif not tags:
+                plain.append(m)
+        spare = max(0, len(texts) - (len(asked) - len(missed) - len(plain)))
+        missed += plain[:max(0, len(plain) - spare)]
+        return sorted(missed, key=lambda m: m.id)
+
+    def _honest(self, line, n: int = 0) -> str:
+        """A short honest answer for a line the models could not answer in time: no claim, no
+        promise, no holding line. ``n`` picks the wording (several in one turn differ)."""
+        tags = chat_facts.named_tags(getattr(line, "text", "") or "", self.tag)
+        names = [w for w, ts in chat_facts.mentions(line.text or "") if any(t in tags for t in ts)]
+        pick = (n + len(self._own_recent())) % len(HONEST)
+        if names:
+            what = " and ".join(dict.fromkeys(n.lower() for n in names[:2]))
+            return HONEST[pick].format(what=what)
+        return HONEST_PLAIN[pick % len(HONEST_PLAIN)]
 
     @staticmethod
     def _reply_ids(waking) -> dict[str, int]:
@@ -1819,11 +1958,24 @@ class Responder:
         from .chat import _norm
 
         replies = {_norm(str(p)) for p in replies_to or ()}
+        if messages and "person" not in replies and self._person_owed():
+            # Rehearsal 7 (12-24): a speak turn that began two seconds before "whats italy up to
+            # lately?" posted "did a quick check on who's at war with who..." to the person while
+            # the question went unanswered, and another went to global while "what happened
+            # with yugoslavia?" waited. An own line never goes out ahead of an owed answer.
+            for item in messages:
+                if isinstance(item, dict):
+                    self._log(f"responder {self.tag}: held (the person's line is owed an answer "
+                              f"first): to {item.get('to')}: {str(item.get('text') or '')[:120]}")
+            return [], []
         clean, voiced = [], []
         recent = self._own_recent()
         for item in messages or []:
             if isinstance(item, dict) and isinstance(item.get("text"), str):
-                text = tidy(item["text"])
+                to_one = not str(item.get("to") or "").lower().startswith(("global", FACTION))
+                # A person's phrasing (rehearsal 7): no ISO dates, no "on my news", no "you lot"
+                # to one reader, and not the same stock hedge opening reply after reply.
+                text = vary_opener(humanize(tidy(item["text"]), date, to_one), recent)
                 why = bot_speak(text)
                 if why:
                     voiced.append(Refused(str(item.get("to") or ""), text,
@@ -2018,6 +2170,7 @@ class Responder:
                                                  focus=focus, reply_ids=reply_ids)
                 result.sent += sent
                 result.refused += refused
+            self._answer_missed(head, waking, result, reply_ids, left)
         finally:
             try:
                 self.typing.clear(self.tag)
@@ -2030,6 +2183,13 @@ class Responder:
         refused_person = ("person" in senders
                           and not any(s.message.to == "person" for s in result.sent)
                           and any(r.to == "person" for r in result.refused))
+        if ((answer is None and not result.sent) or refused_person) and "person" in senders \
+                and self._chat_fails + 1 >= HONEST_AFTER:
+            # Rehearsal 7 (12-24): two questions were never answered after a chat and a quick
+            # timeout each. The second try that gets nothing answers each owed line honestly.
+            result.sent += self._send_honest(self._questions(
+                [m for m in waking or () if m.frm == "person"]), reply_ids)
+            refused_person = False
         if (answer is None and not result.sent) or refused_person:
             self._chat_fails += 1
             what = "answer refused" if refused_person else "no answer"
@@ -2055,6 +2215,40 @@ class Responder:
         if answer is not None:
             self._after_reply(answer, senders, kind, result)
         return result
+
+    def _answer_missed(self, head: str, waking, result: TurnResult, reply_ids, left) -> None:
+        """With two or more of the person's lines owed, the ones the turn's lines left unanswered
+        (``_missed``) get a quick turn of their own, then an honest line each (rehearsal 7: the
+        retry answered "what happened to finland?" and never "whats italy up to lately?")."""
+        if len(self._questions([m for m in waking or () if m.frm == "person"])) < 2:
+            return
+        if not any(s.message.to == "person" for s in result.sent):
+            return
+        missed = self._missed(waking, result.sent)
+        if not missed:
+            return
+        self._log(f"responder {self.tag}: {len(missed)} of the person's lines not answered yet: "
+                  + "; ".join(f'"{m.text[:60]}"' for m in missed))
+        focus = self._answer_first(missed) + " You already answered their other lines."
+        sent, refused = self._quick_turn(head, ["person"], max(QUICK_MIN_S, min(self.quick_deadline_s,
+                                                                                  left())),
+                                         focus=focus, reply_ids=reply_ids)
+        result.sent += sent
+        result.refused += refused
+        still = self._missed(missed, sent)
+        if still:
+            result.sent += self._send_honest(still, reply_ids)
+
+    def _send_honest(self, lines, reply_ids) -> list:
+        """An honest short line to the person for each of ``lines`` (``_honest``)."""
+        if not lines:
+            return []
+        msgs = [{"to": "person", "text": self._honest(m, i)} for i, m in enumerate(lines)]
+        sent, _refused = self._send_own(msgs, ["person"], final=True, reply_ids=reply_ids or {})
+        for item in sent:
+            self._log(f"responder {self.tag}: answered honestly (no model answer in time): "
+                      f"{item.message.text}")
+        return sent
 
     def _after_reply(self, answer: dict, senders: list[str], kind: str, result: TurnResult) -> None:
         """What the chat turn staged, delivered and installed after the reply went out. With the
@@ -2159,8 +2353,9 @@ class Responder:
             with self._turn_lock("quick"):
                 tree = self._tree_text("quick")
                 prompt = (head + ("\n\n" + tree if tree else "")
-                          + f"\n\n{who} wrote to you and is waiting. Answer them now in one or two "
-                            "short lines, as the player at the keyboard: an answer, a dodge or a no. "
+                          + f"\n\n{who} wrote to you and is waiting. Answer them now, one short "
+                            "line for each of their lines you have not answered, as the player at "
+                            "the keyboard: an answer, a dodge or a no. "
                             "Reply with the JSON object: {\"messages\": [{\"to\": \"<who>\", "
                             "\"text\": \"...\"}], \"wants_plan_change\": false"
                           + (QUICK_QUIET_FIELD if self.person and "person" in owed else "")
@@ -2719,6 +2914,16 @@ class Responder:
             llms = getattr(self.policy, "llm_tags", None)
             return any(asked_by_person(m, self.tag, llms) and now - m.ts < PERSON_QUIET_S
                        for m in self.chat.log.messages()[-50:])
+        except (AttributeError, OSError, TypeError):
+            return False
+
+    def _person_owed(self) -> bool:
+        """The person has a line to us that is not answered yet: one waiting unread, or one the
+        chat turn under way is answering."""
+        if getattr(self, "_in_chat", False) and "person" in (getattr(self, "_chat_senders", ()) or ()):
+            return True
+        try:
+            return any(m.frm == "person" for m in self.chat.wakes(policy=self.policy))
         except (AttributeError, OSError, TypeError):
             return False
 
