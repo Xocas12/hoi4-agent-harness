@@ -4,13 +4,23 @@ The surface catalog (`docs/surface-catalog.md`) lists what a country could have 
 The probe asks the game what is on them now, and the page shows it to the model the way a person
 looking at the screens would see it.
 
-## Files written per country (at plan install, `hooks.mod_files`)
+## Files written per country (at plan install, `hooks.mod_files`, and at the live install)
 
 | File | What it is |
 |---|---|
 | `common/scripted_effects/llmb_<TAG>_surface_probe.txt` | The probe: one scripted effect, generated from the catalog. |
 | `common/on_actions/llmb_<TAG>_surface_on_actions.txt` | `on_weekly_<TAG>` (change-only run), `on_monthly_<TAG>` (full run), `on_daily_<TAG>` (a full run when the `surface_probe` live op set its flag). |
 | `llmb_<TAG>_surface_layout.txt` | The layout as JSON (which bit is which item), at the mod root where the game reads nothing. The harness also rebuilds it from the playset index. |
+
+The live install (`baked.install_live_for`, run by every LLM country's responder) writes the same
+three files, and `baked.write_live_files` puts them back after a plan install that removed them, so
+the probe does not depend on the plan's compile having had the playset index.
+
+After a save reload (`SurfaceState.rewound`: a `surfbegin` dated before the last run), the
+responder posts the `surface_probe` op once per reload (`Responder.probe_after_reload`, through the
+live queue as a probe; `SurfaceState.rewinds` counts reloads, so a second reload before the full run,
+which loses the flag the first post set, posts again); the next day logs a full run, which clears
+the flag.
 
 ## Log lines
 

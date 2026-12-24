@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -47,6 +48,8 @@ from . import hooks, war_ledger, world_news
 from .actions import catalog
 from .inbox import InboxError, to_script
 from .types import ActionCall, GameState
+
+_logger = logging.getLogger(__name__)
 
 PLAN_FILE = "baked_plan.json"
 #: Plan files from before one country had one each (removed by uninstall).
@@ -584,8 +587,14 @@ class Delivery:
 
     @staticmethod
     def _plan(name: str, why: str) -> Delivered:
-        from .mb_ops import NOT_LIVE_PROVINCE
+        from .mb_ops import NOT_LIVE_ITEM, NOT_LIVE_PROVINCE
 
+        if NOT_LIVE_ITEM in str(why):
+            # An item the live tree has no leaf for (#428): the plan is read only at a launch,
+            # which play-ai does not do during a match.
+            return Delivered("plan", False, text=f"{name} is not live: {why}. It stays in the plan "
+                                                 "for a relaunch only, so it will not happen "
+                                                 "while this game runs")
         if NOT_LIVE_PROVINCE in str(why):
             # Rehearsal 1: GER's supply hubs in Norway went "into the plan" with ok=true, and
             # play-ai never relaunches during a match, so they never happened.
@@ -684,6 +693,7 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
         stub.write_text(mb_ops.dispatch_tags_text(tags), encoding="utf-8", newline="\n")
         index = index if index is not None else getattr(channel, "index", None)
+        written += _install_surface(mod_dir, tag, index)
         written += _write_live_files(mod_dir, tag, index, plan)
         # The production and construction targets as range bands (production.LIVE_TAGS), so ops
         # 21 and 22 can move them in the running game; every later plan install keeps the bands.
@@ -701,6 +711,49 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
     return written
 
 
+def _install_surface(mod_dir: Path, tag: str, index) -> list[Path]:
+    """The probe's three files for one LLM country (wave 3c, #427), at its live install: every
+    LLM country's responder runs this, so the probe does not depend on the plan's ``mod_files``
+    hook having run with an index. The press tree (3b, #428) is written by
+    ``mb_ops.install_live`` itself, with the op file whose leaf calls it."""
+    return _write_surface_probe(mod_dir, tag, index)
+
+
+def _write_surface_probe(mod_dir: Path, tag: str, index, *, only_missing: bool = False) -> list[Path]:
+    """The probe's files for ``tag`` (scripted effect, on_actions, layout). ``only_missing``: write
+    them only when one is absent (a plan install removes a country's hook files its compile did
+    not write, e.g. a compile without an index)."""
+    if index is None or not hasattr(index, "mod_context"):
+        return []
+    try:
+        from . import surface_probe
+
+        catalog = surface_probe.catalog_for(index)
+        tag = tag.upper()
+        names = [f"common/scripted_effects/{surface_probe.effect_name(tag)}.txt",
+                 f"common/on_actions/llmb_{tag}_surface_on_actions.txt",
+                 f"llmb_{tag}_surface_layout.txt"]
+        if only_missing and all((Path(mod_dir) / rel).is_file() for rel in names):
+            return []
+        files = surface_probe.mod_files_for(catalog, tag)
+    except Exception as exc:  # noqa: BLE001 - no probe: the page says nothing is known yet
+        _logger.warning("surface probe %s not written: %s: %s", tag, type(exc).__name__, exc)
+        print(f"surface probe: {tag}'s probe files were not written ({type(exc).__name__}: {exc})",
+              flush=True)
+        return []
+    written = []
+    for rel, text in files.items():
+        path = Path(mod_dir) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        written.append(path)
+    try:
+        surface_probe.remember_layout(surface_probe.Layout.from_json(files[names[2]]))
+    except Exception:  # noqa: BLE001
+        pass
+    return written
+
+
 def write_live_files(mod_dir: Path, tag: str, index, plan: dict | None = None) -> list[Path]:
     """The domain files the live MIO and project ops need (mio / projects_raids live_mod_files).
     A plan install removes this country's hook files its plan does not name, so the responder
@@ -708,7 +761,8 @@ def write_live_files(mod_dir: Path, tag: str, index, plan: dict | None = None) -
     from .chat import FileLock
 
     with _INSTALL_LOCK, FileLock(Path(mod_dir) / ".llmb_install"):
-        return _write_live_files(Path(mod_dir), tag, index, plan)
+        return (_write_live_files(Path(mod_dir), tag, index, plan)
+                + _write_surface_probe(Path(mod_dir), tag, index, only_missing=True))
 
 
 def _write_live_files(mod_dir: Path, tag: str, index, plan: dict | None) -> list[Path]:

@@ -61,27 +61,17 @@ def _fixture_defined() -> set[str]:
 # --- the route table and the order kinds -------------------------------------------------------------
 
 
-def test_428_the_op_is_registered_and_its_kinds_go_live_only_once_installed(monkeypatch):
-    """The op is collected; its kinds stay Hidden until the live install writes the press tree
-    (a Live kind would be promised now and then fall back to the next launch, #349). With the
-    routes it carries once wired, the route table lists all three as Live on the op."""
+def test_428_the_op_is_registered_and_carries_its_three_kinds_live():
+    """The op is collected and, with the live install wired (baked.install_live_for runs
+    surface_ops.install), the route table lists all three kinds as Live on the op."""
     live_routes.refresh()
     ops = {op.name: op for op in mb_ops.all_ops()}
     op = ops[surface_ops.OP_NAME]
     assert [a.name for a in op.args_schema] == ["item", "target", "times", "row"]
-    assert surface_ops.ROUTES == () and mb_ops.route_kinds(op) == ()
-    assert not live_routes.is_live("take_decision")
+    assert mb_ops.route_kinds(op) == surface_ops.LIVE_KINDS
     assert {"press", "take_decision", "click_gui_button"} <= set(tools.kinds())
-    monkeypatch.setattr(surface_ops, "ROUTES", surface_ops.LIVE_KINDS)
-    wired = surface_ops._live_ops()
-    monkeypatch.setattr(surface_ops, "LIVE_OPS", wired)
-    live_routes.refresh()
-    try:
-        for kind in ("press", "take_decision", "click_gui_button"):
-            assert live_routes.route(kind) == live_routes.Live(surface_ops.OP_NAME), kind
-    finally:
-        monkeypatch.undo()
-        live_routes.refresh()
+    for kind in ("press", "take_decision", "click_gui_button"):
+        assert live_routes.route(kind) == live_routes.Live(surface_ops.OP_NAME), kind
 
 
 def test_428_the_op_leaf_is_one_call_per_country_and_ok_0_until_the_tree_matches():
