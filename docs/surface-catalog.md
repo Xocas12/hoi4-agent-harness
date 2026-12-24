@@ -131,7 +131,7 @@ so a direct press is the only way. It is noted in the reason.
 `definitions()`: 3022 decisions, 823 targeted decisions, 452 missions, 20 scripted GUIs with 3
 buttons (all three in `ROM_diplomacy`), 6 inlay windows with 16 buttons (JAP 8, CZE 5, AST 3),
 0 scripted diplomatic actions (vanilla ships only the commented template), 14 continuous
-focuses, 11 bars with 115 ranges.
+focuses, 11 bars (DEN has two; vanilla's `_test.txt` is one) with 115 ranges.
 
 Per country, as `{kind: total (yes/steered/no)}`:
 
@@ -140,10 +140,14 @@ Per country, as `{kind: total (yes/steered/no)}`:
 | ROM | 327 (285/0/42) | 85 (32/0/53) | 3 (0/3/0) | - | 9 (0/9/0) | - | 11 (2/6/3) |
 | JAP | 345 (293/0/52) | 96 (42/0/54) | - | 8 (8/0/0) | 9 (0/9/0) | - | 5 (0/5/0) |
 | CZE | 284 (253/0/31) | 64 (36/0/28) | - | 5 (5/0/0) | 9 (0/9/0) | 5 (5/0/0) | 6 (0/6/0) |
-| AST | 292 (251/0/41) | 55 (24/0/31) | - | 3 (3/0/0) | 9 (0/9/0) | - | 16 (5/11/0) |
+| AST | 292 (251/0/41) | 55 (24/0/31) | - | 3 (3/0/0) | 9 (0/9/0) | - | 21 (5/16/0) |
+| USA | 298 (251/0/47) | 65 (35/0/30) | - | - | 9 (0/9/0) | - | 13 (6/7/0) |
+| SOV | 416 (280/0/136) | 104 (61/0/43) | - | - | 9 (0/9/0) | - | 46 (22/24/0) |
+| GER | 389 (358/0/31) | 101 (51/0/50) | - | - | 9 (0/9/0) | - | 23 (3/20/0) |
 
-The tests in `tests/test_surface_catalog.py` pin these counts against the install. They are
-skipped when the install is absent.
+`tests/test_surface_catalog.py` pins the definition counts and the ROM, JAP, CZE and AST items
+against the install. Those tests are skipped when the install is absent; the fake-mod tests
+always run.
 
 ## Known limits
 
