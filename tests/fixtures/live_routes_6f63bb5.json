@@ -103,6 +103,22 @@
   [
    107,
    "espionage.recruit_operative"
+  ],
+  [
+   113,
+   "politics_live.fire_advisor"
+  ],
+  [
+   114,
+   "politics_live.hire_advisor"
+  ],
+  [
+   115,
+   "politics_live.set_doctrine"
+  ],
+  [
+   116,
+   "politics_live.set_occupation_law"
   ]
  ],
  "routes": {
@@ -183,16 +199,16 @@
    "it needs a per-country table that is not built yet"
   ],
   "fire_advisor": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "politics_live.fire_advisor"
   ],
   "grant_license": [
    "Hidden",
    "it needs a per-country table that is not built yet"
   ],
   "hire_advisor": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "politics_live.hire_advisor"
   ],
   "invasion_sea_control": [
    "Live",
@@ -267,8 +283,8 @@
    "ai_posture"
   ],
   "set_doctrine": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "politics_live.set_doctrine"
   ],
   "set_focus_path": [
    "Hidden",
@@ -279,8 +295,8 @@
    "front_order"
   ],
   "set_occupation_law": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "politics_live.set_occupation_law"
   ],
   "set_region_order": [
    "Live",

@@ -411,7 +411,7 @@ def test_doctrines_are_charged_what_the_game_files_say(tmp_path):
     (root / "subdoctrines" / "land").mkdir(parents=True)
     (root / "grand_doctrines" / "land.txt").write_text(
         "mobile_warfare = {\n folder = land\n available = { always = yes }\n"
-        " xp_cost = 100\n xp_type = army\n}\n")
+        " xp_cost = 100\n xp_type = army\n tracks = { infantry armor }\n}\n")
     (root / "subdoctrines" / "land" / "armor.txt").write_text(
         "armored_spearhead = {\n track = armor\n xp_cost = 75\n xp_type = army\n"
         " available = { has_tech = gwtank }\n}\n")

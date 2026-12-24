@@ -203,13 +203,16 @@ tests read it. A kind not in the table is hidden ("no live route yet").
 | air_mission, naval_invasion_priority, naval_mission_priority, coast_defense, navy_reflex, invasion_sea_control, recruit_operative | 100+ | the domain ops; `region` travels as its id (`region` / `sea_region` tables); a missing optional argument travels as 0 |
 | design_equipment, edit_template, design_division_template | hidden | list arguments do not fit 8 numbers |
 | peace_aims, answer_events, naval_blockade, construction_level_target, set_focus_path, say | hidden | their files are read at launch, or the combinations are too many |
-| hire_advisor, take_decision, MIO orders, raids and the other P2 kinds | hidden | each needs a per-country table first |
+| hire_advisor, fire_advisor, set_occupation_law, set_doctrine | 100+ (`politics_live`) | #416. The tables are the playset's (advisor character ids and slots, occupation laws, doctrines), read at install from the bound index; the leaves are each country's own, compiled as the plan compiles them, so another country's advisor or a law the country can never see gets no leaf (ok=0). Hiring needs a free slot (`count_triggers` over the country's other advisors of that slot, against the `character_slot` counts of common/idea_tags) and charges its political power; a subdoctrine needs a grand doctrine that opens its track and none of its `xor` set. An idea token instead of a character id, and an occupation override (`occupied` or `state`), fail the encode and go into the plan: their leaves would cost about 0.6 MB a country |
+| take_decision, MIO orders, raids and the other P2 kinds | hidden | each needs a per-country table first |
 
 Ops 25 (`cond`) and 26 (`plan_off`) serve the live rules below. 23 and 27 are kept for the focus
 path. The per-country op file (`llm_bridge_mb_ops_<TAG>.txt`) holds every state: a state-scoped
 body that is the same for every state (a front order's flag switch) is written once in
 `llm_bridge_mb_sub_<TAG>.txt` and called. Measured for GER on the 1.20 playset: 11.2 MB (the
-budget is 12 MB; `llmb_mb_sizes.json` in the mod folder records each install). The number tables
+budget was 12 MB, 13 MB since #416: the province domain was sized to fill 12 MB, and the wave-1
+per-country tables add about 0.2 MB for GER; `llmb_mb_sizes.json` in the mod folder records each
+install). The number tables
 are per country too (`llmb_mb_tables_<TAG>.json`). The op tables are written at launch only:
 the responder never reinstalls them mid-run (a changed table would change what every op number
 means).

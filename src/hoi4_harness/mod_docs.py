@@ -143,6 +143,9 @@ class Checker:
             here = f"{where}/{key}"
             if key in CONTAINERS or key in STRUCTURAL:
                 if isinstance(value, list):
+                    if key == "count_triggers":
+                        # its amount is a parameter (triggers_documentation.md, count_triggers)
+                        value = [n for n in value if n[0] != "amount"]
                     self.statements(rel, value, here)
                 continue
             if _is_scope(key):

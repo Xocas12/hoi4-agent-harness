@@ -200,12 +200,52 @@ def plan_law(law: dict, siblings: list[dict], country: str, *, effect_command: s
 CHARACTER_TRIGGERS = {"has_character_flag", "is_hired_as_advisor", "not_already_hired_except_as",
                       "has_trait", "is_country_leader", "has_unit_leader", "is_unit_leader"}
 
+#: The vanilla 1.20 advisor slots and how many a country has (common/idea_tags/00_idea.txt
+#: ``character_slot`` lines), for a playset whose idea_tags cannot be read.
+DEFAULT_SLOTS = {"political_advisor": 3, "theorist": 1, "army_chief": 1, "navy_chief": 1,
+                 "air_chief": 1, "high_command": 3}
+_CHARACTER_SLOT = re.compile(r"^\s*character_slot\s*=\s*([A-Za-z0-9_]+)", re.M)
+
+
+def slot_capacity(index) -> dict[str, int]:
+    """Slot -> how many advisors of it a country can hire: the ``character_slot`` lines of the
+    playset's common/idea_tags (the politics screen's and officer corps' slots)."""
+    found: dict[str, int] = {}
+    try:
+        files = index.playset.layered("common/idea_tags")
+    except Exception:  # noqa: BLE001 - no playset: the vanilla slots
+        files = []
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        for slot in _CHARACTER_SLOT.findall(text):
+            found[slot] = found.get(slot, 0) + 1
+    return found or dict(DEFAULT_SLOTS)
+
+
+def slot_free_trigger(slot: str | None, capacity: int | None, others: list[str]) -> str:
+    """A country-scope trigger that holds while ``slot`` has room: fewer than ``capacity`` of the
+    other advisors that can fill it (their idea tokens, ``others``) are hired. The screen offers
+    no hire into a full slot; ``activate_advisor`` is not documented to refuse one. "" when the
+    slot cannot be full (fewer candidates than places) or is not known.
+    count_triggers / has_idea: triggers_documentation.md."""
+    tokens = sorted({t for t in others if t and _SAFE_ID.match(t)})
+    if not slot or not capacity or len(tokens) < capacity:
+        return ""
+    return (f"NOT = {{ count_triggers = {{ amount = {capacity} "
+            + " ".join(f"has_idea = {t}" for t in tokens) + " } }")
+
+
 def plan_advisor(advisor: str, character: str, token: str | None, cost: float,
                  conditions: dict[str, list], country: str, *, effect_command: str = "eval_effect",
-                 console: bool = True, dlcs=None) -> PolicyPlan:
+                 console: bool = True, dlcs=None, slot_free: str | None = None) -> PolicyPlan:
     """The line that hires ``character`` as ``country``'s advisor: the role's own ``allowed``,
     ``visible`` and ``available`` blocks in the ``limit`` (the game evaluates them), the political
-    power cost tested in it and taken after it, and a marker logged inside it."""
+    power cost tested in it and taken after it, and a marker logged inside it. ``slot_free``: the
+    trigger that the role's slot has room (:func:`slot_free_trigger`); None when it is not known,
+    and the result then says the slot is unchecked."""
     if not _SAFE_ID.match(character):
         return _refuse("its id has characters the console would split on")
     if cost < 0:
@@ -228,11 +268,20 @@ def plan_advisor(advisor: str, character: str, token: str | None, cost: float,
         parts.append(f"has_political_power > {cost - 0.01:g}")
     if token and _SAFE_ID.match(token):
         parts.append(f"NOT = {{ has_idea = {token} }}")
+    if slot_free:
+        parts.append(slot_free)
     guard = " ".join(p for p in parts if p)
-    body = f"activate_advisor = {character}" + (f" add_political_power = -{cost:g}" if cost else "")
+    # activate_advisor takes the role's idea token (effects_documentation.md:640, "activate_advisor
+    # = GER_character_token_air_chief"; every vanilla use names a token, e.g. IRQ_abd_al_ilah_regent),
+    # which also picks the role of a character with several (#416 review).
+    hire = token if token and _SAFE_ID.match(token) else character
+    body = f"activate_advisor = {hire}" + (f" add_political_power = -{cost:g}" if cost else "")
+    slot_note = ("an advisor of that slot hired from outside this country's own list (an event's "
+                 "add_advisor_role), or a slot added by script, is not counted" if slot_free is not None
+                 else "whether the slot is free (activate_advisor into a full slot is unverified)")
     unchecked = [COST_MODIFIER_NOTE.format(names="army_advisor_cost_factor, navy_advisor_cost_factor, "
                                                 "air_advisor_cost_factor"),
-                 "whether the slot is free (activate_advisor into a full slot is unverified)",
+                 slot_note,
                  "the role's visible/available blocks are evaluated here in country scope; where the "
                  "game evaluates them in another the guard fails closed (nothing is hired)"]
     return _finish(country, guard, body, cost, unchecked,
