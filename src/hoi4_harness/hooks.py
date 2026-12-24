@@ -50,6 +50,7 @@ PLUGINS: tuple[str, ...] = (
     "world_file_view",
     "surface_probe",
     "surface_page",
+    "surface_ops",
 )
 
 

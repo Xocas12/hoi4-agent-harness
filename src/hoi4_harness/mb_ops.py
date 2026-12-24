@@ -258,6 +258,10 @@ class Tables:
                 raise OpError(f"{value!r} is not a {'count' if table == 'count' else 'number'}") from None
         items = self.table(table)
         key = str(value).upper() if table == "tags" else str(value)
+        for row in self.extra.get(not_live_table(table), ()):
+            ident, _, why = str(row).partition("\t")
+            if ident in (key, "*"):
+                raise OpError(f"{key} is {NOT_LIVE_ITEM}: {why}")
         try:
             return list(items).index(key) + 1
         except ValueError:
@@ -540,7 +544,12 @@ def collect_domain_ops(modules: Sequence[str] | None = None) -> list[LiveOp]:
         except Exception as exc:  # noqa: BLE001 - a domain module is optional here
             _log.info("mb_ops: %s not importable (%s)", name, exc)
             continue
-        for item in getattr(module, "LIVE_OPS", None) or ():
+        live_ops = getattr(module, "LIVE_OPS", None)
+        if live_ops is None:
+            # The scan saw a top-level LIVE_OPS, so the module is still importing (an import
+            # cycle reached here first): its ops would be missing from this install silently.
+            _log.warning("mb_ops: %s has no LIVE_OPS yet (still importing?): its ops are left out", name)
+        for item in live_ops or ():
             found.append((name, item))
     out = []
     next_op = FIRST_DOMAIN_OP
@@ -1062,6 +1071,16 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
 #: Why a province order cannot go live (Tables.number); Delivery reads it to tell the model the
 #: order will not happen during this game, rather than a plan fallback reported as ok (#349).
 NOT_LIVE_PROVINCE = "not live, a province gained after launch"
+#: An entry the install wrote into a table but could not give a live leaf (surface_ops: a targeted
+#: decision whose targets are states, an AI-steered item without its patch). The Delivery says it
+#: will not happen while this game runs, not "at the next launch" (play-ai never relaunches).
+NOT_LIVE_ITEM = "not live in this game"
+
+
+def not_live_table(table: str) -> str:
+    """The extra table listing ``"<id>\t<why>"`` for the entries of ``table`` that have no live
+    leaf (``*`` for all of them)."""
+    return f"{table}.not_live"
 #: Provinces besides its own that a country's province-building op holds. Each one costs about
 #: 2.2 KB of op script (measured on 1.20: POL's 151 added 0.34 MB to GER's 11.17 MB, and GER
 #: with POL and its neighbours, 281 more, is 11.80 MB, against the 12 MB budget of
@@ -1198,6 +1217,10 @@ def normalise_order(order: dict, index) -> dict:
 
     name = str((order or {}).get("name"))
     args = dict((order or {}).get("arguments") or {})
+    if name in ("press", "take_decision", "click_gui_button"):
+        from .surface_ops import normalise_args
+
+        args = normalise_args(name, args)       # decision_id / gui + button -> item (#428)
     if index is not None:
         if "state" in args and not str(args["state"]).strip().isdigit():
             resolve = getattr(index, "resolve_state", None)
@@ -1271,6 +1294,12 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
 
     live_ops_routes(ops)        # two ops carrying one order kind fail the install, not a later turn
     written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces})
+    if any(op.name == "surface_ops.surface" for op in ops):
+        # The op's leaf calls llmb_sf_press_<TAG>: the press tree (or a stub) is written with the
+        # op file, never one without the other (an undefined scripted effect is a load error).
+        from .surface_ops import install_or_stub
+
+        written += install_or_stub(mod_dir, channel.index, tags)
     written.append(write_live_config(mod_dir, True))
     return written
 

@@ -846,6 +846,8 @@ class SurfaceState:
     full: bool = False
     #: The game went back in time (a save was loaded) since the last full run.
     rewound: bool = False
+    #: How many times it went back (a second reload before the full run counts again).
+    rewinds: int = 0
 
     def feed(self, lines: Iterable[str]) -> int:
         """Read probe lines for this country; returns how many were taken."""
@@ -876,6 +878,7 @@ class SurfaceState:
                     self.windows.clear()
                     self.bar.clear()
                     self.rewound = True
+                    self.rewinds += 1
                 self.date = day or self.date
                 self.full = _int(row.get("full")) == 1
                 if self.full:

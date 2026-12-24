@@ -177,9 +177,11 @@ def test_349_lever_lines_drop_the_kinds_with_no_live_route():
              "root_out_resistance, spy_operation operation_collaboration_government, take_decision "
              "(collaboration governments).")
     got = live_routes.filter_levers(mixed)
+    # spy_mission/spy_operation (#413) and take_decision (#428, the surface op) are live
     assert got.startswith("Levers: steer_production garrison, spy_mission root_out_resistance, "
-                          "spy_operation operation_collaboration_government.")   # live since #413
-    assert "not while the game runs: set_occupation_law, take_decision" in got
+                          "spy_operation operation_collaboration_government, take_decision "
+                          "(collaboration governments).")
+    assert "not while the game runs: set_occupation_law;" in got
     kept = "Levers: diplomacy_act, set_ai_directive prepare_war"
     assert live_routes.filter_levers(kept) == kept
     # a lever text with parentheses holding commas stays one item
@@ -310,14 +312,16 @@ def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
     take_decision" reached the model unfiltered."""
     pages = _rendered_pages(monkeypatch)
     raw = {name: _offered(page) for name, page in pages.items()}
-    assert "take_decision" in raw["espionage"]       # spy_mission/spy_operation are live (#413)
-    assert "take_decision" in raw["decisions"]
+    # spy_mission/spy_operation (#413) and take_decision (#428) are live: none is filtered; the
+    # air page's steer_air line is gone (#412)
+    assert not {"spy_mission", "spy_operation", "take_decision"} & raw["espionage"]
+    assert "take_decision" not in raw["decisions"] and raw["air"] == set()
     for name, page in pages.items():
         out = live_routes.filter_levers(page)
         assert _offered(out) == set(), (name, _offered(out))
     spy = live_routes.filter_levers(pages["espionage"])
     assert "- spy_mission (build_intel_network" in spy                  # live since #413
-    assert "- not while the game runs: take_decision (no live route)" in spy
+    assert "not while the game runs: take_decision" not in spy                # live since #428
     assert "- recruit_operative: recruit as soon as" in spy
     air = live_routes.filter_levers(pages["air"])
     assert "- set_region_order air_superiority {region}: the standing order" in air     # #412
@@ -325,7 +329,8 @@ def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
     navy = live_routes.filter_levers(pages["navy"])
     assert "- coast_defense {region, level} (not while the game runs: naval_blockade" in navy
     dec = live_routes.filter_levers(pages["decisions"])
-    assert "Decisions taken so far: " in dec and "Lever: none while the game runs (take_decision" in dec
+    assert "Decisions taken so far: " in dec and "take_decision" in dec
+    assert "Lever: none while the game runs (take_decision" not in dec
 
 
 class _Index:
