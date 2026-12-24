@@ -1,0 +1,408 @@
+"""#419 (parity audit wave 1d): raid_priority, prefer_special_project and prefer_prototype_option
+reach a running game through the mailbox, over tables built from the playset, and the special
+projects screen shows the scientists, the iteration and the open prototype choices."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from hoi4_harness import hooks, live_routes, mb_ops, mod_docs, projects_raids
+from hoi4_harness.identifiers import IdentifierIndex, Playset
+from hoi4_harness.modgen import DEFAULT_TAGS
+
+REPO = Path(__file__).resolve().parents[1]
+MOD = REPO / "mod" / "llm_bridge"
+INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
+KINDS = ("raid_priority", "prefer_special_project", "prefer_prototype_option")
+
+PROJECTS = """sp_test_tank = {
+\tspecialization = specialization_land
+\tai_will_do = {
+\t\tbase = 1
+\t}
+\tunique_prototype_rewards = {
+\t\tsp_test_tank_choice = {
+\t\t\tfire_only_once = yes
+\t\t\toption = {
+\t\t\t\ttoken = sp_test_tank_choice_fast
+\t\t\t\tai_chance = { base = 5 }
+\t\t\t}
+\t\t\toption = {
+\t\t\t\ttoken = sp_test_tank_choice_heavy
+\t\t\t}
+\t\t}
+\t\tsp_test_tank_single = {
+\t\t\toption = {
+\t\t\t\ttoken = sp_test_tank_single_only
+\t\t\t}
+\t\t}
+\t}
+}
+sp_test_rocket = {
+\tspecialization = specialization_rocket
+}
+sp_test_done = {
+\tspecialization = specialization_land
+}
+"""
+GENERIC = """sp_generic_choice = {
+\toption = { token = sp_generic_choice_keep }
+\toption = { token = sp_generic_choice_fire }
+}
+sp_generic_single = {
+\toption = { token = sp_generic_single_only }
+}
+"""
+SINGLE_ONLY = """sp_generic_plain = {
+\toption = { token = sp_generic_plain_only }
+}
+"""
+LOC = """l_english:
+ sp_test_tank:0 "Test Tank"
+ sp_test_tank_choice:0 "Gearbox"
+ sp_test_tank_choice_fast:0 "Fast gearbox"
+ land_facility:0 "Land Facility"
+"""
+SAVE = """date="1940.1.1.1"
+character_manager={
+\tcharacter={
+\t\tid={ id=10 type=73 }
+\t\ttoken="GER_busy_scientist"
+\t\tscientist={
+\t\t\ttraits={ scientist_trait_fast_learner }
+\t\t\tskills={ specialization_land={ level=3 } }
+\t\t}
+\t}
+\tcharacter={
+\t\tid={ id=11 type=73 }
+\t\ttoken="GER_free_scientist"
+\t\tscientist={
+\t\t\tskills={ specialization_rocket={ level=1 } }
+\t\t}
+\t}
+}
+countries={
+\tGER={
+\t\tprogram_status={
+\t\t\tproject_pool={
+\t\t\t\tproject={
+\t\t\t\t\tsp_test_tank={
+\t\t\t\t\t\tprogress={
+\t\t\t\t\t\t\tcurrent_state=0
+\t\t\t\t\t\t\tprototype_state={
+\t\t\t\t\t\t\t\tproject_progress=40
+\t\t\t\t\t\t\t\titerations=2
+\t\t\t\t\t\t\t\tphase_progress=36.7318
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t}
+\t\t\t\t\t\tfire_only_once={
+\t\t\t\t\t\t\tsp_test_tank_single
+\t\t\t\t\t\t}
+\t\t\t\t\t\thistory={
+\t\t\t\t\t\t\t{
+\t\t\t\t\t\t\t\toption=sp_test_tank_single_only
+\t\t\t\t\t\t\t\tprototype_reward=sp_test_tank_single
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t}
+\t\t\t\t\t\tstart=yes
+\t\t\t\t\t\tcompleted=no
+\t\t\t\t\t}
+\t\t\t\t\tsp_test_done={
+\t\t\t\t\t\tprogress={
+\t\t\t\t\t\t\tcurrent_state=1
+\t\t\t\t\t\t\tprototype_state={
+\t\t\t\t\t\t\t\tproject_progress=100
+\t\t\t\t\t\t\t\titerations=5
+\t\t\t\t\t\t\t\tphase_progress=45.1
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t}
+\t\t\t\t\t\thistory={
+\t\t\t\t\t\t\t{
+\t\t\t\t\t\t\t\toption=undefined
+\t\t\t\t\t\t\t\tprototype_reward=undefined
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t}
+\t\t\t\t\t\tstart=yes
+\t\t\t\t\t\tcompleted=yes
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t}
+\t\t\tprogram={
+\t\t\t\tprovince=3499
+\t\t\t\tproject=sp_test_tank
+\t\t\t\tscientist={
+\t\t\t\t\tscientist={ id=10 type=73 }
+\t\t\t\t}
+\t\t\t\tbuilding="land_facility"
+\t\t\t\tunread_prototype_rewards=0
+\t\t\t}
+\t\t}
+\t\tcharacters={
+\t\t\tcharacter_status={
+\t\t\t\tcharacter={ id=10 type=73 }
+\t\t\t\tscientist=yes
+\t\t\t}
+\t\t\tcharacter_status={
+\t\t\t\tcharacter={ id=11 type=73 }
+\t\t\t\tscientist=yes
+\t\t\t}
+\t\t}
+\t}
+}
+"""
+
+
+@pytest.fixture
+def playset(tmp_path):
+    root = tmp_path / "game"
+    files = {"common/special_projects/projects/test_projects.txt": PROJECTS,
+             "common/special_projects/prototype_rewards/generic_choice.txt": GENERIC,
+             "common/special_projects/prototype_rewards/generic_plain.txt": SINGLE_ONLY,
+             "localisation/english/test_l_english.yml": LOC}
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8-sig" if rel.endswith(".yml") else "utf-8")
+    return root
+
+
+@pytest.fixture
+def bound(playset):
+    index = SimpleNamespace(playset=Playset.from_paths(playset), tags={"GER", "SOV", "ENG"}, states={})
+    projects_raids.bind_index(index)
+    live_routes.refresh()
+    yield index
+    projects_raids.bind_index(None)
+    live_routes.refresh()
+
+
+def _ops() -> dict[str, mb_ops.LiveOp]:
+    return {op.name.split(".", 1)[1]: op for op in mb_ops.collect_domain_ops(["projects_raids"])}
+
+
+def _tables(ops, targets=("ENG", "GER", "SOV")) -> mb_ops.Tables:
+    tables = mb_ops.Tables(tags=tuple(targets), extra={"ai.targets": tuple(targets)})
+    return mb_ops.with_op_tables(tables, ops.values())
+
+
+def _op_table(ops) -> dict:
+    """The op table an install writes (what order_to_op reads at post time)."""
+    return mb_ops.op_table(ops.values())
+
+
+def _leaf_for(op, tables, numbers) -> str:
+    """The leaf the dispatch runs for a post: the body compiled for the decoded arguments."""
+    args = {}
+    for arg, n in zip(op.args_schema, numbers, strict=False):
+        if arg.table == mb_ops.VALUE_TABLE or (n == 0 and arg.optional):
+            continue
+        args[arg.name] = tables.value(arg.table, n)
+    return op.effect_body("GER", args)
+
+
+def test_419_the_three_kinds_are_live_through_projects_raids_ops():
+    live_routes.refresh()
+    for kind in KINDS:
+        assert live_routes.route(kind) == live_routes.Live(f"projects_raids.{kind}"), kind
+        assert live_routes.is_live(kind)
+    ops = _ops()
+    assert set(ops) == set(KINDS)
+    raid = ops["raid_priority"]
+    # one leaf per target: the weight is carried in its cell, never branched on
+    assert [(a.name, a.table) for a in raid.args_schema] == [("target", "ai.targets"),
+                                                             ("weight", mb_ops.VALUE_TABLE)]
+    assert raid.args_schema[1].limit == projects_raids.RAID_MAX
+
+
+def test_419_the_tables_come_from_the_bound_playset(bound):
+    ops = _ops()
+    tables = dict(ops["prefer_special_project"].tables)
+    assert tables["projects_raids.prefer_special_project.project"] == (
+        "sp_test_done", "sp_test_rocket", "sp_test_tank")
+    options = dict(ops["prefer_prototype_option"].tables)["projects_raids.prefer_prototype_option.option"]
+    # the choices only: a reward with one option is not a choice
+    assert options == ("sp_generic_choice_fire", "sp_generic_choice_keep",
+                       "sp_test_tank_choice_fast", "sp_test_tank_choice_heavy")
+    assert projects_raids.option_choices(bound)["sp_test_tank_choice_fast"] == \
+        ("sp_test_tank_choice", "sp_test_tank")
+
+
+def test_419_unbound_tables_are_the_1_20_lists():
+    projects_raids.bind_index(None)
+    if mb_ops_bound_elsewhere():
+        pytest.skip("air_navy has an index bound in this process")
+    ops = _ops()
+    projects = dict(ops["prefer_special_project"].tables)["projects_raids.prefer_special_project.project"]
+    assert projects == projects_raids.VANILLA_PROJECTS and "sp_nuclear_bomb" in projects
+    assert "sp_nuclear_isotope_separation_choice_reward_gaseous" in projects_raids.VANILLA_OPTIONS
+
+
+def mb_ops_bound_elsewhere() -> bool:
+    from hoi4_harness import air_navy
+
+    return air_navy._LIVE_INDEX[0] is not None
+
+
+@pytest.mark.skipif(not INSTALL.exists(), reason="needs the HOI4 install (read only)")
+def test_419_the_1_20_lists_are_the_installs():
+    index = SimpleNamespace(playset=Playset.from_paths(INSTALL), tags=set(), states={})
+    assert projects_raids.VANILLA_PROJECTS == tuple(sorted(projects_raids._project_defs(index)))
+    assert projects_raids.VANILLA_OPTIONS == tuple(sorted(projects_raids.option_choices(index)))
+
+
+@pytest.mark.parametrize("order, flag", [
+    ({"name": "prefer_special_project", "arguments": {"project": "sp_test_tank"}},
+     "set_country_flag = llmb_sp_sp_test_tank"),
+    ({"name": "prefer_special_project", "arguments": {"project": "sp_test_tank", "clear": False}},
+     "set_country_flag = llmb_sp_sp_test_tank"),
+    ({"name": "prefer_special_project", "arguments": {"project": "sp_test_tank", "clear": True}},
+     "clr_country_flag = llmb_sp_sp_test_tank"),
+    ({"name": "prefer_prototype_option", "arguments": {"option": "sp_test_tank_choice_heavy"}},
+     "set_country_flag = llmb_po_sp_test_tank_choice_heavy"),
+    ({"name": "prefer_prototype_option", "arguments": {"option": "sp_generic_choice_keep", "clear": True}},
+     "clr_country_flag = llmb_po_sp_generic_choice_keep"),
+])
+def test_419_a_post_decodes_to_the_plans_line(bound, order, flag):
+    ops = _ops()
+    tables = _tables(ops)
+    table = _op_table(ops)
+    name, args = mb_ops.order_to_op(order, table)
+    op_number, numbers = mb_ops.encode(name, args, [ops[order["name"]]], tables)
+    assert op_number == ops[order["name"]].op
+    plan = getattr(projects_raids, order["name"])(order["arguments"], "GER", bound)
+    assert plan == [flag]
+    assert _leaf_for(ops[order["name"]], tables, numbers) == flag
+
+
+def test_419_the_raid_post_carries_the_weight_and_the_ladder_runs_the_plans_strategy(bound):
+    ops = _ops()
+    raid = ops["raid_priority"]
+    tables = _tables(ops)
+    order = {"name": "raid_priority", "arguments": {"target": "SOV", "weight": 300}}
+    table = _op_table(ops)
+    name, args = mb_ops.order_to_op(mb_ops.normalise_order(order, None), table)
+    _op, numbers = mb_ops.encode(name, args, [raid], tables)
+    assert numbers[:2] == [tables.number("ai.targets", "SOV"), 300]
+    leaf = _leaf_for(raid, tables, numbers)
+    assert leaf.startswith("if = { limit = { country_exists = SOV } set_variable = { llmb_raid_w = "
+                           "llmb_mb_a1 } llmb_raid_ladder_SOV = yes")
+    ladder = projects_raids.mod_texts()[projects_raids.RAID_LADDER_FILE]
+    for weight in (0, 12, 13, 100, 112, 113, 300, 590, 600):
+        plan = projects_raids.raid_priority({"target": "SOV", "weight": weight}, "GER", None)[0]
+        want = re.search(r"add_ai_strategy = \{[^}]*\}", plan).group(0)
+        assert _ladder_pick(ladder, "SOV", weight) == want, weight
+    # the older plan argument means the same strategy
+    assert "value = 200 }" in projects_raids.raid_priority({"target": "SOV", "value": 200}, "GER", None)[0]
+    assert "value = 200 }" in projects_raids.raid_priority({"target": "SOV", "weight": 300}, "GER", None)[0]
+    for bad in ({"target": "SOV", "weight": 601}, {"target": "SOV", "weight": -1},
+                {"target": "SOV", "weight": "lots"}, {"target": "GER", "weight": 100}):
+        with pytest.raises(hooks.OrderError):
+            projects_raids.raid_priority(bad, "GER", None)
+    with pytest.raises(mb_ops.OpError):
+        mb_ops.encode(name, {"target": "SOV", "weight": 700}, [raid], tables)
+    # no leaf for the country itself, nor for a tag the ladder does not have
+    with pytest.raises(ValueError):
+        raid.effect_body("GER", {"target": "GER"})
+    with pytest.raises(ValueError):
+        raid.effect_body("GER", {"target": "XYZ"})
+
+
+def _ladder_pick(ladder: str, target: str, weight: int) -> str:
+    """What the ladder runs for ``weight`` (check_variable < is strict), read from its text."""
+    body = ladder.split(f"llmb_raid_ladder_{target} = {{", 1)[1].split("\n}", 1)[0]
+    for line in body.strip().splitlines():
+        m = re.search(r"llmb_raid_w < (\d+)", line)
+        if m is None or weight < int(m.group(1)):
+            return re.search(r"add_ai_strategy = \{[^}]*\}", line).group(0)
+    raise AssertionError("the ladder has no else")
+
+
+def test_419_the_committed_ladder_is_the_generators_output_and_covers_every_default_tag():
+    for rel, text in projects_raids.mod_texts().items():
+        committed = (MOD / rel).read_text(encoding="utf-8").replace("\r\n", "\n")
+        assert committed == text, rel
+    ladder = projects_raids.mod_texts()[projects_raids.RAID_LADDER_FILE]
+    assert set(re.findall(r"^llmb_raid_ladder_([A-Z0-9]{3}) = \{", ladder, re.M)) == set(DEFAULT_TAGS)
+
+
+def test_419_the_generated_script_is_documented_1_20_script(bound):
+    ops = _ops()
+    tables = _tables(ops)
+    leaves = []
+    for op in ops.values():
+        leaves += mb_ops.op_tree(op, "GER", tables)
+    body = "zz_419_leaves = {\n" + "\n".join(leaves) + "\n}\n"
+    extra = [("common/scripted_effects/zz_419_leaves.txt", body)]
+    files = projects_raids.project_files(bound, "GER")
+    extra += sorted(files.items())
+    checker = mod_docs.check(MOD, extra=extra)
+    assert checker.missing == [], checker.missing[:5]
+    assert "llmb_raid_ladder_SOV = yes" in extra[0][1]
+    # no leaf shows the player anything or touches the console
+    for word in ("country_event", "news_event", "popup", "custom_effect_tooltip", "console"):
+        assert word not in extra[0][1]
+
+
+def test_419_the_patch_weights_each_option_of_a_choice_and_nothing_else(bound):
+    files = projects_raids.project_files(bound, "GER")
+    text = files["common/special_projects/projects/test_projects.txt"]
+    gate = "modifier = { add = 1000 FROM = { has_country_flag = llmb_po_{} } }"
+    # an option with its own ai_chance keeps it and gets the gate inside it
+    assert "ai_chance = { base = 5  " + gate.replace("{}", "sp_test_tank_choice_fast") in text
+    assert "ai_chance = { base = 1 " + gate.replace("{}", "sp_test_tank_choice_heavy") + " }" in text
+    assert "llmb_po_sp_test_tank_single_only" not in text            # one option: no choice
+    assert "has_country_flag = llmb_sp_sp_test_rocket" in text       # the project gate stays
+    generic = files["common/special_projects/prototype_rewards/generic_choice.txt"]
+    assert "llmb_po_sp_generic_choice_fire" in generic and "llmb_po_sp_generic_single_only" not in generic
+    # a reward file without a choice is not overridden
+    assert "common/special_projects/prototype_rewards/generic_plain.txt" not in files
+    # the plan installs the same files for either kind
+    plan = {"rules": [{"do": [{"name": "prefer_prototype_option",
+                               "arguments": {"option": "sp_test_tank_choice_fast"}}]}]}
+    assert projects_raids.special_project_files(bound, "GER", plan, []) == files
+    assert projects_raids.live_mod_files(bound, "GER") == files
+
+
+def test_419_prefer_prototype_option_refuses_what_is_not_a_choice(bound):
+    for option in ("sp_test_tank_single_only", "sp_nope"):
+        with pytest.raises(hooks.OrderError, match="no prototype reward choice"):
+            projects_raids.prefer_prototype_option({"option": option}, "GER", bound)
+    with pytest.raises(hooks.OrderError, match="not a prototype option id"):
+        projects_raids.prefer_prototype_option({"option": "bad id"}, "GER", bound)
+
+
+def test_419_the_projects_screen_shows_scientists_iteration_and_open_choices(playset):
+    index = IdentifierIndex(playset=Playset.from_paths(playset))
+    ctx = hooks.ViewContext(index, "GER", "SOV", None, None, _text=SAVE)
+    out = projects_raids.special_projects_view(ctx, None)
+    by_name = {s["works_on"]: s for s in out["scientists"]}
+    assert set(by_name) == {"Land Facility: Test Tank", "free"}
+    assert by_name["Land Facility: Test Tank"]["skills"] == {"land": 3}
+    assert by_name["free"]["skills"] == {"rocket": 1}
+    row = out["in_progress"][0]
+    assert row["iteration_progress_pct"] == 36.7 and row["last_option_taken"] == "sp_test_tank_single_only"
+    assert "reward_choice_waiting" not in row
+    # the single-option reward is done (fire_only_once); the choice is open, with its names
+    assert row["prototype_choices"] == [{
+        "reward": "sp_test_tank_choice", "name": "Gearbox",
+        "options": [{"option": "sp_test_tank_choice_fast", "name": "Fast gearbox"},
+                    {"option": "sp_test_tank_choice_heavy", "name": "sp_test_tank_choice_heavy"}]}]
+    assert set(out["orders"]) >= {"prefer_special_project", "prefer_prototype_option"}
+    assert out["orders"]["prefer_prototype_option"].startswith("steered")
+    one = projects_raids.special_projects_view(ctx, "sp_test_tank")
+    assert one["prototype_choices"][0]["reward"] == "sp_test_tank_choice" and "choices" not in one
+
+
+def test_419_a_completed_project_never_reads_as_a_choice_waiting():
+    done = {"start": "yes", "completed": "yes",
+            "progress": {"prototype_state": {"project_progress": "100", "phase_progress": "45"}},
+            "history": [{"option": "a", "prototype_reward": "r"},
+                        {"option": "undefined", "prototype_reward": "undefined"}]}
+    out = projects_raids._progress(done)
+    assert "reward_choice_waiting" not in out and "iteration_progress_pct" not in out
+    running = {**done, "completed": "no"}
+    assert projects_raids._progress(running)["reward_choice_waiting"] is True

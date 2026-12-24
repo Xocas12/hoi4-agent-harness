@@ -103,6 +103,18 @@
   [
    107,
    "espionage.recruit_operative"
+  ],
+  [
+   113,
+   "projects_raids.prefer_prototype_option"
+  ],
+  [
+   114,
+   "projects_raids.prefer_special_project"
+  ],
+  [
+   115,
+   "projects_raids.raid_priority"
   ]
  ],
  "routes": {
@@ -226,9 +238,13 @@
    "Hidden",
    "it needs a per-country table that is not built yet"
   ],
+  "prefer_prototype_option": [
+   "Live",
+   "projects_raids.prefer_prototype_option"
+  ],
   "prefer_special_project": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "projects_raids.prefer_special_project"
   ],
   "production_target": [
    "Live",
@@ -243,8 +259,8 @@
    "province_building"
   ],
   "raid_priority": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "projects_raids.raid_priority"
   ],
   "recall_volunteers": [
    "Hidden",

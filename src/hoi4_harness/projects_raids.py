@@ -1,5 +1,11 @@
 """Special projects, raids and nuclear weapons as their screens show them (views
-``special_projects``, ``raids``, ``nukes``), and the AI's raid targets (order ``raid_priority``).
+``special_projects``, ``raids``, ``nukes``), and the three orders a player's choices on those
+screens come down to: ``raid_priority`` (which country the AI's raids go at),
+``prefer_special_project`` (which project the next free facility starts) and
+``prefer_prototype_option`` (which option a prototype reward choice takes). All three are steered
+(mechanism (c)): the game's AI still picks the moment, the facility, the scientist and the units,
+and pays every cost. Each also goes live through the mailbox (``LIVE_OPS``: per-playset tables of
+the targets, projects and options, built when the live channel is installed).
 
 ``world_full.view_projects`` already lists the facilities and active projects. A player on the
 special projects screen also reads what each project is (specialisation, complexity, parents,
@@ -12,11 +18,17 @@ Where it comes from (checked 12-16 on a 1.20 autosave of 1939 and the 1.20 insta
 
 * ``countries.<TAG>.program_status``: ``project_pool.project.<id>`` (``start``, ``completed``,
   ``progress.prototype_state.project_progress`` in percent, ``iterations``, ``history`` of
-  prototype rewards, the last with ``option=undefined`` while a choice waits), ``program`` (one per
-  facility: ``building``, ``province``, ``project``, ``scientist.scientist``), ``breakthrough``;
+  ``phase_progress`` (the current prototype iteration), ``history`` of prototype rewards: a
+  completed project's last entry is ``option=undefined`` with progress 0 (checked 12-24 on a 1.20
+  autosave of 1941: every completed project ends so), so only an unfinished project's undefined
+  last entry means a choice waits), ``program`` (one per facility: ``building``, ``province``,
+  ``project``, ``scientist.scientist``), ``breakthrough``; ``countries.<TAG>.characters.
+  character_status`` entries with ``scientist=yes`` are the country's scientists;
 * ``common/special_projects/projects/*.txt``: ``specialization``, ``complexity``,
   ``prototype_time``, ``special_project_parent``, ``available``, ``resource_cost``,
-  ``project_output``; names are the project id's localisation;
+  ``project_output``, ``unique_prototype_rewards`` (a reward with two or more ``option`` blocks
+  is a choice the player makes); ``common/special_projects/prototype_rewards`` the generic
+  rewards; names are the ids' localisation;
 * top-level ``raids.countries``: one entry per country (``tag``), its ``raid_instance`` list
   (``type``, ``phase``, ``outcome``, ``target``, ``raid_source``, ``detected``,
   ``victim_country``); ``common/raids/*.txt`` ``types = { <id> = { category command_power
@@ -83,7 +95,62 @@ def _project_defs(index) -> dict[str, dict]:
                           "prototype_time": (doc.value(a + 1, b, "prototype_time") or "").split(".")[-1],
                           "parents": inner("special_project_parent").split(),
                           "available": inner("available"), "cost": inner("resource_cost", 200),
-                          "output": inner("project_output", 600)}
+                          "output": inner("project_output", 600),
+                          "choices": _choices(doc, a, b)}
+    return out
+
+
+def _options(doc, a: int, b: int) -> list[tuple[str, int, int]]:
+    """``(token, open, close)`` of every ``option`` block directly inside a reward."""
+    out = []
+    for oa, ob in doc.blocks(a + 1, b, "option"):
+        token = doc.value(oa + 1, ob, "token")
+        if token and _ID.match(token):
+            out.append((token, oa, ob))
+    return out
+
+
+def _choices(doc, a: int, b: int) -> dict[str, list[str]]:
+    """A project's unique prototype rewards that are a choice (two options or more):
+    ``{reward: [option tokens]}``."""
+    out: dict[str, list[str]] = {}
+    for ua, ub in doc.blocks(a + 1, b, "unique_prototype_rewards"):
+        for reward, ra, rb in _children(doc, ua, ub):
+            options = [t for t, _oa, _ob in _options(doc, ra, rb)]
+            if len(options) >= 2:
+                out[reward] = options
+    return out
+
+
+def _generic_choices(index) -> dict[str, list[str]]:
+    """The generic prototype rewards (``common/special_projects/prototype_rewards``) that are a
+    choice: ``{reward: [option tokens]}`` (one in 1.20: sp_nuclear_major_political_interference)."""
+    out: dict[str, list[str]] = {}
+    for path in S.files(index, REWARD_FOLDER):
+        text = S.read(path)
+        try:
+            doc = _Doc(text, strict=False)
+        except ValueError:
+            continue
+        for ident, a, b in _children(doc, -1, len(text)):
+            reward = doc.value(a + 1, b, "token") if ident == "prototype_reward" else ident
+            options = [t for t, _oa, _ob in _options(doc, a, b)]
+            if reward and len(options) >= 2:
+                out[reward] = options
+    return out
+
+
+def option_choices(index) -> dict[str, tuple[str, str]]:
+    """Every option a prototype reward choice offers in this playset: ``{option: (reward,
+    project or "")}`` (generic rewards have no project)."""
+    out: dict[str, tuple[str, str]] = {}
+    for pid, d in sorted((S.cached(index, "special_projects", _project_defs) or {}).items()):
+        for reward, options in d.get("choices", {}).items():
+            for option in options:
+                out.setdefault(option, (reward, pid))
+    for reward, options in sorted(S.cached(index, "generic_prototype_choices", _generic_choices).items()):
+        for option in options:
+            out.setdefault(option, (reward, ""))
     return out
 
 
@@ -183,13 +250,42 @@ def _progress(project: dict) -> dict:
     proto = progress.get("prototype_state") if isinstance(progress.get("prototype_state"), dict) else {}
     out = {"progress_pct": round(S.num(proto.get("project_progress")), 1),
            "iterations": int(S.num(proto.get("iterations")))}
+    if proto.get("phase_progress") is not None and project.get("completed") != "yes":
+        out["iteration_progress_pct"] = round(min(S.num(proto.get("phase_progress")), 100.0), 1)
     history = [h for h in S.items(project.get("history")) if isinstance(h, dict)]
-    rewards = [str(h.get("prototype_reward")) for h in history
-               if h.get("prototype_reward") not in (None, "undefined")]
-    if rewards:
-        out["rewards_rolled"] = rewards[-4:]
-    if history and history[-1].get("option") == "undefined":
+    rolled = [h for h in history if h.get("prototype_reward") not in (None, "undefined")]
+    if rolled:
+        out["rewards_rolled"] = [str(h.get("prototype_reward")) for h in rolled[-4:]]
+        out["last_option_taken"] = str(rolled[-1].get("option"))
+    # A completed project's history ends with an undefined entry too (the completion, progress
+    # 0): only an unfinished project's undefined last entry is a choice that waits.
+    if history and history[-1].get("option") == "undefined" and project.get("completed") != "yes":
         out["reward_choice_waiting"] = True
+    return out
+
+
+def _scientists(scan: S.SaveScan, index, me: str, facilities: list[dict],
+                assigned: dict[str, int]) -> list[dict]:
+    """Every scientist of the country (``characters.character_status`` with ``scientist=yes``),
+    with the facility they work in or ``free``: the scientist list of the projects screen."""
+    from .world_full import _scientist, person
+
+    chars = scan.characters()
+    status = scan.country(me, "characters")
+    out = []
+    for entry in S.items((status or {}).get("character_status") if isinstance(status, dict) else None):
+        if not (isinstance(entry, dict) and entry.get("scientist") == "yes"):
+            continue
+        cid = S.ident(entry.get("character"))
+        char = chars.get(cid) if cid else None
+        if not char:
+            continue
+        one = {"name": S.name_of(index, str(char.get("name", "")), person(char.get("token"))),
+               **_scientist(char)}
+        at = assigned.get(str(cid))
+        one["works_on"] = (f"{facilities[at]['facility']}: {facilities[at].get('project') or 'no project'}"
+                           if at is not None else "free")
+        out.append(one)
     return out
 
 
@@ -212,6 +308,9 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
                "description": S.cut(S.clean(names.get(f"{ident}_desc", "")), 400),
                **{k: v for k, v in d.items() if v and k != "parents"},
                "needs_first": [S.clean(names.get(p, "")) or p for p in d.get("parents", [])]}
+        out.pop("choices", None)
+        if d.get("choices"):
+            out["prototype_choices"] = _choice_rows(index, d["choices"])
         if ident in pool:
             out["status"] = _status(pool[ident])
             out.update(_progress(pool[ident]))
@@ -219,6 +318,7 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
     chars = scan.characters()
     states = S.cached(index, "province_states", _province_states) if index is not None else {}
     facilities = []
+    assigned: dict[str, int] = {}
     for program in S.items(status.get("program")):
         if not isinstance(program, dict):
             continue
@@ -236,6 +336,8 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
                                                   person(char.get("token"))), **_scientist(char)}
         if program.get("unread_prototype_rewards") not in (None, "0"):
             one["unread_rewards"] = int(S.num(program.get("unread_prototype_rewards")))
+        if sci.get("scientist"):
+            assigned[str(S.ident(sci.get("scientist")))] = len(facilities)
         facilities.append(one)
     active, done, idle = [], [], []
     for pid, project in pool.items():
@@ -257,22 +359,45 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
         row["name"] = n(row["id"])
         d = defs.get(row["id"], {})
         row.update({k: d[k] for k in ("specialization", "complexity") if d.get(k)})
+        taken = set(S.items((pool.get(row["id"]) or {}).get("fire_only_once")))
+        open_choices = {r: o for r, o in (d.get("choices") or {}).items() if r not in taken}
+        if open_choices:
+            row["prototype_choices"] = _choice_rows(index, open_choices)
     for f in facilities:
         f["facility"] = n(f["facility"])
         if f.get("project"):
             f["project"] = n(str(f["project"]))
+    scientists = _scientists(scan, index, me, facilities, assigned)
     by_spec: dict[str, list[str]] = {}
     for pid in idle:
         by_spec.setdefault(defs.get(pid, {}).get("specialization") or "other", []).append(pid)
     return {"view": "special_projects", "country": me, "facilities": facilities,
+            "scientists": scientists,
             "in_progress": active, "completed": [n(p) for p in done],
             "not_started_ids": {k: v for k, v in sorted(by_spec.items())},
             "breakthrough_points": {k.replace("specialization_", ""): int(S.num(v))
                                     for k, v in (status.get("breakthrough") or {}).items()},
             "note": "not_started_ids are every project the game lists for you, open or not; "
                     "id=<project id> shows what one needs and gives",
-            "orders": {k: f"refused: {v}" for k, v in REFUSED.items()
-                       if k in ("start_special_project", "choose_prototype_reward")}}
+            "orders": {**PROJECT_ORDERS,
+                       **{k: f"refused: {v}" for k, v in REFUSED.items()
+                          if k in ("start_special_project", "choose_prototype_reward")}}}
+
+
+#: What the special projects screen lets a player do, as the orders that do it (steered).
+PROJECT_ORDERS = {
+    "prefer_special_project": "steered: the AI starts this project in the next free facility of "
+                              "its kind, with the scientist it picks, paying what the game charges",
+    "prefer_prototype_option": "steered: when a prototype reward choice comes up, the AI takes "
+                               "this option (prototype_choices lists them)",
+}
+
+
+def _choice_rows(index, choices: dict[str, list[str]]) -> list[dict]:
+    names = S.loc(index, {k for r, o in choices.items() for k in (r, *o)}) if index else {}
+    return [{"reward": r, "name": S.clean(names.get(r, "")) or r,
+             "options": [{"option": o, "name": S.clean(names.get(o, "")) or o} for o in opts]}
+            for r, opts in sorted(choices.items())]
 
 
 # --- raids ----------------------------------------------------------------------------------
@@ -359,7 +484,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
             "note": "a raid type shows on the raids screen only when its category and type are "
                     "visible and available (DLC, technology, a completed project); id=<raid type> "
                     "shows its conditions",
-            "orders": {"raid_priority": "weights the game's AI raids against a country",
+            "orders": {"raid_priority": "steered: weights the game's AI raids against a country",
                        **{k: f"refused: {v}" for k, v in REFUSED.items()
                           if k in ("start_raid", "launch_nuke")}}}
 
@@ -465,16 +590,48 @@ def nukes_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
 
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 
+#: The raid weight is a percent of the game's own chance (100 = unchanged, 300 = three times as
+#: likely, 0 = never), in steps of 25: an ai_strategy value is a constant in script, so the live
+#: channel's shared ladder (raid_ladder_text) has one step per 25. The strategy's value is
+#: weight - 100 (ai_strategy raid_target_country takes a percent change).
+RAID_MAX = 600
+RAID_STEP = 25
+RAID_VAR = "llmb_raid_w"
+
+
+def raid_value(args: dict) -> int:
+    """The ai_strategy value an order asks for: ``weight`` (0..600, 100 = unchanged) as
+    ``weight - 100``, or a plan's older ``value`` (-100..500) as it is; rounded to a step of 25,
+    as the live ladder rounds."""
+    if args.get("weight") not in (None, ""):
+        try:
+            weight = float(args.get("weight"))
+        except (TypeError, ValueError):
+            raise hooks.OrderError(f"weight is a number, got {args.get('weight')!r}") from None
+        if not 0 <= weight <= RAID_MAX:
+            raise hooks.OrderError(f"weight is a percent between 0 and {RAID_MAX} (100 = unchanged)")
+        value = weight - 100
+    else:
+        try:
+            value = float(args.get("value"))
+        except (TypeError, ValueError):
+            raise hooks.OrderError(f"weight is a number, got {args.get('value')!r}") from None
+        if not -100 <= value <= RAID_MAX - 100:
+            raise hooks.OrderError("value is a percent between -100 and 500")
+    return int(RAID_STEP * round(value / RAID_STEP))
+
 
 @hooks.order("raid_priority",
-             "Weight the game's AI raids (air, paratrooper, nuclear, land) against a country: "
-             "value is a percent change of the chance it picks that country's targets (200 = "
-             "+200%, -50 = -50%). The AI still pays each raid's command power, preparation and "
-             "units, and launches only what the game lets it.",
+             "Steered: weight the game's AI raids (air, paratrooper, nuclear, land) against a "
+             "country. weight is a percent of the game's own chance of picking that country's "
+             "targets: 100 = unchanged, 300 = three times as likely, 50 = half, 0 = never "
+             f"(0..{RAID_MAX}, in steps of {RAID_STEP}). The AI still pays each raid's command "
+             "power, preparation and units, and launches only what the game lets it.",
              {"type": "object", "properties": {
                  "target": {"type": "string", "description": "A country tag, e.g. GER."},
-                 "value": {"type": "number", "minimum": -100, "maximum": 500}},
-              "required": ["target", "value"]})
+                 "weight": {"type": "integer", "minimum": 0, "maximum": RAID_MAX,
+                            "multipleOf": RAID_STEP}},
+              "required": ["target", "weight"]})
 def raid_priority(args: dict, tag: str, index) -> list[str]:
     target = str(args.get("target") or "").upper()
     if not _TAG.match(target):
@@ -484,16 +641,59 @@ def raid_priority(args: dict, tag: str, index) -> list[str]:
     tags = getattr(index, "tags", None)
     if tags and target not in tags and not re.match(r"^D\d{2}$", target):
         raise hooks.OrderError(f"there is no country {target} in this game")
-    try:
-        value = float(args.get("value"))
-    except (TypeError, ValueError):
-        raise hooks.OrderError(f"value is a number, got {args.get('value')!r}") from None
-    if not -100 <= value <= 500:
-        raise hooks.OrderError("value is a percent between -100 and 500")
-    value = round(value)       # ai_strategy values are whole numbers (a save stores them so)
+    value = raid_value(args)
     mark = _marker("raid_priority", {"target": target, "value": value})
     return [f"if = {{ limit = {{ country_exists = {target} }} add_ai_strategy = {{ type = "
             f"raid_target_country id = {target} value = {value} }} {mark} }}"]
+
+
+#: The live channel's raid ladder: one scripted effect per target of modgen.DEFAULT_TAGS, a static
+#: file committed in mod/llm_bridge (mod_texts; a test keeps it equal to the generator), shared by
+#: every country. The op's leaf (one per target, the weight carried
+#: in its cell, not branched on) copies the cell into RAID_VAR and calls the target's ladder,
+#: which runs the same add_ai_strategy the plan compiles, with the step nearest the weight.
+RAID_LADDER_FILE = "common/scripted_effects/llm_bridge_raid_ladder.txt"
+
+
+def raid_ladder_effect(target: str) -> str:
+    return f"llmb_raid_ladder_{target}"
+
+
+def raid_ladder_text(targets) -> str:
+    """The ladder file (check_variable: triggers_documentation.md; add_ai_strategy:
+    effects_documentation.md:742, raid_target_country: common/ai_strategy/_documentation.md:667)."""
+    out = ["# GENERATED by hoi4_harness.projects_raids (python -m hoi4_harness.projects_raids --write "
+           "mod/llm_bridge). Do not edit by hand.",
+           f"# {RAID_VAR}: the weight in percent (100 = unchanged); value = weight - 100, the nearest "
+           f"step of {RAID_STEP}.", ""]
+    steps = list(range(0, RAID_MAX + 1, RAID_STEP))
+    for target in targets:
+        out.append(f"{raid_ladder_effect(target)} = {{")
+        for i, weight in enumerate(steps):
+            strategy = (f"add_ai_strategy = {{ type = raid_target_country id = {target} "
+                        f"value = {weight - 100} }}")
+            if i == len(steps) - 1:
+                out.append(f"\telse = {{ {strategy} }}")
+                continue
+            word = "if" if i == 0 else "else_if"
+            limit = f"check_variable = {{ {RAID_VAR} < {weight + RAID_STEP // 2 + 1} }}"
+            out.append(f"\t{word} = {{ limit = {{ {limit} }} {strategy} }}")
+        out += ["}", ""]
+    return "\n".join(out)
+
+
+def _live_raid(tag: str, args: dict) -> str:
+    """The live leaf for one target: guarded like the plan's (the target exists), the weight read
+    from the op's cell a1 (mb_ops VALUE table, 0..RAID_MAX)."""
+    from .modgen import DEFAULT_TAGS
+
+    target = str(args.get("target") or "").upper()
+    raid_priority({"target": target, "weight": 100}, tag, None)     # the same refusals
+    if target not in DEFAULT_TAGS:
+        raise hooks.OrderError(f"{target} has no raid ladder (modgen.DEFAULT_TAGS)")
+    mark = _marker("raid_priority_live", {"target": target})
+    return (f"if = {{ limit = {{ country_exists = {target} }} "
+            f"set_variable = {{ {RAID_VAR} = llmb_mb_a1 }} {raid_ladder_effect(target)} = yes {mark} }}")
 
 
 # --- special project preference ------------------------------------------------------------------
@@ -505,10 +705,43 @@ def raid_priority(args: dict, tag: str, index) -> list[str]:
 # project is started first, in the next facility of its specialisation that is free, with a
 # scientist the AI picks, taking the prototype time and resources the game charges. The patch is
 # the same for every plan, so the live channel can set the flag with no new file.
+#
+# A prototype reward that is a choice (two options or more) is answered the same way: each option
+# gets ``ai_chance = { base = 1 modifier = { add = 1000 FROM = { has_country_flag =
+# llmb_po_<option> } } }``. ``ai_chance`` on an option is documented in
+# common/special_projects/special_projects_documentation.md:322 ("AI weights - defaults to 1");
+# FROM as the country is the scope the reward's own ``weight`` documents
+# (prototype_rewards/documentation.md: "FROM is the Country"). No 1.20 file uses ai_chance on an
+# option, so this route is steered and NOT verified in a running game: a live test must show a
+# flagged option taken (the project's history line ``option=<token>``).
 
 PROJECT_FOLDER = "common/special_projects/projects"
+REWARD_FOLDER = "common/special_projects/prototype_rewards"
 PROJECT_FLAG = "llmb_sp_"
+OPTION_FLAG = "llmb_po_"
 _ID = re.compile(r"^[A-Za-z0-9_]{1,80}$")
+
+
+def _option_edits(doc, a: int, b: int) -> list[tuple[int, str]]:
+    """Edits that weight each option of the choice reward ``(a, b)`` by its flag."""
+    options = _options(doc, a, b)
+    if len(options) < 2:
+        return []
+    edits = []
+    for token, oa, ob in options:
+        mod = f"modifier = {{ add = 1000 FROM = {{ has_country_flag = {OPTION_FLAG}{token} }} }}"
+        chance = doc.blocks(oa + 1, ob, "ai_chance")
+        if chance:
+            edits.append((chance[0][1], f" {mod} "))
+        else:
+            edits.append((ob, f"\tai_chance = {{ base = 1 {mod} }}\n"))
+    return edits
+
+
+def _apply(text: str, edits: list[tuple[int, str]]) -> str:
+    for pos, insert in sorted(edits, key=lambda e: -e[0]):
+        text = text[:pos] + insert + text[pos:]
+    return text
 
 
 def project_patch(text: str) -> str:
@@ -523,32 +756,49 @@ def project_patch(text: str) -> str:
             edits.append((ai[0][1], f" {mod} "))
         else:
             edits.append((b, f"\tai_will_do = {{ base = 1 {mod} }}\n"))
-    for pos, insert in sorted(edits, key=lambda e: -e[0]):
-        text = text[:pos] + insert + text[pos:]
-    return text
+        for ua, ub in doc.blocks(a + 1, b, "unique_prototype_rewards"):
+            for _reward, ra, rb in _children(doc, ua, ub):
+                edits += _option_edits(doc, ra, rb)
+    return _apply(text, edits)
+
+
+def reward_patch(text: str) -> str:
+    """A generic prototype reward file with each choice reward's options weighted by their flag
+    (unchanged when no reward in it is a choice)."""
+    doc = _Doc(text, strict=False)
+    edits: list[tuple[int, str]] = []
+    for _ident, a, b in _children(doc, -1, len(text)):
+        edits += _option_edits(doc, a, b)
+    return _apply(text, edits)
 
 
 def project_files(index, tag: str) -> dict[str, str]:
-    """Every project file of the playset, patched (plan-independent: live-channel ready)."""
+    """Every project file of the playset, and every generic reward file with a choice in it,
+    patched (plan-independent: live-channel ready)."""
     if index is None or getattr(index, "playset", None) is None:
         return {}
     from . import industry_files as files
 
     out = {}
-    for rel, path in files.source_files(index, PROJECT_FOLDER).items():
-        try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-        except OSError:
-            continue
-        out[rel] = hooks.patched_header("projects_raids", tag) + project_patch(text)
+    for folder, patch, always in ((PROJECT_FOLDER, project_patch, True),
+                                  (REWARD_FOLDER, reward_patch, False)):
+        for rel, path in files.source_files(index, folder).items():
+            try:
+                text = path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                continue
+            patched = patch(text)
+            if always or patched != text:
+                out[rel] = hooks.patched_header("projects_raids", tag) + patched
     return out
 
 
 @hooks.order("prefer_special_project",
-             "Start this special project next: the AI starts it in the next free facility of its "
-             "specialisation, with the scientist it picks, paying the prototype time and resources "
-             "the game charges (the project must be available to you: parents done, DLC, "
-             "conditions). clear: true drops it. Project ids are in the special_projects view.",
+             "Steered: start this special project next: the AI starts it in the next free "
+             "facility of its specialisation, with the scientist it picks, paying the prototype "
+             "time and resources the game charges (the project must be available to you: parents "
+             "done, DLC, conditions). clear: true drops it. Project ids are in the "
+             "special_projects view.",
              {"type": "object", "properties": {"project": {"type": "string"},
                                                "clear": {"type": "boolean"}},
               "required": ["project"]})
@@ -560,41 +810,288 @@ def prefer_special_project(args: dict, tag: str, index) -> list[str]:
         known = _project_defs(index)
         if known and project not in known:
             raise hooks.OrderError(f"there is no special project {project} in this playset")
-    if args.get("clear"):
+    if _yes(args.get("clear")):
         return [f"clr_country_flag = {PROJECT_FLAG}{project}"]
     return [f"set_country_flag = {PROJECT_FLAG}{project}"]
 
 
+@hooks.order("prefer_prototype_option",
+             "Steered: when a prototype reward that is a choice comes up in a project, the AI "
+             "takes this option (the special_projects view lists each project's prototype_choices "
+             "and their option ids). The reward itself is rolled by the game; this only picks "
+             "between its options. clear: true drops the preference.",
+             {"type": "object", "properties": {"option": {"type": "string"},
+                                               "clear": {"type": "boolean"}},
+              "required": ["option"]})
+def prefer_prototype_option(args: dict, tag: str, index) -> list[str]:
+    option = str(args.get("option") or "")
+    if not _ID.match(option):
+        raise hooks.OrderError(f"option {option!r} is not a prototype option id")
+    if index is not None and getattr(index, "playset", None) is not None:
+        known = option_choices(index)
+        if option not in known:
+            raise hooks.OrderError(f"no prototype reward choice in this playset has an option "
+                                   f"{option} (a reward with one option is not a choice)")
+    if _yes(args.get("clear")):
+        return [f"clr_country_flag = {OPTION_FLAG}{option}"]
+    return [f"set_country_flag = {OPTION_FLAG}{option}"]
+
+
+def _yes(value) -> bool:
+    """A boolean argument as the plan gives it (True) or as the live table decodes it ("yes")."""
+    return value is True or str(value).lower() in ("yes", "true", "1")
+
+
 @hooks.mod_files
 def special_project_files(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
-    wanted = any(isinstance(a, dict) and a.get("name") == "prefer_special_project"
+    wanted = any(isinstance(a, dict) and a.get("name") in ("prefer_special_project",
+                                                           "prefer_prototype_option")
                  for rule in (plan or {}).get("rules") or [] for a in (rule or {}).get("do") or [])
     return project_files(index, tag) if wanted else {}
 
 
 def live_mod_files(index, tag: str) -> dict[str, str]:
-    """The files the live channel's project op needs in place before launch."""
+    """The files the live channel's project and option ops need in place before launch (the
+    raid ladder is static: mod_texts)."""
     return project_files(index, tag)
 
 
-# --- the live channel (Track 5's mb_ops collects LIVE_OPS) ----------------------------------------
+def mod_texts() -> dict[str, str]:
+    """The static live-channel files of this module, relative to mod/llm_bridge."""
+    from .modgen import DEFAULT_TAGS
+
+    return {RAID_LADDER_FILE: raid_ladder_text(DEFAULT_TAGS)}
 
 
-def _live_raid(tag: str, args: dict) -> str:
-    return " ".join(raid_priority(args, tag, None))
+def write_mod(root) -> list:
+    from pathlib import Path
+
+    out = []
+    for rel, text in mod_texts().items():
+        path = Path(root) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        out.append(path)
+    return out
+
+
+# --- the live channel (mb_ops collects LIVE_OPS) ---------------------------------------------------
+# The mailbox carries numbers, so each name travels as its row in a table: the raid target in the
+# tags the AI ops know (modgen.DEFAULT_TAGS, kept to the playset's), the value in RAID_STEPS, the
+# project and the option in the playset's own lists. The tables come from the playset bound to the
+# live channel at install (mb_ops.install_live binds it through air_navy.bind_index before it
+# collects the ops; bind_index here does the same for this module alone). Unbound (the route table
+# at import, CI), they come from the 1.20 install's lists below, so the kinds are live either way;
+# the numbers a post carries always come from the tables the install wrote.
+
+_LIVE_INDEX: list = [None]
+
+
+def bind_index(index) -> None:
+    """The playset the live tables are built from (else air_navy's bound index, else 1.20's)."""
+    _LIVE_INDEX[0] = index
+
+
+def _bound_index():
+    if _LIVE_INDEX[0] is not None:
+        return _LIVE_INDEX[0]
+    try:
+        from . import air_navy
+
+        return air_navy._LIVE_INDEX[0]
+    except Exception:  # noqa: BLE001 - no bound index: the 1.20 lists
+        return None
+
+
+def _live_lists(index=None) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """(raid targets, project ids, option ids) for the live tables (``index``: else the bound
+    one). The raid targets are the tags the AI ops' table ``ai.targets`` holds by default."""
+    from .modgen import DEFAULT_TAGS
+
+    index = index if index is not None else _bound_index()
+    targets, projects, options = tuple(DEFAULT_TAGS), VANILLA_PROJECTS, VANILLA_OPTIONS
+    if index is not None:
+        tags = set(getattr(index, "tags", None) or ())
+        if tags:
+            targets = tuple(t for t in DEFAULT_TAGS if t in tags) or targets
+        if getattr(index, "playset", None) is not None:
+            try:
+                projects = tuple(sorted(_project_defs(index))) or projects
+                options = tuple(sorted(option_choices(index))) or options
+            except Exception:  # noqa: BLE001 - an unreadable playset keeps the 1.20 lists
+                pass
+    return targets, projects, options
 
 
 def _live_ops():
-    from .domain_glue import LiveOp
+    from .mb_ops import VALUE_TABLE, Arg, LiveOp
 
-    return [LiveOp("raid_priority", {"target": {"type": "string"},
-                                     "value": {"type": "number", "minimum": -100, "maximum": 500}},
-                   _live_raid, "weight the AI's raids against a country (add_ai_strategy, "
-                               "raid_target_country): no file needed, it takes effect at once"),
-            LiveOp("prefer_special_project", {"project": {"type": "string"},
-                                              "clear": {"type": "boolean"}},
-                   lambda tag, args: " ".join(prefer_special_project(args, tag, None)),
-                   "start this project next (needs live_mod_files installed)")]
+    _targets, projects, options = _live_lists()
+    clear = {"type": "boolean"}
+    return [
+        # The target branches over the AI ops' own target table (mb_ops.live_tables "ai.targets",
+        # the same tags as the ladder by default); the weight travels in the cell (VALUE table).
+        LiveOp("raid_priority", (Arg("target", "ai.targets"), Arg("weight", VALUE_TABLE, RAID_MAX)),
+               _live_raid, order="raid_priority"),
+        LiveOp("prefer_special_project",
+               {"type": "object", "properties": {"project": {"type": "string", "enum": list(projects)},
+                                                 "clear": clear},
+                "required": ["project"]},
+               lambda tag, args: " ".join(prefer_special_project(args, tag, None)),
+               order="prefer_special_project"),
+        LiveOp("prefer_prototype_option",
+               {"type": "object", "properties": {"option": {"type": "string", "enum": list(options)},
+                                                 "clear": clear},
+                "required": ["option"]},
+               lambda tag, args: " ".join(prefer_prototype_option(args, tag, None)),
+               order="prefer_prototype_option"),
+    ]
 
 
-LIVE_OPS = _live_ops()
+class _LiveOps:
+    """``LIVE_OPS``, built from the bound playset each time mb_ops collects it (an install binds
+    the index first), so the tables are the playset's, not the import's."""
+
+    def __iter__(self):
+        return iter(_live_ops())
+
+    def __len__(self) -> int:
+        return len(_live_ops())
+
+    def __bool__(self) -> bool:
+        return True
+
+
+#: The 1.20 install's project ids and choice options (common/special_projects, read 12-24): the
+#: live tables when no playset is bound. tests/test_1d_projects_raids_live.py checks them against
+#: the install where it is present.
+VANILLA_PROJECTS: tuple[str, ...] = (
+    "sp_air_axial_jet_engine", "sp_air_bouncing_bomb", "sp_air_earthshaker_bomb",
+    "sp_air_helicopter", "sp_air_intercontinental_bomber", "sp_air_jet_engine",
+    "sp_air_mothership_aircraft", "sp_air_radar", "sp_air_supersonic_jet",
+    "sp_commercial_nuclear_reactor", "sp_land_flamethrower_tank", "sp_land_land_cruiser",
+    "sp_land_large_caliber_kinetic_energy_sabot", "sp_land_military_engineering_vehicles",
+    "sp_land_multi_charge_large_caliber_gun", "sp_land_self_propelled_super_heavy_howitzer",
+    "sp_land_stronghold_network", "sp_land_super_heavy_howitzer", "sp_land_super_heavy_railway_gun",
+    "sp_naval_aip_engine", "sp_naval_anechoic_tiles", "sp_naval_cruiser_submarine",
+    "sp_naval_escort_carrier", "sp_naval_fleet_submarine", "sp_naval_ice_carrier",
+    "sp_naval_midget_submarine", "sp_naval_modern_battleship", "sp_naval_modern_carrier",
+    "sp_naval_nuclear_missile_submarine", "sp_naval_nuclear_submarine", "sp_naval_nuclear_torpedo",
+    "sp_naval_proximity_fuze", "sp_naval_rocket_launching_submarine", "sp_naval_submarine_carrier",
+    "sp_naval_super_heavy_battleship", "sp_naval_support_ships", "sp_naval_torpedo_cruiser",
+    "sp_naval_underway_replenishment", "sp_nuclear_bomb", "sp_nuclear_engines",
+    "sp_nuclear_reactor", "sp_nuclear_warheads", "sp_rocket_interceptor",
+    "sp_rockets_ballistic_missile", "sp_rockets_flying_bomb", "sp_rockets_ground_to_air_missile",
+    "sp_rockets_long_range_ballistic_missile", "sp_rockets_medium_range_ballistic_missile",
+    "sp_thermo_nuclear_bomb",
+)
+VANILLA_OPTIONS: tuple[str, ...] = (
+    "nuclear_reactor_tested_reward_classify", "sp_air_axial_jet_engine_preference_bomber",
+    "sp_air_axial_jet_engine_preference_compromise", "sp_air_axial_jet_engine_preference_fighter",
+    "sp_air_earthshaker_bomb_preference_both",
+    "sp_air_earthshaker_bomb_preference_naval_targetting",
+    "sp_air_earthshaker_bomb_preference_raw_power", "sp_air_helicopter_preference_compromise",
+    "sp_air_helicopter_preference_protection", "sp_air_helicopter_preference_speed",
+    "sp_air_intercontinental_bomber_preference_balanced",
+    "sp_air_intercontinental_bomber_preference_bombing_payload",
+    "sp_air_intercontinental_bomber_preference_protection", "sp_air_jet_engine_preference_bomber",
+    "sp_air_jet_engine_preference_compromise", "sp_air_jet_engine_preference_fighter",
+    "sp_air_mothership_preference_reliability", "sp_air_mothership_preference_speed_agility",
+    "sp_air_mothership_preference_strength", "sp_air_supersonic_jet_preference_compromise",
+    "sp_air_supersonic_jet_preference_cost_increase",
+    "sp_air_supersonic_jet_preference_cost_reduction",
+    "sp_commercial_nuclear_reactor_concerns_reward_option_ignore",
+    "sp_commercial_nuclear_reactor_concerns_reward_option_safety",
+    "sp_land_reward_option_land_cruiser_ammunition_current",
+    "sp_land_reward_option_land_cruiser_ammunition_new",
+    "sp_land_reward_option_land_cruiser_ammunition_simplified",
+    "sp_land_reward_option_land_cruiser_assembly_all",
+    "sp_land_reward_option_land_cruiser_assembly_key",
+    "sp_land_reward_option_land_cruiser_chassis_lighter_materials",
+    "sp_land_reward_option_land_cruiser_chassis_redesign",
+    "sp_land_reward_option_land_cruiser_chassis_reinforce",
+    "sp_land_reward_option_land_cruiser_communication_current",
+    "sp_land_reward_option_land_cruiser_communication_new",
+    "sp_land_reward_option_land_cruiser_communication_redesign",
+    "sp_land_reward_option_land_cruiser_engine_leave",
+    "sp_land_reward_option_land_cruiser_engine_modify",
+    "sp_land_reward_option_land_cruiser_engine_new",
+    "sp_land_reward_option_land_cruiser_suspension_full",
+    "sp_land_reward_option_land_cruiser_suspension_rear",
+    "sp_land_reward_option_land_cruiser_track_current",
+    "sp_land_reward_option_land_cruiser_track_reduce_armor",
+    "sp_land_reward_option_land_cruiser_track_reinforce_track",
+    "sp_land_reward_option_land_cruiser_turret_original",
+    "sp_land_reward_option_land_cruiser_turret_redesign",
+    "sp_land_reward_option_land_cruiser_turret_simplify",
+    "sp_land_reward_option_stronghold_network_collapse_01_continue_without_delay",
+    "sp_land_reward_option_stronghold_network_collapse_01_prioritize_safety",
+    "sp_land_reward_option_stronghold_network_collapse_01_prioritize_scientist",
+    "sp_land_reward_option_super_heavy_howitzer_focus_preference_balance",
+    "sp_land_reward_option_super_heavy_howitzer_focus_preference_firepower",
+    "sp_land_reward_option_super_heavy_howitzer_focus_preference_production",
+    "sp_naval_aip_engine_preference_a", "sp_naval_aip_engine_preference_b",
+    "sp_naval_aip_engine_preference_c", "sp_naval_anechoic_tiles_preference_a",
+    "sp_naval_anechoic_tiles_preference_b", "sp_naval_anechoic_tiles_preference_c",
+    "sp_naval_cruiser_submarine_preference_a", "sp_naval_cruiser_submarine_preference_b",
+    "sp_naval_escort_carrier_preference_a_a", "sp_naval_escort_carrier_preference_a_b",
+    "sp_naval_escort_carrier_preference_b_a", "sp_naval_escort_carrier_preference_b_b",
+    "sp_naval_escort_carrier_preference_c_a", "sp_naval_escort_carrier_preference_c_b",
+    "sp_naval_fleet_submarine_preference_a", "sp_naval_fleet_submarine_preference_b",
+    "sp_naval_ice_carrier_preference_a", "sp_naval_ice_carrier_preference_b",
+    "sp_naval_midget_submarine_preference_a", "sp_naval_midget_submarine_preference_b",
+    "sp_naval_midget_submarine_preference_c", "sp_naval_modern_battleship_preference_a_a",
+    "sp_naval_modern_battleship_preference_a_b", "sp_naval_modern_battleship_preference_b_a",
+    "sp_naval_modern_battleship_preference_b_b", "sp_naval_modern_battleship_preference_c_a",
+    "sp_naval_modern_battleship_preference_c_b", "sp_naval_modern_carrier_preference_a_a",
+    "sp_naval_modern_carrier_preference_a_b", "sp_naval_modern_carrier_preference_b_a",
+    "sp_naval_modern_carrier_preference_b_b", "sp_naval_modern_carrier_preference_c_a",
+    "sp_naval_modern_carrier_preference_c_b", "sp_naval_nuclear_missile_submarine_preference_a",
+    "sp_naval_nuclear_missile_submarine_preference_b",
+    "sp_naval_nuclear_missile_submarine_preference_c", "sp_naval_nuclear_submarine_preference_a",
+    "sp_naval_nuclear_submarine_preference_b", "sp_naval_nuclear_submarine_preference_c",
+    "sp_naval_nuclear_torpedo_preference_a", "sp_naval_nuclear_torpedo_preference_b",
+    "sp_naval_proximity_fuzes_preference_a", "sp_naval_proximity_fuzes_preference_b",
+    "sp_naval_rocket_launching_submarine_preference_a",
+    "sp_naval_rocket_launching_submarine_preference_b",
+    "sp_naval_rocket_launching_submarine_preference_c", "sp_naval_submarine_carrier_preference_a",
+    "sp_naval_submarine_carrier_preference_b", "sp_naval_submarine_carrier_preference_c",
+    "sp_naval_super_heavy_battleship_preference_a_a",
+    "sp_naval_super_heavy_battleship_preference_a_b",
+    "sp_naval_super_heavy_battleship_preference_b_a",
+    "sp_naval_super_heavy_battleship_preference_b_b",
+    "sp_naval_super_heavy_battleship_preference_c_a",
+    "sp_naval_super_heavy_battleship_preference_c_b", "sp_naval_support_ships_preference_a_a",
+    "sp_naval_support_ships_preference_a_b", "sp_naval_support_ships_preference_b_a",
+    "sp_naval_support_ships_preference_b_b", "sp_naval_support_ships_preference_c_a",
+    "sp_naval_support_ships_preference_c_b", "sp_naval_torpedo_cruiser_preference_a",
+    "sp_naval_torpedo_cruiser_preference_b", "sp_naval_underway_replenishment_preference_a",
+    "sp_naval_underway_replenishment_preference_b", "sp_naval_underway_replenishment_preference_c",
+    "sp_nuclear_bomb_espionage_threats_reward_increase_security",
+    "sp_nuclear_bomb_espionage_threats_reward_no",
+    "sp_nuclear_bomb_test_prototype_reward_keep_bomb",
+    "sp_nuclear_bomb_test_prototype_reward_test_bomb", "sp_nuclear_design_choice_reward_graphite",
+    "sp_nuclear_design_choice_reward_heavy_water",
+    "sp_nuclear_isotope_separation_choice_reward_centrifugal",
+    "sp_nuclear_isotope_separation_choice_reward_gaseous",
+    "sp_nuclear_major_political_interference_generic_reward_option_fire",
+    "sp_nuclear_major_political_interference_generic_reward_option_keep",
+    "sp_nuclear_reactor_tested_reward_public", "sp_rocket_design_choice_reward_balanced",
+    "sp_rocket_design_choice_reward_payload", "sp_rocket_design_choice_reward_range",
+    "sp_rocket_guidance_system_choice_reward_mechanical",
+    "sp_rocket_guidance_system_choice_reward_radio", "sp_rocket_launch_site_choice_reward_accept",
+    "sp_rocket_launch_site_choice_reward_reject", "sp_rocket_relay_failure_reward_accept",
+    "sp_rocket_relay_failure_reward_reject", "sp_rocket_wind_tunnel_choice_reward_agree",
+    "sp_rocket_wind_tunnel_choice_reward_reject", "sp_thermonuclear_bomb_test_reward_option_no",
+    "sp_thermonuclear_bomb_test_reward_option_yes",
+)
+
+LIVE_OPS = _LiveOps()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    import sys
+
+    if len(sys.argv) == 3 and sys.argv[1] == "--write":
+        for written in write_mod(sys.argv[2]):
+            print(written)
