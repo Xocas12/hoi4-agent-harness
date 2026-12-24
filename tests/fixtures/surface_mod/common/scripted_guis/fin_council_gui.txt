@@ -1,0 +1,38 @@
+scripted_gui = {
+	FIN_council_gui = {
+		context_type = decision_category
+		window_name = "FIN_council_window"
+		visible = { has_country_flag = FIN_council_open }
+		dynamic_lists = {
+			fin_member_grid = {
+				array = FIN_council_members
+				entry_container = FIN_council_member_entry
+				change_scope = yes
+			}
+		}
+		properties = {
+			fin_mood_icon = { frame = FIN_council_mood_frame }
+		}
+		triggers = {
+			fin_call_session_click_enabled = { has_political_power > 20 }
+			fin_call_session_visible = { NOT = { has_country_flag = FIN_session_running } }
+			fin_member_pick_click_enabled = { exists = yes }
+		}
+		effects = {
+			fin_call_session_click = {
+				add_political_power = -20
+				set_country_flag = FIN_session_running
+				FIN_council_refresh = yes
+			}
+			fin_end_the_world_click = {
+				set_global_flag = FIN_world_ended
+			}
+			fin_member_pick_click = {
+				ROOT = { set_variable = { FIN_picked_member = PREV } }
+			}
+		}
+		ai_weights = {
+			fin_call_session_click = { ai_will_do = { base = 1 } }
+		}
+	}
+}

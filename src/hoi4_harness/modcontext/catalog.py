@@ -71,11 +71,13 @@ _GETTER = re.compile(r"\[(?!\?)([A-Za-z_][\w.@:]*)\]")
 _NAMING = re.compile(r"(^|\.)(Get(Name|NameDef|NameDefCap|NameWithFlag|Adjective|AdjectiveCap|Flag|"
                      r"Leader|RulingParty|PartyName|Tag|Id))$", re.I)
 _IDENT = re.compile(r"^[A-Za-z_][\w.@:^]*$")
-_GUI_TEXT_KEYS = ("text", "buttonText", "pdx_tooltip", "pdx_tooltip_delayed", "tooltip", "tooltipText")
-_ELEMENT_KEYS = frozenset({"containerWindowType", "buttonType", "iconType", "instantTextboxType",
-                           "textboxType", "gridBoxType", "listboxType", "checkboxType",
-                           "editBoxType", "smoothListboxType", "extendedScrollbarType",
-                           "OverlappingElementsBoxType", "scrollbarType"})
+#: ``.gui`` keys are case-insensitive (vanilla writes both instantTextboxType and instantTextBoxType).
+_GUI_TEXT_KEYS = frozenset({"text", "buttontext", "pdx_tooltip", "pdx_tooltip_delayed", "tooltip",
+                            "tooltiptext"})
+_ELEMENT_KEYS = frozenset({"containerwindowtype", "buttontype", "icontype", "instanttextboxtype",
+                           "textboxtype", "gridboxtype", "listboxtype", "checkboxtype",
+                           "editboxtype", "smoothlistboxtype", "extendedscrollbartype",
+                           "overlappingelementsboxtype", "scrollbartype", "progressbartype"})
 
 
 # --- the frozen records ----------------------------------------------------------------------------
@@ -329,12 +331,13 @@ class GuiContainer:
 
 def _walk_container(body: list, out: GuiContainer, owner: str) -> None:
     for key, _op, value in body:
-        if key in _ELEMENT_KEYS and isinstance(value, list):
+        low = (key or "").lower()
+        if low in _ELEMENT_KEYS and isinstance(value, list):
             name = S.text(value, "name") or ""
             if name:
                 out.elements.setdefault(name, key)
             _walk_container(value, out, name or owner)
-        elif key in _GUI_TEXT_KEYS and isinstance(value, str):
+        elif low in _GUI_TEXT_KEYS and isinstance(value, str):
             out.texts.append((owner, value))
 
 
@@ -356,7 +359,7 @@ def _visit(nodes, file: str, wanted: set[str], found: dict[str, GuiContainer]) -
     for key, _op, value in nodes:
         if not isinstance(value, list):
             continue
-        if key == "containerWindowType":
+        if (key or "").lower() == "containerwindowtype":
             name = S.text(value, "name")
             if name in wanted:
                 box = GuiContainer(name, file)
@@ -714,10 +717,14 @@ class SurfaceCatalog:
                 cost=cost, reach=reach_class, reach_detail=detail, fidelity=fidelity,
                 fidelity_reason=why, args=("target",) if targeted else (),
                 targets=tuple(d.targets), ai_hook="ai_will_do",
-                window=category.scripted_gui if category is not None else None,
+                window=self._window_of(category.scripted_gui if category is not None else None),
                 extra={"fire_only_once": d.fire_only_once, "days_remove": d.days_remove,
                        "days_re_enable": d.days_re_enable, "priority": d.priority}))
         return out
+
+    def _window_of(self, gui_id: str | None) -> str | None:
+        gui = self.ctx.guis().get(gui_id or "")
+        return gui.window if gui is not None else None
 
     # scripted GUIs
 
@@ -862,6 +869,8 @@ class SurfaceCatalog:
             group_label="", source=gui.source, file=rel, guard=tuple(guard),
             action=S.inline(button.effect) if fidelity != "no" else "",
             effect=S.inline(button.effect), reach=reach_class, reach_detail=detail,
+            cost=Cost(paid_by_effect=_paid(button.effect),
+                      unchecked=("charged by the click effect itself",) if _paid(button.effect) else ()),
             fidelity=fidelity, fidelity_reason=why, needs_allow_global=needs_global,
             stripped=stripped, args=("row",) if row is not None else (),
             row_array=(row or {}).get("array"),

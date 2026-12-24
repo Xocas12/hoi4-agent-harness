@@ -1,0 +1,10 @@
+scripted_gui = {
+	ROM_diplomacy_ui_container = {
+		context_type = decision_category
+		window_name = "ROM_diplomacy_ui_container"
+		visible = { has_country_flag = ROM_mod_window }
+		effects = {
+			rom_mod_only_click = { add_stability = 0.01 }
+		}
+	}
+}
