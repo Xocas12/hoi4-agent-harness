@@ -261,10 +261,11 @@ def test_419_the_1_20_lists_are_the_installs():
      "set_country_flag = llmb_sp_sp_test_tank"),
     ({"name": "prefer_special_project", "arguments": {"project": "sp_test_tank", "clear": True}},
      "clr_country_flag = llmb_sp_sp_test_tank"),
+    # one variable per reward holds the option's position: a later pick replaces the earlier
     ({"name": "prefer_prototype_option", "arguments": {"option": "sp_test_tank_choice_heavy"}},
-     "set_country_flag = llmb_po_sp_test_tank_choice_heavy"),
-    ({"name": "prefer_prototype_option", "arguments": {"option": "sp_generic_choice_keep", "clear": True}},
-     "clr_country_flag = llmb_po_sp_generic_choice_keep"),
+     "set_variable = { llmb_po_sp_test_tank_choice = 2 }"),
+    ({"name": "prefer_prototype_option", "arguments": {"option": "sp_generic_choice_keep"}},
+     "set_variable = { llmb_po_sp_generic_choice = 1 }"),
 ])
 def test_419_a_post_decodes_to_the_plans_line(bound, order, flag):
     ops = _ops()
@@ -288,9 +289,11 @@ def test_419_the_raid_post_carries_the_weight_and_the_ladder_runs_the_plans_stra
     _op, numbers = mb_ops.encode(name, args, [raid], tables)
     assert numbers[:2] == [tables.number("ai.targets", "SOV"), 300]
     leaf = _leaf_for(raid, tables, numbers)
-    assert leaf.startswith("if = { limit = { country_exists = SOV } set_variable = { llmb_raid_w = "
-                           "llmb_mb_a1 } llm_bridge_raid_ladder_SOV = yes")
+    assert leaf == "llm_bridge_raid_ladder_SOV = yes"          # one call per target
     ladder = projects_raids.mod_texts()[projects_raids.RAID_LADDER_FILE]
+    body = ladder.split("llm_bridge_raid_ladder_SOV = {", 1)[1].split("\n}", 1)[0]
+    assert body.lstrip().startswith("if = { limit = { country_exists = SOV }\n"
+                                    "\tset_variable = { llmb_raid_w = llmb_mb_a1 }")
     # Entries of one type and id are summed by the game, so the live ladder adds only the change:
     # after each post the sum of what it added is the value that post asks for, the same value the
     # plan compiles for that weight.
@@ -333,7 +336,7 @@ def _ladder_run(ladder: str, target: str, weight: int, cur: int) -> tuple[list[i
             r = int(re.search(r"llmb_raid_r = (-?\d+)", line).group(1))
     assert r is not None
     assert f"subtract_from_temp_variable = {{ llmb_raid_d = llmb_raid_cur_{target} }}" in body
-    assert body.rstrip().endswith(f"set_variable = {{ llmb_raid_cur_{target} = llmb_raid_r }}")
+    assert body.rstrip().endswith(f"set_variable = {{ llmb_raid_cur_{target} = llmb_raid_r }}\n\t}}")
     d = r - cur
     added = [int(v) for v, sv in re.findall(r"llmb_raid_d = (-?\d+) \} \} add_ai_strategy = \{ type = "
                                             rf"raid_target_country id = {target} value = (-?\d+)", body)
@@ -370,14 +373,14 @@ def test_419_the_generated_script_is_documented_1_20_script(bound):
 def test_419_the_patch_weights_each_option_of_a_choice_and_nothing_else(bound):
     files = projects_raids.project_files(bound, "GER")
     text = files["common/special_projects/projects/test_projects.txt"]
-    gate = "modifier = { add = 1000 FROM = { has_country_flag = llmb_po_{} } }"
+    gate = "modifier = { add = 1000 FROM = { check_variable = { llmb_po_sp_test_tank_choice = {} } } }"
     # an option with its own ai_chance keeps it and gets the gate inside it
-    assert "ai_chance = { base = 5  " + gate.replace("{}", "sp_test_tank_choice_fast") in text
-    assert "ai_chance = { base = 1 " + gate.replace("{}", "sp_test_tank_choice_heavy") + " }" in text
-    assert "llmb_po_sp_test_tank_single_only" not in text            # one option: no choice
+    assert "ai_chance = { base = 5  " + gate.replace("{}", "1") in text
+    assert "ai_chance = { base = 1 " + gate.replace("{}", "2") + " }" in text
+    assert "llmb_po_sp_test_tank_single" not in text                 # one option: no choice
     assert "has_country_flag = llmb_sp_sp_test_rocket" in text       # the project gate stays
     generic = files["common/special_projects/prototype_rewards/generic_choice.txt"]
-    assert "llmb_po_sp_generic_choice_fire" in generic and "llmb_po_sp_generic_single_only" not in generic
+    assert "llmb_po_sp_generic_choice = 2" in generic and "llmb_po_sp_generic_single" not in generic
     # a reward file without a choice is not overridden
     assert "common/special_projects/prototype_rewards/generic_plain.txt" not in files
     # the plan installs the same files for either kind
@@ -393,6 +396,11 @@ def test_419_prefer_prototype_option_refuses_what_is_not_a_choice(bound):
             projects_raids.prefer_prototype_option({"option": option}, "GER", bound)
     with pytest.raises(hooks.OrderError, match="not a prototype option id"):
         projects_raids.prefer_prototype_option({"option": "bad id"}, "GER", bound)
+    # no clear: a clear the live op would drop must not turn into a pick
+    with pytest.raises(hooks.OrderError, match="there is no clear"):
+        projects_raids.prefer_prototype_option({"option": "sp_test_tank_choice_fast", "clear": True},
+                                               "GER", bound)
+    assert "clear" not in hooks.ORDERS["prefer_prototype_option"].parameters["properties"]
 
 
 def test_419_the_projects_screen_shows_scientists_iteration_and_open_choices(playset):

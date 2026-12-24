@@ -264,10 +264,9 @@ def test_every_live_op_compiles_to_the_plan_orders_lines():
     assert set(ops["mio"]) == {"unlock_mio_trait", "attach_mio_policy"}
     assert ops["espionage"]["recruit_operative"].effect_body("GER", {"count": 2}) == \
         " ".join(espionage.recruit_operative({"count": 2}, "GER", None))
-    # the live raid leaf reads the weight from its cell and runs the committed ladder (#1d)
-    assert ops["projects_raids"]["raid_priority"].effect_body("GER", {"target": "SOV"}) \
-        .startswith("if = { limit = { country_exists = SOV } set_variable = { llmb_raid_w = llmb_mb_a1 } "
-                    "llm_bridge_raid_ladder_SOV = yes")
+    # the live raid leaf is one call to the committed ladder, which reads the weight from its cell
+    assert ops["projects_raids"]["raid_priority"].effect_body("GER", {"target": "SOV"}) == \
+        "llm_bridge_raid_ladder_SOV = yes"
     assert "spent_faction_initiative_priority" in ops["faction_detail"]["faction_initiative_priority"] \
         .effect_body("GER", {"spend_on": "program", "value": 10})
     body = ops["espionage"]["agency_branch"].effect_body("GER", {"branch": "branch_crypto",

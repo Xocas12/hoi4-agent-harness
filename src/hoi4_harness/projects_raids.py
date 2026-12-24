@@ -685,12 +685,15 @@ def raid_ladder_text(targets) -> str:
            "mod/llm_bridge). Do not edit by hand.",
            f"# {RAID_VAR}: the weight in percent (100 = unchanged); llmb_raid_r: its value (weight - 100) "
            f"at the nearest step of {RAID_STEP};",
-           "# llmb_raid_cur_<TAG>: the value applied last; only the difference is added.", ""]
+           "# llmb_raid_cur_<TAG>: the value applied last; only the difference is added.",
+           "# Called by the live op's leaf (llmb_mb_a1: the weight) in the raiding country's scope.", ""]
     steps = list(range(0, RAID_MAX + 1, RAID_STEP))
     deltas = [d for d in range(-RAID_MAX, RAID_MAX + 1, RAID_STEP) if d]
     for target in targets:
         cur = raid_cur_var(target)
         out.append(f"{raid_ladder_effect(target)} = {{")
+        out.append(f"\tif = {{ limit = {{ country_exists = {target} }}")
+        out.append(f"\tset_variable = {{ {RAID_VAR} = llmb_mb_a1 }}")
         for i, weight in enumerate(steps):
             setr = f"set_temp_variable = {{ llmb_raid_r = {weight - 100} }}"
             if i == len(steps) - 1:
@@ -706,22 +709,21 @@ def raid_ladder_text(targets) -> str:
             out.append(f"\t{word} = {{ limit = {{ check_variable = {{ llmb_raid_d = {delta} }} }} "
                        f"add_ai_strategy = {{ type = raid_target_country id = {target} value = {delta} }} }}")
         out.append(f"\tset_variable = {{ {cur} = llmb_raid_r }}")
-        out += ["}", ""]
+        out += ["\t}", "}", ""]
     return "\n".join(out)
 
 
 def _live_raid(tag: str, args: dict) -> str:
-    """The live leaf for one target: guarded like the plan's (the target exists), the weight read
-    from the op's cell a1 (mb_ops VALUE table, 0..RAID_MAX)."""
+    """The live leaf for one target: one call (the per-country op file has a 12 MB budget). The
+    ladder guards like the plan (the target exists) and reads the weight from the op's cell a1
+    (mb_ops VALUE table, 0..RAID_MAX)."""
     from .modgen import DEFAULT_TAGS
 
     target = str(args.get("target") or "").upper()
     raid_priority({"target": target, "weight": 100}, tag, None)     # the same refusals
     if target not in DEFAULT_TAGS:
         raise hooks.OrderError(f"{target} has no raid ladder (modgen.DEFAULT_TAGS)")
-    mark = _marker("raid_priority_live", {"target": target})
-    return (f"if = {{ limit = {{ country_exists = {target} }} "
-            f"set_variable = {{ {RAID_VAR} = llmb_mb_a1 }} {raid_ladder_effect(target)} = yes {mark} }}")
+    return f"{raid_ladder_effect(target)} = yes"
 
 
 # --- special project preference ------------------------------------------------------------------
@@ -735,8 +737,9 @@ def _live_raid(tag: str, args: dict) -> str:
 # the same for every plan, so the live channel can set the flag with no new file.
 #
 # A prototype reward that is a choice (two options or more) is answered the same way: each option
-# gets ``ai_chance = { base = 1 modifier = { add = 1000 FROM = { has_country_flag =
-# llmb_po_<option> } } }``. ``ai_chance`` on an option is documented in
+# gets ``ai_chance = { base = 1 modifier = { add = 1000 FROM = { check_variable = {
+# llmb_po_<reward> = <its position> } } } }``: one variable per reward, so a later pick
+# replaces. ``ai_chance`` on an option is documented in
 # common/special_projects/special_projects_documentation.md:322 ("AI weights - defaults to 1"),
 # which is an early design draft (its options say ``name``/``effects``, not the shipped
 # ``token``/``iteration_output``; prototype_rewards/documentation.md lists no ai_chance), so the game
@@ -752,14 +755,21 @@ OPTION_FLAG = "llmb_po_"
 _ID = re.compile(r"^[A-Za-z0-9_]{1,80}$")
 
 
-def _option_edits(doc, a: int, b: int) -> list[tuple[int, str]]:
-    """Edits that weight each option of the choice reward ``(a, b)`` by its flag."""
+def option_variable(reward: str) -> str:
+    """The country variable that holds the chosen option of a reward (its 1-based position)."""
+    return f"{OPTION_FLAG}{reward}"
+
+
+def _option_edits(doc, a: int, b: int, reward: str) -> list[tuple[int, str]]:
+    """Edits that weight each option of the choice reward ``(a, b)``: option k is weighted when
+    the country's ``llmb_po_<reward>`` is k, so a later pick replaces the earlier one."""
     options = _options(doc, a, b)
-    if len(options) < 2:
+    if len(options) < 2 or not reward:
         return []
     edits = []
-    for token, oa, ob in options:
-        mod = f"modifier = {{ add = 1000 FROM = {{ has_country_flag = {OPTION_FLAG}{token} }} }}"
+    for k, (_token, oa, ob) in enumerate(options, 1):
+        mod = (f"modifier = {{ add = 1000 FROM = {{ check_variable = "
+               f"{{ {option_variable(reward)} = {k} }} }} }}")
         chance = doc.blocks(oa + 1, ob, "ai_chance")
         if chance:
             edits.append((chance[0][1], f" {mod} "))
@@ -787,8 +797,8 @@ def project_patch(text: str) -> str:
         else:
             edits.append((b, f"\tai_will_do = {{ base = 1 {mod} }}\n"))
         for ua, ub in doc.blocks(a + 1, b, "unique_prototype_rewards"):
-            for _reward, ra, rb in _children(doc, ua, ub):
-                edits += _option_edits(doc, ra, rb)
+            for reward, ra, rb in _children(doc, ua, ub):
+                edits += _option_edits(doc, ra, rb, reward)
     return _apply(text, edits)
 
 
@@ -797,8 +807,9 @@ def reward_patch(text: str) -> str:
     (unchanged when no reward in it is a choice)."""
     doc = _Doc(text, strict=False)
     edits: list[tuple[int, str]] = []
-    for _ident, a, b in _children(doc, -1, len(text)):
-        edits += _option_edits(doc, a, b)
+    for ident, a, b in _children(doc, -1, len(text)):
+        reward = doc.value(a + 1, b, "token") if ident == "prototype_reward" else ident
+        edits += _option_edits(doc, a, b, reward or "")
     return _apply(text, edits)
 
 
@@ -851,22 +862,35 @@ def prefer_special_project(args: dict, tag: str, index) -> list[str]:
              "prototype reward that is a choice comes up in a project, the AI "
              "takes this option (the special_projects view lists each project's prototype_choices "
              "and their option ids). The reward itself is rolled by the game; this only picks "
-             "between its options. clear: true drops the preference.",
-             {"type": "object", "properties": {"option": {"type": "string"},
-                                               "clear": {"type": "boolean"}},
+             "between its options. A later pick of another option of the same reward replaces it.",
+             {"type": "object", "properties": {"option": {"type": "string"}},
               "required": ["option"]})
 def prefer_prototype_option(args: dict, tag: str, index) -> list[str]:
     option = str(args.get("option") or "")
     if not _ID.match(option):
         raise hooks.OrderError(f"option {option!r} is not a prototype option id")
-    if index is not None and getattr(index, "playset", None) is not None:
-        known = option_choices(index)
-        if option not in known:
-            raise hooks.OrderError(f"no prototype reward choice in this playset has an option "
-                                   f"{option} (a reward with one option is not a choice)")
-    if _yes(args.get("clear")):
-        return [f"clr_country_flag = {OPTION_FLAG}{option}"]
-    return [f"set_country_flag = {OPTION_FLAG}{option}"]
+    if args.get("clear") not in (None, False, "", "no"):
+        raise hooks.OrderError("there is no clear: pick another option of the same reward, which "
+                               "replaces this one")
+    index = index if index is not None else _bound_index()
+    if index is None or getattr(index, "playset", None) is None:
+        raise hooks.OrderError("no playset to find the option's reward in")
+    known = option_choices(index)
+    if option not in known:
+        raise hooks.OrderError(f"no prototype reward choice in this playset has an option "
+                               f"{option} (a reward with one option is not a choice)")
+    reward = known[option][0]
+    position = _reward_options(index)[reward].index(option) + 1
+    return [f"set_variable = {{ {option_variable(reward)} = {position} }}"]
+
+
+def _reward_options(index) -> dict[str, list[str]]:
+    """``{reward: [options in file order]}`` for every choice reward of the playset."""
+    out: dict[str, list[str]] = {}
+    for d in (S.cached(index, "special_projects", _project_defs) or {}).values():
+        out.update(d.get("choices", {}))
+    out.update(S.cached(index, "generic_prototype_choices", _generic_choices))
+    return out
 
 
 def _yes(value) -> bool:
@@ -972,8 +996,7 @@ def _live_ops():
                lambda tag, args: " ".join(prefer_special_project(args, tag, None)),
                order="prefer_special_project"),
         LiveOp("prefer_prototype_option",
-               {"type": "object", "properties": {"option": {"type": "string", "enum": list(options)},
-                                                 "clear": clear},
+               {"type": "object", "properties": {"option": {"type": "string", "enum": list(options)}},
                 "required": ["option"]},
                lambda tag, args: " ".join(prefer_prototype_option(args, tag, None)),
                order="prefer_prototype_option"),
