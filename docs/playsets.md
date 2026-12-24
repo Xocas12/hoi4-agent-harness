@@ -126,3 +126,25 @@ for vanilla and 8 s for that playset, paid once at a run's start, not
 per turn. Treat the TNO numbers as a data point for the version named above:
 a different release or add-on set will print different ones, and the add-ons
 here add no ids of their own.
+
+
+## play-ai with your own playset (wave 3d, #435)
+
+`play-ai` no longer switches to vanilla (`--vanilla` still does). It keeps the mods `dlc_load.json`
+enables, in their order, with `llm_bridge` last (`live_setup.prepare` writes that). Everything the
+harness builds is built from that merged playset:
+- the plans' and the responders' index: `baked.offline_channel(game_dir, tag, mod_dirs)`, with the
+  mod folders read from the session's `dlc_load.json` (`--user-dir`'s own in test mode);
+- through the index, the live op tables, the surface catalog and press tree, and the probe layout.
+
+Each is stamped with the playset hash (`playset_files.playset_hash`: the game version, then every
+enabled mod's file paths, sizes and modification times, in load order) under `playset_stamp`:
+`playset.json`, `llmb_mb_tables[_<TAG>].json`, `llmb_surface_<TAG>.json`,
+`llmb_<TAG>_surface_layout.txt`. Before launching, `play-ai` compares the hash of what the game will
+load with the installed tables' stamps, and each responder does the same before it opens its chat.
+A mismatch (a mod updated or reordered since the tables were built, or a failed install that left
+an older table) refuses the start and names the file; `play-ai` then puts the settings back. DLC
+choices are not in the hash.
+
+To be shown in a running game: with one Workshop mod enabled, the mod loads, `llm_bridge` loads
+after it (game.log), and a live order naming a mod-only item is acknowledged.

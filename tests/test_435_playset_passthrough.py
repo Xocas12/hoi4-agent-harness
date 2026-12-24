@@ -146,7 +146,8 @@ def test_435_cmd_baked_reads_the_mods_from_the_user_folder(tmp_path):
     user = _user_with_mod(tmp_path, folder)
     assert cli._playset_mods(user) == [folder]
     assert cli._playset_mods(None) == []
-    (user / "dlc_load.json").write_text(json.dumps({"enabled_mods": ["mod/llm_bridge.mod"]}), encoding="utf-8")
+    (user / "dlc_load.json").write_text(json.dumps({"enabled_mods": ["mod/llm_bridge.mod"]}),
+                                        encoding="utf-8")
     assert cli._playset_mods(user) == []
 
 

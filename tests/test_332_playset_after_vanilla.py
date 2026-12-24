@@ -1,4 +1,5 @@
-"""#332: play-ai regenerates the playset files after it switches the playset to vanilla."""
+"""#332: play-ai --vanilla regenerates the playset files after it switches the playset to vanilla
+(the default keeps the person's playset since #435)."""
 
 import json
 from types import SimpleNamespace
@@ -27,7 +28,7 @@ def test_332_playset_files_are_built_for_the_vanilla_playset(tmp_path, monkeypat
                            list_backups=lambda user_dir: [], list_processes=lambda: [])
     monkeypatch.setattr(play_session, "_live_setup", lambda: live)
     session = play_session.Session("POL", ["GER"], game_dir=tmp_path, user_dir=user,
-                                   run_root=tmp_path / "runs", out=lambda line: None)
+                                   run_root=tmp_path / "runs", out=lambda line: None, vanilla=True)
     session.prepare_playset()
     assert seen[-1] == ("regenerate", ["mod/llm_bridge.mod"])
 
@@ -53,7 +54,7 @@ def test_332_a_failed_rebuild_stops_the_start_and_puts_the_settings_back(tmp_pat
     said = []
     session = play_session.Session("POL", ["GER"], game_dir=tmp_path, user_dir=user,
                                    run_root=tmp_path / "runs", out=said.append,
-                                   running=lambda: False)
+                                   running=lambda: False, vanilla=True)
     monkeypatch.setattr(session, "check", lambda: [])
     monkeypatch.setattr(session, "plans", lambda: pytest.fail("planned after a failed rebuild"))
     assert session.run() == 1

@@ -14,7 +14,7 @@ def test_334_prepare_playset_installs_the_mod_backs_up_and_goes_vanilla(tmp_path
     live = play_session._live_setup()                         # the real scripts/live_setup.py
     monkeypatch.setattr(live, "list_processes", lambda: [])   # this test's folder is not the game's
     session = play_session.Session("POL", ["GER"], game_dir=tmp_path / "game", user_dir=user,
-                                   run_root=tmp_path / "runs", out=lambda line: None)
+                                   run_root=tmp_path / "runs", out=lambda line: None, vanilla=True)
     session.prepare_playset()
     assert (user / "mod" / "llm_bridge" / "descriptor.mod").is_file()
     assert (user / "mod" / "llm_bridge.mod").is_file()
