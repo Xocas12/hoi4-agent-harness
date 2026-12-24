@@ -713,6 +713,8 @@ HOURLY_PATH = "common/scripted_effects/llm_bridge_hourly.txt"
 HOURLY_PLAN_PATH = "common/scripted_effects/llm_bridge_hourly_plan.txt"
 HOUR_EVENTS_PATH = "events/llm_bridge_hour_events.txt"
 MAILBOX_PATH = "common/scripted_effects/llm_bridge_mailbox.txt"
+#: ``llmb_r1`` / ``llmb_r2``: the scripted effects that set ``llmb_mb_ok`` to 1 / 2 (mb_ops leaves).
+OK_SET_EFFECT = "llmb_r"
 MAILBOX_CONFIG_PATH = "common/scripted_effects/llm_bridge_mb_config.txt"
 MAILBOX_DISPATCH_TAGS_PATH = "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt"
 PC_PATH = "common/scripted_effects/llm_bridge_pc.txt"
@@ -976,6 +978,11 @@ def _mailbox() -> str:
         '|dh=[?llmb_mb_dh]"',
         "}",
         "",
+        "# The op's answer (the ack's ok=), set by every leaf of the generated tables (mb_ops.py):",
+        "# a call there is 13 bytes where the set_variable was 33, at every one of ~40k leaves.",
+        "# The variable is the same llmb_mb_ok the dispatch zeroes below and the ack line prints.",
+        *(line for ok in (1, 2) for line in (f"{OK_SET_EFFECT}{ok} = {{",
+                                              f"\tset_variable = {{ llmb_mb_ok = {ok} }}", "}", "")),
         "# The fixed ops; 10 and up go to the generated per-country tables (mb_ops.py).",
         "llm_bridge_mb_dispatch = {",
         "\tset_variable = { llmb_mb_ok = 0 }",

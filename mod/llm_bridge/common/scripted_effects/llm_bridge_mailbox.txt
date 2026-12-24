@@ -218,6 +218,17 @@ llm_bridge_mb_to_run = {
 	log = "LLMB|v5|mb|run|tag=[THIS.GetTag]|slot=[?llmb_mb_slot]|b=[?llmb_mb_beacon]|dh=[?llmb_mb_dh]"
 }
 
+# The op's answer (the ack's ok=), set by every leaf of the generated tables (mb_ops.py):
+# a call there is 13 bytes where the set_variable was 33, at every one of ~40k leaves.
+# The variable is the same llmb_mb_ok the dispatch zeroes below and the ack line prints.
+llmb_r1 = {
+	set_variable = { llmb_mb_ok = 1 }
+}
+
+llmb_r2 = {
+	set_variable = { llmb_mb_ok = 2 }
+}
+
 # The fixed ops; 10 and up go to the generated per-country tables (mb_ops.py).
 llm_bridge_mb_dispatch = {
 	set_variable = { llmb_mb_ok = 0 }

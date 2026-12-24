@@ -125,9 +125,13 @@ def test_full_install_generation_on_the_real_playset(tmp_path, index):
     sizes = {p.name: p.stat().st_size for p in written}
     sov = (mod / mb_ops.ops_file("SOV")).read_text(encoding="utf-8")
     refused = re.findall(r"^# op (\d+) (\S+) not generated: (.*)$", sov, flags=re.M)
-    leaves_ok = sov.count("llmb_mb_ok = 1")
+    leaves_ok = sov.count(mb_ops.ok_call(1))          # llmb_r1 = yes: the leaves' "ran" (#438)
     leaves_refused = None
-    checker = mod_docs.check(mod, also_defined=mod_docs.playset_defined(GAME))
+    # the surface op's leaf calls the press tree install_live writes (#428); install alone does not
+    from hoi4_harness import surface_ops
+
+    checker = mod_docs.check(mod, also_defined=set(mod_docs.playset_defined(GAME))
+                             | {surface_ops.press_effect(t) for t in ("SOV", "GER")})
     report = {"probe_and_pc_s": round(probe_s, 1), "ops_two_tags_s": round(ops_s, 1),
               "bytes": sizes, "pc_bytes": len(pc), "ops_not_generated": refused,
               "leaves_ok": leaves_ok, "leaves_refused": leaves_refused,
