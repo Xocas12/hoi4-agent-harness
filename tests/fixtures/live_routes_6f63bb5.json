@@ -153,7 +153,19 @@
    "mio.unlock_mio_trait"
   ],
   [
+   122,
+   "projects_raids.prefer_prototype_option"
+  ],
+  [
+   123,
+   "projects_raids.prefer_special_project"
+  ],
+  [
    124,
+   "projects_raids.raid_priority"
+  ],
+  [
+   125,
    "surface_probe.surface_probe"
   ]
  ],
@@ -282,9 +294,13 @@
    "Live",
    "mio.unlock_mio_trait"
   ],
+  "prefer_prototype_option": [
+   "Live",
+   "projects_raids.prefer_prototype_option"
+  ],
   "prefer_special_project": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "projects_raids.prefer_special_project"
   ],
   "press": [
    "Hidden",
@@ -303,8 +319,8 @@
    "province_building"
   ],
   "raid_priority": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "projects_raids.raid_priority"
   ],
   "recall_volunteers": [
    "Hidden",
