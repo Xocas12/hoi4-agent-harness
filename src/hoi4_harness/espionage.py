@@ -51,8 +51,8 @@ branch weight that needs no plan-time block: ``llm_bridge_spy.txt`` has one ai_s
 branch keyed on a flag), and ``spy_mission``, ``spy_operation``, ``decrypt_cipher`` and
 ``agency_upgrade`` (#413): the same steers, through a per-country table of blocks the plan install
 writes (``live_strategy_file``) and a number the op puts in a country array (see "the live
-channel's per-country tables" below). While the game runs, ``states``, ``regions`` and ``times``
-are refused: the mailbox does not carry them.
+channel's per-country tables" below). ``states``, ``regions`` and ``times`` do not travel live: an
+order that gives one goes into the plan instead (PLAN_ONLY_ARGS).
 """
 
 from __future__ import annotations
@@ -173,7 +173,7 @@ def catalog(index) -> Catalog:
                 _int(doc.value(a + 1, b, "operatives")), _inner(doc, a, b, "equipment", 200),
                 _inner(doc, a, b, "visible"), _inner(doc, a, b, "available"),
                 _inner(doc, a, b, "requirements"), doc.value(a + 1, b, "risk_chance"),
-                _inner(doc, a, b, "allowed"), _inner(doc, a, b, "visible", 100000))
+                _inner(doc, a, b, "allowed", 100000), _inner(doc, a, b, "visible", 100000))
     for text, doc in _docs(index, "common/intelligence_agency_upgrades"):
         for branch, a, b in _children(doc, -1, len(text)):
             for ident, ua, ub in _children(doc, a, b):
@@ -303,6 +303,13 @@ def _operation(args: dict, tag: str, index) -> Steer:
         raise hooks.OrderError("this playset has no operations (common/operations): they come "
                                "with La Resistance")
     target = _target(args, tag, index)
+    found = known.get(operation)
+    if found is not None and not operation_allowed(found, tag):
+        raise hooks.OrderError(f"{operation} is not an operation {tag} can run (its allowed rules "
+                               f"{tag} out: {found.allowed})")
+    if found is not None and not operation_targets(found, [target]):
+        raise hooks.OrderError(f"{operation} cannot target {target} (its visible names the target: "
+                               f"{_flat(found.visible_full, 300)})")
     level = _level(args)
     states, regions = _numbers(args, "states"), _numbers(args, "regions")
     times = args.get("times")
@@ -385,23 +392,8 @@ _STATES = {"type": "array", "items": {"type": "integer"},
            "description": "Optional: state ids the operatives should prefer"}
 
 
-def _live_refusal(name: str, args: dict) -> None:
-    """While the game runs the order goes through the mailbox, whose 8 numbers carry the mission or
-    operation, the target and the level, not a list of states or regions nor a count of runs:
-    refused here rather than dropped on the way (#413)."""
-    from . import live_routes
-
-    given = [k for k in PLAN_ONLY_ARGS if args.get(k) not in (None, [], "")]
-    if given and live_routes.channel_on():
-        raise hooks.OrderError(
-            f"{', '.join(given)} cannot be given while the game runs: the live {name} carries "
-            "the mission or operation, the target and the level only. Order it without "
-            f"{' and '.join(given)} (the agency's AI then picks the states itself)")
-
-
 def _register(name: str, description: str, parameters: dict) -> None:
     def fn(args: dict, tag: str, index) -> list[str]:
-        _live_refusal(name, args)
         return _effect(BUILDERS[name](args, tag.upper(), index))
     hooks.order(name, description, parameters)(fn)
 
@@ -572,8 +564,12 @@ LIVE_ARRAYS = {"more": "llmb_esp_more", "much_more": "llmb_esp_much_more"}
 TARGET_TABLE = "ai.targets"
 LEVEL_TABLE = "espionage.agency_branch.level"
 TABLES_OP = "spy_tables"
-#: Order arguments the mailbox's 8 numbers do not carry: refused while the game runs, never dropped.
+#: Order arguments the mailbox does not carry. Each op lists them against a one-row table, so a live
+#: post that gives one fails to encode and the order goes into the plan instead of reaching the game
+#: with them dropped (mb_ops.order_to_op keeps only the arguments an op names). A plan written
+#: before the game keeps them.
 PLAN_ONLY_ARGS = ("states", "regions", "times")
+PLAN_ONLY_TABLE = "not_while_the_game_runs"
 
 
 def live_targets(index) -> tuple[str, ...]:
@@ -624,7 +620,8 @@ def _truth(items: list, tag: str, how: str = "AND") -> bool | None:
     values: list[bool | None] = []
     for key, value in items:
         if key in ("tag", "original_tag") and isinstance(value, str):
-            values.append(value.upper() == tag)
+            # a scope word (ROOT, FROM, PREV...) is not a tag: unknown, never a "no"
+            values.append(value == tag if _TAG.match(value) else None)
         elif key == "always" and isinstance(value, str):
             values.append(value == "yes")
         elif isinstance(value, list) and key in ("AND", "OR", "NOT"):
@@ -794,6 +791,8 @@ def _live_ops():
         # is one leaf in the per-country op file, not one per mission x target x level.
         return (name, table, 0, optional, True)
 
+    plan_only = {k: arg(k, f"espionage.{TABLES_OP}.{PLAN_ONLY_TABLE}", True) for k in PLAN_ONLY_ARGS}
+
     return [
         LiveOp("recruit_operative", {"count": {"type": "integer", "minimum": 0,
                                                "maximum": RECRUIT_MAX}}, _live_recruit,
@@ -805,14 +804,17 @@ def _live_ops():
                    "mission": {"type": "string", "enum": list(LIVE_MISSIONS)},
                    "operation": {"type": "string", "enum": list(LIVE_OPERATIONS)},
                    "upgrade": {"type": "string", "enum": list(LIVE_UPGRADES)},
-                   "activate": {"type": "boolean"}}, "required": []},
+                   "activate": {"type": "boolean"},
+                   PLAN_ONLY_TABLE: {"type": "string", "enum": ["(none)"]}}, "required": []},
                _no_leaf, "the number tables the four ops below read; it has no leaf of its own"),
         LiveOp("spy_mission", (arg("mission", f"espionage.{TABLES_OP}.mission"),
-                               arg("target", TARGET_TABLE, True), arg("level", LEVEL_TABLE, True)),
+                               arg("target", TARGET_TABLE, True), arg("level", LEVEL_TABLE, True),
+                               plan_only["states"]),
                _call("llm_bridge_esp_mission"), "steer the agency's AI onto a mission",
                order="spy_mission"),
         LiveOp("spy_operation", (arg("operation", f"espionage.{TABLES_OP}.operation"),
-                                 arg("target", TARGET_TABLE), arg("level", LEVEL_TABLE, True)),
+                                 arg("target", TARGET_TABLE), arg("level", LEVEL_TABLE, True),
+                                 *plan_only.values()),
                _call("llm_bridge_esp_operation"), "steer the agency's AI onto an operation",
                order="spy_operation"),
         LiveOp("decrypt_cipher", (arg("target", TARGET_TABLE), arg("level", LEVEL_TABLE, True),

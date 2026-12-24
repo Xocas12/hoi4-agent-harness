@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -213,21 +214,49 @@ def test_413_operations_another_country_owns_are_left_out():
     assert espionage.operation_allowed(unknown, "GER")
 
 
-def test_413_plan_only_arguments_are_refused_while_the_game_runs(index):
-    args = {"mission": "build_intel_network", "target": "GER", "states": [64]}
+def test_413_plan_only_arguments_send_the_order_to_the_plan_not_the_game_without_them(index):
+    tables = _tables(espionage.live_targets(index))
+    table = mb_ops.op_table(_ops())
+    for name, args in (("spy_mission", {"mission": "build_intel_network", "target": "GER", "states": [64]}),
+                       ("spy_operation", {"operation": "operation_coup_government", "target": "GER",
+                                          "times": 2}),
+                       ("spy_operation", {"operation": "operation_coup_government", "target": "GER",
+                                          "regions": [3]})):
+        op_name, op_args = mb_ops.order_to_op({"name": name, "arguments": args}, table)
+        assert set(args) <= set(op_args), "an argument was dropped on the way"
+        with pytest.raises(mb_ops.OpError, match=espionage.PLAN_ONLY_TABLE):
+            mb_ops.encode(op_name, op_args, _ops(), tables)
+    # without them it encodes
+    op_name, op_args = mb_ops.order_to_op({"name": "spy_mission", "arguments": {
+        "mission": "build_intel_network", "target": "GER"}}, table)
+    mb_ops.encode(op_name, op_args, _ops(), tables)
+    # and the plan (also recompiled mid-game with the channel on) keeps them
     live_routes.set_channel(True)
     try:
-        with pytest.raises(ValueError, match="states cannot be given while the game runs"):
-            te._order(index, "spy_mission", args)
-        with pytest.raises(ValueError, match="times"):
-            te._order(index, "spy_operation", {"operation": "operation_coup_government",
-                                               "target": "GER", "times": 2})
-        lines, _ = te._order(index, "spy_mission", {"mission": "build_intel_network", "target": "GER"})
+        lines, _ = te._order(index, "spy_mission", {"mission": "build_intel_network", "target": "GER",
+                                                    "states": [64]})
         assert lines
     finally:
         live_routes.set_channel(False)
-    lines, _ = te._order(index, "spy_mission", args)    # a plan written before the game: kept
-    assert lines
+
+
+def test_413_an_operation_keeps_a_network_steer_at_its_own_level(index):
+    tag = "SOV"
+    tables = _tables(espionage.live_targets(index))
+    vm = _vm(tag, tables)
+    text = espionage.live_strategy_file(index, tag)
+    _post(vm, tag, tables, "spy_mission", {"mission": "build_intel_network", "target": "POL",
+                                           "level": "much_more"})
+    _post(vm, tag, tables, "spy_operation", {"operation": "operation_coup_government", "target": "POL"})
+    assert sorted(_on(vm, tag, text)) == ["llmb_SOV_esl_m_build_intel_network_POL_much_more",
+                                          "llmb_SOV_esl_o_operation_coup_government_POL_more"]
+
+
+def test_413_a_scope_word_is_never_read_as_a_tag():
+    op = espionage.Operation("x", 1, 1, 1, "", "", "", "", None, allowed="tag = ROOT",
+                             visible_full="FROM = { original_tag = PREV }")
+    assert espionage.operation_allowed(op, "GER")
+    assert espionage.operation_targets(op, ["ENG", "POL"]) == ["ENG", "POL"]
 
 
 def test_413_every_plan_install_writes_the_live_table_and_it_is_owned(tmp_path, index):
@@ -318,3 +347,15 @@ def test_413_the_live_table_is_documented_script_of_bounded_size(install):
     # About 1.8-2.2 MB a country (vanilla common/ai_strategy is 0.7 MB), written only for the
     # countries a model plays; every other country drops the blocks at load (allowed = tag).
     assert max(sizes.values()) < 3_000_000
+
+
+def test_413_an_operation_the_country_cannot_run_or_aim_is_refused(install):
+    def order(tag, args):
+        return baked._order(SimpleNamespace(index=install), tag, {"name": "spy_operation", "arguments": args})
+
+    with pytest.raises(ValueError, match="not an operation GER can run"):
+        order("GER", {"operation": "FRA_coup_in_syria", "target": "ENG"})
+    with pytest.raises(ValueError, match="cannot target GER"):
+        order("FRA", {"operation": "FRA_instigate_workers_revolution_britain", "target": "GER"})
+    assert order("FRA", {"operation": "FRA_instigate_workers_revolution_britain", "target": "ENG"})[0]
+    assert order("GER", {"operation": "operation_steal_tech_army", "target": "ENG"})[0]

@@ -508,15 +508,20 @@ llm_bridge_esp_mission = {
 }
 
 # spy_operation: a0 operation row, a1 target row, a2 level. Unless it stops the operation, it also
-# builds the intel network on the target at the same level, as the plan's block does.
+# builds the intel network on the target at the same level, as the plan's block does; a network
+# steer already on (a spy_mission order) keeps its own level.
 llm_bridge_esp_operation = {
 @OPERATION@
 	set_temp_variable = { llmb_esp_lv = llmb_mb_a2 }
 	llm_bridge_esp_set = yes
+	set_temp_variable = { llmb_esp_v = llmb_mb_a1 }
+	add_to_temp_variable = { llmb_esp_v = @NET@ }
 	if = {
-		limit = { check_variable = { llmb_mb_a2 < 3 } }
-		set_temp_variable = { llmb_esp_v = llmb_mb_a1 }
-		add_to_temp_variable = { llmb_esp_v = @NET@ }
+		limit = {
+			check_variable = { llmb_mb_a2 < 3 }
+			NOT = { is_in_array = { array = @MORE@ value = llmb_esp_v } }
+			NOT = { is_in_array = { array = @MUCH@ value = llmb_esp_v } }
+		}
 		llm_bridge_esp_set = yes
 	}
 }
