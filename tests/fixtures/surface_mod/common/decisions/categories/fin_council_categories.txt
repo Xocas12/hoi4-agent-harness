@@ -1,0 +1,4 @@
+FIN_council_category = {
+	allowed = { original_tag = FIN }
+	scripted_gui = FIN_council_gui
+}
