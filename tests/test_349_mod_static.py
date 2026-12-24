@@ -37,8 +37,16 @@ def installed(tmp_path_factory):
 def test_349_an_offline_install_is_documented_script(installed):
     for text in installed.files.values():
         assert "not generated" not in text, re.findall(r"# op .*not generated.*", text)
+    # The surface op's leaf calls the press tree the same install writes (mb_ops.install_live ->
+    # surface_ops.install_or_stub, #428); that file's own script (the playset's clauses verbatim)
+    # is checked in test_surface_ops, so here only that it defines the effect.
+    from hoi4_harness import surface_ops
+
+    tree = (installed.mod / surface_ops.dispatch_file("GER")).read_text(encoding="utf-8")
+    assert f"{surface_ops.press_effect('GER')} = {{" in tree
     checker = mod_docs.check(MOD, extra=list(installed.files.items()),
-                             also_defined=mod_docs.playset_defined(INSTALL))
+                             also_defined=set(mod_docs.playset_defined(INSTALL))
+                             | {surface_ops.press_effect("GER")})
     assert checker.missing == [], checker.missing[:5]
     ops = installed.files[mb_ops.ops_file("GER")]
     for op in range(16, 27):
