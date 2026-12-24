@@ -38,7 +38,9 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     # click_gui_button; with its install wired (baked.install_live_for) the op carries those two
     # and take_decision live
     expected = {**snap["routes"], **{k: ["Live", "surface_ops.surface"]
-                                     for k in ("press", "click_gui_button", "take_decision")}}
+                                     for k in ("press", "click_gui_button", "take_decision")},
+                # #437 (wave 2c): steer_patch's want op carries answer_events live
+                "answer_events": ["Live", "steer_patch.want"]}
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

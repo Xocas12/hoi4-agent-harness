@@ -268,3 +268,49 @@ these steps click the real game.
 * It does not evaluate option triggers that need game state; it says so and relies on the screen.
 * It does not make a choice for the model. Which option is right is the model's call, from the effects
   shown; the harness only makes the information available and the click faithful.
+
+## Answering live: answer_events on steer_patch's want op (parity 2c, #437)
+
+In play-ai the LLM's country is run by the game's AI, which answers its event windows by each
+option's `ai_chance`. Since #437 an `answer_events` order reaches the running game:
+
+- **One copy per event file.** event_steer writes every event file of the playset (its option
+  lines and the plan's flag answers), then `live_patch` (below), then `steer_patch.patch_text("event",
+  ...)` over the result: steer_patch's five-modifier gate on `llmb_w_event_<row>` at the end of
+  every `ai_chance` of every steerable option, with steer_patch's own rows (`event_steer.compose`).
+  A steer_patch event copy already in the mod is taken over; any other file there is left alone.
+- **The posts.** `baked.Delivery` turns `{"events": {"<id>": choice}}` into one
+  `steer_patch.want` post per steerable option of each event (`event_steer.live_orders`), each through
+  the normal path (queue, ack, plan fallback): `only` on the chosen option; `forbid` on the others
+  when the chosen option has no `trigger`, else `clear` (a greyed-out button falls back to the
+  game's AI among the rest, as for a player who cannot click it). A chosen option with no
+  `ai_chance` is answered by forbidding all the others, when it has no trigger and they can all be
+  forbidden. `0` / `"ai"` clears every option. Refused with the reason (the order stays in the plan):
+  steer_patch not bound, a hidden event, no weighable option, or the installed copy has no gate.
+- **Spent with the window.** Every option of an event with a gated option runs
+  `hidden_effect = { clear_variable = llmb_w_event_<row> ... }` for all that event's rows, so taking
+  any option ends the answer, and the next firing is the game's own again. `hidden_effect`: the
+  person's own windows come from the same copies and the tooltip must show nothing of ours.
+- **The window.** Each event a player sees (not `hidden`) logs `LLMB|v5|evopen|id=<event>|tag=<TAG>`
+  in its `immediate` (one is added when the event has none) for a country with
+  `llmb_event_watch`; the window is open from that line to the option line. (The table above says
+  a mod cannot add to a vanilla `immediate`: that is true of an on_action; a whole-file copy can.)
+- **The alerts.** `world_file.alerts` lists the windows open now and the events the tooltip of an
+  option taken announced (`country_event`/`news_event` outside `hidden_effect`, dated from the
+  option line, or from the save's `delayed_event` when an option's tooltip announces it), each with
+  its options, the game's AI default (base `ai_chance` weights; modifiers not evaluated) and the
+  standing live answer. Hidden events, and scheduled events nothing a player reads announced, stay
+  fogged (fog audit row 34).
+
+### What a live test must prove
+
+1. The game loads with the composed copies: error.log has no line naming an `events/` copy, and
+   events still fire and show their options.
+2. An `LLMB|v5|evopen` line appears when a non-hidden event opens for the LLM country, and the
+   option line follows when it is answered.
+3. `answer_events` with an option the AI would not take, posted while the window is open or before
+   an announced event fires, makes the AI country take that option (`only` + `forbid`).
+4. After the option is taken the country's `llmb_w_event_<row>` variables are gone from the save.
+5. A chosen option whose `trigger` fails is not taken; the AI picks among the rest.
+6. How long the AI leaves a window open before answering (if it answers on the tick the event
+   fires, only answers posted ahead apply).
