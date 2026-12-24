@@ -34,9 +34,11 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     for kind in kinds:
         found = live_routes.route(kind)
         now[kind] = [type(found).__name__, getattr(found, "op", None) or getattr(found, "reason", None)]
-    # #428 (wave 3b) adds two plan kinds, press and click_gui_button, that start hidden
-    expected = {**snap["routes"], **{k: ["Hidden", live_routes.DEFAULT.reason]
-                                     for k in ("press", "click_gui_button")}}
+    # #428 (wave 3b) adds op surface_ops.surface after the snapshot and two plan kinds, press and
+    # click_gui_button; with its install wired (baked.install_live_for) the op carries those two
+    # and take_decision live
+    expected = {**snap["routes"], **{k: ["Live", "surface_ops.surface"]
+                                     for k in ("press", "click_gui_button", "take_decision")}}
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that
