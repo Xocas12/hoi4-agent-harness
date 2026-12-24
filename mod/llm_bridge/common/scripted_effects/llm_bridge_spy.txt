@@ -42,3 +42,75 @@ llm_bridge_spy_hourly = {
 	}
 	set_variable = { llmb_spy_free = llmb_spy_f }
 }
+
+# The live espionage orders (espionage.LIVE_OPS, #413). The number of a steer is in llmb_esp_v,
+# its level in llmb_esp_lv (0 or 1 more, 2 much_more, 3 stop: the level table's rows). It is taken
+# out of both level arrays, then put in the one its level names; stop leaves it in neither, which
+# turns the blocks of llmb_<TAG>_espionage_live.txt off (abort_when_not_enabled).
+llm_bridge_esp_set = {
+	if = {
+		limit = { is_in_array = { array = llmb_esp_more value = llmb_esp_v } }
+		remove_from_array = { array = llmb_esp_more value = llmb_esp_v }
+	}
+	if = {
+		limit = { is_in_array = { array = llmb_esp_much_more value = llmb_esp_v } }
+		remove_from_array = { array = llmb_esp_much_more value = llmb_esp_v }
+	}
+	if = {
+		limit = { check_variable = { llmb_esp_lv < 2 } }
+		add_to_array = { array = llmb_esp_more value = llmb_esp_v }
+	}
+	else_if = {
+		limit = { check_variable = { llmb_esp_lv = 2 } }
+		add_to_array = { array = llmb_esp_much_more value = llmb_esp_v }
+	}
+	log = "LLMB|v5|spy|date=[GetDateText]|tag=[THIS.GetTag]|k=steer|v=[?llmb_esp_v]|lv=[?llmb_esp_lv]"
+}
+
+# spy_mission: a0 mission row, a1 target row (0: the country itself), a2 level.
+llm_bridge_esp_mission = {
+	set_temp_variable = { llmb_esp_v = llmb_mb_a0 }
+	multiply_temp_variable = { llmb_esp_v = 1000 }
+	add_to_temp_variable = { llmb_esp_v = llmb_mb_a1 }
+	add_to_temp_variable = { llmb_esp_v = 100000 }
+	set_temp_variable = { llmb_esp_lv = llmb_mb_a2 }
+	llm_bridge_esp_set = yes
+}
+
+# spy_operation: a0 operation row, a1 target row, a2 level. Unless it stops the operation, it also
+# builds the intel network on the target at the same level, as the plan's block does.
+llm_bridge_esp_operation = {
+	set_temp_variable = { llmb_esp_v = llmb_mb_a0 }
+	multiply_temp_variable = { llmb_esp_v = 1000 }
+	add_to_temp_variable = { llmb_esp_v = llmb_mb_a1 }
+	add_to_temp_variable = { llmb_esp_v = 200000 }
+	set_temp_variable = { llmb_esp_lv = llmb_mb_a2 }
+	llm_bridge_esp_set = yes
+	if = {
+		limit = { check_variable = { llmb_mb_a2 < 3 } }
+		set_temp_variable = { llmb_esp_v = llmb_mb_a1 }
+		add_to_temp_variable = { llmb_esp_v = 101000 }
+		llm_bridge_esp_set = yes
+	}
+}
+
+# decrypt_cipher: a0 target row, a1 level, a2 activate (2 = yes: the decrypt-and-activate steer).
+llm_bridge_esp_decrypt = {
+	set_temp_variable = { llmb_esp_v = llmb_mb_a0 }
+	add_to_temp_variable = { llmb_esp_v = 300000 }
+	if = {
+		limit = { check_variable = { llmb_mb_a2 = 2 } }
+		add_to_temp_variable = { llmb_esp_v = 1000 }
+	}
+	set_temp_variable = { llmb_esp_lv = llmb_mb_a1 }
+	llm_bridge_esp_set = yes
+}
+
+# agency_upgrade: a0 upgrade row, a1 level.
+llm_bridge_esp_upgrade = {
+	set_temp_variable = { llmb_esp_v = llmb_mb_a0 }
+	multiply_temp_variable = { llmb_esp_v = 1000 }
+	add_to_temp_variable = { llmb_esp_v = 400000 }
+	set_temp_variable = { llmb_esp_lv = llmb_mb_a1 }
+	llm_bridge_esp_set = yes
+}

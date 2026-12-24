@@ -102,7 +102,27 @@
   ],
   [
    107,
+   "espionage.agency_upgrade"
+  ],
+  [
+   108,
+   "espionage.decrypt_cipher"
+  ],
+  [
+   109,
    "espionage.recruit_operative"
+  ],
+  [
+   110,
+   "espionage.spy_mission"
+  ],
+  [
+   111,
+   "espionage.spy_operation"
+  ],
+  [
+   112,
+   "espionage.spy_tables"
   ]
  ],
  "routes": {
@@ -119,8 +139,8 @@
    "no live route yet"
   ],
   "agency_upgrade": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.agency_upgrade"
   ],
   "air_mission": [
    "Live",
@@ -155,8 +175,8 @@
    "build_target"
   ],
   "decrypt_cipher": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.decrypt_cipher"
   ],
   "design_division_template": [
    "Hidden",
@@ -287,12 +307,12 @@
    "region_order"
   ],
   "spy_mission": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.spy_mission"
   ],
   "spy_operation": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "espionage.spy_operation"
   ],
   "steer_air": [
    "Hidden",

@@ -46,9 +46,13 @@ the mission, the operation or the upgrade through the game's mechanics and pays 
   (common/decisions/lar_agent_recruitment_decisions.txt:105-121). Recruiting costs a player
   nothing but the slot, so nothing else is charged.
 
-``LIVE_OPS`` (Track 5's live channel): ``recruit_operative`` (the same body) and
-``agency_branch`` (a branch weight that needs no plan-time block: ``llm_bridge_spy.txt`` has one
-ai_strategy block per branch keyed on a flag).
+``LIVE_OPS`` (Track 5's live channel): ``recruit_operative`` (the same body), ``agency_branch`` (a
+branch weight that needs no plan-time block: ``llm_bridge_spy.txt`` has one ai_strategy block per
+branch keyed on a flag), and ``spy_mission``, ``spy_operation``, ``decrypt_cipher`` and
+``agency_upgrade`` (#413): the same steers, through a per-country table of blocks the plan install
+writes (``live_strategy_file``) and a number the op puts in a country array (see "the live
+channel's per-country tables" below). While the game runs, ``states``, ``regions`` and ``times``
+are refused: the mailbox does not carry them.
 """
 
 from __future__ import annotations
@@ -105,6 +109,10 @@ class Operation:
     available: str
     requirements: str
     risk: str | None
+    #: The operation's ``allowed`` (the origin country, checked once at game start).
+    allowed: str = ""
+    #: Its ``visible`` uncut (``visible`` above is cut for the view): the target rule lives in it.
+    visible_full: str = ""
 
 
 @dataclass
@@ -164,7 +172,8 @@ def catalog(index) -> Catalog:
                 ident, _int(doc.value(a + 1, b, "days")), _int(doc.value(a + 1, b, "network_strength")),
                 _int(doc.value(a + 1, b, "operatives")), _inner(doc, a, b, "equipment", 200),
                 _inner(doc, a, b, "visible"), _inner(doc, a, b, "available"),
-                _inner(doc, a, b, "requirements"), doc.value(a + 1, b, "risk_chance"))
+                _inner(doc, a, b, "requirements"), doc.value(a + 1, b, "risk_chance"),
+                _inner(doc, a, b, "allowed"), _inner(doc, a, b, "visible", 100000))
     for text, doc in _docs(index, "common/intelligence_agency_upgrades"):
         for branch, a, b in _children(doc, -1, len(text)):
             for ident, ua, ub in _children(doc, a, b):
@@ -376,15 +385,31 @@ _STATES = {"type": "array", "items": {"type": "integer"},
            "description": "Optional: state ids the operatives should prefer"}
 
 
+def _live_refusal(name: str, args: dict) -> None:
+    """While the game runs the order goes through the mailbox, whose 8 numbers carry the mission or
+    operation, the target and the level, not a list of states or regions nor a count of runs:
+    refused here rather than dropped on the way (#413)."""
+    from . import live_routes
+
+    given = [k for k in PLAN_ONLY_ARGS if args.get(k) not in (None, [], "")]
+    if given and live_routes.channel_on():
+        raise hooks.OrderError(
+            f"{', '.join(given)} cannot be given while the game runs: the live {name} carries "
+            "the mission or operation, the target and the level only. Order it without "
+            f"{' and '.join(given)} (the agency's AI then picks the states itself)")
+
+
 def _register(name: str, description: str, parameters: dict) -> None:
     def fn(args: dict, tag: str, index) -> list[str]:
+        _live_refusal(name, args)
         return _effect(BUILDERS[name](args, tag.upper(), index))
     hooks.order(name, description, parameters)(fn)
 
 
 _register("spy_mission",
           "Send operatives on a mission (build_intel_network, counter_intelligence, propaganda, "
-          "root_out_resistance...) against a country, optionally in given states. Your agency's AI "
+          "root_out_resistance...) against a country, optionally in given states (not while the game runs). "
+          "Your agency's AI "
           "assigns its free operatives by the game's rules; the mission costs what it costs a player "
           "(an operative's time, and the risk). Missions the game's AI never runs are refused. The AI "
           "only weighs the targets the mission's scorer names (intelligence_agency id=missions), "
@@ -397,7 +422,8 @@ _register("spy_operation",
           "the agency's AI builds the intel network it needs, keeps the equipment for it and "
           "starts it when the game's conditions hold, paying the operatives, equipment, civilian "
           "factories and days the game charges. times: stop after that many finished against the "
-          "target.",
+          "target. states, regions and times only in a plan written before the game starts; while it "
+          "runs the order also keeps the network on the target until you stop that mission.",
           {"type": "object", "properties": {"operation": {"type": "string"}, "target": _TARGET,
                                             "states": _STATES,
                                             "regions": {"type": "array", "items": {"type": "integer"}},
@@ -483,8 +509,290 @@ def _live_branch(tag: str, args: dict) -> str:
     return " ".join(out)
 
 
+# --- the live channel's per-country tables (#413) --------------------------------------------------
+#
+# The game reads common/ai_strategy only at launch, so a live order cannot write a block. The plan
+# install writes every block a live order can switch on, for each country (live_strategy_file):
+# each mission the game's AI runs and each operation the country may run, against each country of
+# the live target table, at each level; each cipher target; each agency upgrade. A block is on
+# while its number is in the country's array ``llmb_esp_more`` or ``llmb_esp_much_more``. The live
+# order only moves that number between the arrays (llm_bridge_esp_set, llm_bridge_spy.txt): the
+# number is computed in the game from the mailbox cells, so each op is one leaf whatever its
+# arguments (the per-country op files are near their 12 MB budget, test_349_mod_static).
+#
+# The number of a steer (steer_number): 100000 + mission * 1000 + target (target 0 is your own
+# country), 200000 + operation * 1000 + target, 300000 + target (decrypt), 301000 + target (decrypt
+# and activate the bonuses), 400000 + upgrade * 1000. mission, operation and upgrade are 1-based
+# rows of LIVE_MISSIONS, LIVE_OPERATIONS and LIVE_UPGRADES; target is the 1-based row of the
+# install's live target table ``ai.targets`` (live_targets).
+
+#: The missions the game's AI runs in 1.20: their scorers (common/scorers/country) name targets.
+#: quiet_network, boost_ideology, control_trade and diplomatic_pressure name none, and "a scorer
+#: has to yield a target or the mission will be ignored", so no order can make them (_mission).
+LIVE_MISSIONS = ("build_intel_network", "counter_intelligence", "propaganda", "root_out_resistance")
+#: Missions whose scorer names only the country itself (target "this").
+SELF_MISSIONS = ("root_out_resistance",)
+#: Missions that also target the country itself (counter_intelligence: faction members, subjects,
+#: the overlord and "this").
+OWN_OK_MISSIONS = ("counter_intelligence", "root_out_resistance")
+#: The operations of 1.20 (common/operations, all DLC), sorted: the live table's rows.
+LIVE_OPERATIONS = (
+    "FRA_coup_in_central_africa", "FRA_coup_in_indochina", "FRA_coup_in_madagascar",
+    "FRA_coup_in_north_africa", "FRA_coup_in_syria", "FRA_coup_in_west_africa",
+    "FRA_instigate_workers_revolution_britain", "FRA_instigate_workers_revolution_germany",
+    "FRA_instigate_workers_revolution_italy", "FRA_instigate_workers_revolution_spain",
+    "bruneval_raid", "capture_tito", "heavy_water_raid", "murder_trotsky", "nuclear_espionage",
+    "operation_SIA_sabotage_indochina_ports", "operation_boost_resistance",
+    "operation_capture_cipher", "operation_collaboration_government", "operation_coordinated_strike",
+    "operation_coup_government", "operation_fake_intel", "operation_infiltrate_armed_forces_airforce",
+    "operation_infiltrate_armed_forces_army", "operation_infiltrate_armed_forces_navy",
+    "operation_infiltrate_civilian", "operation_make_resistance_contacts",
+    "operation_rescue_general", "operation_rescue_operative", "operation_steal_tech_airforce",
+    "operation_steal_tech_army", "operation_steal_tech_civilian", "operation_steal_tech_navy",
+    "operation_targeted_sabotage_industry", "operation_targeted_sabotage_infrastructure",
+    "operation_targeted_sabotage_resources", "operation_warsaw_uprising", "raid_trotskys_villa",
+    "rescue_mussolini",
+)
+#: The agency upgrades of 1.20 (common/intelligence_agency_upgrades), sorted.
+LIVE_UPGRADES = (
+    "upgrade_airforce_department", "upgrade_anti_partisan", "upgrade_army_department",
+    "upgrade_blueprint_stealing", "upgrade_commando_training", "upgrade_crypto_strength",
+    "upgrade_crypto_strength_2", "upgrade_decryption_boost", "upgrade_decryption_boost_2",
+    "upgrade_diplo_training", "upgrade_economy_civilian", "upgrade_form_department",
+    "upgrade_interrogation_techniques", "upgrade_invisible_ink", "upgrade_naval_department",
+    "upgrade_passive_defense", "upgrade_plastic_explosives", "upgrade_portable_radios",
+    "upgrade_psycho_warfare", "upgrade_suicide_pills", "upgrade_training_centers",
+)
+BASE = {"mission": 100000, "operation": 200000, "decrypt": 300000, "activate": 301000,
+        "upgrade": 400000}
+#: level -> the country array whose numbers are on at that level (stop: in neither).
+LIVE_ARRAYS = {"more": "llmb_esp_more", "much_more": "llmb_esp_much_more"}
+#: The mailbox tables the ops read: the install's live target table (mb_ops.live_tables), the
+#: level table agency_branch already brings, and the enum tables of the TABLES_OP op.
+TARGET_TABLE = "ai.targets"
+LEVEL_TABLE = "espionage.agency_branch.level"
+TABLES_OP = "spy_tables"
+#: Order arguments the mailbox's 8 numbers do not carry: refused while the game runs, never dropped.
+PLAN_ONLY_ARGS = ("states", "regions", "times")
+
+
+def live_targets(index) -> tuple[str, ...]:
+    """The live target table ``ai.targets`` of an install for this playset, in its order: what
+    mb_ops.live_tables builds (modgen.DEFAULT_TAGS that exist in the playset, sorted)."""
+    from . import modgen
+
+    every = {str(t).upper() for t in (getattr(index, "tags", None) or ())}
+    return tuple(sorted(t for t in modgen.DEFAULT_TAGS if not every or t in every))
+
+
+def steer_number(kind: str, row: int = 0, target: int = 0) -> int:
+    """The number a live steer puts in the level array (see above)."""
+    if kind in ("decrypt", "activate"):
+        return BASE[kind] + target
+    return BASE[kind] + row * 1000 + target
+
+
+#: The row of build_intel_network: an operation's order also builds the network it needs, as the
+#: plan's block does (``_operation``).
+NETWORK_ROW = LIVE_MISSIONS.index("build_intel_network") + 1
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[{}]|[<>!]?=|[<>]|[^\s{}=<>!]+", text or "")
+
+
+def _parse(tokens: list[str], i: int = 0) -> tuple[list, int]:
+    out: list = []
+    while i < len(tokens) and tokens[i] != "}":
+        key = tokens[i]
+        if i + 2 < len(tokens) and tokens[i + 1] in ("=", "<", ">", "!=", "<=", ">="):
+            if tokens[i + 2] == "{":
+                inner, i = _parse(tokens, i + 3)
+                out.append((key, inner))
+                i += 1
+            else:
+                out.append((key, tokens[i + 2]))
+                i += 3
+        else:
+            i += 1
+    return out, i
+
+
+def _truth(items: list, tag: str, how: str = "AND") -> bool | None:
+    """A tiny trigger evaluator for ``allowed``: tag, original_tag, AND, OR, NOT (NOR), always.
+    Anything else is unknown (None), and an unknown never excludes the operation."""
+    values: list[bool | None] = []
+    for key, value in items:
+        if key in ("tag", "original_tag") and isinstance(value, str):
+            values.append(value.upper() == tag)
+        elif key == "always" and isinstance(value, str):
+            values.append(value == "yes")
+        elif isinstance(value, list) and key in ("AND", "OR", "NOT"):
+            inner = _truth(value, tag, "OR" if key in ("OR", "NOT") else "AND")
+            values.append(None if inner is None else (not inner if key == "NOT" else inner))
+        else:
+            values.append(None)
+    if how == "OR":
+        return True if True in values else (None if None in values else False)
+    return False if False in values else (None if None in values else True)
+
+
+def operation_allowed(op: Operation, tag: str) -> bool:
+    """False only when the operation's ``allowed`` (checked once, at game start) rules ``tag``
+    out for certain (FRA's coups for GER, heavy_water_raid for GER)."""
+    if not op.allowed:
+        return True
+    return _truth(_parse(_tokens(op.allowed))[0], tag.upper()) is not False
+
+
+def operation_targets(op: Operation, targets) -> list[str]:
+    """The targets the operation can be visible against: its ``visible`` ``FROM = { ... }`` blocks
+    (the target's scope), judged per target with the evaluator above. Only a target that is ruled
+    out for certain (FRA's revolution in Britain against anyone but ENG) is left out."""
+    tree = _parse(_tokens(op.visible_full))[0]
+    rules = [value for key, value in tree if key == "FROM" and isinstance(value, list)]
+    if not rules:
+        return list(targets)
+    return [t for t in targets if all(_truth(rule, t) is not False for rule in rules)]
+
+
+def _block(tag: str, name: str, numbers: list[int], level: str, strategies: list[str],
+           until: str = "") -> list[str]:
+    tests = [f"is_in_array = {{ array = {LIVE_ARRAYS[level]} value = {n} }}" for n in numbers]
+    enable = tests[0] if len(tests) == 1 else "OR = { " + " ".join(tests) + " }"
+    return [f"llmb_{tag}_esl_{name}_{level} = {{", f"\tallowed = {{ tag = {tag} }}",
+            f"\tenable = {{ {enable}{' ' + until if until else ''} }}",
+            "\tabort_when_not_enabled = yes",
+            *(f"\tai_strategy = {{ {s} }}" for s in strategies), "}"]
+
+
+def live_strategy_file(index, tag: str) -> str:
+    """``tag``'s live espionage table: every block a live espionage order can switch on."""
+    tag = tag.upper()
+    targets = live_targets(index)
+    cat = catalog(index)
+    own = targets.index(tag) + 1 if tag in targets else None
+    lines = [f"# GENERATED by src/hoi4_harness/espionage.py (live_strategy_file) for {tag}. Do not "
+             "edit by hand.",
+             "# The live channel's espionage orders (#413): a block is on while its number is in "
+             f"{tag}'s array llmb_esp_more or",
+             "# llmb_esp_much_more (llm_bridge_esp_set). Numbers: 100000 + mission*1000 + target, "
+             "200000 + operation*1000 + target,",
+             "# 300000 (+1000 to activate) + target, 400000 + upgrade*1000; target 0 is the country "
+             "itself, else its row in:",
+             "# " + " ".join(f"{i}={t}" for i, t in enumerate(targets, 1)), ""]
+
+    def add(name, numbers, level, strategies, until=""):
+        lines.extend(_block(tag, name, numbers, level, strategies, until))
+        lines.append("")
+
+    for level in LEVELS:
+        for m_row, mission in enumerate(LIVE_MISSIONS, 1):
+            if cat.missions and not cat.missions.get(mission):
+                continue
+            value = VALUES["mission"][level]
+            for t_row, target in [(0, tag)] + list(enumerate(targets, 1)):
+                if target == tag and mission not in OWN_OK_MISSIONS:
+                    continue
+                if target != tag and mission in SELF_MISSIONS:
+                    continue
+                if t_row and t_row == own:
+                    continue                    # the own row is written with row 0 below
+                numbers = [steer_number("mission", m_row, t_row)]
+                if t_row == 0 and own:
+                    numbers.append(steer_number("mission", m_row, own))
+                add(f"m_{mission}_{target}", numbers, level,
+                    [f"type = operative_mission mission = {mission} value = {value} "
+                     f"mission_target = {target}"])
+        for o_row, operation in enumerate(LIVE_OPERATIONS, 1):
+            op = cat.operations.get(operation)
+            if cat.operations and (op is None or not operation_allowed(op, tag)):
+                continue
+            value = VALUES["operation"][level]
+            allowed = set(operation_targets(op, targets)) if op is not None else set(targets)
+            for t_row, target in enumerate(targets, 1):
+                if target == tag or target not in allowed:
+                    continue
+                add(f"o_{operation}_{target}", [steer_number("operation", o_row, t_row)], level,
+                    [f"type = operative_operation operation = {operation} value = {value} "
+                     f"operation_target = {target}"])
+        value = VALUES["decrypt"][level]
+        for t_row, target in enumerate(targets, 1):
+            if target == tag:
+                continue
+            add(f"d_{target}", [steer_number("decrypt", 0, t_row)], level,
+                [f"type = decrypt_target id = {target} value = {value}"],
+                f"NOT = {{ is_fully_decrypted = {target} }}")
+            add(f"a_{target}", [steer_number("activate", 0, t_row)], level,
+                [f"type = decrypt_target id = {target} value = {value}",
+                 f"type = activate_crypto id = {target} value = {value}"],
+                f"NOT = {{ is_active_decryption_bonuses_enabled = {target} }}")
+        base, per = PACE[level]
+        for u_row, upgrade in enumerate(LIVE_UPGRADES, 1):
+            found = cat.upgrades.get(upgrade)
+            if cat.upgrades and found is None:
+                continue
+            branch = found.branch if found else _UPGRADE_BRANCH.get(upgrade)
+            if not branch:
+                continue
+            add(f"u_{upgrade}", [steer_number("upgrade", u_row)], level,
+                [f"type = intelligence_agency_branch_desire_factor id = {branch} "
+                 f"value = {VALUES['branch'][level]}",
+                 f"type = agency_ai_base_num_factories_factor value = {base}",
+                 f"type = agency_ai_per_upgrade_factories_factor value = {per}"],
+                f"NOT = {{ has_done_agency_upgrade = {upgrade} }}")
+    # An operation's equipment is kept for it while any operation steer is on (the plan's block
+    # carries operation_equipment_priority with each operation): any_of over both arrays.
+    lo, hi = BASE["operation"], BASE["decrypt"]
+    ranges = " ".join(
+        f"any_of = {{ array = {array} value = llmb_esp_x check_variable = {{ llmb_esp_x > {lo - 1} }} "
+        f"check_variable = {{ llmb_esp_x < {hi} }} }}" for array in LIVE_ARRAYS.values())
+    lines += [f"llmb_{tag}_esl_operation_equipment = {{", f"\tallowed = {{ tag = {tag} }}",
+              f"\tenable = {{ OR = {{ {ranges} }} }}", "\tabort_when_not_enabled = yes",
+              "\tai_strategy = { type = operation_equipment_priority value = 100 }", "}", ""]
+    return "\n".join(lines)
+
+
+#: upgrade -> branch, for a playset whose upgrades could not be read (1.20's own file).
+_UPGRADE_BRANCH = {
+    **{u: "branch_crypto" for u in ("upgrade_crypto_strength", "upgrade_crypto_strength_2",
+                                    "upgrade_decryption_boost", "upgrade_decryption_boost_2",
+                                    "upgrade_form_department")},
+    **{u: "branch_defense" for u in ("upgrade_anti_partisan", "upgrade_passive_defense")},
+    **{u: "branch_intelligence" for u in ("upgrade_airforce_department", "upgrade_army_department",
+                                          "upgrade_economy_civilian", "upgrade_naval_department")},
+    **{u: "branch_operation" for u in ("upgrade_blueprint_stealing", "upgrade_invisible_ink",
+                                       "upgrade_plastic_explosives", "upgrade_portable_radios",
+                                       "upgrade_suicide_pills")},
+    **{u: "branch_operative" for u in ("upgrade_commando_training", "upgrade_diplo_training",
+                                       "upgrade_interrogation_techniques", "upgrade_psycho_warfare",
+                                       "upgrade_training_centers")},
+}
+
+
+def live_file_for(tag: str) -> str:
+    return f"common/ai_strategy/llmb_{tag.upper()}_espionage_live.txt"
+
+
+def _no_leaf(tag: str, args: dict) -> str:
+    raise ValueError("spy_tables only brings the number tables; it is never posted")
+
+
+def _call(effect: str):
+    def body(tag: str, args: dict) -> str:  # noqa: ARG001 - the effect reads the cells itself
+        return f"{effect} = yes"
+    return body
+
+
+
 def _live_ops():
     from .domain_glue import LiveOp
+
+    def arg(name: str, table: str, optional: bool = False) -> tuple:
+        # (name, table, limit, optional, carry): mb_ops.Arg's fields. Carried: the leaf is the
+        # same for every value and the scripted effect reads the cell (llmb_mb_aN), so each op
+        # is one leaf in the per-country op file, not one per mission x target x level.
+        return (name, table, 0, optional, True)
 
     return [
         LiveOp("recruit_operative", {"count": {"type": "integer", "minimum": 0,
@@ -493,6 +801,28 @@ def _live_ops():
         LiveOp("agency_branch", {"branch": {"type": "string", "enum": list(BRANCHES)},
                                  "level": {"type": "string", "enum": [*LEVELS, STOP]}},
                _live_branch, "weigh an agency branch up for the AI's next upgrades"),
+        LiveOp(TABLES_OP, {"type": "object", "properties": {
+                   "mission": {"type": "string", "enum": list(LIVE_MISSIONS)},
+                   "operation": {"type": "string", "enum": list(LIVE_OPERATIONS)},
+                   "upgrade": {"type": "string", "enum": list(LIVE_UPGRADES)},
+                   "activate": {"type": "boolean"}}, "required": []},
+               _no_leaf, "the number tables the four ops below read; it has no leaf of its own"),
+        LiveOp("spy_mission", (arg("mission", f"espionage.{TABLES_OP}.mission"),
+                               arg("target", TARGET_TABLE, True), arg("level", LEVEL_TABLE, True)),
+               _call("llm_bridge_esp_mission"), "steer the agency's AI onto a mission",
+               order="spy_mission"),
+        LiveOp("spy_operation", (arg("operation", f"espionage.{TABLES_OP}.operation"),
+                                 arg("target", TARGET_TABLE), arg("level", LEVEL_TABLE, True)),
+               _call("llm_bridge_esp_operation"), "steer the agency's AI onto an operation",
+               order="spy_operation"),
+        LiveOp("decrypt_cipher", (arg("target", TARGET_TABLE), arg("level", LEVEL_TABLE, True),
+                                  arg("activate", f"espionage.{TABLES_OP}.activate", True)),
+               _call("llm_bridge_esp_decrypt"), "steer the cryptology department's target",
+               order="decrypt_cipher"),
+        LiveOp("agency_upgrade", (arg("upgrade", f"espionage.{TABLES_OP}.upgrade"),
+                                  arg("level", LEVEL_TABLE, True)),
+               _call("llm_bridge_esp_upgrade"), "steer the agency's AI towards an upgrade",
+               order="agency_upgrade"),
     ]
 
 
@@ -537,8 +867,14 @@ def strategy_file(tag: str, found: list[Steer]) -> str:
 
 @hooks.mod_files
 def mod_files(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
+    """The plan's own steers, and the country's live table (``live_strategy_file``): written with
+    every plan install, since the game reads ai_strategy only at launch and a live order can only
+    switch on a block that is already there."""
     found = steers(plan, tag, index)
-    return {file_for(tag): strategy_file(tag, found)} if found else {}
+    out = {file_for(tag): strategy_file(tag, found)} if found else {}
+    if index is not None and hasattr(index, "playset") and getattr(index, "tags", None):
+        out[live_file_for(tag)] = live_strategy_file(index, tag)
+    return out
 
 
 # --- the save ------------------------------------------------------------------------------------
@@ -777,7 +1113,8 @@ def _overview(ctx, pic: Picture) -> dict:
                          "id=operations / id=upgrades / id=missions: what the playset offers; "
                          "id=<operation or upgrade id>: one in full",
            "orders": "spy_mission, spy_operation, agency_upgrade, decrypt_cipher steer your agency's "
-                     "AI (the game charges the cost); recruiting and founding cannot be ordered"}
+                     "AI (the game charges the cost), live while the game runs; recruit_operative "
+                     "recruits into free slots; founding the agency cannot be ordered"}
     if not pic.agency.get("founded"):
         out["note"] = ("no agency yet: the game's AI founds it (30 days, 5 civilian factories) once "
                        "it has the factories to spare")
