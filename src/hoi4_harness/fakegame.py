@@ -1452,9 +1452,11 @@ class FakeGame:
             elif key in ("add_ideas", "remove_ideas"):
                 (self.ideas.add if key == "add_ideas" else self.ideas.discard)(str(entry.value))
             elif key == "deactivate_advisor":
+                who = str(entry.value)
+                who = (self.index.advisor_character(who) if self.index else None) or who
                 for seated in self.advisors.values():
-                    if str(entry.value) in seated:
-                        seated.remove(str(entry.value))
+                    if who in seated:
+                        seated.remove(who)
                         self.world._advisor_pp_bonus -= 0.15
             elif key == "give_guarantee":
                 self.guaranteed.add(str(entry.value))
@@ -1749,6 +1751,10 @@ class FakeGame:
         s.production.append(ProductionLine(equipment=name, factories=min(wanted, free)))
 
     def _activate_advisor(self, character: str) -> None:
+        # The game's effect takes the role's idea token (effects_documentation.md:640); the seat
+        # holds the character it names (#416). A character id is still accepted here.
+        if self.index:
+            character = self.index.advisor_character(character) or character
         roles = self.index.advisor_roles(character) if self.index else None
         if not roles:
             raise ScriptError(f"Unknown character: {character}")
