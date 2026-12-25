@@ -678,9 +678,12 @@ class _Held:
 
 #: The longest one peek keeps the game running, and what all peeks of a session may spend in any
 #: PEEK_WINDOW_S: a held decision is made for the hour the game stood at, and every game hour a
-#: look costs moves the world on under it (two to three hours a look at the slowest speed).
+#: look costs moves the world on under it. Rig, 25 December: a chat turn's looks took 0.72 s and
+#: 3 game hours at the median; 8 s at speed 3 is 26 game hours.
 PEEK_MAX_S, PEEK_BUDGET_S, PEEK_WINDOW_S = 3.0, 8.0, 300.0
-#: The speed a peek runs the game at (1 to 5).
+#: The speed a peek runs the game at (1 to 5). The mod takes one mailbox op a game hour: at speed
+#: 1 (half a game hour a second) a turn's three looks took 29 s in the rig, at speed 3 (3.24) 0.95 s,
+#: for the same game hours.
 PEEK_SPEED = 3
 
 
@@ -689,7 +692,7 @@ class ClockPeek(ClockHold):
 
     The mod's mailbox runs on the game's hourly pulse, so on a paused game a live look is never
     answered; in rehearsal 9 the clock was held 86% of the time and nearly every question a
-    person asked found it so. ``open()`` runs the game at the slowest speed, ``shut()`` pauses
+    person asked found it so. ``open()`` runs the game at ``speed``, ``shut()`` pauses
     it again; between the two a look gets the hours it needs (one for the channel to see the
     clock move, one for the mod to run it). ``open()`` is False, and nothing is touched, when
     the game is not paused by a hold of this session (a person's clock, the game's own pause, a
