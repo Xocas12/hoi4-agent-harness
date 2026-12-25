@@ -2620,6 +2620,11 @@ def build_parser() -> argparse.ArgumentParser:
     common(doctor)
     doctor.set_defaults(func=cmd_doctor)
 
+    # The platform layer's own commands (``platform``, and the probes of docs/platforms.md).
+    from .plat import commands as plat_commands
+
+    plat_commands.register(sub)
+
     actions = sub.add_parser("actions", help="list the action catalog")
     actions.add_argument("--json", action="store_true")
     actions.set_defaults(func=cmd_actions)

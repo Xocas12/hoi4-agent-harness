@@ -1308,11 +1308,11 @@ class Responder:
                 from .world_public import country_names as read_names
 
                 raw = read_names(game_dir)
-            parties = getattr(self, "_parties", None)
+            parties = getattr(self, "_history_parties", None)
             if parties is None:
                 parties = world_news.history_parties(game_dir)
                 if game_dir is not None:
-                    self._parties = parties
+                    self._history_parties = parties
             names = world_news.tag_names(raw or {}, parties, public)
         except Exception as exc:  # noqa: BLE001 - a name is a help, never a blocker
             self._log(f"responder {self.tag}: country names: {type(exc).__name__}: {exc}")
