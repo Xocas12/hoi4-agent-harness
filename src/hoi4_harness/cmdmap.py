@@ -407,6 +407,58 @@ def post_recipe(data: bytes, commands: tuple[str, ...] = ()) -> dict:
     }
 
 
+def _factory_size(img: Image, rva: int, opnew: int) -> int | None:
+    """The object size a zero-argument factory allocates: ``mov ecx, <size>; call operator_new``
+    in its first bytes. ``None`` when ``rva`` is not such a function (a constructor)."""
+    o = img.off(rva)
+    if o is None:
+        return None
+    head = img.data[o:o + 24]
+    for k in range(len(head) - 9):
+        if head[k] == _MOV_ECX_IMM and head[k + 5] == 0xE8 \
+                and rva + k + 10 + struct.unpack_from("<i", head, k + 6)[0] == opnew:
+            return struct.unpack_from("<I", head, k + 1)[0]
+    return None
+
+
+def check_layouts(data: bytes, layouts: dict) -> list[str]:
+    """What in ``layouts`` (``cmd_layouts.json``) no longer matches the image ``data``, in words;
+    empty when all of it does. Per command: the class exists, ``ctor_rva`` and ``factory_rva`` are
+    functions that build that class, and ``size`` is what the class's factory allocates. Read-only,
+    and it says nothing about the argument layouts, which only a post in the rig can confirm."""
+    img = read_image(data)
+    out: list[str] = []
+    want = (layouts.get("image") or {}).get("pe_timestamp")
+    if want != img.timestamp:
+        return [f"the layouts are for PE timestamp {want}, the image has {img.timestamp}"]
+    full = command_map(data)
+    tva, tvs, tro, trs = img.sections[".text"]
+    text = img.data[tro:tro + min(tvs, trs)]
+    opnew = _operator_new(img, {n: set(c["builders"]) for n, c in full["classes"].items()}, text, tva)
+    for name, lay in sorted((layouts.get("commands") or {}).items()):
+        cls = full["classes"].get(name)
+        if cls is None:
+            out.append(f"{name}: no such command class in the image")
+            continue
+        builders = set(cls["builders"])
+        sizes = {b: _factory_size(img, b, opnew) for b in builders} if opnew is not None else {}
+        factories = {b: n for b, n in sizes.items() if n is not None}
+        for key in ("ctor_rva", "factory_rva"):
+            if key not in lay:
+                continue
+            rva = int(lay[key], 16)
+            if rva not in builders:
+                out.append(f"{name}: {key} {rva:#x} does not build the class "
+                           f"(builders: {', '.join(hex(b) for b in sorted(builders))})")
+            elif (key == "factory_rva") != (rva in factories):
+                out.append(f"{name}: {key} {rva:#x} is {'not ' if key == 'factory_rva' else ''}"
+                           "a zero-argument factory")
+        if factories and int(lay.get("size", -1)) not in set(factories.values()):
+            out.append(f"{name}: size {lay.get('size')} is not what its factory allocates "
+                       f"({', '.join(str(n) for n in sorted(set(factories.values())))})")
+    return out
+
+
 def loaded_timestamp(head: bytes) -> int | None:
     """The PE timestamp in the first bytes of a loaded image, or None when they are not one."""
     if len(head) < 0x40 or head[:2] != b"MZ":

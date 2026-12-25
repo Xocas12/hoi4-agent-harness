@@ -113,7 +113,9 @@ Highest value first, each gated behind its own area flag (opt-in; the AI keeps t
    reload, and three production orders read back from later saves; the engine's own validity check
    refuses invalid orders (`guard=1`). How a command is built and posted is in
    `mod/command_dll/README.md`; the evidence is on #479 and #502.
-3. **Battle plans and army/division orders** — *designed*: the `COrder*` and `CMove*` family.
+3. **Battle plans and army/division orders** — *designed*, layouts read (#528): the `COrder*` and
+   `CMove*` family. `docs/unit-commands.md` has each command's object, constructor and handles
+   (all static, none posted yet), and recipe v3 carries the ones v2 could not.
 4. **Exact timing and game speed** — *designed*: `CSetGameSpeedCommand`, and timing as "post at this
    tick".
 5. **The cannot-do rows** — *designed* or *not possible*, one section each below.

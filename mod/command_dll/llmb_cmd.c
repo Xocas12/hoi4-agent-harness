@@ -15,7 +15,8 @@
  * with `session_post(sink, command, false)` where sink = (*singleton)->vtbl[sink_off](). The
  * generic AI wrapper is NOT used: it dereferences a posting-country reference the DLL does not
  * have. A recipe therefore says, per argument, whether it is an immediate value, the local user's
- * name, or a pointer into the recipe's own blob (a small struct the constructor reads by reference).
+ * name, or a pointer into the recipe's own blob (a small struct the constructor reads by reference:
+ * a production line, or a division, whose {type, id} the unit commands read at +0x18).
  *
  * Before posting, the DLL asks the command itself whether it is valid - the virtual the game's AI
  * wrapper calls (vtable +LLMB_VALID_VTABLE_OFFSET), e.g. "the production line exists and amount >=
@@ -27,6 +28,8 @@
  * blob holds up to eight field writes (uint16 offset, uint8 width 1/2/4, pad, uint32 value) - the
  * same fields a received command would carry. This reaches commands whose constructor takes more
  * than four arguments or live objects (CSelectEventOptionCommand, CPassPeaceConferenceCommand).
+ * Recipe v3 (#528) adds appends to the command's own arrays (the divisions of an order, the
+ * provinces of a path), through the array's allocator as the game's code does it.
  */
 #include <windows.h>
 #include <d3d11.h>
@@ -85,18 +88,61 @@ static int signatures_match(void) {
                   "local_user");
 }
 
-/* --- the recipe the pipe carries (cmdchannel._RECIPE, 128 bytes) -------------------------------- */
+/* --- the recipe the pipe carries --------------------------------------------------------------- */
+/* Two wire forms, told apart by the message length and the magic. v2 (cmdchannel._RECIPE, 128
+ * bytes): four arguments, a 64-byte blob. v3 (cmdchannel._RECIPE3, 256 bytes, #528): twelve
+ * arguments (CMoveCommand's constructor takes nine) and a 120-byte blob; in factory mode its
+ * entries may also append to a command's arrays. Both become one cmd_t; cmdchannel sends v2
+ * whenever the recipe fits it. */
 enum { ARG_IMM = 0, ARG_USER = 1, ARG_BLOB = 2 };
 enum { FLAG_FORCED = 1, FLAG_FACTORY = 2 };
-#define RECIPE_MAGIC 0x324d4c4cu   /* "LLM2" */
+enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
+#define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
+#define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
+#define MAX_ARGS 12
+#define MAX_BLOB 120
 typedef struct {
     uint32_t magic, seq, ctor_rva, size, argc, flags;
     uint8_t kind[4];
     uint32_t pad;
     uint64_t arg[4];
     uint8_t blob[64];
-} recipe_t;
-_Static_assert(sizeof(recipe_t) == 128, "recipe_t must match cmdchannel._RECIPE (128 bytes)");
+} recipe2_t;
+typedef struct {
+    uint32_t magic, seq, ctor_rva, size, argc, flags;
+    uint8_t kind[MAX_ARGS];
+    uint32_t pad;
+    uint64_t arg[MAX_ARGS];
+    uint8_t blob[MAX_BLOB];
+} recipe3_t;
+_Static_assert(sizeof(recipe2_t) == 128, "recipe2_t must match cmdchannel._RECIPE (128 bytes)");
+_Static_assert(sizeof(recipe3_t) == 256, "recipe3_t must match cmdchannel._RECIPE3 (256 bytes)");
+/* What post_command works on: a v3 recipe plus how much of it the sender filled. */
+typedef struct {
+    recipe3_t r;
+    uint32_t max_args, blob_len;    /* 4 and 64 for a v2 message, 12 and 120 for v3 */
+    uint32_t wire;                  /* 2 or 3; 0: a message of neither size */
+} cmd_t;
+
+/* A pipe message as a cmd_t. A length or magic that is neither form gives wire 0, which
+ * post_command refuses by name. */
+static void decode(const uint8_t *buf, DWORD got, cmd_t *c) {
+    memset(c, 0, sizeof *c);
+    if (got == sizeof(recipe2_t) && ((const recipe2_t *)buf)->magic == RECIPE2_MAGIC) {
+        const recipe2_t *v2 = (const recipe2_t *)buf;
+        c->r.magic = v2->magic; c->r.seq = v2->seq; c->r.ctor_rva = v2->ctor_rva;
+        c->r.size = v2->size; c->r.argc = v2->argc; c->r.flags = v2->flags;
+        memcpy(c->r.kind, v2->kind, sizeof v2->kind);
+        memcpy(c->r.arg, v2->arg, sizeof v2->arg);
+        memcpy(c->r.blob, v2->blob, sizeof v2->blob);
+        c->max_args = 4; c->blob_len = sizeof v2->blob; c->wire = 2;
+    } else if (got == sizeof(recipe3_t) && ((const recipe3_t *)buf)->magic == RECIPE3_MAGIC) {
+        memcpy(&c->r, buf, sizeof c->r);
+        c->max_args = MAX_ARGS; c->blob_len = MAX_BLOB; c->wire = 3;
+    } else if (got >= 8) {
+        memcpy(&c->r, buf, 8);      /* magic and seq, for the refusal line */
+    }
+}
 
 /* The local user's name, as the UI reads it: local_user(*game)+0x40, an MSVC std::string. */
 static const void *local_user_name(void) {
@@ -114,13 +160,56 @@ static void *command_sink(void) {
     return (*(get_sink_t **)singleton)[LLMB_SINK_VTABLE_OFFSET / 8](singleton);
 }
 
-/* Apply factory-mode field writes; 0 when one is out of bounds. */
-static int apply_fields(void *obj, const recipe_t *r) {
-    for (int i = 0; i < 8; i++) {
+/* The game's growable array, as its constructors and the commands' own code use it: the header
+ * sits inside the object, the buffer comes from the header's allocator (vtable +8: allocate(bytes,
+ * alignment 4), +0x10: free(pointer)). */
+typedef struct { void *data; int32_t cap; int32_t count; void *alloc; } garray_t;
+typedef void *(*galloc_t)(void *alloc, uint64_t bytes, uint32_t align);
+typedef void (*gfree_t)(void *alloc, void *p);
+
+/* Append one element the way the game's own code does: grow through the array's allocator when
+ * full, then store. 0 when the header does not look like an array the factory just made. */
+static int array_append(garray_t *a, const void *elem, uint32_t width) {
+    if (!a->alloc || a->count < 0 || a->cap < a->count || a->cap > (1 << 20)
+        || (a->data == NULL) != (a->cap == 0)) return 0;
+    if (a->count == a->cap) {
+        int32_t cap = a->cap * 2 > a->count + 4 ? a->cap * 2 : a->count + 4;
+        void **vt = *(void ***)a->alloc;
+        void *grown = ((galloc_t)vt[1])(a->alloc, (uint64_t)cap * width, 4);
+        if (!grown) return 0;
+        if (a->data) {
+            memcpy(grown, a->data, (size_t)a->count * width);
+            ((gfree_t)vt[2])(a->alloc, a->data);
+        }
+        a->data = grown; a->cap = cap;
+    }
+    memcpy((char *)a->data + (size_t)a->count * width, elem, width);
+    a->count++;
+    return 1;
+}
+
+/* Apply factory-mode entries: field writes (width 1/2/4) and, in v3, array appends. 0 when one
+ * is out of bounds or malformed. */
+static int apply_fields(void *obj, const cmd_t *c) {
+    const recipe3_t *r = &c->r;
+    uint32_t n = c->blob_len / 8;
+    for (uint32_t i = 0; i < n; i++) {
         const uint8_t *e = r->blob + 8 * i;
         uint16_t off = (uint16_t)(e[0] | e[1] << 8); uint8_t w = e[2];
         uint32_t v; memcpy(&v, e + 4, 4);
         if (w == 0) continue;
+        if (w == OP_APPEND4 || w == OP_APPEND8) {
+            uint64_t elem = v;
+            if (c->wire != 3 || off < 0x28 || off + sizeof(garray_t) > r->size) return 0;
+            if (w == OP_APPEND8) {      /* the high half is the next entry */
+                const uint8_t *h = e + 8; uint32_t hi;
+                if (++i >= n || h[2] != OP_HIGH || (uint16_t)(h[0] | h[1] << 8) != off) return 0;
+                memcpy(&hi, h + 4, 4); elem |= (uint64_t)hi << 32;
+            }
+            if (!array_append((garray_t *)((char *)obj + off), &elem, w == OP_APPEND8 ? 8 : 4))
+                return 0;
+            continue;
+        }
         if ((w != 1 && w != 2 && w != 4) || off < 0x28 || off + w > r->size) return 0;
         memcpy((char *)obj + off, &v, w);
     }
@@ -130,9 +219,10 @@ static int apply_fields(void *obj, const recipe_t *r) {
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
-static void post_command(recipe_t *r) {
+static void post_command(cmd_t *c) {
+    recipe3_t *r = &c->r;
     LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
-    if (r->magic != RECIPE_MAGIC || r->argc > 4 || r->size < 0x28 || r->size > 0x1000
+    if (c->wire == 0 || r->argc > c->max_args || r->size < 0x28 || r->size > 0x1000
         || r->ctor_rva < g_text_lo || r->ctor_rva >= g_text_hi) {
         logf("LLMB|v5|dll|refused|seq=%u|malformed recipe (magic 0x%x ctor 0x%x size %u argc %u)",
              r->seq, r->magic, r->ctor_rva, r->size, r->argc);
@@ -145,29 +235,33 @@ static void post_command(recipe_t *r) {
     if (r->flags & FLAG_FACTORY) {
         obj = ((factory_t)RVA(r->ctor_rva))();
         if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|factory returned null", r->seq); return; }
-        if (!apply_fields(obj, r)) {
+        if (!apply_fields(obj, c)) {
             (*(dtor_t **)obj)[0](obj, 1);
             logf("LLMB|v5|dll|refused|seq=%u|field write out of bounds", r->seq);
             return;
         }
     } else {
-        uint64_t a[4] = {0, 0, 0, 0};
+        uint64_t a[MAX_ARGS] = {0};
         for (uint32_t i = 0; i < r->argc; i++) {
             if (r->kind[i] == ARG_IMM) a[i] = r->arg[i];
             else if (r->kind[i] == ARG_USER) {
                 const void *name = local_user_name();
                 if (!name) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
                 a[i] = (uint64_t)(uintptr_t)name;
-            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= sizeof r->blob - 16) {
+            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= c->blob_len - (c->wire == 3 ? 32 : 16)) {
+                /* v3: the largest struct a constructor reads is a unit, 32 bytes */
                 a[i] = (uint64_t)(uintptr_t)(r->blob + r->arg[i]);
             } else { logf("LLMB|v5|dll|refused|seq=%u|bad arg %u", r->seq, i); return; }
         }
         obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
         if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|operator_new null", r->seq); return; }
         memset(obj, 0, r->size);
-        /* ctor(obj, a0, a1, a2, a3) - Microsoft x64: rcx=obj, rdx/r8/r9 then the stack. */
-        typedef void *(*ctor4_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t);
-        ((ctor4_t)RVA(r->ctor_rva))(obj, a[0], a[1], a[2], a[3]);
+        /* ctor(obj, a0..a11) - Microsoft x64: rcx=obj, rdx/r8/r9, then the stack in order. The
+         * caller owns the stack arguments, so passing more than the constructor reads is safe. */
+        typedef void *(*ctor_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+        ((ctor_t)RVA(r->ctor_rva))(obj, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9],
+                                   a[10], a[11]);
     }
     /* The command's own validity check, as the AI wrapper asks it; no means the engine refused. */
     valid_t valid = (*(valid_t **)obj)[LLMB_VALID_VTABLE_OFFSET / 8];
@@ -195,7 +289,7 @@ static HANDLE g_pipe = INVALID_HANDLE_VALUE;
 typedef HRESULT (STDMETHODCALLTYPE *present_t)(IDXGISwapChain *, UINT, UINT);
 static present_t g_present_orig;
 #define QCAP 1024
-static recipe_t g_q[QCAP];
+static cmd_t g_q[QCAP];
 static volatile LONG g_qhead, g_qtail;
 static CRITICAL_SECTION g_qlock;
 
@@ -206,11 +300,13 @@ static DWORD WINAPI pipe_thread(LPVOID unused) {
             DisconnectNamedPipe(g_pipe);    /* e.g. ERROR_NO_DATA: a client came and went */
             Sleep(50); continue;
         }
-        recipe_t r; DWORD got;
-        while (ReadFile(g_pipe, &r, sizeof r, &got, NULL) && got == sizeof r) {
+        uint8_t buf[sizeof(recipe3_t)]; DWORD got; cmd_t c;
+        /* One message per command; a message longer than v3 fails the read and ends the session. */
+        while (ReadFile(g_pipe, buf, sizeof buf, &got, NULL) && got > 0) {
+            decode(buf, got, &c);
             EnterCriticalSection(&g_qlock);
-            if (g_qtail - g_qhead < QCAP) g_q[g_qtail++ % QCAP] = r;
-            else logf("LLMB|v5|dll|refused|seq=%u|queue full", r.seq);
+            if (g_qtail - g_qhead < QCAP) g_q[g_qtail++ % QCAP] = c;
+            else logf("LLMB|v5|dll|refused|seq=%u|queue full", c.r.seq);
             LeaveCriticalSection(&g_qlock);
         }
         DisconnectNamedPipe(g_pipe);
@@ -219,13 +315,13 @@ static DWORD WINAPI pipe_thread(LPVOID unused) {
 
 static void drain_queue(void) {
     for (int n = 0; n < 64; n++) {            /* at most 64 commands a frame */
-        recipe_t r;
+        cmd_t c;
         EnterCriticalSection(&g_qlock);
         int have = g_qhead < g_qtail;
-        if (have) r = g_q[g_qhead++ % QCAP];
+        if (have) c = g_q[g_qhead++ % QCAP];
         LeaveCriticalSection(&g_qlock);
         if (!have) return;
-        post_command(&r);
+        post_command(&c);
     }
 }
 
@@ -293,6 +389,8 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     if (g_pipe == INVALID_HANDLE_VALUE) { logf("could not create %s; doing nothing", pipe); return 0; }
     if (install_present_hook()) { logf("could not install the present hook; doing nothing"); return 0; }
     CreateThread(NULL, 0, pipe_thread, NULL, 0, NULL);
+    /* Before the ready line, so a reader that waits for ready has seen it (cmdchannel.DllLog). */
+    logf("llmb_cmd recipe v3 (pid %lu)", GetCurrentProcessId());
     logf("llmb_cmd ready: signatures matched, pipe %s", pipe);
     return 0;
 }

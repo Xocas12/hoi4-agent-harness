@@ -42,6 +42,11 @@ The UI's way, read off the executable and confirmed in the rig (P2, 1.20.2.1):
    at +8). **Factory mode** (`Recipe.from_factory`): the command's zero-argument factory, the one the
    network layer uses, then up to eight field writes past the CCommand base, for commands whose
    constructor takes more than four arguments or live objects.
+   **Recipe v3** (#528, 256 bytes): up to twelve constructor arguments (the fifth onward on the
+   stack; `CMoveCommand` takes nine), and factory entries that append to the command's own arrays
+   (the divisions of an order, the provinces of a path) through the array's allocator. A recipe
+   that fits v2 is still sent as v2, so an older DLL keeps working. `docs/unit-commands.md` has
+   the unit and order layouts.
 2. **Ask the command.** The vtable slot the AI wrapper calls first (`+0x48`): "is this order valid
    now" (for a production order: the line exists and the amount is >= -1). No means the engine
    refused; the DLL destroys it and acks `posted=0|guard=1`.

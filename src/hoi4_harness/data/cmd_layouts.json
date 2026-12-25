@@ -1,5 +1,5 @@
 {
-  "about": "Argument layouts of hoi4.exe command constructors for llmb_cmd.dll (#479, #502). status 'confirmed' = posted in the rig and the effect read back from a later save; 'static' = read from the disassembly (and at most checked by the command's own validity check), effect not read back. cmdchannel.recipe_for() builds a Recipe from a confirmed entry and refuses the rest unless asked. An object id in memory is {type, id} (the type first), the reverse of the save's id={ id=N type=M }.",
+  "about": "Argument layouts of hoi4.exe command constructors for llmb_cmd.dll (#479, #502). status 'confirmed' = posted in the rig and the effect read back from a later save; 'static' = read from the disassembly (and at most checked by the command's own validity check), effect not read back. cmdchannel.recipe_for() builds a Recipe from a confirmed entry and refuses the rest unless asked. A layout with mode 'factory' is built through the command's zero-argument factory with field writes and array appends (recipe v3, #528), for constructors that take live objects; its args describe the constructor for the record. posted_by is the command map's attribution (ai: the game's AI posts it for a country). An object id in memory is {type, id} (the type first), the reverse of the save's id={ id=N type=M }.",
   "image": {
     "version": "1.20.2.1",
     "pe_timestamp": 1797266916
@@ -135,7 +135,7 @@
     },
     "CDiplomaticActionCommand": {
       "ctor_rva": "0x1187440",
-      "size": 136,
+      "size": 48,
       "args": [
         {
           "name": "action",
@@ -145,7 +145,461 @@
       ],
       "effect": "sends a diplomatic action",
       "status": "static",
-      "evidence": "two-stage construction; recipe v2 cannot build the inner action yet"
+      "evidence": "two-stage construction; recipe v2 cannot build the inner action yet. The command object is 48 bytes (its factory 0x118f660 allocates 0x30); 136 is the inner action built at 0x11e6539, which an earlier version of this entry gave as the size (#528)"
+    },
+    "CStrategicRedeploymentCommand": {
+      "ctor_rva": "0x1400760",
+      "size": 80,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "unit",
+          "kind": "blob",
+          "struct": "<24xII",
+          "fields": [
+            "unit_type",
+            "unit_id"
+          ],
+          "note": "a division (CArmy, a CUnit): the constructor reads only its {type, id} at +0x18, the save's division id={ id type }"
+        },
+        {
+          "name": "province",
+          "kind": "imm",
+          "note": "r8d -> +0x40, the destination province"
+        },
+        {
+          "name": "replace",
+          "kind": "imm",
+          "default": 1,
+          "note": "r9b -> +0x44: 1 replaces the division's orders, 0 queues after them (the UI passes not-shift)"
+        },
+        {
+          "name": "kind",
+          "kind": "imm",
+          "default": 2,
+          "note": "first stack argument -> +0x48; the UI and the AI both pass 2"
+        }
+      ],
+      "effect": "sends one division by strategic redeployment to a province (CUnitStrategicMoveAction, id 0x364a, at +0x28)",
+      "status": "static",
+      "evidence": "ctor 0x1400760 -> action ctor 0x12c8900: [rdx+0x18] -> +0x38, r8d -> +0x40, r9b -> +0x44, [rsp+0x60] -> +0x48. UI site 0x15739d7 (unit, province, !shift, 2). Fits recipe v2. Not posted. The command map attributes it to the AI only; the UI site is in the right-click function all the same"
+    },
+    "CMoveCommand": {
+      "ctor_rva": "0x13ff3a0",
+      "size": 136,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "unit",
+          "kind": "blob",
+          "struct": "<24xII",
+          "fields": [
+            "unit_type",
+            "unit_id"
+          ],
+          "note": "a division (CArmy, a CUnit): the constructor reads only its {type, id} at +0x18, the save's division id={ id type }"
+        },
+        {
+          "name": "province",
+          "kind": "imm",
+          "note": "r8d: the first province of the path array at +0x40"
+        },
+        {
+          "name": "replace",
+          "kind": "imm",
+          "default": 1,
+          "note": "r9b -> +0x78: 1 replaces the division's orders, 0 queues (the UI passes not-shift, the AI 1)"
+        },
+        {
+          "name": "kind",
+          "kind": "imm",
+          "default": 2,
+          "note": "stack 1 -> +0x80; the UI and the AI both pass 2 (the factory's default is 1)"
+        },
+        {
+          "name": "flag_84",
+          "kind": "imm",
+          "default": 0,
+          "note": "stack 2 -> +0x84; the UI passes 1, the AI 0"
+        },
+        {
+          "name": "flag_79",
+          "kind": "imm",
+          "default": 0,
+          "note": "stack 3 -> +0x79, read by the validity check; 0 at both sites"
+        },
+        {
+          "name": "flag_7d",
+          "kind": "imm",
+          "default": 0,
+          "note": "stack 4 -> +0x7d; the UI computes it, the AI passes 0"
+        },
+        {
+          "name": "flag_7b",
+          "kind": "imm",
+          "default": 0,
+          "note": "stack 5 -> +0x7b; the UI computes it, the AI passes 0"
+        },
+        {
+          "name": "flag_7c",
+          "kind": "imm",
+          "default": 0,
+          "note": "stack 6 -> +0x7c, read by the validity check; 0 at both sites"
+        }
+      ],
+      "effect": "marches one division to a province (CUnitMoveAction, id 0x3648, at +0x28); the defaults are the AI's call at 0x1ae8a7c",
+      "status": "static",
+      "evidence": "ctor 0x13ff3a0 -> action ctor 0x12c85c0 (ten arguments; the ninth, +0x7a, is always 0). Validity (action vtable +0x50, 0x12c9c50): the handle resolves, the path is not empty, and the unit's own can-move check passes for each province. Nine arguments: recipe v3. Not posted"
+    },
+    "CSupportAttackCommand": {
+      "ctor_rva": "0x14007c0",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [
+        {
+          "name": "unit",
+          "kind": "blob",
+          "struct": "<24xII",
+          "fields": [
+            "unit_type",
+            "unit_id"
+          ],
+          "note": "a division (CArmy, a CUnit): the constructor reads only its {type, id} at +0x18, the save's division id={ id type }"
+        },
+        {
+          "name": "province",
+          "kind": "imm",
+          "note": "r8d -> +0x30: the province of the battle to support"
+        }
+      ],
+      "effect": "one division supports an attack on a province (the UI's ctrl+right-click)",
+      "status": "static",
+      "evidence": "ctor 0x14007c0: [rdx+0x18] -> +0x28, r8d -> +0x30. UI site 0x157454a. Validity 0x140aa50 refuses a handle that does not resolve ('unit was null'). UI-posted only. Not posted"
+    },
+    "CCancelMovementCommand": {
+      "ctor_rva": "0x13fea10",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "unit",
+          "kind": "blob",
+          "struct": "<24xII",
+          "fields": [
+            "unit_type",
+            "unit_id"
+          ],
+          "note": "a division (CArmy, a CUnit): the constructor reads only its {type, id} at +0x18, the save's division id={ id type }"
+        },
+        {
+          "name": "flag",
+          "kind": "imm",
+          "default": 0,
+          "note": "r8b -> +0x40; the site at 0x150b053 passes 0"
+        }
+      ],
+      "effect": "stops one division's movement (the handle goes into the array at +0x28)",
+      "status": "static",
+      "evidence": "ctor 0x13fea10 (the single-unit form; 0x13fe7a0 takes an array). Not posted"
+    },
+    "COrderUnassignCommand": {
+      "ctor_rva": "0x18d36a0",
+      "size": 80,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "unit",
+          "kind": "blob",
+          "struct": "<24xII",
+          "fields": [
+            "unit_type",
+            "unit_id"
+          ],
+          "note": "a division (CArmy, a CUnit): the constructor reads only its {type, id} at +0x18, the save's division id={ id type }"
+        },
+        {
+          "name": "order",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "order_type",
+            "order_id"
+          ],
+          "note": "a plan (COrderInstance): its {type, id} at +8. The save writes instance_id only; the type half is not settled statically (#528 clause 6)"
+        },
+        {
+          "name": "flag_48",
+          "kind": "imm",
+          "default": 1,
+          "note": "r9b -> +0x48; the site at 0x10fb0e3 passes 1 (the factory's default too)"
+        },
+        {
+          "name": "flag_49",
+          "kind": "imm",
+          "default": 0,
+          "note": "first stack argument -> +0x49; 0 at that site"
+        }
+      ],
+      "effect": "takes one division off a plan",
+      "status": "static",
+      "evidence": "ctor 0x18d36a0: [rdx+0x18] appended to the array at +0x28, [r8+8] -> +0x40. Not posted; the plan's handle is the open point"
+    },
+    "COrderExecuteCommand": {
+      "ctor_rva": "0x18d0f40",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "order",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "order_type",
+            "order_id"
+          ],
+          "note": "a plan (COrderInstance): its {type, id} at +8. The save writes instance_id only; the type half is not settled statically (#528 clause 6)"
+        },
+        {
+          "name": "value",
+          "kind": "imm",
+          "default": 0,
+          "note": "r8d -> +0x30; 0 at the site 0xfd490b"
+        },
+        {
+          "name": "flag_34",
+          "kind": "imm",
+          "default": 1,
+          "note": "r9b -> +0x34 (factory default 1)"
+        },
+        {
+          "name": "flag_35",
+          "kind": "imm",
+          "default": 0,
+          "note": "first stack argument -> +0x35"
+        }
+      ],
+      "effect": "starts or stops the execution of a plan",
+      "status": "static",
+      "evidence": "ctor 0x18d0f40: [rdx+8] -> +0x28. Not posted; which flag is execute and which is stop is not settled"
+    },
+    "CSetOrderGroupExecutionTypeCommand": {
+      "ctor_rva": "0x18d4050",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "group",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "group_type",
+            "group_id"
+          ],
+          "note": "an army (COrdersGroup): its {type, id} at +8, the save's orders_group id={ id type }"
+        },
+        {
+          "name": "execution",
+          "kind": "imm",
+          "note": "r8d -> +0x30: 0 careful, 1 balanced, 2 rush (the save's execution_type)"
+        }
+      ],
+      "effect": "sets how an army executes its plans (the three buttons above the army)",
+      "status": "static",
+      "evidence": "ctor 0x18d4050: [rdx+8] -> +0x28, r8d -> +0x30. Fits recipe v2. Not posted"
+    },
+    "COrderGroupCommand": {
+      "mode": "factory",
+      "factory_rva": "0x18d8430",
+      "ctor_rva": "0x18d1260",
+      "size": 96,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "units",
+          "kind": "ptr_object",
+          "note": "an array of CUnit pointers"
+        },
+        {
+          "name": "group",
+          "kind": "ptr_object",
+          "note": "the COrdersGroup"
+        },
+        {
+          "name": "parent",
+          "kind": "ptr_object",
+          "note": "0 at the site 0x10f611a"
+        }
+      ],
+      "fields": [
+        {
+          "name": "mode",
+          "offset": "0x28",
+          "width": 1,
+          "default": 0
+        },
+        {
+          "name": "group_type",
+          "offset": "0x48",
+          "width": 4
+        },
+        {
+          "name": "group_id",
+          "offset": "0x4c",
+          "width": 4
+        }
+      ],
+      "appends": [
+        {
+          "name": "units",
+          "offset": "0x30",
+          "fields": [
+            "unit_type",
+            "unit_id"
+          ]
+        }
+      ],
+      "effect": "puts divisions into an army (how a division changes army, and so front)",
+      "status": "static",
+      "evidence": "ctor 0x18d1260 stores the group's {type, id} at +0x48 and, through 0x18e8b00, the handle of every unit that passes the unit's own check into the array at +0x30; the object carries handles only, so the factory (0x18d8430) plus those fields is what a received command holds. +0x50 takes the third argument's handle when there is one (0 at the site 0x10f611a, the form this layout gives) and +0x58 stays null; three more constructors were not read. Not posted"
+    },
+    "COrderAssignCommand": {
+      "mode": "factory",
+      "factory_rva": "0x18d8000",
+      "ctor_rva": "0x18cf8e0",
+      "size": 80,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "unit",
+          "kind": "ptr_object",
+          "note": "a pointer to the unit's 8-byte handle"
+        },
+        {
+          "name": "order",
+          "kind": "ptr_object",
+          "note": "the live COrderInstance: the constructor calls the unit's own check with it"
+        },
+        {
+          "name": "value",
+          "kind": "imm"
+        }
+      ],
+      "fields": [
+        {
+          "name": "order_type",
+          "offset": "0x40",
+          "width": 4
+        },
+        {
+          "name": "order_id",
+          "offset": "0x44",
+          "width": 4
+        },
+        {
+          "name": "value",
+          "offset": "0x48",
+          "width": 4,
+          "default": 0
+        },
+        {
+          "name": "flag_4c",
+          "offset": "0x4c",
+          "width": 1,
+          "default": 0
+        }
+      ],
+      "appends": [
+        {
+          "name": "units",
+          "offset": "0x28",
+          "fields": [
+            "unit_type",
+            "unit_id"
+          ]
+        }
+      ],
+      "effect": "assigns divisions to a plan",
+      "status": "static",
+      "evidence": "four constructors (0x18cf8e0, 0x18cfb50, 0x18cfe10, 0x18d00e0), each taking the live plan object; the object carries the units' handles at +0x28 and the plan's at +0x40. Not posted; the plan's handle is the open point"
+    },
+    "CMassMoveCommand": {
+      "mode": "factory",
+      "factory_rva": "0x14036a0",
+      "ctor_rva": "0x13fee00",
+      "size": 96,
+      "posted_by": [
+        "ai"
+      ],
+      "args": [
+        {
+          "name": "units",
+          "kind": "ptr_object",
+          "note": "an array of CUnit pointers"
+        },
+        {
+          "name": "path",
+          "kind": "ptr_object",
+          "note": "an array of province ids"
+        },
+        {
+          "name": "kind",
+          "kind": "imm"
+        }
+      ],
+      "fields": [
+        {
+          "name": "kind",
+          "offset": "0x58",
+          "width": 4,
+          "default": 3
+        }
+      ],
+      "appends": [
+        {
+          "name": "path",
+          "offset": "0x28",
+          "fields": [
+            "province"
+          ]
+        },
+        {
+          "name": "units",
+          "offset": "0x40",
+          "fields": [
+            "unit_type",
+            "unit_id"
+          ]
+        }
+      ],
+      "effect": "marches several divisions along one path",
+      "status": "static",
+      "evidence": "ctor 0x13fee00: the path array copied to +0x28, the units' handles to +0x40 (0x11d1dd0), r9d -> +0x58 (3 at the site 0x2c376c; the factory's default is 1). Not posted"
     }
   }
 }
