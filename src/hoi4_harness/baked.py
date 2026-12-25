@@ -2044,8 +2044,11 @@ def merge_rules(rules: list, changed: list, drop) -> list:
     end) and the ``drop`` ids taken out."""
     gone = {str(d) for d in drop} if isinstance(drop, list) else set()
     news = {str(r.get("id")): r for r in changed if isinstance(r, dict) and r.get("id")}
-    out = [news.pop(str(r.get("id")), r) for r in rules
-           if isinstance(r, dict) and str(r.get("id")) not in gone]
+    from .plan_readback import carry_done
+
+    # #516: a replaced rule keeps what its earlier version put in force (the game still holds it)
+    out = [carry_done(r, news.pop(str(r.get("id")))) if str(r.get("id")) in news else r
+           for r in rules if isinstance(r, dict) and str(r.get("id")) not in gone]
     out += [r for r in changed if isinstance(r, dict)
             and (not r.get("id") or str(r.get("id")) in news) and str(r.get("id")) not in gone]
     return out

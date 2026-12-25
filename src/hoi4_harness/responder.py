@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import alerts as alerts_mod
-from . import baked, chat_facts, goal_review, surrender, tools, war_ledger, world_news
+from . import baked, chat_facts, goal_review, plan_readback, surrender, tools, war_ledger, world_news
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import (
     PLAYER_MAX_CHARS,
@@ -632,6 +632,7 @@ class Responder:
                                         say_fn=self._check_say, live=live_fn, log=self._log,
                                         channel_on=live, rule_check=check,
                                         review_fn=self._review_tool)
+        self.chat_host.controls_fn = self.plan_host.controls_fn = self._controls     # #516
         self.servers: list = []
         configs: dict[str, Path | None] = {"chat": None, "plan": None}
         if mcp:
@@ -922,6 +923,7 @@ class Responder:
         try:
             rules = [dict(r) for r in self.plan.get("rules") or [] if isinstance(r, dict)]
             changed = False
+            date = self._order_date()
             for update in updates:
                 if update[0] == "settled":
                     _kind, item_id, rid, out = update
@@ -932,6 +934,9 @@ class Responder:
                             continue
                         changed = True
                         if out.channel in ("live", "superseded"):
+                            # #516: what went live leaves ``do`` (a relaunch must not run it
+                            # again) and is kept, with the date and the ack, in ``done``.
+                            plan_readback.record(rule, hit, [out] * len(hit), date)
                             rest = [o for o in do if o not in hit]
                             if rest:
                                 rule["do"] = rest
@@ -967,6 +972,7 @@ class Responder:
                         for rule in rules:
                             if str(rule.get("id")) == rid:
                                 changed = True
+                                plan_readback.record(rule, orders, results, date)
                                 if left:
                                     rule["do"] = left
                                     rule.pop("delivered", None)
@@ -1037,6 +1043,8 @@ class Responder:
                     # plan is then logged (deliver.jsonl and the console) like any other.
                     kept, results = baked.deliver_rule(self.delivery, rule)
                     report += [f"rule {rid}: {r.text}" for r in results]
+                    if isinstance(kept, dict):
+                        plan_readback.record(kept, rule.get("do") or [], results, self._order_date())
                     rules.append(kept)
                 elif live_rules is not None:
                     hidden = [o.get("name") for o in rule.get("do") or []
@@ -1087,6 +1095,20 @@ class Responder:
 
     def _date(self) -> str | None:
         return getattr(self.news, "date", None)
+
+    def _order_date(self) -> str | None:
+        """The game date an order went live (#516): the log's newest stamp, else the tick's."""
+        try:
+            return self._now_date()
+        except Exception:  # noqa: BLE001 - a responder built without its log or chat (tests)
+            return getattr(getattr(self, "news", None), "date", None)
+
+    def _controls(self, state: int) -> bool | None:
+        """Whether the country holds ``state`` now, from the perception path's control lines:
+        False when it held it and lost it, None when no line said (#516)."""
+        perception = getattr(self, "perception", None)
+        fn = getattr(perception, "controls", None)
+        return fn(state) if callable(fn) else None
 
     def _game_log(self):
         return getattr(self.news, "path", None)

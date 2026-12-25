@@ -1,0 +1,154 @@
+"""The orders a plan rule has put in force, kept on the rule and read back (#516).
+
+An order that goes live leaves the rule's ``do`` list, so a relaunch does not run it a second
+time (baked.deliver_rule, responder.apply_live_updates). Rehearsal 8 showed the cost: the stored
+plan kept only the last order of each rule under a ``why`` that no longer matched it
+(``production: why "Rifle stockpile empty..." -> convoy 5``), the model could not see which holds,
+reserves and production targets it had set, and it re-sent one rule 8 times.
+
+Each delivered order is now kept on its rule in ``done``: its name, arguments, the game date it
+went live and the game's ack. compile_plan never reads ``done``, so nothing runs twice. A later
+order of the same kind on the same target (the same name and arguments but for its level, count,
+weight or posture) replaces the older entry: the game holds the latest one. When the model
+replaces a rule (the same id), what the old version put in force is carried over
+(:func:`carry_done`), since the game still holds it.
+
+:func:`rule_lines` is the plan tool's view: one line per rule, then one line per order in force
+and per order still waiting, with the order's key arguments, and a flag on an order aimed at a
+state the country held and has since lost (``controls(state)`` is False at the time of the check).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterable
+
+#: Orders kept per rule (the newest).
+DONE_KEPT = 12
+#: Arguments that set how much, not what: two orders differing only here are the same order.
+AMOUNT_KEYS = frozenset({"level", "factories", "weight", "count", "order", "posture", "on",
+                         "activate", "priority", "value", "amount"})
+#: Arguments that name a state.
+STATE_KEYS = ("state", "states")
+#: Longest ack and why kept.
+ACK_CHARS = 90
+WHY_CHARS = 90
+
+
+def _identity(order: dict) -> str:
+    args = order.get("arguments") or {}
+    keep = {k: v for k, v in args.items() if k not in AMOUNT_KEYS} if isinstance(args, dict) else args
+    return f"{order.get('name')}|{json.dumps(keep, sort_keys=True, default=str)}"
+
+
+def _short(text: str, limit: int) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit - 3].rstrip() + "..."
+
+
+def record(rule: dict, orders: Iterable[dict], results: Iterable[object], date: str | None) -> int:
+    """Keep each order whose result went live (``channel`` live) in ``rule["done"]`` with ``date``
+    and its ack. A ``superseded`` order was dropped from the live queue for a newer one of the same
+    kind and never ran: not kept. Returns how many were kept."""
+    done = [d for d in rule.get("done") or [] if isinstance(d, dict)]
+    kept = 0
+    for order, result in zip(orders, results, strict=False):
+        channel = getattr(result, "channel", None)
+        if not isinstance(order, dict) or channel != "live":
+            continue
+        entry = {"name": order.get("name"), "arguments": order.get("arguments") or {},
+                 "at": date or "?", "ack": _short(getattr(result, "text", "") or channel, ACK_CHARS)}
+        ident = _identity(entry)
+        done = [d for d in done if _identity(d) != ident] + [entry]
+        kept += 1
+    if kept:
+        rule["done"] = done[-DONE_KEPT:]
+    return kept
+
+
+def carry_done(old: dict | None, new: dict) -> dict:
+    """``new`` (a replacement of the rule ``old``) with what ``old`` put in force before what
+    ``new`` did itself: the game still holds those orders, unless a newer one replaced it."""
+    before = [d for d in (old or {}).get("done") or [] if isinstance(d, dict)] \
+        if isinstance(old, dict) else []
+    if not before:
+        return new
+    mine = [d for d in new.get("done") or [] if isinstance(d, dict)]
+    taken = {_identity(d) for d in mine}
+    return {**new, "done": ([d for d in before if _identity(d) not in taken] + mine)[-DONE_KEPT:]}
+
+
+def _states(order: dict) -> list[int]:
+    args = order.get("arguments") or {}
+    if not isinstance(args, dict):
+        return []
+    out = []
+    for key in STATE_KEYS:
+        value = args.get(key)
+        for item in value if isinstance(value, list) else [value]:
+            try:
+                out.append(int(str(item).strip()))
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def order_text(order: dict) -> str:
+    """``production_target equipment=anti_tank_equipment factories=3``: the name and its scalar
+    arguments."""
+    args = order.get("arguments") or {}
+    bits = [str(order.get("name"))]
+    if isinstance(args, dict):
+        for key, value in args.items():
+            if isinstance(value, (str, int, float, bool)):
+                bits.append(f"{key}={value}")
+            elif isinstance(value, list) and all(isinstance(v, (str, int, float)) for v in value):
+                bits.append(f"{key}={','.join(str(v) for v in value[:6])}"
+                            + ("..." if len(value) > 6 else ""))
+    return _short(" ".join(bits), 110)
+
+
+def _lost(order: dict, controls: Callable[[int], bool | None] | None) -> list[int]:
+    if controls is None:
+        return []
+    out = []
+    for state in _states(order):
+        try:
+            if controls(state) is False:
+                out.append(state)
+        except Exception:  # noqa: BLE001 - a failed lookup flags nothing
+            continue
+    return out
+
+
+def _flag(order: dict, controls) -> str:
+    lost = _lost(order, controls)
+    if not lost:
+        return ""
+    many = "s" if len(lost) > 1 else ""
+    return f" !! state{many} {', '.join(map(str, lost))} no longer yours"
+
+
+def rule_lines(rule: dict, controls: Callable[[int], bool | None] | None = None,
+               mark: str = "") -> list[str]:
+    """The plan tool's lines for one rule: its head, the orders in force, the orders waiting."""
+    rid = str(rule.get("id"))
+    every = f" every {rule['every_weeks']} weeks" if rule.get("every_weeks") else ""
+    why = f" -- why: {_short(rule['why'], WHY_CHARS)}" if rule.get("why") else ""
+    head = f"- {rid}{mark}: when {json.dumps(rule.get('when', {'always': True}))}{every}{why}"
+    lines = [head]
+    for entry in rule.get("done") or []:
+        if isinstance(entry, dict):
+            lines.append(f"    in force: {order_text(entry)} (delivered {entry.get('at', '?')}; "
+                         f"{entry.get('ack', '')}){_flag(entry, controls)}")
+    if rule.get("delivered") != "live":
+        for order in rule.get("do") or []:
+            if isinstance(order, dict):
+                where = ("queued" if order.get("queued") else
+                         "held live, fires when the condition holds" if rule.get("live") else
+                         "in the plan")
+                lines.append(f"    {where}: {order_text(order)}{_flag(order, controls)}")
+    elif not rule.get("done"):
+        orders = ", ".join(order_text(o) for o in rule.get("do") or [] if isinstance(o, dict))
+        lines.append(f"    delivered live (no record of when): {orders}")
+    return lines
