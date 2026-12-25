@@ -983,7 +983,8 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
     # game was started from; the desk does not ask while neither is known
     focus_state = decisions.GameFocus(
         tag, getattr(watch, "focus_state", None), (Path(user) / "save games") if user else None,
-        lambda: W.CAMPAIGN.loaded() if W.CAMPAIGN is not None else None, log=say)
+        lambda: W.CAMPAIGN.loaded() if W.CAMPAIGN is not None else None, log=say,
+        slack=lambda: W.CAMPAIGN.start_slack() if W.CAMPAIGN is not None else W.RELOAD_SLACK_DAYS)
     look = getattr(sight, "lookup", None)
 
     def context() -> str:

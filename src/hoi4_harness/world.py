@@ -2068,6 +2068,8 @@ class Campaign:
         self._offset = 0
         self._last: tuple[int, ...] | None = None
         self._loaded: str | None = None
+        #: how many times the log's date went back after its first line: loads inside the session
+        self._reloads = 0
         self._lock = threading.Lock()
 
     def loaded(self) -> str | None:
@@ -2081,10 +2083,10 @@ class Campaign:
             except OSError:
                 return None
             if stat.st_mtime < self.started:
-                self._offset, self._last, self._loaded = 0, None, None
+                self._offset, self._last, self._loaded, self._reloads = 0, None, None, 0
                 return None
             if stat.st_size < self._offset:            # the game rewrote the log: a new launch
-                self._offset, self._last, self._loaded = 0, None, None
+                self._offset, self._last, self._loaded, self._reloads = 0, None, None, 0
             try:
                 with open(self.log_path, "rb") as fh:
                     fh.seek(self._offset)
@@ -2097,9 +2099,19 @@ class Campaign:
                 day = (int(y), int(m), int(d))
                 if self._last is None or day < self._last:
                     # The first line of the log, or the date went back: a save was loaded.
+                    self._reloads += self._last is not None
                     self._loaded = f"{day[0]:04d}-{day[1]:02d}-{day[2]:02d}"
                 self._last = day
             return self._loaded
+
+    def start_slack(self) -> int:
+        """How many days before the load day a save written before the session may be dated and
+        still be the save it was loaded from (#558): RELOAD_SLACK_DAYS for the load the session
+        started from, 0 once the session has loaded again. A later load may be of a save the
+        readers cannot see (binary, or past the newest few files); a pre-session save a day or two
+        before it is then likely the start save of the timeline that was left."""
+        self.loaded()
+        return RELOAD_SLACK_DAYS if self._reloads == 0 else 0
 
     def holds(self, first: str | None, last: str | None) -> bool | None:
         """Whether something written before the session and covering game dates ``first`` to
@@ -2150,8 +2162,13 @@ def end_campaign() -> None:
     CAMPAIGN = None
 
 
-def _same_day(a: str | None, b: str | None) -> bool:
-    return bool(a and b) and _date_key(a)[:3] == _date_key(b)[:3]
+def started_from(saved: str | None, loaded: str | None, slack: int = RELOAD_SLACK_DAYS) -> bool:
+    """Whether a save dated ``saved`` can be the save the game was loaded from when the log's
+    first date of that load is ``loaded``: the same day, or up to ``slack`` days before it (the
+    mod's first line of a load can come a day or two after the save's date: rehearsal 9 loaded a
+    1939-08-15 save and logged 08-16 first, #558). Never a save dated after the load."""
+    gap = _days(saved, loaded) if saved and loaded else None
+    return gap is not None and 0 <= gap <= slack
 
 
 def fits(saved: str | None, mtime: float | None, game_date: str | None,
@@ -2160,14 +2177,16 @@ def fits(saved: str | None, mtime: float | None, game_date: str | None,
     running campaign.
 
     With a session (``campaign``): a save written before the session began is only this game's
-    when its date is the date the log shows the game was loaded at ("Continue" / "Load"), and it
-    may not be dated after the log's date at all. A save written during the session may run up to
-    LOG_LAG_DAYS ahead of the log (the log's date moves on a telemetry tick). Without a session
-    only the date bounds apply. Either way not more than STALE_DAYS before the game's date."""
+    when it is the save the game was loaded from ("Continue" / "Load"): dated the day the log
+    shows the load at, or up to RELOAD_SLACK_DAYS before it for the load the session started from
+    (Campaign.start_slack: after a later load, the day itself), and never after the log's date.
+    A save written during the session may run up to LOG_LAG_DAYS ahead of the log (the log's
+    date moves on a telemetry tick). Without a session only the date bounds apply. Either way
+    not more than STALE_DAYS before the game's date."""
     fresh = True
     if campaign is not None:
         fresh = mtime is not None and mtime >= campaign.started
-        if not fresh and not _same_day(saved, campaign.loaded()):
+        if not fresh and not started_from(saved, campaign.loaded(), campaign.start_slack()):
             return False
     if game_date and saved:
         gap = _days(saved, game_date)
@@ -2189,12 +2208,15 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
                 campaign: Campaign | None = None) -> Path | None:
     """The newest text save that belongs to this moment of this campaign: written last, and
     fits() the game's date and the running session (``campaign``, by default CAMPAIGN), and
-    (when known) the same player."""
+    (when known) the same player. A save written during the session always comes first; of the
+    saves written before it that may be the one the game was loaded from, the one dated nearest
+    the load day (an exact-day save over one two days older, whatever was written last)."""
     if save_dir is None or not Path(save_dir).is_dir():
         return None
     from .adapters.savegame import save_files
 
     campaign = campaign if campaign is not None else CAMPAIGN
+    start: tuple[int, Path] | None = None
     for path, mtime in save_files(Path(save_dir))[:6]:
         head = _head(path)
         if head is None or not head.startswith("HOI4txt"):
@@ -2207,8 +2229,12 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
                 continue
         if not fits(saved, mtime, game_date, campaign):
             continue
-        return path
-    return None
+        if campaign is None or (mtime is not None and mtime >= campaign.started):
+            return path
+        gap = _days(saved, campaign.loaded()) or 0          # fits(): 0..RELOAD_SLACK_DAYS
+        if start is None or gap < start[0]:
+            start = (gap, path)
+    return start[1] if start is not None else None
 
 
 def _days(a: str, b: str) -> int | None:
