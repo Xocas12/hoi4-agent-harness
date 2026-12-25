@@ -220,3 +220,40 @@ def test_575_g_old_world_blues_ncr():
     assert "Bookmark text (the country-select screen):" in ncr
     assert "[NCR_presidential_declarations]" in ncr or "[NCR_anti_corruption_campaigns]" in ncr
     assert len(ncr) <= situation.SITUATION_MAX
+
+
+# --- review 12-25: the walker's edges --------------------------------------------------------------
+
+
+def _reached(script: str, tag: str = "GER") -> dict[str, tuple[bool, bool]]:
+    from hoi4_harness.modcontext import script as S
+
+    hits: list = []
+    situation._fired(S.parse(script), tag, {"GER", "ITA", "POL", "FIN"}, None, {}, hits)
+    return {ident: (named, cond) for _k, ident, named, cond, _d in hits}
+
+
+def test_575_c_else_chains_scope_triggers_chances_and_scope_changes():
+    # an else after a branch ruled out for the tag is certain; after one naming it, never
+    got = _reached("if = { limit = { tag = ITA } country_event = ita.1 } else = { country_event = gen.1 }")
+    assert got == {"gen.1": (False, False)}
+    assert _reached("if = { limit = { tag = GER } country_event = g.1 } else = { country_event = o.1 }") \
+        == {"g.1": (True, False)}
+    # a tag test inside a scope trigger is about another country
+    assert _reached("every_country = { limit = { any_neighbor_country = { tag = GER } } "
+                    "country_event = nb.1 }") == {}
+    # a chance, and one random country, are conditions
+    assert _reached("random = { chance = 10 country_event = r.1 }") == {}
+    assert _reached("random = { chance = 10 GER = { country_event = r.2 } }") == {"r.2": (True, True)}
+    assert _reached("random_country = { country_event = x.1 }") == {}
+    # another country's scope that picks this one again
+    assert _reached("POL = { every_country = { limit = { tag = GER } country_event = p.1 } }") \
+        == {"p.1": (True, False)}
+    assert _reached("POL = { country_event = p.2 news_event = p.3 }") == {"p.3": (False, False)}
+
+
+def test_575_f_an_unknown_tag_reads_as_nothing_and_a_missing_year_says_so(tmp_path):
+    vanilla = _vanilla_index(tmp_path)
+    assert situation.situation_text(vanilla, "QQQ", "1936") == ""
+    when, _book, note = situation.start_bookmark(vanilla, "1962")
+    assert when == (1936, 1, 1) and note.startswith("inferred: the playset has no bookmark in 1962")

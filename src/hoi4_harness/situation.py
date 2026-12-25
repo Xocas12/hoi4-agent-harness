@@ -170,17 +170,20 @@ def start_bookmark(index, start: str | None = "1936") -> tuple[tuple[int, int, i
         books = [(d, b) for b in bookmarks(index) if (d := _date_key(b.get("date"))) is not None]
     except Exception:  # noqa: BLE001 - no bookmarks read: the asked date stands
         books = []
+    asked = _date_text(when)
     if key not in START_DATES and re.fullmatch(r"\d{3,4}", key):
         in_year = sorted((d, n) for n, (d, _b) in enumerate(books) if d[0] == int(key))
-        if in_year:
-            when = in_year[0][0]
+        when, asked = (in_year[0][0], _date_text(in_year[0][0])) if in_year else (None, f"in {key}")
     on_date = [b for d, b in books if d == when]
-    if on_date or not books:
+    if when is not None and (on_date or not books):
         return when, (on_date[0] if on_date else None), ""
+    if not books:
+        return START_DATES["1936"], None, f"inferred: the playset has no bookmark {asked}, so 1936.1.1 stands"
     default = [(d, b) for d, b in books if str(b.get("default") or "").strip('"') == "yes"]
     date, book = default[0] if default else min(books, key=lambda db: db[0])
     how = "the bookmark marked default" if default else "the earliest bookmark"
-    return date, book, (f"inferred: the playset has no bookmark on {_date_text(when)}, so the start "
+    on = asked if asked.startswith("in ") else f"on {asked}"
+    return date, book, (f"inferred: the playset has no bookmark {on}, so the start "
                         f"is {how}, {_date_text(date)}")
 
 
@@ -329,7 +332,9 @@ def _names_tag(nodes, tag: str) -> bool:
     for key, _op, value in nodes:
         if key in ("tag", "original_tag") and value == tag:
             return True
-        if key not in ("NOT",) and isinstance(value, list) and _names_tag(value, tag):
+        # only logic blocks: a tag test inside a scope trigger (any_neighbor_country) is about
+        # another country
+        if key in ("OR", "AND", "hidden_trigger") and isinstance(value, list) and _names_tag(value, tag):
             return True
     return False
 
@@ -369,60 +374,72 @@ def _delay(value) -> float:
 
 
 def _fired(nodes, tag: str, tags: set[str], dlcs, effects: dict, out: list, named: bool = False,
-           cond: bool = False, depth: int = 0, seen: frozenset = frozenset()) -> None:
-    """Collect ``(kind, id, named, conditional)`` for the events ``nodes`` fire that reach
-    ``tag``: a news event always (every country sees it), a country event when no condition
-    rules ``tag`` out and either a tag scope or tag test names it or nothing conditions it.
-    Scripted effects are followed a few levels down."""
+           cond: bool = False, depth: int = 0, seen: frozenset = frozenset(), away: bool = False) -> None:
+    """Collect ``(kind, id, named, conditional, delay)`` for the events ``nodes`` fire that reach
+    ``tag``: a news event always (every country sees it), a country event when the scope it runs
+    in can be ``tag`` (``away``: another country's scope, or one ruled out) and either a tag scope
+    or tag test names it or nothing conditions it. Scripted effects are followed a few levels
+    down."""
     from .modcontext import script as S
 
     if depth > 6:
         return
+    chain: list[str] = []           # the verdicts of the if / else_if chain before an else
     for key, _op, value in nodes:
         if key in ("news_event", "country_event"):
             ident = _event_id(value)
-            if ident and (key == "news_event" or named or not cond):
+            if ident and (key == "news_event" or (not away and (named or not cond))):
                 out.append((key, ident, named, cond, _delay(value)))
             continue
         if key == "events" and isinstance(value, list):     # an on_action's own event list
-            out += [("country_event", e, named, cond, 0.0) for e in S.bare(value) if not cond or named]
+            if not away:
+                out += [("country_event", e, named, cond, 0.0) for e in S.bare(value) if not cond or named]
             continue
         if isinstance(value, str):
             if value == "yes" and key in effects and key not in seen and depth < 4:
-                _fired(effects[key], tag, tags, dlcs, effects, out, named, cond, depth + 1, seen | {key})
+                _fired(effects[key], tag, tags, dlcs, effects, out, named, cond, depth + 1, seen | {key},
+                       away)
             continue
         if not isinstance(value, list) or key is None:
             continue
+        if key not in _CONDITIONS and key not in _ELSE:
+            chain = []
         if key in tags:                                     # GER = { ... }
-            if key == tag:
-                _fired(value, tag, tags, dlcs, effects, out, True, cond, depth + 1, seen)
-            else:
-                out += _news(value, tag, tags, dlcs, effects, named, cond, depth, seen)
+            _fired(value, tag, tags, dlcs, effects, out, named or key == tag, cond, depth + 1, seen,
+                   key != tag)
             continue
-        if key == "random_list":                            # each branch is a chance
-            _fired([n for _k, _o, v in value if isinstance(v, list) for n in v], tag, tags, dlcs,
-                   effects, out, named, True, depth + 1, seen)
+        if key in ("random_list", "random"):                # a chance
+            inner = [n for _k, _o, v in value if isinstance(v, list) for n in v] \
+                if key == "random_list" else value
+            _fired(inner, tag, tags, dlcs, effects, out, named, True, depth + 1, seen, away)
             continue
         if key in _COUNTRY_SCOPES or key in _CONDITIONS:
             reach = _reach(S.block(value, "limit"), tag, dlcs)
+            if key == "if":
+                chain = []
+            if key in _CONDITIONS:
+                chain.append(reach)
             inner = [n for n in value if n[0] != "limit"]
-            if reach == "out":
-                out += _news(inner, tag, tags, dlcs, effects, named, True, depth, seen)
+            picks_one = key.startswith("random_")           # one random country, maybe this one
+            _fired(inner, tag, tags, dlcs, effects, out, named or reach == "named",
+                   cond or reach == "cond" or picks_one, depth + 1, seen,
+                   # a country scope picks countries anew; a condition stays where it is
+                   reach == "out" or (away and key in _CONDITIONS))
+            continue
+        if key in _ELSE:
+            # runs when every branch before it failed: certain for this country when each was
+            # ruled out, impossible when one named it, a condition otherwise
+            if chain and all(r == "out" for r in chain):
+                _fired(value, tag, tags, dlcs, effects, out, named, cond, depth + 1, seen, away)
             else:
-                _fired(inner, tag, tags, dlcs, effects, out, named or reach == "named",
-                       cond or reach == "cond", depth + 1, seen)
+                _fired(value, tag, tags, dlcs, effects, out, named, True, depth + 1, seen,
+                       away or any(r in ("named", "all") for r in chain))
+            chain = []
             continue
-        if key in _ELSE or _OTHER_SCOPES.match(key):
-            out += _news(value, tag, tags, dlcs, effects, named, True, depth, seen)
+        if _OTHER_SCOPES.match(key):
+            _fired(value, tag, tags, dlcs, effects, out, named, True, depth + 1, seen, True)
             continue
-        _fired(value, tag, tags, dlcs, effects, out, named, cond, depth + 1, seen)
-
-
-def _news(nodes, tag, tags, dlcs, effects, named, cond, depth, seen) -> list:
-    """Only the news events of a block that does not reach ``tag``: news is shown to everyone."""
-    hits: list = []
-    _fired(nodes, tag, tags, dlcs, effects, hits, named, cond, depth + 1, seen)
-    return [h for h in hits if h[0] == "news_event"]
+        _fired(value, tag, tags, dlcs, effects, out, named, cond, depth + 1, seen, away)
 
 
 def intro_events(index, tag: str, start: tuple[int, int, int]) -> list[tuple[str, str, str]]:
@@ -659,6 +676,7 @@ def situation_text(index, tag: str, start: str | None = "1936", world_read: bool
     if start_note:
         lines.append(f"Start date {_date_text(when)} ({start_note}).")
     lines += _guarded(_mods_lines, index, book, loc)
+    frame = len(lines)              # the lines above say nothing about this country
     try:
         entry, versions = bookmark_entry(index, tag, when)
     except Exception:  # noqa: BLE001
@@ -733,6 +751,8 @@ def situation_text(index, tag: str, start: str | None = "1936", world_read: bool
         lines.append(f"Events written for {tag} that can fire on their own (inferred from their "
                      "triggers; when they fire depends on them, open the event view for one): "
                      + "; ".join(events))
+    if len(lines) == frame:         # nothing about the country could be read (an unknown tag)
+        return ""
     lines += _guarded(_category_lines, index, tag, loc)
     lines += _guarded(_gui_lines, index, tag, loc)
     lines += _guarded(_bop_lines, index, tag, when, loc)
@@ -740,4 +760,4 @@ def situation_text(index, tag: str, start: str | None = "1936", world_read: bool
     lines.append("The world (wars, factions, neighbours): "
                  + ("the start save's world, below." if world_read else
                     "no start save was read, so only what the files above say."))
-    return "\n".join(_fit(lines, SITUATION_MAX)) if len(lines) > 2 else ""
+    return "\n".join(_fit(lines, SITUATION_MAX))
