@@ -86,7 +86,8 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 #: A generated op with more leaves than this is refused (the file would be huge). The front order
 #: over every state of 1.20 is 10.8k leaves since #349 added exploit and careful; the shared
-#: state-scoped bodies keep each leaf small, and the 12 MB budget per country is tested.
+#: state-scoped bodies keep each leaf small, and the per-country size budget is tested
+#: (test_349_mod_static.OP_FILE_BUDGET).
 MAX_LEAVES = 16000
 #: The largest argument a post may carry. The cells are int64 at the calibrated scale (100000,
 #: memchannel.encode), so the cell itself holds far more; 2,000,000 is a policy limit that keeps
@@ -649,12 +650,14 @@ def _check(var: str, op: str, value: int) -> str:
     return f"check_variable = {{ {var} {op} {value} }}"
 
 
-MAX_INDENT = 3
-
-
-def tree(var: str, leaves: Sequence[tuple[int, str]], indent: str = "\t") -> list[str]:
+def tree(var: str, leaves: Sequence[tuple[int, str]], indent: str = "") -> list[str]:
     """A balanced if/else tree over the integer values of ``var``: ``leaves`` sorted by value.
-    About log2(n) comparisons per post instead of n."""
+    About log2(n) comparisons per post instead of n.
+
+    No indentation: the game's parser reads braces, not whitespace, and the leading tabs of a
+    tree 12 levels deep were 2.1 MB of GER's 12 MB op file (#438). ``indent`` is kept for a
+    caller that wants it on the tree's own lines; leaf rows are written without leading
+    whitespace."""
     leaves = sorted(leaves, key=lambda pair: pair[0])
     if not leaves:
         return []
@@ -663,19 +666,16 @@ def tree(var: str, leaves: Sequence[tuple[int, str]], indent: str = "\t") -> lis
         for i, (value, body) in enumerate(leaves):
             word = "if" if i == 0 else "else_if"
             out.append(f"{indent}{word} = {{ limit = {{ {_check(var, '=', value)} }}")
-            out += [f"{indent}\t{row}" for row in body.splitlines() if row.strip()]
+            out += [row.lstrip() for row in body.splitlines() if row.strip()]
             out.append(f"{indent}}}")
         return out
     mid = len(leaves) // 2
     pivot = leaves[mid][0]
-    # Indentation stops at MAX_INDENT tabs: a tree 12 levels deep inside another indented every
-    # leaf row by 20+ tabs, a fifth of an 11 MB file (#349).
-    deeper = indent + "\t" if len(indent) < MAX_INDENT else indent
     return [f"{indent}if = {{ limit = {{ {_check(var, '<', pivot)} }}",
-            *tree(var, leaves[:mid], deeper),
+            *tree(var, leaves[:mid], indent),
             f"{indent}}}",
             f"{indent}else = {{",
-            *tree(var, leaves[mid:], deeper),
+            *tree(var, leaves[mid:], indent),
             f"{indent}}}"]
 
 
@@ -800,12 +800,16 @@ def _arg_slot(op: LiveOp, name: str) -> int:
 
 def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | None = None,
             max_leaves: int = MAX_LEAVES, domains: dict | None = None,
-            subs: dict[str, str] | None = None) -> list[str]:
+            subs: dict[str, str] | None = None,
+            grid: dict[tuple[int, ...], str | None] | None = None) -> list[str]:
     """The script for one op in ``tag``'s scope: nested trees over its branching arguments.
 
     ``domains``: ids an id table gets leaves for (``{"province": [...]}``), instead of the
     table's own; ``states`` is ``domains["state"]``. ``subs``: when given, a state-scoped body is
-    written once as a scripted effect (collected here: inner text -> effect name) and called."""
+    written once as a scripted effect (collected here: inner text -> effect name) and called.
+    ``grid``: when given, filled with every leaf built, keyed by the branching arguments' numbers
+    in slot order (None where the compiler refused): what a post with those numbers must run
+    (the equivalence test walks the dispatch against it)."""
     branch = [(i, a) for i, a in enumerate(op.args_schema)
               if a.name != op.repeat and a.table != VALUE_TABLE and not a.carry]
     carried = [(i, a) for i, a in enumerate(op.args_schema) if a.carry]
@@ -829,6 +833,9 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
     if size > 4 * max_leaves:
         raise OpError(f"{op.name}: {size} leaves is more than {max_leaves}")
     made = [0]
+    #: every leaf built, by its branch arguments' numbers (None: the compiler refused it)
+    grid = {} if grid is None else grid
+    path: list[int] = []
 
     def build(level: int, chosen: dict) -> str | None:
         if level == len(branch):
@@ -841,6 +848,7 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
                 made[0] += 1
                 if made[0] > max_leaves:
                     raise OpError(f"{op.name}: more than {max_leaves} leaves")
+            grid[tuple(path)] = got
             return got
         i, arg = branch[level]
         leaves = []
@@ -849,22 +857,123 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
                 chosen.pop(arg.name, None)
             else:
                 chosen[arg.name] = tables.value(arg.table, number)
+            path.append(number)
             got = build(level + 1, chosen)
+            path.pop()
             if got:
                 leaves.append((number, got))
         chosen.pop(arg.name, None)
         return "\n".join(tree(f"llmb_mb_a{i}", leaves, "")) if leaves else None
 
-    return (build(0, {}) or "").splitlines()
+    nested = (build(0, {}) or "").splitlines()
+    if len(branch) == 2:
+        seq = sequence_tree(grid, (f"llmb_mb_a{branch[0][0]}", f"llmb_mb_a{branch[1][0]}"))
+        if seq is not None and len("\n".join(seq)) < len("\n".join(nested)):
+            return seq
+    return nested
+
+
+def branch_slots(op: LiveOp) -> tuple[int, ...]:
+    """The a-cells of the arguments the dispatch branches on, in order (op_tree's ``grid`` keys)."""
+    return tuple(i for i, a in enumerate(op.args_schema)
+                 if a.name != op.repeat and a.table != VALUE_TABLE and not a.carry)
+
+
+def _balanced(lines: Sequence[str]) -> bool:
+    depth = 0
+    for line in lines:
+        for ch in line:
+            depth += 1 if ch == "{" else -1 if ch == "}" else 0
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _common_suffix(bodies: list[list[str]]) -> int:
+    n = min(len(b) for b in bodies)
+    k = 0
+    while k < n and all(b[-1 - k] == bodies[0][-1 - k] for b in bodies):
+        k += 1
+    return k
+
+
+def _split(grid: dict[tuple[int, int], list[str]], xs: list[int], ys: list[int],
+           key) -> tuple[dict[int, list[str]], dict[int, list[str]]] | None:
+    """``body(x, y) == head[x] + tail[y]`` for every x, y, or None. ``key(x, y)`` is the grid key."""
+    tails = {}
+    for y in ys:
+        bodies = [grid[key(x, y)] for x in xs]
+        k = _common_suffix(bodies)
+        if k == 0:
+            return None
+        tails[y] = bodies[0][len(bodies[0]) - k:]
+    heads = {}
+    for x in xs:
+        y0 = ys[0]
+        body = grid[key(x, y0)]
+        heads[x] = body[:len(body) - len(tails[y0])]
+        if not heads[x]:
+            return None
+    for x in xs:
+        for y in ys:
+            if grid[key(x, y)] != heads[x] + tails[y]:
+                return None
+    pieces = [*heads.values(), *tails.values()]
+    if not all(_balanced(p) and not p[0].lstrip().startswith("else") for p in pieces):
+        return None
+    return heads, tails
+
+
+def sequence_tree(grid: dict[tuple[int, int], str | None], names: tuple[str, str]) -> list[str] | None:
+    """Two trees in sequence instead of their product, when the leaves allow it (#438): every
+    leaf of a two-argument op is ``head(one argument)`` followed by ``tail(the other)``
+    (ai_directive: ``llm_bridge_select_<TARGET>``, then ``llm_bridge_raise_<DIRECTIVE>``). The
+    first tree runs the head, the second the tail, so a post runs exactly the lines its nested
+    leaf held, in the same order: n + m leaves for n * m.
+
+    Only when every combination of the accepted values compiles and each argument's accepted
+    values are one run of integers: a guard of two ranges then lets through exactly the posts the
+    nested tree had a leaf for (a post's arguments are integers, ``encode``), and any other post
+    runs nothing, as before. None when the op does not decompose that way."""
+    rows = {k: [r.strip() for r in v.splitlines() if r.strip()] for k, v in grid.items() if v}
+    if not rows:
+        return None
+    firsts = sorted({k[0] for k in rows})
+    seconds = sorted({k[1] for k in rows})
+    if len(firsts) < 2 or len(seconds) < 2 or len(rows) != len(firsts) * len(seconds):
+        return None
+    for run in (firsts, seconds):
+        if run != list(range(run[0], run[-1] + 1)):
+            return None
+    # the head may depend on either argument
+    for head_on in (1, 0):
+        if head_on == 1:
+            got = _split(rows, seconds, firsts, lambda x, y: (y, x))
+        else:
+            got = _split(rows, firsts, seconds, lambda x, y: (x, y))
+        if got is None:
+            continue
+        heads, tails = got
+        head_var, tail_var = (names[1], names[0]) if head_on == 1 else names
+        guard = " ".join(f"{_check(var, '>', run[0] - 1)} {_check(var, '<', run[-1] + 1)}"
+                         for var, run in zip(names, (firsts, seconds), strict=True))
+        return [f"if = {{ limit = {{ {guard} }}",
+                *tree(head_var, [(x, "\n".join(body)) for x, body in heads.items()]),
+                *tree(tail_var, [(y, "\n".join(body)) for y, body in tails.items()]),
+                "}"]
+    return None
 
 
 def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
                   states: Sequence[int] | dict | None = None, domains: dict | None = None,
-                  subs: dict[str, str] | None = None) -> str:
+                  subs: dict[str, str] | None = None,
+                  grids: dict[int, tuple[tuple[int, ...], dict]] | None = None) -> str:
     """``llm_bridge_mb_ops_<TAG>``: the generated ops (10 and up) for one country.
 
     ``domains``: ``{table: ids}`` or ``{table: {tag: ids}}`` for the id tables (op_tree);
-    ``subs``: collect the shared state-scoped bodies here (see :func:`sub_text`)."""
+    ``subs``: collect the shared state-scoped bodies here (see :func:`sub_text`). ``grids``: when
+    given, ``{op: (slots, grid)}``, each op's leaves by its branching arguments (:func:`op_tree`)
+    and the a-cells (slots) those arguments travel in."""
     tag = tag.upper()
     ops = list(ops)
     tables = with_op_tables(tables, ops)
@@ -879,7 +988,10 @@ def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
         if op.op < 10:
             continue
         try:
-            lines = op_tree(op, tag, tables, states=states, domains=own, subs=subs)
+            grid: dict = {}
+            lines = op_tree(op, tag, tables, states=states, domains=own, subs=subs, grid=grid)
+            if grids is not None:
+                grids[op.op] = (branch_slots(op), grid)
             if lines:
                 leaves.append((op.op, "\n".join(lines)))
             else:
@@ -895,7 +1007,27 @@ def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
         "",
         f"llm_bridge_mb_ops_{tag} = {{",
     ]
-    return "\n".join(head + tree("llmb_mb_op", leaves) + ["}", ""])
+    return "\n".join(head + short_ok(tree("llmb_mb_op", leaves)) + ["}", ""])
+
+
+#: ``set_variable = { llmb_mb_ok = N }`` (N = 1, 2) in a generated op file.
+_OK_SET = re.compile(r"set_variable = \{ llmb_mb_ok = ([12]) \}")
+
+
+def ok_call(ok: int) -> str:
+    """The call that sets ``llmb_mb_ok`` to ``ok`` (1 or 2): ``llmb_r1`` / ``llmb_r2``, written
+    in the tag dispatch file (modgen.ok_set_effects). Same variable, same scope as the
+    set_variable it stands for."""
+    from .modgen import OK_SET_EFFECT
+
+    return f"{OK_SET_EFFECT}{int(ok)} = yes"
+
+
+def short_ok(lines: list[str]) -> list[str]:
+    """``lines`` with every ``set_variable = { llmb_mb_ok = 1|2 }`` written as ``llmb_r1|2 = yes``
+    (13 bytes for 33, at every leaf: 1.9 MB of GER's 12 MB file before #438)."""
+    calls = {"1": ok_call(1), "2": ok_call(2)}
+    return [_OK_SET.sub(lambda m: calls[m.group(1)], line) for line in lines]
 
 
 def sub_text(tag: str, subs: dict[str, str]) -> str:
@@ -905,7 +1037,7 @@ def sub_text(tag: str, subs: dict[str, str]) -> str:
            f"# The shared state-scoped bodies of {tag.upper()}'s live ops (called in the state's scope).",
            ""]
     for inner, name in sorted(subs.items(), key=lambda pair: pair[1]):
-        out += [f"{name} = {{", f"\t{inner}", "}", ""]
+        out += [f"{name} = {{", *short_ok([inner]), "}", ""]
     return "\n".join(out)
 
 
@@ -916,7 +1048,9 @@ def dispatch_tags_text(tags: Iterable[str]) -> str:
     for i, tag in enumerate(sorted({t.upper() for t in tags})):
         word = "if" if i == 0 else "else_if"
         out.append(f"\t{word} = {{ limit = {{ tag = {tag} }} llm_bridge_mb_ops_{tag} = yes }}")
-    return "\n".join(out + ["}", ""])
+    from .modgen import ok_set_effects
+
+    return "\n".join(out + ["}", ""] + ok_set_effects())
 
 
 DISPATCH_TAGS_FILE = "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt"
@@ -1084,8 +1218,8 @@ def not_live_table(table: str) -> str:
     return f"{table}.not_live"
 #: Provinces besides its own that a country's province-building op holds. Each one costs about
 #: 2.2 KB of op script (measured on 1.20: POL's 151 added 0.34 MB to GER's 11.17 MB, and GER
-#: with POL and its neighbours, 281 more, is 11.80 MB, against the 12 MB budget of
-#: docs/live-channel.md).
+#: with POL and its neighbours, 281 more, was 11.80 MB before #438 shrank the op files,
+#: against the 12 MB budget of docs/live-channel.md).
 EXTRA_PROVINCES = 300
 
 

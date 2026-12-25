@@ -154,15 +154,17 @@ def test_428_an_op_leaf_is_never_written_without_its_effect(channel, tmp_path):
 
 
 def test_428_rows_with_no_live_leaf_are_refused_before_they_are_posted(installed):
-    """A targeted decision whose listed target is not in the tags table, and AI-steered items
-    without the steering patch, have no leaf: the encode refuses them with the reason, and the
+    """A targeted decision whose listed target is not in the tags table (and an AI-steered item
+    without the steering patch) has no leaf: the encode refuses them with the reason, and the
     Delivery says it will not happen while this game runs (not "at the next launch")."""
     mod_dir, _ = installed
     raw = json.loads((mod_dir / "llmb_surface_FIN.json").read_text(encoding="utf-8"))
     rows = {r["id"]: r for r in raw["rows"]}
     assert rows["FIN_hold_a_vote"]["live"] is True
+    # the live install now installs steer_patch first (#439, parity 2b), so an AI-steered item
+    # has its leaf; without the patch it is refused (test_surface_ops)
     steered = rows["FIN_council_continuous"]
-    assert steered["live"] is False and "steer" in steered["why"]
+    assert steered["live"] is True
     tables, op_table = mb_ops.load_installed(mod_dir, "FIN")
     for item in [i for i, r in rows.items() if not r["live"]]:
         args = mb_ops.order_to_op({"name": "press", "arguments": {"item": item}}, op_table)[1]

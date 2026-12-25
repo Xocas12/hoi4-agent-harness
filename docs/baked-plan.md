@@ -32,7 +32,10 @@ technologies) so it names real ids, and steers as much as the game allows withou
 
 - **Focus path** (`set_focus_path`): the mod overrides the country's focus tree file with a copy
   whose `ai_will_do` answers to flags (focus_steer.py): a focus on the path gets `add = 1000+`, any
-  other is weighed down while a path is set. A later order replaces the path.
+  other is weighed down while a path is set. A later order replaces the path. The order takes
+  `focuses` (ids in order) and/or a `goal` (its prerequisites first, `focus_steer.path_to`), and
+  `avoid` (live only). With the live channel on it goes live instead (docs/steer-patch.md, "The
+  focus path live"); one copy of the tree file carries both the flags and steer_patch's gates.
 - **Event answers** (`answer_events`, event_steer.py): the option the model picks in each event
   window, decided ahead (the mod is read at launch). The mod overrides every event file of the
   playset with a copy where each option of an answered event gets two `ai_chance` modifiers keyed

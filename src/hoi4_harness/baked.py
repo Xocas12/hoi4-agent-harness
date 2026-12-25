@@ -432,6 +432,9 @@ class Delivery:
         if isinstance(found, live_routes.Hidden):
             why = f"{name} has no live route: {found.reason}"
             return self._done(order, self._plan(name, why), why)
+        args = (order or {}).get("arguments") or {}
+        if name == EVENT_ORDER and isinstance(args.get("events"), dict):
+            return self._deliver_events(order, rule)
         if self.queue is not None:
             return self._enqueue(order, rule)
         why = self.why_not_live()
@@ -445,6 +448,42 @@ class Delivery:
             result = memchannel.NotReady(f"{type(exc).__name__}: {exc}")
         out, why, _final = self._outcome(name, result, order)
         return self._done(order, out, why)
+
+    def _deliver_events(self, order: dict, rule: str | None) -> Delivered:
+        """``answer_events`` live (parity 2c): one ``steer_patch.want`` post per option of each
+        event answered (event_steer.live_orders), each through the normal path (queue, ack,
+        fallback). An answer that cannot go live (the weights are not installed, a hidden event,
+        an option without a weight) stays a plan order, with the reason."""
+        from . import event_steer
+
+        name = EVENT_ORDER
+        try:
+            posts, notes = event_steer.live_orders(order, self.index, self.tag)
+        except event_steer.LiveRefused as exc:
+            return self._done(order, self._plan(name, str(exc)), str(exc))
+        start = len(self.history)
+        results = [self.deliver(post, rule) for post in posts]
+        if any(r.channel == "plan" for r in results):
+            why = next((row.get("why") for row in self.history[start:]
+                        if row.get("channel") == "plan" and row.get("why")), "it was not delivered")
+            if any(r.channel != "plan" for r in results):
+                why += (" (its other option weights were set live or are queued: repeat the order, "
+                        "or answer 0 to clear them)")
+            return self._done(order, self._plan(name, why), why)
+        note = f" ({'; '.join(notes)})" if notes else ""
+        queued = [r for r in results if r.channel == "queued"]
+        if queued:
+            out = Delivered("queued", True, text=f"{name} queued: goes live when the channel is ready "
+                                                 f"({len(posts)} option weights){note}",
+                            item=queued[-1].item)
+        else:
+            pending = any(r.pending for r in results)
+            out = Delivered("live", all(r.ok for r in results), pending=pending,
+                            text=f"{name} delivered live: the game's AI will take the option you "
+                                 f"chose when the window opens ({len(posts)} option weights set; "
+                                 f"spent when the event is answered){note}")
+        event_steer.record_answer(self.tag, order, self.index)
+        return self._done(order, out, "")
 
     # --- the queue (#349) ----------------------------------------------------------------------
 
@@ -482,8 +521,13 @@ class Delivery:
         if isinstance(result, memchannel.Ack):
             if result.ok == 1:
                 hours = f", {result.game_hours} game hour(s)" if result.game_hours is not None else ""
+                extra = ""
+                if name == FOCUS_ORDER:
+                    from . import focus_steer
+
+                    extra = focus_steer.note(self.tag, getattr(self.session, "run_dir", None))
                 return Delivered("live", True, text=f"{name} delivered live: the game ran it "
-                                 f"(ack after {result.wall_s:.1f} s{hours})"), "", True
+                                 f"(ack after {result.wall_s:.1f} s{hours}){extra}"), "", True
             if result.ok == 2 and name == "queue_province_building":
                 out, why = self._province_refused(order)
                 return out, why, True
@@ -686,13 +730,16 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
 
     mod_dir = Path(mod_dir)
     with _INSTALL_LOCK, FileLock(mod_dir / ".llmb_install"):
-        written = mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states, plan=plan,
-                                      person=person, first=first)
+        index = index if index is not None else getattr(channel, "index", None)
+        # steer_patch first: its op (steer_patch.want) has a leaf only once its dispatch is in
+        # the mod, and the op files are compiled next (docs/steer-patch.md, 2b)
+        steer = _install_steer(mod_dir, tag, index)
+        written = steer + mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states,
+                                              plan=plan, person=person, first=first)
         folder = mod_dir / "common" / "scripted_effects"
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
         stub.write_text(mb_ops.dispatch_tags_text(tags), encoding="utf-8", newline="\n")
-        index = index if index is not None else getattr(channel, "index", None)
         written += _install_surface(mod_dir, tag, index)
         written += _write_live_files(mod_dir, tag, index, plan)
         # The production and construction targets as range bands (production.LIVE_TAGS), so ops
@@ -708,6 +755,66 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
                 written.append(path)
         except Exception:  # noqa: BLE001 - without the bands the targets keep the plan's exact blocks
             pass
+    return written
+
+
+def _live_tags(mod_dir: Path) -> set[str]:
+    """The countries whose live op file is in the mod (each LLM country's responder writes its own)."""
+    folder = Path(mod_dir) / "common" / "scripted_effects"
+    stems = (p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
+    return {s for s in stems if _TAG.match(s)}
+
+
+def _install_steer(mod_dir: Path, tag: str, index) -> list[Path]:
+    """steer_patch's copies, dispatch and row table for every LLM country whose live install is in
+    the mod plus ``tag`` (one install serves all: the copies are the same for any set of tags,
+    and an install drops the copies the new set does not need), bound to ``index``'s playset (the
+    session's merged playset, wave 3d) and stamped with its hash. A focus file a plan already
+    copied (focus_steer's header) is left to that copy, which gets the gates in place, so one
+    copy carries both. Nothing when the index has no playset (a test's fake)."""
+    if index is None or getattr(index, "playset", None) is None:
+        return []
+    from . import focus_steer, steer_patch
+
+    tags = sorted(_live_tags(mod_dir) | {tag.upper()})
+    refused: list[str] = []
+    try:
+        written = steer_patch.install(mod_dir, index, tags, refused)
+    except Exception as exc:  # noqa: BLE001 - without it the weighed orders fall back to the plan
+        _logger.warning("steer_patch install failed: %s: %s", type(exc).__name__, exc)
+        print(f"steer patch: not installed ({type(exc).__name__}: {exc}); the focus path and the "
+              "other weighed orders go into the plan", flush=True)
+        return []
+    focus_dir = Path(mod_dir) / "common" / "national_focus"
+    for path in sorted(focus_dir.glob("*.txt")) if focus_dir.exists() else []:
+        if _focus_owner(path) is None:
+            continue
+        rel = f"common/national_focus/{path.name}"
+        try:
+            text = steer_patch.read_text(path)
+            rows = focus_steer.gate_rows(index, rel)
+            if not rows:
+                continue
+            if focus_steer.gated(text):      # gated by an earlier country's install: it answers
+                refused[:] = [r for r in refused if rel not in r]
+                continue
+            text, _count = focus_steer.compose(text, rows)
+            with path.open("w", encoding="utf-8", newline="") as handle:
+                handle.write(text)
+        except (OSError, ValueError) as exc:
+            refused.append(f"steer_patch: {rel} (a plan's focus path) could not be gated ({exc})")
+            continue
+        written.append(path)
+        refused[:] = [r for r in refused if rel not in r]
+    try:
+        from .playset_files import playset_stamp, stamp_json
+
+        stamp_json(Path(mod_dir) / steer_patch.ROWS_FILE, playset_stamp(index.playset))
+    except Exception as exc:  # noqa: BLE001 - an unstamped table fails the start check, which says so
+        _logger.warning("steer_patch rows not stamped: %s", exc)
+    steer_patch.mark_installed(mod_dir)
+    for line in refused:
+        print(f"steer patch: {line}", flush=True)
     return written
 
 
@@ -848,14 +955,22 @@ class Compiled:
     live: list[str] = field(default_factory=list)
 
 
-def _focus_ids(plan: dict) -> list[str]:
-    """Every focus the plan names in a set_focus_path order, in order of first mention."""
+def _focus_ids(plan: dict, known: dict | None = None) -> list[str]:
+    """Every focus on the path of a set_focus_path order of the plan (a ``goal`` expanded to its
+    prerequisites with ``known``), in order of first mention."""
+    from . import focus_steer
+
     out: list[str] = []
     for rule in plan.get("rules") or []:
         for action in (rule or {}).get("do") or []:
             if isinstance(action, dict) and action.get("name") == FOCUS_ORDER:
-                for focus in (action.get("arguments") or {}).get("focuses") or []:
-                    if isinstance(focus, str) and focus not in out:
+                args = action.get("arguments") or {}
+                try:
+                    path = focus_steer.order_path(args, known)[0]
+                except focus_steer.PathError:
+                    path = [f for f in args.get("focuses") or [] if isinstance(f, str)]
+                for focus in path:
+                    if focus not in out:
                         out.append(focus)
     return out
 
@@ -864,14 +979,17 @@ def _focus_order(action: dict, known: dict | None, every: list[str]) -> list[str
     """``set_focus_path``: the flags that make the AI take these focuses, in this order."""
     from . import focus_steer
 
-    focuses = (action.get("arguments") or {}).get("focuses")
-    if not isinstance(focuses, list) or not focuses:
-        raise PlanError(f"{FOCUS_ORDER} takes {{\"focuses\": [focus ids, in order]}}")
+    try:
+        focuses, _avoid = focus_steer.order_path(action.get("arguments") or {}, known)
+    except focus_steer.PathError as exc:
+        raise PlanError(str(exc)) from None
+    if not focuses:
+        raise PlanError(f"{FOCUS_ORDER}: a path of only focuses to avoid can go live only")
     for focus in focuses:
-        if not isinstance(focus, str) or not _SYMBOL.match(focus):
+        if not _SYMBOL.match(focus):
             raise PlanError(f"{FOCUS_ORDER}: {focus!r} is not a focus id")
-        if known is not None and focus not in known:
-            raise PlanError(f"{FOCUS_ORDER}: there is no focus {focus!r} in this country's tree")
+    # avoid: the plan's flags already weigh every focus off the path x0.05 (focus_steer.patch);
+    # only a live want (focus_steer.deliver_live) can forbid one outright.
     script = [f"clr_country_flag = {focus_steer.FLAG_PREFIX}{f}" for f in every if f not in focuses]
     script += [f"set_country_flag = {focus_steer.FLAG_PREFIX}{f}" for f in focuses]
     script.append(f"set_country_flag = {focus_steer.FLAG_PLAN}")
@@ -886,7 +1004,7 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
     known = None
     if index is not None and hasattr(index, "focuses_for"):
         known = index.focuses_for(tag)
-    every_focus = [f for f in _focus_ids(plan) if known is None or f in known]
+    every_focus = [f for f in _focus_ids(plan, known) if known is None or f in known]
     blocks, names, refused, seen = [], [], [], set()
     answers: dict[str, int] = {}
     events: dict | None = None
@@ -1054,6 +1172,8 @@ def _event_order(action: dict, events: dict, answers: dict[str, int]) -> list[st
         event = events.get(str(ident))
         if event is None:
             raise PlanError(f"{EVENT_ORDER}: there is no country or news event {ident!r}")
+        if str(choice).strip().lower() in event_steer.CLEAR_WORDS:
+            continue                    # the game's AI answers it (a live answer withdrawn)
         n = event_steer.resolve(event, choice)
         if n is None:
             raise PlanError(f"{EVENT_ORDER}: {ident} has no option {choice!r} (it has "
@@ -1118,14 +1238,18 @@ def _focus_owner(path: Path) -> str | None:
 
 
 def _focus_files(index, tag: str, focuses: list[str], refused: list[str]) -> dict[str, str]:
-    from . import focus_steer
+    from . import focus_steer, steer_patch
 
     ranks = {focus: rank for rank, focus in enumerate(focuses)}
     out = {}
     for path in focus_steer.tree_files(index, tag):
+        rel = f"common/national_focus/{path.name}"
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
-            patched, count = focus_steer.patch(text, ranks)
+            # One copy per path (2b): with steer_patch installed this process, the copy carries
+            # its gates too, so live wants keep working over the plan's flags.
+            rows = focus_steer.gate_rows(index, rel) if steer_patch.bound() else {}
+            patched, count = focus_steer.compose(text, rows, ranks)
         except (OSError, ValueError) as exc:
             refused.append(f"focus path: {path.name} could not be patched ({exc})")
             continue
@@ -1158,6 +1282,8 @@ def _install(compiled: Compiled, mod_dir: Path, tag: str | None) -> list[Path]:
     for old in sorted(focus_dir.glob("*.txt")) if focus_dir.exists() else []:
         if _focus_owner(old) == tag and f"common/national_focus/{old.name}" not in compiled.files:
             old.unlink()
+            # steer_patch's gated copy goes back in its place (2b), or live wants lose the file
+            _restore_steer_copy(Path(mod_dir), compiled.index, f"common/national_focus/{old.name}")
     from . import hooks
 
     for old in hooks.owned_files(Path(mod_dir), tag):      # a feature's files this plan dropped
@@ -1171,7 +1297,11 @@ def _install(compiled: Compiled, mod_dir: Path, tag: str | None) -> list[Path]:
     for rel, text in compiled.files.items():
         path = Path(mod_dir) / rel
         if rel.startswith("common/national_focus/") and path.exists():
+            from . import steer_patch
+
             owner = _focus_owner(path)
+            if owner is None and steer_patch.owned(path):
+                owner = tag       # steer_patch's gated copy: the plan's copy composes over it (2b)
             if owner not in (tag, ""):
                 compiled.refused.append(f"focus path: {path.name} is steered by {owner or 'another mod'}'s "
                                         "plan already, so the AI picks this country's focuses")
@@ -1196,6 +1326,27 @@ def _install(compiled: Compiled, mod_dir: Path, tag: str | None) -> list[Path]:
             compiled.refused.append(f"events: the event files were not updated ({exc}); the "
                                     "answers in force are those of the last install")
     return out
+
+
+def _restore_steer_copy(mod_dir: Path, index, rel: str) -> Path | None:
+    """Write steer_patch's gated copy of the focus file ``rel`` (no plan flags) when steer_patch
+    is installed in ``mod_dir`` and the playset holds the file; else nothing."""
+    from . import focus_steer, steer_patch
+
+    if index is None or steer_patch.installed_fingerprint(mod_dir) is None:
+        return None
+    try:
+        source = steer_patch.source_files(index, "focus").get(rel)
+        rows = focus_steer.gate_rows(index, rel)
+        if source is None or not rows:
+            return None
+        text, _count = steer_patch.patch_text("focus", steer_patch.read_text(source), rows)
+    except Exception:  # noqa: BLE001 - the game's own weights then, until the next live install
+        return None
+    path = mod_dir / rel
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        handle.write(steer_patch.with_header(text))
+    return path
 
 
 def _tag_of(compiled: Compiled) -> str:
@@ -1389,9 +1540,11 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
     hooks.load()
     for name, order in hooks.ORDERS.items():
         specs.append(f"- {name}: {order.description}\n  arguments: {json.dumps(order.parameters)}")
-    specs.append(f"- {FOCUS_ORDER}: the national focuses you want, in the order you want them; the game's "
-                 "AI then takes these over any other it could take (a later set_focus_path replaces "
-                 'the path).\n  arguments: {"focuses": ["focus ids, in order"]}')
+    specs.append(f"- {FOCUS_ORDER}: the national focuses you want, in the order you want them, or a goal "
+                 "focus to work towards (its prerequisites first); the game's AI then takes these "
+                 "over any other it could take, and (live) never one in avoid (a later set_focus_path "
+                 'replaces the path).\n  arguments: {"focuses": ["focus ids, in order"], '
+                 '"goal": "focus id (optional)", "avoid": ["focus ids (optional)"]}')
     specs.append(f"- {EVENT_ORDER}: how you answer event windows, decided ahead as a player who "
                  "knows the event is coming: the option you pick in each (a number from 1, or the "
                  "option's name), for country and news events; open the event view to read an "
@@ -1668,12 +1821,18 @@ def start_context(user_dir: Path | None, game_dir: Path, index, tag: str, player
     return f"{head}\n\n{text}", (start_lookup if lookup is not None else None), save
 
 
-def focus_view(index, tag: str):
-    """``(ident, completed, current) -> dict``: the focus screen for WorldWatch (focus_info.view)."""
-    from . import focus_info
+def focus_view(index, tag: str, run_dir: Path | None = None):
+    """``(ident, completed, current) -> dict``: the focus screen for WorldWatch (focus_info.view),
+    with the live focus path in force (``steer``, focus_steer.summary)."""
+    from . import focus_info, focus_steer
 
-    return lambda ident, completed, current=None: focus_info.view(index, tag, ident, completed,
-                                                                  current)
+    def view(ident, completed, current=None):
+        out = focus_info.view(index, tag, ident, completed, current)
+        if "error" not in out:
+            out["steer"] = focus_steer.summary(tag, run_dir)
+        return out
+
+    return view
 
 
 def offline_channel(game_dir: Path, tag: str, mod_dirs=()):
@@ -2502,7 +2661,7 @@ class GameSight:
         live = LiveView(game_log, tag) if game_log else None
         own = OwnView(index, tag, player, live, run_dir=run_dir)
         watch = WorldWatch(Path(user_dir) / "save games", Path(game_dir), player, own=own.brief,
-                           own_query=own.query, me=tag, focus_view=focus_view(index, tag),
+                           own_query=own.query, me=tag, focus_view=focus_view(index, tag, run_dir),
                            spirits=Spirits(index), index=index, state=own._state,
                            observer=lambda: own.observer)
         sight = cls(watch, live, own, front=live_reader(game_log, tag))

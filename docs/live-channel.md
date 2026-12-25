@@ -199,20 +199,49 @@ tests read it. A kind not in the table is hidden ("no live route yet").
 | set_ai_directive, set_ai_posture, clear_ai_directives | 17, 18, 19 | weight is ignored live (the mod's blocks have fixed weights) |
 | set_region_order | 20 | region by id or name |
 | production_target, construction_target | 21, 22 | the number travels as a `value` argument copied into `llmb_pt_<family>` (a land family, a ship hull or a ship/plane role, #412) / `llmb_bt_<building>`; the strategy file is written as range bands (below). Buildings by their `common/buildings` ids (industrial_complex, arms_factory, anti_air_building, radar_station, ...: `production.LIVE_BUILDINGS` that the playset has, plus any the plan names), the same list for op 22's table and the bands |
-| queue_province_building | 24 | provinces of the states the country owns in history at install, then whole countries while they fit in 300 more provinces (`mb_ops.province_domain`): the person's country (or the other LLM country with `--no-person`), the tags the plan's directives name, then the countries sharing a strategic region with it, most shared provinces first. For GER vs POL (1.20 playset) that adds 281 provinces: POL 149, DEN 29, LAT 29, EST 24, LIT 23 and the 27 of CZE that GER does not own in history; ITA (272) does not fit. The op file goes from 11.17 to 11.80 MB (about 2.2 KB per province; budget 12 MB). A province outside (rehearsal 1's supply hubs in Norway, 9204 and 11078) is refused live, and the model is told "not live, a province gained after launch: ... it will not happen while this game runs", not a plan fallback with ok=true. The body runs in the state's scope, so its "ran" mark sets the country's `llmb_mb_ok` through `<TAG> = { ... }` |
+| queue_province_building | 24 | provinces of the states the country owns in history at install, then whole countries while they fit in 300 more provinces (`mb_ops.province_domain`): the person's country (or the other LLM country with `--no-person`), the tags the plan's directives name, then the countries sharing a strategic region with it, most shared provinces first. For GER vs POL (1.20 playset) that adds 281 provinces: POL 149, DEN 29, LAT 29, EST 24, LIT 23 and the 27 of CZE that GER does not own in history; ITA (272) does not fit. The op file went from 11.17 to 11.80 MB (about 2.2 KB per province, measured before #438 made every leaf smaller; sizes below). A province outside (rehearsal 1's supply hubs in Norway, 9204 and 11078) is refused live, and the model is told "not live, a province gained after launch: ... it will not happen while this game runs", not a plan fallback with ok=true. The body runs in the state's scope, so its "ran" mark sets the country's `llmb_mb_ok` through `<TAG> = { ... }` |
 | air_mission, naval_invasion_priority, naval_mission_priority, coast_defense, navy_reflex, invasion_sea_control, recruit_operative | 100+ | the domain ops; `region` travels as its id (`region` / `sea_region` tables); a missing optional argument travels as 0 |
 | design_equipment, edit_template, design_division_template | hidden | list arguments do not fit 8 numbers |
-| peace_aims, answer_events, naval_blockade, construction_level_target, set_focus_path, say | hidden | their files are read at launch, or the combinations are too many |
+| set_focus_path | `steer_patch.want` | several wants per order (focus_steer.deliver_live, docs/steer-patch.md) |
+| peace_aims, answer_events, naval_blockade, construction_level_target, say | hidden | their files are read at launch, or the combinations are too many |
 | hire_advisor, take_decision, MIO orders, raids and the other P2 kinds | hidden | each needs a per-country table first |
 
 Ops 25 (`cond`) and 26 (`plan_off`) serve the live rules below. 23 and 27 are kept for the focus
 path. The per-country op file (`llm_bridge_mb_ops_<TAG>.txt`) holds every state: a state-scoped
 body that is the same for every state (a front order's flag switch) is written once in
-`llm_bridge_mb_sub_<TAG>.txt` and called. Measured for GER on the 1.20 playset: 11.2 MB (the
-budget is 12 MB; `llmb_mb_sizes.json` in the mod folder records each install). The number tables
+`llm_bridge_mb_sub_<TAG>.txt` and called. The number tables
 are per country too (`llmb_mb_tables_<TAG>.json`). The op tables are written at launch only:
 the responder never reinstalls them mid-run (a changed table would change what every op number
 means).
+
+**Op file size (#438).** The game reads every op file at launch, and the files grew with each
+op: on the 1.20 playset before #438, SOV 16.04 MB, USA 13.05, FRA 12.64, ENG 12.21, CHI 12.14,
+GER 11.99 (`mb_ops.install_live` with the opening plan; GER against POL, the others against GER).
+About 70% is ops 13, 14 and 24, one leaf per state or province. Three changes that leave every
+post running the same body:
+
+- no indentation: `mb_ops.tree` writes every line from column 0 (GER: 2.1 MB of tabs);
+- the ack's ok is set by `llmb_r1 = yes` / `llmb_r2 = yes`, two scripted effects that set the
+  same `llmb_mb_ok`, instead of a 33-byte `set_variable` at every leaf (GER: 1.9 MB). They are
+  written in `llm_bridge_mb_dispatch_tags.txt`, which every install rewrites with the op files
+  (and its committed stub), so an installed mod cannot have op files calling them without them;
+- a two-argument op whose every leaf is `head(one argument)` then `tail(the other)` is written
+  as two trees in sequence behind a range guard (`mb_ops.sequence_tree`), n + m leaves instead
+  of n x m. Only ai_directive (17) has that shape: 2800 leaves, 629 KB, became 137 and 19 KB.
+  Diplomacy (15) does not: its target is inside the order's own guard, so it stays nested until
+  the target can travel as a scope.
+
+After: SOV 11.66 MB, USA 9.20, FRA 8.85, ENG 8.50, CHI 8.44, GER 8.31.
+`tests/test_438_mb_ops_shrink.py` runs the dispatch in the fake game's VM for every op and every
+argument combination (GER's real install: every leaf, plus each argument one past either end)
+and checks that it reaches the same body as the leaf the compiler built.
+
+The budget, `OP_FILE_BUDGET` in `tests/test_349_mod_static.py`, is 12 MB over the largest of
+GER, SOV, USA, FRA, ENG and CHI. It is a guard against growth nobody meant, not a limit of the
+game: no limit on a scripted-effects file's size is known. It started in #353 as 12 MB for GER
+alone (a round number above GER's 11.2 MB then), and #438 kept the number and measured all six.
+Raise it on purpose, with the new sizes here. `llmb_mb_sizes.json` in the mod folder records
+each install.
 
 **Production bands.** ai_strategy files are read at launch, so a live country's production and
 construction targets are written as range bands: for each family (and building), one block per

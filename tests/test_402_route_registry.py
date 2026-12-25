@@ -38,9 +38,13 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     # click_gui_button; with its install wired (baked.install_live_for) the op carries those two
     # and take_decision live
     expected = {**snap["routes"], **{k: ["Live", "surface_ops.surface"]
-                                     for k in ("press", "click_gui_button", "take_decision")}}
+                                     for k in ("press", "click_gui_button", "take_decision")},
+                # #437 (wave 2c): steer_patch's want op carries answer_events live
+                "answer_events": ["Live", "steer_patch.want"]}
     # #440 (wave 2d): peace_aims is live through peace.aims
     expected["peace_aims"] = ["Live", "peace.aims"]
+    # parity 2b (#439): the focus path goes live as steer_patch wants (focus_steer.deliver_live)
+    expected["set_focus_path"] = ["Live", "steer_patch.want"]
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that
@@ -71,7 +75,8 @@ def test_402_domain_modules_are_discovered_from_live_ops(tmp_path):
     # The wave-0 modules, plus whatever later waves add (each defines LIVE_OPS; sorted).
     found = mb_ops.domain_modules()
     assert {"air_navy", "espionage", "faction_detail", "front_orders", "mio", "projects_raids",
-            "steer_patch", "surface_ops", "surface_probe"} <= set(found) and list(found) == sorted(found)
+            "diplo_live", "steer_patch", "surface_ops",
+            "surface_probe"} <= set(found) and list(found) == sorted(found)
     assert mb_ops.DOMAIN_MODULES == mb_ops.domain_modules()
     (tmp_path / "zz_new.py").write_text("X = 1\nLIVE_OPS = []\n", encoding="utf-8")
     (tmp_path / "zz_typed.py").write_text("LIVE_OPS: list = []\n", encoding="utf-8")

@@ -1,0 +1,531 @@
+"""Diplomacy while the game runs: the diplomacy screen's buttons as live mailbox ops (#418).
+
+Every button of the 1.20 diplomacy screen (the ``DIPLOMACY_*_ACTION_DESC`` keys of
+``localisation/english/diplomacy_l_english.yml``) has an entry in :data:`BUTTONS`: the order that
+presses it, and how faithfully. There are three routes, and the model is told which:
+
+* **direct**: one documented effect does what the click does, the click needs nobody's answer,
+  and the game's own cost and conditions are in the guard (``trade_embargo``, ``recall_volunteers``,
+  ``recall_attache``, ``revoke_guarantee``; ``guarantee`` and ``leave_faction`` are core op 15).
+* **steered**: the click asks the other side, or no effect presses it. The country's own AI is
+  leaned towards sending the request (``diplo_action_desire``) or towards answering the other
+  side's request (``diplo_action_acceptance``): one ai_strategy block per (answer, action,
+  country), on while a variable on that country holds the answer (:func:`strategy_text`,
+  written with the plan). The AI picks the moment and the other side decides, as it would for
+  a person's click. One answer per (country, action): a new one replaces the last.
+  ``diplomacy_steer`` carries these; ``grant_license`` is the licensor's answer to licence
+  requests (1.20 has no button that offers a licence: the other side requests one).
+* **none**: no route exists (the reason is in :data:`BUTTONS`).
+
+The ``diplo_action_*`` targets the vanilla ai_strategy files use are marked ``proven`` in
+:data:`STEER_ACTIONS`; the rest are the engine's own action names, read from the 1.20 executable,
+which no vanilla file uses: an unknown target is ignored silently, so those need a live check and
+the model is told they are unproven.
+
+The live ops carry the country as a number and do not branch on it (``mb_ops.CARRIED``): the
+leaf numbers every country of :func:`targets` (``llm_bridge_diplo_index``, a static file of the
+mod, :func:`index_text`), then acts inside the one whose number the post carries
+(``every_other_country``). Branching on the country instead made these ops 2.3 MB a country, past
+the 12 MB budget. A number that matches no country leaves the ack at ok=2.
+
+What a click costs is from ``common/defines/00_defines.lua`` (1.20): ``EMBARGO_COST = 100``,
+``REVOKE_EMBARGO_COST = 0``, ``EMBARGO_THREAT_THRESHOLD = 30`` (the target's generated tension,
+``has_added_tension_amount``), ``REVOKE_GUARANTEE_COST = 15``. Effects and triggers are in
+``documentation/effects_documentation.md`` and ``triggers_documentation.md`` (1.20).
+
+Not live, on purpose: ``release_subject``. The 1.20 diplomacy screen has no button that frees a
+subject (an overlord only reduces autonomy; the subject raises its own), so ``end_puppet`` would do
+what no person can click.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+from . import hooks, mb_ops
+from .mb_ops import LiveOp
+
+_TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
+
+#: The defines a click charges (00_defines.lua, 1.20).
+EMBARGO_COST = 100
+REVOKE_EMBARGO_COST = 0
+EMBARGO_THREAT_THRESHOLD = 30
+REVOKE_GUARANTEE_COST = 15
+
+#: ``diplo_action_*`` targets this module steers: ``{action: (what the click is, proven)}``.
+#: ``proven``: a vanilla common/ai_strategy file uses the target. The others are engine action
+#: names read from the 1.20 executable (next to the proven ones): unproven until a live game shows
+#: the AI acting on them.
+STEER_ACTIONS: dict[str, tuple[str, bool]] = {
+    "improve_relation": ("improve relations (10 political power, then a daily upkeep)", True),
+    "non_aggression_pact": ("offer a non-aggression pact", False),
+    "offer_military_access": ("offer them military access through our land", False),
+    "send_attache": ("send an attache (100 political power and command power)", False),
+    "generate_wargoal": ("justify a war goal", False),
+    "offer_join_faction": ("invite them into our faction", False),
+    "request_licensed_production": ("request a production licence from them", False),
+    "reduce_autonomy": ("reduce our subject's autonomy (political power)", False),
+    "increase_autonomy": ("raise our own autonomy towards our overlord (political power)", False),
+    "request_expeditionary_forces": ("ask our subject for expeditionary forces", False),
+    "ask_for_state_control": ("ask for control of a state they occupy", False),
+    "give_state_control": ("give them control of a state we occupy", False),
+    "request_foreign_manpower": ("ask for manpower for our garrisons", False),
+}
+#: ``answer`` -> the ai_strategy it raises (``stop``: none). The answer's code is its 1-based place
+#: here (send 1, accept 2, refuse 3, stop 4): the value of the steer's variable, and the number a
+#: live post carries for it.
+#: The values are the directives' (modgen.STRATEGIES: ask_* 300, accept_requests 300,
+#: refuse_requests -1000), so a steer here weighs what set_ai_directive weighs.
+ANSWERS: dict[str, tuple[str, int] | None] = {
+    "send": ("diplo_action_desire", 300),
+    "accept": ("diplo_action_acceptance", 300),
+    "refuse": ("diplo_action_acceptance", -1000),
+    "stop": None,
+}
+_SHORT = {"send": "s", "accept": "a", "refuse": "r"}
+
+#: The static mod file that numbers the countries (index_text), and its effect.
+INDEX_PATH = "common/scripted_effects/llm_bridge_diplo.txt"
+INDEX_EFFECT = "llm_bridge_diplo_index"
+INDEX_VAR = "llmb_dl_n"
+
+
+def targets() -> tuple[str, ...]:
+    """The countries a live diplomacy op can name, in their number order: the directives'
+    (modgen.DEFAULT_TAGS), so a steer here reaches the countries set_ai_directive reaches."""
+    from .modgen import DEFAULT_TAGS
+
+    return tuple(DEFAULT_TAGS)
+
+
+class DiploError(ValueError):
+    pass
+
+
+def _nonce(name: str, args: dict) -> str:
+    text = json.dumps([name, args], sort_keys=True, separators=(",", ":"))
+    return "d" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+
+
+def marker(name: str, args: dict) -> str:
+    """The click marker (mb_ops.CLICK_MARKER): logged inside the guard, so the ack is ok=1 only
+    when the game let the click through."""
+    return f'log = "LLMB|v5|click|{_nonce(name, args)}"'
+
+
+def _target(args: dict, tag: str) -> str:
+    target = str(args.get("target") or "").strip().upper()
+    if not _TAG.match(target):
+        raise DiploError(f"target {args.get('target')!r} is not a country tag")
+    if target == tag.upper():
+        raise DiploError("the target is your own country")
+    return target
+
+
+def _yes(value) -> bool:
+    return value is True or str(value).lower() in ("yes", "true", "1")
+
+
+# --- what each click does ---------------------------------------------------------------------
+#
+# A click is ``(guard, effect, marker)``: the guard is a trigger in the target country's scope;
+# the effect runs there too, ``me = { ... PREV ... }`` (``me`` is the acting country's tag, the
+# plan and the live op are compiled per country; inside ``me = { }`` PREV is the target).
+
+
+def embargo_inner(me: str, lift: bool) -> tuple[str, str, str]:
+    """Send: 100 political power, only against a country that has generated 30 world tension and
+    that we do not embargo yet. Lift: free, only while we embargo it."""
+    mark = marker("trade_embargo", {"me": me, "lift": bool(lift)})
+    if lift:
+        return f"is_embargoed_by = {me}", f"{me} = {{ break_embargo = PREV }}", mark
+    return (f"NOT = {{ is_embargoed_by = {me} }} "
+            f"NOT = {{ has_added_tension_amount < {EMBARGO_THREAT_THRESHOLD} }} "
+            f"{me} = {{ has_political_power > {EMBARGO_COST - 0.01:g} }}",
+            f"{me} = {{ add_political_power = -{EMBARGO_COST} send_embargo = PREV }}", mark)
+
+
+def recall_volunteers_inner(me: str) -> tuple[str, str, str]:
+    """Only while we have volunteers there; free, as the button is."""
+    return (f"has_volunteers_amount_from = {{ tag = {me} count > 0 }}",
+            f"{me} = {{ recall_volunteers_from = PREV }}", marker("recall_volunteers", {"me": me}))
+
+
+def recall_attache_inner(me: str) -> tuple[str, str, str]:
+    """Only while our attache is there; free (no define charges it)."""
+    return (f"has_attache_from = {me}", f"{me} = {{ recall_attache = PREV }}",
+            marker("recall_attache", {"me": me}))
+
+
+def revoke_guarantee_inner(me: str) -> tuple[str, str, str]:
+    """Only while we guarantee them; 15 political power (REVOKE_GUARANTEE_COST)."""
+    return (f"is_guaranteed_by = {me} "
+            f"{me} = {{ has_political_power > {REVOKE_GUARANTEE_COST - 0.01:g} }}",
+            f"{me} = {{ add_political_power = -{REVOKE_GUARANTEE_COST} diplomatic_relation = {{ "
+            f"country = PREV relation = guarantee active = no }} }}",
+            marker("revoke_guarantee", {"me": me}))
+
+
+def var(me: str, action: str) -> str:
+    """The variable, set on the target country, that ``me``'s steer blocks of ``action`` read:
+    its value is the answer's code (:func:`code`). One answer per (country, action): a new one
+    replaces the last, so accept and refuse exclude each other, and stop (4) turns all off."""
+    return f"llmb_dl_{me}_{action}"
+
+
+def code(answer: str) -> int:
+    return list(ANSWERS).index(answer) + 1
+
+
+def steer_inner(me: str, action: str, answer: str) -> tuple[str, str, str]:
+    """Set the (``me``, action) variable on the target to the answer's code. No guard: the AI
+    decides whether and when to act on it."""
+    if action not in STEER_ACTIONS:
+        raise DiploError(f"action is one of {', '.join(STEER_ACTIONS)}, got {action!r}")
+    if answer not in ANSWERS:
+        raise DiploError(f"answer is one of {', '.join(ANSWERS)}, got {answer!r}")
+    return ("", f"set_variable = {{ {var(me, action)} = {code(answer)} }}",
+            marker("diplomacy_steer", {"me": me, "action": action, "answer": answer}))
+
+
+def in_target(click: tuple[str, str, str]) -> str:
+    """The click written in the target's scope (the live op's form): guard, effect, marker."""
+    guard, effect, mark = click
+    if not guard:
+        return f"{effect} {mark}"
+    return f"if = {{ limit = {{ {guard} }} {effect} {mark} }}"
+
+
+#: Steer kinds: their blocks exist only for targets() (strategy_text).
+_STEERED = frozenset({"diplomacy_steer", "grant_license"})
+
+
+def _inner(kind: str, args: dict):
+    """``me -> click`` for one order of ``kind``; one table for the plan orders and the live ops."""
+    if kind == "trade_embargo":
+        lift = _yes(args.get("lift"))
+        return lambda me: embargo_inner(me, lift)
+    if kind == "recall_volunteers":
+        return recall_volunteers_inner
+    if kind == "recall_attache":
+        return recall_attache_inner
+    if kind == "revoke_guarantee":
+        return revoke_guarantee_inner
+    if kind == "grant_license":
+        return lambda me: steer_inner(me, "request_licensed_production", "accept")
+    if kind == "diplomacy_steer":
+        action, answer = str(args.get("action") or ""), str(args.get("answer") or "")
+        steer_inner("XXX", action, answer)      # refuse a bad action or answer here
+        return lambda me: steer_inner(me, action, answer)
+    raise DiploError(f"{kind} is not a diplomacy order of this module")
+
+
+def plan_lines(kind: str, args: dict, tag: str) -> list[str]:
+    """The plan's lines for one order. The guard is tested in the named country's scope and the
+    effect runs there, but the marker is logged in the acting country's own scope: the plan's
+    done-flag is set where the marker is (baked._done_flag), and the rule checks it here."""
+    tag = tag.upper()
+    target = _target(args, tag)
+    if kind in _STEERED and target not in targets():
+        raise DiploError(f"{target} has no steer blocks: a steer names one of "
+                         f"{', '.join(t for t in targets() if not t.startswith('D'))} or a "
+                         "civil-war side D01-D20")
+    guard, effect, mark = _inner(kind, args)(tag)
+    inner = f"{target} = {{ {guard} }}" if guard else ""
+    return [f"if = {{ limit = {{ country_exists = {target} {inner} }} "
+            f"{target} = {{ {effect} }} {mark} }}"]
+
+
+def live_body(kind: str, slot: int):
+    """``effect_body(tag, args)`` of one live op: number the countries, then the click inside the
+    one whose number is in the post's cell ``slot`` (the target is carried, not branched). The
+    marker is inside the target's guard; mb_ops.ran_body sets the acting country's ack there."""
+    def body(tag: str, args: dict) -> str:
+        tag = tag.upper()
+        if kind == "diplomacy_steer":
+            inner = steer_tree(tag)
+        else:
+            inner = in_target(_inner(kind, args)(tag))
+        return (f"{INDEX_EFFECT} = yes every_other_country = {{ limit = {{ check_variable = {{ "
+                f"{INDEX_VAR} = {tag}.llmb_mb_a{slot} }} }} {inner} }}")
+    return body
+
+
+def _cell_is(tag: str, slot: int, number: int) -> str:
+    return f"{tag} = {{ check_variable = {{ llmb_mb_a{slot} = {number} }} }}"
+
+
+def _chain(branches: list[tuple[str, str]]) -> str:
+    """``if``/``else_if`` over ``(condition, effect)`` pairs."""
+    return " ".join(f"{'if' if i == 0 else 'else_if'} = {{ limit = {{ {cond} }} {effect} }}"
+                    for i, (cond, effect) in enumerate(branches))
+
+
+def steer_tree(tag: str) -> str:
+    """The live steer's body in the target's scope. Action and answer are carried too (their
+    numbers are 1-based in the schema's enum order, slots 0 and 2): the answer's number is its
+    code (:func:`code`), copied into the variable; the branch on the action is written here, once
+    inside the country loop. Branching on both in the op tree repeated the country loop in 52
+    leaves, past the 12 MB budget once main grew."""
+    props = list(STEER_SCHEMA["properties"])
+    a_slot, n_slot = props.index("action"), props.index("answer")
+    branches = [(_cell_is(tag, a_slot, i),
+                 f"set_variable = {{ {var(tag, action)} = {tag}.llmb_mb_a{n_slot} }}")
+                for i, action in enumerate(STEER_ACTIONS, start=1)]
+    return f"{_chain(branches)} {marker('diplomacy_steer', {'me': tag})}"
+
+
+def index_text() -> str:
+    """The static ``llm_bridge_diplo_index`` effect: country i of :func:`targets` gets
+    ``llmb_dl_n = i`` (1-based: the number a live post carries, mb_ops.Tables.number)."""
+    out = ["# GENERATED by hoi4-harness diplo_live.index_text(): do not edit (a test checks it).",
+           "# Numbers the countries a live diplomacy op can name, in the order of the op's table,",
+           "# so the op can act in the one whose number the post carries.",
+           "",
+           f"{INDEX_EFFECT} = {{",
+           f"\tevery_country = {{ set_variable = {{ {INDEX_VAR} = 0 }} }}"]
+    for number, tag in enumerate(targets(), start=1):
+        out.append(f"\tif = {{ limit = {{ country_exists = {tag} }} {tag} = {{ set_variable = "
+                   f"{{ {INDEX_VAR} = {number} }} }} }}")
+    out += ["}", ""]
+    return "\n".join(out)
+
+
+def strategy_text(tag: str, tags=None) -> str:
+    """``common/ai_strategy/llmb_<TAG>_diplo.txt``: one block per (answer, action, country), on
+    while its variable on that country holds the answer's code, for ``tag`` only (``original_tag``)."""
+    tag = tag.upper()
+    out = [hooks.patched_header("diplo_live", tag).replace("# PATCHED", "# WRITTEN"),
+           f"# Diplomacy steers for {tag} (diplo_live.py): each block leans the AI towards sending",
+           "# one diplomatic action to one country, or towards accepting or refusing theirs.", ""]
+    for action in STEER_ACTIONS:
+        for target in tags or targets():
+            if target == tag:
+                continue
+            for answer, (kind, value) in ((a, v) for a, v in ANSWERS.items() if v):
+                out += [f"llmb_dl_{tag}_{_SHORT[answer]}_{action}_{target} = {{",
+                        f"\tallowed = {{ original_tag = {tag} }}",
+                        f"\tenable = {{ country_exists = {target} {target} = {{ "
+                        f"check_variable = {{ {var(tag, action)} = {code(answer)} }} }} }}",
+                        "\tabort_when_not_enabled = yes",
+                        f'\tai_strategy = {{ type = {kind} id = "{target}" target = {action} '
+                        f"value = {value} }}",
+                        "}", ""]
+    return "\n".join(out)
+
+
+def strategy_file(tag: str) -> str:
+    return f"common/ai_strategy/llmb_{tag.upper()}_diplo.txt"
+
+
+@hooks.mod_files
+def files(index, tag: str, plan, refused) -> dict[str, str]:
+    """The steer blocks, written with every plan: the live op sets the variables they read."""
+    if not _TAG.match(str(tag).upper()):
+        return {}
+    return {strategy_file(tag): strategy_text(tag)}
+
+
+# --- the plan orders this module adds (the same clicks the live ops run) -------------------------
+
+_TARGET = {"target": {"type": "string", "description": "A country tag, e.g. GER."}}
+
+
+def _schema(props: dict, required: list[str]) -> dict:
+    return {"type": "object", "properties": props, "required": required}
+
+
+def _unproven() -> str:
+    return ", ".join(a for a, (_w, proven) in STEER_ACTIONS.items() if not proven)
+
+
+def _plan_order(kind: str):
+    def compile_(args: dict, tag: str, index) -> list[str]:
+        try:
+            return plan_lines(kind, args, tag)
+        except DiploError as exc:
+            raise hooks.OrderError(str(exc)) from None
+    compile_.__name__ = f"compile_{kind}"
+    return compile_
+
+
+STEER_SCHEMA = _schema({"action": {"type": "string", "enum": list(STEER_ACTIONS)}, **_TARGET,
+                        "answer": {"type": "string", "enum": list(ANSWERS)}},
+                       ["action", "target", "answer"])
+
+hooks.order(
+    "diplomacy_steer",
+    "Steered diplomacy: lean your country's AI towards a diplomacy-screen action that needs the "
+    "other side's answer, or that no effect presses. answer=send: the AI sends it to the target "
+    "when its own rules allow (cost and timing are the game's); accept/refuse: how you answer the "
+    "target's own request of that kind; stop: drop it. One answer per country and action: a new "
+    "one replaces the last. The other side still decides. Actions: "
+    + "; ".join(f"{a} ({w})" for a, (w, _p) in STEER_ACTIONS.items()) + ". Unproven in a live "
+    "game (the game may ignore them): " + _unproven() + ".",
+    STEER_SCHEMA)(_plan_order("diplomacy_steer"))
+hooks.order("recall_attache",
+            "Recall your attache from a country, as the diplomacy screen does. Runs only while "
+            "your attache is there; free, as in the game.",
+            _schema(_TARGET, ["target"]))(_plan_order("recall_attache"))
+hooks.order("revoke_guarantee",
+            f"Revoke your guarantee of a country, as the diplomacy screen does: "
+            f"{REVOKE_GUARANTEE_COST} political power. Runs only while you guarantee it.",
+            _schema(_TARGET, ["target"]))(_plan_order("revoke_guarantee"))
+
+
+# --- the live channel ---------------------------------------------------------------------------
+
+
+def _live_ops() -> list[LiveOp]:
+    target = {"type": "string", "enum": list(targets())}
+    specs = [
+        ("trade_embargo", {"type": "object", "required": ["target"],
+                           "properties": {"target": target, "lift": {"type": "boolean"}}}),
+        ("recall_volunteers", {"target": target}),
+        ("recall_attache", {"target": target}),
+        ("revoke_guarantee", {"target": target}),
+        ("grant_license", {"target": target}),
+        ("diplomacy_steer", {"type": "object", "required": ["action", "target", "answer"],
+                             "properties": {**STEER_SCHEMA["properties"], "target": target}}),
+    ]
+    ops = []
+    for kind, schema in specs:
+        props = schema.get("properties", schema)
+        slot = list(props).index("target")
+        # the country is carried in its cell, not branched on (mb_ops.CARRIED is the registry
+        # schema_args reads; the leaf finds the country by number, live_body)
+        # (diplomacy_steer carries action and answer too: steer_tree branches on them)
+        carried = ("action", "target", "answer") if kind == "diplomacy_steer" else ("target",)
+        mb_ops.CARRIED[f"{__name__.rsplit('.', 1)[-1]}.{kind}"] = carried
+        ops.append(LiveOp(kind, schema, live_body(kind, slot), order=kind))
+    return ops
+
+
+LIVE_OPS = _live_ops()
+
+#: What the model is told about a kind whose live route differs from its plan text (tools.LIVE_NOTES
+#: is the registry tools.describe reads while the channel is on).
+LIVE_NOTES = {
+    "trade_embargo": f" While the game runs an embargo costs {EMBARGO_COST} political power, as the "
+                     f"screen charges, and needs the target to have generated "
+                     f"{EMBARGO_THREAT_THRESHOLD} world tension; lifting it is free.",
+    "grant_license": " While the game runs this is your answer to their licence requests: your AI "
+                     "is leaned to say yes when they ask (steered; which equipment they ask for, "
+                     "and when, is theirs; equipment is ignored). Unproven in a live game: the "
+                     "game may ignore this steer. The game has no button that offers a licence "
+                     "unasked.",
+    "recall_volunteers": " The game's 180-day wait after the volunteers arrive is not checked.",
+}
+
+
+def _register_notes() -> None:
+    try:
+        from . import tools
+    except ImportError:          # pragma: no cover - tools is on every base
+        return
+    for kind, note in LIVE_NOTES.items():
+        tools.LIVE_NOTES.setdefault(kind, note)
+
+
+_register_notes()
+
+
+# --- every button, and where it goes ------------------------------------------------------------
+
+#: ``DIPLOMACY_<KEY>_ACTION_DESC`` -> (route, fidelity). Fidelity: ``direct`` (an effect with the
+#: click's cost and conditions), ``steered`` (the AI is leaned; it picks the moment and the other
+#: side answers), ``unproven`` (steered by an engine action name no vanilla file uses), ``plan``
+#: (a plan order with no live route), ``none`` (no route; the reason). Keys from
+#: localisation/english/diplomacy_l_english.yml (1.20); a test checks the list against the install.
+BUTTONS: dict[str, tuple[str, str]] = {
+    "WAR": ("set_ai_directive declare_war", "steered"),
+    "ADD_WARGOAL": ("diplomacy_steer generate_wargoal", "unproven"),
+    "PEACE_PROPOSAL": ("set_ai_directive offer_conditional_surrender (off by default, #394)",
+                       "unproven"),
+    "GUARANTEE": ("diplomacy_act guarantee", "direct"),
+    "REVOKE_GUARANTEE": ("revoke_guarantee", "direct"),
+    "MILACC": ("set_ai_directive ask_military_access", "steered"),
+    "ASKSTATECONTROL": ("diplomacy_steer ask_for_state_control", "unproven"),
+    "GIVESTATECONTROL": ("diplomacy_steer give_state_control", "unproven"),
+    "REVOKE_MILACC": ("none: diplomatic_relation's direction for military access is not "
+                      "documented, so a revoke could cancel the wrong side's access", "none"),
+    "OFFER_MILACC": ("diplomacy_steer offer_military_access", "unproven"),
+    "REVOKE_OFFER_MILACC": ("none: as REVOKE_MILACC", "none"),
+    "CALL_ALLY": ("set_ai_directive call_to_arms", "steered"),
+    "JOIN_ALLY": ("set_ai_directive join_their_war", "steered"),
+    "NAVAL_BLOCKADE": ("naval_blockade", "plan"),
+    "NAVAL_BLOCKADE_REVOKE": ("naval_blockade", "plan"),
+    "IMPROVERELATION": ("diplomacy_steer improve_relation", "steered"),
+    "CANCEL_IMPROVERELATION": ("diplomacy_steer improve_relation answer=stop", "steered"),
+    "NONAGGRESSIONPACT": ("diplomacy_steer non_aggression_pact (accept/refuse answers theirs)",
+                          "unproven"),
+    "REVOKE_NONAGGRESSIONPACT": ("none: a pact cannot be broken for 12 months and then only with "
+                                 "a border force ratio (NAP_UNBREAKABLE_MONTHS, NAP_BREAK_FORCE_"
+                                 "BALANCE_*), which no trigger exposes", "none"),
+    "CREATE_FACTION": ("none here: faction creation is faction_detail's (wave 1e)", "none"),
+    "JOIN_FACTION": ("set_ai_directive ally", "steered"),
+    "OFFER_JOIN_FACTION": ("diplomacy_steer offer_join_faction", "unproven"),
+    "KICK_FROM_FACTION": ("kick_from_faction", "plan"),
+    "ESPIONAGE": ("spy_mission / spy_operation", "plan"),
+    "LEND_LEASE": ("set_ai_directive lend_lease", "steered"),
+    "LEND_LEASE_EXISTING": ("set_ai_directive lend_lease", "steered"),
+    "LEND_LEASE_CANCEL": ("clear_ai_directives (drops the lend_lease steer; the AI ends the "
+                          "contract itself)", "steered"),
+    "INCOMING_LEND_LEASE": ("none: no effect or AI strategy asks for lend-lease", "none"),
+    "INCOMING_LEND_LEASE_EXISTING": ("none: as INCOMING_LEND_LEASE", "none"),
+    "INCOMING_LEND_LEASE_CANCEL": ("none: as INCOMING_LEND_LEASE", "none"),
+    "REQUEST_LICENSED_PRODUCTION": ("diplomacy_steer request_licensed_production", "unproven"),
+    "MANAGE_LICENSED_PRODUCTION_EXISTING": ("diplomacy_steer request_licensed_production",
+                                            "unproven"),
+    "CANCEL_LICENSED_PRODUCTION": ("none: no effect ends a licence", "none"),
+    "REQUEST_ACCESS_TO_LICENCE_PRODUCTION": ("none: no effect or known AI target", "none"),
+    "CANCEL_ACCESS_TO_LICENCE_PRODUCTION": ("none: no effect or known AI target", "none"),
+    "REQUEST_EQUIPMENT_PURCHASE": ("steer_market buy_from", "steered"),
+    "CANCEL_EQUIPMENT_PURCHASE": ("steer_market buy_from level=clear", "steered"),
+    "REQUEST_INTERNATIONAL_MARKET_ACCESS_RIGHTS": ("set_ai_directive ask_market_access",
+                                                   "steered"),
+    "REVOKE_INTERNATIONAL_MARKET_ACCESS_RIGHTS": ("none: no effect or AI target", "none"),
+    "SEND_EXP_FORCE": ("none: the divisions are picked from an army, which no script scope "
+                       "reaches", "none"),
+    "SEND_VOLUNTEERS": ("set_ai_directive volunteers", "steered"),
+    "RECALL_VOLUNTEERS": ("recall_volunteers", "direct"),
+    "GENERATE_WARGOAL": ("set_ai_directive prepare_war, or diplomacy_steer generate_wargoal",
+                         "steered"),
+    "CANCEL_GENERATE_WARGOAL": ("diplomacy_steer generate_wargoal answer=stop", "unproven"),
+    "REQUEST_EXP_FORCE": ("diplomacy_steer request_expeditionary_forces", "unproven"),
+    "BOOST_PARTY_POPULARITY": ("none here: espionage's (wave 1b)", "none"),
+    "CANCEL_BOOST_PARTY_POPULARITY": ("none here: espionage's (wave 1b)", "none"),
+    "STAGE_COUP": ("none here: espionage's (wave 1b)", "none"),
+    "CANCEL_STAGE_COUP": ("none here: espionage's (wave 1b)", "none"),
+    "SEND_ATTACHE": ("diplomacy_steer send_attache", "unproven"),
+    "RETURN_ATTACHE": ("recall_attache", "direct"),
+    "LEAVE_FACTION": ("diplomacy_act leave_faction", "direct"),
+    "DISMANTLE_FACTION": ("dismantle_faction", "plan"),
+    "ASSUME_FACTION_LEADERSHIP": ("none: no effect with its 200 political power and influence "
+                                  "conditions", "none"),
+    "REDUCEAUTONOMY": ("diplomacy_steer reduce_autonomy", "unproven"),
+    "INCREASEAUTONOMY": ("diplomacy_steer increase_autonomy", "unproven"),
+    "AIR_BASE_ACCESS": ("set_ai_directive ask_air_base_access", "steered"),
+    "REVOKE_AIR_BASE_ACCESS": ("none: as REVOKE_MILACC", "none"),
+    "OFFER_AIR_BASE_ACCESS": ("set_ai_directive offer_air_base_access", "steered"),
+    "REVOKE_OFFER_AIR_BASE_ACCESS": ("none: as REVOKE_MILACC", "none"),
+    "DOCKING_RIGHTS": ("set_ai_directive ask_docking_rights", "steered"),
+    "REVOKE_DOCKING_RIGHTS": ("none: as REVOKE_MILACC", "none"),
+    "OFFER_DOCKING_RIGHTS": ("set_ai_directive offer_docking_rights", "steered"),
+    "REVOKE_OFFER_DOCKING_RIGHTS": ("none: as REVOKE_MILACC", "none"),
+    "REQUEST_FOREIGN_MANPOWER": ("diplomacy_steer request_foreign_manpower", "unproven"),
+    "CANCEL_FOREIGN_MANPOWER": ("none: no effect or known AI target", "none"),
+    "CANCEL_FOREIGN_MANPOWER_MESSAGE": ("none: a notice, not a choice", "none"),
+    "HEAD_OF_COUNTERINTEL": ("none: faction intelligence roles have no effect or AI target",
+                             "none"),
+    "HEAD_OF_CRYPTOLOGY": ("none: as HEAD_OF_COUNTERINTEL", "none"),
+    "HEAD_OF_OPERATIONS": ("none: as HEAD_OF_COUNTERINTEL", "none"),
+    "SPYMASTER": ("none: as HEAD_OF_COUNTERINTEL", "none"),
+    "EMBARGO": ("trade_embargo", "direct"),
+    "REVOKE_EMBARGO": ("trade_embargo lift=true", "direct"),
+}
+#: ``DIPLOMACY_*_ACTION_DESC`` keys that are not buttons (a message's text).
+NOT_BUTTONS = frozenset({"MESSAGE"})
