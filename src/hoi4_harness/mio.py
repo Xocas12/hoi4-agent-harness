@@ -437,7 +437,7 @@ def policy_order_status(order: str, have: dict, cost, power, date: str | None) -
     if have.get("attached") == order:
         return "attached"
     waits = []
-    if cost is not None:
+    if cost is not None and (power is None or power < cost):
         have_pp = f" (you have {power:.1f})" if power is not None else ""
         waits.append(f"{cost:g} political power{have_pp}")
     cooldown = have.get("cooldown") or ""

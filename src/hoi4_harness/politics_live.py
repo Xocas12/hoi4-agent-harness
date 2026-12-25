@@ -374,8 +374,10 @@ class PoliticsOp:
 # weight is not documented, so adding one could change every country's AI.
 
 OCCUPATION_FOLDER = "common/occupation_laws"
-#: Added to the ordered law's ai_will_do (vanilla's own weights are 0 to a few hundred).
-OCCUPATION_PREFER_ADD = 1000
+#: Added to the ordered law's ai_will_do. Vanilla's own weights reach 1000
+#: (brutally_oppressive_occupation's add = 1000, independent_rule up to 950), so the term is two
+#: orders of magnitude above them whether the game takes the best law or draws by weight.
+OCCUPATION_PREFER_ADD = 100000
 #: The patched law files are the same for every country (the term reads the occupier's variable).
 OCCUPATION_OWNER = "ALL"
 

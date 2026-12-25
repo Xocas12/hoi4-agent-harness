@@ -65,7 +65,7 @@ c_law = {
 def test_416_each_law_with_an_ai_weight_leans_to_its_own_row():
     laws = ("a_law", "b_law", "c_law")
     out = P.occupation_patch(LAWS_TEXT, laws)
-    term = "modifier = {{ add = 1000 FROM = {{ check_variable = {{ llmb_occ = {} }} }} }}"
+    term = "modifier = {{ add = 100000 FROM = {{ check_variable = {{ llmb_occ = {} }} }} }}"
     assert term.format(1) in out.split("b_law")[0]
     assert term.format(3) in out.split("c_law")[1]
     # a law without ai_will_do is left alone (the game's default weight is not documented)
@@ -137,3 +137,20 @@ def test_416_a_plan_that_sets_a_law_gets_the_files_and_others_do_not(monkeypatch
     plan = {"rules": [{"do": [{"name": "set_occupation_law", "arguments": {"law": "a"}}]}]}
     assert hook(object(), "GER", plan, []) == {"x": "y"}
     assert hook(object(), "GER", {"rules": []}, []) == {}
+
+
+@needs_game
+def test_416_the_shared_law_file_is_rewritten_by_a_later_live_install(index, tmp_path):
+    from hoi4_harness import hooks
+
+    path = tmp_path / "common/occupation_laws/occupation_laws.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(hooks.patched_header("politics_live", "ALL") + "stale = { }\n", encoding="utf-8")
+    baked._write_live_files(tmp_path, "SOV", index.index, None)
+    assert "stale = { }" not in path.read_text(encoding="utf-8")
+    # another country's own patch is still left alone
+    other = tmp_path / "common/military_industrial_organization/policies/_general_policies.txt"
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_text(hooks.patched_header("mio", "GER") + "kept\n", encoding="utf-8")
+    baked._write_live_files(tmp_path, "SOV", index.index, None)
+    assert other.read_text(encoding="utf-8").endswith("kept\n")

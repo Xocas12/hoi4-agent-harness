@@ -122,3 +122,9 @@ def test_415_the_order_text_no_longer_promises_an_attach_as_soon_as_allowed():
     text = hooks.ORDERS["attach_mio_policy"].description
     assert "as soon as the game allows" not in text
     assert "No game effect attaches a policy" in text and "policy_order_status" in text
+
+
+def test_415_the_price_is_not_named_as_a_wait_once_it_is_on_hand(tmp_path):
+    status = _view(tmp_path, _save(40))["policy_order_status"]
+    assert "political power (you have" not in status
+    assert "the AI's next political power spending on a policy" in status

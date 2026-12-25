@@ -376,7 +376,8 @@ def plan_occupation_law(law: dict, country: str, occupied: str | None = None, *,
         done = f"default occupation law set to {ident} (every country and state override cleared)"
     unchecked = ["the law's ai_will_do: the game's AI may pick another law for a state later "
                  "(the default leans it to this law only where the patched law files are "
-                 "installed)"]
+                 "installed, and only for a law with an AI weight: secret_police_oversight has "
+                 "none in 1.20)"]
     if state:
         unchecked.append("whether the law may be set on a state (a law can be limited to a country "
                          "or the default: the game declines it then, and nothing changes)")

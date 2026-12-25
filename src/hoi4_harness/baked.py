@@ -906,7 +906,10 @@ def _write_live_files(mod_dir: Path, tag: str, index, plan: dict | None) -> list
         path = mod_dir / rel
         if path.exists():
             head = path.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0]
-            if head.startswith(_hooks.PATCHED) and f"tag={tag.upper()}" not in head:
+            # another country's patch stays; the shared occupation laws (tag=ALL, the same for
+            # every country) are rewritten, so a game patch or a new term reaches them (#416)
+            shared = head == _hooks.patched_header("politics_live", "ALL").rstrip("\n")
+            if head.startswith(_hooks.PATCHED) and f"tag={tag.upper()}" not in head and not shared:
                 continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
