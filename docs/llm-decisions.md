@@ -161,14 +161,16 @@ prototype option.
 least N factories on the family), and the edit itself on the country's military lines
 (`prodcmd.ProductionRoute`):
 
-- the family's lines ask for more: `CAddProductionLineFactoriesCommand` on its first line;
-- for fewer: factories come off its last lines, and a line left with none is closed
-  (`CRemoveProductionLineCommand`); a dropped family has all its lines closed;
+- the family's lines ask for fewer than N: `CAddProductionLineFactoriesCommand` puts the
+  difference on its first line;
 - the family has no line: `CAddProductionLineCommand` for the country's newest own design of it,
-  then the factories on the new line.
+  then the factories on the new line;
+- the lines already ask for N or more, or the target is dropped (0): nothing is posted. A target
+  is a floor, as the LLM is told; the route never takes factories off a line or closes one.
 
 What the lines are is read from a save the route asks the game for (`CAutosave`; it writes while
-paused too), so each production answer costs one autosave, two when a line is opened. Each command
+paused too; about 5 s for a 1945 save in the rig), so each production answer costs one autosave,
+two when a line is opened. Each command
 passes the game's own check before it is posted; a refusal (more factories than the country
 has, a design it cannot build) comes back as the order's result with `guard` set, and the mod's
 minimum still stands.
@@ -176,13 +178,17 @@ minimum still stands.
 The AI still runs the country's production: in the rig it took a direct edit back within two
 game days when no minimum stood behind it. That is why both are sent.
 
+An answer given while the game cannot take a command (the desk asks when it starts, with the
+game at the menu) is kept and carried at the next month's review.
+
 It stays on the mod route alone, and says why in the order's text, when the DLL is not in the
 game, a layout is not confirmed for the game build (`data/cmd_layouts.json`), the playset has
 country tags of its own (a new line names the country by its place in `common/country_tags`), the
 save cannot be read, or the target is a ship or convoys (dockyard lines are not proven).
-`CSetProductionLineCommand` (a line switched to another design) and
-`CChangeProductionLinePriorityCommand` (a line moved in the list) are proven and recorded; no
-order uses them yet.
+`CSetProductionLineCommand` (a line switched to another design),
+`CChangeProductionLinePriorityCommand` (a line moved in the list), `CRemoveProductionLineCommand`
+and a negative `CAddProductionLineFactoriesCommand` are proven and recorded; no order uses them
+yet.
 
 "none" means the map found no post site for the class; the AI picks a focus without posting a
 command, so the focus class is the UI's, posted for an AI country. The event and prototype classes

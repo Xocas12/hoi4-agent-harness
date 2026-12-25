@@ -142,22 +142,18 @@ def test_502_more_factories_go_on_the_familys_first_line(tmp_path):
     assert got.channel == "live" and got.ok and "minimum set" in got.text and "line 6094 +2" in got.text
 
 
-def test_502_fewer_factories_come_off_the_last_line_and_an_emptied_line_is_closed(tmp_path):
+def test_502_a_target_is_a_floor_nothing_is_taken_off_a_line(tmp_path):
     game = Game(tmp_path, THREE)
-    r = route(game, tmp_path)
-    r(order("infantry_equipment", 3))
-    assert [p for p in game.posted if p[0] != "CAutosave"] == [
-        ("CAddProductionLineFactoriesCommand", 6102, -1, True)]
-    r(order("infantry_equipment", 1))                 # 6102 has 2 left: closed; 6094 keeps its one
-    assert game.posted[-1] == ("CRemoveProductionLineCommand", 6102, True)
-    assert [row["id"] for row in game.lines] == [6103, 6094]
+    got = route(game, tmp_path)(order("infantry_equipment", 2))       # the lines ask for 4
+    assert [p[0] for p in game.posted] == ["CAutosave"] and game.total("infantry_equipment") == 4
+    assert got.ok and "already ask for 2 or more" in got.text
 
 
-def test_502_a_dropped_family_has_its_lines_closed_and_the_others_kept(tmp_path):
+def test_502_a_dropped_target_closes_nothing_and_costs_no_save(tmp_path):
     game = Game(tmp_path, THREE)
     got = route(game, tmp_path)(order("infantry_equipment"))
-    assert [row["id"] for row in game.lines] == [6103] and got.ok
-    assert "closed line 6102" in got.text and "closed line 6094" in got.text
+    assert game.posted == [] and [row["id"] for row in game.lines] == [6103, 6094, 6102]
+    assert got.ok and "left as they are" in got.text
 
 
 def test_502_a_family_with_no_line_gets_one_for_the_newest_own_design(tmp_path):
@@ -183,15 +179,15 @@ def test_502_one_save_serves_a_whole_answer_and_the_lines_follow_what_was_posted
     r = route(game, tmp_path)
     r(order("infantry_equipment", 6))
     r(order("artillery_equipment", 2))
-    r(order("infantry_equipment", 5))                  # from 6, as posted: not from the save's 4
-    assert game.saves == 1
-    assert game.total("infantry_equipment") == 5 and game.total("artillery") == 2
+    r(order("infantry_equipment", 7))                  # from 6, as posted: +1, not the save's 4 and +3
+    assert game.saves == 1 and game.posted[-1] == ("CAddProductionLineFactoriesCommand", 6094, 1, True)
+    assert game.total("infantry_equipment") == 7 and game.total("artillery") == 2
 
 
 def test_502_what_the_lines_already_ask_for_posts_nothing(tmp_path):
     game = Game(tmp_path, THREE)
     got = route(game, tmp_path)(order("infantry_equipment", 4))
-    assert [p[0] for p in game.posted] == ["CAutosave"] and "already ask for 4" in got.text
+    assert [p[0] for p in game.posted] == ["CAutosave"] and "already ask for 4 or more" in got.text
 
 
 # --- negative controls ----------------------------------------------------------------------------
@@ -271,13 +267,20 @@ def test_502_no_save_written_means_no_edit(tmp_path):
 def test_502_steps():
     line = prodcmd.Line
     a, b = line(1, 56, 10, "x_1", 3, 0), line(2, 56, 11, "x_2", 2, 1)
-    assert prodcmd.steps([a, b], 5) == []
     assert prodcmd.steps([a, b], 8) == [("factories", 1, 3)]
-    assert prodcmd.steps([a, b], 4) == [("factories", 2, -1)]
-    assert prodcmd.steps([a, b], 3) == [("remove", 2)]
-    assert prodcmd.steps([a, b], 1) == [("remove", 2), ("factories", 1, -2)]
-    assert prodcmd.steps([a, b], 0) == [("remove", 2), ("remove", 1)]
+    for floor_met in (5, 4, 1, 0):
+        assert prodcmd.steps([a, b], floor_met) == []
     assert prodcmd.steps([], 4) == [("add", 4)] and prodcmd.steps([], 0) == []
+
+
+def test_502_a_family_the_country_has_no_design_for_is_said(tmp_path):
+    game = Game(tmp_path, THREE)
+    r = route(game, tmp_path)
+    r.index.equipment_archetype = lambda ident: (
+        "support_equipment" if ident.startswith("support_equipment") else Index().equipment_archetype(ident))
+    got = r(order("support_equipment", 1))
+    assert got.ok and "no design of its own for support_equipment" in got.text and r.pending == {}
+    assert not [p for p in game.posted if p[0] == "CAddProductionLineCommand"]
 
 
 def test_502_lines_are_read_from_the_save_in_list_order(tmp_path):
@@ -385,6 +388,11 @@ def test_502_a_later_answer_replaces_the_waiting_one_and_a_lasting_cause_is_not_
     game.attached = True
     r(order("infantry_equipment", 5))                  # carried now: nothing left waiting for it
     assert r.pending == {} and game.total("infantry_equipment") == 5
+    game.attached = False
+    r(order("infantry_equipment", 9))
+    r(order("infantry_equipment"))                     # dropped while it waited: nothing is carried later
+    game.attached = True
+    assert r.pending == {} and r.retry() == [] and game.total("infantry_equipment") == 5
     r(order("ship_hull_light", 2))                     # never the command route's: not kept
     assert r.pending == {}
 

@@ -2,12 +2,14 @@
 themselves, through the command DLL, at the engine's own checks.
 
 The mod route (production.py) tells the country's AI to keep at least N factories on an equipment
-family; rehearsal 8 saw those minimums not held. This route posts what the production screen
-posts: more or fewer factories on the family's lines (``CAddProductionLineFactoriesCommand``), a
-new line when the family has none (``CAddProductionLineCommand``), a line closed when the family
-is dropped (``CRemoveProductionLineCommand``). The mod's order is delivered as well, first: the
-AI runs the country's production and took a line edit back within two game days in the rig, so
-the standing minimum is what keeps the edit.
+family; rehearsal 8 saw those minimums not held. This route makes the minimum true at once, with
+what the production screen posts: more factories on the family's first line
+(``CAddProductionLineFactoriesCommand``), or a new line when the family has none
+(``CAddProductionLineCommand``). A target is a floor, as the model is told: lines that already ask
+for N or more are left alone, and a dropped target (``clear``) closes nothing; the AI keeps what
+is above the floor. The mod's order is delivered as well, first: the AI runs the country's
+production and took a line edit back within two game days in the rig, so the standing minimum
+is what keeps the edit.
 
 What the lines are comes from a save the route asks the game for (``CAutosave``, which also
 writes while paused), not from an older one: the AI moves factories every day.
@@ -31,9 +33,8 @@ from . import industry_save as save
 
 #: The {type, id} type of a military production line and of an equipment design in 1.20.2.1.
 LINE_TYPE, DESIGN_TYPE = 56, 70
-ADD, FACTORIES, REMOVE, SAVE = ("CAddProductionLineCommand", "CAddProductionLineFactoriesCommand",
-                                "CRemoveProductionLineCommand", "CAutosave")
-NEEDED = (ADD, FACTORIES, REMOVE, SAVE)
+ADD, FACTORIES, SAVE = "CAddProductionLineCommand", "CAddProductionLineFactoriesCommand", "CAutosave"
+NEEDED = (ADD, FACTORIES, SAVE)
 #: Seconds a read of the lines is used again (a production answer is several orders in a row).
 FRESH_S = 30.0
 #: Seconds to wait for the save the route asked for.
@@ -122,28 +123,16 @@ def designs_for(industry, target: str, index) -> list[int]:
 
 
 def steps(have: list[Line], want: int) -> list[tuple]:
-    """What to post so the lines in ``have`` (one family's, in list order) ask for ``want``
-    factories in all: ``("factories", line id, delta)`` and ``("remove", line id)``. More goes on
-    the first line; less comes off the last ones, and a line left with none is closed. An empty
-    ``have`` with ``want`` above zero is ``("add", want)``: a new line, which opens with one."""
+    """What to post so the lines in ``have`` (one family's, in list order) ask for at least
+    ``want`` factories in all: ``("factories", line id, delta)`` on the first line, or
+    ``("add", want)`` when there is no line (a new one opens with one factory). Nothing when they
+    already ask for that many: a target is a floor, and nothing is ever taken off a line."""
     total = sum(row.factories for row in have)
-    if want == total:
+    if want <= total:
         return []
     if not have:
         return [("add", want)]
-    if want > total:
-        return [("factories", have[0].id, want - total)]
-    out, over = [], total - want
-    for row in reversed(have):
-        if over <= 0:
-            break
-        if row.factories <= over:
-            out.append(("remove", row.id))
-            over -= row.factories
-        else:
-            out.append(("factories", row.id, -over))
-            over = 0
-    return out
+    return [("factories", have[0].id, want - total)]
 
 
 class ProductionRoute:
@@ -247,21 +236,13 @@ class ProductionRoute:
                 return [f"no line opened for {target}: the game refused each design tried"], True
             done.append(f"opened line {line.id} ({line.kind})")
             todo = steps([line], want)
-        for step in todo:
-            if step[0] == "remove":
-                ack = self._post(channel, REMOVE, line_type=LINE_TYPE, line_id=step[1])
-                if not ack.posted:
-                    return [*done, f"the game refused closing line {step[1]}"], True
-                self._lines = [r for r in self._lines if r.id != step[1]]
-                done.append(f"closed line {step[1]}")
-            else:
-                _what, ident, delta = step
-                ack = self._post(channel, FACTORIES, line_type=LINE_TYPE, line_id=ident, delta=delta)
-                if not ack.posted:
-                    return [*done, f"the game refused {delta:+d} factories on line {ident}"], True
-                self._lines = [replace(r, factories=r.factories + delta) if r.id == ident else r
-                               for r in self._lines]
-                done.append(f"line {ident} {delta:+d} factories")
+        for _what, ident, delta in todo:
+            ack = self._post(channel, FACTORIES, line_type=LINE_TYPE, line_id=ident, delta=delta)
+            if not ack.posted:
+                return [*done, f"the game refused {delta:+d} factories on line {ident}"], True
+            self._lines = [replace(r, factories=r.factories + delta) if r.id == ident else r
+                           for r in self._lines]
+            done.append(f"line {ident} {delta:+d} factories")
         return done, False
 
     def _open(self, channel, target: str) -> Line | None:
@@ -269,7 +250,10 @@ class ProductionRoute:
         if not country:
             raise NotNow(f"{self.tag} is not in the install's country tags")
         known = {row.id for row in self._lines}
-        for design in designs_for(self._industry, target, self.index)[:DESIGN_TRIES]:
+        designs = designs_for(self._industry, target, self.index)[:DESIGN_TRIES]
+        if not designs:
+            raise NotNow(f"{self.tag} has no design of its own for {target}")
+        for design in designs:
             ack = self._post(channel, ADD, country=country, design_type=DESIGN_TYPE, design_id=design)
             if not ack.posted:
                 continue
@@ -300,7 +284,7 @@ class ProductionRoute:
             del self.pending[target]
             if refused:
                 self._read_at = None
-            what = "; ".join(done) if done else f"the lines already ask for {want}"
+            what = "; ".join(done) if done else f"the lines already ask for {want} or more"
             out.append(f"{target} -> {want}: {what}")
             self._log(f"production {self.tag}: {out[-1]} (carried late)")
         return out
@@ -316,8 +300,10 @@ class ProductionRoute:
             target, kind = production.target_id(args.get("equipment"), self.index)
             if kind == production.HULL or target in production.SHIP_TYPES or target == "convoy":
                 raise NotNow("ship and convoy lines are not carried by the command route")
-            want = 0 if args.get("clear") else int(args.get("factories"))
             self.pending.pop(target, None)
+            if args.get("clear"):
+                return replace(got, text=f"{got.text}; the lines are left as they are")
+            want = int(args.get("factories"))
             try:
                 done, refused = self._carry(target, want)
             except NotNow as exc:
@@ -334,6 +320,6 @@ class ProductionRoute:
             return replace(got, text=f"{got.text} (the lines were not edited: {type(exc).__name__}: {exc})")
         if refused:
             self._read_at = None            # what the lines are is no longer known
-        what = "; ".join(done) if done else f"the lines already ask for {want}"
+        what = "; ".join(done) if done else f"the lines already ask for {want} or more"
         self._log(f"production {self.tag}: {target} -> {want}: {what}")
         return Delivered("live", not refused, text=f"{got.text}; on the lines: {what}", guard=refused)

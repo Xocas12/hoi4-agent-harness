@@ -676,7 +676,7 @@
       ],
       "effect": "opens a military production line for a design with one factory asked for",
       "status": "confirmed",
-      "evidence": "rig 2026-12-25 pid 38748 (session1-llmb_cmd.log, ctor=0x11d37d0): HAI (74) design {70,222} infantry_equipment_0 posted (guard=0) and line 6094 is in the next save; {70,4862} gave line 6102 last in the list, {70,5285} with at_top=1 gave line 6103 at priority 0. For GER (1), an AI country, design {70,3} gave line 6104, which GER's AI had removed two game days later. Engine refused (guard=1): country 0, the design as id-first, design 999999. Country 73 with HAI's design was taken (guard=0): the check does not tie the design to the country"
+      "evidence": "rig 2026-12-25 pid 38748 (session1-llmb_cmd.log, ctor=0x11d37d0): HAI (74) design {70,222} infantry_equipment_0 posted (guard=0) and line 6094 is in the next save; {70,4862} gave line 6102 last in the list, {70,5285} with at_top=1 gave line 6103 at priority 0. For GER (1), an AI country, design {70,3} gave line 6104, which GER's AI had removed two game days later. Engine refused (guard=1): country 0, the design as id-first, design 999999. Country 73 with HAI's design was taken (guard=0): the check does not tie the design to the country. Pid 27596: HAI design {70,5285} opened line 6313, found in the save the route asked for"
     },
     "CAddProductionLineFactoriesCommand": {
       "ctor_rva": "0x11d3940",
@@ -700,7 +700,7 @@
       ],
       "effect": "changes the factories a production line asks for by delta",
       "status": "confirmed",
-      "evidence": "rig 2026-12-25 pid 38748 (ctor=0x11d3940): HAI line {56,6102} +2 posted (guard=0), the next save has requested_factories 1 -> 3 (2 active). GER line {56,4} +3: requested 6 -> 9, and GER's AI had it at 8 two game days later. Engine refused (guard=1): -9 and +200 on the same line"
+      "evidence": "rig 2026-12-25 pid 38748 (ctor=0x11d3940): HAI line {56,6102} +2 posted (guard=0), the next save has requested_factories 1 -> 3 (2 active). GER line {56,4} +3: requested 6 -> 9, and GER's AI had it at 8 two game days later. Engine refused (guard=1): -9 and +200 on the same line. Pid 27596 (session5-llmb_cmd.log, through prodcmd.ProductionRoute): HAI line {56,6102} -1 (3 -> 2) and -88 (90 -> 2) posted and read back from the save; +88 was taken (requested 90)"
     },
     "CSetProductionLineCommand": {
       "ctor_rva": "0x11d7ab0",
