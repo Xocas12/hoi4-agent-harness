@@ -1,5 +1,10 @@
 # Measuring the memory leak, and the automatic restart (#157)
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 HOI4 1.20 grew by about 30 GB an hour in the 2026-11-22 campaigns (results/overnight-2026-11-22.md).
 Two tools, both off unless you ask for them.
 
@@ -48,6 +53,11 @@ they only exist in a campaign, so if 1-4 find nothing, run a campaign segment wi
 `campaign_save_months = 0` and compare.
 
 ## Letting the harness restart the game: `campaign_on_memory = "restart"`
+
+**Removed in #568.** The restart clicked through the menus after pulling the game to the front,
+and the harness sends no input any more ([no-input.md](no-input.md)). `campaign_on_memory =
+"restart"` now fails `campaign-check`, and a run that has it stops as `stop` does. Bring the game
+back yourself, or with `-continuelastsave`. What follows is the record of how it worked.
 
 Past `campaign_memory_limit_gb` (48) the run, in the same process:
 

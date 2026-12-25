@@ -49,7 +49,7 @@ PAUSE, SLOW = "pause", "slow"
 MODES = (PAUSE, SLOW)
 #: A hold longer than this is let go by its own watchdog: a stuck call must not freeze the game.
 MAX_HOLD_S = 900.0
-PAUSE_COMMAND, SPEED_COMMAND = "CPauseGame", "CSetGameSpeedCommand"
+PAUSE_COMMAND, SPEED_COMMAND, SAVE_COMMAND = "CPauseGame", "CSetGameSpeedCommand", "CAutosave"
 NOT_OURS = "a person owns the game clock: the harness does not pause it or change its speed"
 
 
@@ -199,6 +199,13 @@ class Clock:
                 raise ClockRefused(f"the game did not {'pause' if paused else 'resume'} within "
                                    f"{self.settle_s:.1f} s of the command")
             self._sleep(0.02)
+
+    def save(self) -> None:
+        """Ask the game for an autosave now (``CAutosave``; it writes ``autosave.hoi4`` within
+        about 2 s, also while paused). The one way the harness saves: no key, no menu."""
+        ack = self._post(SAVE_COMMAND, flag=1)
+        if not ack.posted:
+            raise ClockRefused("the game did not take the save request")
 
     def set_speed(self, speed: int) -> None:
         """Set the speed, 1 (slowest) to 5."""
@@ -624,3 +631,39 @@ class ClockTool:
             if self._hold is not None and self._hold.holding:
                 self._hold.end()
             self._hold = None
+
+
+# --- from a terminal: the clock of a play-ai session, with no key and no click --------------------
+
+
+def for_session(run: Path, *, dll: Path | None = None, user_dir: Path | None = None,
+                log: Callable[[str], None] | None = None, link_fn=None) -> Clock:
+    """The clock of the play-ai session in folder ``run`` (``hoi4-harness clock``): the session's
+    own ``session.json`` says whose clock it is, which command DLL it uses and where its saves
+    are; ``dll`` and ``user_dir`` override the last two. ClockRefused when the folder is not a
+    session, when it has no command DLL, or (through every method) when a person owns the clock.
+
+    This is how a rehearsal pauses, resumes, sets the speed and saves: a key sent to the game's
+    window is not (no_input.py)."""
+    run = Path(run)
+    try:
+        session = json.loads((run / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ClockRefused(f"{run} is not a play-ai session folder (session.json: "
+                           f"{type(exc).__name__})") from exc
+    dll = Path(dll) if dll else (Path(session["command_dll"]) if session.get("command_dll") else None)
+    if dll is None or not dll.is_file():
+        raise ClockRefused("this session has no command DLL (play-ai --command-dll): the clock "
+                           "is the person's to set, in the game")
+    user = Path(user_dir) if user_dir else (Path(session["user_dir"]) if session.get("user_dir")
+                                             else None)
+
+    def save() -> Path | None:
+        if user is None:
+            return None
+        saves = sorted((user / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
+        return saves[-1] if saves else None
+
+    link = (link_fn or cmdchannel.Link)([run / "pids.json"], save, dll, log=log)
+    owner = session.get("clock_owner") or owner_for(session.get("me"))
+    return Clock(link.channel, owner, game=lambda: link.pid)

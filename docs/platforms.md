@@ -19,8 +19,8 @@ thing is added there: Steam libraries other than the default are searched too.
 | Process list, launch, helpers, settings backup | measured | written; the process list, the shim's permission (a sibling reads a stand-in process only through it), the group kill and the parent-death signal are tested on a real kernel; no game | written, unverified | #469 |
 | Test mode (`--hook-docs`) | measured (Frida hook) | written, unverified (`XDG_DATA_HOME`, checked after the start) | refused | #469 |
 | Live channel (the AI acts while you play) | measured | written; reading and writing another process by `/proc/<pid>/mem` is tested on a real kernel; the game's node layout is assumed, not measured | written; on GitHub's macOS runner the Mach calls refused an ordinary user and, as root, found, read and wrote a stand-in process's node; no game. Needs root or a debugger entitlement, and may be refused even then for the game: expect the plan path | #470 |
-| Chat panel on the game window | measured | X11: written; finding the window, placing the panel on it, hiding behind another program, and Ctrl+Enter with a typed key reaching the panel are tested on a real X server (Xvfb, with and without a window manager) against a stand-in window; following a moved window is not tested; no game. Wayland: not possible, a separate chat window opens | off by default, a separate chat window opens; the panel's window-list and key-state calls ran on GitHub's macOS runner (no game, no panel), the rest is written against a fake and untested | #471 |
-| Key input (`adapters/keys.py`; no play-ai path uses it) | measured | X11: XTest, tested on a real X server; Wayland: refused | CGEvent, needs the Accessibility permission; untested | #471 |
+| Chat panel on the game window | measured | X11: written; finding the window, placing the panel on it, hiding behind another program, and the panel opening for typing with the keyboard focus on it are tested on a real X server (Xvfb, with and without a window manager) against a stand-in window; following a moved window is not tested; no game. Wayland: not possible, a separate chat window opens | off by default, a separate chat window opens; the panel's window-list and key-state calls ran on GitHub's macOS runner (no game, no panel), the rest is written against a fake and untested | #471 |
+| Key input | removed on every platform: the harness sends no input ([no-input.md](no-input.md), #568) | removed | removed | #471, #568 |
 | Plan path (the AI's plan is baked in at launch) | measured | files only: follows from the rows above | files only: follows from the rows above | #468, #469 |
 
 ## Paths
@@ -347,12 +347,10 @@ round it.
 
 ### Key input
 
-`adapters/keys.py` sends PC scan codes. No play-ai path sends keys (the AI acts through the mod
-and the live channel); the driver modes do. Off Windows the same codes go out as XTest events on
-X11 (keycode = scan code + 8, a key position as on Windows) and as CGEvents on macOS, which
-macOS delivers only from a program allowed under Privacy & Security > Accessibility. On Wayland
-it refuses and says why. Whether the game's input layer accepts these on Linux or macOS is not
-known.
+There is none. Until #568 `adapters/keys.py` sent PC scan codes (SendInput on Windows, XTest on
+X11, CGEvents on macOS) for the older driver modes; no play-ai path ever did. All three senders
+were deleted: an agent does not click ([no-input.md](no-input.md)). The chat panel only reads the
+keyboard (your Ctrl+Enter).
 
 ### Live probe 4: the chat (#471)
 

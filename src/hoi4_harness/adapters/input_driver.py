@@ -1,4 +1,8 @@
-"""Write-side sink: perform actions by driving keyboard and mouse.
+"""Write-side sink: perform actions by driving the FAKE game's keyboard and mouse.
+
+Nothing here reaches a real game or a real window (no_input.py, the owner's rule of
+2026-12-25): the keyboard and the mouse are injected by the fake game or a test, and a driver
+built without them for anything but a dry run is refused.
 
 The mechanics (focus the window, move, click, type, hotkey) are here. So is the
 part this file is structured around: a blind click is unverifiable, so every
@@ -26,13 +30,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..calibration import load_calibration, screen_size
+from ..no_input import removed
 from ..observation.builder import snapshot
 from ..paths import find_game_dir
 from ..types import ActionCall, ActionResult, GameState
 from ..uilayout import DisplaySettings, Geometry, LayoutRefused, geometry_for, read_display_settings
 from .base import AdapterInfo, GameAdapter
 from .event_windows import EventOpen
-from .keys import GuiKeys, ScanCodeKeys, text_chords
+from .keys import GuiKeys, text_chords
 from .ui_resolve import Unresolvable, is_computed, resolve
 from .ui_scripts import Step, placeholders, unsafe_escape, verify
 from .window import FocusCheck, check_focus, client_rect
@@ -155,11 +160,8 @@ class InputConfig:
     #: setup pass); by default it is read from the settings and the live window.
     geometry: Geometry | None = None
     #: False builds a keyboard-only driver: ``click`` refuses, so no path through
-    #: it can reach pyautogui or move the pointer (headless play).
+    #: it can move the (fake game's) pointer (headless play).
     mouse: bool = True
-    #: Switch the game window to the US keyboard layout before sending keys (the scan codes are
-    #: the US layout's; window.ensure_us_layout). False leaves the layout alone.
-    us_layout: bool = True
 
 
 class PersonActive(InputInterrupted):
@@ -209,15 +211,17 @@ class InputDriverAdapter(GameAdapter):
         display_settings: Callable[[], DisplaySettings | None] | None = None,
         window_rect: Callable[[], tuple[int, int, int, int] | None] | None = None,
     ):
-        """``gui`` stands in for pyautogui -- what tests inject, so a test suite
-        for an input driver cannot drive the machine it runs on.
-
-        ``keys`` is the keyboard: anything with ``chord(spec)`` and
-        ``type_text(text)``. By default hardware scan codes (keys.py), the only
-        keys HOI4 accepts; with only ``gui`` injected, keys go through it. ``index``
-        is the identifier index that localised names and tech positions come from."""
+        """``gui`` is the mouse and ``keys`` the keyboard (anything with ``chord(spec)`` and
+        ``type_text(text)``), both injected: the fake game's, or a test double. There is no
+        real one (no_input.py), so a driver that is not a dry run and was given neither is
+        refused here, before anything is built on it. With only ``gui`` injected, keys go
+        through it. ``index`` is the identifier index that localised names and tech positions
+        come from."""
         self.config = config or InputConfig()
         self.dry_run = dry_run
+        if not dry_run and gui is None and keys is None:
+            raise removed("an input driver on a real game (no fake game's keys= or gui=)",
+                          "The hotkey and click adapters now run against the fake game only.")
         self.log: list[str] = []
         self._focus_check = focus_check
         #: Recorded click paths, one per action (see ui_scripts.py). An action
@@ -310,49 +314,26 @@ class InputDriverAdapter(GameAdapter):
             )
         raise NotFocused(f"{self.config.window_title!r} is not focused: {result.reason}")
 
-    def _require_layout(self) -> None:
-        """Before a key: the focused game window must type with the US layout the scan codes
-        assume. Switched once if it does not (logged); refused (NotFocused) if it cannot be."""
-        if self.dry_run or not self.config.us_layout:
-            return
-        if self._keys_override is not None or self._gui_override is not None:
-            return                      # a fake or injected sender: no real window to switch
-        from .window import LayoutUnavailable, ensure_us_layout
-
-        try:
-            line = ensure_us_layout()
-        except LayoutUnavailable as exc:
-            raise NotFocused(str(exc)) from None
-        if line:
-            self.log.append(line)
-
     def info(self) -> AdapterInfo:
         return AdapterInfo(
             name="input",
             readable=False,
             writable=True,
             clock_control=True,
-            notes=f"dry_run={self.dry_run}; requires the 'input' extra (pyautogui)",
+            notes=f"dry_run={self.dry_run}; the fake game only: no real input is ever sent",
         )
 
     def _gui(self):
-        if self._gui_override is not None:
-            return self._gui_override
-        try:
-            import pyautogui
-        except ImportError as exc:  # pragma: no cover - optional dependency
-            raise RuntimeError("pip install 'hoi4-agent-harness[input]' for input") from exc
-        pyautogui.FAILSAFE = True  # slam the mouse into a screen corner to abort
-        return pyautogui
+        if self._gui_override is None:
+            raise removed("a click or a drag (the input driver has no injected mouse)")
+        return self._gui_override
 
     def _keys(self):
         if self._keys_override is not None:
             return self._keys_override
         if self._gui_override is not None:
             return GuiKeys(self._gui_override)
-        if self._keys_cache is None:
-            self._keys_cache = ScanCodeKeys(sleep=self._sleep)
-        return self._keys_cache
+        raise removed("a key (the input driver has no injected keyboard)")
 
     def _guarded(self, path: str, label: str):
         """The shared guard's bracket around one input sequence (a no-op without a guard and in a
@@ -393,7 +374,6 @@ class InputDriverAdapter(GameAdapter):
                 self.key_watch.before("press", key)
             self._checkpoint(key)
             self._require_focus()
-            self._require_layout()
             self.log.append(f"press {key}")
             if not self.dry_run:
                 self._keys().chord(key)
@@ -609,7 +589,6 @@ class InputDriverAdapter(GameAdapter):
         with self._guarded("type", text):
             self._checkpoint()
             self._require_focus()
-            self._require_layout()
             self.log.append(f"type {text}")
             if not self.dry_run:
                 if self.key_watch is None and self.input_guard is None:

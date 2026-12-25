@@ -1,9 +1,11 @@
 """Test-wide safety: no test may send real keyboard or mouse input.
 
-The suite runs on machines where the game, an editor and a browser are open.
-A test that reaches the real input layer types into whichever window is in
-front -- that happened twice before this existed. Real input fails the test
-instead, and pyautogui behaves as if it were not installed.
+Since #568 the harness has no code that sends any (an agent does not click; see
+src/hoi4_harness/no_input.py), so there is no real sender left to patch out. What this file
+still does is make sure one cannot come back through a test: every input library is
+unimportable for the whole run (``tests/input_ban.py`` has the list, the same one the scan in
+test_568_no_synthetic_input.py uses), and the chat overlay's window backend is refused the real
+display. Keys and clicks in tests go to an injected fake (``keys=``, ``gui=``, the fake game).
 """
 
 import functools
@@ -14,17 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from hoi4_harness.adapters import keys as _keys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-_REAL_SENDINPUT = _keys._sendinput
-
-
-@pytest.fixture
-def real_sendinput():
-    """The real sender, for the tests of its off-Windows hand-off. Off Windows it sends for
-    real when there is a display, so those tests remove the display or replace the platform
-    sender first; the guard below also refuses the platform layer's own route to the desktop."""
-    return _REAL_SENDINPUT
+import input_ban  # noqa: E402
 
 
 class RealInputInTest(AssertionError):
@@ -33,14 +27,12 @@ class RealInputInTest(AssertionError):
 
 @pytest.fixture(autouse=True)
 def _no_real_input(monkeypatch):
-    def refuse(*_args, **_kwargs):
-        raise RealInputInTest("a test tried to send a real keystroke; inject keys= or gui=")
-
-    monkeypatch.setattr("hoi4_harness.adapters.keys._sendinput", refuse)
-    # Off Windows the platform layer can reach the desktop too (#471): its key sender and its
-    # window backend, when built from the process environment, are refused while that
-    # environment has a display. A test of the real thing names its own X server (an Xvfb).
-    from hoi4_harness.plat import keysend, windowing
+    for module in input_ban.NAMED_MODULES:
+        monkeypatch.setitem(sys.modules, module, None)        # `import pyautogui` -> ImportError
+    # The chat overlay's window backend can reach the desktop off Windows (#471): built from the
+    # process environment it is refused while that environment has a display. A test of the
+    # real thing names its own X server (an Xvfb).
+    from hoi4_harness.plat import windowing
 
     def guarded(real):
         def call(environ=None, *args, **kwargs):
@@ -50,9 +42,7 @@ def _no_real_input(monkeypatch):
             return real(environ, *args, **kwargs)
         return call
 
-    monkeypatch.setattr(keysend, "make", guarded(keysend.make))
     monkeypatch.setattr(windowing, "backend", guarded(windowing.backend))
-    monkeypatch.setitem(sys.modules, "pyautogui", None)   # `import pyautogui` -> ImportError
 
 
 @pytest.fixture(autouse=True)

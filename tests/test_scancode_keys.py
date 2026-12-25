@@ -1,4 +1,4 @@
-"""Keyboard input as hardware scan codes (#3): HOI4 ignores pyautogui's key events."""
+"""Keys as scan codes (#3), into an injected sender: the fake game's. No real key since #568."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from hoi4_harness.adapters.input_driver import (
     InputDriverAdapter,
     topbar_shortcuts,
 )
-from hoi4_harness.adapters.keys import ScanCodeKeys, UnsupportedPlatform
+from hoi4_harness.adapters.keys import ScanCodeKeys
 from hoi4_harness.adapters.ui_scripts import load_scripts, parse_steps
 from hoi4_harness.adapters.window import FocusCheck
 from hoi4_harness.types import ActionCall, GameState
@@ -22,7 +22,7 @@ Q, W, T, Y, F, SHIFT, CTRL, ALT, SPACE, ENTER = 0x10, 0x11, 0x14, 0x15, 0x21, 0x
 
 
 class Wire:
-    """Records (scan code, up) the way SendInput would receive them."""
+    """Records (scan code, up) the way the fake game receives them."""
 
     def __init__(self):
         self.events: list[tuple[int, bool]] = []
@@ -73,16 +73,12 @@ def test_an_unknown_key_is_refused():
         keys_with(Wire()).chord("ctrl+nonsense")
 
 
-def test_the_default_sender_says_so_off_windows(monkeypatch, real_sendinput):
-    monkeypatch.setattr(keys_module.sys, "platform", "linux")   # refused before any SendInput
-    monkeypatch.setattr(keys_module, "_sendinput", real_sendinput)
-    # off Windows the platform layer sends where it can (#471); with no display it cannot
-    from hoi4_harness.plat import keysend
-    monkeypatch.setattr(keysend, "_sender", None)
-    for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
-        monkeypatch.delenv(name, raising=False)
-    with pytest.raises(UnsupportedPlatform, match="there is no display"):
-        ScanCodeKeys(sleep=lambda s: None).chord("space")
+def test_there_is_no_default_sender():
+    """#568: the operating-system sender is gone; a keyboard is only ever the fake game's."""
+    from hoi4_harness.no_input import SyntheticInputRemoved
+
+    with pytest.raises(SyntheticInputRemoved, match="does not click"):
+        ScanCodeKeys(sleep=lambda s: None)
 
 
 # --- through the driver ------------------------------------------------------

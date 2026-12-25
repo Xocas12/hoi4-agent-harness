@@ -2,7 +2,9 @@
 
 The goal: an LLM plays a HOI4 1.20 country as a person would. It sees what a player sees and does
 what a player can do, at the same cost, including mods' decisions, scripted GUIs and minigames.
-It uses no console and puts nothing on screen. This page says how far that has got. Every line
+It uses no console and puts nothing on screen. It also sends no mouse or keyboard input, to the
+game or to anything else: an agent does not click, because the game may be the one the person is
+playing ([no-input.md](no-input.md), #568). This page says how far that has got. Every line
 points at an issue, a PR or a doc; nothing here is a date or a promise.
 
 State as of 2026-12-25, after parity waves 0-4 (PRs #404-#462). The gap list behind the waves is
@@ -45,6 +47,20 @@ covered, 59 partial, 61 missing at the time of the audit, before waves 1-4 merge
 | Own screens: armies, training, officers, tech tree | yes | - | no | #460, #448 |
 | Opinion modifiers, tension thresholds, trains, weather, aces, railway guns | yes | - | no | #454, #447 |
 | State line: PP gain, war support maluses, manpower in deployment | yes | - | no | #455, #453 |
+
+## The no-input rule (2026-12-25, #568)
+
+Every game action goes through an engine command (the command DLL: pause, speed and autosave are
+confirmed in the rig, production and unit orders are being added) or through the mod. An action
+with neither is the person's, or is not done. This reorders what comes next:
+
+- A rehearsal starts with `play-ai --continue-save <SAVE>` (the game's `-continuelastsave`) and
+  `hoi4-harness clock resume`, or with the person loading the save. No helper walks the menus.
+  The flag's first live run is its own check.
+- Anything that used to be reachable only by click (starting a new game, the lobby's game rules,
+  an event window nobody steers, a relaunch after a memory leak) needs an engine command, a mod
+  route or the person. Each is a row to add to the command catalog, not a click path.
+- The hotkey and click adapters of the older single-LLM modes run against the fake game only.
 
 ## Next: verify the open live clauses
 

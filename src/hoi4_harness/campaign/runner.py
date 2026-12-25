@@ -230,21 +230,16 @@ def _walk_to_lobby(config, clicker, log: CampaignLog, pause, ocr=None, window_re
                   label=config.campaign_new_game_label or None, pause=pause).run()
 
 
-def _lobby_clicker(config):  # pragma: no cover - live only
-    """The real lobby clicker, which brings the game to the front itself once the person has been
-    idle for ``campaign_take_focus_idle_seconds`` (a fresh process asks; a person keeps their
-    window), waiting up to ``campaign_focus_wait_minutes``."""
-    from ..adapters.headless import idle_gated
-    from ..adapters.window import take_focus_fresh
-    from ..rival.safety import system_input_watch
+def _lobby_clicker(config):
+    """There is no real lobby clicker (no_input.py): the lobby step is the person's. Tests and
+    the fake game pass their own ``lobby_clicker`` and never get here."""
+    from ..no_input import RULE
     from . import lobby
 
-    take = None
-    if config.campaign_take_focus:
-        take = idle_gated(take_focus_fresh, system_input_watch().idle_seconds,
-                          config.campaign_take_focus_idle_seconds)
-    return lobby.LiveClicker(config.window_title, take=take,
-                             wait_seconds=60.0 * float(config.campaign_focus_wait_minutes or 0))
+    raise lobby.LobbyError(
+        f"the lobby is not clicked for you any more: {RULE}. Set the rule and Historical AI "
+        "Focuses in the lobby yourself and press START, then start the campaign without "
+        "--lobby-rule, --lobby-scan or --new-game")
 
 
 def _scan_lobby(config, rule, choice, clicker, log: CampaignLog, pause) -> None:
@@ -1375,8 +1370,8 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
             config, adapter, log.line, lambda: load_state(run_dir),
             lambda **kw: save_state(run_dir, **kw), _save_dir(config))
         if supervisor.restarter is None:
-            log.line("campaign_on_memory = restart, but there is no live game to restart here: "
-                     "the guard will stop the run as `stop` does")
+            log.line("campaign_on_memory = restart, but the harness no longer clicks through the "
+                     "menus (an agent does not click): the guard will stop the run as `stop` does")
     loop = AgentLoop(
         env=env,
         planner=planner if planner is not None
