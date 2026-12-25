@@ -2,7 +2,7 @@
 
 Fixtures:
 
-* ``fixtures/r8_prodledger``: rehearsal 8 (GER, 1939-08 to 1944-09). ``game.log`` keeps GER's
+* ``fixtures/r8_prodledger``: rehearsal 8 (GER, 1939-08 to 1944-09). ``game_log.txt`` (from game.log) keeps GER's
   equip lines of four families (rifles, support, medium tanks, anti-air) on the first and last
   logged day of each month, the steel res line on those days, and every op 21 ack;
   ``deliver.jsonl`` is every production_target row of the session.
@@ -187,7 +187,7 @@ def test_570_a_month_sample_is_the_newest_equip_and_res_lines_when_the_month_beg
 
 
 def test_570_rehearsal_8_the_rifle_stock_is_empty_from_1942_04():
-    led = prod_ledger.build(R8, "GER", R8 / "game.log")
+    led = prod_ledger.build(R8, "GER", R8 / "game_log.txt")
     runs = led.runs("infantry_equipment")
     assert ("1942-04", "1944-08") in runs
     section = led.section()
@@ -197,7 +197,7 @@ def test_570_rehearsal_8_the_rifle_stock_is_empty_from_1942_04():
 
 
 def test_570_rehearsal_8_every_live_production_order_has_its_ack_date():
-    led = prod_ledger.build(R8, "GER", R8 / "game.log")
+    led = prod_ledger.build(R8, "GER", R8 / "game_log.txt")
     live = [o for o in led.orders if o["channel"] == "live"]
     assert len(live) == 47
     assert all(o["ack"] for o in live)
@@ -278,7 +278,7 @@ def test_570_an_order_is_judged_only_until_the_next_order_on_its_family(tmp_path
 
 
 def test_570_the_page_is_short_and_has_families_orders_and_shortages(tmp_path):
-    led = prod_ledger.build(R8, "GER", R8 / "game.log", tree_dir=tmp_path)
+    led = prod_ledger.build(R8, "GER", R8 / "game_log.txt", tree_dir=tmp_path)
     led.observe(_save("1944.9.1.1", 0, rifles_asked=40, short={"steel": 6}))
     page = led.page()
     assert len(page.splitlines()) < 60
