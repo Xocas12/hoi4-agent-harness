@@ -77,7 +77,11 @@ Assumptions a live run should settle:
 - A focus or event option with no weight block weighs 1. This is inferred from the install's
   special-project documentation, not stated for focuses or events (#451,
   [steer-patch.md](steer-patch.md), live test 8).
-- `prefer_prototype_option` uses an `ai_chance` key from a design draft and may do nothing (#419).
+- `prefer_prototype_option` steers nothing in 1.20: an option takes no AI weight, and the
+  `ai_chance` key the patch wrote was "Unexpected token" at load (#547). The order records the pick.
+- `prefer_special_project` gates each project's `ai_will_do` on `ROOT` (the country), not `FROM`,
+  which the game reads as the project there despite the documentation (#547). That a flagged
+  project then starts next is checked in the rig, not yet seen.
 - The guarantee price scales by `GUARANTEE_COST` per guarantee held; the exact scaling is the
   engine's (#461, `policy_effects.py`).
 - The diplomacy steer targets marked unproven in `diplo_live.STEER_ACTIONS` (NAP, access, attaché,

@@ -440,7 +440,7 @@ def test_477_review_a_newer_question_replaces_a_waiting_one_and_a_stale_pick_is_
     assert desk.pending() == ["focus"]
     desk.step()
     assert asked[-1].endswith("Answer with the JSON object {\"focus\": \"<focus id>\", \"why\": \"...\"}.")
-    assert any(r["what"] == "answer refused" and "running or done" in r["why"] for r in _rows(tmp_path))
+    assert any(r["what"] == "answer refused" and "is running now" in r["why"] for r in _rows(tmp_path))
     desk.step()
     assert delivered[-1] == {"name": "pick_focus", "arguments": {"focus": "d"}}
 
