@@ -7,6 +7,11 @@ Each compiles to ``if = { limit = { <the game's own condition> } <effect> <charg
 the marker sits inside the condition, so the plan's done-flag is set only when the game let the
 order through, and a week it does not, the rule tries again (baked._done_flag).
 
+``trade_embargo`` and ``grant_license`` compile as the live ops do (diplo_live.plan_lines): one
+click, one cost. ``release_subject`` is gone (#459): no 1.20 button frees a subject (the
+diplomacy screen only reduces or raises autonomy, diplomacy_l_english.yml), so ``end_puppet``
+did what no person can click; baked.INSTEAD says so when a plan names it.
+
 What is NOT here, on purpose (the same line policy_effects.DIPLOMACY_REFUSALS draws): effects
 that skip the other side's answer (military access, joining a faction, a non-aggression pact,
 giving market access) or skip time and cost (create_wargoal, declare_war_on, build_railway).
@@ -50,15 +55,13 @@ _TARGET = {"target": {"type": "string",
 ORDERS: dict[str, Order] = {
     "trade_embargo": Order(
         "Embargo a country's trade, or lift your embargo (lift: true), as the diplomacy screen "
-        "does. Unilateral and free, as in the game.",
+        "does: an embargo costs 100 political power and needs the target to have generated 30 "
+        "world tension (EMBARGO_COST, EMBARGO_THREAT_THRESHOLD); lifting it is free. Waits "
+        "until both hold.",
         _schema({**_TARGET, "lift": {"type": "boolean"}}, ["target"])),
     "recall_volunteers": Order(
         "Bring home the volunteers you have serving a country, as the diplomacy screen does. "
         "Runs only while you have volunteers there.",
-        _schema(_TARGET, ["target"])),
-    "release_subject": Order(
-        "Release one of your subjects (puppets, dominions) as a free country. Runs only while it "
-        "is your subject.",
         _schema(_TARGET, ["target"])),
     "kick_from_faction": Order(
         "As faction leader, remove a member from your faction. Runs only while you lead the "
@@ -70,11 +73,13 @@ ORDERS: dict[str, Order] = {
                              "description": "true: you mean it (it cannot be undone)"}},
                 ["confirm"])),
     "grant_license": Order(
-        "Grant a country a production licence for one of your equipment types (its newest "
-        "variant), as the diplomacy screen does. Free for you, as in the game.",
+        "Answer a country's licence requests with yes: your AI is leaned to accept when they "
+        "ask (steered, as the live op does). The game has no button that offers a licence "
+        "unasked: they request one, pick the equipment and pay the civilian factories. "
+        "equipment is ignored. Unproven in a live game: the game may ignore this steer.",
         _schema({**_TARGET, "equipment": {"type": "string", "description":
-                 "An equipment type id, e.g. infantry_equipment_1 or small_plane_airframe_1."}},
-                ["target", "equipment"])),
+                 "Ignored: the country that asks picks the equipment."}},
+                ["target"])),
     "set_doctrine": Order(
         "Take a grand doctrine or a subdoctrine in the officer corps screen, paying its "
         "experience cost (army, navy or air, from the game's files; cost reductions are not "
@@ -271,38 +276,30 @@ def compile_order(name: str, args: dict, tag: str, index=None) -> list[str]:
     def guarded(limit: str, effect: str) -> list[str]:
         return [f"if = {{ limit = {{ {limit} }} {effect} {mark} }}"]
 
-    if name == "trade_embargo":
-        target = _target(args, tag, tags)
-        if args.get("lift"):
-            return guarded(f"country_exists = {target} is_embargoing = {target}",
-                           f"break_embargo = {target}")
-        return guarded(f"country_exists = {target} NOT = {{ is_embargoing = {target} }}",
-                       f"send_embargo = {target}")
+    if name in ("trade_embargo", "grant_license"):
+        # The diplomacy screen's click, compiled as the live op compiles it (diplo_live): the
+        # embargo's 100 political power and 30 generated tension; grant_license is the answer to
+        # their requests, since no 1.20 button offers a licence unasked (#459).
+        from . import diplo_live
+
+        _target(args, tag, tags)
+        kind_args = {"target": args.get("target")}
+        if name == "trade_embargo":
+            kind_args["lift"] = args.get("lift")
+        try:
+            return diplo_live.plan_lines(name, kind_args, tag)
+        except diplo_live.DiploError as exc:
+            raise OrderError(str(exc)) from None
     if name == "recall_volunteers":
         target = _target(args, tag, tags)
         return guarded(f"country_exists = {target} {target} = {{ has_volunteers_amount_from = "
                        f"{{ tag = {tag} count > 0 }} }}", f"recall_volunteers_from = {target}")
-    if name == "release_subject":
-        target = _target(args, tag, tags)
-        return guarded(f"country_exists = {target} {target} = {{ is_subject_of = {tag} }}",
-                       f"end_puppet = {target}")
     if name == "kick_from_faction":
         target = _target(args, tag, tags)
         return guarded(f"is_faction_leader = yes is_in_faction_with = {target}",
                        f"remove_from_faction = {target}")
     if name == "dismantle_faction":
         return guarded("is_faction_leader = yes", "dismantle_faction = yes")
-    if name == "grant_license":
-        target = _target(args, tag, tags)
-        equipment = str(args.get("equipment") or "")
-        if not _ID.match(equipment):
-            raise OrderError(f"equipment {equipment!r} is not an equipment type id")
-        known = index.equipment_types() if index is not None and hasattr(index, "equipment_types") else None
-        if known and equipment not in known:
-            raise OrderError(f"there is no equipment type {equipment} in this game")
-        return guarded(f"country_exists = {target}",
-                       f"create_production_license = {{ target = {target} equipment = "
-                       f"{{ type = {equipment} }} }}")
     if name == "set_doctrine":
         ident = str(args.get("doctrine") or "")
         known = doctrines(index) if index is not None else {}

@@ -391,12 +391,18 @@ def test_effect_orders_compile_behind_the_games_own_conditions():
         {"name": "trade_embargo", "arguments": {"target": "SOV"}}]}]}
     compiled = baked.compile_plan(plan, "SOV", FakeChannel())
     text = compiled.files[baked.effects_file("SOV")]
-    assert "NOT = { is_embargoing = GER } } send_embargo = GER" in text
+    # #459: the embargo is the screen's click (100 political power, 30 generated tension)
+    assert ("GER = { NOT = { is_embargoed_by = SOV } NOT = { has_added_tension_amount < 30 } "
+            "SOV = { has_political_power > 99.99 } } } GER = { SOV = { add_political_power = -100 "
+            "send_embargo = PREV } }") in text
     assert ("D04 = { has_volunteers_amount_from = { tag = SOV count > 0 } } } "
             "recall_volunteers_from = D04") in text
-    assert "FIN = { is_subject_of = SOV } } end_puppet = FIN" in text
+    # #459: no 1.20 button frees a subject
+    assert "end_puppet" not in text
+    assert any("release_subject" in r and "no 1.20 button frees a subject" in r for r in compiled.refused)
     # The done-flag is set inside the condition, before the marker: a refused week is retried.
-    assert re.search(r"end_puppet = FIN set_country_flag = llmb_plan_e_o\w+ log = \"LLMB\|v5\|click\|e", text)
+    assert re.search(r"recall_volunteers_from = D04 set_country_flag = llmb_plan_e_o\w+ "
+                     r"log = \"LLMB\|v5\|click\|e", text)
     assert any("your own country" in r for r in compiled.refused)
     assert "trade_embargo" in baked.system_prompt("SOV", "GER")
     with pytest.raises(E.OrderError):

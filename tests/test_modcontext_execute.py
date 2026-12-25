@@ -49,13 +49,19 @@ def test_a_free_decision_charges_nothing(tmp_path, index):
     assert "has_government = democratic" in line
 
 
-def test_a_targeted_decision_checks_the_target_in_the_targets_scope(tmp_path, index):
+def test_a_targeted_decision_checks_its_target_trigger_in_the_countrys_scope(tmp_path, index):
+    # common/decisions/_documentation.md: target_trigger's scope is THIS = Country, FROM = the
+    # target (#459: it used to run in the target's scope, under a ROOT wrapper)
     _, _, _, channel = rig(tmp_path, index)
     (line,) = lines(channel, take("swe_aid", target="FIN"))
     assert line == (
-        "eval_effect SWE = { if = { limit = { has_war = no has_political_power > 9.99 } "
-        "FIN = { if = { limit = { is_ally_with = ROOT } ROOT = { activate_targeted_decision = "
-        "{ target = FIN decision = swe_aid } add_political_power = -10 } } } } }")
+        "eval_effect SWE = { if = { limit = { has_war = no is_ally_with = ROOT "
+        "has_political_power > 9.99 } activate_targeted_decision = "
+        "{ target = FIN decision = swe_aid } add_political_power = -10 } }")
+    (line,) = lines(channel, take("swe_from_reader", target="FIN"))
+    assert line == (
+        "eval_effect SWE = { if = { limit = { FIN = { is_ally_with = ROOT } } "
+        "activate_targeted_decision = { target = FIN decision = swe_from_reader } } }")
 
 
 @pytest.mark.parametrize("call, why", [
@@ -66,7 +72,6 @@ def test_a_targeted_decision_checks_the_target_in_the_targets_scope(tmp_path, in
     (take("swe_quoted"), "splits quoted text"),
     (take("swe_aid"), "name a target"),
     (take("swe_aid", target="GER"), "not one of its targets"),
-    (take("swe_from_reader", target="FIN"), "FROM/PREV"),
     (take("swe_dynamic"), "computed by the game"),
     (take("ger_thing"), "not a decision SWE can have"),
     (take("swe_missing"), "no decision"),

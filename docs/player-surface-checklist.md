@@ -210,7 +210,7 @@ Wiki: https://hoi4.paradoxwikis.com/Production , https://hoi4.paradoxwikis.com/E
 - [ ] Change factories on an existing line, remove a line, reorder lines. DO, production screen. (d). No effect edits or removes a line; `set_production` editing is mouse-only. The nearest is (a, steer) `steer_production`.
 - [ ] Switch a line to a newer variant while keeping its factories. DO, production screen. (d). (c) `production_upgrade_desire_offset`.
 - [ ] Build ships and convoys on dockyards. DO, production screen. (a, steer) `production_target` by hull (`ship_hull_light`: `equipment_production_min_factories_archetype`) or by role (`screen_ship`, `convoy`, ...; planes by role, `fighter`, `cas`, `cv_fighter`: `equipment_production_min_factories`), live as op 21 (#412). Open until a live game shows the dockyards held (hull targets are documented but unused by vanilla). `add_production_line` with a hull/convoy equipment stays a launch-plan head start.
-- [ ] Request a production licence. DO, diplomacy. (d), because the other side must accept. Granting one is (b) `create_production_license` (free; charge nothing).
+- [ ] Request a production licence. DO, diplomacy. (d), because the other side must accept. 1.20 has no button that grants one unasked: `grant_license` leans the AI to accept their requests (steered, #459).
 
 ## 10. Construction
 Wiki: https://hoi4.paradoxwikis.com/Construction , https://hoi4.paradoxwikis.com/Infrastructure
@@ -429,7 +429,7 @@ Wiki: https://hoi4.paradoxwikis.com/Puppet , https://hoi4.paradoxwikis.com/Gover
 - [ ] Autonomy progress score of each subject (or of the country as a subject). SEE, diplomacy. Dynamic variable/trigger for autonomy (`has_autonomy_state`, `compare_autonomy_progress_ratio`). Not read.
 - [ ] Governments in exile: legitimacy, exiled armies, host. SEE, politics screen. Save `diplomacy.exile_army_leaders`; trigger `has_legitimacy`, `is_exiled_in`. Not read.
 - [ ] Reduce a subject's autonomy; integrate or annex a subject. DO, diplomacy. (b) `add_autonomy_ratio` (negative) / `annex_country`, charging the PP cost and guarded by the autonomy trigger.
-- [ ] Release a subject. DO, diplomacy. (b) `end_puppet` / `release_puppet`.
+- [ ] Release a subject. DO, diplomacy. None: the 1.20 diplomacy screen has no button that frees a subject (only reduce autonomy; the subject raises its own), so the plan refuses `release_subject` (#459).
 - [ ] Request forces from a subject; garrison support. DO, diplomacy. (d) for forces; (c) `asking_foreign_garrison`.
 
 ## 28. Volunteers, lend-lease, expeditionary forces
