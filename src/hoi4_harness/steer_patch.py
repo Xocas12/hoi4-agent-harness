@@ -15,7 +15,9 @@ modifiers that answer to one country variable, ``llmb_w_<kind>_<row>`` (:func:`v
 The modifiers only add to or multiply a weight the game already computes for an option the
 country can take (``available``/``allowed``/``trigger`` are untouched), so the AI still chooses
 only among what a human player could choose, at the moment the game offers it. Nothing goes
-through the console.
+through the console. A focus or event option without its weight block gets one that weighs the
+game's default (:data:`DEFAULT_WEIGHT`) until a want is set, so every focus and every option a
+player could click can be steered (#451).
 
 The variable is the country's (``check_variable``, triggers_documentation.md:2136, short forms
 ``varname = 0`` / ``varname > 12``), read in the scope the weight block is evaluated in
@@ -84,21 +86,30 @@ class KindSpec:
     block: str
     #: The scope the variable is read through (``""``: the block's own scope is the country).
     scope: str = ""
-    #: The opening of the block written when an entry has none, used only with ``add_missing``.
+    #: The opening of the block written when an entry has none, used only with ``add_missing``:
+    #: ``<block> = { factor = <the game's default weight>`` (:data:`DEFAULT_WEIGHT`).
     missing: str = ""
-    #: Write ``missing`` into an entry without a weight block. Off for every kind: the game's
-    #: weight without the block is documented nowhere in the install, so adding one could change
-    #: the unsteered game for every country (review of #417: 5,450 vanilla options and 3,645
-    #: focuses have none). Such an entry is listed with ``steerable = False``. Turn it on for a
-    #: kind once a live test shows the default weight is the block's (docs/steer-patch.md).
+    #: Write ``missing`` into an entry without a weight block, so the entry is steerable too. On
+    #: for focuses and event options (#451), whose default weight the install documents; off for
+    #: the other kinds, where such an entry is listed with ``steerable = False``.
     add_missing: bool = False
 
 
+#: The weight the game gives an entry without its weight block. The install documents it for
+#: the weight blocks it describes and says nothing else about it: an ``ai_chance`` on an option
+#: "defaults to 1" (common/special_projects/special_projects_documentation.md:322) and an
+#: ``ai_will_do`` "Default value is 1" (common/special_projects/projects/documentation.md:143).
+#: The added block is ``factor = 1`` with the gate, which weighs 1 while no want is set: the
+#: game's AI weighs the entry as it did without the block (docs/steer-patch.md, #451).
+DEFAULT_WEIGHT = 1
+
 KIND_SPECS: dict[str, KindSpec] = {
-    # focus_steer.py's assumption (a focus without ai_will_do weighs 1), not yet on: add_missing
-    "focus": KindSpec("focus", "common/national_focus", "ai_will_do", missing="ai_will_do = { base = 1"),
-    # event_steer.py's assumption (an option without ai_chance weighs 1), not yet on: add_missing
-    "event": KindSpec("event", "events", "ai_chance", missing="ai_chance = { factor = 1"),
+    # #451: a focus without ai_will_do gets ai_will_do = { factor = 1 <gate> }
+    "focus": KindSpec("focus", "common/national_focus", "ai_will_do",
+                      missing=f"ai_will_do = {{ factor = {DEFAULT_WEIGHT}", add_missing=True),
+    # #451: an option without ai_chance gets ai_chance = { factor = 1 <gate> }
+    "event": KindSpec("event", "events", "ai_chance",
+                      missing=f"ai_chance = {{ factor = {DEFAULT_WEIGHT}", add_missing=True),
     "decision": KindSpec("decision", "common/decisions", "ai_will_do"),
     "continuous": KindSpec("continuous", "common/continuous_focus", "ai_will_do"),
     "ability": KindSpec("ability", "common/abilities", "ai_will_do", scope="FROM"),
@@ -306,8 +317,8 @@ def _verdict(kind: str, doc: _Doc, entry: _Entry) -> tuple[str, list[int], bool]
         return f"its {spec.block} is a single value, not a block", [], False
     if spec.missing and spec.add_missing:
         return "", [entry.close], False
-    return (f"it has no {spec.block}: the game's weight without one is not documented, so adding "
-            "one could change the unsteered game"), [], False
+    return (f"it has no {spec.block}: steer_patch adds one only for focuses and event options, whose "
+            "default weight the install documents"), [], False
 
 
 def read_text(path: Path) -> str:
@@ -345,9 +356,10 @@ def patch_text(kind: str, text: str, rows: Mapping[str, int] | None = None) -> t
     """``text`` with the gate added to every steerable entry of ``kind`` whose id is in ``rows``
     (id -> row; None: every entry, numbered from 1 in file order). Pure: nothing is removed or
     moved; the only additions are the gates and, for an entry of a kind that may have one
-    added, a missing block (``<block> = { base/factor = 1 <gate> }``). Entries are found by
-    id, so it composes with another patcher's output (event_steer's option log lines). Returns
-    the text and the number of entries gated."""
+    added (focuses and event options), a missing block (``<block> = { factor = 1 <gate> }``,
+    :data:`DEFAULT_WEIGHT`). Entries are found by id, so it composes with another patcher's
+    output (event_steer's option log lines). Returns the text and the number of entries
+    gated."""
     doc = _Doc(text)
     spec = KIND_SPECS[kind]
     inserts: list[tuple[int, str]] = []

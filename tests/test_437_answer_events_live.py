@@ -71,6 +71,7 @@ CLEARS = r" hidden_effect = \{( clear_variable = llmb_w_event_\d+)+ \}"
 def strip_live(text: str) -> str:
     """A composed copy without the gates, the open lines and the clears, from their documented
     shapes (not from event_steer's insert list)."""
+    text = re.sub(rf" ai_chance = \{{ factor = 1{DOC_GATE} \}} ", "", text)   # added (#451)
     text = re.sub(DOC_GATE + " ", "", text)
     text = re.sub(r" immediate = \{" + OPEN_LINE + r" \} ", "", text)
     text = re.sub(OPEN_LINE, "", text)
@@ -133,7 +134,7 @@ def test_437_the_copy_composes_event_steers_lines_with_steer_patchs_gates(live):
     gated = [i for i in live.catalog.for_kind("event") if i.steerable]
     for item in gated:
         assert f"check_variable = {{ {item.variable} = 1 }}" in body, item.id
-    assert body.count("modifier = { factor = 0 check_variable") == len(gated) == 7
+    assert body.count("modifier = { factor = 0 check_variable") == len(gated) == 10   # every option
     # hidden t.4 opens no window; t.2 keeps its own immediate and logs first in it
     assert "evopen|id=t.4|" not in body and body.count("evopen|") == 4
     assert re.search(r"immediate = \{" + OPEN_LINE + r" add_stability = 0\.01 \}", body)
@@ -142,7 +143,8 @@ def test_437_the_copy_composes_event_steers_lines_with_steer_patchs_gates(live):
     clear = (" hidden_effect = {" + "".join(f" clear_variable = llmb_w_event_{one[n]}" for n in (1, 2, 3))
              + " }")
     assert body.count(clear) == 3
-    assert body.count("clear_variable = llmb_w_event_") == 3 * 3 + 2 * 2 + 2 * 1 + 1
+    # t.1 3x3, t.2 2x2, t.3 2x2 and t.5 2x2 (every option gated since #451), hidden t.4 1
+    assert body.count("clear_variable = llmb_w_event_") == 3 * 3 + 2 * 2 + 2 * 2 + 2 * 2 + 1
 
 
 def test_437_event_steer_takes_over_a_steer_patch_event_copy(tmp_path):
@@ -223,11 +225,11 @@ def test_437_an_answer_posts_one_want_per_option_with_the_documented_steps(live)
     # a chosen option with a trigger: the rest are cleared, never forbidden (it may be greyed out)
     posts, notes = E.live_orders(order({"t.2": 1}), live.index, "GER")
     assert steps(posts) == {two[1]: 4, two[2]: 0} and "condition" in notes[0]
-    # a chosen option without ai_chance: its weight is undocumented, so no live answer (#441 review)
-    with pytest.raises(E.LiveRefused, match="option 1 has no weight"):
-        E.live_orders(order({"t.3": "t.3.a"}), live.index, "GER")
+    # a chosen option without ai_chance has the added block since #451: answered like any other
+    posts, _ = E.live_orders(order({"t.3": "t.3.a"}), live.index, "GER")
+    assert steps(posts) == {three[1]: 4, three[2]: 1}
     posts, _ = E.live_orders(order({"t.3": "t.3.b"}), live.index, "GER")
-    assert steps(posts) == {three[2]: 4}
+    assert steps(posts) == {three[2]: 4, three[1]: 1}
     # handing it back to the game's AI clears every option
     posts, _ = E.live_orders(order({"t.1": "ai"}), live.index, "GER")
     assert steps(posts) == {one[1]: 0, one[2]: 0, one[3]: 0}
@@ -241,7 +243,6 @@ def test_437_an_answer_posts_one_want_per_option_with_the_documented_steps(live)
 
 @pytest.mark.parametrize("events, why", [
     ({"t.4": 1}, "hidden event"),
-    ({"t.5": 1}, "none of its options has a weight"),
     ({"nope.1": 1}, "no country or news event"),
     ({"t.1": 9}, "has no option 9"),
 ])
