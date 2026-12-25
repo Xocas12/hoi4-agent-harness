@@ -157,9 +157,38 @@ def reach(nodes, scripted: dict[str, list], tags: set[str], own: str,
             if key in seen or depth >= _LOOKUP_DEPTH:
                 out.opaque.append(key)
             else:
-                reach(scripted[key], scripted, tags, own, out, depth + 1, seen | {key})
+                sub = _called(key, scripted, tags, own, depth + 1, seen | {key})
+                out.global_ += sub.global_
+                out.reads |= sub.reads
+                out.keys |= sub.keys
+                out.sets_flags |= sub.sets_flags
+                out.opaque += sub.opaque
     out.reads |= _words(nodes)
     return out
+
+
+#: (scripted, tags, memo): what each scripted effect reaches, per country and depth. The Workshop
+#: mods call scripted effects from scripted effects many levels deep (The New Order's decisions
+#: took over twenty minutes walking the same trees again for every decision, #591).
+_CALLED: list[tuple[object, object, dict]] = []
+
+
+def _called(key: str, scripted: dict[str, list], tags: set[str], own: str, depth: int,
+            seen: frozenset) -> Reach:
+    memo = None
+    for owner, tg, m in _CALLED:
+        if owner is scripted and tg is tags:
+            memo = m
+    if memo is None:
+        _CALLED[:] = _CALLED[-3:]
+        memo = {}
+        _CALLED.append((scripted, tags, memo))
+    hit = memo.get((key, own, depth))
+    if hit is None:
+        # A cycle is cut by ``seen`` on the first path and by the depth limit on any other.
+        hit = reach(scripted[key], scripted, tags, own, None, depth, seen)
+        memo[(key, own, depth)] = hit
+    return hit
 
 
 def _words(nodes) -> set[str]:

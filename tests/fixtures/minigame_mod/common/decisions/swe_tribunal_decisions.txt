@@ -1,0 +1,29 @@
+SWE_tribunal_category = {
+	SWE_gather_witnesses = {
+		cost = 30
+		available = { SWE_has_evidence = yes }
+		complete_effect = { add_to_variable = { SWE_tribunal_votes = 2 } }
+	}
+	SWE_verdict_deadline = {
+		allowed = { original_tag = SWE }
+		days_mission_timeout = 60
+		activation = { has_country_flag = SWE_investigation_open }
+		available = { check_variable = { SWE_tribunal_votes > 4 } }
+		timeout_effect = { add_stability = -0.05 }
+	}
+	SWE_capital_trial = {
+		visible = { SWE_capital_ok = yes }
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_broken_trial = {
+		available = { SWE_broken = yes }
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_seize_the_archive = {
+		state_target = yes
+		targets = { 1 }
+		fire_only_once = yes
+		target_trigger = { FROM = { is_capital = no } }
+		complete_effect = { add_stability = 0.01 }
+	}
+}

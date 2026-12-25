@@ -44,6 +44,7 @@ Building the `IdentifierIndex` takes about 5 s on vanilla 1.20. Each country the
 | `.to_json(tag)` / `.dumps(tag)` | The stamped JSON. |
 | `.inlays()`, `.diplo_actions()`, `.continuous_focuses()` | The parsed sources. |
 | `playset_hash(playset)` | The hash, without building a catalog. |
+| `.labelled(items)` | Items with their English names filled in, in row order (added for the atlas, docs/mod-atlas.md; `_decisions(tag, only=...)` and `_window_vars(..., categories=...)` take a subset there). |
 
 Constants: `KINDS`, `PRESSABLE_KINDS`, `FIDELITY = ("yes", "steered", "no")`,
 `REACH = ("own", "targets_other", "global")`, `SCOPES = ("ROOT", "target", "row")`,

@@ -627,3 +627,21 @@ so nothing changes at launch. Optionally, to exercise a split role, add
 **Grade.** By reading the files above. Compare with the estimates for rehearsals 8 and 9 (#573's
 comment): an estimate within half to twice the measured figure keeps the profile; outside it, update
 `usage_ledger.PROFILE` from the ledger.
+
+### Mod minigames: the atlas, presses and the probe on a modded start (#590, #591, #575)
+
+Offline evidence: `docs/mod-coverage.md` (the atlas and its static checks on every installed
+Workshop mod) and docs/mod-atlas.md. Nothing below sends a click or a key: presses go through the
+plan path or the live `surface` op, reads through the probe log lines.
+
+Before the run (no game):
+1. `hoi4-harness mod-atlas --game-dir <install> --mod <workshop>/2076426030 --mod <workshop>/2913150560 --out runs/r10-atlas --probe <TAG>` for the country the run plays. `checks.md` must show 0 harness findings and no unbalanced press. Pick from `atlas.md` one custom-window button and one decision of that country marked "the LLM can press it", and one KaiserreduX state-targeted fire_only_once decision if the country has one (ARG_Integrate_Uruguay for ARG, ARM_integrate_state for ARM).
+
+In the run (rig playset: KaiserreduX + Toolpack, llm_bridge last):
+2. error.log at load and after the first weekly probe: no line naming `llmb_<TAG>_surface_probe.txt` or `llmb_surface_<TAG>.txt`. In particular no `has_country_flag` / `set_country_flag` "Invalid Scope ... provided: State" (fixed in #591) and no `is_claimed_by` / `has_state_flag` in a country scope (the selected-state window `ganus_warlord_window` is no longer probed).
+3. `world/you/surfaces.md` lists the country's KaiserreduX custom windows by their names, and each number it shows matches the window on screen (open the window by hand, as the person playing; the agent does not).
+4. Press the picked button through a `press` order: one `LLMB|v5|act|...|ok=1` line, the window's number moves as its effect says, any political power is taken once.
+5. Press the picked decision: `act ... ok=1`, the cost charged once, the decision running in the decisions tab.
+6. Press the state-targeted fire_only_once decision on one of its states: `ok=1`; a second press on the same state logs `ok=0|fail=fire_only_once`; error.log has no flag scope error.
+7. Situation without a brief (#575): the plan prompt's situation names "KaiserreduX" in its mods line and the country's intro event (argcar.1 'Status of Argentina' for ARG; gerdom.1 for GER) fires when it says it does.
+8. Optional second start, The New Order as GER (only if time allows): situation says "Start date 1962.1.1 (inferred ...)", reich.600 'The Brown Eminence' fires on day 3, and `surfaces.md` shows TNO's power-struggle category.

@@ -1,0 +1,145 @@
+{
+ "id": "2913150560",
+ "name": "Toolpack without the Errors",
+ "parents": [
+  "Red Dusk"
+ ],
+ "missing_dependencies": [
+  "Magna Europa: Reloaded",
+  "The Great War Redux - 1.15.*",
+  "The Great War Redux - 1.16.*",
+  "The Great War Redux - 1.17.*",
+  "The Great War Redux - 1.18.*",
+  "The Great War Redux - 1.19.*",
+  "The Great War Redux - 1.20.*",
+  "Magna Europa: Reloaded[1.15.3 version?]",
+  "Magna Europa: Reloaded[1.16.4 version?]"
+ ],
+ "built_s": 38.9,
+ "coverage": {
+  "windows": {
+   "scripted_gui": {
+    "total": 21,
+    "readable": 5,
+    "with_buttons": 20,
+    "with_numbers": 15
+   },
+   "decision_category": {
+    "total": 1,
+    "readable": 1,
+    "with_buttons": 0,
+    "with_numbers": 1
+   }
+  },
+  "items": {
+   "gui_button": {
+    "total": 541,
+    "readable": 23,
+    "pressable": 0,
+    "steered": 0,
+    "read_only": 0,
+    "refused": 541
+   },
+   "window_var": {
+    "total": 151,
+    "readable": 30,
+    "pressable": 0,
+    "steered": 0,
+    "read_only": 132,
+    "refused": 19
+   },
+   "decision": {
+    "total": 4,
+    "readable": 4,
+    "pressable": 0,
+    "steered": 0,
+    "read_only": 0,
+    "refused": 4
+   }
+  },
+  "reasons": {
+   "gui_button": [
+    [
+     "window context is not the player (a selected state, country or icon)",
+     518
+    ],
+    [
+     "tests is_ai",
+     18
+    ],
+    [
+     "changes other countries (needs allow_global)",
+     5
+    ]
+   ],
+   "gui_button (unread)": [
+    [
+     "its window is drawn for a selected state or country or a map icon ...",
+     518
+    ]
+   ],
+   "window_var (unread)": [
+    [
+     "its window is drawn for a selected state or country or a map icon ...",
+     120
+    ],
+    [
+     "number drawn in a list row",
+     1
+    ]
+   ],
+   "window_var": [
+    [
+     "number drawn in a list row",
+     19
+    ]
+   ],
+   "decision": [
+    [
+     "tests is_ai",
+     4
+    ]
+   ]
+  },
+  "definitions": {
+   "decision": 1069,
+   "targeted_decision": 93,
+   "mission": 106,
+   "gui_button": 686,
+   "scripted_gui": 69,
+   "inlay_window": 0,
+   "inlay_button": 0,
+   "scripted_diplo": 0,
+   "continuous_focus": 0,
+   "bop_bar": 3,
+   "bop_range": 21
+  },
+  "defined": {
+   "scripted_gui": 21,
+   "gui_button": 541,
+   "decision": 4,
+   "targeted_decision": 0,
+   "mission": 0,
+   "decision_category": 1,
+   "inlay_window": 0,
+   "inlay_button": 0
+  },
+  "vanilla_left": {
+   "scripted_gui": 48,
+   "decision_category": 113,
+   "bop": 3
+  },
+  "errors": []
+ },
+ "checks": {
+  "pressed": 0,
+  "unbalanced": [],
+  "harness": [],
+  "mod_own": [],
+  "failed": [],
+  "probes": {}
+ },
+ "probe_tags": [],
+ "pages_sample": [],
+ "seconds": 39.3
+}

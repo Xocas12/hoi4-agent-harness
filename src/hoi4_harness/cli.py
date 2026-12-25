@@ -13,6 +13,7 @@
     hoi4-harness index --game-dir PATH      what countries and focuses a playset defines
     hoi4-harness paths --country GER        the AI behaviour rule options and focus branches
     hoi4-harness mod-actions --country GER what a country can do in a playset, and what its mods are
+    hoi4-harness mod-atlas --out DIR    every custom window, button and decision of the playset, as pages
     hoi4-harness experiment defensive_war   model-only vs AI-only vs hybrid, same seeds
     hoi4-harness play --headless            no mouse, no screen: the log in, the console and keys out
     hoi4-harness play --headless --fake-game   the same against a fake game, no HOI4 at all
@@ -2644,6 +2645,38 @@ def cmd_brief_world(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mod_atlas(args: argparse.Namespace) -> int:
+    """Every minigame surface of the playset as pages, with coverage and static checks (#590)."""
+    from .modcontext.atlas import Atlas, render_checks, static_checks
+    from .modcontext.catalog import SurfaceCatalog
+
+    config = _config_from_args(args)
+    if config.game_dir is None:
+        print("mod-atlas: point --game-dir (or HOI4_GAME_DIR) at the HOI4 install", file=sys.stderr)
+        return 2
+    try:
+        index = config.build_index()
+    except FileNotFoundError as exc:
+        print(f"mod-atlas: {exc}", file=sys.stderr)
+        return 1
+    atlas = Atlas(SurfaceCatalog(index.mod_context()), own_only=not args.include_vanilla)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    title = "Mod atlas: " + (", ".join(m.name for m in index.playset.mods) or "the base game")
+    (out / "atlas.md").write_text(atlas.render(title), encoding="utf-8")
+    data = atlas.to_json()
+    if not args.no_checks:
+        result = static_checks(atlas, [t.upper() for t in args.probe_tags])
+        (out / "checks.md").write_text("# Static checks\n\n" + render_checks(result) + "\n",
+                                       encoding="utf-8")
+        data["checks"] = result.to_dict()
+    (out / "atlas.json").write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+    cov = data["coverage"]
+    print(f"mod-atlas: {sum(r['total'] for r in cov['windows'].values())} screens, "
+          f"{sum(r['total'] for r in cov['items'].values())} items -> {out}")
+    return 0
+
+
 def cmd_mod_actions(args: argparse.Namespace) -> int:
     """What a country can do in the playset, and what the mods are about."""
     import time
@@ -3867,6 +3900,19 @@ def build_parser() -> argparse.ArgumentParser:
     mod_actions.add_argument("--offline", action="store_true",
                              help="never fetch a Workshop page: cache and local files only")
     mod_actions.set_defaults(func=cmd_mod_actions)
+
+    mod_atlas = sub.add_parser(
+        "mod-atlas", help="every custom window, button, counter, decision and mission of the playset "
+                          "as pages the LLM reads, with coverage and static checks")
+    common(mod_atlas)
+    mod_atlas.add_argument("--out", metavar="DIR", required=True,
+                           help="writes atlas.md, atlas.json and checks.md there")
+    mod_atlas.add_argument("--probe", dest="probe_tags", action="append", metavar="TAG", default=[],
+                           help="also generate and check this country's surface probe (repeatable)")
+    mod_atlas.add_argument("--include-vanilla", action="store_true",
+                           help="list the base game's windows and decisions too (default: the mods' only)")
+    mod_atlas.add_argument("--no-checks", action="store_true", help="skip the static checks")
+    mod_atlas.set_defaults(func=cmd_mod_atlas)
 
     dlc_cmd = sub.add_parser("dlc", help="which DLCs are installed, disabled and active, and what "
                                          "each enables")

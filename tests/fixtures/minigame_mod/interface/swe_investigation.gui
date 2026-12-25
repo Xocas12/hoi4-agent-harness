@@ -1,0 +1,56 @@
+guiTypes = {
+	containerWindowType = {
+		name = "SWE_investigation_window"
+		buttonType = {
+			name = "swe_question"
+			buttonText = "SWE_question_button"
+		}
+		buttonType = {
+			name = "swe_close_case"
+			buttonText = "SWE_close_case_button"
+		}
+		instantTextboxType = {
+			name = "swe_evidence_text"
+			text = "SWE_evidence_text"
+		}
+		instantTextboxType = {
+			name = "swe_suspicion_text"
+			text = "Suspicion: [?SWE_suspicion|.0]"
+		}
+		instantTextboxType = {
+			name = "swe_chief_text"
+			text = "[SWE_GetChiefSuspect]"
+		}
+		gridBoxType = {
+			name = "swe_suspect_grid"
+		}
+	}
+	containerWindowType = {
+		name = "SWE_suspect_entry"
+		buttonType = {
+			name = "swe_accuse"
+			pdx_tooltip = "SWE_accuse_tt"
+		}
+		instantTextboxType = {
+			name = "swe_guilt_text"
+			text = "[?THIS.SWE_guilt]"
+		}
+	}
+	containerWindowType = {
+		name = "SWE_tribunal_window"
+		buttonType = {
+			name = "swe_convene"
+			buttonText = "SWE_convene_button"
+		}
+		instantTextboxType = {
+			name = "swe_votes_text"
+			text = "Votes: [?SWE_tribunal_votes]"
+		}
+	}
+	containerWindowType = {
+		name = "SWE_state_map_window"
+		buttonType = {
+			name = "swe_mark"
+		}
+	}
+}
