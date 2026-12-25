@@ -7,7 +7,8 @@ real key. Mouse clicks through pyautogui are unaffected and stay where they are.
 
 Everything here goes through one injectable function, ``send(scan_code, up)``, so
 the key tables, chord ordering and text typing are unit-testable without a
-keyboard. The default sender is Windows-only and says so elsewhere.
+keyboard. The default sender is SendInput on Windows; off Windows the platform layer has
+one for X11 and macOS (plat/keysend.py) and refuses in words elsewhere.
 
 Typing text: lowercase letters, digits, space, ``-``, ``'``, ``,`` and ``.`` map to
 a scan code; uppercase letters and ``_`` go with shift. Anything else (``ö``, say)
@@ -54,7 +55,8 @@ SendFn = Callable[[int, bool], None]
 
 
 class UnsupportedPlatform(RuntimeError):
-    """Scan-code input needs Windows' SendInput."""
+    """No way to send scan-code input here (Windows: SendInput; X11: XTest; macOS: CGEvent with
+    the Accessibility permission; Wayland: none)."""
 
 
 def scan_code(key: str) -> int:
@@ -105,11 +107,13 @@ def text_chords(text: str) -> list[list[int]]:
     return chords
 
 
-def _sendinput(scan: int, up: bool) -> None:  # pragma: no cover - needs Windows
+def _sendinput(scan: int, up: bool) -> None:  # pragma: no cover - needs a keyboard
     if sys.platform != "win32":
-        raise UnsupportedPlatform(
-            "scan-code keyboard input uses Windows SendInput; this platform is not supported"
-        )
+        # Off Windows the platform layer sends (XTest on X11, CGEvent on macOS) or refuses in
+        # words with UnsupportedPlatform (Wayland, no display, no permission) (#471).
+        from ..plat import keysend
+
+        return keysend.send(scan, up)
     import ctypes
     from ctypes import wintypes
 

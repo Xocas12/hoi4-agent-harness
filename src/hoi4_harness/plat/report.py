@@ -34,6 +34,19 @@ def _memory_section(found: dict) -> dict:
 SECTIONS["memory"] = _memory_section
 
 
+def _chat_section(found: dict) -> dict:
+    from . import windowing
+
+    mode, why = windowing.overlay_plan(osname=found["os"])
+    kind = windowing.session_kind(osname=found["os"])
+    words = ("a panel on the game window" if mode == windowing.OVERLAY
+             else "a separate chat window")
+    return {"lines": [f"chat             {words} ({why}; session: {kind})"]}
+
+
+SECTIONS["chat"] = _chat_section
+
+
 def describe(game_dir: Path | None = None, user_dir: Path | None = None, osname: str | None = None,
              home: Path | None = None, environ: Mapping[str, str] | None = None) -> dict:
     osname = osname or current()

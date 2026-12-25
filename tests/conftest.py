@@ -21,8 +21,9 @@ _REAL_SENDINPUT = _keys._sendinput
 
 @pytest.fixture
 def real_sendinput():
-    """The real sender, for the one test that checks its off-Windows refusal --
-    which raises before touching SendInput."""
+    """The real sender, for the tests of its off-Windows hand-off. Off Windows it sends for
+    real when there is a display, so those tests remove the display or replace the platform
+    sender first; the guard below also refuses the platform layer's own route to the desktop."""
     return _REAL_SENDINPUT
 
 
@@ -36,6 +37,21 @@ def _no_real_input(monkeypatch):
         raise RealInputInTest("a test tried to send a real keystroke; inject keys= or gui=")
 
     monkeypatch.setattr("hoi4_harness.adapters.keys._sendinput", refuse)
+    # Off Windows the platform layer can reach the desktop too (#471): its key sender and its
+    # window backend, when built from the process environment, are refused while that
+    # environment has a display. A test of the real thing names its own X server (an Xvfb).
+    from hoi4_harness.plat import keysend, windowing
+
+    def guarded(real):
+        def call(environ=None, *args, **kwargs):
+            if environ is None and windowing.session_kind() != windowing.NO_DISPLAY:
+                raise RealInputInTest("a test reached for the real display; pass an environ that "
+                                      "names a test X server")
+            return real(environ, *args, **kwargs)
+        return call
+
+    monkeypatch.setattr(keysend, "make", guarded(keysend.make))
+    monkeypatch.setattr(windowing, "backend", guarded(windowing.backend))
     monkeypatch.setitem(sys.modules, "pyautogui", None)   # `import pyautogui` -> ImportError
 
 
