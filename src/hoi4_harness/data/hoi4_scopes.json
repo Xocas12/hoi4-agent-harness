@@ -1,0 +1,2928 @@
+{
+"effect": {
+"activate_advisor": [
+"COUNTRY"
+],
+"activate_decision": [
+"COUNTRY"
+],
+"activate_mission": [
+"COUNTRY"
+],
+"activate_mission_tooltip": [
+"COUNTRY"
+],
+"activate_shine_on_focus": [
+"COUNTRY"
+],
+"activate_targeted_decision": [
+"COUNTRY",
+"STATE"
+],
+"add_ace": [
+"COUNTRY"
+],
+"add_advisor_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"add_ai_strategy": [
+"COUNTRY"
+],
+"add_attack": [
+"CHARACTER"
+],
+"add_autonomy_ratio": [
+"COUNTRY"
+],
+"add_autonomy_score": [
+"COUNTRY"
+],
+"add_breakthrough_points": [
+"COUNTRY"
+],
+"add_breakthrough_progress": [
+"COUNTRY"
+],
+"add_building_construction": [
+"STATE"
+],
+"add_cic": [
+"COUNTRY"
+],
+"add_civil_war_target": [
+"COUNTRY"
+],
+"add_claim_by": [
+"STATE"
+],
+"add_collaboration": [
+"COUNTRY"
+],
+"add_command_power": [
+"COUNTRY"
+],
+"add_compliance": [
+"STATE"
+],
+"add_contested_owner": [
+"COUNTRY",
+"STATE"
+],
+"add_coordination": [
+"CHARACTER"
+],
+"add_core_of": [
+"STATE"
+],
+"add_corps_commander_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"add_country_leader_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"add_country_leader_trait": [
+"CHARACTER",
+"COUNTRY"
+],
+"add_daily_mastery": [
+"COUNTRY"
+],
+"add_days_mission_timeout": [
+"COUNTRY"
+],
+"add_days_remove": [
+"COUNTRY"
+],
+"add_decryption": [
+"COUNTRY"
+],
+"add_defense": [
+"CHARACTER"
+],
+"add_design_template_bonus": [
+"COUNTRY"
+],
+"add_doctrine_cost_reduction": [
+"COUNTRY"
+],
+"add_dynamic_modifier": [
+"CHARACTER",
+"COUNTRY",
+"SPECIAL_PROJECT",
+"STATE"
+],
+"add_equipment_bonus": [
+"COUNTRY"
+],
+"add_equipment_production": [
+"COUNTRY"
+],
+"add_equipment_subsidy": [
+"COUNTRY"
+],
+"add_equipment_to_stockpile": [
+"COUNTRY"
+],
+"add_extra_state_shared_building_slots": [
+"STATE"
+],
+"add_faction_goal": [
+"COUNTRY"
+],
+"add_faction_goal_slot": [
+"COUNTRY"
+],
+"add_faction_influence_ratio": [
+"COUNTRY"
+],
+"add_faction_influence_score": [
+"COUNTRY"
+],
+"add_faction_initiative": [
+"COUNTRY"
+],
+"add_faction_power_projection": [
+"COUNTRY"
+],
+"add_field_marshal_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"add_fuel": [
+"COUNTRY"
+],
+"add_ideas": [
+"COUNTRY"
+],
+"add_intel": [
+"COUNTRY"
+],
+"add_legitimacy": [
+"COUNTRY"
+],
+"add_logistics": [
+"CHARACTER"
+],
+"add_maneuver": [
+"CHARACTER"
+],
+"add_manpower": [
+"COUNTRY",
+"STATE"
+],
+"add_mastery": [
+"COUNTRY"
+],
+"add_mastery_bonus": [
+"COUNTRY"
+],
+"add_max_trait": [
+"CHARACTER"
+],
+"add_mines": [
+"COUNTRY"
+],
+"add_mio_design_team_assign_cost": [
+"INDUSTRIAL_ORG"
+],
+"add_mio_design_team_change_cost": [
+"INDUSTRIAL_ORG"
+],
+"add_mio_funds": [
+"INDUSTRIAL_ORG"
+],
+"add_mio_funds_gain_factor": [
+"INDUSTRIAL_ORG"
+],
+"add_mio_industrial_manufacturer_assign_cost": [
+"INDUSTRIAL_ORG"
+],
+"add_mio_policy_cooldown": [
+"COUNTRY"
+],
+"add_mio_policy_cost": [
+"COUNTRY"
+],
+"add_mio_research_bonus": [
+"INDUSTRIAL_ORG"
+],
+"add_mio_size": [
+"INDUSTRIAL_ORG"
+],
+"add_mio_size_up_requirement_factor": [
+"INDUSTRIAL_ORG"
+],
+"add_mio_task_capacity": [
+"INDUSTRIAL_ORG"
+],
+"add_named_threat": [
+"COUNTRY"
+],
+"add_nationality": [
+"CHARACTER"
+],
+"add_naval_commander_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"add_nuclear_bombs": [
+"COUNTRY"
+],
+"add_offsite_building": [
+"COUNTRY"
+],
+"add_operation_token": [
+"COUNTRY"
+],
+"add_opinion_modifier": [
+"COUNTRY"
+],
+"add_planning": [
+"CHARACTER"
+],
+"add_political_power": [
+"COUNTRY"
+],
+"add_popularity": [
+"COUNTRY"
+],
+"add_project_progress_ratio": [
+"SPECIAL_PROJECT"
+],
+"add_province_modifier": [
+"STATE"
+],
+"add_raid_history_entry": [
+"RAID_INSTANCE"
+],
+"add_random_trait": [
+"CHARACTER"
+],
+"add_region_efficiency": [
+"STRATEGIC_REGION"
+],
+"add_relation_modifier": [
+"COUNTRY"
+],
+"add_relation_rule_override": [
+"COUNTRY"
+],
+"add_research_slot": [
+"COUNTRY"
+],
+"add_resistance": [
+"STATE"
+],
+"add_resistance_target": [
+"STATE"
+],
+"add_resource": [
+"COUNTRY",
+"STATE"
+],
+"add_scaled_political_power": [
+"COUNTRY"
+],
+"add_scientist_level": [
+"CHARACTER"
+],
+"add_scientist_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"add_scientist_trait": [
+"CHARACTER"
+],
+"add_scientist_xp": [
+"CHARACTER"
+],
+"add_skill_level": [
+"CHARACTER"
+],
+"add_stability": [
+"COUNTRY"
+],
+"add_state_claim": [
+"COUNTRY"
+],
+"add_state_core": [
+"COUNTRY"
+],
+"add_state_modifier": [
+"STATE"
+],
+"add_tech_bonus": [
+"COUNTRY"
+],
+"add_threat": [
+"COUNTRY"
+],
+"add_timed_idea": [
+"COUNTRY"
+],
+"add_timed_unit_leader_trait": [
+"CHARACTER"
+],
+"add_to_faction": [
+"COUNTRY"
+],
+"add_to_tech_sharing_group": [
+"COUNTRY"
+],
+"add_to_war": [
+"COUNTRY"
+],
+"add_trait": [
+"CHARACTER",
+"COUNTRY"
+],
+"add_unit_bonus": [
+"COUNTRY"
+],
+"add_unit_leader_trait": [
+"CHARACTER"
+],
+"add_units_to_division_template": [
+"COUNTRY"
+],
+"add_war_support": [
+"COUNTRY"
+],
+"ai_message": [
+"COUNTRY"
+],
+"air_experience": [
+"COUNTRY"
+],
+"annex_country": [
+"COUNTRY"
+],
+"army_experience": [
+"COUNTRY"
+],
+"become_exiled_in": [
+"COUNTRY"
+],
+"boost_planning": [
+"CHARACTER"
+],
+"break_embargo": [
+"COUNTRY"
+],
+"cancel_purchase_contract": [
+"PURCHASE_CONTRACT"
+],
+"cancel_resistance": [
+"STATE"
+],
+"capture_operative": [
+"CHARACTER",
+"COUNTRY"
+],
+"career_profile_step_missiolini": [
+"COUNTRY"
+],
+"character_list_tooltip": [
+"COUNTRY"
+],
+"clear_division_template_cap": [
+"COUNTRY"
+],
+"clear_rule": [
+"COUNTRY"
+],
+"clr_character_flag": [
+"CHARACTER"
+],
+"clr_country_flag": [
+"COUNTRY"
+],
+"clr_mio_flag": [
+"INDUSTRIAL_ORG"
+],
+"clr_project_flag": [
+"SPECIAL_PROJECT"
+],
+"clr_state_flag": [
+"STATE"
+],
+"clr_unit_leader_flag": [
+"CHARACTER"
+],
+"complete_mio_trait": [
+"INDUSTRIAL_ORG"
+],
+"complete_national_focus": [
+"COUNTRY"
+],
+"complete_prototype_reward_option": [
+"SPECIAL_PROJECT"
+],
+"complete_special_project": [
+"COUNTRY"
+],
+"construct_building_in_random_province": [
+"STATE"
+],
+"country_event": [
+"COUNTRY"
+],
+"country_lock_all_division_template": [
+"COUNTRY"
+],
+"create_colonial_division_template": [
+"COUNTRY"
+],
+"create_corps_commander": [
+"COUNTRY"
+],
+"create_country_leader": [
+"COUNTRY"
+],
+"create_equipment_variant": [
+"COUNTRY"
+],
+"create_faction": [
+"COUNTRY"
+],
+"create_faction_from_template": [
+"COUNTRY"
+],
+"create_field_marshal": [
+"COUNTRY"
+],
+"create_import": [
+"COUNTRY"
+],
+"create_intelligence_agency": [
+"COUNTRY"
+],
+"create_navy_leader": [
+"COUNTRY"
+],
+"create_operative_leader": [
+"COUNTRY"
+],
+"create_production_license": [
+"COUNTRY"
+],
+"create_ship": [
+"COUNTRY"
+],
+"create_wargoal": [
+"COUNTRY"
+],
+"damage_building": [
+"COUNTRY",
+"STATE"
+],
+"deactivate_advisor": [
+"COUNTRY"
+],
+"deactivate_shine_on_focus": [
+"COUNTRY"
+],
+"declare_war_on": [
+"COUNTRY"
+],
+"delete_unit": [
+"COUNTRY"
+],
+"delete_unit_template_and_units": [
+"COUNTRY"
+],
+"delete_units": [
+"COUNTRY"
+],
+"demote_leader": [
+"CHARACTER"
+],
+"destroy_ships": [
+"COUNTRY"
+],
+"diplomatic_relation": [
+"COUNTRY"
+],
+"dismantle_faction": [
+"COUNTRY"
+],
+"division_template": [
+"COUNTRY"
+],
+"drop_cosmetic_tag": [
+"COUNTRY"
+],
+"end_exile": [
+"COUNTRY"
+],
+"end_puppet": [
+"COUNTRY"
+],
+"every_allied_country": [
+"COUNTRY"
+],
+"every_army_leader": [
+"COUNTRY"
+],
+"every_character": [
+"COUNTRY"
+],
+"every_controlled_state": [
+"COUNTRY"
+],
+"every_core_state": [
+"COUNTRY"
+],
+"every_country_division": [
+"COUNTRY"
+],
+"every_country_with_original_tag": [
+"COUNTRY"
+],
+"every_enemy_country": [
+"COUNTRY"
+],
+"every_faction_member": [
+"COUNTRY"
+],
+"every_military_industrial_organization": [
+"COUNTRY"
+],
+"every_navy_leader": [
+"COUNTRY"
+],
+"every_neighbor_country": [
+"COUNTRY"
+],
+"every_neighbor_state": [
+"STATE"
+],
+"every_occupied_country": [
+"COUNTRY"
+],
+"every_operative": [
+"COUNTRY",
+"OPERATION"
+],
+"every_other_country": [
+"COUNTRY"
+],
+"every_owned_state": [
+"COUNTRY"
+],
+"every_state_division": [
+"STATE"
+],
+"every_subject_country": [
+"COUNTRY"
+],
+"every_unit_leader": [
+"COUNTRY"
+],
+"execute_operation_coordinated_strike": [
+"OPERATION"
+],
+"force_disable_resistance": [
+"STATE"
+],
+"force_enable_resistance": [
+"STATE"
+],
+"force_operative_leader_into_hiding": [
+"CHARACTER"
+],
+"force_update_dynamic_modifier": [
+"CHARACTER",
+"COUNTRY",
+"SPECIAL_PROJECT",
+"STATE"
+],
+"free_operative": [
+"CHARACTER",
+"COUNTRY"
+],
+"free_random_operative": [
+"COUNTRY"
+],
+"gain_xp": [
+"CHARACTER"
+],
+"generate_character": [
+"COUNTRY"
+],
+"generate_scientist_character": [
+"COUNTRY"
+],
+"get_highest_scored_country": [
+"COUNTRY"
+],
+"get_highest_scored_country_temp": [
+"COUNTRY"
+],
+"get_sorted_scored_countries": [
+"COUNTRY"
+],
+"get_sorted_scored_countries_temp": [
+"COUNTRY"
+],
+"get_supply_vehicles": [
+"COUNTRY"
+],
+"get_supply_vehicles_temp": [
+"COUNTRY"
+],
+"give_guarantee": [
+"COUNTRY"
+],
+"give_market_access": [
+"COUNTRY"
+],
+"give_military_access": [
+"COUNTRY"
+],
+"give_resource_rights": [
+"COUNTRY"
+],
+"global_every_army_leader": [
+"COUNTRY"
+],
+"goto_province": [
+"COUNTRY"
+],
+"harm_operative_leader": [
+"CHARACTER"
+],
+"hold_election": [
+"COUNTRY"
+],
+"inherit_technology": [
+"COUNTRY"
+],
+"injure_scientist_for_days": [
+"CHARACTER"
+],
+"kill_country_leader": [
+"COUNTRY"
+],
+"kill_ideology_leader": [
+"COUNTRY"
+],
+"kill_operative": [
+"CHARACTER",
+"COUNTRY"
+],
+"launch_nuke": [
+"COUNTRY"
+],
+"leave_faction": [
+"COUNTRY"
+],
+"load_focus_tree": [
+"COUNTRY"
+],
+"load_oob": [
+"COUNTRY"
+],
+"mark_focus_tree_layout_dirty": [
+"COUNTRY"
+],
+"mark_technology_tree_layout_dirty": [
+"COUNTRY"
+],
+"modify_building_resources": [
+"COUNTRY"
+],
+"modify_character_flag": [
+"CHARACTER"
+],
+"modify_country_flag": [
+"COUNTRY"
+],
+"modify_mio_flag": [
+"INDUSTRIAL_ORG"
+],
+"modify_project_flag": [
+"SPECIAL_PROJECT"
+],
+"modify_state_flag": [
+"STATE"
+],
+"modify_tech_sharing_bonus": [
+"COUNTRY"
+],
+"modify_timed_idea": [
+"COUNTRY"
+],
+"modify_unit_leader_flag": [
+"CHARACTER"
+],
+"navy_experience": [
+"COUNTRY"
+],
+"news_event": [
+"COUNTRY"
+],
+"operative_leader_event": [
+"CHARACTER"
+],
+"party_leader": [
+"COUNTRY"
+],
+"print_variables": [
+"CHARACTER",
+"COUNTRY",
+"STATE"
+],
+"promote_character": [
+"CHARACTER",
+"COUNTRY"
+],
+"promote_leader": [
+"CHARACTER"
+],
+"puppet": [
+"COUNTRY"
+],
+"raid_add_unit_experience": [
+"RAID_INSTANCE"
+],
+"raid_damage_units": [
+"RAID_INSTANCE"
+],
+"raid_reduce_project_progress_ratio": [
+"STATE"
+],
+"random_allied_country": [
+"COUNTRY"
+],
+"random_army_leader": [
+"COUNTRY"
+],
+"random_character": [
+"COUNTRY"
+],
+"random_controlled_state": [
+"COUNTRY"
+],
+"random_core_state": [
+"COUNTRY"
+],
+"random_country_division": [
+"COUNTRY"
+],
+"random_enemy_country": [
+"COUNTRY"
+],
+"random_military_industrial_organization": [
+"COUNTRY"
+],
+"random_navy_leader": [
+"COUNTRY"
+],
+"random_neighbor_country": [
+"COUNTRY"
+],
+"random_neighbor_state": [
+"STATE"
+],
+"random_occupied_country": [
+"COUNTRY"
+],
+"random_operative": [
+"COUNTRY",
+"OPERATION"
+],
+"random_owned_controlled_state": [
+"COUNTRY"
+],
+"random_owned_state": [
+"COUNTRY"
+],
+"random_purchase_contract": [
+"COUNTRY"
+],
+"random_state_division": [
+"STATE"
+],
+"random_subject_country": [
+"COUNTRY"
+],
+"random_unit_leader": [
+"COUNTRY"
+],
+"recall_attache": [
+"COUNTRY"
+],
+"recall_volunteers_from": [
+"COUNTRY"
+],
+"recruit_character": [
+"COUNTRY"
+],
+"reduce_focus_completion_cost": [
+"COUNTRY"
+],
+"release": [
+"COUNTRY"
+],
+"release_autonomy": [
+"COUNTRY"
+],
+"release_captured_generals_from": [
+"COUNTRY"
+],
+"release_from_captivity": [
+"CHARACTER"
+],
+"release_on_controlled": [
+"COUNTRY"
+],
+"release_puppet": [
+"COUNTRY"
+],
+"release_puppet_on_controlled": [
+"COUNTRY"
+],
+"remove_advisor_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"remove_building": [
+"COUNTRY",
+"STATE"
+],
+"remove_civil_war_target": [
+"COUNTRY"
+],
+"remove_claim_by": [
+"STATE"
+],
+"remove_contested_owner": [
+"COUNTRY",
+"STATE"
+],
+"remove_core_of": [
+"STATE"
+],
+"remove_country_leader_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"remove_country_leader_trait": [
+"CHARACTER",
+"COUNTRY"
+],
+"remove_decision": [
+"COUNTRY"
+],
+"remove_decision_on_cooldown": [
+"COUNTRY"
+],
+"remove_dynamic_modifier": [
+"CHARACTER",
+"COUNTRY",
+"SPECIAL_PROJECT",
+"STATE"
+],
+"remove_exile_tag": [
+"CHARACTER"
+],
+"remove_faction_goal": [
+"COUNTRY"
+],
+"remove_from_faction": [
+"COUNTRY"
+],
+"remove_from_tech_sharing_group": [
+"COUNTRY"
+],
+"remove_ideas": [
+"COUNTRY"
+],
+"remove_ideas_with_trait": [
+"COUNTRY"
+],
+"remove_mission": [
+"COUNTRY"
+],
+"remove_operation_token": [
+"COUNTRY"
+],
+"remove_opinion_modifier": [
+"COUNTRY"
+],
+"remove_power_balance": [
+"COUNTRY"
+],
+"remove_province_modifier": [
+"STATE"
+],
+"remove_relation_modifier": [
+"COUNTRY"
+],
+"remove_relation_rule_override": [
+"COUNTRY"
+],
+"remove_resistance_target": [
+"STATE"
+],
+"remove_resource_rights": [
+"COUNTRY"
+],
+"remove_scientist_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"remove_state_claim": [
+"COUNTRY"
+],
+"remove_state_core": [
+"COUNTRY"
+],
+"remove_targeted_decision": [
+"COUNTRY",
+"STATE"
+],
+"remove_trait": [
+"CHARACTER",
+"COUNTRY"
+],
+"remove_unit_leader": [
+"CHARACTER",
+"COUNTRY"
+],
+"remove_unit_leader_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"remove_unit_leader_trait": [
+"CHARACTER"
+],
+"remove_wargoal": [
+"COUNTRY"
+],
+"replace_unit_leader_trait": [
+"CHARACTER"
+],
+"reserve_dynamic_country": [
+"COUNTRY"
+],
+"reset_state_name": [
+"STATE"
+],
+"retire": [
+"CHARACTER"
+],
+"retire_character": [
+"COUNTRY"
+],
+"retire_country_leader": [
+"COUNTRY"
+],
+"retire_ideology_leader": [
+"COUNTRY"
+],
+"reverse_add_opinion_modifier": [
+"COUNTRY"
+],
+"scoped_play_song": [
+"COUNTRY"
+],
+"scoped_sound_effect": [
+"COUNTRY"
+],
+"select_tech_tree_icon_origin": [
+"COUNTRY"
+],
+"send_embargo": [
+"COUNTRY"
+],
+"send_equipment": [
+"COUNTRY"
+],
+"send_equipment_fraction": [
+"COUNTRY"
+],
+"set_air_oob": [
+"COUNTRY"
+],
+"set_autonomy": [
+"COUNTRY"
+],
+"set_border_war": [
+"STATE"
+],
+"set_building_level": [
+"STATE"
+],
+"set_can_be_fired_in_advisor_role": [
+"CHARACTER",
+"COUNTRY"
+],
+"set_capital": [
+"COUNTRY"
+],
+"set_character_flag": [
+"CHARACTER"
+],
+"set_character_name": [
+"CHARACTER",
+"COUNTRY"
+],
+"set_collaboration": [
+"COUNTRY"
+],
+"set_compliance": [
+"STATE"
+],
+"set_cosmetic_tag": [
+"COUNTRY"
+],
+"set_country_flag": [
+"COUNTRY"
+],
+"set_country_leader_description": [
+"COUNTRY"
+],
+"set_country_leader_ideology": [
+"COUNTRY"
+],
+"set_country_leader_name": [
+"COUNTRY"
+],
+"set_country_leader_portrait": [
+"COUNTRY"
+],
+"set_demilitarized_zone": [
+"STATE"
+],
+"set_division_force_allow_recruiting": [
+"COUNTRY"
+],
+"set_division_template_cap": [
+"COUNTRY"
+],
+"set_division_template_lock": [
+"COUNTRY"
+],
+"set_equipment_fraction": [
+"COUNTRY"
+],
+"set_equipment_version_number": [
+"COUNTRY"
+],
+"set_faction_leader": [
+"COUNTRY"
+],
+"set_faction_manifest": [
+"COUNTRY"
+],
+"set_faction_member_upgrade_min": [
+"COUNTRY"
+],
+"set_faction_name": [
+"COUNTRY",
+"STATE"
+],
+"set_faction_rule": [
+"COUNTRY"
+],
+"set_faction_spymaster": [
+"COUNTRY"
+],
+"set_faction_upgrade": [
+"COUNTRY"
+],
+"set_fuel": [
+"COUNTRY"
+],
+"set_fuel_ratio": [
+"COUNTRY"
+],
+"set_garrison_strength": [
+"STATE"
+],
+"set_grand_doctrine": [
+"COUNTRY"
+],
+"set_keyed_oob": [
+"COUNTRY"
+],
+"set_leader_description": [
+"CHARACTER"
+],
+"set_leader_name": [
+"CHARACTER"
+],
+"set_leader_portrait": [
+"CHARACTER"
+],
+"set_legitimacy": [
+"COUNTRY"
+],
+"set_major": [
+"COUNTRY"
+],
+"set_mio_design_team_assign_cost": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_design_team_change_cost": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_flag": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_funds": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_funds_gain_factor": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_icon": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_industrial_manufacturer_assign_cost": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_name_key": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_policy_cooldown": [
+"COUNTRY"
+],
+"set_mio_policy_cost": [
+"COUNTRY"
+],
+"set_mio_research_bonus": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_size_up_requirement_factor": [
+"INDUSTRIAL_ORG"
+],
+"set_mio_task_capacity": [
+"INDUSTRIAL_ORG"
+],
+"set_nationality": [
+"CHARACTER",
+"COUNTRY"
+],
+"set_naval_oob": [
+"COUNTRY"
+],
+"set_occupation_law": [
+"COUNTRY",
+"STATE"
+],
+"set_occupation_law_where_available": [
+"COUNTRY",
+"STATE"
+],
+"set_oob": [
+"COUNTRY"
+],
+"set_party_name": [
+"COUNTRY"
+],
+"set_party_rule": [
+"COUNTRY"
+],
+"set_political_party": [
+"COUNTRY"
+],
+"set_political_power": [
+"COUNTRY"
+],
+"set_politics": [
+"COUNTRY"
+],
+"set_popularities": [
+"COUNTRY"
+],
+"set_portraits": [
+"CHARACTER",
+"COUNTRY"
+],
+"set_power_balance": [
+"COUNTRY"
+],
+"set_project_flag": [
+"SPECIAL_PROJECT"
+],
+"set_province_controller": [
+"COUNTRY"
+],
+"set_relation_rule": [
+"COUNTRY"
+],
+"set_research_slots": [
+"COUNTRY"
+],
+"set_resistance": [
+"STATE"
+],
+"set_rule": [
+"COUNTRY"
+],
+"set_stability": [
+"COUNTRY"
+],
+"set_state_category": [
+"STATE"
+],
+"set_state_controller": [
+"COUNTRY"
+],
+"set_state_controller_to": [
+"STATE"
+],
+"set_state_flag": [
+"STATE"
+],
+"set_state_name": [
+"STATE"
+],
+"set_state_owner": [
+"COUNTRY"
+],
+"set_state_owner_to": [
+"STATE"
+],
+"set_state_province_controller": [
+"STATE"
+],
+"set_sub_doctrine": [
+"COUNTRY"
+],
+"set_technology": [
+"COUNTRY"
+],
+"set_truce": [
+"COUNTRY"
+],
+"set_unit_leader_flag": [
+"CHARACTER"
+],
+"set_war_support": [
+"COUNTRY"
+],
+"show_ideas_tooltip": [
+"COUNTRY"
+],
+"show_mio_tooltip": [
+"COUNTRY"
+],
+"show_unit_leaders_tooltip": [
+"COUNTRY"
+],
+"start_civil_war": [
+"COUNTRY"
+],
+"start_peace_conference": [
+"COUNTRY"
+],
+"start_resistance": [
+"STATE"
+],
+"state_event": [
+"COUNTRY",
+"STATE"
+],
+"steal_random_tech_bonus": [
+"COUNTRY"
+],
+"strategic_province_location": [
+"STATE"
+],
+"strategic_state_location": [
+"STATE"
+],
+"supply_units": [
+"CHARACTER"
+],
+"swap_country_leader_traits": [
+"CHARACTER"
+],
+"swap_ideas": [
+"COUNTRY"
+],
+"swap_ruler_traits": [
+"COUNTRY"
+],
+"teleport_armies": [
+"STATE"
+],
+"teleport_railway_guns_to_deploy_province": [
+"COUNTRY"
+],
+"transfer_navy": [
+"COUNTRY"
+],
+"transfer_ship": [
+"COUNTRY"
+],
+"transfer_state": [
+"COUNTRY"
+],
+"transfer_state_to": [
+"STATE"
+],
+"transfer_units_fraction": [
+"COUNTRY"
+],
+"turn_operative": [
+"CHARACTER",
+"COUNTRY"
+],
+"uncomplete_national_focus": [
+"COUNTRY"
+],
+"unit_leader_event": [
+"CHARACTER"
+],
+"unlock_decision_category_tooltip": [
+"COUNTRY"
+],
+"unlock_decision_tooltip": [
+"COUNTRY"
+],
+"unlock_military_industrial_organization_tooltip": [
+"COUNTRY"
+],
+"unlock_mio_trait_tooltip": [
+"INDUSTRIAL_ORG"
+],
+"unlock_national_focus": [
+"COUNTRY"
+],
+"unlock_subunit": [
+"COUNTRY"
+],
+"unlock_tactic": [
+"COUNTRY"
+],
+"upgrade_intelligence_agency": [
+"COUNTRY"
+],
+"white_peace": [
+"COUNTRY"
+]
+},
+"trigger": {
+"advisor_can_be_fired": [
+"CHARACTER"
+],
+"agency_upgrade_number": [
+"COUNTRY"
+],
+"ai_has_role_division": [
+"COUNTRY"
+],
+"ai_has_role_template": [
+"COUNTRY"
+],
+"ai_irrationality": [
+"COUNTRY"
+],
+"ai_liberate_desire": [
+"COUNTRY"
+],
+"ai_wants_divisions": [
+"COUNTRY"
+],
+"all_active_scientist": [
+"COUNTRY"
+],
+"all_allied_country": [
+"COUNTRY"
+],
+"all_army_leader": [
+"COUNTRY"
+],
+"all_character": [
+"COUNTRY"
+],
+"all_claimant": [
+"STATE"
+],
+"all_controlled_state": [
+"COUNTRY"
+],
+"all_core_state": [
+"COUNTRY"
+],
+"all_enemy_country": [
+"COUNTRY"
+],
+"all_guaranteed_country": [
+"COUNTRY"
+],
+"all_military_industrial_organization": [
+"COUNTRY"
+],
+"all_navy_leader": [
+"COUNTRY"
+],
+"all_neighbor_country": [
+"COUNTRY"
+],
+"all_neighbor_state": [
+"STATE"
+],
+"all_occupied_country": [
+"COUNTRY"
+],
+"all_operative_leader": [
+"COUNTRY",
+"OPERATION"
+],
+"all_owned_state": [
+"COUNTRY"
+],
+"all_purchase_contracts": [
+"COUNTRY"
+],
+"all_scientists": [
+"COUNTRY"
+],
+"all_subject_countries": [
+"COUNTRY"
+],
+"all_unit_leader": [
+"COUNTRY"
+],
+"alliance_naval_strength_ratio": [
+"COUNTRY"
+],
+"alliance_strength_ratio": [
+"COUNTRY"
+],
+"amount_manpower_in_deployment_queue": [
+"COUNTRY"
+],
+"amount_research_slots": [
+"COUNTRY"
+],
+"amount_taken_ideas": [
+"COUNTRY"
+],
+"any_active_scientist": [
+"COUNTRY"
+],
+"any_allied_country": [
+"COUNTRY"
+],
+"any_army_leader": [
+"COUNTRY"
+],
+"any_character": [
+"COUNTRY"
+],
+"any_claim": [
+"COUNTRY"
+],
+"any_controlled_state": [
+"COUNTRY"
+],
+"any_core_state": [
+"COUNTRY"
+],
+"any_country_division": [
+"COUNTRY"
+],
+"any_country_with_core": [
+"STATE"
+],
+"any_enemy_country": [
+"COUNTRY"
+],
+"any_guaranteed_country": [
+"COUNTRY"
+],
+"any_home_area_neighbor_country": [
+"COUNTRY"
+],
+"any_military_industrial_organization": [
+"COUNTRY"
+],
+"any_navy_leader": [
+"COUNTRY"
+],
+"any_neighbor_country": [
+"COUNTRY"
+],
+"any_neighbor_state": [
+"STATE"
+],
+"any_occupied_country": [
+"COUNTRY"
+],
+"any_operative_leader": [
+"COUNTRY",
+"OPERATION"
+],
+"any_owned_state": [
+"COUNTRY"
+],
+"any_province_building_level": [
+"STATE"
+],
+"any_purchase_contract": [
+"COUNTRY"
+],
+"any_scientist": [
+"COUNTRY"
+],
+"any_state_division": [
+"STATE"
+],
+"any_subject_country": [
+"COUNTRY"
+],
+"any_unit_leader": [
+"COUNTRY"
+],
+"any_war_participation": [
+"COUNTRY"
+],
+"any_war_score": [
+"COUNTRY"
+],
+"area": [
+"STATE"
+],
+"armor": [
+"COMBATANT"
+],
+"army_manpower_in_state": [
+"COUNTRY"
+],
+"attack_skill_level": [
+"CHARACTER",
+"COMBATANT"
+],
+"average_stats": [
+"CHARACTER",
+"COMBATANT"
+],
+"building_count_trigger": [
+"COUNTRY",
+"STATE"
+],
+"buyer": [
+"PURCHASE_CONTRACT"
+],
+"can_assign_supportive_scientist_to_faction": [
+"COUNTRY"
+],
+"can_be_captured": [
+"CHARACTER"
+],
+"can_be_country_leader": [
+"CHARACTER",
+"COUNTRY"
+],
+"can_construct_building": [
+"STATE"
+],
+"can_declare_war_on": [
+"COUNTRY"
+],
+"can_research": [
+"COUNTRY"
+],
+"can_select_trait": [
+"CHARACTER",
+"COMBATANT"
+],
+"casualties": [
+"COUNTRY"
+],
+"casualties_inflicted_by": [
+"COUNTRY"
+],
+"casualties_k": [
+"COUNTRY"
+],
+"civilwar_target": [
+"COUNTRY"
+],
+"command_power": [
+"COUNTRY"
+],
+"command_power_daily": [
+"COUNTRY"
+],
+"compare_autonomy_progress_ratio": [
+"COUNTRY"
+],
+"compare_autonomy_state": [
+"COUNTRY"
+],
+"compare_ideology_with_faction": [
+"COUNTRY"
+],
+"compare_intel_with": [
+"COUNTRY"
+],
+"compliance": [
+"STATE"
+],
+"compliance_speed": [
+"STATE"
+],
+"conscription_ratio": [
+"COUNTRY"
+],
+"contract_contains_equipment": [
+"PURCHASE_CONTRACT"
+],
+"controls_province": [
+"COUNTRY"
+],
+"controls_state": [
+"COUNTRY"
+],
+"convoy_threat": [
+"COUNTRY"
+],
+"core_compliance": [
+"COUNTRY"
+],
+"core_resistance": [
+"COUNTRY"
+],
+"count_in_collection": [
+"COUNTRY"
+],
+"current_conscription_amount": [
+"COUNTRY"
+],
+"days_since_capitulated": [
+"COUNTRY"
+],
+"days_since_last_strategic_bombing": [
+"STATE"
+],
+"deal_completion": [
+"PURCHASE_CONTRACT"
+],
+"decryption_progress": [
+"COUNTRY"
+],
+"defense_skill_level": [
+"CHARACTER",
+"COMBATANT"
+],
+"dig_in": [
+"COMBATANT"
+],
+"distance_to": [
+"STATE"
+],
+"divisions_in_border_state": [
+"COUNTRY"
+],
+"divisions_in_state": [
+"COUNTRY"
+],
+"enemies_naval_strength_ratio": [
+"COUNTRY"
+],
+"enemies_strength_ratio": [
+"COUNTRY"
+],
+"energy_ratio": [
+"COUNTRY"
+],
+"equipment_cost": [
+"COUNTRY"
+],
+"estimated_intel_max_armor": [
+"COUNTRY"
+],
+"estimated_intel_max_piercing": [
+"COUNTRY"
+],
+"exists": [
+"COUNTRY"
+],
+"faction_goal_fulfillment": [
+"COUNTRY"
+],
+"faction_influence_rank": [
+"COUNTRY"
+],
+"faction_influence_ratio": [
+"COUNTRY"
+],
+"faction_influence_score": [
+"COUNTRY"
+],
+"faction_manifest_fulfillment": [
+"COUNTRY"
+],
+"faction_power_projection": [
+"COUNTRY"
+],
+"faction_upgrade_level": [
+"COUNTRY"
+],
+"fastest_unit": [
+"COMBATANT"
+],
+"fighting_army_strength_ratio": [
+"COUNTRY"
+],
+"focus_progress": [
+"COUNTRY"
+],
+"foreign_manpower": [
+"COUNTRY"
+],
+"free_building_slots": [
+"STATE"
+],
+"frontage_full": [
+"COMBATANT"
+],
+"fuel_ratio": [
+"COUNTRY"
+],
+"garrison_manpower_need": [
+"COUNTRY"
+],
+"get_highest_scored_country_temp": [
+"COUNTRY"
+],
+"get_sorted_scored_countries_temp": [
+"COUNTRY"
+],
+"get_supply_vehicles_temp": [
+"COUNTRY"
+],
+"gives_military_access_to": [
+"COUNTRY"
+],
+"hardness": [
+"COMBATANT"
+],
+"has_ability": [
+"CHARACTER"
+],
+"has_active_mission": [
+"COUNTRY"
+],
+"has_active_resistance": [
+"STATE"
+],
+"has_active_rule": [
+"COUNTRY"
+],
+"has_added_tension_amount": [
+"COUNTRY"
+],
+"has_advisor_role": [
+"CHARACTER"
+],
+"has_air_experience": [
+"COUNTRY"
+],
+"has_air_ledger": [
+"CHARACTER"
+],
+"has_allowed_idea_with_traits": [
+"COUNTRY"
+],
+"has_annex_war_goal": [
+"COUNTRY"
+],
+"has_any_captured_general": [
+"COUNTRY"
+],
+"has_any_general_captured_by": [
+"COUNTRY"
+],
+"has_any_grand_doctrine": [
+"COUNTRY"
+],
+"has_any_license": [
+"COUNTRY"
+],
+"has_any_power_balance": [
+"COUNTRY"
+],
+"has_army_experience": [
+"COUNTRY"
+],
+"has_army_ledger": [
+"CHARACTER"
+],
+"has_army_manpower": [
+"COUNTRY"
+],
+"has_army_size": [
+"COUNTRY"
+],
+"has_artillery_ratio": [
+"COMBATANT"
+],
+"has_attache": [
+"COUNTRY"
+],
+"has_attache_from": [
+"COUNTRY"
+],
+"has_autonomy_state": [
+"COUNTRY"
+],
+"has_available_idea_with_traits": [
+"COUNTRY"
+],
+"has_bombing_war_support": [
+"COUNTRY"
+],
+"has_border_war": [
+"COUNTRY",
+"STATE"
+],
+"has_border_war_with": [
+"COUNTRY",
+"STATE"
+],
+"has_breakthrough_points": [
+"COUNTRY"
+],
+"has_built": [
+"COUNTRY"
+],
+"has_capitulated": [
+"COUNTRY"
+],
+"has_captured_operative": [
+"COUNTRY"
+],
+"has_carrier_airwings_in_own_combat": [
+"COMBATANT"
+],
+"has_carrier_airwings_on_mission": [
+"COMBATANT"
+],
+"has_casualties_war_support": [
+"COUNTRY"
+],
+"has_cavalry_ratio": [
+"COMBATANT"
+],
+"has_character": [
+"COUNTRY"
+],
+"has_character_flag": [
+"CHARACTER"
+],
+"has_civil_war": [
+"COUNTRY"
+],
+"has_collaboration": [
+"COUNTRY"
+],
+"has_combat_modifier": [
+"COMBATANT"
+],
+"has_completed_faction_goal": [
+"COUNTRY"
+],
+"has_completed_focus": [
+"COUNTRY"
+],
+"has_completed_goal": [
+"COUNTRY"
+],
+"has_completed_subdoctrine": [
+"COUNTRY"
+],
+"has_completed_track": [
+"COUNTRY"
+],
+"has_contested_owner": [
+"COUNTRY",
+"STATE"
+],
+"has_convoys_war_support": [
+"COUNTRY"
+],
+"has_core_occupation_modifier": [
+"COUNTRY"
+],
+"has_cosmetic_tag": [
+"COUNTRY"
+],
+"has_country_custom_difficulty_setting": [
+"COUNTRY"
+],
+"has_country_flag": [
+"COUNTRY"
+],
+"has_country_leader": [
+"COUNTRY"
+],
+"has_country_leader_ideology": [
+"COUNTRY"
+],
+"has_country_leader_with_trait": [
+"COUNTRY"
+],
+"has_damaged_buildings": [
+"COUNTRY"
+],
+"has_decision": [
+"COUNTRY"
+],
+"has_defensive_war": [
+"COUNTRY"
+],
+"has_defensive_war_with": [
+"COUNTRY"
+],
+"has_deployed_air_force_size": [
+"COUNTRY"
+],
+"has_design_based_on": [
+"COUNTRY"
+],
+"has_doctrine": [
+"COUNTRY"
+],
+"has_done_agency_upgrade": [
+"COUNTRY"
+],
+"has_dynamic_modifier": [
+"CHARACTER",
+"COUNTRY",
+"STATE"
+],
+"has_elections": [
+"COUNTRY"
+],
+"has_enemy_naval_control": [
+"COUNTRY"
+],
+"has_enough_influence_for_leadership": [
+"COUNTRY"
+],
+"has_equipment": [
+"COUNTRY"
+],
+"has_facility_specialization": [
+"COUNTRY"
+],
+"has_faction_goal": [
+"COUNTRY"
+],
+"has_faction_military_unlocked": [
+"COUNTRY"
+],
+"has_faction_research_unlocked": [
+"COUNTRY"
+],
+"has_faction_template": [
+"COUNTRY"
+],
+"has_finished_collecting_for_operation": [
+"COUNTRY"
+],
+"has_flanked_opponent": [
+"COMBATANT"
+],
+"has_focus_tree": [
+"COUNTRY"
+],
+"has_fuel": [
+"COUNTRY"
+],
+"has_full_control_of_state": [
+"COUNTRY"
+],
+"has_government": [
+"COUNTRY"
+],
+"has_guaranteed": [
+"COUNTRY"
+],
+"has_id": [
+"CHARACTER"
+],
+"has_idea": [
+"COUNTRY"
+],
+"has_idea_with_trait": [
+"COUNTRY"
+],
+"has_ideology": [
+"CHARACTER"
+],
+"has_ideology_group": [
+"CHARACTER"
+],
+"has_industry_to_become_leader": [
+"COUNTRY"
+],
+"has_intelligence_agency": [
+"COUNTRY"
+],
+"has_legitimacy": [
+"COUNTRY"
+],
+"has_license": [
+"COUNTRY"
+],
+"has_manpower": [
+"COUNTRY"
+],
+"has_manpower_for_recruit_change_to": [
+"COUNTRY"
+],
+"has_manpower_to_become_leader": [
+"COUNTRY"
+],
+"has_market_access_with": [
+"COUNTRY"
+],
+"has_mastery": [
+"COUNTRY"
+],
+"has_mastery_level": [
+"COUNTRY"
+],
+"has_max_planning": [
+"COMBATANT"
+],
+"has_military_access_to": [
+"COUNTRY"
+],
+"has_military_industrial_organization": [
+"COUNTRY"
+],
+"has_mined": [
+"COUNTRY"
+],
+"has_mines": [
+"COUNTRY"
+],
+"has_mio_equipment_type": [
+"INDUSTRIAL_ORG"
+],
+"has_mio_flag": [
+"INDUSTRIAL_ORG"
+],
+"has_mio_number_of_completed_traits": [
+"INDUSTRIAL_ORG"
+],
+"has_mio_policy": [
+"INDUSTRIAL_ORG"
+],
+"has_mio_policy_active": [
+"INDUSTRIAL_ORG"
+],
+"has_mio_research_category": [
+"INDUSTRIAL_ORG"
+],
+"has_mio_size": [
+"INDUSTRIAL_ORG"
+],
+"has_mio_trait": [
+"INDUSTRIAL_ORG"
+],
+"has_nationality": [
+"CHARACTER"
+],
+"has_naval_control": [
+"COUNTRY"
+],
+"has_naval_invasion_against_state": [
+"COUNTRY"
+],
+"has_navy_experience": [
+"COUNTRY"
+],
+"has_navy_ledger": [
+"CHARACTER"
+],
+"has_navy_size": [
+"COUNTRY"
+],
+"has_non_aggression_pact_with": [
+"COUNTRY"
+],
+"has_occupation_modifier": [
+"STATE"
+],
+"has_offensive_war": [
+"COUNTRY"
+],
+"has_offensive_war_with": [
+"COUNTRY"
+],
+"has_offensive_war_without_friend": [
+"COUNTRY"
+],
+"has_operation_token": [
+"COUNTRY"
+],
+"has_opinion": [
+"COUNTRY"
+],
+"has_opinion_modifier": [
+"COUNTRY"
+],
+"has_political_power": [
+"COUNTRY"
+],
+"has_power_balance": [
+"COUNTRY"
+],
+"has_project_flag": [
+"SPECIAL_PROJECT"
+],
+"has_relation_modifier": [
+"COUNTRY"
+],
+"has_reserves": [
+"COMBATANT"
+],
+"has_resistance": [
+"STATE"
+],
+"has_resources_amount": [
+"STATE"
+],
+"has_resources_in_collection": [
+"COUNTRY"
+],
+"has_resources_in_country": [
+"COUNTRY"
+],
+"has_resources_rights": [
+"COUNTRY",
+"STATE"
+],
+"has_scientist_level": [
+"CHARACTER"
+],
+"has_scientist_specialization": [
+"COUNTRY"
+],
+"has_shine_effect_on_focus": [
+"COUNTRY"
+],
+"has_stability": [
+"COUNTRY"
+],
+"has_state_category": [
+"STATE"
+],
+"has_state_flag": [
+"STATE"
+],
+"has_subdoctrine_in_track": [
+"COUNTRY"
+],
+"has_subject": [
+"COUNTRY"
+],
+"has_tactic": [
+"COUNTRY"
+],
+"has_tech": [
+"COUNTRY"
+],
+"has_tech_bonus": [
+"COUNTRY"
+],
+"has_template": [
+"COUNTRY"
+],
+"has_template_ai_majority_unit": [
+"COUNTRY"
+],
+"has_template_containing_unit": [
+"COUNTRY"
+],
+"has_template_majority_unit": [
+"COUNTRY"
+],
+"has_terrain": [
+"COUNTRY"
+],
+"has_trait": [
+"CHARACTER",
+"COMBATANT"
+],
+"has_truce_with": [
+"COUNTRY"
+],
+"has_unit_leader": [
+"COUNTRY"
+],
+"has_unit_leader_flag": [
+"CHARACTER"
+],
+"has_unit_type": [
+"COMBATANT"
+],
+"has_volunteers": [
+"COUNTRY"
+],
+"has_volunteers_amount_from": [
+"COUNTRY"
+],
+"has_war": [
+"COUNTRY"
+],
+"has_war_support": [
+"COUNTRY"
+],
+"has_war_together_with": [
+"COUNTRY"
+],
+"has_war_with": [
+"COUNTRY"
+],
+"has_war_with_major": [
+"COUNTRY"
+],
+"has_war_with_wargoal_against": [
+"COUNTRY"
+],
+"has_wargoal_against": [
+"COUNTRY"
+],
+"hidden_trigger": [
+"ACE",
+"CHARACTER",
+"COMBATANT",
+"COUNTRY",
+"FACTION",
+"INDUSTRIAL_ORG",
+"OPERATION",
+"PURCHASE_CONTRACT",
+"RAID_INSTANCE",
+"SPECIAL_PROJECT",
+"STATE",
+"STRATEGIC_REGION"
+],
+"ic_ratio": [
+"COUNTRY"
+],
+"ideology_support_trigger": [
+"COUNTRY"
+],
+"impassable": [
+"STATE"
+],
+"intel_level_over": [
+"COUNTRY"
+],
+"is_active_decryption_bonuses_enabled": [
+"COUNTRY"
+],
+"is_active_scientist": [
+"CHARACTER"
+],
+"is_advisor": [
+"CHARACTER"
+],
+"is_ai": [
+"COUNTRY"
+],
+"is_air_chief": [
+"CHARACTER"
+],
+"is_ally_with": [
+"COUNTRY"
+],
+"is_amphibious_invasion": [
+"COMBATANT"
+],
+"is_army_chief": [
+"CHARACTER"
+],
+"is_army_leader": [
+"CHARACTER"
+],
+"is_assigned": [
+"CHARACTER"
+],
+"is_attacker": [
+"COMBATANT"
+],
+"is_border_conflict": [
+"STATE"
+],
+"is_border_war": [
+"CHARACTER",
+"COMBATANT"
+],
+"is_capital": [
+"STATE"
+],
+"is_character": [
+"CHARACTER"
+],
+"is_character_slot": [
+"CHARACTER"
+],
+"is_claimed_by": [
+"STATE"
+],
+"is_coastal": [
+"STATE"
+],
+"is_controlled_by": [
+"STATE"
+],
+"is_core_of": [
+"STATE"
+],
+"is_corps_commander": [
+"CHARACTER"
+],
+"is_country_leader": [
+"CHARACTER"
+],
+"is_cryptology_department_active": [
+"COUNTRY"
+],
+"is_decrypting": [
+"COUNTRY"
+],
+"is_defender": [
+"COMBATANT"
+],
+"is_demilitarized_zone": [
+"STATE"
+],
+"is_deployed": [
+"CHARACTER"
+],
+"is_dynamic_country": [
+"COUNTRY"
+],
+"is_embargoed_by": [
+"COUNTRY"
+],
+"is_embargoing": [
+"COUNTRY"
+],
+"is_exile_host": [
+"COUNTRY"
+],
+"is_exiled_in": [
+"COUNTRY"
+],
+"is_exiled_leader": [
+"CHARACTER"
+],
+"is_exiled_leader_from": [
+"CHARACTER"
+],
+"is_faction_leader": [
+"COUNTRY"
+],
+"is_female": [
+"ACE",
+"CHARACTER",
+"COUNTRY"
+],
+"is_field_marshal": [
+"CHARACTER"
+],
+"is_fighting_air_units": [
+"COMBATANT"
+],
+"is_fighting_in_strategic_region": [
+"COMBATANT"
+],
+"is_fighting_in_terrain": [
+"COMBATANT"
+],
+"is_fighting_in_weather": [
+"COMBATANT"
+],
+"is_fully_controlled_by": [
+"STATE"
+],
+"is_fully_decrypted": [
+"COUNTRY"
+],
+"is_general_captured": [
+"CHARACTER"
+],
+"is_government_in_exile": [
+"COUNTRY"
+],
+"is_guaranteed_by": [
+"COUNTRY"
+],
+"is_high_command": [
+"CHARACTER"
+],
+"is_hired_as_advisor": [
+"CHARACTER"
+],
+"is_hosting_exile": [
+"COUNTRY"
+],
+"is_in_faction": [
+"COUNTRY"
+],
+"is_in_faction_with": [
+"COUNTRY"
+],
+"is_in_home_area": [
+"STATE"
+],
+"is_in_peace_conference": [
+"COUNTRY"
+],
+"is_in_state": [
+"CHARACTER"
+],
+"is_in_tech_sharing_group": [
+"COUNTRY"
+],
+"is_island_state": [
+"STATE"
+],
+"is_justifying_wargoal_against": [
+"COUNTRY"
+],
+"is_leader_visible": [
+"COUNTRY"
+],
+"is_leading_army": [
+"CHARACTER"
+],
+"is_leading_army_group": [
+"CHARACTER"
+],
+"is_leading_army_in_province": [
+"CHARACTER"
+],
+"is_leading_volunteer_group": [
+"CHARACTER",
+"COMBATANT"
+],
+"is_leading_volunteer_group_with_original_country": [
+"CHARACTER",
+"COMBATANT"
+],
+"is_lend_leasing": [
+"COUNTRY"
+],
+"is_licensing_any_to": [
+"COUNTRY"
+],
+"is_licensing_to": [
+"COUNTRY"
+],
+"is_major": [
+"COUNTRY"
+],
+"is_military_industrial_organization": [
+"INDUSTRIAL_ORG"
+],
+"is_mio_assigned_to_task": [
+"INDUSTRIAL_ORG"
+],
+"is_mio_available": [
+"INDUSTRIAL_ORG"
+],
+"is_mio_trait_available": [
+"INDUSTRIAL_ORG"
+],
+"is_mio_trait_completed": [
+"INDUSTRIAL_ORG"
+],
+"is_mio_visible": [
+"INDUSTRIAL_ORG"
+],
+"is_navy_chief": [
+"CHARACTER"
+],
+"is_navy_leader": [
+"CHARACTER"
+],
+"is_neighbor_of": [
+"COUNTRY"
+],
+"is_on_continent": [
+"STATE"
+],
+"is_on_same_continent_as": [
+"COUNTRY",
+"STATE"
+],
+"is_one_state_island": [
+"STATE"
+],
+"is_operation_type": [
+"OPERATION"
+],
+"is_operative": [
+"CHARACTER"
+],
+"is_operative_captured": [
+"CHARACTER"
+],
+"is_owned_and_controlled_by": [
+"STATE"
+],
+"is_owned_by": [
+"STATE"
+],
+"is_owner_neighbor_of": [
+"COUNTRY"
+],
+"is_political_advisor": [
+"CHARACTER"
+],
+"is_preparing_operation": [
+"COUNTRY"
+],
+"is_promoted_from_unit": [
+"CHARACTER"
+],
+"is_puppet": [
+"COUNTRY"
+],
+"is_puppet_of": [
+"COUNTRY"
+],
+"is_researching_technology": [
+"COUNTRY"
+],
+"is_running_operation": [
+"COUNTRY"
+],
+"is_scientist_injured": [
+"CHARACTER"
+],
+"is_special_project_being_researched": [
+"COUNTRY"
+],
+"is_special_project_completed": [
+"COUNTRY"
+],
+"is_spymaster": [
+"COUNTRY"
+],
+"is_staging_coup": [
+"COUNTRY"
+],
+"is_subject": [
+"COUNTRY"
+],
+"is_subject_of": [
+"COUNTRY"
+],
+"is_target_of_coup": [
+"COUNTRY"
+],
+"is_theorist": [
+"CHARACTER"
+],
+"is_unit_leader": [
+"CHARACTER"
+],
+"is_winning": [
+"COMBATANT"
+],
+"land_doctrine_level": [
+"COUNTRY"
+],
+"less_combat_width_than_opponent": [
+"COMBATANT"
+],
+"logistics_skill_level": [
+"CHARACTER",
+"COMBATANT"
+],
+"longest_war_length": [
+"COUNTRY"
+],
+"manpower_per_military_factory": [
+"COUNTRY"
+],
+"meta_trigger": [
+"ACE",
+"CHARACTER",
+"COMBATANT",
+"COUNTRY",
+"FACTION",
+"INDUSTRIAL_ORG",
+"OPERATION",
+"PURCHASE_CONTRACT",
+"RAID_INSTANCE",
+"SPECIAL_PROJECT",
+"STATE",
+"STRATEGIC_REGION"
+],
+"min_planning": [
+"COMBATANT"
+],
+"mine_threat": [
+"COUNTRY"
+],
+"naval_strength_comparison": [
+"COUNTRY"
+],
+"naval_strength_ratio": [
+"COUNTRY"
+],
+"network_national_coverage": [
+"COUNTRY"
+],
+"network_strength": [
+"COUNTRY"
+],
+"night": [
+"COMBATANT"
+],
+"non_damaged_building_level": [
+"STATE"
+],
+"not_already_hired_except_as": [
+"CHARACTER"
+],
+"num_battalions_in_states": [
+"COUNTRY"
+],
+"num_divisions": [
+"COUNTRY"
+],
+"num_divisions_in_states": [
+"COUNTRY"
+],
+"num_faction_members": [
+"COUNTRY"
+],
+"num_fake_intel_divisions": [
+"COUNTRY"
+],
+"num_finished_operations": [
+"COUNTRY"
+],
+"num_free_operative_slots": [
+"COUNTRY"
+],
+"num_nukes_being_dropped": [
+"COUNTRY"
+],
+"num_nukes_left_to_drop": [
+"COUNTRY"
+],
+"num_occupied_states": [
+"COUNTRY"
+],
+"num_of_available_civilian_factories": [
+"COUNTRY"
+],
+"num_of_available_military_factories": [
+"COUNTRY"
+],
+"num_of_available_naval_factories": [
+"COUNTRY"
+],
+"num_of_civilian_factories": [
+"COUNTRY"
+],
+"num_of_civilian_factories_available_for_projects": [
+"COUNTRY"
+],
+"num_of_controlled_factories": [
+"COUNTRY"
+],
+"num_of_controlled_states": [
+"COUNTRY"
+],
+"num_of_factories": [
+"COUNTRY"
+],
+"num_of_military_factories": [
+"COUNTRY"
+],
+"num_of_naval_factories": [
+"COUNTRY"
+],
+"num_of_nukes": [
+"COUNTRY"
+],
+"num_of_operatives": [
+"COUNTRY"
+],
+"num_of_owned_factories": [
+"COUNTRY"
+],
+"num_of_supply_nodes": [
+"COUNTRY"
+],
+"num_operative_slots": [
+"COUNTRY"
+],
+"num_owned_neighbour_states": [
+"STATE"
+],
+"num_planes_stationed_in_regions": [
+"COUNTRY"
+],
+"num_researched_technologies": [
+"COUNTRY"
+],
+"num_subjects": [
+"COUNTRY"
+],
+"num_tech_sharing_groups": [
+"COUNTRY"
+],
+"num_units": [
+"CHARACTER"
+],
+"occupation_law": [
+"COUNTRY",
+"STATE"
+],
+"occupied_country_tag": [
+"STATE"
+],
+"operative_leader_mission": [
+"CHARACTER"
+],
+"operative_leader_operation": [
+"CHARACTER"
+],
+"original_research_slots": [
+"COUNTRY"
+],
+"original_tag": [
+"COUNTRY"
+],
+"owns_any_state_of": [
+"COUNTRY"
+],
+"owns_state": [
+"COUNTRY"
+],
+"pc_current_score": [
+"COUNTRY"
+],
+"pc_does_state_stack_demilitarized": [
+"STATE"
+],
+"pc_does_state_stack_dismantled": [
+"STATE"
+],
+"pc_is_forced_government": [
+"COUNTRY"
+],
+"pc_is_forced_government_by": [
+"COUNTRY"
+],
+"pc_is_forced_government_to": [
+"COUNTRY"
+],
+"pc_is_liberated": [
+"COUNTRY"
+],
+"pc_is_loser": [
+"COUNTRY"
+],
+"pc_is_on_same_side_as": [
+"COUNTRY"
+],
+"pc_is_on_winning_side": [
+"COUNTRY"
+],
+"pc_is_puppeted": [
+"COUNTRY"
+],
+"pc_is_puppeted_by": [
+"COUNTRY"
+],
+"pc_is_state_claimed": [
+"STATE"
+],
+"pc_is_state_claimed_and_taken_by": [
+"STATE"
+],
+"pc_is_state_claimed_by": [
+"STATE"
+],
+"pc_is_state_outside_influence_for_winner": [
+"STATE"
+],
+"pc_is_winner": [
+"COUNTRY"
+],
+"pc_total_score": [
+"COUNTRY"
+],
+"phase": [
+"COMBATANT"
+],
+"planning_skill_level": [
+"CHARACTER",
+"COMBATANT"
+],
+"political_power_daily": [
+"COUNTRY"
+],
+"political_power_growth": [
+"COUNTRY"
+],
+"province_vp": [
+"COMBATANT"
+],
+"received_expeditionary_forces": [
+"COUNTRY"
+],
+"recon_advantage": [
+"COMBATANT"
+],
+"region": [
+"STATE"
+],
+"reserves": [
+"COMBATANT"
+],
+"resistance": [
+"STATE"
+],
+"resistance_speed": [
+"STATE"
+],
+"resistance_target": [
+"STATE"
+],
+"resource_count_trigger": [
+"COUNTRY",
+"STATE"
+],
+"seller": [
+"PURCHASE_CONTRACT"
+],
+"ships_in_area": [
+"COUNTRY"
+],
+"ships_in_state_ports": [
+"COUNTRY"
+],
+"skill": [
+"CHARACTER",
+"COMBATANT"
+],
+"skill_advantage": [
+"COMBATANT"
+],
+"state": [
+"STATE"
+],
+"state_and_terrain_strategic_value": [
+"STATE"
+],
+"state_population": [
+"STATE"
+],
+"state_population_k": [
+"STATE"
+],
+"state_strategic_value": [
+"STATE"
+],
+"stockpile_ratio": [
+"COUNTRY"
+],
+"strength_ratio": [
+"COUNTRY"
+],
+"surrender_progress": [
+"COUNTRY"
+],
+"tag": [
+"CHARACTER",
+"COMBATANT",
+"COUNTRY"
+],
+"target_conscription_amount": [
+"COUNTRY"
+],
+"temperature": [
+"COMBATANT"
+],
+"war_length_with": [
+"COUNTRY"
+]
+}
+}
