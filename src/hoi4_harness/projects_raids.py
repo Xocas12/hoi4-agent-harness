@@ -896,7 +896,7 @@ def special_project_files(index, tag: str, plan: dict, refused: list) -> dict[st
 
 def live_mod_files(index, tag: str) -> dict[str, str]:
     """The files the live channel's project and option ops need in place before launch: the
-    patched project and reward files, and the pick file for this playset's tables (the raid
+    patched project files, and the pick file for this playset's tables (the raid
     ladder is static: mod_texts)."""
     files = project_files(index, tag)
     if files or getattr(index, "tags", None):
