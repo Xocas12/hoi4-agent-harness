@@ -268,7 +268,8 @@ class TurnResult:
 UNSEEN_FACTS_RULE = (
     "State as a fact of this game only what the State of the war, the news, the situation, your "
     "folder or the chat shows. What you know from history is not this game: wars, alliances and "
-    "surrenders go differently here. If it is not shown, hedge or say you'd have to check. What "
+    "surrenders go differently here. If it is not shown, say you don't know or you'd have to "
+    "check; don't pass it on as something you heard. What "
     "you said earlier in the chat may be out of date: check it against the State of the war "
     "before you repeat it. What other countries did to each other (annexations, pacts, wars "
     "between them, faction joins, new governments) you know only from the State of the war (its "
@@ -1936,13 +1937,15 @@ class Responder:
         del n
         text = getattr(line, "text", "") or ""
         facts = self._war_facts(text)
-        if unsure:
-            own = facts or self._own_facts(self._live_state())
-            return HONEST_UNSURE + (f" {own}" if own else "")
-        if facts:
-            return f"{HARNESS_MARK} no model answer in time. {facts}"
         tags = chat_facts.named_tags(text, self.tag)
         names = [w for w, ts in chat_facts.mentions(text) if any(t in tags for t in ts)]
+        if unsure:
+            what = " and ".join(dict.fromkeys(x.lower() for x in names[:2]))
+            head = HONEST_UNSURE[:-1] + (f" about {what}." if what else ".")
+            own = facts or self._own_facts(self._live_state())
+            return head + (f" {own}" if own else "")
+        if facts:
+            return f"{HARNESS_MARK} no model answer in time. {facts}"
         own = self._own_facts(self._live_state())
         head = (HONEST.format(what=" and ".join(dict.fromkeys(x.lower() for x in names[:2])))
                 if names else HONEST_PLAIN)
@@ -2457,6 +2460,7 @@ class Responder:
                         text = prelook.drop_wrong(text, wrong)
                         self._log(f"responder {self.tag}: dropped what the game contradicts: {wrong}")
                         if not text:
+                            self._note_dropped(to)
                             continue
                     if facts is not None:
                         extra = [line for line in looks.facts().splitlines() if line not in facts]
@@ -2487,9 +2491,7 @@ class Responder:
                     text = chat_facts.drop_unsupported(text, facts, self.tag)
                     if not text:
                         self._log(f"responder {self.tag}: dropped a line nothing shown backs {claims}")
-                        dropped = getattr(self, "_dropped_unbacked", None)
-                        if dropped is not None:
-                            dropped.append(_norm(to))
+                        self._note_dropped(to)
                         continue
                     self._log(f"responder {self.tag}: cut what nothing shown backs {claims}")
                 # Faction membership and a faction's existence against the newest save's faction
@@ -2507,6 +2509,7 @@ class Responder:
                     self._log(f"responder {self.tag}: cut what the faction list contradicts "
                               f"{[w[:2] for w in fwrong]}")
                     if not text:
+                        self._note_dropped(to)
                         continue
                 # Economy, fuel and state-control claims against the numbers and the map (#495):
                 # "my factories are doing nothing", "hessen's gone" with Hessen ours.
@@ -2524,6 +2527,7 @@ class Responder:
                     self._log(f"responder {self.tag}: cut what the numbers and map contradict "
                               f"{[w[:2] for w in wrong]}")
                     if not text:
+                        self._note_dropped(to)
                         continue
                 # A relative date that no longer fits the event's day (#493): said as the real gap.
                 if facts is not None:
@@ -2592,8 +2596,9 @@ class Responder:
         began = time.monotonic()
         start = began
         self._asked = self._asked_text(waking)
-        #: Who a line the fact guard dropped whole was to, this turn (``_send_own``).
-        self._dropped_unbacked = []
+        # Who a line the fact guards dropped whole was to, this turn (``_note_dropped``). Per
+        # thread: a speak turn's drop on its own thread is not this chat turn's.
+        self._turn_looks.dropped = []
         stamps = [m.ts for m in waking or () if m.frm == "person" and getattr(m, "ts", 0)]
         if stamps:
             start = began - min(REPLY_BOUND_S, max(0.0, time.time() - min(stamps)))
@@ -2680,14 +2685,16 @@ class Responder:
                 result.sent += sent
                 result.refused += refused
             self._answer_missed(head, waking, result, reply_ids, left)
-            if ("person" in getattr(self, "_dropped_unbacked", ())
-                    and not any(s.message.to == "person" for s in result.sent)):
-                # Every answer to the person said something nothing shown backs and was dropped:
-                # the harness says it does not know, with the game's own facts, and never the
-                # claim.
-                result.sent += self._send_honest(self._questions(
-                    [m for m in waking or () if m.frm == "person"]), reply_ids, unsure=True)
+            if "person" in (getattr(self._turn_looks, "dropped", None) or ()):
+                # An answer to the person said only what the game does not back and was dropped,
+                # and the quick turns did not answer in its place: each line still owed (all of
+                # them when nothing went to the person, else the ones no sent line names) gets the
+                # harness's "not sure", with the game's own facts and never the claim.
+                owed_lines = self._missed(waking, result.sent)
+                if owed_lines:
+                    result.sent += self._send_honest(owed_lines, reply_ids, unsure=True)
         finally:
+            self._turn_looks.dropped = None
             try:
                 self.typing.clear(self.tag)
             except (OSError, TimeoutError):
@@ -2761,6 +2768,14 @@ class Responder:
         result.sent += sent
         result.refused += refused
 
+    def _note_dropped(self, to: str) -> None:
+        """A fact guard dropped a whole line to ``to`` (inside a chat turn: ``_turn``)."""
+        from .chat import _norm
+
+        dropped = getattr(self._turn_looks, "dropped", None)
+        if dropped is not None:
+            dropped.append(_norm(to))
+
     def _send_honest(self, lines, reply_ids=None, unsure: bool = False) -> list:
         """An honest short line to the person for each of ``lines`` (``_honest``), each one
         marked as the reply to its own line (rehearsal 8: both carried the newest owed line's id,
@@ -2781,9 +2796,9 @@ class Responder:
                 # nearly the same as the line just sent (chat_policy's repeat check): say so
                 sent, _refused = self._send([{"to": "person", "text": HONEST_SAME}],
                                             self._now_date(), {"person": m.id})
+            why = "the model's answer was dropped" if unsure else "no model answer in time"
             for item in sent:
-                self._log(f"responder {self.tag}: answered honestly (no model answer in time): "
-                          f"{item.message.text}")
+                self._log(f"responder {self.tag}: answered honestly ({why}): {item.message.text}")
             out += sent
         return out
 
