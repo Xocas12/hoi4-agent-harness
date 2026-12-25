@@ -289,8 +289,8 @@ def test_the_desires_are_gated_on_the_country_and_read_the_variables(game):
     doc = _Doc(text)                                  # balanced braces, strictly
     top, end = doc.blocks(0, len(text), "peace_ai_desires")[0]
     entries = [name for name, _a, _b in _children(doc, top, end)]
-    # take, leave, one give per other country, three country aims, four only entries
-    others = len(peace.tag_numbers(index)) - 1
+    # take, leave, one give per country, three country aims, four only entries
+    others = len(peace.tag_numbers(index))       # every country, itself too (a give to itself)
     assert len(entries) == len(set(entries)) == 2 + others + 3 + 4
     assert text.count("enable = { tag = GER ") == len(entries)
     assert ("FROM = { tag = GER } FROM.FROM.FROM = { check_variable = { llmb_pa_GER = 1 } } }\n"
@@ -341,7 +341,7 @@ def test_a_malformed_order_does_not_cost_the_other_aims(plugged):
     plan = {"rules": [{"id": "bad", "do": [{"name": "peace_aims", "arguments": ["POL"]}]},
                       {"id": "ok", "do": [{"name": "peace_aims", "arguments": {"puppet": ["POL"]}}]}]}
     compiled = baked.compile_plan(plan, "GER", channel)
-    assert "POL = { set_variable = { llmb_pa_GER_puppet = 1 } }" in compiled.files[baked.effects_file("GER")]
+    assert "set_variable = { llmb_pa_GER_puppet = 1 } }" in compiled.files[baked.effects_file("GER")]
 
 
 def test_news_of_a_conference_and_not_as_a_war():

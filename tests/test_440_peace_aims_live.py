@@ -63,7 +63,7 @@ class PeaceVM(ScriptVM):
         if key == "clear_variable":
             scope.vars.pop(value, None)
             return
-        if key in ("every_state", "every_country"):
+        if key in ("every_state", "every_possible_country"):
             pool = self.states.values() if key == "every_state" else self.countries.values()
             limit = next((v for k, _, v in value if k == "limit"), [])
             for item in list(pool):
@@ -191,11 +191,11 @@ def test_440_aims_add_up_and_a_state_named_again_takes_its_newest_aim():
 
 def test_440_drop_forgets_one_aim_and_clear_forgets_them_all():
     vm, tables = _vm()
-    _post(vm, tables, {"take_states": [10, 11], "puppet": ["POL"], "liberate": ["POL"],
+    _post(vm, tables, {"take_states": [10, 11], "puppet": ["POL"], "liberate": ["ITA"],
                        "force_government": ["SOV"], "only": True})
     _post(vm, tables, {"drop_states": [10], "drop_countries": ["POL"]})
     assert vm.state("10") == 0 and vm.state("11") == peace.TAKE
-    assert vm.country("POL", "puppet") == vm.country("POL", "liberate") == 0
+    assert vm.country("POL", "puppet") == 0 and vm.country("ITA", "liberate") == 1
     assert vm.country("SOV", "force_government") == 1
     _post(vm, tables, {"clear": True})
     assert vm.state("11") == 0 and vm.country("SOV", "force_government") == 0
@@ -316,10 +316,16 @@ def test_440_more_aims_than_one_post_carries_are_refused_with_how_to_split():
     ({"take_states": [10], "give_states": {"LIT": [10]}}, "both taken and given away"),
     ({"only": "yes"}, "only is true or false"),
     ({}, "no aim given"),
+    ({"puppet": ["POL"], "liberate": ["POL"]}, "a country holds one aim"),
+    ({"head": 1}, "unknown aim"),
 ])
 def test_440_a_bad_live_order_is_refused_before_the_post(args, why):
-    with pytest.raises(mb_ops.OpError, match=why):
+    with pytest.raises(mb_ops.OpError, match=why) as caught:
         mb_ops.normalise_order({"name": "peace_aims", "arguments": args}, _index())
+    # marked not live: Delivery reports it refused, never "goes into the plan" as accepted
+    assert mb_ops.NOT_LIVE_ITEM in str(caught.value)
+    out = baked.Delivery._plan("peace_aims", str(caught.value))
+    assert out.ok is False
 
 
 # --- the files --------------------------------------------------------------------------------
@@ -339,7 +345,10 @@ def test_440_the_files_are_balanced_and_the_same_for_every_plan(tmp_path):
     names = re.findall(r"(?m)^\t(\w+) = \{", desires)
     assert len(names) == len(set(names)) and all(n.startswith("llmb_GER_") for n in names)
     assert desires.count("enable = { tag = GER ") == len(names)     # no other country's bids
-    assert "llmb_GER_give_GER" not in desires and "llmb_peace_aims" not in desires
+    assert "llmb_peace_aims" not in desires
+    effects = files["common/scripted_effects/llmb_GER_peace.txt"]
+    # clear reaches countries not on the map too (a liberate aim is set on one)
+    assert "every_possible_country = { limit" in effects and "every_country" not in effects
     # the live install writes both and removes the clear effect of before 2d (one definition)
     old = tmp_path / "common/scripted_effects/llmb_GER_peace_clear.txt"
     old.parent.mkdir(parents=True)
@@ -437,3 +446,25 @@ def test_440_the_files_on_the_1_20_install_are_small(install):
     assert effects.count("ROOT.llmb_pa_v") == len(states)
     for text in files.values():
         _Doc(text)
+
+
+def test_440_a_country_named_again_takes_its_newest_aim_live_and_in_the_plan():
+    index = _index()
+    vm, tables = _vm(index)
+    _post(vm, tables, {"puppet": ["POL"]})
+    _post(vm, tables, {"liberate": ["POL"]})
+    assert vm.country("POL", "puppet") == 0 and vm.country("POL", "liberate") == 1
+    plan, _ = _vm(index)
+    lines = peace.peace_aims({"puppet": ["POL"]}, "GER", index) + \
+        peace.peace_aims({"liberate": ["POL"]}, "GER", index)
+    plan.load("llmb_test_plan = {\n" + "\n".join(lines) + "\n}\n")
+    plan.run("GER", "llmb_test_plan")
+    assert plan.country("POL", "puppet") == 0 and plan.country("POL", "liberate") == 1
+
+
+def test_440_a_state_given_to_the_poster_itself_is_wanted_as_a_take():
+    # a live post cannot refuse the poster's own tag; the give desire covers it
+    index = _index()
+    vm, tables = _vm(index)
+    _post(vm, tables, {"give_states": {"GER": [10]}})
+    assert vm.desire(peace.desires_file("GER", index), "take_states", "GER", "10") == peace.WANT

@@ -137,7 +137,8 @@ unit) are read.
   - On a state, `llmb_pa_<TAG>`: 1 take it, 2 leave it alone, 100 + n give it to country n (n is
     the country's place, from 1, in the playset's sorted tags: `peace.tag_numbers`, the same list
     as the mailbox's `tags` table).
-  - On a target country, `llmb_pa_<TAG>_puppet`, `_liberate` and `_govt` = 1.
+  - On a target country, `llmb_pa_<TAG>_puppet`, `_liberate` or `_govt` = 1: one of the three, the
+    newest (setting one clears the other two; one order naming a country under two keys is refused).
   - On the country itself, `llmb_pa_<TAG>_only` = 1 while `only` is on.
   - Unset, every desire is off and the AI bids as the game's own rules say.
 - **Live.** The route table lists `peace_aims` as Live through the op `peace.aims`. One post
@@ -150,7 +151,8 @@ unit) are read.
   (`baked.install_live_for` / `write_live_files`) and at every plan install. `mb_ops.normalise_order`
   turns the order's arguments into the cells (`peace.live_args`). An order of more than 7 aims (a
   country you give states to takes one more) is refused before the post with how to split it:
-  several orders add up.
+  several orders add up. Any refusal of a live order is marked not live, so the reply says it
+  will not happen, never "goes into the plan".
 - **The plan path sets the same variables** (`64 = { set_variable = { llmb_pa_GER = 1 } }`,
   `POL = { set_variable = { llmb_pa_GER_puppet = 1 } }`, ...), in the same order as a post:
   clear, drops, aims, `only`.
@@ -160,10 +162,11 @@ unit) are read.
   flags are no longer read.
 - **Drop and clear.** `drop_states` / `drop_countries` forget the aims set on those. `clear: true`
   runs `llmb_<TAG>_peace_clear` (every state's and every country's variables of this country
-  cleared, `only` off); with aims in the same order it clears first.
+  cleared, `every_possible_country` so a country not on the map is reached too, `only` off); with aims in the same order it clears first.
 - **The desires.** Every entry starts with `tag = <TAG>`.
   - Wanted actions get `ai_desire = 5000`: take (`FROM = { tag = <TAG> }` and the state's value 1),
-    give (one entry per country of the playset: `FROM = { tag = X }` and the state's value
+    give (one entry per country of the playset, the country itself included, so a live
+    "give" to itself, which a post cannot refuse, counts as a take: `FROM = { tag = X }` and the state's value
     100 + n), puppet / liberate / force government (`FROM` holds the variable).
   - Left alone gets `-10000` for every action type on that state.
   - `only` adds a `-10000` entry per action type for what no aim in force wants. A state given to

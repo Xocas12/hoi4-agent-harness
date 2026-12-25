@@ -446,6 +446,12 @@ def aims(args: dict, tag: str, index) -> dict:
     clash = set(out["leave_states"]) & (wanted | given)
     if clash:
         raise hooks.OrderError(f"states both wanted and left alone: {', '.join(sorted(clash))}")
+    seen: dict[str, str] = {}
+    for key in COUNTRY_AIMS:
+        for t in out[key]:
+            if t in seen:
+                raise hooks.OrderError(f"{t} under both {seen[t]} and {key}: a country holds one aim")
+            seen[t] = key
     dropped = set(out["drop_states"]) & (wanted | given | set(out["leave_states"]))
     dropped |= set(out["drop_countries"]) & {t for k in COUNTRY_AIMS for t in out[k]}
     if dropped:
@@ -548,7 +554,10 @@ def peace_aims(args: dict, tag: str, index) -> list[str]:
             n = GIVE + _number(numbers, who)
             out += [f"{s} = {{ set_variable = {{ {var} = {n} }} }}" for s in states]
     for key in COUNTRY_AIMS:
-        out += [f"{t} = {{ set_variable = {{ {country_var(me, key)} = 1 }} }}" for t in aim[key]]
+        # one aim per country, the newest: the other two are cleared, as the live decoder does
+        out += [f"{t} = {{ " + " ".join(f"clear_variable = {country_var(me, k)}" for k in COUNTRY_AIMS
+                                         if k != key)
+                + f" set_variable = {{ {country_var(me, key)} = 1 }} }}" for t in aim[key]]
     if aim["only"] is not None:
         out.append(f"set_variable = {{ {only_var(me)} = {int(aim['only'])} }}")
     return out
@@ -597,12 +606,13 @@ def live_args(args: dict, index) -> dict:
     from .mb_ops import NOT_LIVE_ITEM, OpError
 
     names = {"head", *(f"c{i}" for i in range(1, CELLS + 1))}
-    if isinstance(args, dict) and args and set(args) <= names:
+    if isinstance(args, dict) and set(args) == names:
         return dict(args)
     try:
         head, cells = live_cells(aims(args, "", index), index)
     except hooks.OrderError as exc:
-        raise OpError(f"{ORDER}: {exc}") from None
+        # marked not live, so Delivery reports it refused (ok false), not "goes into the plan"
+        raise OpError(f"{ORDER} as given is {NOT_LIVE_ITEM}: {exc}") from None
     if len(cells) > CELLS:
         raise OpError(f"{ORDER} with {len(cells)} aims is {NOT_LIVE_ITEM}: one post carries at "
                       f"most {CELLS} (a country you give states to takes one more); send "
@@ -646,11 +656,12 @@ def desires_file(tag: str, index) -> str:
                    f"{TAKE} }} }}", WANT)
     body += _desire(f"llmb_{me}_leave", "{ take_states puppet liberate force_government }",
                     f"{gate} FROM.FROM.FROM = {{ check_variable = {{ {var} = {LEAVE} }} }}", AVOID)
+    # GIVE + n of the country itself too: a live post cannot refuse the poster's own tag, and a
+    # state "given" to itself is wanted as a take
     for n, who in enumerate(tag_numbers(index), 1):
-        if who != me:
-            body += _desire(f"llmb_{me}_give_{who}", "take_states",
-                            f"{gate} FROM = {{ tag = {who} }} FROM.FROM.FROM = {{ check_variable = "
-                            f"{{ {var} = {GIVE + n} }} }}", WANT)
+        body += _desire(f"llmb_{me}_give_{who}", "take_states",
+                        f"{gate} FROM = {{ tag = {who} }} FROM.FROM.FROM = {{ check_variable = "
+                        f"{{ {var} = {GIVE + n} }} }}", WANT)
     for key in COUNTRY_AIMS:
         body += _desire(f"llmb_{me}_{key}", key,
                         f"{gate} FROM = {{ check_variable = {{ {country_var(me, key)} = 1 }} }}", WANT)
@@ -691,7 +702,7 @@ def effects_file(tag: str, index) -> str:
            "# events/TOA_Generic_Events.txt (ROOT.monroe_defender).",
            f"{clear} = {{",
            f"\tevery_state = {{ limit = {{ check_variable = {{ {var} > 0 }} }} clear_variable = {var} }}",
-           "\tevery_country = { limit = { OR = { "
+           "\tevery_possible_country = { limit = { OR = { "
            + " ".join(f"check_variable = {{ {v} > 0 }}" for v in country) + " } } "
            + " ".join(f"clear_variable = {v}" for v in country) + " }",
            f"\tset_variable = {{ {only} = 0 }}",
@@ -752,8 +763,9 @@ def effects_file(tag: str, index) -> str:
             f"{names['country_set']} = {{"]
     for i, (key, kind) in enumerate(_COUNTRY_KINDS.items()):
         word = "if" if i == 0 else "else_if"
+        others = " ".join(f"clear_variable = {country_var(me, k)}" for k in COUNTRY_AIMS if k != key)
         out.append(f"\t{word} = {{ limit = {{ ROOT = {{ check_variable = {{ llmb_pa_k = {kind} }} }} }} "
-                   f"set_variable = {{ {country_var(me, key)} = 1 }} }}")
+                   f"{others} set_variable = {{ {country_var(me, key)} = 1 }} }}")
     out += ["\telse = { " + " ".join(f"clear_variable = {v}" for v in country) + " }", "}", ""]
     return "\n".join(out)
 

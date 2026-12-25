@@ -151,7 +151,8 @@ def test_394_c2_two_rules_aims_are_both_in_force(plugged):
     compiled = baked.compile_plan(plan, "GER", plugged)
     effects = compiled.files[baked.effects_file("GER")]
     assert "10 = { set_variable = { llmb_pa_GER = 1 } }" in effects
-    assert "POL = { set_variable = { llmb_pa_GER_puppet = 1 } }" in effects
+    assert ("POL = { clear_variable = llmb_pa_GER_liberate clear_variable = llmb_pa_GER_govt "
+            "set_variable = { llmb_pa_GER_puppet = 1 } }") in effects
     desires = compiled.files["common/peace_conference/ai_peace/llmb_GER_peace.txt"]
     assert "has_country_flag" not in desires
     _Doc(desires)                                     # balanced braces
@@ -161,7 +162,8 @@ def test_394_c2_clear_drops_every_aim_and_with_aims_replaces_them(plugged):
     b = {"puppet": ["POL"]}
     assert peace.peace_aims({"clear": True}, "GER", plugged.index) == ["llmb_GER_peace_clear = yes"]
     assert peace.peace_aims({"clear": True, **b}, "GER", plugged.index) == [
-        "llmb_GER_peace_clear = yes", "POL = { set_variable = { llmb_pa_GER_puppet = 1 } }"]
+        "llmb_GER_peace_clear = yes", "POL = { clear_variable = llmb_pa_GER_liberate clear_variable = "
+        "llmb_pa_GER_govt set_variable = { llmb_pa_GER_puppet = 1 } }"]
     with pytest.raises(hooks.OrderError, match="clear is true or false"):
         peace.peace_aims({"clear": "yes", "take_states": [10]}, "GER", plugged.index)
     plan = {"rules": [{"id": "reset", "do": [{"name": "peace_aims", "arguments": {"clear": True}}]}]}
