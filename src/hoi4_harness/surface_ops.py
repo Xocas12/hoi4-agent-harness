@@ -343,7 +343,9 @@ def guarded(item: SurfaceItem, tag: str, *, tgt: str | None = None, in_row: bool
     ``live``: inside the mailbox op (sets ``llmb_mb_ok`` and stops the repeat loop on a failure)."""
     tag = tag.upper()
     takes, records = _own_takes(item, tag)
-    clauses = [(c.label, c.script, c.scope) for c in item.guard]
+    # exists is a country trigger: a state id from a mixed target list gets no such test
+    clauses = [(c.label, c.script, c.scope) for c in item.guard
+               if not (c.label == "target_exists" and str(tgt or "").isdigit())]
     clauses += takes
     if item.cost.command_power > 0 and not any(lab == "cost.command_power" for lab, _s, _c in clauses) \
             and "command power" not in item.cost.paid_by_effect:

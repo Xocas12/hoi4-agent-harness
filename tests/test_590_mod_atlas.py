@@ -1,0 +1,173 @@
+"""#590 The mod atlas: every scripted GUI, decision and window counter of a playset as pages the
+LLM reads, with coverage and static checks that follow the mod's scripted triggers.
+
+The fixture tests/fixtures/minigame_mod is an invented total-conversion-style minigame for SWE
+on the small fixture game: an investigation window (counters, buttons with a cost, a suspects list
+whose rows are buttons), a tribunal window drawn in a decision category with its decisions and a
+mission, a window drawn on a selected state, and three scripted triggers (clean in country scope,
+state only, wrong in every scope).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from hoi4_harness import scope_check as C
+from hoi4_harness import surface_ops
+from hoi4_harness import surface_probe as P
+from hoi4_harness.modcontext.atlas import Atlas, balanced, static_checks
+from hoi4_harness.modcontext.catalog import SurfaceCatalog
+
+HERE = Path(__file__).parent
+GAME = HERE / "fixtures" / "modctx" / "game"
+MOD = HERE / "fixtures" / "minigame_mod"
+
+
+@pytest.fixture(scope="module")
+def atlas():
+    return Atlas(SurfaceCatalog.from_paths(GAME, [MOD]))
+
+
+def _entries(atlas):
+    return {e.key: e for e in atlas.entries()}
+
+
+def test_590_every_window_button_counter_decision_and_mission_once_with_owners_and_verdict(atlas):
+    wins = {w.id: w for w in atlas.windows()}
+    assert set(wins) == {"SWE_investigation_gui", "SWE_tribunal_gui", "SWE_state_map_gui",
+                         "SWE_tribunal_category"}
+    assert all(w.source == "Minigame Test Mod" for w in wins.values())   # vanilla is left out
+    assert wins["SWE_investigation_gui"].owners == ("SWE",)
+    assert not wins["SWE_investigation_gui"].any_country
+    keys = [e.key for e in atlas.entries()]
+    assert len(keys) == len(set(keys))
+    e = _entries(atlas)
+    assert e["gui_button:SWE_investigation_gui.swe_question_click"].verdict == "pressable"
+    accuse = e["gui_button:SWE_investigation_gui.swe_accuse_click"]
+    assert accuse.verdict == "pressable" and accuse.item.args == ("row",)
+    mark = e["gui_button:SWE_state_map_gui.swe_mark_click"]
+    assert mark.verdict == "refused" and "selected_state_context" in mark.item.fidelity_reason
+    mission = e["mission:SWE_verdict_deadline"]
+    assert mission.verdict == "refused" and "mission" in mission.item.fidelity_reason
+    assert e["decision:SWE_gather_witnesses"].verdict == "pressable"
+    assert e["decision:SWE_gather_witnesses"].owners == ("SWE",)
+    # counters: variables read by the probe, a getter (unverified), a list-row number refused
+    assert e["window_var:SWE_investigation_gui.SWE_evidence"].readable
+    assert e["window_var:SWE_investigation_gui.SWE_suspicion"].verdict == "read_only"
+    assert e["window_var:SWE_investigation_gui.SWE_GetChiefSuspect"].item.fidelity == "steered"
+    guilt = e["window_var:SWE_investigation_gui.THIS.SWE_guilt"]
+    assert not guilt.readable and guilt.verdict == "refused"
+    assert e["window_var:category:SWE_tribunal_category.SWE_tribunal_votes"].readable
+
+
+def test_590_the_window_page_names_each_counter_and_button_with_what_it_does_and_costs(atlas):
+    page = atlas.page(atlas.window("SWE_investigation_gui"))
+    assert page.startswith("## The Investigation (`SWE_investigation_gui`)")
+    assert "for SWE" in page
+    assert "What the screen shows:" in page
+    assert "- `SWE_evidence` (variable, in `swe_evidence_text`); read by the probe" in page
+    assert "`THIS.SWE_guilt`" in page and "not read (drawn in a list row" in page
+    q = page[page.index("**Question a witness"):]
+    q = q[:q.index("\n- **") if "\n- **" in q else len(q)]
+    assert "does: add_political_power -15, SWE_add_evidence" in q
+    assert "costs: its effect takes political power" in q
+    assert "can be pressed when:" in q and "has_political_power > 15" in q and "SWE_has_evidence" in q
+    assert "the LLM can press it" in q
+    assert "needs: a list row (from `SWE_suspects`)" in page
+    cat = atlas.page(atlas.window("SWE_tribunal_category"))
+    assert "**Gather Witnesses (`SWE_gather_witnesses`)**" in cat
+    assert "costs: 30 political power" in cat and "says: Bring the witnesses" in cat
+    assert "[mission]" in cat and "the LLM cannot press it: a mission" in cat
+    mark = atlas.page(atlas.window("SWE_state_map_gui"))
+    assert "context selected_state_context" in mark and "the LLM cannot press it" in mark
+
+
+def test_590_coverage_adds_up_to_the_definitions(atlas):
+    cov = atlas.coverage()
+    items, defs = cov["items"], cov["defined"]
+    assert items["gui_button"]["total"] == defs["gui_button"] == 5
+    assert items["decision"]["total"] == defs["decision"] == 3
+    assert items["mission"]["total"] == defs["mission"] == 1
+    assert cov["windows"]["decision_category"]["total"] == defs["decision_category"] == 1
+    for kind, row in items.items():
+        assert row["pressable"] + row["steered"] + row["read_only"] + row["refused"] == row["total"], kind
+    assert items["gui_button"] == {"total": 5, "readable": 5, "pressable": 4, "steered": 0,
+                                   "read_only": 0, "refused": 1}
+    assert items["mission"]["refused"] == 1
+    assert cov["windows"]["scripted_gui"]["total"] == defs["scripted_gui"] == 3
+    assert cov["definitions"]["scripted_gui"] > 3          # the whole playset, vanilla included
+    reasons = dict(cov["reasons"]["gui_button"])
+    assert reasons == {"window context is not the player (a selected state, country or icon)": 1}
+
+
+def test_590_scope_check_follows_a_mod_trigger_into_its_body():
+    scripted = C.scripted_definitions([("trigger", "COUNTRY_ONLY = { has_political_power > 1 }\n"
+                                                   "STATE_ONLY = { is_capital = yes }\n"
+                                                   "NOWHERE = { is_capital = yes has_political_power > 1 }\n"
+                                                   "DEEP = { STATE_ONLY = yes }\n")])
+    text = ("p = {\n if = { limit = { 195 = { COUNTRY_ONLY = yes } } }\n"
+            " if = { limit = { capital_scope = { STATE_ONLY = yes } } }\n"
+            " if = { limit = { NOWHERE = yes } }\n"
+            " if = { limit = { DEEP = yes } }\n}")
+    found = C.check(text, definitions=True, scripted=scripted)
+    by = {f.name: f for f in found}
+    assert set(by) == {"COUNTRY_ONLY", "NOWHERE", "DEEP"}
+    assert (by["COUNTRY_ONLY"].line, by["COUNTRY_ONLY"].scope, by["COUNTRY_ONLY"].supported,
+            by["COUNTRY_ONLY"].mod_own) == (2, "STATE", ("COUNTRY",), False)
+    assert "has_political_power" in by["COUNTRY_ONLY"].via
+    assert by["NOWHERE"].mod_own and "the mod's own" in str(by["NOWHERE"])
+    assert by["DEEP"].via.startswith("STATE_ONLY > ") and by["DEEP"].supported == ("STATE",)
+    # without the playset's definitions the calls are not followed (the old behaviour)
+    assert C.check(text, definitions=True) == []
+
+
+def test_590_scope_check_reads_the_playset_definitions():
+    cat = SurfaceCatalog.from_paths(GAME, [MOD])
+    scripted = C.playset_scripted(cat.playset)
+    assert "SWE_capital_ok" in scripted["trigger"] and "SWE_add_evidence" in scripted["effect"]
+
+
+def test_590_every_press_has_balanced_braces_and_no_harness_finding(atlas):
+    res = static_checks(atlas, ["SWE"])
+    pressable = [e for e in atlas.entries() if e.verdict == "pressable"]
+    assert res.pressed == len(pressable) == 7
+    assert res.unbalanced == [] and res.failed == [] and res.harness == []
+    own = dict(res.mod_own)
+    assert "wrong in every scope" in own["SWE:decision:SWE_broken_trial"]
+    assert "copied from the mod's own" in own["SWE:decision:SWE_capital_trial"]
+    probe = res.probes["SWE"]
+    assert not probe["unbalanced"] and probe["harness"] == [] and len(probe["mod_own"]) >= 2
+    assert res.clean
+
+
+def test_590_a_state_in_a_mixed_target_list_gets_no_exists_test():
+    """The fixture game's swe_aid targets ``{ 1 FIN }``: the probe wrote ``1 = { exists = yes }``
+    (exists is a country trigger), which the static check found."""
+    cat = SurfaceCatalog.from_paths(GAME)
+    text = P.probe_script(cat, "SWE")
+    assert "1 = { exists = yes }" not in text and "FIN = { exists = yes }" in text
+    assert [f for f in C.check(text, definitions=True) if f.name == "exists"] == []
+    item = cat.item("SWE", "swe_aid")
+    press = surface_ops.press_script(cat, item, "SWE", target="1")
+    assert "1 = { exists = yes }" not in press and balanced(press)
+
+
+def test_590_mod_atlas_command_writes_the_pages_coverage_and_checks(tmp_path, capsys):
+    from hoi4_harness import cli
+
+    out = tmp_path / "atlas"
+    code = cli.main(["mod-atlas", "--game-dir", str(GAME), "--mod", str(MOD), "--out", str(out),
+                     "--probe", "SWE"])
+    assert code == 0
+    assert "4 screens" in capsys.readouterr().out
+    md = (out / "atlas.md").read_text(encoding="utf-8")
+    assert md.startswith("# Mod atlas: Minigame Test Mod")
+    assert "| gui_button | 5 | 5 | 4 | 0 | 0 | 1 |" in md
+    assert "## The Investigation (`SWE_investigation_gui`)" in md
+    data = json.loads((out / "atlas.json").read_text(encoding="utf-8"))
+    assert data["coverage"]["items"]["gui_button"]["total"] == 5
+    assert data["checks"]["pressed"] == 7 and data["checks"]["harness"] == []
+    assert "Press scripts generated: 7" in (out / "checks.md").read_text(encoding="utf-8")

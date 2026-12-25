@@ -649,6 +649,11 @@ class SurfaceCatalog:
         items += self._continuous(tag)
         items += self._bop(tag)
         items += self._window_vars(tag, guis, inlays)
+        return self.labelled(items)
+
+    def labelled(self, items: list[SurfaceItem]) -> list[SurfaceItem]:
+        """``items`` with their English names filled in, in the stable row order (kind, group,
+        id). ``_build`` and the atlas (``atlas.py``) both name items this way."""
         names = self.ctx.names({k for it in items for k in (it.id, f"{it.id}_desc", it.group,
                                                              it.element or "")} - {""})
         out = []
@@ -670,7 +675,9 @@ class SurfaceCatalog:
 
     # decisions
 
-    def _decisions(self, tag: str) -> list[SurfaceItem]:
+    def _decisions(self, tag: str, only=None) -> list[SurfaceItem]:
+        """The decision items of ``tag``; ``only``: these decisions (the atlas builds each
+        definition once, for a country that owns it) instead of ``decision_for(tag)``."""
         from ..dlc import needs_message
 
         categories = self.ctx.categories()
@@ -678,7 +685,7 @@ class SurfaceCatalog:
         scripted = self.ctx.scripted_effects()
         tags = set(self.ctx.index.tags)
         out = []
-        for d in self.ctx.decision_for(tag):
+        for d in (self.ctx.decision_for(tag) if only is None else only):
             spec, rel = specs.get(d.id, ([], ""))
             category = categories.get(d.category)
             guard: list[Clause] = []
@@ -1165,7 +1172,10 @@ class SurfaceCatalog:
 
     # window-shown numbers
 
-    def _window_vars(self, tag: str, guis: list, inlays: list[InlayWindow]) -> list[SurfaceItem]:
+    def _window_vars(self, tag: str, guis: list, inlays: list[InlayWindow],
+                     categories=None) -> list[SurfaceItem]:
+        """Numbers the windows show. ``categories``: the decision categories whose name and
+        description are read (default: every category of ``decision_for(tag)``)."""
         found: dict[str, SurfaceItem] = {}
         specs = self._gui_specs()
         files = self._gui_files()
@@ -1238,7 +1248,8 @@ class SurfaceCatalog:
                 add(window.id, window.window, var, "var", "progressbar", element, None, False,
                     window.source, window.file, None)
         # A decision category's own description can show numbers too (G2).
-        cats = {it for it in {d.category for d in self.ctx.decision_for(tag)}}
+        cats = (set(categories) if categories is not None
+                else {d.category for d in self.ctx.decision_for(tag)})
         categories = self.ctx.categories()
         loc = self._raw_loc({f"{c}_desc" for c in cats} | cats)
         for cat in sorted(cats):

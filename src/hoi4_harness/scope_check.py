@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -92,10 +93,21 @@ class Finding:
     name: str
     scope: str
     supported: tuple[str, ...]
+    #: Set when ``name`` is a scripted trigger or effect of the playset (``check(...,
+    #: scripted=)``): the first keyword inside it that cannot run in ``scope``. ``supported`` is
+    #: then the scopes its body runs clean in.
+    via: str = ""
+    #: The scripted trigger or effect is wrong in every scope (the mod's own error, also when
+    #: the mod calls it), not in the scope this script calls it in.
+    mod_own: bool = False
 
     def __str__(self) -> str:
-        return (f"line {self.line}: {self.kind} {self.name} in {self.scope} scope "
-                f"(supported: {', '.join(self.supported)})")
+        where = f" (through {self.via})" if self.via else ""
+        if self.mod_own:
+            return (f"line {self.line}: {self.kind} {self.name} in {self.scope} scope{where}: "
+                    "wrong in every scope, the mod's own")
+        return (f"line {self.line}: {self.kind} {self.name} in {self.scope} scope{where} "
+                f"(supported: {', '.join(self.supported) or 'none'})")
 
 
 def _tree(text: str) -> list:
@@ -163,50 +175,138 @@ def _opens(key: str, stack: list, named: dict[str, str] | None = None) -> tuple[
     return False, None, stack
 
 
+# --- the playset's scripted triggers and effects (mod scopes) -----------------------------------
+
+#: Scopes a scripted trigger or effect's body is tried in to tell the caller's error (the body
+#: runs clean somewhere else) from the mod's own (it runs clean nowhere).
+TRY_SCOPES = ("COUNTRY", "STATE", "CHARACTER")
+#: How deep calls are followed (scripted effects calling scripted effects).
+MAX_DEPTH = 12
+
+
+def scripted_definitions(files: Iterable[tuple[str, str]]) -> dict[str, dict[str, list]]:
+    """``{"trigger": {name: body}, "effect": {name: body}}`` from ``(kind, text)`` pairs, kind
+    ``trigger`` (common/scripted_triggers) or ``effect`` (common/scripted_effects); a later
+    definition wins, as the game loads them."""
+    out: dict[str, dict[str, list]] = {"trigger": {}, "effect": {}}
+    for kind, text in files:
+        for key, value, _line in _tree(text):
+            if key and isinstance(value, list):
+                out[kind][key] = value
+    return out
+
+
+def playset_scripted(playset) -> dict[str, dict[str, list]]:
+    """The scripted triggers and effects a playset loads (install then mods, overrides
+    applied); read only."""
+    files: list[tuple[str, str]] = []
+    for kind, folder in (("trigger", "common/scripted_triggers"), ("effect", "common/scripted_effects")):
+        for path in playset.layered(folder):
+            try:
+                files.append((kind, Path(path).read_text(encoding="utf-8-sig", errors="replace")))
+            except OSError:
+                continue
+    return scripted_definitions(files)
+
+
 def check(text: str, root: str = "COUNTRY", context: str = "effect",
           table: dict[str, dict[str, list[str]]] | None = None, *,
-          definitions: bool = False) -> list[Finding]:
+          definitions: bool = False, scripted: dict[str, dict[str, list]] | None = None) -> list[Finding]:
     """Every trigger or effect in ``text`` used in a scope its documentation does not support.
     ``root``: ROOT's scope (a scripted effect run from ``on_weekly_<TAG>`` is the country);
     ``context``: whether the top level holds effects or triggers; ``definitions``: the text is a
-    file of scripted effects or triggers (``name = { body }`` each), and the bodies are walked."""
-    table = table if table is not None else load_snapshot()
-    found: list[Finding] = []
+    file of scripted effects or triggers (``name = { body }`` each), and the bodies are walked.
 
-    def walk(entries, stack: list, ctx: str) -> None:
+    ``scripted`` (``playset_scripted``): a call to one of the playset's scripted triggers or
+    effects is followed into its body, in the scope of the call (ROOT and PREV kept, as the game
+    does). A keyword in it that cannot run there is reported once, at the call, with ``via``
+    naming it; ``supported`` lists the scopes the body runs clean in, and ``mod_own`` is set when
+    there are none (the mod's own error, whoever calls it)."""
+    table = table if table is not None else load_snapshot()
+    scripted = scripted or {}
+    found: list[Finding] = []
+    memo: dict[tuple, list[Finding]] = {}
+    active: set[str] = set()
+
+    def body_of(key: str, ctx: str) -> tuple[str, list] | None:
+        for kind in (ctx, "effect" if ctx == "trigger" else "trigger"):
+            body = scripted.get(kind, {}).get(key)
+            if body is not None:
+                return kind, body
+        return None
+
+    def inside(key: str, kind: str, body: list, stack: list) -> list[Finding]:
+        """Findings inside a scripted body walked in ``stack``."""
+        memo_key = (key, kind, tuple(stack))
+        if memo_key in memo:
+            return memo[memo_key]
+        if key in active or len(active) >= MAX_DEPTH:
+            return []
+        active.add(key)
+        sink: list[Finding] = []
+        try:
+            walk(body, list(stack), kind, sink)
+        finally:
+            active.discard(key)
+        memo[memo_key] = sink
+        return sink
+
+    def call(key: str, value, line: int, stack: list, ctx: str, sink: list) -> None:
+        scope = stack[-1]
+        if scope is None or not (value in ("yes", "no") or isinstance(value, list)):
+            return
+        hit = body_of(key, ctx)
+        if hit is None:
+            return
+        kind, body = hit
+        inner = inside(key, kind, body, stack)
+        if not inner:
+            return
+        first = inner[0]
+        clean = tuple(s for s in TRY_SCOPES
+                      if not inside(key, kind, body, [stack[0], s] if len(stack) > 1 else [s]))
+        via = f"{first.kind} {first.name} in {first.scope} scope"
+        if first.via:
+            via = f"{first.name} > {first.via}"
+        sink.append(Finding(line, kind, key, scope, clean, via=via, mod_own=not clean))
+
+    def walk(entries, stack: list, ctx: str, sink: list) -> None:
         scope = stack[-1]
         for key, value, line in entries:
             if key is None:
                 if isinstance(value, list):
-                    walk(value, stack, ctx)
+                    walk(value, stack, ctx, sink)
                 continue
             supported = table.get(ctx, {}).get(key)
             if supported and scope is not None and scope not in supported:
-                found.append(Finding(line, ctx, key, scope, tuple(supported)))
+                sink.append(Finding(line, ctx, key, scope, tuple(supported)))
+            elif supported is None and scripted:
+                call(key, value, line, stack, ctx, sink)
             if not isinstance(value, list):
                 continue
             if key in _WEIGHTED:
                 # each weight's block holds effects in the same scope
                 for _w, block, _l in value:
                     if isinstance(block, list):
-                        walk(block, stack, ctx)
+                        walk(block, stack, ctx, sink)
                 continue
             changes, _new, inner = _opens(key, stack)
             if changes:
                 m = _ITERATOR.match(key)
                 body = "trigger" if (m and m.group(1) in ("any", "all")) else ctx
-                walk(value, inner, body)
+                walk(value, inner, body, sink)
             elif key in _KEEP:
-                walk(value, stack, _KEEP[key] or ctx)
+                walk(value, stack, _KEEP[key] or ctx, sink)
             # anything else (a parameter block, a scripted effect, FROM, var:x): not followed
+            # here (a scripted one is followed by ``call`` when ``scripted`` is given)
 
     tree = _tree(text)
     if definitions:
         for _key, value, _line in tree:
             if isinstance(value, list):
-                walk(value, [root], context)
+                walk(value, [root], context, found)
     else:
-        walk(tree, [root], context)
+        walk(tree, [root], context, found)
     return found
 
 

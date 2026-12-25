@@ -1,0 +1,11 @@
+SWE_has_evidence = {
+	check_variable = { SWE_evidence > 0 }
+	has_political_power > 0
+}
+SWE_capital_ok = {
+	is_capital = yes
+}
+SWE_broken = {
+	is_capital = yes
+	has_political_power > 1
+}

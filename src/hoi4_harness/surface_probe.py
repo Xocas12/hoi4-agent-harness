@@ -260,6 +260,8 @@ class _Plan:
 def _wrap_target(clauses, target: str) -> str:
     parts = []
     for cl in clauses:
+        if cl.label == "target_exists" and target.isdigit():
+            continue        # exists is a country trigger; a state in a mixed target list has none
         script = cl.script.replace(_TARGET, target)
         parts.append(f"{target} = {{ {script} }}" if cl.scope == "target" else script)
     return " ".join(parts)

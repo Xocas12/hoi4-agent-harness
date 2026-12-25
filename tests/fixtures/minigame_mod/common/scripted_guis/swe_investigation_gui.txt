@@ -1,0 +1,58 @@
+scripted_gui = {
+	SWE_investigation_gui = {
+		context_type = player_context
+		window_name = "SWE_investigation_window"
+		visible = {
+			original_tag = SWE
+			has_country_flag = SWE_investigation_open
+		}
+		dynamic_lists = {
+			swe_suspect_grid = {
+				array = SWE_suspects
+				entry_container = SWE_suspect_entry
+				change_scope = yes
+			}
+		}
+		triggers = {
+			swe_question_click_enabled = {
+				has_political_power > 15
+				SWE_has_evidence = yes
+			}
+			swe_close_case_visible = { check_variable = { SWE_evidence > 2 } }
+			swe_accuse_click_enabled = { exists = yes }
+		}
+		effects = {
+			swe_question_click = {
+				add_political_power = -15
+				SWE_add_evidence = yes
+			}
+			swe_close_case_click = {
+				set_country_flag = SWE_case_closed
+				clr_country_flag = SWE_investigation_open
+			}
+			swe_accuse_click = {
+				ROOT = { set_variable = { SWE_accused = PREV } }
+			}
+		}
+	}
+	SWE_tribunal_gui = {
+		context_type = decision_category
+		window_name = "SWE_tribunal_window"
+		triggers = {
+			swe_convene_click_enabled = { has_political_power > 25 }
+		}
+		effects = {
+			swe_convene_click = {
+				add_political_power = -25
+				add_to_variable = { SWE_tribunal_votes = 1 }
+			}
+		}
+	}
+	SWE_state_map_gui = {
+		context_type = selected_state_context
+		window_name = "SWE_state_map_window"
+		effects = {
+			swe_mark_click = { set_state_flag = SWE_marked }
+		}
+	}
+}
