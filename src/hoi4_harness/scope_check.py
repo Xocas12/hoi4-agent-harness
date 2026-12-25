@@ -177,8 +177,9 @@ def _opens(key: str, stack: list, named: dict[str, str] | None = None) -> tuple[
 
 # --- the playset's scripted triggers and effects (mod scopes) -----------------------------------
 
-#: Scopes a scripted trigger or effect's body is tried in to tell the caller's error (the body
-#: runs clean somewhere else) from the mod's own (it runs clean nowhere).
+#: Scopes a scripted trigger or effect's body is tried in first to tell the caller's error (the
+#: body runs clean somewhere else) from the mod's own (it runs clean nowhere); every other scope
+#: the documentation names is tried after them.
 TRY_SCOPES = ("COUNTRY", "STATE", "CHARACTER")
 #: How deep calls are followed (scripted effects calling scripted effects).
 MAX_DEPTH = 12
@@ -209,6 +210,29 @@ def playset_scripted(playset) -> dict[str, dict[str, list]]:
     return scripted_definitions(files)
 
 
+_MEMOS: list[tuple[object, object, dict]] = []
+
+
+def _memo_for(scripted, table) -> dict:
+    """A memo of scripted bodies' findings shared by every ``check`` on the same definitions and
+    table (the atlas checks thousands of presses against one playset)."""
+    if not scripted:
+        return {}
+    for owner, tab, memo in _MEMOS:
+        if owner is scripted and tab is table:
+            return memo
+    _MEMOS[:] = _MEMOS[-3:]
+    memo: dict = {}
+    _MEMOS.append((scripted, table, memo))
+    return memo
+
+
+def _try_scopes(table) -> tuple[str, ...]:
+    """Every scope a keyword of the table supports, country, state and character first."""
+    seen = {s for kind in table.values() for scopes in kind.values() for s in scopes}
+    return tuple(dict.fromkeys([*TRY_SCOPES, *sorted(seen)]))
+
+
 def check(text: str, root: str = "COUNTRY", context: str = "effect",
           table: dict[str, dict[str, list[str]]] | None = None, *,
           definitions: bool = False, scripted: dict[str, dict[str, list]] | None = None) -> list[Finding]:
@@ -225,8 +249,10 @@ def check(text: str, root: str = "COUNTRY", context: str = "effect",
     table = table if table is not None else load_snapshot()
     scripted = scripted or {}
     found: list[Finding] = []
-    memo: dict[tuple, list[Finding]] = {}
+    memo = _memo_for(scripted, table)
     active: set[str] = set()
+    cuts = [0]
+    tries = _try_scopes(table)
 
     def body_of(key: str, ctx: str) -> tuple[str, list] | None:
         for kind in (ctx, "effect" if ctx == "trigger" else "trigger"):
@@ -241,14 +267,17 @@ def check(text: str, root: str = "COUNTRY", context: str = "effect",
         if memo_key in memo:
             return memo[memo_key]
         if key in active or len(active) >= MAX_DEPTH:
+            cuts[0] += 1        # a cycle or the depth limit: this walk is partial
             return []
+        before = cuts[0]
         active.add(key)
         sink: list[Finding] = []
         try:
             walk(body, list(stack), kind, sink)
         finally:
             active.discard(key)
-        memo[memo_key] = sink
+        if cuts[0] == before:   # a walk cut short below is never kept: it depends on the order
+            memo[memo_key] = sink
         return sink
 
     def call(key: str, value, line: int, stack: list, ctx: str, sink: list) -> None:
@@ -263,7 +292,7 @@ def check(text: str, root: str = "COUNTRY", context: str = "effect",
         if not inner:
             return
         first = inner[0]
-        clean = tuple(s for s in TRY_SCOPES
+        clean = tuple(s for s in tries
                       if not inside(key, kind, body, [stack[0], s] if len(stack) > 1 else [s]))
         via = f"{first.kind} {first.name} in {first.scope} scope"
         if first.via:

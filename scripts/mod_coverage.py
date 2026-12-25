@@ -4,8 +4,8 @@ For each Workshop mod with scripted GUIs or decisions: its installed parents (th
 ``dependencies`` matched by name) are layered first, the atlas lists what this mod defines, and
 the static checks generate and check every press and the probe of its two busiest countries.
 
-Read only: the Workshop folder and the install are never written. Results go to ``--json-dir`` (runs/mod-coverage, not committed)
-(one file per mod) and ``--doc``.
+Read only: the Workshop folder and the install are never written. Results go to ``--json-dir``
+(runs/mod-coverage, not committed) and ``--doc``.
 
     python scripts/mod_coverage.py                         # every mod present
     python scripts/mod_coverage.py --only 2076426030 2913150560

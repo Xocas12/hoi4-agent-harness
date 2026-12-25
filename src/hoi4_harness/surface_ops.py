@@ -234,7 +234,8 @@ def _log(tag: str, item: SurfaceItem, tail: str, where: str) -> str:
     return f'log = "LLMB|v5|act|tag={tag}|item={item.id}{where}|{tail}"'
 
 
-def _own_takes(item: SurfaceItem, tag: str) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
+def _own_takes(item: SurfaceItem, tag: str,
+               tgt: str | None = None) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
     """The clauses that stand in for fire_only_once and a cooldown (label, script, scope) and the
     records a take leaves (script, scope). A targeted decision's are kept on the target."""
     extra = item.extra or {}
@@ -244,7 +245,8 @@ def _own_takes(item: SurfaceItem, tag: str) -> tuple[list[tuple[str, str, str]],
     # a state target keeps its records as state flags: has_country_flag in a state is "Invalid
     # scope" (KaiserreduX's state-targeted integration decisions, the mod atlas's checks, #591);
     # vanilla sets state flags with days the same way (CHI_decisions.txt, INS.txt)
-    kind = "state" if scope == "target" and extra.get("target_kind") == "state" else "country"
+    kind = ("state" if scope == "target" and (extra.get("target_kind") == "state"
+                                             or str(tgt or "").isdigit()) else "country")
     who = _flag_id(f"{tag}_{item.id}")
     clauses, records = [], []
     if extra.get("fire_only_once"):
@@ -346,10 +348,20 @@ def guarded(item: SurfaceItem, tag: str, *, tgt: str | None = None, in_row: bool
     ``tgt``: the target as script (a tag, a state id, or ``var:<TAG>.llmb_sf_target``);
     ``live``: inside the mailbox op (sets ``llmb_mb_ok`` and stops the repeat loop on a failure)."""
     tag = tag.upper()
-    takes, records = _own_takes(item, tag)
-    # exists is a country trigger: a state id from a mixed target list gets no such test
-    clauses = [(c.label, c.script, c.scope) for c in item.guard
-               if not (c.label == "target_exists" and str(tgt or "").isdigit())]
+    takes, records = _own_takes(item, tag, tgt)
+    # exists is a country trigger: a state id from a mixed target list gets no such test, and its
+    # target_in_list keeps only the list's states (tag is a country trigger too)
+    state_tgt = str(tgt or "").isdigit()
+    clauses = []
+    for c in item.guard:
+        if c.label == "target_exists" and state_tgt:
+            continue
+        script = c.script
+        if c.label == "target_in_list" and tgt and not tgt.startswith("var:") and item.targets:
+            kept = [t for t in item.targets if t.isdigit() == state_tgt]
+            script = "OR = { " + " ".join(f"state = {t}" if t.isdigit() else f"tag = {t}"
+                                          for t in kept) + " }" if kept else "always = no"
+        clauses.append((c.label, script, c.scope))
     clauses += takes
     if item.cost.command_power > 0 and not any(lab == "cost.command_power" for lab, _s, _c in clauses) \
             and "command power" not in item.cost.paid_by_effect:

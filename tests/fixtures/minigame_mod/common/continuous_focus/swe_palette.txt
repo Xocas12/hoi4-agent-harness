@@ -1,0 +1,9 @@
+continuous_focus_palette = {
+	id = swe_inquiry_palette
+	focus = {
+		id = swe_continuous_inquiry
+		available = { original_tag = SWE }
+		daily_cost = 1
+		modifier = { stability_factor = 0.05 }
+	}
+}

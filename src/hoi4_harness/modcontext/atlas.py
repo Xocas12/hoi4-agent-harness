@@ -313,7 +313,6 @@ class Atlas:
     def _gui_windows(self) -> list[Window]:
         out = []
         categories = self.ctx.categories()
-        files = self.cat._gui_files()
         for gui in sorted(self.ctx.guis().values(), key=lambda g: g.id):
             if not self._keep(gui.source):
                 self.vanilla_left["scripted_gui"] += 1
@@ -346,8 +345,6 @@ class Atlas:
             win.label = names.get(gui.id) or names.get(gui.window or "", "")
             win.description = names.get(f"{gui.id}_desc", "")
             win.entries = [self._entry(it, owners, anyone, win) for it in items]
-            if not files.get(gui.id):
-                win.read_why = win.read_why or ""
             out.append(win)
         return out
 
@@ -454,11 +451,19 @@ class Atlas:
 
     def _bop_windows(self) -> list[Window]:
         out = []
+        files: dict[str, str] = {}
+        for path in self.ctx._files("common/bop"):
+            for key, _op, body in self.ctx._read(path):
+                if key and isinstance(body, list):
+                    files[key] = self.cat._rel(path)
         for bar in sorted(self.ctx.balances().values(), key=lambda b: b.id):
             if not self._keep(bar.source):
                 self.vanilla_left["bop"] += 1
                 continue
             owner = bar.id[:3] if bar.id[3:4] == "_" and bar.id[:3] in self.ctx.index.tags else None
+            stem = files.get(bar.id, "").rsplit("/", 1)[-1].removesuffix(".txt")
+            if owner is None and stem in self.ctx.index.tags:
+                owner = stem
             cat = self.ctx.categories().get(bar.decision_category or "")
             if owner is None and cat is not None:
                 own, _any = self.owners([cat.allowed, cat.visible], cat.id)
@@ -476,15 +481,28 @@ class Atlas:
         return out
 
     def _palettes(self) -> list[Window]:
-        rep = self.tags[0] if self.tags else None
-        if rep is None:
-            return []
-        items = [it for it in self.cat._continuous(rep) if self._keep(it.source)]
+        """Each continuous focus built for a country its ``available`` allows (``_continuous``
+        drops the focuses a tag test rules out for the country it builds for)."""
         out: dict[str, Window] = {}
-        for it in self._sorted(items):
-            win = out.setdefault(it.group, Window(it.group, "palette", label=it.group_label,
-                                                  source=it.source, any_country=True))
-            win.entries.append(self._entry(it, (), True, win))
+        by_rep: dict[str, list[str]] = {}
+        own: dict[str, tuple[tuple[str, ...], bool]] = {}
+        for ident, info in self.cat.continuous_focuses().items():
+            if not self._keep(info["source"]):
+                self.vanilla_left["continuous_focus"] += 1
+                continue
+            owners, anyone = self.owners([S.block(info["spec"], "available") or []], ident)
+            rep = self._rep(owners, anyone)
+            own[ident] = (owners, anyone)
+            if rep is not None:
+                by_rep.setdefault(rep, []).append(ident)
+        for rep, idents in by_rep.items():
+            for it in self.cat._continuous(rep):
+                if it.id not in idents:
+                    continue
+                owners, anyone = own[it.id]
+                win = out.setdefault(it.group, Window(it.group, "palette", label=it.group_label,
+                                                      source=it.source, any_country=True))
+                win.entries.append(self._entry(it, owners, anyone, win))
         return list(out.values())
 
     def _diplomacy(self) -> list[Window]:
@@ -544,7 +562,9 @@ class Atlas:
                 "targeted_decision": sum(1 for d in decisions if d.kind == "targeted"),
                 "mission": sum(1 for d in decisions if d.kind == "mission"),
                 "decision_category": len({d.category for d in decisions}),
-                "inlay_window": len(inlays), "inlay_button": sum(len(w.buttons) for w in inlays)}
+                "inlay_window": len(inlays), "inlay_button": sum(len(w.buttons) for w in inlays),
+                "continuous_focus": sum(1 for f in self.cat.continuous_focuses().values()
+                                        if self._keep(f["source"]))}
 
     # --- pages -------------------------------------------------------------------------------
 
@@ -774,10 +794,10 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
     out = CheckResult()
     seen: set[str] = set()
 
-    def own_words(it: SurfaceItem) -> set[tuple[str, str]]:
+    def own_words(it: SurfaceItem) -> set[tuple[str, str, str]]:
         """(name, via) of the findings the item's own clauses and effect give on their own, in
         the scope the mod wrote them for: those the press copied verbatim."""
-        words: set[tuple[str, str]] = set()
+        words: set[tuple[str, str, str]] = set()
         from .gui import PLAYER_CONTEXTS
 
         if (it.extra or {}).get("context", "player_context") not in PLAYER_CONTEXTS:
@@ -788,7 +808,7 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
         for script, ctx in parts:
             for f in C.check(f"llmb_atlas_own = {{\n{script}\n}}", "COUNTRY", ctx, table,
                              definitions=True, scripted=scripted):
-                words.add((f.name, f.via))
+                words.add((f.name, f.via, f.scope))
         return words
 
     def judge(key: str, text: str, sink_h, sink_m, item: SurfaceItem | None = None) -> None:
@@ -798,7 +818,7 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
         for f in found:
             if f.mod_own:
                 sink_m.append((key, str(f)))
-            elif (f.name, f.via) in copied:
+            elif (f.name, f.via, f.scope) in copied:
                 sink_m.append((key, f"{f} [copied from the mod's own clause or effect]"))
             else:
                 sink_h.append((key, str(f)))
@@ -831,14 +851,14 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
             h: list = []
             m: list = []
             found = C.check(text, "COUNTRY", "effect", table, definitions=True, scripted=scripted)
-            copied: set[tuple[str, str]] = set()
+            copied: set[tuple[str, str, str]] = set()
             if any(not f.mod_own for f in found):
                 for it in atlas.cat.items(tag):
                     copied |= own_words(it)
             for f in found:
                 if f.mod_own:
                     m.append(str(f))
-                elif (f.name, f.via) in copied:
+                elif (f.name, f.via, f.scope) in copied:
                     m.append(f"{f} [copied from the mod's own clause or effect]")
                 else:
                     h.append(str(f))

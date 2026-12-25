@@ -38,7 +38,7 @@ def _entries(atlas):
 def test_590_every_window_button_counter_decision_and_mission_once_with_owners_and_verdict(atlas):
     wins = {w.id: w for w in atlas.windows()}
     assert set(wins) == {"SWE_investigation_gui", "SWE_tribunal_gui", "SWE_state_map_gui",
-                         "SWE_tribunal_category"}
+                         "SWE_tribunal_category", "swe_inquiry_palette"}
     assert all(w.source == "Minigame Test Mod" for w in wins.values())   # vanilla is left out
     assert wins["SWE_investigation_gui"].owners == ("SWE",)
     assert not wins["SWE_investigation_gui"].any_country
@@ -163,7 +163,7 @@ def test_590_mod_atlas_command_writes_the_pages_coverage_and_checks(tmp_path, ca
     code = cli.main(["mod-atlas", "--game-dir", str(GAME), "--mod", str(MOD), "--out", str(out),
                      "--probe", "SWE"])
     assert code == 0
-    assert "4 screens" in capsys.readouterr().out
+    assert "5 screens" in capsys.readouterr().out
     md = (out / "atlas.md").read_text(encoding="utf-8")
     assert md.startswith("# Mod atlas: Minigame Test Mod")
     assert "| gui_button | 5 | 4 | 4 | 0 | 0 | 1 |" in md
@@ -195,3 +195,43 @@ def test_590_a_window_drawn_for_a_selected_state_is_not_probed_from_the_country(
     assert "is_capital = no ROOT" not in text and "SWE_marked" not in text
     win = atlas.window("SWE_state_map_gui")
     assert not win.readable and "selected_state_context" in win.read_why
+
+
+def test_590_a_cycle_does_not_make_the_findings_depend_on_the_order():
+    scripted = C.scripted_definitions([("trigger", "A = { B = yes }\nB = { A = yes is_capital = yes }\n")])
+    one = C.check("p = { if = { limit = { A = yes B = yes } } }", definitions=True, scripted=scripted)
+    two = C.check("p = { if = { limit = { B = yes A = yes } } }", definitions=True, scripted=scripted)
+    assert sorted(f.name for f in one) == sorted(f.name for f in two) == ["A", "B"]
+
+
+def test_590_a_trigger_for_another_scope_kind_is_not_the_mods_own():
+    """A body clean only in a scope other than country, state or character (an industrial
+    organisation here) called from a country is the caller's error, not the mod's."""
+    table = C.load_snapshot()
+    word = next(k for k, v in table["trigger"].items() if v == ["INDUSTRIAL_ORG"])
+    scripted = C.scripted_definitions([("trigger", f"MIO_ONLY = {{ {word} = yes }}\n")])
+    (f,) = C.check("p = { if = { limit = { MIO_ONLY = yes } } }", definitions=True, scripted=scripted)
+    assert not f.mod_own and f.supported == ("INDUSTRIAL_ORG",)
+
+
+def test_590_a_mixed_target_list_press_checks_clean_for_either_kind_of_target():
+    """swe_aid targets { 1 FIN }: a press on the state had tag and has_country_flag in its scope."""
+    import dataclasses
+
+    cat = SurfaceCatalog.from_paths(GAME)
+    item = dataclasses.replace(cat.item("SWE", "swe_aid"),
+                               extra={**cat.item("SWE", "swe_aid").extra, "fire_only_once": True})
+    state = surface_ops.press_script(cat, item, "SWE", target="1")
+    country = surface_ops.press_script(cat, item, "SWE", target="FIN")
+    assert C.check(f"p = {{ {state} }}", definitions=True) == []
+    assert "1 = { OR = { state = 1 } }" in state and "has_state_flag" in state
+    assert "FIN = { OR = { tag = FIN } }" in country and "has_country_flag" in country
+    assert C.check(f"p = {{ {country} }}", definitions=True) == []
+
+
+def test_590_a_continuous_focus_one_country_can_take_is_listed_for_it(atlas):
+    """_continuous drops a focus whose available rules out the country it builds for; the atlas
+    built every palette for the alphabetically first tag."""
+    e = _entries(atlas)["continuous_focus:swe_continuous_inquiry"]
+    assert e.owners == ("SWE",) and e.verdict == "steered"
+    assert atlas.coverage()["defined"]["continuous_focus"] == 1
