@@ -169,14 +169,15 @@ prototype option.
   nothing injected, so it is also the route on Linux and macOS.
 - `command`: the command DLL (#479, [llm-control-design.md](llm-control-design.md))
   posting the command object the UI posts for the same choice, at the engine's own cost and checks.
-  Built for production (below); the other four kinds stay on the mod route. The classes, from
+  Built for production, events and diplomacy (below); focus and prototypes stay on the mod
+  route. A command route delivers the mod's order as well, first. The classes, from
   the 1.20.2.1 command map (`scripts/hoi4_command_map.py`; `posted_by` in brackets):
 
 | Kind | Classes |
 |---|---|
 | focus | `CSetNationalFocusCommand` [none], `CDropCurrentNationalFocusCommand` [none] |
 | events | `CSelectEventOptionCommand` [session] |
-| diplomacy | `CIncomingDiplomaticActionActingCommand` [ai], `CDiplomaticActionCommand` [ai, session] |
+| diplomacy | `CDiplomaticActionCommand` [ai, session] (a send), `CIncomingDiplomaticActionActingCommand` [ai] (the AI's answer to a request; not posted by the harness) |
 | production | `CSetProductionLineCommand` [ai, session], `CAddProductionLineCommand` [session], `CAddProductionLineFactoriesCommand` [session], `CRemoveProductionLineCommand` [session], `CChangeProductionLinePriorityCommand` [ai, session], `CSetProductionLinePriorityCommand` [ai] |
 | prototypes | `CPrototypeRewardOptionCommand` [session] |
 
@@ -229,6 +230,64 @@ yet.
 command, so the focus class is the UI's, posted for an AI country. The event and prototype classes
 are UI-posted too. Each is a path the AI does not take for itself, which is the risk the design
 page names for UI-only commands.
+
+### Events and diplomacy through the command route (#502)
+
+`play-ai --command-dll [PATH] --command-route events,diplomacy`. **Both commands are read from
+the 1.20.2.1 executable and have not been posted into a game.** Their layouts are `static`, so
+with these words the routes are wired and post nothing; `events-unproven` and
+`diplomacy-unproven` post them as read, which is what rehearsal 10 does. Every reason a route
+stays on the mod route is logged (`events GER: command route not used: ...`).
+
+**Events** (`deskcmd.EventRoute`, `CSelectEventOptionCommand`). The command is the event
+window's button: it answers an event that is *pending* in the game, by the id of the game's own
+record of it (the save's `pending_id`).
+
+- A country the game's AI runs has no pending event to answer. The engine picks its option and
+  posts this same command itself in the call that fires the event, so the record lives for that
+  tick; a save taken in that hour can show it (its `timeout` is the save's date plus 13 days),
+  an hour later it is gone. For such a country the route posts nothing and says so once; the
+  answer-ahead of the mod route is what the AI takes. One save tells which case it is (the
+  save's `player`).
+- A country in the human's slot keeps its events pending until they are answered or time out.
+  The route asks the game for a save (`CAutosave`, as the production route does), reads
+  `pending_events`, and for each event that is this country's and that the model answered posts
+  the answer. The answers that found no pending event stand, and are tried again at each new
+  month of the log (`retry`), until an earlier save is loaded (`reset`). The DLL reads the
+  record only on the game's main thread (`not on the game's main thread` otherwise).
+- The DLL builds the command from the game's record, not from the recipe: it looks the record
+  up with the engine's own function, takes the record's event and scope, and calls the
+  command's six-argument constructor as the window does. It refuses, by name and before
+  anything is built: no such record, a record whose scope is another country's (the command's
+  validity check does not compare that; a second check of the class does, but when a post
+  runs it is not read), an event with no handle (the empty id the check reads
+  through), a record with no scope.
+
+**Diplomacy** (`deskcmd.DiplomacyRoute`, `CDiplomaticActionCommand`). The command *sends* an
+action; it is built in two stages, the action by its own constructor and then the command that
+owns it. The layout has the three two-country actions of the desk's list:
+`non_aggression_pact`, `offer_military_access`, `offer_join_faction`. The other five need
+arguments that are not laid out (a licence's equipment, a state, an amount, the forces).
+
+- `answer: "send"` posts the action now, from this country to the target. The engine's own
+  check decides (cost, conditions), and the other side answers as it would a click. Nothing is
+  posted when the mod route refused the order or only planned it. A send that was not posted,
+  or that the game refused, comes back `ok=False` with the reason: the desk does not count it
+  as sent and can offer it again next month.
+- On the mod side a send is a desire (`diplo_action_desire 300`) held in the same variable as
+  an accept or refuse for that country and request, so a send replaces a standing answer for
+  the pair, and the desire stands after the send.
+- `accept` and `refuse` are answers to a request that has not arrived. For a country the AI
+  runs the request is answered inside the engine when it arrives, so there is nothing to post
+  ahead: they stay with the mod's standing answer, and the route says so once.
+- The desk's monthly diplomacy question offers a send only when its route can make one
+  (`sendable`): on the mod route, and while the layout cannot be posted, the question is the
+  one it always was.
+
+Not read: whether the engine takes a send whose actor no human plays (the production commands
+are taken for such a country). The class's second check (vtable +0xa0, 0x11c7640, through
+0x1aa5120(cmd, &tag, out), the same helper the event command's uses) is where that is most
+likely decided. That is the first live check.
 
 ## What a live run must show (rehearsal 9)
 

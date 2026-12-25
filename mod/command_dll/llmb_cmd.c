@@ -135,7 +135,10 @@ enum { ARG_IMM = 0, ARG_USER = 1, ARG_BLOB = 2 };
 enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 8, FLAG_STATE = 16,
        /* build and post only when the validity check goes through the engine's wrapper (#537):
         * for a command whose own check crashes on a handle of the wrong class */
-       FLAG_CLASS_TESTS = 32 };
+       FLAG_CLASS_TESTS = 32,
+       /* the two commands a plain recipe cannot build (#502): the answer to a pending event,
+        * made from the game's own record of it, and a diplomatic action, made in two stages */
+       FLAG_EVENT = 64, FLAG_ACTION = 128 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -145,7 +148,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x3fu
+#define KNOWN_FLAGS 0xffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -352,6 +355,94 @@ static void check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTE
          (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed);
 }
 
+typedef void *(*ctor_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+
+static int in_text(uint64_t rva) { return rva >= g_text_lo && rva < g_text_hi; }
+
+/* FLAG_EVENT: CSelectEventOptionCommand for an event that is pending in the game, built by the
+ * command's own constructor from the game's record of it, as the event window's button does
+ * (12ce5b7 in 1.20.2.1: ctor(obj, pending id, event, &tag, scope, option)).
+ *   arg0 the pending id   arg1 the country the answer is for (its tag index)
+ *   arg2 the option, 0-based   arg3 the RVA of the engine's lookup (game, id) -> record or null
+ *   arg4/arg5 where the record keeps its event and its scope   arg6 where a scope keeps its
+ *   country   arg7 where an event keeps its handle
+ * Nothing is built unless the record exists, has an event with a handle and a scope, and the
+ * scope's country is arg1: the command's validity slot does not compare the country (a second
+ * check, vtable +0xa0, does, but when the post runs it is not read), and an event with no
+ * handle is the empty id the validity slot reads through (#502). NULL with *why set. */
+static void *build_event(const cmd_t *c, const char **why) {
+    const recipe3_t *r = &c->r;
+    typedef void *(*lookup_t)(void *game, int32_t id);
+    if (c->wire != 4 || r->argc != 8) { *why = "an event recipe has eight arguments"; return NULL; }
+    for (int i = 0; i < 8; i++)
+        if (r->kind[i] != ARG_IMM) { *why = "an event recipe has plain arguments"; return NULL; }
+    if (!in_text(r->arg[3]) || r->arg[4] > 0x100 || r->arg[5] > 0x100 || r->arg[6] > 0x100
+        || r->arg[7] > 0x100 || r->arg[1] == 0 || r->arg[1] > 0x7fffffff
+        || r->arg[0] > 0x7fffffff || r->arg[2] > 0x7fffffff) {
+        *why = "bad event recipe"; return NULL;
+    }
+    /* The record is read here, before any engine check: only on the engine's main thread,
+     * where nothing else is moving the pending events. */
+    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return NULL; }
+    void *game = *(void **)RVA(LLMB_GAME_GLOBAL_RVA);
+    if (!game) { *why = "no game yet"; return NULL; }
+    char *rec = ((lookup_t)RVA(r->arg[3]))(game, (int32_t)r->arg[0]);
+    if (!rec) { *why = "no such pending event"; return NULL; }
+    char *event = *(char **)(rec + r->arg[4]), *scope = *(char **)(rec + r->arg[5]);
+    if (!event || !scope) { *why = "the pending event has no event or no scope"; return NULL; }
+    uint64_t handle; memcpy(&handle, event + r->arg[7], sizeof handle);
+    if (!handle) { *why = "the pending event's event has no handle"; return NULL; }
+    int32_t tag; memcpy(&tag, scope + r->arg[6], sizeof tag);
+    if (tag != (int32_t)r->arg[1]) { *why = "the pending event is another country's"; return NULL; }
+    void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
+    if (!obj) { *why = "operator_new null"; return NULL; }
+    memset(obj, 0, r->size);
+    /* rdx the id, r8 the event, r9 &tag, then the scope and the option on the stack */
+    ((ctor_t)RVA(r->ctor_rva))(obj, (uint32_t)r->arg[0], (uint64_t)(uintptr_t)event,
+                               (uint64_t)(uintptr_t)&tag, (uint64_t)(uintptr_t)scope,
+                               (uint32_t)r->arg[2], 0, 0, 0, 0, 0, 0, 0);
+    return obj;
+}
+
+/* FLAG_ACTION: CDiplomaticActionCommand, in two stages as the diplomacy screen builds it
+ * (11e64e5..11e6545): the action first, by its own constructor (action, &actor, &target, &when),
+ * then the command around it, which owns it from there.
+ *   arg0 the action's constructor (RVA)   arg1 the action's size   arg2 the actor's tag index
+ *   arg3 the target's   arg4/arg5 the two pointers of the "when" the screen passes (RVAs)
+ *   arg6 where the game state keeps today's date
+ * NULL with *why set. */
+static void *build_action(const cmd_t *c, const char **why) {
+    const recipe3_t *r = &c->r;
+    if (c->wire != 4 || r->argc != 7) { *why = "an action recipe has seven arguments"; return NULL; }
+    for (int i = 0; i < 7; i++)
+        if (r->kind[i] != ARG_IMM) { *why = "an action recipe has plain arguments"; return NULL; }
+    if (!in_text(r->arg[0]) || r->arg[1] < 0x28 || r->arg[1] > 0x1000 || r->arg[2] == 0
+        || r->arg[2] > 0x7fffffff || r->arg[3] == 0 || r->arg[3] > 0x7fffffff
+        || r->arg[2] == r->arg[3] || r->arg[4] == 0 || r->arg[4] > 0xffffffffu || r->arg[5] == 0
+        || r->arg[5] > 0xffffffffu || r->arg[6] > 0x10000) {
+        *why = "bad action recipe"; return NULL;
+    }
+    char *game = *(char **)RVA(LLMB_GAME_GLOBAL_RVA);
+    if (!game) { *why = "no game yet"; return NULL; }
+    struct { void *first; int32_t date; int32_t pad; void *second; } when;
+    when.first = RVA(r->arg[4]); when.pad = 0; when.second = RVA(r->arg[5]);
+    memcpy(&when.date, game + r->arg[6], sizeof when.date);
+    int32_t actor = (int32_t)r->arg[2], target = (int32_t)r->arg[3];
+    void *action = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->arg[1]);
+    if (!action) { *why = "operator_new null"; return NULL; }
+    void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
+    /* (the DLL has no operator delete: an action with no command to own it is left, 120 bytes,
+     * in a process that is out of memory) */
+    if (!obj) { *why = "operator_new null"; return NULL; }
+    memset(action, 0, r->arg[1]);
+    ((ctor_t)RVA(r->arg[0]))(action, (uint64_t)(uintptr_t)&actor, (uint64_t)(uintptr_t)&target,
+                             (uint64_t)(uintptr_t)&when, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    memset(obj, 0, r->size);
+    ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)action, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    return obj;
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
@@ -390,7 +481,13 @@ static void post_command(cmd_t *c) {
         return;
     }
     void *obj;
-    if (r->flags & FLAG_FACTORY) {
+    if (r->flags & (FLAG_EVENT | FLAG_ACTION)) {
+        const uint32_t how = r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_FACTORY);
+        const char *why = "an event or an action, not both, and not a factory";
+        obj = how == FLAG_EVENT ? build_event(c, &why)
+            : how == FLAG_ACTION ? build_action(c, &why) : NULL;
+        if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    } else if (r->flags & FLAG_FACTORY) {
         obj = ((factory_t)RVA(r->ctor_rva))();
         if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|factory returned null", r->seq); return; }
         if (!apply_fields(obj, c)) {
@@ -416,8 +513,6 @@ static void post_command(cmd_t *c) {
         memset(obj, 0, r->size);
         /* ctor(obj, a0..a11) - Microsoft x64: rcx=obj, rdx/r8/r9, then the stack in order. The
          * caller owns the stack arguments, so passing more than the constructor reads is safe. */
-        typedef void *(*ctor_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
         ((ctor_t)RVA(r->ctor_rva))(obj, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9],
                                    a[10], a[11]);
     }

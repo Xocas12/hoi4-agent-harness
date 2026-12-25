@@ -646,6 +646,57 @@ In the run (rig playset: KaiserreduX + Toolpack, llm_bridge last):
 7. Situation without a brief (#575): the plan prompt's situation names "KaiserreduX" in its mods line and the country's intro event (argcar.1 'Status of Argentina' for ARG; gerdom.1 for GER) fires when it says it does.
 8. Optional second start, The New Order as GER (only if time allows): situation says "Start date 1962.1.1 (inferred ...)", reich.600 'The Brown Eminence' fires on day 3, and `surfaces.md` shows TNO's power-struggle category.
 
+### DLL guard, order group, events and diplomacy by command (#542, #537, #502)
+
+Joins **S2** (the probe game), after its step 16 and in place of its step 17, which this section
+spells out. Everything here is posted by `scripts/cmdpost.py` into the throwaway game; nothing is
+clicked or typed into the game. `P` below stands for
+`python scripts/cmdpost.py --pid N --pids <pids.json> --save <text save> --dll C:/dev/hoi4-rehearse/rehearsal10/dll/llmb_cmd.dll`.
+The three layouts posted here (`COrderGroupCommand`, `CSelectEventOptionCommand`,
+`CDiplomaticActionCommand`) are `static`: read from the 1.20.2.1 executable, never posted into a
+game. Each step says what a pass moves.
+
+**Launch.** S2's command as written. The DLL must be this branch's or later: `llmb_cmd.log` says
+`llmb_cmd recipe v4`. Pause before each block (`P clock pause`), and take the save each step names
+with `P clock save`. The country indexes come from
+`python -c "from hoi4_harness import prodcmd; from pathlib import Path; print(prodcmd.tag_indexes(Path(r'<game dir>')))"`.
+
+**By hand (the person).** Nothing for G1-G5, O1-O3 and D1-D3. E2-E4 need an event pending for the
+country in the human's seat (HAI in S2), which only that seat can hold: if HAI has one pending in
+the save (`pending_events` with `country="HAI"`), the person leaves it unanswered until E2 is
+done. If HAI gets none in the session, E2-E4 are not exercised and stay open.
+
+**Steps, in this order. A step that fails stops its block.**
+
+| step | post | clause | evidence that closes it |
+|---|---|---|---|
+| G1 | `P state` | #542 live (path) | the ack reads `...\|state=1\|check=wrapper\|lax=N\|us=0\|paused=..\|speed=..`. If it says `check=raw`, stop the G block and the E block (the DLL reads a pending event only on that thread): G3 is not posted, and that is the finding for #542 |
+| G2 | `P layout CPauseGame` (confirmed), game then resumed with `P clock resume` and paused again | #542 live (a valid post) | `posted=1\|guard=0\|check=wrapper` |
+| G3 | `P --need-wrapper layout CStrategicRedeploymentCommand unit_type=53 unit_id=<an army id of GER's from the save> province=<a GER province>` (an army handle where a division is read) | #542 live (wrong class refused) | `posted=0\|guard=1\|check=wrapper`, the game still running, no crash folder. Before #542 this exact post was the crash of #528 |
+| G4 | the same command with `unit_type=51 unit_id=<a GER division>` | #542 live (valid after a refusal) | `posted=1`; an hour later the save shows the division redeploying |
+| G5 | `P state` | #542 live (the byte is put back) | `lax=` has the value G1 printed |
+| O1 | `P clock save`, then `python -c "from hoi4_harness import ordergroup as O; print(O.theatres(open(r'<save>', encoding='utf-8', errors='replace').read(), 'GER'))"` | #537 (the save names the handles) | at least one theatre with an army and its divisions listed |
+| O2 | `P --allow-static group <save> GER <theatre id> <one division id of an army in that theatre>` | #537 rig (the corrected layout is taken) | `posted=1\|guard=0\|check=wrapper`, no crash. `posted=0\|guard=1`: the layout is still wrong, it stays `static`, and the ack goes on #537 |
+| O3 | `P clock resume`, one game hour, `P clock pause`, `P clock save` | #537 rig (the effect) | the save's theatre holds a new orders group with that division, and the division is no longer in its old army. This is what the command does (a new army from the selection); #537's clause wording "into another army" is to be corrected from what the save shows |
+| E1 | no post. This one joins **S1**: its launch line says `--command-route production,fronts,events-unproven` (GER answers events itself there; in S2 `--decide all=game_ai` leaves the route nothing to do). For a country the game's AI runs the word costs one autosave and posts nothing | #502 events (AI-run country) | GER's chat.out has one `events GER: command route not used:` line naming that the game's AI runs GER, `llmb_cmd.log` has one `CAutosave` post for it and no `CSelectEventOptionCommand` post |
+| E2 | with HAI's pending event in the save: `P --allow-static layout CSelectEventOptionCommand pending_id=<its pending_id> country=<HAI's index> option=0` | #502 events (the command answers a pending event) | `posted=1\|guard=0`; after one game hour the save's `pending_events` no longer has that `pending_id`, and the option's effect is in the save. The event window, if the person had it open, closes |
+| E3 | still paused on the save E2 read: the same with `pending_id=<a pending_id whose scope country is not HAI>`, `country=<HAI's index>` | #502 events (another country's event is refused by the DLL) | `refused\|seq=N\|the pending event is another country's`; nothing posted. `no such pending event` means the record was gone by then (an AI country's lives for its tick): also nothing posted, but the clause is not shown; take a new save and try its ids |
+| E4 | the same on a fresh HAI event with `option=9` | #502 events (the engine's own check) | `posted=0\|guard=1`, no crash, the event still pending in the next save |
+| D1 | `P --allow-static layout CDiplomaticActionCommand action=non_aggression_pact actor=<GER's index> target=<the index of a country GER can offer one to>` | #502 diplomacy (a send for a country no human plays) | either `posted=1` and, within a few game days, the save shows the request answered (a pact in `active_relations`, or the refusal), or `posted=0\|guard=1`. The second is the answer to the open question: the engine does not take a send whose actor the AI runs, and the diplomacy route stays on the mod for LLM countries |
+| D2 | the same with `actor=<HAI's index>` | #502 diplomacy (a send for the human's seat) | `posted=1`; the save shows HAI's request to that country, answered as a click's would be |
+| D3 | `action=offer_join_faction actor=<HAI's index> target=<GER's index>` (HAI leads no faction, so it has none to offer) | #502 diplomacy (the engine refuses an invalid send) | `posted=0\|guard=1`, no crash, no membership change in the next save. If it is `posted=1`, the engine's check does not cover this and the route needs its own condition before the layout is confirmed |
+
+**What a pass moves.** G1-G5 close #542's live clause. O2 and O3 move `COrderGroupCommand` to
+`confirmed` (it keeps `needs: class_tests`) and close #537's two rig clauses. E2-E4 move
+`CSelectEventOptionCommand` to `confirmed`; D1 or D2 with D3 move `CDiplomaticActionCommand`, for
+the action posted only (the other two actions stay as read until each is sent once). After that
+`--command-route events,diplomacy` posts without the `-unproven` words.
+
+**Grade.** By hand from the acks `cmdpost.py` prints and the saves; `scripts/grade_run.py` does not
+read these steps. Record for each step the ack line and the save it was read from. A crash at any
+step: keep the crash folder, the last `llmb_cmd.log` lines and the recipe posted, and stop the
+section.
+
 ### Coast and reserve awareness (#577)
 
 Session: S1 (the scored game; GER at war with ENG from 1940 is the case of the rehearsal 8 review).

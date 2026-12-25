@@ -131,58 +131,86 @@
       "evidence": "ctor: qword [rdx+8] -> +0x28, r8d -> +0x30. Rig 2026-12-25 pid 38748, HAI with three lines (6103 artillery, 6094 infantry_0, 6102 infantry_1 at priority 0, 1, 2), each step read from a save written while paused (CAutosave): {56,6102} -> 0 gave 6102, 6103, 6094; then {56,6103} -> 2 gave 6102, 6094, 6103. Nothing else on the lines changed (factories, equipment, amount). Engine refused (guard=1): priority -1, line 999999"
     },
     "CSelectEventOptionCommand": {
+      "mode": "pending_event",
       "ctor_rva": "0x15dcec0",
+      "factory_rva": "0xa5c350",
       "size": 240,
+      "lookup_rva": "0x1f1420",
+      "record": {
+        "id": "0x0",
+        "event": "0x8",
+        "scope": "0x10",
+        "stride": "0x38"
+      },
+      "scope_country": "0x8",
+      "event_handle": "0x8",
       "args": [
         {
-          "name": "option",
+          "name": "pending_id",
           "kind": "imm",
-          "note": "edx -> +0x28"
+          "note": "edx -> +0x28: the id of the game's pending-event record (the save's pending_id), which the validity check looks up with 0x1f1420(game, id)"
+        },
+        {
+          "name": "event",
+          "kind": "ptr_object",
+          "note": "r8, the record's CEvent: its handle [r8+8] -> +0x2c (8 bytes, {type, id}); the check casts it to CEvent. Never null and never an empty handle"
         },
         {
           "name": "country",
-          "kind": "blob",
-          "struct": "<8xII",
-          "fields": [
-            "type",
-            "id"
-          ],
-          "note": "[r8+8] -> +0x2c"
-        },
-        {
-          "name": "event_id",
           "kind": "ptr_int",
-          "note": "[r9] -> +0x34, asserted > 0"
+          "note": "[r9] -> +0x34: the tag index of the country that answers, asserted > 0 (_ActorTag.IsValid())"
         },
         {
           "name": "scope",
           "kind": "ptr_object",
-          "note": "5th (stack) arg, 0xb0-byte scope copy-constructed into +0x38; must come from the pending event"
+          "note": "5th (stack) argument: the record's 0xb0-byte scope, copy-constructed into +0x38 by 0x57d370; Execute runs the option's effects in it"
         },
         {
-          "name": "extra",
+          "name": "option",
           "kind": "imm",
-          "note": "6th (stack) arg -> +0xe8"
+          "note": "6th (stack) argument -> +0xe8: the option, 0-based, checked below the event's option count at +0x374"
         }
       ],
-      "effect": "chooses an event option",
+      "effect": "as read from the executable, not posted: answers an event that is pending for a country (the event window's button), running the option's effects in the pending record's scope and removing the record",
       "status": "static",
-      "evidence": "UI site 0xa5f043 sets sink+0x725=1 before posting. Six arguments and a live scope object: recipe v2 (four register arguments) cannot call the constructor; 0x15dcdf0 is the copy constructor. Factory mode (0xa5c350, fields at +0x28/+0x2c/+0x34/+0xe8) can build it but was not posted: its validity check reads the country at +0x374 after a lookup that is null for an empty id",
-      "factory_rva": "0xa5c350"
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#502). The constructor is called from two places. 0x12ce5b7, in the event window's button handler 0x12ce4c0: ctor(obj, window+0x60 the pending id, window+0x68 the event, &window+0x70 the tag, &window+0x78 the scope, the button's +0x1f0 the option), then session_post with forced 0; it does not touch sink+0x725. 0xa5f043, in the engine's own handler 0xa5e130 of an event that fires: for a recipient the game's AI runs (0x749210) or an event flagged at +0x423 it picks the option and posts at once, setting sink+0x725 to 1 around the post; that byte is what session_post (0x22ce230) tests beside its forced argument, so FLAG_FORCED is the same. An AI-run country therefore has no lasting pending record: its events close in the call that fires them (a save written in that hour can still show one, with timeout = the date plus 13 days), and this command can only answer for a country in a human's slot. Validity 0x15de470: typed test of +0x2c (0x15de3e0, CEvent); +0x34 > 0; when the event has options, 0x1f1420(game, +0x28) must find the record (array at game+0x560, count +0x56c, 0x38 bytes each, id at +0, event at +8, scope at +0x10) and +0xe8 must be below the event's +0x374. This slot does not compare the record's country or event with the command's. A second check does (vtable +0xa0, 0x15de030: the command's event against record+0x8, its tag against record+0x18, its scope against record+0x10), and session_post calls it at 0x22ce481 only when sink+0x3c is 0; what that byte is, and so whether the check runs for a post made here, is not read. So the DLL compares for itself (build_event: the scope's country at +8 must be the country asked for, and the event and scope are the record's own). Execute 0x15dd190 runs 0x1213750(event, &cmd+0x38, option) and removes the record (0x201fd0). The factory 0xa5c350 makes an empty object whose default scope Execute would run the effects in, so factory mode is not used. An earlier version of this entry named +0x28 the option and +0x2c the country: both were wrong"
     },
     "CDiplomaticActionCommand": {
+      "mode": "action",
       "ctor_rva": "0x1187440",
       "size": 48,
+      "when": [
+        "0x27a1440",
+        "0x27a1470"
+      ],
+      "date_offset": "0x468",
+      "actions": {
+        "non_aggression_pact": {
+          "class": "CNonAggressionPactAction",
+          "ctor_rva": "0x1188110",
+          "size": 120
+        },
+        "offer_military_access": {
+          "class": "COfferMilitaryAccessAction",
+          "ctor_rva": "0x1188290",
+          "size": 120
+        },
+        "offer_join_faction": {
+          "class": "COfferJoinFactionAction@NFactions",
+          "ctor_rva": "0x16a1620",
+          "size": 136
+        }
+      },
       "args": [
         {
           "name": "action",
           "kind": "owned_object",
-          "note": "a heap CDiplomaticAction subclass built first by its own constructor (e.g. 0x16a1620 at the 0x11e6545 site); stored at +0x28"
+          "note": "a heap CDiplomaticAction subclass built first by its own constructor (action, &actor tag, &target tag, &when); stored at +0x28 and owned by the command"
         }
       ],
-      "effect": "sends a diplomatic action",
+      "effect": "as read from the executable, not posted: sends a diplomatic action from one country to another, as the diplomacy screen's button does",
       "status": "static",
-      "evidence": "two-stage construction; recipe v2 cannot build the inner action yet. The command object is 48 bytes (its factory 0x118f660 allocates 0x30); 136 is the inner action built at 0x11e6539, which an earlier version of this entry gave as the size (#528)"
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#502). Two-stage construction at 0x11e64e5..0x11e6554 (the faction invitation): operator_new(0x30) for the command, operator_new(0x88) for the action, 0x16a1620(action, rsi = &actor tag, rdi = &target tag, r9 = &when) where when is {0x1427a1440, the date dword at game+0x468, 0x1427a1470}, then 0x1187440(command, action) and session_post with forced 0. The same three arguments build CNonAggressionPactAction (0x1188110, 0x78 bytes) and COfferMilitaryAccessAction (0x1188290, 0x78 bytes) in the by-type maker 0x1388bd0 (0x1388eff..0x1388f3f and 0x1389128..0x1389157). The base constructor 0x1187310 keeps the actor at +0x14/+0x18 and the target at +0x1c/+0x20. Validity 0x11c8980: the action is not null, both tags are > 0, then the action's own tests (vtable +0x110 and +0x48). Execute 0x1191790 -> 0x1190fe0. The command object is 48 bytes (its factory 0x118f660 allocates 0x30); 136 is the inner faction action, which an earlier version of this entry gave as the size (#528). The actions with more arguments (licensed production, state control, foreign manpower, expeditionary forces) are not laid out. Not read: whether the engine accepts the post for an actor no human plays"
     },
     "CStrategicRedeploymentCommand": {
       "ctor_rva": "0x1400760",
