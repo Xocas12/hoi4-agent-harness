@@ -53,6 +53,13 @@ REPO = Path(__file__).resolve().parents[2]
 GAME_EXE = "hoi4.exe"
 #: How long the game waits for the responders to install their plans and open the chat (#328).
 READY_CAP_S = 300.0
+#: The responders install into the one mod in turn (baked.install_lock, #576): each country after
+#: the first adds its install time (104 to 118 s offline) to the wait.
+READY_PER_EXTRA_COUNTRY_S = 150.0
+
+
+def ready_cap(countries: int) -> float:
+    return READY_CAP_S + READY_PER_EXTRA_COUNTRY_S * max(0, countries - 1)
 #: What ``baked --chat`` prints once its plan is installed and its chat is open (cli._baked_chat).
 READY_LINE = "chat open:"
 #: The game's command line, hooked or not.
@@ -415,6 +422,11 @@ class Session:
         #: mod marks the country and runs its reflexes) and no model. plain and reflex start no
         #: responder, no chat panel and no debrief.
         self.arm = arm
+        from .multi_llm import slots_from_env
+
+        #: The session's model slots (multi_llm.ModelSlots, #576): HOI4_MODEL_SLOTS or one per
+        #: LLM country, at least two, at most a quarter of the CPUs.
+        self.slots = slots_from_env(len(set(self.ais)))
         #: play-ai --vanilla: the game runs vanilla plus llm_bridge (#332), not the person's mods.
         self.vanilla = vanilla
         #: play-ai --decide (decisions.py, #477): who makes each of the five choices.
@@ -527,7 +539,9 @@ class Session:
         return []
 
     def check(self) -> list[str]:
-        problems = self.check_disk()
+        from .multi_llm import check_countries
+
+        problems = check_countries(self.me, self.ais) + self.check_disk()
         from .plat import gamepaths
 
         if not gamepaths.game_executable(self.game_dir).exists():
@@ -600,7 +614,7 @@ class Session:
         (self.dir / "session.json").write_text(json.dumps(
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
-             "decide": self.decide, "arm": self.arm,
+             "decide": self.decide, "arm": self.arm, "model_slots": self.slots,
              # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
              "clock_owner": self.clock_owner, "user_dir": str(self.user_dir),
              "command_dll": str(self.command_dll) if self.command_dll else None,
@@ -739,7 +753,8 @@ class Session:
             return f"{tag} {verb}: {len(compiled.rules)} rules. {plan.get('summary', '')}"
 
         self.out("The AI countries are planning (a few minutes the first time)...")
-        with ThreadPoolExecutor(max_workers=len(self.ais)) as pool:
+        # the session's model slots (#576): with several countries the first plans queue for them
+        with ThreadPoolExecutor(max_workers=max(1, min(len(self.ais), self.slots))) as pool:
             for line in pool.map(one, self.ais):
                 self.out(line)
 
@@ -792,6 +807,10 @@ class Session:
         # The responders install into, and read, this session's user folder, not one they look up
         # again (#335): a lookup that disagreed wrote a dry run's plan into the real folder.
         env["HOI4_USER_DIR"] = str(self.user_dir)
+        # every responder counts the same model slots (multi_llm.ModelSlots, #576)
+        from .multi_llm import SLOTS_ENV
+
+        env[SLOTS_ENV] = str(self.slots)
         # No game yet: the responders' live channel waits for the row launch() and its watcher
         # write (#354). Only a hoi4.exe created from now on can be this session's game.
         self.game_pids.since = time.time()
@@ -891,12 +910,14 @@ class Session:
         except OSError:
             return ""
 
-    def wait_ready(self, cap: float = READY_CAP_S, sleep: Callable[[float], None] = time.sleep,
+    def wait_ready(self, cap: float | None = None, sleep: Callable[[float], None] = time.sleep,
                    clock: Callable[[], float] = time.monotonic) -> list[str]:
         """Wait until every responder has installed its plan and opened its chat (#328), so the
         game never reads a plan file being rewritten. A responder that exited first will never be
         ready: the wait ends without it, and the person is told its chat is off. The tags not
         ready, in order."""
+        if cap is None:
+            cap = ready_cap(len(self.responders))
         started = clock()
         while True:
             ready = {t for t in self.responders if READY_LINE in self._written(t)}
