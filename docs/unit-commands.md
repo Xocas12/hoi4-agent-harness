@@ -220,8 +220,8 @@ The byte at 0x143146920 is 1 in the minidump, and 1 in the executable's `.data` 
 set, the test is "the handle resolves to something", not "to a theatre". The unit test (0x580ec0,
 `CUnit`) and the army test (0xbbefe0, `COrdersGroup`) have the same shape.
 
-The engine does not leave it set when it validates a command it received. Its wrapper clears the
-byte around the call and puts it back:
+The engine does not leave it set when it validates a command it is about to execute (0x22ce817).
+Its wrapper clears the byte around the call and puts it back:
 
 ```
 22e2f05: call 0x142352b90      ; save the byte, write 0
@@ -266,7 +266,7 @@ crash is before +0x58 is looked at. The three constructors that had not been rea
 
 **The proposed layout** (in `cmd_layouts.json`, `unsafe`): mode 0 at +0x28, one unit handle per
 division appended at +0x30, the theatre's `{type, id}` at +0x48, +0x50 and +0x58 left null. The
-check fails when the theatre's count at +0x8c is not below the limit (1000).
+check fails when the theatre's count at +0x8c is not below the limit (1000 in the minidump).
 
 Mode 0 has per-unit tests: every unit in that theatre already (0xc52e90 of the unit equal to the
 theatre), and at least one passing 0xc54b70. **They are skipped when 0x749210 is true of the
