@@ -120,7 +120,10 @@ def test_456_with_the_switch_each_op_is_one_leaf_per_other_argument(monkeypatch)
     assert on.count("province = var:ROOT.llmb_mb_a0") == 2 * 3
     assert on.count("if = { limit = { check_variable = { llmb_mb_a0 > 0 } }") == 9 + 2
     assert on.count("check_variable = { llmb_mb_a0 > 0 } check_variable = { llmb_mb_a3 > 0 }") == 3
-    assert 'log = "LLMB|v5|click|o13|a0=[?llmb_mb_a0]"' in on
+    # the marker reads the country's cell (ROOT): op 24's sits inside the state's scope
+    assert 'log = "LLMB|v5|click|o13|a0=[?ROOT.llmb_mb_a0]"' in on
+    assert 'log = "LLMB|v5|click|o24|a0=[?ROOT.llmb_mb_a0]"' in on
+    assert "[?llmb_mb_a" not in on
     assert len(on) < len(off) / 2
 
 
@@ -168,29 +171,48 @@ def test_456_a_body_that_names_its_id_elsewhere_keeps_one_leaf_per_id(monkeypatc
     assert "var:" not in text and "check_variable = { llmb_mb_a0 = 219 }" in text
 
 
+def test_456_a_domain_narrower_than_the_table_keeps_one_leaf_per_id(monkeypatch):
+    """encode accepts every state of the table; the scope form would run for all of them, so it
+    is written only when the leaves cover the whole table."""
+    ops = _ops(monkeypatch, True)
+    text = mb_ops.dispatch_text("GER", [op for op in ops if op.op == 13], _tables(True), states=[1, 2])
+    assert "var:" not in text and "check_variable = { llmb_mb_a0 = 2 }" in text
+
+
+def test_456_op_24_keeps_one_leaf_per_id_when_its_state_is_not_the_tables(monkeypatch):
+    ops = _ops(monkeypatch, True)
+    t = _tables(True)
+    wrong = {p: (1 if s != 1 else 2) for p, s in PROVINCE_STATE.items()}
+    t.extra[mb_ops.PROVINCE_STATE_TABLE] = tuple(f"{p}\t{s}" for p, s in wrong.items())
+    text = mb_ops.dispatch_text("GER", [op for op in ops if op.op == 24], t)
+    assert "var:" not in text
+
+
 # --- the real playset (install-gated) -----------------------------------------------------------
 
 
-@pytest.fixture(scope="module")
-def ger_both():
+@pytest.fixture(scope="module", params=[("GER", "POL"), ("SOV", "GER")], ids=["GER", "SOV"])
+def ger_both(request):
     if not INSTALL.exists():
         pytest.skip("needs the HOI4 install (read only)")
     from hoi4_harness import baked
 
     mp = pytest.MonkeyPatch()
     try:
-        channel = baked.offline_channel(INSTALL, "GER")
-        baked.use_channel("GER", channel)
+        tag, person = request.param
+        channel = baked.offline_channel(INSTALL, tag)
+        baked.use_channel(tag, channel)
         out = {}
         for scope in (False, True):
             mp.setenv(mb_ops.SCOPE_ARGS_ENV, "1" if scope else "0")
-            tables, domains = mb_ops.live_tables(channel.index, "GER", plan=PLAN, person="POL",
-                                                 first=["POL"])
+            tables, domains = mb_ops.live_tables(channel.index, tag, plan=PLAN, person=person,
+                                                 first=[person])
             ops = [op for op in mb_ops.all_ops(mb_ops.baked_body_fn(channel)) if op.op in SCOPED_OPS]
             grids: dict = {}
-            text = mb_ops.dispatch_text("GER", ops, mb_ops.with_op_tables(tables, ops),
+            text = mb_ops.dispatch_text(tag, ops, mb_ops.with_op_tables(tables, ops),
                                         domains={"province": domains["province"]}, subs={}, grids=grids)
             out[scope] = (ops, tables, text, grids)
+        out["tag"] = tag
         return out
     finally:
         mp.undo()
@@ -200,8 +222,9 @@ def test_456_every_post_runs_the_per_id_body_ger(ger_both):
     _ops_off, _t, off, grids = ger_both[False]
     ops_on, tables_on, on, _g = ger_both[True]
     assert "var:llmb_mb_a0 = {" in on and "var:llmb_mb_a3 = {" in on
-    checked, bad = scope_walk("GER", on, grids, tables_on, ops_on)
+    tag = ger_both["tag"]
+    checked, bad = scope_walk(tag, on, grids, tables_on, ops_on)
     assert bad == [], bad[:2]
     assert checked > 20_000
-    print(f"GER ops 13, 14, 24: {len(off.encode()) / 1e6:.2f} MB per id, "
+    print(f"{tag} ops 13, 14, 24: {len(off.encode()) / 1e6:.2f} MB per id, "
           f"{len(on.encode()) / 1e6:.2f} MB scoped")

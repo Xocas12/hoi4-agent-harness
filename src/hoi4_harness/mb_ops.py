@@ -907,8 +907,19 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
         return "\n".join(tree(f"llmb_mb_a{i}", leaves, "")) if leaves else None
 
     nested = (build(0, {}) or "").splitlines()
-    if any(a.scope for _i, a in branch):
-        scoped = scope_tree(op, grid, branch)
+    scoped_args = [(k, a) for k, (_i, a) in enumerate(branch) if a.scope]
+    # the scope form runs for any id encode accepts: only when the leaves cover the whole table
+    whole = all(a.table not in ID_TABLES or not tables.ids(a.table)
+                or set(values[k]) >= set(tables.ids(a.table)) for k, a in scoped_args)
+    if scoped_args and not whole:
+        _log.warning("%s: leaves for part of the %s table only: one leaf per id", op.name,
+                     scoped_args[0][1].table)
+    elif scoped_args:
+        states = None
+        if PROVINCE_STATE_TABLE in tables.extra:
+            states = {int(r.split("\t")[0]): int(r.split("\t")[1])
+                      for r in tables.extra[PROVINCE_STATE_TABLE]}
+        scoped = scope_tree(op, grid, branch, states)
         if scoped is not None:
             return scoped
         _log.warning("%s: the scope form does not fit (a body differs beyond its id): one leaf "
@@ -937,10 +948,15 @@ def _scoped_leaf(op: LiveOp, leaf: str, ident: int, slot: int, derived: int | No
     Whether the id appears anywhere else is decided by comparing the ids' results
     (:func:`scope_tree`): a body that names its id elsewhere differs from the next id's."""
     var = f"llmb_mb_a{slot}"
-    text = CLICK_MARKER.sub(f'log = "LLMB|v5|click|o{op.op}|a{slot}=[?{var}]"', leaf)
+    # ROOT: the marker may sit inside the state's scope, where a bare [?llmb_mb_aN] would read
+    # the state's own (unset) variable; ROOT is the country the dispatch runs for
+    text = CLICK_MARKER.sub(f'log = "LLMB|v5|click|o{op.op}|a{slot}=[?ROOT.{var}]"', leaf)
     if derived is None:
         text, n = re.subn(rf"(?<![\w.:]){ident} = \{{", f"var:{var} = {{", text)
     else:
+        # the one numeric scope is the province's state; anything else: not this form
+        if len(_SCOPE_KEY.findall(text)) != 1:
+            return None
         text, n = re.subn(rf"\bprovince = {ident}\b", f"province = var:ROOT.{var}", text)
         text, m = _SCOPE_KEY.subn(f"var:llmb_mb_a{derived} = {{", text)
         n = n and m
@@ -948,13 +964,14 @@ def _scoped_leaf(op: LiveOp, leaf: str, ident: int, slot: int, derived: int | No
 
 
 def scope_tree(op: LiveOp, grid: dict[tuple[int, ...], str | None],
-               branch: Sequence[tuple[int, Arg]]) -> list[str] | None:
+               branch: Sequence[tuple[int, Arg]], states: dict[int, int] | None = None) -> list[str] | None:
     """The op with its scope argument read from the cell (#456, switch :func:`scope_args_on`):
     a tree over the other arguments whose leaf runs in ``var:llmb_mb_aN``'s scope, guarded by
     ``llmb_mb_aN > 0``. Only when, for every value of the other arguments, every id of the
     domain compiled and the bodies are the same but for the id (``_scoped_leaf``); else None
     and the op keeps one leaf per id. The harness's table check still decides which ids a post
-    may carry (encode), so what can be ordered does not change."""
+    may carry (encode), so what can be ordered does not change. ``states``: province -> state
+    (``province.state``), which op 24's numeric scope must be for every province."""
     at = [j for j, (_i, a) in enumerate(branch) if a.scope]
     if len(at) != 1:
         return None
@@ -965,7 +982,15 @@ def scope_tree(op: LiveOp, grid: dict[tuple[int, ...], str | None],
     ids: dict[tuple[int, ...], set[int]] = {}
     for key, leaf in grid.items():
         rest = key[:j] + key[j + 1:]
-        got = _scoped_leaf(op, leaf, key[j], slot, derived) if leaf else None
+        got = None
+        if leaf:
+            got = _scoped_leaf(op, leaf, key[j], slot, derived)
+            if got is None:
+                return None             # compiled, but not in the scope form: keep one leaf per id
+            if derived is not None:
+                scopes = _SCOPE_KEY.findall(leaf)
+                if states is None or [int(x) for x in scopes] != [states.get(key[j])]:
+                    return None         # the body's state is not the one encode would send
         groups.setdefault(rest, set()).add(got)
         ids.setdefault(rest, set()).add(key[j])
     if any(len(v) < 2 for v in ids.values()):
