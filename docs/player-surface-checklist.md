@@ -160,7 +160,7 @@ Wiki: https://hoi4.paradoxwikis.com/National_focus
 - [ ] What each focus gives (completion reward). SEE, focus tooltip. Not in the sheet. Summarise `completion_reward` from the focus files.
 - [x] The other player's current focus. SEE, focus tree of a foreign country. `world_public.brief` ("is working on the national focus ...").
 - [ ] Continuous focuses (active one, palette). SEE, focus screen. Save `countries.<TAG>.continuous_focus_palette`. Not read.
-- [x] Choose and order focuses. DO, focus tree. (a, steer) `set_focus_path` (`focus_steer.patch`: the focus file's `ai_will_do` weighted by flags). The AI still has to pick each focus.
+- [x] Choose and order focuses. DO, focus tree. (a, steer) `set_focus_path` (`focus_steer.patch`: the focus file's `ai_will_do` weighted by flags). The AI still has to pick each focus. Live: `steer_patch.want` wants (#439).
 - [ ] Choose a continuous focus. DO, focus screen. (c) flag-gated `ai_will_do` override in a copy of `common/continuous_focus`, as `focus_steer.py` does for trees.
 
 ## 6. Decisions and missions

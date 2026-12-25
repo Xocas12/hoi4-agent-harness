@@ -1831,6 +1831,11 @@ class Session:
         no fallback)."""
         from .mb_ops import OpError, normalise_order, order_to_op
 
+        if str((order or {}).get("name")) == "set_focus_path":
+            # one order, several wants: the path's focuses each get a weight (focus_steer, 2b)
+            from .focus_steer import deliver_live
+
+            return deliver_live(self, tag, order, timeout_s=timeout_s)
         try:
             order = normalise_order(order, getattr(self, "index", None))
             op_name, args = order_to_op(order, self.tables_for(tag)[1])
