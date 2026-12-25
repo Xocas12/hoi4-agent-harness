@@ -108,7 +108,34 @@ llm_bridge_emit_state = {
 	set_variable = { llmb_cstates = num_controlled_states }
 	set_variable = { llmb_ostates = num_occupied_states }
 
-	log = "LLMB|v5|state|date=[GetDateText]|tag=[THIS.GetTag]|pp=[?llmb_pp]|stab=[?llmb_stab]|ws=[?llmb_ws]|civ=[?llmb_civ]|mil=[?llmb_mil]|doc=[?llmb_doc]|owned=[?llmb_owned]|mp=[?llmb_mp]|ai=[?llmb_ai]|techs=[?llmb_techs]|built_civ=[?llmb_built_civ]|built_mil=[?llmb_built_mil]|built_dock=[?llmb_built_dock]|built_infra=[?llmb_built_infra]|fuel_k=[?llmb_fuel_k]|max_fuel_k=[?llmb_max_fuel_k]|convoys=[?llmb_convoys]|cthreat=[?llmb_cthreat]|mp_k=[?llmb_mp_k]|cas_k=[?llmb_cas_k]|cp=[?llmb_cp]|avail_civ=[?llmb_avail_civ]|cstates=[?llmb_cstates]|ostates=[?llmb_ostates]|rslots=[?llmb_rslots]|surr=[?llmb_surr]"
+	# The top bar's tooltips (parity P7, E3; wave 4d). Additive, still schema v5. Own numbers only.
+	#   political_power_growth               dynamic_variables_documentation.md:758 (auto generated
+	#                                        from triggers_documentation.md:7325): the daily gain the
+	#                                        PP tooltip shows, before what is spent (the harness
+	#                                        already derives the net from pp over days)
+	#   has_bombing_war_support              dynamic_variables_documentation.md:408 } the war support
+	#   has_casualties_war_support           :412                                 } tooltip's three
+	#   has_convoys_war_support              :426                                 } maluses, 0-1, x100
+	#                                        (has_war_support above is read the same way and is live)
+	#   amount_manpower_in_deployment_queue  dynamic_variables_documentation.md:152: manpower in the
+	#                                        deployment view (divisions training or waiting)
+	#   deployed_army_manpower_k             dynamic_variables_documentation.md:278 (thousands): the
+	#                                        manpower in the army, the top bar's "in the field"
+	# Stability's tooltip (its sources: ideas, laws, the party's popularity) has no variable or
+	# trigger in 1.20 (the documentation has has_stability only), so it is not read.
+	# VERIFY LIVE: ppg matches the PP tooltip's daily gain, wsb/wsc/wsv are 0 at peace and grow in
+	# a bombed or bleeding war, mpdep moves when a division is queued, dep_k matches the top bar.
+	set_variable = { llmb_ppg = political_power_growth }
+	set_variable = { llmb_wsb = has_bombing_war_support }
+	multiply_variable = { llmb_wsb = 100 }
+	set_variable = { llmb_wsc = has_casualties_war_support }
+	multiply_variable = { llmb_wsc = 100 }
+	set_variable = { llmb_wsv = has_convoys_war_support }
+	multiply_variable = { llmb_wsv = 100 }
+	set_variable = { llmb_mpdep = amount_manpower_in_deployment_queue }
+	set_variable = { llmb_dep_k = deployed_army_manpower_k }
+
+	log = "LLMB|v5|state|date=[GetDateText]|tag=[THIS.GetTag]|pp=[?llmb_pp]|stab=[?llmb_stab]|ws=[?llmb_ws]|civ=[?llmb_civ]|mil=[?llmb_mil]|doc=[?llmb_doc]|owned=[?llmb_owned]|mp=[?llmb_mp]|ai=[?llmb_ai]|techs=[?llmb_techs]|built_civ=[?llmb_built_civ]|built_mil=[?llmb_built_mil]|built_dock=[?llmb_built_dock]|built_infra=[?llmb_built_infra]|fuel_k=[?llmb_fuel_k]|max_fuel_k=[?llmb_max_fuel_k]|convoys=[?llmb_convoys]|cthreat=[?llmb_cthreat]|mp_k=[?llmb_mp_k]|cas_k=[?llmb_cas_k]|cp=[?llmb_cp]|avail_civ=[?llmb_avail_civ]|cstates=[?llmb_cstates]|ostates=[?llmb_ostates]|rslots=[?llmb_rslots]|surr=[?llmb_surr]|ppg=[?llmb_ppg]|wsb=[?llmb_wsb]|wsc=[?llmb_wsc]|wsv=[?llmb_wsv]|mpdep=[?llmb_mpdep]|dep_k=[?llmb_dep_k]"
 
 	llm_bridge_emit_army = yes
 

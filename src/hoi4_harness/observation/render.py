@@ -129,6 +129,48 @@ def war_lines(wars, intel: dict | None = None, date: str | None = None) -> list[
     return lines + tail
 
 
+def _read(state: GameState, field: str):
+    """A tooltip number of the state line (parity wave 4d), None when unread or unexpanded."""
+    value = getattr(state, field, None)
+    return None if value is None or not state.known(field) else value
+
+
+def _pp_detail(state: GameState) -> str:
+    """The PP tooltip's daily gain beside the net trend the reader derives from the PP readings."""
+    bits = []
+    growth = _read(state, "pp_growth")
+    if growth is not None:
+        bits.append(f"gain {growth:+.2f}/day")
+    if getattr(state, "pp_per_day", None) is not None:
+        bits.append(f"net {state.pp_per_day:+.1f}/day over {state.pp_trend_days} days, after what "
+                    "the AI spent")
+    return f" ({'; '.join(bits)})" if bits else ""
+
+
+#: The war support tooltip's maluses, and the smallest one shown (half a point).
+WS_MALUSES = (("ws_bombing", "bombing"), ("ws_casualties", "casualties"), ("ws_convoys", "convoys sunk"))
+WS_MALUS_MIN = 0.005
+
+
+def _ws_detail(state: GameState) -> str:
+    """What the war support tooltip takes off for bombing, casualties and sunk convoys."""
+    bits = [f"{label} -{value * 100:.0f}%" for field, label in WS_MALUSES
+            if (value := _read(state, field)) is not None and value >= WS_MALUS_MIN]
+    return f" (lost to {', '.join(bits)})" if bits else ""
+
+
+def _manpower_detail(state: GameState) -> str:
+    """Manpower in the deployment view and in the field, beside the pool."""
+    bits = []
+    deploying = _read(state, "manpower_deploying")
+    if deploying is not None:
+        bits.append(f"{deploying:,} in training/deployment")
+    field_k = _read(state, "army_manpower_k")
+    if field_k is not None:
+        bits.append(f"{field_k * 1000:,.0f} in the army")
+    return f" ({'; '.join(bits)})" if bits else ""
+
+
 def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
                 front: bool = True) -> str:
     """A complete situation brief.
@@ -142,12 +184,10 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
 
     lines.append(
         "PP {pp} | stability {stab} | war support {ws} | manpower {mp}".format(
-            pp=_val(state, "political_power", lambda v: f"{v:.0f}") + (
-                f" (net {state.pp_per_day:+.1f}/day over {state.pp_trend_days} days, after what "
-                f"the AI spent)" if getattr(state, "pp_per_day", None) is not None else ""),
+            pp=_val(state, "political_power", lambda v: f"{v:.0f}") + _pp_detail(state),
             stab=_val(state, "stability", _pct),
-            ws=_val(state, "war_support", _pct),
-            mp=_val(state, "manpower", lambda v: f"{v:,}"),
+            ws=_val(state, "war_support", _pct) + _ws_detail(state),
+            mp=_val(state, "manpower", lambda v: f"{v:,}") + _manpower_detail(state),
         )
     )
     from .delta import own_surrender_text, pp_spend_text, trend_text

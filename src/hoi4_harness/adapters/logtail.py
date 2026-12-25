@@ -123,6 +123,13 @@ FIELDS = {
     "mp": ("manpower", int),
     # Own surrender progress, 0-1 (additive in v5; absent from older mods: stays None).
     "surr": ("surrender_progress", lambda v: float(v) / 100.0),
+    # The top bar's tooltips (parity wave 4d, additive in v5; absent from older mods: stay None).
+    "ppg": ("pp_growth", float),
+    "wsb": ("ws_bombing", lambda v: float(v) / 100.0),
+    "wsc": ("ws_casualties", lambda v: float(v) / 100.0),
+    "wsv": ("ws_convoys", lambda v: float(v) / 100.0),
+    "mpdep": ("manpower_deploying", lambda v: int(float(v))),
+    "dep_k": ("army_manpower_k", float),
 }
 
 #: How much of the log's start identifies it: a session's first line carries
