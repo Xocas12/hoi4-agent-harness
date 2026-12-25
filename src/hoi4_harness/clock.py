@@ -931,13 +931,14 @@ class ClockPeek(ClockHold):
                 return
             self._close()
 
-    def _close(self) -> None:
+    def _close(self, last: bool = False) -> None:
         took = self._mono() - self._opened_at
         self._spent.append((self._mono(), took))
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
-        self._owed, self._tries = True, 0
+        # ``last``: the process is ending, so no timer would live to try again
+        self._owed, self._tries = True, (PEEK_RETRIES if last else 0)
         back = self._hand_back()
         self._mark("clock_hold", step="peek_end", seconds=round(took, 2), **({} if back else {"back": False}))
 
@@ -955,7 +956,8 @@ class ClockPeek(ClockHold):
                         self.clock.set_speed(1)        # what the record's ``slowed`` means
                 else:
                     shared = self._shared()
-                    if self._others() and shared.get("ours") and shared.get("slowed") and self.speed != 1:
+                    applying = any(o.get("phase") == "apply" for o in self._others())
+                    if applying and shared.get("ours") and shared.get("slowed") and self.speed != 1:
                         self.clock.set_speed(1)        # a hold is delivering its orders: its speed
                     self._release()                    # nobody left: the game as it was found
                 self._file().unlink(missing_ok=True)
@@ -988,7 +990,7 @@ class ClockPeek(ClockHold):
         with self._lock:
             if self._open:
                 self._open = 0
-                self._close()
+                self._close(last=True)
             elif self._owed:
                 self._tries = PEEK_RETRIES             # the process is ending: one last try
                 self._hand_back()

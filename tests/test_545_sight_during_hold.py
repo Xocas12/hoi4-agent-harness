@@ -383,6 +383,35 @@ def test_545_a_shut_that_comes_late_does_not_close_a_later_peek(tmp_path):
     assert game.paused
 
 
+def test_545_a_peek_closed_as_the_process_ends_leaves_no_timer_and_no_file(tmp_path):
+    """Second review: close() with the ack lost armed a retry timer the ending process would
+    never run, and kept the peek's file."""
+    Timer.made.clear()
+    game = LosesAcks(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path)
+    hold.begin()
+    assert peek.open("look")
+    made = len(Timer.made)
+    game.lose = "pause"
+    peek.close()
+    assert len(Timer.made) == made and not (tmp_path / "clock" / "ger-peek.hold").exists()
+    hold.close()
+    assert not game.paused and game.speed == 4                     # the hold's end puts the speed back
+
+
+def test_545_another_countrys_open_peek_is_not_taken_for_orders_going_out(tmp_path):
+    game = ClockGame(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path)
+    other = ClockPeek(c, "sov-peek", tmp_path / "clock", timer=Timer)
+    hold.begin()
+    assert peek.open() and other.open()
+    hold.end()                                                     # the last hold ends under both
+    peek.shut()
+    assert not game.paused and game.speed == 2                     # second review: it dropped to speed 1
+    other.shut()
+    assert not game.paused and game.speed == 4
+
+
 def test_545_a_peeks_watchdog_is_what_is_left_of_the_budget(tmp_path):
     Timer.made.clear()
     now = [0.0]
