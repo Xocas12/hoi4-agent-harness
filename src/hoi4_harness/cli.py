@@ -42,6 +42,7 @@ does something useful with no API key and no game installed.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -954,6 +955,24 @@ def say_line(line: str, stream=None) -> None:
         stream.write(f"{line}\n")
         stream.flush()
 
+def _session_slots(args, run_dir, llm_tags, tag, say):
+    """The session's model slots (multi_llm.ModelSlots, #576), counted for every LLM country of
+    the session; kept on ``args`` for the decision desk. None for a single LLM country."""
+    from . import multi_llm
+
+    countries = len({*(t.upper() for t in llm_tags or ()), tag.upper()})
+    if countries < 2:
+        # one LLM country: its turns run as they always did, with no slot to wait for
+        args._slots = None
+        return None
+    slots = multi_llm.session_slots(run_dir, countries, log=say)
+    say(f"model slots: {slots.slots} for {countries} LLM "
+        f"countr{'y' if countries == 1 else 'ies'} (plan jobs, goal reviews, speak turns, the "
+        "decision desk; chat replies never wait)")
+    args._slots = slots
+    return slots
+
+
 def _role_setup(args, tag, run_dir, say):
     """The per-role models (role_models.py) and the usage ledger (usage_ledger.py) of one
     responder: ``(overrides, recorder, split_roles)``. A bad ``--role-model`` is said once and the
@@ -1009,8 +1028,11 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
                                       usage=getattr(args, "_usage", None))(
         "decide", responder._write_system("plan"), tree_dir, {}, None)
 
+    slots = getattr(args, "_slots", None)
+
     def ask(prompt: str):
-        reply = session.ask(prompt, deadline_s=decisions.DEADLINE_S)
+        with slots.hold("decide") if slots is not None else contextlib.nullcontext():
+            reply = session.ask(prompt, deadline_s=decisions.DEADLINE_S)
         if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
             return None
         return _parse_answer(reply)
@@ -1071,6 +1093,15 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
                                                first=first):
                 say(f"wrote {path}")
+            from .multi_llm import op_budget, op_sizes
+
+            # every LLM country's op files share the one mod (#576): each within its budget
+            sizes = op_sizes(mod_dir)
+            if sizes:
+                say("live op files in the mod, MB: " + ", ".join(
+                    f"{t} {n / 1e6:.2f}" for t, n in sorted(sizes.items())))
+            for line in op_budget(mod_dir):
+                say(f"live channel: {line}")
         except Exception as exc:  # noqa: BLE001 - without the tables every order waits for a launch
             say(f"live channel: install failed ({type(exc).__name__}: {exc}); orders go into the plan")
         why = playset_refusal(mod_dir, tag, user, Path(args.game_dir), live=True)
@@ -1133,7 +1164,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
                           clock_hold=held.plan, clock_tool=held.tool, clock_peek=held.peek,
                           front_command=front_command, front_pair=front_pair,
-                          front_no_route=front_no_route)
+                          front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
+                                                                              tag, say))
     responder.clock_sweep = held.sweep
     if held.tool is not None:
         held.tool._mark = responder.mark
@@ -1270,7 +1302,17 @@ def _command_link(args, run_dir: Path, user: Path | None, say):
         saves = sorted((Path(user) / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
         return saves[-1] if saves else None
 
-    args._command_link = cmdchannel.Link(pid_files, save, Path(dll), log=say)
+    gate = None
+    tag = getattr(args, "tag", None)
+    countries = {t.strip().upper() for t in (getattr(args, "llm_tags", None) or "").split(",")
+                 if t.strip()} | ({str(tag).upper()} if tag else set())
+    if tag and len(countries) > 1:
+        from .multi_llm import CommandGate
+
+        # one DLL and pipe per game: every responder's posts are tagged and rate limited together,
+        # next to the session's pid file (#576)
+        gate = CommandGate(pid_files[0].parent, str(tag))
+    args._command_link = cmdchannel.Link(pid_files, save, Path(dll), log=say, gate=gate)
     return args._command_link
 
 

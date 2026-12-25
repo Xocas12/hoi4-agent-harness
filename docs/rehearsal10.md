@@ -561,6 +561,73 @@ model median 17.7 s (71% of cycle time); apply median 16.8 s on the 124 turns th
    `tool drop_rule:` line followed by one result line per id. Record the count of drop_rule calls
    per plan turn against rehearsal 9's 66 in 233 turns.
 
+### Several LLM countries in one game (#576)
+
+A session of its own after S2 (call it **S5**, about 1 h): three LLM countries and the person in one
+single-player game, the way play-ai runs one. It cannot join S1 (one LLM country is what S1 scores)
+nor S2 (its responders are stopped). Design and the offline numbers: docs/several-llm-countries.md.
+
+**Start save.** S1's copy (`R10_S1_1939.hoi4`, historical off); S5 never runs at the same time as
+another session.
+
+**Launch.**
+
+```
+hoi4-harness play-ai --me HAI --ai GER,SOV,ENG --new --start 1939 --clock player \
+  --command-dll C:/dev/hoi4-rehearse/rehearsal10/dll/llmb_cmd.dll --continue-save R10_S1_1939.hoi4 \
+  --vanilla --user-dir C:/dev/hoi4-rehearse/user --hook-docs --runs C:/dev/hoi4-rehearse/rehearsal10/S5/runs
+```
+
+`HOI4_MODEL_SLOTS` unset (the default for three countries is 3 on a 16-CPU PC). Let it run to
+1940-01 at speed 3. Watch Task Manager once at the start and once at the end (see live 5).
+
+**By hand (the person).** Two chat lines, nothing in the game: in the first in-game week, to all:
+"GER, SOV, ENG: each tell me one thing you will do this month"; in 1939-10, privately to SOV only:
+"what do you think GER is planning?". Pause and unpause with the game's own controls as you like
+(you hold the clock).
+
+**Clauses.**
+
+| clause | evidence that closes it |
+|---|---|
+| #576 live 1: three responders start and plan, one install at a time | the launcher reports all three responders ready (none listed as never ready) within the ready cap (`ready_cap(3)` = the one-country cap + 300 s); each country's `chat.out` has `model slots: 3 for 3 LLM countries` and one `live op files in the mod, MB:` line per country, each at most 12 MB with no `over budget`; `.llmb_install.lock` gone after start |
+| #576 live 2: one DLL, every post tagged, the clock never limited | `cmd-posts.jsonl` next to the session's pids.json has lines from all three tags and one `cmd-connect.lock` taken once; no `rate limit:` line in any `chat.out` during normal play (a burst may show one; it must be followed by the order going out by the mod route, not lost); no `CPauseGame` or `CSetGameSpeedCommand` ever held back |
+| #576 live 3: one clock owner | the session's clock-hold folder shows holds from all three countries; the game paused while any decision was running and ran again once the last one ended; the person's own pause is never undone (no resume line in any `chat.out` while the person had it paused) |
+| #576 live 4: model concurrency | `model-slots/` in the session folder never holds more than 3 `slot-*.lock` at once (`model slots: the plan turn waited` lines show queuing); no `slot` line appears for a chat reply; a plan turn waiting for a slot does so with the game running (its `waited` line in `chat.out` comes before its clock-hold line) |
+| #576 live 5: CPU and memory | Task Manager: the three responders plus their `claude` processes; note RSS per country (offline floor 35 MB per responder) and whether the game's speed 3 kept pace; a slowdown is recorded, not a failure |
+| #576 live 6: they talk, and see only their own | each LLM answers the person's first line in public chat; SOV's answer to the private line shows in SOV's and the person's chat only (`chat.jsonl` recipients), not to GER or ENG (their `chat.out` never quotes it); a line one LLM writes to another (any, if one happens) goes by the normal route; diplomacy between them (a guarantee, a faction invite, a war) goes through the mod's or the DLL's diplomacy routes, never a console command |
+| #576 live 7: fog | in GER's `world_sight` tool calls, SOV's and ENG's divisions and stockpiles carry the intel-fogged values, not the exact ones (compare one look to the 1939-10 autosave) |
+
+**Evidence.** The session folder (`ger/`, `sov/`, `eng/`, `cmd-posts.jsonl`, `model-slots/`,
+`session.json`), `game.log`, `error.log`, the Task Manager notes in
+`rehearsal10/notes.md`, the 1939-10 autosave.
+
+**Grade.** By reading the files above. A rate-limit line with the order lost, a third slot file,
+or a private line in a third country's chat is a bug to file.
+
+### Model use and cost (#573)
+
+Joins **S1** (and costs nothing to add to every other session): the usage ledger is on by default,
+so nothing changes at launch. Optionally, to exercise a split role, add
+`--role-model goal_review=opus` to S1's `play-ai`.
+
+**By hand (the person).** Nothing.
+
+**Clauses.**
+
+| clause | evidence that closes it |
+|---|---|
+| #573 live 1: every answered turn is booked | `ger/usage.jsonl` has rows for planner, chat, quick, speak, decide and (with the flag) goal_review; the count of `planner` rows equals the `decided` marks in the timeline, within the turns that timed out |
+| #573 live 2: the split role runs in its own session | with `--role-model goal_review=opus`: `chat.out` has `claude session started (GER goal_review, opus`; without the flag no such line |
+| #573 live 3: the report | `hoi4-harness cost <session>` prints a table per role with no `(est.)` rows and the subscription wording; the debrief.md ends with the same section; the sum of `cli_usd` in the ledger and the report's dollar figure agree within 1% |
+
+**Evidence.** `ger/usage.jsonl`, `debrief.md`, `hoi4-harness cost` output saved as
+`rehearsal10/S1/cost.txt`.
+
+**Grade.** By reading the files above. Compare with the estimates for rehearsals 8 and 9 (#573's
+comment): an estimate within half to twice the measured figure keeps the profile; outside it, update
+`usage_ledger.PROFILE` from the ledger.
+
 ### Coast and reserve awareness (#577)
 
 Session: S1 (the scored game; GER at war with ENG from 1940 is the case of the rehearsal 8 review).

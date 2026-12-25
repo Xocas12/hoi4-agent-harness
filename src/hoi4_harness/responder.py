@@ -566,8 +566,11 @@ class Responder:
                  clock_hold=None, clock_tool=None, clock_peek=None,
                  front_command: Callable[[dict], object] | None = None,
                  front_pair: bool = True, front_no_route: str | None = None,
-                 split_roles=()):
+                 split_roles=(), slots=None):
         self.tag = tag.upper()
+        #: multi_llm.ModelSlots (#576): the session's model slots, shared by every LLM country's
+        #: background turns (plan jobs, speak turns); None: no limit.
+        self.slots = slots
         #: clock.ClockHold (#481): the game clock is held while a plan job decides, when the
         #: harness owns the clock and the command DLL is attached. None: the clock is never touched.
         self.clock_hold = clock_hold
@@ -1857,6 +1860,11 @@ class Responder:
             self._log(f"responder {self.tag}: front lines: {type(exc).__name__}: {exc}")
             return []
 
+    def _slot(self, role: str):
+        """A session-wide model slot for a background turn (multi_llm.ModelSlots), or nothing."""
+        slots = getattr(self, "slots", None)
+        return slots.hold(role) if slots is not None else contextlib.nullcontext()
+
     def _session_for(self, role: str):
         return {"chat": self.chat_session, "speak": self.speak_session,
                 "quick": self.quick_session,
@@ -2451,7 +2459,8 @@ class Responder:
                 prompt = self.speak_prompt(reasons, notes, self._tree_text("speak"))
                 if looked:
                     prompt = looked + "\n\n" + prompt
-                reply = self.speak_session.ask(prompt, images, deadline_s=self.speak_deadline_s)
+                with self._slot("speak"):
+                    reply = self.speak_session.ask(prompt, images, deadline_s=self.speak_deadline_s)
         except BaseException:
             self._tier_after("speak", None, failed=True)
             self._keep_reserved(reserved)
@@ -3232,15 +3241,17 @@ class Responder:
         """One planning turn. The game clock is held from here until its orders are applied
         (#481), when this session may hold it (``clock_hold``)."""
         hold = self.clock_hold
-        if hold is None:
-            return self._plan_job(job)
-        if hold.mark_fn is None:
-            hold.mark_fn = self.mark
-        hold.begin("; ".join(job.reasons[:2])[:160])
-        try:
-            return self._plan_job(job)
-        finally:
-            hold.end()
+        # the model slot (#576) first: a country queued behind others waits with the game running
+        with self._slot("plan"):
+            if hold is None:
+                return self._plan_job(job)
+            if hold.mark_fn is None:
+                hold.mark_fn = self.mark
+            hold.begin("; ".join(job.reasons[:2])[:160])
+            try:
+                return self._plan_job(job)
+            finally:
+                hold.end()
 
     def _plan_job(self, job: Job) -> TurnResult:
         result = TurnResult()

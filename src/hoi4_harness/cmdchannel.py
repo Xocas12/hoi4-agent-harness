@@ -90,6 +90,8 @@ class Recipe:
     flags: int = 0
     #: Factory mode with an array append: only the v3 DLL does those.
     appends: bool = False
+    #: The command's name (recipe_for), for the session's command journal and rate limit (#576).
+    name: str = field(default="", compare=False)
 
     @classmethod
     def from_factory(cls, factory_rva: int, size: int, fields: dict[int, tuple[int, int]],
@@ -181,6 +183,17 @@ def confirmed(name: str, *, layouts: dict | None = None) -> bool:
 def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | None = None,
                allow_static: bool = False, flags: int = 0, class_tests: bool = False,
                **values) -> Recipe:
+    """:func:`_recipe_for`, the recipe named (``Recipe.name``)."""
+    from dataclasses import replace
+
+    return replace(_recipe_for(name, layouts=layouts, pe_timestamp=pe_timestamp,
+                               allow_static=allow_static, flags=flags, class_tests=class_tests,
+                               **values), name=name)
+
+
+def _recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | None = None,
+                allow_static: bool = False, flags: int = 0, class_tests: bool = False,
+                **values) -> Recipe:
     """A Recipe for command ``name`` from ``cmd_layouts.json``. Arguments come from ``values`` by
     the layout's names (an ``imm`` may have a default; a ``blob`` takes its ``fields``; ``user`` is
     filled by the DLL). A layout with ``"mode": "factory"`` is built through the command's factory
@@ -357,6 +370,15 @@ class Transport(Protocol):
     def acks(self) -> list[str]: ...                    # new 'LLMB|v5|dll|ack|' / '|refused|' lines
 
 
+#: Commands the rate limit never holds back: the clock's (a hold must pause and resume on time)
+#: and the state query, which posts nothing.
+UNGATED = frozenset({"CPauseGame", "CSetGameSpeedCommand"})
+
+
+def exempt(recipe: Recipe) -> bool:
+    return bool(recipe.flags & FLAG_STATE) or recipe.name in UNGATED
+
+
 class NotReady(RuntimeError):
     """The channel cannot post yet (not injected, signatures unmatched, or the DLL not ready)."""
 
@@ -374,6 +396,9 @@ class CommandChannel:
     _seen: dict[int, Ack] = field(default_factory=dict)
     #: One process posts from several threads (the plan job, the decision desk, a tool call).
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    #: The session's rate limit and journal (multi_llm.CommandGate, #576): set by Link for the
+    #: responder's country. None: no limit (a probe, a test).
+    gate: object = field(default=None, repr=False, compare=False)
     #: Sequence numbers whose ack did not come within the wait and is still wanted (``late``).
     _late: set[int] = field(default_factory=set)
 
@@ -407,9 +432,22 @@ class CommandChannel:
             # a DLL built before v3 reads 128 bytes: a longer message ends its pipe session
             raise NotReady(f"the injected DLL takes recipe v{recipe_version(self.transport)}, "
                            f"this command needs v{recipe.wire} (rebuild and relaunch)")
+        gate = self.gate if not exempt(recipe) else None
+        if gate is not None:
+            from .multi_llm import RateLimited
+
+            try:
+                gate.take(recipe.name)
+            except RateLimited as exc:     # held back: the caller keeps the route it had
+                raise NotReady(str(exc)) from exc
         with self._lock:
             seq = self._seq = ((self._seq + 1) & 0xFFFFFFFF) or 1      # a uint32 in the recipe
             self.transport.send(recipe.pack(seq))
+        if gate is not None:
+            try:
+                gate.record(seq, recipe.name)
+            except OSError:
+                pass
         return seq
 
     def deliver(self) -> list[str]:
@@ -886,7 +924,7 @@ class Link:
     turn, and the second one finds the first one's DLL ready and only attaches."""
 
     def __init__(self, pid_files, save, dll: Path, *, log=None, retry_s: float = 15.0,
-                 connect_fn=None, pids_fn=None, clock=time.monotonic):
+                 connect_fn=None, pids_fn=None, clock=time.monotonic, gate=None):
         self.pid_files = [Path(p) for p in pid_files]
         self._save = save if callable(save) else (lambda: save)
         self.dll = Path(dll)
@@ -895,6 +933,8 @@ class Link:
         self._connect = connect_fn or connect
         self._pids = pids_fn
         self._clock = clock
+        #: multi_llm.CommandGate: put on every channel this link makes (#576).
+        self.gate = gate
         self._lock = threading.Lock()
         self._channel: CommandChannel | None = None
         self._pid: int | None = None
@@ -942,5 +982,7 @@ class Link:
                 self._log(f"command channel: not attached to PID {pid}: {self.error}")
                 return None
             self.error = None
+            if self.gate is not None and hasattr(self._channel, "gate"):
+                self._channel.gate = self.gate
             self._log(f"command channel: attached to PID {pid} ({self.dll})")
             return self._channel
