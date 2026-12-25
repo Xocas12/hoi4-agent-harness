@@ -98,9 +98,12 @@ def test_547_the_checker_reports_rehearsal_9s_two_forms():
 
 def test_547_the_generated_files_use_the_keys_and_scopes_the_game_takes(bound):
     files = projects_raids.project_files(bound, "GER")
-    assert set(files) == {"common/special_projects/projects/test_projects.txt"}   # no reward file
+    # the generic choice reward's file is split since #554
+    assert set(files) == {"common/special_projects/projects/test_projects.txt",
+                          "common/special_projects/prototype_rewards/generic_choice.txt"}
+    for patched in files.values():
+        assert scope_check.check_special_projects(patched) == []
     text = files["common/special_projects/projects/test_projects.txt"]
-    assert scope_check.check_special_projects(text) == []
     assert "ai_chance" not in text and "FROM = { has_country_flag" not in text
     assert text.count("ROOT = { has_country_flag = llmb_sp_sp_test_sub }") == 1
     assert ("ai_will_do = { base = 1 modifier = { add = 1000 ROOT = { has_country_flag = "
@@ -113,12 +116,13 @@ def test_547_the_generated_files_use_the_keys_and_scopes_the_game_takes(bound):
     assert {k: v for k, v in live.items() if k != projects_raids.PICK_FILE} == files
 
 
-def test_547_the_generator_names_the_scope_and_the_option_order_says_it_steers_nothing():
+def test_547_the_generator_names_the_scope_and_the_option_order_says_what_it_does():
     assert projects_raids.PROJECT_SCOPE == "ROOT"
     source = inspect.getsource(projects_raids)
     assert "The scope is ROOT, the country (#547)" in source
-    assert hooks.ORDERS["prefer_prototype_option"].description.startswith("NOT STEERED")
-    assert projects_raids.PROJECT_ORDERS["prefer_prototype_option"].startswith("not steered")
+    # #554 gave the order a route; it no longer says it steers nothing
+    assert "NOT STEERED" not in hooks.ORDERS["prefer_prototype_option"].description
+    assert projects_raids.PROJECT_ORDERS["prefer_prototype_option"].startswith("exact once")
 
 
 @pytest.mark.skipif(not SP.exists(), reason="HOI4 1.20 install not present")

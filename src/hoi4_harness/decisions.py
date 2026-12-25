@@ -23,8 +23,10 @@ allows it. How exact each kind is, and why, is in docs/llm-decisions.md. In shor
   others, event_steer). The AI answers on the hour an event opens (213 of 218 windows in the
   rehearsal 8 logs), so the LLM answers ahead: announced chains, events a focus fires, events
   answered "every time". An event nobody could expect falls to the game's AI.
-* diplomacy, production, prototypes: steered, not exact (an ai_strategy or a weight the engine
-  weighs with its own; rehearsal 8 saw production minimums not held). See the doc.
+* prototypes: exact once a reward rolls, not seen in a game yet (#554): the reward's split copy
+  that carries only the picked option is the one that can roll (projects_raids.reward_split).
+* diplomacy, production: steered, not exact (an ai_strategy or a weight the engine weighs with
+  its own; rehearsal 8 saw production minimums not held). See the doc.
 
 Nothing here touches the console or the screen: the variables are set through the mailbox ops,
 as every live order is.
@@ -1044,8 +1046,9 @@ class Desk:
         listed = "\n".join(f"- reward {reward}: options {', '.join(options)}"
                            for reward, options in pending.items())
         prompt = ("DECISION: prototype rewards. When one of your special projects rolls one of "
-                  "these rewards, the game's AI picks the option: 1.20 gives an option no weight "
-                  "the harness can steer (#547), so your choice is recorded, not enforced.\n" + listed
+                  "these rewards at the end of a prototype iteration, it comes with the option you "
+                  "pick here, as if you clicked it. The game still decides when and whether the "
+                  "reward rolls; a reward that already rolled is not changed.\n" + listed
                   + "\nYour special projects:\n" + _cut(json.dumps(view, default=str), VIEW_CHARS)
                   + "\n\nAnswer with the JSON object {\"options\": {\"<reward>\": \"<option>\"}, "
                     "\"why\": \"...\"}.")

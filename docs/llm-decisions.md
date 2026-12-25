@@ -102,10 +102,10 @@ event nothing announced (a random or triggered event) falls to the game's AI: no
 before the AI answers it, and holding a window open would need every option at 0, whose outcome
 the game does not document.
 
-## Diplomacy, production, prototypes: steered
+## Diplomacy, production: steered; prototypes: exact once rolled
 
-These three have no effect that makes the choice itself, so the desk asks the LLM and posts the
-strongest steering the game has.
+Diplomacy and production have no effect that makes the choice itself, so the desk asks the LLM
+and posts the strongest steering the game has. Prototypes are below.
 
 - **Diplomacy.** Monthly, the LLM gives accept or refuse per country (the other players, the
   majors, then the directive countries, 10 at most) and per request it can send us
@@ -128,11 +128,25 @@ strongest steering the game has.
   `llmb_GER_production.txt` also had 27 "Malformed token: support_ship" errors in rehearsal 8
   (`support_ship` is not an `equipment_production_min_factories` category).
 - **Prototypes.** When the special projects screen lists prototype choices, the LLM picks an
-  option per reward, delivered as `prefer_prototype_option`. In 1.20 that steers nothing: the
-  patch used to weigh options with an `ai_chance` key that only the design draft documents
-  (#419), and the game rejected it at load ("Unexpected token: ai_chance", 144 times in rehearsals
-  8 and 9, #547). An option takes `token`, `default`, `narrative` and `iteration_output`, none a
-  weight, so the patch no longer writes one and the order only records the pick.
+  option per reward, delivered as `prefer_prototype_option` (#554). 1.20 gives an option no weight
+  (`ai_chance` was "Unexpected token" 144 times at load, #547), and the game's AI takes an AI
+  country's option the moment the reward rolls (no 1.20 save at hand holds a rolled reward whose
+  option is still undefined), so the choice is made before the roll: the patch keeps each choice
+  reward R and writes one copy per option, `R__llmb<k>`, with R's threshold, weight and
+  fire_only_once and the single option k. R's weight is multiplied by 0 once the country has a
+  pick (`llmb_po_R > 0`), copy k's unless the pick is k, so exactly one of them can roll, at R's
+  weight: the game still decides when and whether the reward comes, and with one option there is
+  nothing left for the AI to choose. A fire-once reward's options all set the project flag
+  `llmb_pf_R`, which zeroes the whole family, so R cannot come once as R and again as a copy. A
+  reward with `force_reward_if_available` is not split (the game takes a lone forced reward
+  whatever its weight) and stays the game's AI's; so is one with an option token the harness
+  cannot carry.
+
+  Not taken: `complete_prototype_reward_option` (scope SPECIAL_PROJECT, reachable as
+  `sp:<project> = { ... }`; the key is `prototype_reward_option` in hoi4.exe, the documentation's
+  example misspells it) grants an option whether or not the reward rolled, so it would hand out a
+  second reward after the AI's, or one with no iteration behind it. The command route's
+  `CPrototypeRewardOptionCommand` answers a window an AI country never has open.
 
 ## Routes: the mod today, the command DLL next
 
@@ -226,8 +240,12 @@ Run with the Historical AI Focuses rule on and `--decide` left at its default.
 5. **Production.** Over two months, with a mix that adds up to the factories GER has, compare the
    monthly `screen` rows with the mix. If the lines do not hold the mix within 2 factories per
    family, this route has failed and a stronger one is needed.
-6. **Prototypes.** A project with a choice reward: the picked option is in the project's history
-   (`option=<token>`).
+6. **Prototypes (#554).** error.log names no `R__llmb` copy, no `llmb_pf_` or `llmb_po_` line and
+   no "Unexpected token" in `common/special_projects`. For a project with a choice reward the LLM
+   picked before it rolled: the project's history has `prototype_reward=R__llmb<k>` with
+   `option=<the picked token>`, the save holds `llmb_po_R = k` on that country, and the history
+   has no second entry of R or another copy of it (a fire-once reward fires once). A country with
+   no pick rolls R itself, with the option the game's AI takes.
 7. **Latency.** The `seconds` of each `answered` row: a focus answer must come before the current
    focus ends at the speed played.
 8. **Goal review (#510).** The harness schedules no goal review, so this check follows what the

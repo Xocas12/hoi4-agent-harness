@@ -351,7 +351,7 @@ Wiki: https://hoi4.paradoxwikis.com/Special_project , https://hoi4.paradoxwikis.
 - [x] Active and completed projects, facilities, scientists, breakthrough points. SEE, special projects screen. `world_full.read_projects` → `view=projects`.
 - [ ] Projects that can be started now; prototype reward choices pending. SEE, special projects screen. Save `program_status.project_pool.project.<id>` (`start`, `progress.prototype_state`); options from `common/special_projects/prototype_rewards`.
 - [ ] Start a project in a facility with a scientist. DO, special projects screen. (c) flag-gated `ai_will_do` in copies of `common/special_projects/projects/*.txt`. (d) for the scientist choice.
-- [ ] Choose a prototype reward. DO, special projects screen. (b) `complete_prototype_reward_option` (scope SPECIAL_PROJECT), or (c) reward `ai_will_do`.
+- [ ] Choose a prototype reward. DO, special projects screen. (c) the reward split into one copy per option, gated on the pick (#554). Not (b) `complete_prototype_reward_option`: it grants an option whether or not the reward rolled, a reward the player does not get.
 - [ ] Recruit a scientist. DO, scientists screen. (c) `recruit_scientist`.
 
 ## 22. Diplomacy
