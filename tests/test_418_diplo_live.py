@@ -107,8 +107,7 @@ def test_418_live_leaves_plan_lines_and_steer_triggers_are_documented_script():
     for word in ("send_embargo", "break_embargo", "is_embargoed_by", "has_added_tension_amount",
                  "recall_volunteers_from", "has_volunteers_amount_from", "recall_attache",
                  "has_attache_from", "is_guaranteed_by", "diplomatic_relation",
-                 "every_other_country", "set_country_flag", "clr_country_flag",
-                 "has_country_flag"):
+                 "every_other_country", "set_variable", "check_variable"):
         assert word in checker.used, word
     # the effect every live leaf calls first is the static mod file's
     assert diplo_live.INDEX_EFFECT in mod_docs.defined_names(
@@ -225,14 +224,13 @@ def test_418_the_leaf_numbers_the_countries_before_it_looks_one_up():
 # --- the steered actions ----------------------------------------------------------------------------
 
 
-def test_418_steer_flags_live_on_the_target_and_answers_exclude_each_other():
-    s = diplo_live.in_target(diplo_live.steer_inner("GER", "non_aggression_pact", "send"))
-    assert s.startswith("set_country_flag = llmb_dl_GER_s_non_aggression_pact ")
-    a = diplo_live.in_target(diplo_live.steer_inner("GER", "non_aggression_pact", "accept"))
-    assert "clr_country_flag = llmb_dl_GER_r_non_aggression_pact set_country_flag = " \
-           "llmb_dl_GER_a_non_aggression_pact" in a
-    stop = diplo_live.in_target(diplo_live.steer_inner("GER", "non_aggression_pact", "stop"))
-    assert stop.count("clr_country_flag") == 3 and "set_country_flag" not in stop
+def test_418_a_steer_is_one_variable_on_the_target_so_answers_replace_each_other():
+    for answer, number in (("send", 1), ("accept", 2), ("refuse", 3), ("stop", 4)):
+        got = diplo_live.in_target(diplo_live.steer_inner("GER", "non_aggression_pact", answer))
+        assert got.startswith(f"set_variable = {{ llmb_dl_GER_non_aggression_pact = {number} }} ")
+    # stop (4) matches no block's enable
+    text = diplo_live.strategy_text("GER", ("POL",))
+    assert "llmb_dl_GER_non_aggression_pact = 4" not in text
     with pytest.raises(hooks.OrderError):
         hooks.ORDERS["diplomacy_steer"].fn({"target": "SOV", "action": "annex", "answer": "send"},
                                            "GER", None)
@@ -243,8 +241,8 @@ def test_418_steer_flags_live_on_the_target_and_answers_exclude_each_other():
                                                  "answer": "send"})
     assert diplo_live.plan_lines("diplomacy_steer", {"target": "sov", "action": "improve_relation",
                                                      "answer": "send"}, "GER") == [
-        "if = { limit = { country_exists = SOV  } SOV = { set_country_flag = "
-        f"llmb_dl_GER_s_improve_relation }} {mark} }}"]
+        "if = { limit = { country_exists = SOV  } SOV = { set_variable = { "
+        f"llmb_dl_GER_improve_relation = 1 }} }} {mark} }}"]
 
 
 def test_418_the_strategy_file_has_one_block_per_answer_action_and_country():
@@ -252,8 +250,8 @@ def test_418_the_strategy_file_has_one_block_per_answer_action_and_country():
     blocks = re.findall(r"^(llmb_dl_\w+) = \{", text, re.M)
     assert len(blocks) == len(set(blocks)) == 3 * len(diplo_live.STEER_ACTIONS) * 2   # not GER
     assert "llmb_dl_GER_s_non_aggression_pact_POL = {\n\tallowed = { original_tag = GER }\n" \
-           "\tenable = { country_exists = POL POL = { has_country_flag = " \
-           "llmb_dl_GER_s_non_aggression_pact } }\n\tabort_when_not_enabled = yes\n" \
+           "\tenable = { country_exists = POL POL = { check_variable = { " \
+           "llmb_dl_GER_non_aggression_pact = 1 } } }\n\tabort_when_not_enabled = yes\n" \
            '\tai_strategy = { type = diplo_action_desire id = "POL" target = non_aggression_pact ' \
            "value = 300 }" in text
     assert 'type = diplo_action_acceptance id = "SOV" target = send_attache value = -1000' in text
@@ -263,7 +261,7 @@ def test_418_the_strategy_file_has_one_block_per_answer_action_and_country():
 
 def test_418_grant_license_answers_their_licence_requests_yes():
     leaf = _leaves("grant_license")
-    assert "set_country_flag = llmb_dl_GER_a_request_licensed_production" in leaf
+    assert "set_variable = { llmb_dl_GER_request_licensed_production = 2 }" in leaf   # accept
     assert "create_production_license" not in leaf     # no button offers a licence unasked
 
 
@@ -319,3 +317,24 @@ def test_418_a_steer_names_only_a_country_with_steer_blocks():
     with pytest.raises(diplo_live.DiploError):
         diplo_live.plan_lines("grant_license", {"target": "XYZ"}, "GER")
     assert diplo_live.plan_lines("recall_attache", {"target": "XYZ"}, "GER")   # direct: any tag
+
+
+def test_418_a_steer_carries_action_and_answer_in_the_numbers_its_tree_reads(fresh_routes):
+    """The steer branches on the action inside the country loop (steer_tree), not in the op
+    tree, and copies the answer's number into the variable: the cells a post carries must be the
+    numbers that tree tests, and the answer's cell must be its code."""
+    ops = _ops()
+    tables = _tables(ops)
+    tree = diplo_live.steer_tree("GER")
+    assert tree.count("every_other_country") == 0 and tree.count("LLMB|v5|click") == 1
+    for action in ("improve_relation", "request_foreign_manpower"):
+        for answer in diplo_live.ANSWERS:
+            _n, cells = mb_ops.encode("diplo_live.diplomacy_steer",
+                                      {"action": action, "target": "ITA", "answer": answer},
+                                      ops, tables)
+            assert cells[1] == list(diplo_live.targets()).index("ITA") + 1
+            assert cells[2] == diplo_live.code(answer)
+            assert (f"{{ limit = {{ GER = {{ check_variable = {{ llmb_mb_a0 = {cells[0]} }} }} }} "
+                    f"set_variable = {{ llmb_dl_GER_{action} = GER.llmb_mb_a2 }} }}") in tree
+    leaf = _leaves("diplomacy_steer")
+    assert leaf.count("every_other_country") == 1          # one leaf, not one per action/answer

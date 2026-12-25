@@ -10,8 +10,9 @@ presses it, and how faithfully. There are three routes, and the model is told wh
 * **steered**: the click asks the other side, or no effect presses it. The country's own AI is
   leaned towards sending the request (``diplo_action_desire``) or towards answering the other
   side's request (``diplo_action_acceptance``): one ai_strategy block per (answer, action,
-  country), on while a flag is set on that country (:func:`strategy_text`, written with the
-  plan). The AI picks the moment and the other side decides, as it would for a person's click.
+  country), on while a variable on that country holds the answer (:func:`strategy_text`,
+  written with the plan). The AI picks the moment and the other side decides, as it would for
+  a person's click. One answer per (country, action): a new one replaces the last.
   ``diplomacy_steer`` carries these; ``grant_license`` is the licensor's answer to licence
   requests (1.20 has no button that offers a licence: the other side requests one).
 * **none**: no route exists (the reason is in :data:`BUTTONS`).
@@ -73,7 +74,9 @@ STEER_ACTIONS: dict[str, tuple[str, bool]] = {
     "give_state_control": ("give them control of a state we occupy", False),
     "request_foreign_manpower": ("ask for manpower for our garrisons", False),
 }
-#: ``answer`` -> the ai_strategy it raises (``stop``: none, every flag of the pair is cleared).
+#: ``answer`` -> the ai_strategy it raises (``stop``: none). The answer's code is its 1-based place
+#: here (send 1, accept 2, refuse 3, stop 4): the value of the steer's variable, and the number a
+#: live post carries for it.
 #: The values are the directives' (modgen.STRATEGIES: ask_* 300, accept_requests 300,
 #: refuse_requests -1000), so a steer here weighs what set_ai_directive weighs.
 ANSWERS: dict[str, tuple[str, int] | None] = {
@@ -166,28 +169,26 @@ def revoke_guarantee_inner(me: str) -> tuple[str, str, str]:
             marker("revoke_guarantee", {"me": me}))
 
 
-def flag(me: str, answer: str, action: str) -> str:
-    """The flag, set on the target country, that one steer block of ``me`` waits on."""
-    return f"llmb_dl_{me}_{_SHORT[answer]}_{action}"
+def var(me: str, action: str) -> str:
+    """The variable, set on the target country, that ``me``'s steer blocks of ``action`` read:
+    its value is the answer's code (:func:`code`). One answer per (country, action): a new one
+    replaces the last, so accept and refuse exclude each other, and stop (4) turns all off."""
+    return f"llmb_dl_{me}_{action}"
+
+
+def code(answer: str) -> int:
+    return list(ANSWERS).index(answer) + 1
 
 
 def steer_inner(me: str, action: str, answer: str) -> tuple[str, str, str]:
-    """Set the flag of one (answer, action) on the target, clearing the pair's other answer
-    (accept and refuse exclude each other); ``stop`` clears all three. No guard: the AI decides
-    whether and when to act on it."""
+    """Set the (``me``, action) variable on the target to the answer's code. No guard: the AI
+    decides whether and when to act on it."""
     if action not in STEER_ACTIONS:
         raise DiploError(f"action is one of {', '.join(STEER_ACTIONS)}, got {action!r}")
     if answer not in ANSWERS:
         raise DiploError(f"answer is one of {', '.join(ANSWERS)}, got {answer!r}")
-    flags = {a: flag(me, a, action) for a in _SHORT}
-    if answer == "stop":
-        body = " ".join(f"clr_country_flag = {f}" for f in flags.values())
-    elif answer == "send":
-        body = f"set_country_flag = {flags['send']}"
-    else:
-        other = "refuse" if answer == "accept" else "accept"
-        body = f"clr_country_flag = {flags[other]} set_country_flag = {flags[answer]}"
-    return "", body, marker("diplomacy_steer", {"me": me, "action": action, "answer": answer})
+    return ("", f"set_variable = {{ {var(me, action)} = {code(answer)} }}",
+            marker("diplomacy_steer", {"me": me, "action": action, "answer": answer}))
 
 
 def in_target(click: tuple[str, str, str]) -> str:
@@ -244,10 +245,37 @@ def live_body(kind: str, slot: int):
     marker is inside the target's guard; mb_ops.ran_body sets the acting country's ack there."""
     def body(tag: str, args: dict) -> str:
         tag = tag.upper()
-        inner = in_target(_inner(kind, args)(tag))
+        if kind == "diplomacy_steer":
+            inner = steer_tree(tag)
+        else:
+            inner = in_target(_inner(kind, args)(tag))
         return (f"{INDEX_EFFECT} = yes every_other_country = {{ limit = {{ check_variable = {{ "
                 f"{INDEX_VAR} = {tag}.llmb_mb_a{slot} }} }} {inner} }}")
     return body
+
+
+def _cell_is(tag: str, slot: int, number: int) -> str:
+    return f"{tag} = {{ check_variable = {{ llmb_mb_a{slot} = {number} }} }}"
+
+
+def _chain(branches: list[tuple[str, str]]) -> str:
+    """``if``/``else_if`` over ``(condition, effect)`` pairs."""
+    return " ".join(f"{'if' if i == 0 else 'else_if'} = {{ limit = {{ {cond} }} {effect} }}"
+                    for i, (cond, effect) in enumerate(branches))
+
+
+def steer_tree(tag: str) -> str:
+    """The live steer's body in the target's scope. Action and answer are carried too (their
+    numbers are 1-based in the schema's enum order, slots 0 and 2): the answer's number is its
+    code (:func:`code`), copied into the variable; the branch on the action is written here, once
+    inside the country loop. Branching on both in the op tree repeated the country loop in 52
+    leaves, past the 12 MB budget once main grew."""
+    props = list(STEER_SCHEMA["properties"])
+    a_slot, n_slot = props.index("action"), props.index("answer")
+    branches = [(_cell_is(tag, a_slot, i),
+                 f"set_variable = {{ {var(tag, action)} = {tag}.llmb_mb_a{n_slot} }}")
+                for i, action in enumerate(STEER_ACTIONS, start=1)]
+    return f"{_chain(branches)} {marker('diplomacy_steer', {'me': tag})}"
 
 
 def index_text() -> str:
@@ -268,7 +296,7 @@ def index_text() -> str:
 
 def strategy_text(tag: str, tags=None) -> str:
     """``common/ai_strategy/llmb_<TAG>_diplo.txt``: one block per (answer, action, country), on
-    while its flag is set on that country, for ``tag`` only (``original_tag``)."""
+    while its variable on that country holds the answer's code, for ``tag`` only (``original_tag``)."""
     tag = tag.upper()
     out = [hooks.patched_header("diplo_live", tag).replace("# PATCHED", "# WRITTEN"),
            f"# Diplomacy steers for {tag} (diplo_live.py): each block leans the AI towards sending",
@@ -278,11 +306,10 @@ def strategy_text(tag: str, tags=None) -> str:
             if target == tag:
                 continue
             for answer, (kind, value) in ((a, v) for a, v in ANSWERS.items() if v):
-                name = flag(tag, answer, action)
-                out += [f"{name}_{target} = {{",
+                out += [f"llmb_dl_{tag}_{_SHORT[answer]}_{action}_{target} = {{",
                         f"\tallowed = {{ original_tag = {tag} }}",
                         f"\tenable = {{ country_exists = {target} {target} = {{ "
-                        f"has_country_flag = {name} }} }}",
+                        f"check_variable = {{ {var(tag, action)} = {code(answer)} }} }} }}",
                         "\tabort_when_not_enabled = yes",
                         f'\tai_strategy = {{ type = {kind} id = "{target}" target = {action} '
                         f"value = {value} }}",
@@ -296,7 +323,7 @@ def strategy_file(tag: str) -> str:
 
 @hooks.mod_files
 def files(index, tag: str, plan, refused) -> dict[str, str]:
-    """The steer blocks, written with every plan: the live op sets the flags they wait on."""
+    """The steer blocks, written with every plan: the live op sets the variables they read."""
     if not _TAG.match(str(tag).upper()):
         return {}
     return {strategy_file(tag): strategy_text(tag)}
@@ -334,7 +361,8 @@ hooks.order(
     "Steered diplomacy: lean your country's AI towards a diplomacy-screen action that needs the "
     "other side's answer, or that no effect presses. answer=send: the AI sends it to the target "
     "when its own rules allow (cost and timing are the game's); accept/refuse: how you answer the "
-    "target's own request of that kind; stop: drop it. The other side still decides. Actions: "
+    "target's own request of that kind; stop: drop it. One answer per country and action: a new "
+    "one replaces the last. The other side still decides. Actions: "
     + "; ".join(f"{a} ({w})" for a, (w, _p) in STEER_ACTIONS.items()) + ". Unproven in a live "
     "game (the game may ignore them): " + _unproven() + ".",
     STEER_SCHEMA)(_plan_order("diplomacy_steer"))
@@ -369,7 +397,9 @@ def _live_ops() -> list[LiveOp]:
         slot = list(props).index("target")
         # the country is carried in its cell, not branched on (mb_ops.CARRIED is the registry
         # schema_args reads; the leaf finds the country by number, live_body)
-        mb_ops.CARRIED[f"{__name__.rsplit('.', 1)[-1]}.{kind}"] = ("target",)
+        # (diplomacy_steer carries action and answer too: steer_tree branches on them)
+        carried = ("action", "target", "answer") if kind == "diplomacy_steer" else ("target",)
+        mb_ops.CARRIED[f"{__name__.rsplit('.', 1)[-1]}.{kind}"] = carried
         ops.append(LiveOp(kind, schema, live_body(kind, slot), order=kind))
     return ops
 
