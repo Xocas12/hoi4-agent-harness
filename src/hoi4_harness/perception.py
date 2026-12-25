@@ -515,6 +515,10 @@ class Perception:
         #: poll may land between a 27 and its ctl), and when the hold began (``_clock``).
         self._held27: list[tuple] = []
         self._held27_at = 0.0
+        #: state -> whether this country controls it, from every ctl line from or to it (#516:
+        #: the plan tool flags an order aimed at a state it has lost). A state no line named is
+        #: unknown, not held.
+        self._control: dict[int, bool] = {}
         self._clock = time.monotonic
         #: ``fn(info)`` after each batch (live_rules.LiveRules.on_batch, #349): ``info`` has the
         #: newest stamp, the own state numbers, the evt kinds and ctl states the batch carried.
@@ -621,6 +625,7 @@ class Perception:
                     ctl_states.append(state)
                     to, frm = f.get("to", "").upper(), f.get("from", "").upper()
                     owner = f.get("owner", "").upper()
+                    self._note_control(state, to, frm)
                     # Every state changing hands goes to the world feed: one won at a peace
                     # conference, and elsewhere a cession, an award or a handover, told from a front
                     # by states moving both ways (rehearsal 7: "nothing says romania lost land"
@@ -1034,6 +1039,13 @@ class Perception:
         if kind in _WORLD_KINDS:
             self._world_line(raw, kind, kend, _iso(_stamp(raw)))
             return 1
+        if kind == b"ctl":
+            f = _fields(raw, kend + 1)
+            try:
+                self._note_control(int(f.get("state", "")), f.get("to", "").upper(),
+                                   f.get("from", "").upper())
+            except ValueError:
+                pass
         if kind in _MAP_KINDS or kind == b"ctl":
             # A harness started mid-game still hears of the handovers and map changes before
             # it (#494): the partition of Poland was a ctl line the tail had already passed.
@@ -1051,6 +1063,20 @@ class Perception:
                  "surr": f.get("surr")}           # for the Conditional Surrender lines (#394)
         self.ledger.line(kind.decode(), f, _iso(_stamp(raw)))
         return 1
+
+    def _note_control(self, state: int, to: str, frm: str) -> None:
+        if to == self.tag:
+            self._control[state] = True
+        elif frm == self.tag:
+            self._control[state] = False
+
+    def controls(self, state: int) -> bool | None:
+        """True: the last ctl line for ``state`` gave it to this country; False: took it from this
+        country; None: no line named it (#516)."""
+        try:
+            return self._control.get(int(state))
+        except (TypeError, ValueError):
+            return None
 
     def summary(self) -> dict:
         s = self.stats
