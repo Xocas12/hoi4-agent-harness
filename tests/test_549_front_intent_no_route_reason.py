@@ -5,6 +5,7 @@ The reply now names the real reason and the flag that would enable the route; wi
 session the old wording stays, because then it is true.
 """
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -105,3 +106,21 @@ def test_549_the_responder_hands_the_reason_to_its_front_desk(tmp_path, monkeypa
     assert made["no_route"] == "the unit route is not enabled for this game"
     assert r.fronts.route(front_intent.Intent(id="i1", action="move", state=1, to_state=3))[1] == \
         "the unit route is not enabled for this game"
+
+
+def test_549_play_ai_gives_the_front_desk_the_reason_with_the_dll_and_production_only(tmp_path, dll):
+    """The wiring rehearsal 9 ran: --command-dll and --command-route production."""
+    from hoi4_harness import cli
+
+    said = []
+    route, pair, why = cli._front_setup(_args(tmp_path, command_dll=dll, command_route="production"),
+                                        "GER", tmp_path, tmp_path, said.append)
+    assert route is None and pair is True and "--command-route production,fronts" in why
+    route, _pair, why = cli._front_setup(_args(tmp_path, command_route="production"), "GER", tmp_path,
+                                         tmp_path, said.append)
+    assert route is None and why is None                   # no DLL: the desk says so itself
+    route, _pair, why = cli._front_setup(_args(tmp_path, command_dll=dll, command_route="fronts"),
+                                         "GER", tmp_path, tmp_path, said.append)
+    assert callable(route) and why is None
+    src = Path(cli.__file__).read_text(encoding="utf-8")
+    assert "front_no_route=front_no_route" in src and "= _front_setup(args, tag, run_dir, user, say)" in src

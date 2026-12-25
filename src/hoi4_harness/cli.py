@@ -1071,8 +1071,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
     held = _clock_setup(args, tag, person, run_dir, user, say)
-    front_command, front_pair = _front_command(args, tag, run_dir, user, say)
-    front_no_route = _front_no_route(args) if front_command is None else None
+    front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
@@ -1262,6 +1261,13 @@ def _front_command(args, tag: str, run_dir: Path, user: Path | None, say):
             "steering (fronts-unpaired: the control arm of the pairing check, not for a session "
             "you mean to play)")
     return route, pair
+
+
+def _front_setup(args, tag: str, run_dir: Path, user: Path | None, say) -> tuple:
+    """``(route, pair, no_route)`` for the responder's front desk: :func:`_front_command`, and
+    when it gives no route, why not if the DLL is not the reason (:func:`_front_no_route`)."""
+    route, pair = _front_command(args, tag, run_dir, user, say)
+    return route, pair, (_front_no_route(args) if route is None else None)
 
 
 def _front_no_route(args) -> str | None:
