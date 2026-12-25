@@ -175,7 +175,8 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
     the names of an element's values; a value may be a list, one element each).
     ``flags`` are the recipe's (FLAG_IF_PAUSED ...). Refused
     (ValueError): a layout for another game build (``pe_timestamp``), one only read from the
-    disassembly unless ``allow_static``, and kinds no recipe can carry (``ptr_int``,
+    disassembly unless ``allow_static``, one marked ``unsafe`` (it crashed the game in the rig)
+    whatever is asked, and kinds no recipe can carry (``ptr_int``,
     ``ptr_object``, ``owned_object``)."""
     lay = layouts if layouts is not None else load_layouts()
     want = lay["image"]["pe_timestamp"]
@@ -184,7 +185,9 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
     cmd = lay["commands"].get(name)
     if cmd is None:
         raise ValueError(f"no layout for {name}")
-    if cmd["status"] != "confirmed" and not allow_static:
+    if cmd["status"] == "unsafe":                # it crashed the game in the rig: never, whoever asks
+        raise ValueError(f"{name}'s layout is unsafe: posting it crashed the game in the rig")
+    if cmd["status"] != "confirmed" and not (allow_static and cmd["status"] == "static"):
         raise ValueError(f"{name}'s layout is {cmd['status']}, not confirmed in the rig")
     if cmd.get("mode") == "factory":
         return _factory_recipe(name, cmd, values, flags)

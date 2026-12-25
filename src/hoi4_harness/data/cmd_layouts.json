@@ -1,5 +1,5 @@
 {
-  "about": "Argument layouts of hoi4.exe command constructors for llmb_cmd.dll (#479, #502). status 'confirmed' = posted in the rig and the effect read back from a later save; 'static' = read from the disassembly (and at most checked by the command's own validity check), effect not read back. cmdchannel.recipe_for() builds a Recipe from a confirmed entry and refuses the rest unless asked. A layout with mode 'factory' is built through the command's zero-argument factory with field writes and array appends (recipe v3, #528), for constructors that take live objects; its args describe the constructor for the record. posted_by is the command map's attribution (ai: the game's AI posts it for a country). An object id in memory is {type, id} (the type first), the reverse of the save's id={ id=N type=M }.",
+  "about": "Argument layouts of hoi4.exe command constructors for llmb_cmd.dll (#479, #502). status 'confirmed' = posted in the rig and the effect read back from a later save; 'static' = read from the disassembly (and at most checked by the command's own validity check), effect not read back. 'unsafe' = posting it crashed the game in the rig: recipe_for() refuses it whatever is asked, until the cause is found and the entry goes back to static. cmdchannel.recipe_for() builds a Recipe from a confirmed entry and refuses the rest unless asked. A layout with mode 'factory' is built through the command's zero-argument factory with field writes and array appends (recipe v3, #528), for constructors that take live objects; its args describe the constructor for the record. posted_by is the command map's attribution (ai: the game's AI posts it for a country). An object id in memory is {type, id} (the type first), the reverse of the save's id={ id=N type=M }.",
   "image": {
     "version": "1.20.2.1",
     "pe_timestamp": 1797266916
@@ -221,8 +221,8 @@
         }
       ],
       "effect": "sends one division by strategic redeployment to a province (CUnitStrategicMoveAction, id 0x364a, at +0x28)",
-      "status": "static",
-      "evidence": "ctor 0x1400760 -> action ctor 0x12c8900: [rdx+0x18] -> +0x38, r8d -> +0x40, r9b -> +0x44, [rsp+0x60] -> +0x48. UI site 0x15739d7 (unit, province, !shift, 2). Fits recipe v2. Not posted. The command map attributes it to the AI only; the UI site is in the right-click function all the same"
+      "status": "confirmed",
+      "evidence": "ctor 0x1400760 -> action ctor 0x12c8900: [rdx+0x18] -> +0x38, r8d -> +0x40, r9b -> +0x44, [rsp+0x60] -> +0x48. UI site 0x15739d7 (unit, province, !shift, 2). Fits recipe v2. The command map attributes it to the AI only; the UI site is in the right-click function all the same. Rig 2026-12-25 pid 25476 (HAI observer game, 1945.03.01, DLL built from adaab0e): {51,3482} (HAI, standing in province 4641) -> 1594 acked posted=1 and the save 16 game days later has it in 1594; {4713,17237} (ENG, a country run by the game's AI) -> 6103 posted=1 by its ack alone: that save has it in 9458 on a front order, not in 6103. A handle that does not exist acked posted=0 guard=1, no crash. A redeployment with no land route (state 118 Gibraltar to state 126) acked guard=1 three times"
     },
     "CMoveCommand": {
       "ctor_rva": "0x13ff3a0",
@@ -291,8 +291,8 @@
         }
       ],
       "effect": "marches one division to a province (CUnitMoveAction, id 0x3648, at +0x28); the defaults are the AI's call at 0x1ae8a7c",
-      "status": "static",
-      "evidence": "ctor 0x13ff3a0 -> action ctor 0x12c85c0 (ten arguments; the ninth, +0x7a, is always 0). Validity (action vtable +0x50, 0x12c9c50): the handle resolves, the path is not empty, and the unit's own can-move check passes for each province. Nine arguments: recipe v3. Not posted"
+      "status": "confirmed",
+      "evidence": "ctor 0x13ff3a0 -> action ctor 0x12c85c0 (ten arguments; the ninth, +0x7a, is always 0). Validity (action vtable +0x50, 0x12c9c50): the handle resolves, the path is not empty, and the unit's own can-move check passes for each province. Nine arguments: recipe v3. Rig 2026-12-25 pid 25476 (recipe v3, DLL built from adaab0e): {51,276}, {51,285} and {4713,182787} (ENG) -> province 9989 each acked posted=1, and the save 1.5 game days later has all three with a path ending in 9989 and move_priority=player_order. A handle that does not exist acked posted=0 guard=1, no crash. One more ENG division ({4713,45434} -> 3353) acked posted=1 with no save read for it. Fifteen more were posted by the controller from state 452 to 447 (acks only, no save in between); the save 16 game days later has 1 in state 447, 3 elsewhere on other paths with no player order, and 11 in state 452 (sent back or never left, the save cannot tell), so on a division the game's AI runs the order holds only until the allocator's next pass"
     },
     "CSupportAttackCommand": {
       "ctor_rva": "0x14007c0",
@@ -519,8 +519,8 @@
         }
       ],
       "effect": "puts divisions into an army (how a division changes army, and so front)",
-      "status": "static",
-      "evidence": "ctor 0x18d1260 stores the group's {type, id} at +0x48 and, through 0x18e8b00, the handle of every unit that passes the unit's own check into the array at +0x30; the object carries handles only, so the factory (0x18d8430) plus those fields is what a received command holds. +0x50 takes the third argument's handle when there is one (0 at the site 0x10f611a, the form this layout gives) and +0x58 stays null; three more constructors were not read. Not posted"
+      "status": "unsafe",
+      "evidence": "ctor 0x18d1260 stores the group's {type, id} at +0x48 and, through 0x18e8b00, the handle of every unit that passes the unit's own check into the array at +0x30; the object carries handles only, so the factory (0x18d8430) plus those fields is what a received command holds. +0x50 takes the third argument's handle when there is one (0 at the site 0x10f611a, the form this layout gives) and +0x58 stays null; three more constructors were not read. CRASHED THE GAME in the rig, 2026-12-25 pid 25476: group {53,15318} with unit {51,276} (factory mode, one array append) gave EXCEPTION_ACCESS_VIOLATION at 0xc0c5ef, in 0xc0c530 called from 0xc0b990 called from the command's own validity check (return address 0x18e73fc). The check resolves the group handle at +0x48 through 0x228e830, calls 0xf7b240 on the object, then 0xc0b990 on object+0x48, which indexes the table at [0x1433ee030]+0x340 by a dword read there; the minidump has that index as 0xad7a88a0 (garbage), so the object the handle {53,15318} resolved to is not laid out as the check expects: the group's handle type, the kind of object at +0x48, or a field the factory leaves unset (+0x50, +0x58) is wrong in this layout. The check does not protect against it. Do not post until the cause is found offline (#537)"
     },
     "COrderAssignCommand": {
       "mode": "factory",

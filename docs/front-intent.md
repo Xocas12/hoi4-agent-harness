@@ -72,9 +72,25 @@ and a division moved against the allocator's wishes is marched back.
 
 The command route is used when a command route was given for `fronts`, a fresh save names
 divisions at the source, and the intent names a destination. If the DLL then refuses (not ready, signatures unmatched, a layout
-the rig has not confirmed), the intent falls back to the mod route and the reason is logged. Today
-every unit layout is `status: static`, so a session uses the mod route until the rig confirms
-them; `play-ai` passes no command route yet (the session-level DLL attach is #502).
+the rig has not confirmed), the intent falls back to the mod route and the reason is logged. Both
+unit commands are `status: confirmed` since the rig session of 2026-12-25
+([unit-commands.md](unit-commands.md#what-the-rig-showed-2026-12-25)); `play-ai` passes no
+command route for `fronts` yet, so a session still carries intents by the mod route alone.
+
+What that session showed of the controller, run by `scripts/front_intent_probe.py` on ENG in an
+observer game:
+
+- The caps held in a game: 15 divisions from state 452 to 447 went as 10 orders in game hour
+  1945.03.01.02 with one deferral row, then 5 in the next hour.
+- A refusal by the game (no land route out of Gibraltar) came back `guard=1` and was recorded as
+  the game's, not retried that hour.
+- The orders were taken (each acked `posted=1`; three posted separately had their path and
+  `move_priority=player_order` in a save 1.5 game days later) but did not last: after 16 game
+  days 1 of the 15 was at the destination, 3 were elsewhere on the AI's own orders and 11 were in
+  the source state, sent back or never left. The probe posted
+  no mod-route orders, so nothing told the game's allocator to want fewer divisions at the source.
+  Whether `thin` plus `reinforce` beside the unit orders keeps them there is not measured yet, and
+  neither is the controller against the plain AI (#304).
 
 ## Limits
 

@@ -4,11 +4,19 @@ What a player's orders to divisions and armies are inside hoi4.exe 1.20.2.1, rea
 executable as a file: the command classes, their object layouts, their constructors' arguments,
 and where the ids they need come from. It is the map the front controller (#480) posts through.
 
-**Nothing on this page has been posted in a game.** Every row is `static`: read from the
-disassembly, checked against the image by `cmdmap.check_layouts` (constructor, factory and
-object size), and not more. A row becomes `confirmed` in `cmd_layouts.json` when the rig has
-posted it and a later save shows the effect (#528 clause 6). The production commands went the
-same way (#479, #502).
+**Two rows are proven in the rig, one crashed it, the rest are `static`.** `static` means read
+from the disassembly, checked against the image by `cmdmap.check_layouts` (constructor, factory
+and object size), and not more. A row becomes `confirmed` in `cmd_layouts.json` when the rig has
+posted it and a later save shows the effect (#528 clause 6); the production commands went the
+same way (#479, #502). A row whose post crashed the game is `unsafe`, and `recipe_for` refuses it
+whatever flag is passed. The rig's results are in [What the rig showed](#what-the-rig-showed-2026-12-25).
+
+| Command | Status |
+| --- | --- |
+| `CStrategicRedeploymentCommand` | confirmed: posted, the division arrived |
+| `CMoveCommand` | confirmed: posted, the save shows the path as a player order |
+| `COrderGroupCommand` | unsafe: crashed the game inside its own validity check |
+| the other seven | static: not posted |
 
 How it was read: `scripts/hoi4_command_map.py` lists the classes and the functions that build
 each one; `llvm-objdump` (from the llvm-mingw toolchain the DLL is built with) disassembles them.
@@ -82,8 +90,8 @@ keeps the handle of each one that passes the unit's own check (0x18e8b00), so th
 holds handles only. The class has three more constructors (0x18d1040, 0x18d1400, 0x18d16b0;
 the last sets mode 1) that were not read; the layout is the form of the one call site at
 0x10f611a, mode 0 with no parent. The factory recipe writes those handles directly; the checks the constructor
-ran are then the engine's to make when it executes the command. Whether it makes them is one of
-the things the rig has to show before the layout is used.
+ran are then the engine's to make when it executes the command. The rig's answer was a crash inside
+the command's validity check (below, #537), so the layout is `unsafe` and is not built.
 
 The plan commands need the plan's handle, which is the open point above. The army commands do
 not: an army's `{type, id}` is in the save.
@@ -117,16 +125,43 @@ magic; anything else is refused as malformed. `tests/test_528_unit_commands.py` 
 DLL's own decode and append code into a small program (when the toolchain is there) and runs it
 against the messages `cmdchannel` packs.
 
-## What the rig has to show (#528 clause 6)
+## What the rig showed (2026-12-25)
 
-1. `CStrategicRedeploymentCommand` on a division far behind a quiet front: the next save shows it
-   moving (a `path`, a changed `location`). It fits v2, so the DLL already in the rig can post it.
-2. `CMoveCommand` with the rebuilt DLL: the same, to a neighbouring province.
-3. A handle that does not exist: `guard=1`, nothing posted, no crash. The game must not run with
-   assertions on (`-debug`): the constructors assert on a handle that does not resolve.
-4. `COrderGroupCommand` for one division into another army: the next save lists it under that
-   army's `member`.
-5. The plan's handle: post `COrderExecuteCommand` with `{type, instance_id}` for the candidate
-   types and read which one the engine accepts.
+One session in the rehearsal rig: hoi4.exe 1.20.2.1, pid 25476, an observer game as HAI at
+1945.03.01, the DLL built from main at adaab0e (recipe v3), injected once, seven minutes after the
+process started. Every post went through the idle gate and the command's own check.
 
-Each that passes is marked `confirmed` in `cmd_layouts.json` with the save as evidence.
+1. `CStrategicRedeploymentCommand`: **works.** HAI's division `{51, 3482}` (in province 4641) to
+   province 1594 was acked `posted=1`, and the save 16 game days later has it in 1594. A division
+   of a country the game's AI runs (ENG `{4713, 17237}` to 6103) was acked `posted=1` too, but
+   that save has it in 9458 on a front order: the ack is all there is for it.
+2. `CMoveCommand` (recipe v3): **works.** Three ENG divisions (`{51, 276}`, `{51, 285}`,
+   `{4713, 182787}`) to province 9989 were acked `posted=1`; the save 1.5 game days later has all
+   three with a `path` ending in 9989 and `move_priority=player_order`. One more (ENG
+   `{4713, 45434}` to 3353) was acked `posted=1` with no save read for it.
+3. A handle that does not exist: **refused, no crash.** Both commands acked `posted=0|guard=1`. So
+   did a redeployment with no land route (Gibraltar, state 118, to state 126).
+4. `COrderGroupCommand`: **crashed the game.** Group `{53, 15318}` with unit `{51, 276}` gave an
+   access violation at `0xc0c5ef` (in `0xc0c530`, called from `0xc0b990`, called from the
+   command's validity check, return address `0x18e73fc`). The check loops the unit handles at
+   +0x30, resolves the group handle at +0x48 through `0x228e830`, calls `0xf7b240` on the object,
+   then `0xc0b990` on object+0x48, which indexes the table at `[0x1433ee030]+0x340` by a dword it
+   reads there. The minidump has that index as `0xad7a88a0`: garbage. So the object that
+   `{53, 15318}` resolved to is not what the check expects at +0x48. Candidates, none tested: the
+   army's handle type is not the save's 53 here, the handle wants the theatre or army group
+   rather than the army, or the fields the factory leaves at zero (+0x50, +0x58) are read. The
+   entry is `unsafe` and stays unposted until one of them is shown offline (#537). Two of the
+   candidates are about the group handle, which `CSetOrderGroupExecutionTypeCommand` carries
+   too, and the other army and plan layouts are as unproven: post none of them with
+   `--allow-static` before #537 has an answer.
+5. The plan's handle (`COrderExecuteCommand`): **not run**, the session ended at the crash.
+
+What the save showed beyond the layouts: **an order to a division of an AI-run country holds
+only until the allocator's next pass.** Fifteen ENG divisions moved from state 452 to 447 by the
+controller (ten in one game hour, five in the next) were all acked `posted=1`; there is no save
+between, so the acks are the evidence that they were taken. 16 game days later 1 was in state
+447, 3 were elsewhere (two on a path to province 7244, one standing in 9947, none with a player
+order) and 11 were in state 452, sent back or never left: the save cannot tell which. Three moved
+from state 126 to 130: 0 there, 2 elsewhere on other paths, 1 at the source. A unit order has to come with the mod-route steering for the
+same front (`thin` at the source, `reinforce` at the destination), which that probe did not
+deliver, and that pairing is still to be measured.

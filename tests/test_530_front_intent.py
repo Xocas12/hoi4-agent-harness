@@ -1,6 +1,7 @@
 """Front intent (#530): the tool, its mod-route expansion, and the rate-limited tactical controller
 posting unit commands through a fake command DLL."""
 
+import copy
 import json
 import struct
 from pathlib import Path
@@ -98,12 +99,13 @@ def channel(transport):
     return cmdchannel.CommandChannel(transport, Path("llmb_cmd.dll"), _injected=True)
 
 
-def route(transport, allow_static=True):
-    return tactical.command_route(channel(transport), allow_static=allow_static, wait_s=0.0)
+def route(transport, allow_static=True, layouts=None):
+    return tactical.command_route(channel(transport), allow_static=allow_static, wait_s=0.0,
+                                  layouts=layouts)
 
 
 def make_desk(tmp_path, divisions, *, transport=None, allow_static=True, standing=None, hour=1000,
-              per_hour=tactical.PER_HOUR, layer=None):
+              per_hour=tactical.PER_HOUR, layer=None, layouts=None):
     """A FrontDesk over a recording mod route; with ``transport`` the command route too."""
     posted: list[dict] = []
     clock = {"hour": hour}
@@ -112,7 +114,7 @@ def make_desk(tmp_path, divisions, *, transport=None, allow_static=True, standin
         posted.append(order)
         return Delivered("live", True, text="ack")
 
-    command = route(transport, allow_static) if transport is not None else None
+    command = route(transport, allow_static, layouts) if transport is not None else None
     routes = decisions.routes_for(deliver, command, use_command=["fronts"] if command else [])
     desk = front_intent.FrontDesk.from_routes(
         "GER", tmp_path, routes, deliver,
@@ -389,10 +391,13 @@ def test_530_without_a_dll_a_confirmed_layout_or_a_save_the_mod_route_carries_it
     ok, text = desk.call(move)
     assert flags(posted) == [(1, "thin"), (3, "reinforce")] and "no fresh save" in text
     assert desk.tick() == [] and t.sent == []
-    # the layouts are only read off the executable (status static): refused unless the rig says so
-    assert LAYOUTS["commands"]["CStrategicRedeploymentCommand"]["status"] == "static"
+    # a layout only read off the executable (status static): refused unless the rig says so
+    unproven = copy.deepcopy(LAYOUTS)
+    for name in tactical.COMMANDS.values():
+        unproven["commands"][name]["status"] = "static"
     t = Transport()
-    desk, posted, _ = make_desk(tmp_path / "c", divisions, transport=t, allow_static=False)
+    desk, posted, _ = make_desk(tmp_path / "c", divisions, transport=t, allow_static=False,
+                                layouts=unproven)
     ok, text = desk.call(move)
     assert flags(posted) == [(3, "reinforce")] and "ordered directly" in text
     out = desk.tick()
@@ -402,6 +407,12 @@ def test_530_without_a_dll_a_confirmed_layout_or_a_save_the_mod_route_carries_it
     intent = desk.book.at(1)
     assert intent.route == "mod" and "not confirmed in the rig" in intent.route_why
     assert desk.tick(2000) == []                    # it stays on the mod route
+    # the rig has confirmed both unit commands (2026-12-25): the shipped layouts post with no flag
+    t = Transport()
+    desk, posted, _ = make_desk(tmp_path / "e", divisions, transport=t, allow_static=False)
+    desk.call(move)
+    assert [r["what"] for r in desk.tick()].count("posted") == 2 and len(t.sent) == 2
+    assert desk.book.at(1).route == "command"
     # a DLL whose signatures did not match: the same fallback
     t = Transport(matched=False)
     desk, posted, _ = make_desk(tmp_path / "d", divisions, transport=t)

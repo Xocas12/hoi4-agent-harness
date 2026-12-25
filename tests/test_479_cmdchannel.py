@@ -166,10 +166,10 @@ def test_479_negative_recipe_for_refuses_what_the_rig_has_not_confirmed():
 def test_479_layouts_file_is_well_formed():
     lay = cmdchannel.load_layouts()
     for name, cmd in lay["commands"].items():
-        assert cmd["status"] in ("confirmed", "static"), name
+        assert cmd["status"] in ("confirmed", "static", "unsafe"), name
         made_by = "factory_rva" if cmd.get("mode") == "factory" else "ctor_rva"     # #481
         assert int(cmd[made_by], 16) > 0 and cmd["size"] >= 0x28, name
-        if cmd["status"] == "confirmed":
+        if cmd["status"] != "static":                    # the rig's word needs the rig's evidence
             assert cmd["evidence"], name
 
 
