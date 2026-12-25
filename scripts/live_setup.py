@@ -323,8 +323,11 @@ def find_user_dir(explicit: str | None) -> Path:
 
 
 def default_game_dir(explicit: str | None) -> Path | None:
+    from hoi4_harness.plat import gamepaths
+
     for candidate in (explicit, os.environ.get("HOI4_GAME_DIR"),
-                      "C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV"):
+                      "C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV",
+                      *gamepaths.install_candidates()):
         if candidate and (Path(candidate) / "common").is_dir():
             return Path(candidate)
     return None

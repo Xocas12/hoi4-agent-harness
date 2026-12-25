@@ -305,13 +305,19 @@ def write_private(path: Path, text: str) -> Path:
 
 
 def find_install(explicit: str | Path | None = None, environ=None) -> Path | None:
-    """The game folder (the one with hoi4.exe and ``common/``): the one named, else HOI4_GAME_DIR,
-    else the default Steam folder. None when none of them looks like an install."""
+    """The game folder (the one with the executable and ``common/``): the one named, else
+    HOI4_GAME_DIR, else the default Steam folder, else every Steam library of this OS
+    (plat.gamepaths, #468). None when none of them looks like an install."""
+    from . import plat
+    from .plat import gamepaths
+
     env = os.environ if environ is None else environ
     candidates = [Path(explicit)] if explicit else []
     if env.get("HOI4_GAME_DIR"):
         candidates.append(Path(env["HOI4_GAME_DIR"]))
-    candidates.append(DEFAULT_STEAM_DIR)
+    if plat.is_windows():
+        candidates.append(DEFAULT_STEAM_DIR)
+    candidates.extend(gamepaths.install_candidates(environ=env))
     for path in candidates:
         if (path / "common" / "country_tags").is_dir():
             return path
