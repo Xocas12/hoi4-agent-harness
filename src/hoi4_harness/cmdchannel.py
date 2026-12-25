@@ -45,6 +45,9 @@ FLAG_IF_PAUSED, FLAG_IF_RUNNING, FLAG_STATE = 4, 8, 16
 #: tests on (#542); refused by name otherwise. Carried by every recipe of a layout that
 #: ``"needs": "class_tests"`` (#537): its own check reads through a handle of the wrong class.
 FLAG_CLASS_TESTS = 32
+#: Recipe v4: v3's bytes under another magic. A recipe with a flag past FLAG_STATE goes this way,
+#: so a DLL built before the flag refuses it (malformed) instead of ignoring the flag.
+RECIPE4_MAGIC = 0x344D4C4C         # "LLM4"
 #: What a layout's ``needs`` may ask for.
 NEEDS_CLASS_TESTS = "class_tests"
 _FIELD = struct.Struct("<HBxI")             # factory mode: offset, op, pad, value
@@ -124,11 +127,13 @@ class Recipe:
     @property
     def wire(self) -> int:
         """The recipe version this is sent as: 2 when it fits (four arguments, a 64-byte blob, no
-        array append), else 3."""
+        array append), else 3; 4 when it carries a flag past FLAG_STATE."""
+        if self.flags >> 5:
+            return 4
         return 3 if (len(self.args) > MAX_ARGS or len(self.blob) > BLOB_BYTES or self.appends) else 2
 
     def pack(self, seq: int = 0) -> bytes:
-        v3 = self.wire == 3
+        v3 = self.wire >= 3
         max_args, blob_bytes = (MAX_ARGS3, BLOB3_BYTES) if v3 else (MAX_ARGS, BLOB_BYTES)
         if len(self.args) > max_args:
             raise ValueError(f"a command recipe carries at most {MAX_ARGS3} arguments")
@@ -153,7 +158,8 @@ class Recipe:
         kinds += [0] * (max_args - len(kinds))
         vals += [0] * (max_args - len(vals))
         if v3:
-            return _RECIPE3.pack(RECIPE3_MAGIC, seq, self.ctor_rva, self.size, len(self.args),
+            magic = RECIPE4_MAGIC if self.wire == 4 else RECIPE3_MAGIC
+            return _RECIPE3.pack(magic, seq, self.ctor_rva, self.size, len(self.args),
                                  self.flags, *kinds, *vals, self.blob.ljust(BLOB3_BYTES, b"\0"))
         return _RECIPE.pack(RECIPE_MAGIC, seq, self.ctor_rva, self.size, len(self.args), self.flags,
                             *kinds, *vals, self.blob.ljust(BLOB_BYTES, b"\0"))
@@ -494,17 +500,19 @@ class DllLog:
         self._scan_from: int | None = None
         self._scanned = self.start
         self._verdict: bool | None = None
-        self._v3 = False
+        self._v3 = 0                    # the newest recipe version this game's DLL logged; 0: none
 
     def _mine(self, line: str) -> bool:
         return self.pid is None or (line.endswith(f"llmb-cmd-{self.pid}")
                                     or line.endswith(f"(pid {self.pid})"))
 
-    def _judge(self, lines, verdict: bool | None, v3: bool) -> tuple[bool | None, bool]:
-        want = "llmb_cmd recipe v3" + (f" (pid {self.pid})" if self.pid is not None else "")
+    def _judge(self, lines, verdict: bool | None, v3: int) -> tuple[bool | None, int]:
+        mine = f" (pid {self.pid})" if self.pid is not None else ""
         for line in lines:
             line = line.strip()
-            v3 = v3 or want in line
+            for n in (3, 4):
+                if f"llmb_cmd recipe v{n}{mine}" in line:
+                    v3 = max(v3, n)
             if not self._mine(line):
                 continue
             if "already loaded" in line:
@@ -515,21 +523,21 @@ class DllLog:
                 verdict = True
         return verdict, v3
 
-    def _scan(self) -> tuple[bool | None, bool]:
-        """``(verdict, v3)`` over the log from ``start``: the complete lines are judged once and
-        kept, a half-written last line is judged again on every call."""
+    def _scan(self) -> tuple[bool | None, int]:
+        """``(verdict, recipe version or 0)`` over the log from ``start``: the complete lines are
+        judged once and kept, a half-written last line is judged again on every call."""
         with self._scan_lock:
             if self._scan_from != self.start:               # first call, or ``start`` was moved
                 self._scan_from, self._scanned = self.start, self.start
-                self._verdict, self._v3 = None, False
+                self._verdict, self._v3 = None, 0
             try:
                 with open(self.path, "rb") as fh:
                     if fh.seek(0, 2) < self._scanned:       # a shorter file: another log
-                        self._scanned, self._verdict, self._v3 = self.start, None, False
+                        self._scanned, self._verdict, self._v3 = self.start, None, 0
                     fh.seek(self._scanned)
                     chunk = fh.read()
             except OSError:
-                return None, False
+                return None, 0
             end = chunk.rfind(b"\n") + 1
             self._scanned += end
             self._verdict, self._v3 = self._judge(
@@ -545,8 +553,9 @@ class DllLog:
         return self._scan()[0]
 
     def recipe_version(self) -> int:
-        """3 when this game's DLL logged ``llmb_cmd recipe v3 (pid N)``, else 2."""
-        return 3 if self._scan()[1] else 2
+        """The newest version this game's DLL logged (``llmb_cmd recipe v3 (pid N)``, ``... v4``),
+        else 2."""
+        return max(2, self._scan()[1])
 
     def validation(self) -> str:
         """``wrapper`` when this game's DLL logged ``llmb_cmd validation wrapper (pid N)`` (the

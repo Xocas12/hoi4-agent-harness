@@ -48,15 +48,19 @@ void *t_game = &t_sink_object;              /* the game global: not null */
 #define CHECK(cond) do { if (!(cond)) { printf("FAILED line %d: %s\n", __LINE__, #cond); return 1; } \
                          g_checks++; } while (0)
 
-static void t_send(uint32_t seq, uint32_t flags, uint8_t cls) {
-    cmd_t c; memset(&c, 0, sizeof c);
-    c.wire = 3; c.max_args = MAX_ARGS; c.blob_len = MAX_BLOB;
-    c.r.magic = RECIPE3_MAGIC; c.r.seq = seq; c.r.size = sizeof(t_cmd); c.r.flags = flags;
-    c.r.ctor_rva = (uint32_t)((uintptr_t)&t_factory - (uintptr_t)&__ImageBase);
-    c.r.blob[0] = 0x28; c.r.blob[2] = 1; c.r.blob[4] = cls;      /* one byte at +0x28 */
+/* The pipe message cmdchannel would send, through decode as the pipe thread does. */
+static void t_send_as(uint32_t magic, uint32_t seq, uint32_t flags, uint8_t cls) {
+    recipe3_t m; memset(&m, 0, sizeof m);
+    cmd_t c;
+    m.magic = magic; m.seq = seq; m.size = sizeof(t_cmd); m.flags = flags;
+    m.ctor_rva = (uint32_t)((uintptr_t)&t_factory - (uintptr_t)&__ImageBase);
+    m.blob[0] = 0x28; m.blob[2] = 1; m.blob[4] = cls;            /* one byte at +0x28 */
+    decode((const uint8_t *)&m, sizeof m, &c);
     post_command(&c);
 }
-
+static void t_send(uint32_t seq, uint32_t flags, uint8_t cls) {
+    t_send_as((flags & V4_FLAGS) ? RECIPE4_MAGIC : RECIPE3_MAGIC, seq, flags, cls);
+}
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     g_log = fopen(argv[1], "w");
@@ -82,6 +86,11 @@ int main(int argc, char **argv) {
      * goes through the raw check to the session: the flag is what stops it */
     t_send(5, FLAG_FACTORY, 2);
     CHECK(g_made == 3 && g_dtors == 1 && g_posts == 2);
+    /* 6: the flag under v3's magic is malformed, on either thread: what a DLL that knows the
+     * flag does with a sender that did not mark it, and nothing is built */
+    t_main = 1;
+    t_send_as(RECIPE3_MAGIC, 6, need, 1);
+    CHECK(g_made == 3 && g_posts == 2);
     fclose(g_log);
     printf("ok %d\n", g_checks);
     return 0;

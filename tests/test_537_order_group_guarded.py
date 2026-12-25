@@ -80,8 +80,10 @@ class _Game:
     """A transport that answers as the DLL does. ``state``: the words a state read carries;
     ``post``: the words a post's ack carries (None: no answer)."""
 
-    def __init__(self, state="|check=wrapper|lax=1", post="|check=wrapper|lax=1", refuse=""):
+    def __init__(self, state="|check=wrapper|lax=1", post="|check=wrapper|lax=1", refuse="",
+                 version=4):
         self.state, self.post, self.refuse, self.lines, self.sent = state, post, refuse, [], []
+        self.version = version
 
     def inject(self, dll): ...
 
@@ -89,7 +91,7 @@ class _Game:
         return True
 
     def recipe_version(self):
-        return 3
+        return self.version
 
     def send(self, message):
         seq, ctor = struct.unpack_from("<II", message, 4)
@@ -131,8 +133,9 @@ def test_537_the_post_is_made_only_behind_the_class_tests():
     ack = ordergroup.post(_channel(game), _save(), "HAI", 1, [276], unproven=True)
     assert ack.posted and ack.check == "wrapper"
     (message,) = game.sent
-    flags = struct.unpack_from("<I", message, 20)[0]
+    magic, flags = struct.unpack_from("<I", message, 0)[0], struct.unpack_from("<I", message, 20)[0]
     assert flags == cmdchannel.FLAG_FACTORY | cmdchannel.FLAG_CLASS_TESTS
+    assert magic == cmdchannel.RECIPE4_MAGIC         # a DLL that does not know the flag refuses it
     assert _entries(message) == [(0x28, 1, 0), (0x48, 4, 67), (0x4C, 4, 1),
                                  (0x30, cmdchannel.OP_APPEND8, 51), (0x30, cmdchannel.OP_HIGH, 276)]
     # negatives: each of these posts nothing
@@ -141,6 +144,10 @@ def test_537_the_post_is_made_only_behind_the_class_tests():
         with pytest.raises(ordergroup.OrderGroupError, match="does not validate through the engine"):
             ordergroup.post(_channel(game), _save(), "HAI", 1, [276], unproven=True)
         assert game.sent == []
+    game = _Game(version=3)                              # a v3 DLL would ignore the flag: not sent
+    with pytest.raises(cmdchannel.NotReady, match="takes recipe v3, this command needs v4"):
+        ordergroup.post(_channel(game), _save(), "HAI", 1, [276], unproven=True)
+    assert game.sent == []
     game = _Game()
     with pytest.raises(ordergroup.OrderGroupError, match="not confirmed in the rig"):
         ordergroup.post(_channel(game), _save(), "HAI", 1, [276])          # static: not without the word
@@ -180,6 +187,20 @@ def test_537_a_need_this_harness_does_not_know_is_refused():
     # and no other layout carries the flag: it is this entry's need that sets it
     r = cmdchannel.recipe_for("CAutosave", class_tests=True, flag=1)
     assert not r.flags & cmdchannel.FLAG_CLASS_TESTS
+
+
+def test_537_the_log_says_whether_the_dll_takes_recipe_v4(tmp_path):
+    log = tmp_path / "llmb_cmd.log"
+    log.write_text("llmb_cmd recipe v3 (pid 11)\nllmb_cmd recipe v4 (pid 12)\n"
+                   "llmb_cmd ready: signatures matched, pipe llmb-cmd-11\n")
+    seen = cmdchannel.DllLog(log, pid=11)
+    seen.start = 0
+    assert seen.recipe_version() == 3                # negative: the v4 line is another game's
+    with open(log, "a") as fh:
+        fh.write("llmb_cmd recipe v4 (pid 11)\n")
+    assert seen.recipe_version() == 4
+    plain = cmdchannel.recipe_for("CAutosave", flag=1)
+    assert plain.wire == 2 and struct.unpack_from("<I", plain.pack(), 0)[0] == cmdchannel.RECIPE_MAGIC
 
 
 def _cc() -> str | None:
@@ -230,11 +251,12 @@ def test_537_the_dll_does_not_build_a_flagged_command_off_the_wrapper_path(tmp_p
     assert made.returncode == 0, made.stderr
     run = subprocess.run([str(exe), str(tmp_path / "acks.log")], capture_output=True, text=True,
                          timeout=60)
-    assert run.returncode == 0 and run.stdout.strip() == "ok 5", run.stdout + run.stderr
+    assert run.returncode == 0 and run.stdout.strip() == "ok 6", run.stdout + run.stderr
     acks = [cmdchannel.parse_ack(line) for line in (tmp_path / "acks.log").read_text().splitlines()]
-    assert [(a.seq, a.posted, a.guard, a.check, a.refused) for a in acks] == [
+    assert [(a.seq, a.posted, a.guard, a.check, a.refused) for a in acks[:5]] == [
         (1, False, True, "wrapper", ""),
         (2, True, False, "wrapper", ""),
         (3, False, False, "", "class tests are off on this thread"),
         (4, False, False, "", "class tests are off on this thread"),
         (5, True, False, "raw", "")]
+    assert "refused|seq=6|malformed recipe" in (tmp_path / "acks.log").read_text().splitlines()[5]
