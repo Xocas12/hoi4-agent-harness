@@ -27,6 +27,7 @@ country's divisions, factories and manpower. docs/live-sight.md has the limits.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -46,8 +47,8 @@ BUSY_WAIT_S = 4.0
 #: Under a clock hold's peek (#545): the game has just been let run at the slowest speed, half a
 #: game hour a second. The channel takes a post once it has seen the clock move (one hour), and
 #: the mod runs it on the next.
-PEEK_WAIT_S = 8.0
-PEEK_POST_TIMEOUT_S = 5.0
+PEEK_WAIT_S = 2.5
+PEEK_POST_TIMEOUT_S = 2.0
 #: Lines of a map answer the look shows (the full sweep is ~1,081 states).
 MAP_ROWS = 60
 
@@ -328,14 +329,30 @@ class LiveSight:
         #: looks and the model's own ``look view=now``, never the watch list's cadence.
         self.peek = None
         self.peeks = 0
+        #: Per thread: the ``peeking()`` context a turn's looks run in, if any.
+        self._batch = threading.local()
 
     # -- asking ---------------------------------------------------------------------------------
 
     def peeking(self, why: str = ""):
-        """A context for several looks in a row under one peek (a chat turn's looks)."""
-        return _Peeking(self.peek, why)
+        """A context for several looks in a row under one peek (a chat turn's looks): the game
+        is let run once for all of them. When that peek is shut by its watchdog before the looks
+        are through, the rest are not live: a turn never opens a second one."""
+        return _Peeking(self, why)
 
     def ask(self, short: str, args: dict, peek: bool = False) -> Answer:
+        batch = getattr(self._batch, "now", None)
+        if peek and batch is not None:
+            # inside a turn's one peek: live while it is open, and no new one after it
+            if batch.opened and self.peek.is_open():
+                return self._ask(short, args, wait_s=PEEK_WAIT_S, timeout_s=PEEK_POST_TIMEOUT_S,
+                                 keep=self.peek.keep)
+            answer = self._ask(short, args)
+            if answer.block is None and batch.opened:
+                answer.why = f"{answer.why}; the turn's looks had used the game time one peek may"
+            elif answer.block is None and self.peek.refused:
+                answer.why = f"{answer.why}; {self.peek.refused}"
+            return answer
         opened = bool(peek and self.peek is not None and self.peek.open(f"look {short}"))
         if not opened:
             answer = self._ask(short, args)
@@ -674,16 +691,23 @@ class LiveSight:
 class _Peeking:
     """``with sight.peeking():`` one peek for the looks inside (nothing when there is none)."""
 
-    def __init__(self, peek, why: str):
-        self.peek, self.why, self.opened = peek, why, False
+    def __init__(self, sight, why: str):
+        self.sight, self.peek, self.why, self.opened = sight, sight.peek, why, False
 
     def __enter__(self) -> bool:
-        self.opened = bool(self.peek is not None and self.peek.open(self.why))
+        if self.peek is None or getattr(self.sight._batch, "now", None) is not None:
+            return False                               # no peek, or already inside a turn's
+        self.opened = bool(self.peek.open(self.why))
+        if self.opened:
+            self.sight.peeks += 1
+        self.sight._batch.now = self
         return self.opened
 
     def __exit__(self, *exc) -> None:
-        if self.opened:
-            self.peek.shut()
+        if getattr(self.sight._batch, "now", None) is self:
+            self.sight._batch.now = None
+            if self.opened:
+                self.peek.shut()
 
 
 def for_responder(tag: str, delivery, index=None) -> LiveSight:

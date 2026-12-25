@@ -132,6 +132,34 @@ def test_545_several_looks_of_one_turn_share_one_peek(tmp_path):
     assert "Minsk (state 206): controlled by SOV" in looks.prompt() and "NOT LIVE" not in looks.prompt()
 
 
+def test_545_a_turn_whose_peek_ran_out_does_not_open_another(tmp_path):
+    """Rig, 25 Dec: the watchdog shut a turn's peek, every later look of that turn opened its own,
+    and one question cost 45 game hours. The rest of the turn is answered from the save."""
+    Timer.made.clear()
+    marks = []
+    w = held_game(tmp_path)
+    w.sight.peek.mark_fn = lambda kind, **f: marks.append(f["step"])
+    with w.sight.peeking("chat") as opened:
+        assert opened
+        first = w.sight.look("Minsk", fallback=save_screen, peek=True)
+        assert first["source"].startswith("live query")
+        Timer.made[-1].fn()                                        # the peek's watchdog: time is up
+        assert w.g.paused
+        hour = w.g.vm.hour
+        second = w.sight.look("Vitebsk", fallback=save_screen, peek=True)
+    assert second["live"] is False and second["as_of"] == "the save of 1940.06.01 (not live)"
+    assert "had used the game time one peek may" in second["why"]
+    assert w.g.vm.hour == hour and w.g.paused                      # no second run of the clock
+    assert marks == ["peek", "peek_end"] and w.sight.peeks == 1
+
+
+def test_545_negative_outside_a_turn_each_look_opens_its_own_peek(tmp_path):
+    w = held_game(tmp_path)
+    assert w.sight.look("Minsk", fallback=save_screen, peek=True)["source"].startswith("live query")
+    assert w.sight.look("Vitebsk", fallback=save_screen, peek=True)["source"].startswith("live query")
+    assert w.sight.peeks == 2 and w.g.paused
+
+
 # --- the peek itself --------------------------------------------------------------------------------
 
 def peek_on(game, tmp_path, **kw):
@@ -156,17 +184,19 @@ def test_545_a_peek_only_runs_a_game_this_session_holds_paused(tmp_path):
     assert ClockPeek(theirs, "ger-peek", tmp_path / "clock", timer=Timer).open() is False
 
 
-def test_545_a_peek_runs_at_the_slowest_speed_and_hands_the_clock_back(tmp_path):
+def test_545_a_peek_runs_at_its_own_speed_and_hands_the_clock_back(tmp_path):
     game = ClockGame(speed=4)
     c, peek = peek_on(game, tmp_path)
     hold = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer)
     hold.begin()
-    assert peek.open("look states") and not game.paused and game.speed == 0
+    # speed 3: the mod runs one mailbox op a game hour, 2 s an op at speed 1 (rig: a chat turn's
+    # three looks took 29 s there and 0.95 s at speed 3)
+    assert peek.open("look states") and not game.paused and game.speed == clock.PEEK_SPEED - 1 == 2
     assert peek.open() and peek._open == 2                         # a second look inside the first
     peek.shut()
     assert not game.paused
     peek.shut()
-    assert game.paused
+    assert game.paused and game.speed == 0                         # paused again, at the hold's speed 1
     hold.applying()
     hold.end()
     assert not game.paused and game.speed == 4                     # the speed the hold found
@@ -179,7 +209,7 @@ def test_545_a_hold_that_ends_under_a_peek_leaves_the_clock_to_it(tmp_path):
     hold.begin()
     peek.open()
     hold.end()                                                     # decided meanwhile, nothing to deliver
-    assert not game.paused and game.speed == 0                     # the look still gets its hours
+    assert not game.paused and game.speed == 2                     # the look still gets its hours
     peek.shut()
     assert not game.paused and game.speed == 4                     # and then the game runs as found
     assert not (tmp_path / "clock" / "state.json").exists()
@@ -353,7 +383,7 @@ def test_545_a_session_gets_a_peek_only_where_the_harness_pauses_the_game(tmp_pa
     args = _baked_args(tmp_path, clock_hold="pause")
     ours = cli._clock_setup(args, "GER", None, tmp_path, tmp_path, said.append)
     assert isinstance(ours.peek, ClockPeek) and ours.peek.name == "ger-peek"
-    assert ours.peek.folder == ours.plan.folder and ours.peek.speed == 1
+    assert ours.peek.folder == ours.plan.folder and ours.peek.speed == clock.PEEK_SPEED
     for person, mode in (("HAI", "pause"), (None, "slow"), (None, "off")):
         args.clock_hold = mode
         assert cli._clock_setup(args, "GER", person, tmp_path, tmp_path, said.append).peek is None

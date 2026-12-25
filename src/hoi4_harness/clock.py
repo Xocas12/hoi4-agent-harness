@@ -653,7 +653,9 @@ class _Held:
 #: The longest one peek keeps the game running, and what all peeks of a session may spend in any
 #: PEEK_WINDOW_S: a held decision is made for the hour the game stood at, and every game hour a
 #: look costs moves the world on under it (two to three hours a look at the slowest speed).
-PEEK_MAX_S, PEEK_BUDGET_S, PEEK_WINDOW_S = 12.0, 30.0, 300.0
+PEEK_MAX_S, PEEK_BUDGET_S, PEEK_WINDOW_S = 3.0, 8.0, 300.0
+#: The speed a peek runs the game at (1 to 5).
+PEEK_SPEED = 3
 
 
 class ClockPeek(ClockHold):
@@ -670,7 +672,7 @@ class ClockPeek(ClockHold):
     It is a file in the hold folder like any hold (phase ``peek``), so a hold that ends
     meanwhile leaves the clock to it, and one whose process died is not waited for."""
 
-    def __init__(self, clock: Clock, name: str, folder: Path, *, speed: int = 1,
+    def __init__(self, clock: Clock, name: str, folder: Path, *, speed: int = PEEK_SPEED,
                  max_s: float = PEEK_MAX_S, budget_s: float = PEEK_BUDGET_S,
                  window_s: float = PEEK_WINDOW_S, **kw):
         super().__init__(clock, name, folder, mode=PAUSE, max_s=max_s, **kw)
@@ -731,6 +733,9 @@ class ClockPeek(ClockHold):
             self._start_timer(self.max_s)
             self._mark("clock_hold", step="peek", why=why[:160])
             return True
+
+    def is_open(self) -> bool:
+        return self._open > 0
 
     def keep(self) -> None:
         """Another decision began under the peek and paused the game again: run it on."""
