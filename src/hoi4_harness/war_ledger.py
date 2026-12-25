@@ -65,7 +65,8 @@ START_GAP_DAYS = 2
 #: third parties: rehearsals 2 and 3 both had GER say the Soviets were annexing the Baltics, a
 #: 1940 fact of history that no line of either game showed.
 RULE = ("Anyone not named here is not at war with you. What you know from history is not this game: "
-        "say only what this shows, or hedge. What other countries did to each other (annexations, "
+        "say only what this shows; what it does not show you don't know, and you don't pass it "
+        "on as a rumour. What other countries did to each other (annexations, "
         "pacts, ultimatums, wars between them) you know only from this block (Wars between other "
         "countries, Lately elsewhere) and the World news: if it is not there, you have not seen it, "
         "so say you don't know or haven't heard. "

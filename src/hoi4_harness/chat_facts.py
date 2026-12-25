@@ -10,10 +10,11 @@ before it went out.
 adjective or a tag: "soviets", "the baltics", "britain") with an event verb (annex, grab, join,
 declare, fall, capitulate) and names the countries for which ``facts`` (the State of the war,
 its "Lately elsewhere" line, the situation and the news the turn showed) has no line about such
-an event. A question, a hedge ("heard", "maybe"), a negation or a prediction ("will", "if") is
-not a claim. The responder sends such a line back once to hedge or drop the claim;
-``drop_unsupported`` cuts what still makes one from the second answer, and ``hedge`` softens a
-line that would be left with nothing.
+an event. A question, a negation or a prediction ("will", "if") is not a claim; a hedge ("heard",
+"maybe") still is, in our own line. The responder sends such a line back once to drop the claim;
+``drop_unsupported`` cuts what still makes one from the second answer, and a line left with
+nothing is not sent (the owner's rule: false information is never passed on, not as a rumour
+either; the harness says it is not sure instead, responder.HONEST_UNSURE).
 
 It is a filter, not a fact checker: a claim worded with no listed verb passes, and so does any
 claim about a country that a fitting line of ``facts`` names.
@@ -105,6 +106,30 @@ _NOT_A_CLAIM = re.compile(
     r"probably|likely|heard|hear|rumou?rs?|not sure|i think|i guess|i bet|seems|looks like|"
     r"apparently|supposedly|wonder|gonna|going to|about to|wants? to|plans? to|planning|not|"
     r"never|nobody|nothing|neither|nor)\b|n['’]t\b|\w['’]ll\b", re.I)
+#: The hedges of _NOT_A_CLAIM. In what another player says they still back nothing (``asserted``,
+#: ``premise``), but in our own line a hedged claim is still the claim passed on: the owner's
+#: rule is that false information never goes out, not as a rumour either ("i heard the soviets
+#: grabbed the baltics" is checked like "the soviets grabbed the baltics").
+_HEDGE = re.compile(r"\b(?:heard|hear|rumou?rs?|not sure|i think|i guess|i bet|seems|looks like|"
+                    r"apparently|supposedly|probably|likely|maybe|perhaps)\b", re.I)
+
+
+_HEDGE_WORDS = (r"heard|hear|rumou?rs?|not sure|i think|i guess|i bet|seems|looks like|apparently|"
+                r"supposedly|probably|likely|maybe|perhaps")
+#: A hedge with the subject that says it ("i heard", "i'm not sure but"): taken out of our own
+#: sentence before its claims are read, so "i heard the soviets annexed ..." reads as the claim.
+_HEDGE_LEAD = re.compile(rf"(?:\b(?:i'?m|i am|i'?ve|i have|we'?ve|we|i|it|that|this)\s+)?"
+                         rf"\b(?:{_HEDGE_WORDS})\b(?:\s+(?:but|that|like))?", re.I)
+
+
+def _unhedged(sentence: str) -> str:
+    return " ".join(_HEDGE_LEAD.sub(" ", sentence).split()) if _HEDGE.search(sentence) else sentence
+
+
+def _own_not_a_claim(sentence: str) -> bool:
+    """A sentence of our own line that states no fact: a question, a negation or a prediction.
+    A hedge does not count (``_HEDGE``)."""
+    return bool(_NOT_A_CLAIM.search(_HEDGE.sub(" ", sentence)))
 
 _SENTENCE = re.compile(r"[^.!?…]+(?:[.!?…]+|$)")
 #: Where a sentence splits into clauses: ", ", "; ", " - ", " and ", " but ", " while ".
@@ -408,9 +433,10 @@ def _joined_claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple
 
 def _claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
     """The unbacked claims of one sentence, clause by clause; none when the sentence is a
-    question, a hedge, a negation or a prediction."""
-    if _NOT_A_CLAIM.search(sentence):
+    question, a negation or a prediction (a hedge is still a claim: ``_HEDGE``)."""
+    if _own_not_a_claim(sentence):
         return []
+    sentence = _unhedged(sentence)
     out = [c for c in _pair_claims(sentence, facts_lines, me) + _joined_claims(sentence, facts_lines, me)]
     for clause in _clauses(sentence)[0]:
         out += [c for c in _clause_claims(clause, facts_lines, me) if c not in out]
@@ -454,8 +480,8 @@ def note(claims: list[tuple[str, str]]) -> str:
                 "you declared war on them: say it the right way round, or drop it")
     said = "; ".join(f'"{w}" {what[k]}' for w, k in claims[:3])
     return (f"you said {said}, but nothing you were shown (the State of the war, its Lately "
-            "elsewhere line, the news) says that happened in this game: hedge it as something you "
-            "haven't seen or heard for sure, or drop it")
+            "elsewhere line, the news) says that happened in this game: drop it, or say you don't "
+            "know; don't pass it on as something you heard")
 
 
 def drop_unsupported(text: str, facts: str, me: str) -> str:
@@ -467,14 +493,6 @@ def drop_unsupported(text: str, facts: str, me: str) -> str:
     lines = (facts or "").splitlines()
     me = me.upper()
     return " ".join(s.strip() for s in _sentences(text) if not _claims(s, lines, me)).strip()
-
-
-def hedge(text: str) -> str:
-    """``text`` as something heard, not seen: the claim stays, marked as a rumour."""
-    text = (text or "").strip()
-    if not text:
-        return text
-    return "not sure but i heard " + text[0].lower() + text[1:]
 
 
 # --- faction membership and existence (#550) ----------------------------------------------------
@@ -616,7 +634,7 @@ def faction_claims(text: str, factions, facts: str, me: str) -> list[tuple[str, 
     facts_lines = (facts or "").splitlines()
     out: list[tuple[str, str, str]] = []
     for sentence in _sentences(text):
-        if _NOT_A_CLAIM.search(sentence):
+        if _own_not_a_claim(sentence):
             continue
         for ref in _FACTION_REF.finditer(sentence):
             after = sentence[ref.end():]
