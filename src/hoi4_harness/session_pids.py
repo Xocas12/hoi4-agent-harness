@@ -14,7 +14,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
-import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -38,8 +37,15 @@ def list_processes(image: str = GAME_IMAGE) -> list[tuple[int, float]]:
     """(pid, creation time) of every process named ``image``: Toolhelp32 for the names and
     GetProcessTimes for the times, with query-only access (nothing is read from the process).
     Empty off Windows, and for a process whose time cannot be read."""
-    if sys.platform != "win32":
-        return []
+    from . import plat
+
+    if not plat.is_windows():
+        from .plat import process
+
+        try:                       # /proc on Linux, ps on macOS (#469)
+            return process.list_games(None if image == GAME_IMAGE else image)
+        except process.ProcessListError:
+            return []
     import ctypes
     from ctypes import wintypes
 
@@ -122,7 +128,9 @@ class GamePids:
 
     @staticmethod
     def _row(pid: int, created: float | None) -> dict:
-        return {"pid": int(pid), "role": "game", "image": GAME_IMAGE, "status": "live",
+        from . import plat
+
+        return {"pid": int(pid), "role": "game", "image": plat.game_image(), "status": "live",
                 "started": dt.datetime.now().isoformat(timespec="seconds"), "created": created}
 
     def record(self, pid: int) -> None:
