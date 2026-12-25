@@ -747,8 +747,10 @@ def test_prefer_special_project_weights_the_ai_with_a_plan_independent_patch(tmp
     path.parent.mkdir(parents=True)
     path.write_text(PROJECTS, encoding="utf-8")
     index = SimpleNamespace(playset=Playset.from_paths(root), tags={"GER"}, states={})
+    # guarded since rehearsal 8 (#419): a completed or running project is not steered
     assert projects_raids.prefer_special_project({"project": "sp_test_tank"}, "GER", index) == \
-        ["set_country_flag = llmb_sp_sp_test_tank"]
+        [f"if = {{ limit = {{ {projects_raids.startable('sp_test_tank')} }} "
+         "set_country_flag = llmb_sp_sp_test_tank }"]
     assert projects_raids.prefer_special_project({"project": "sp_test_tank", "clear": True}, "GER",
                                                  index) == ["clr_country_flag = llmb_sp_sp_test_tank"]
     with pytest.raises(hooks.OrderError, match="no special project sp_nope"):
@@ -765,7 +767,8 @@ def test_prefer_special_project_weights_the_ai_with_a_plan_independent_patch(tmp
     # live: the project rides in the cell; the shared pick file sets the plan's flag (#419)
     op = {o.name: o for o in projects_raids.LIVE_OPS}["prefer_special_project"]
     assert op.effect_body("GER", {"project": "sp_test_tank"}) == "llm_bridge_sp_pick_prefer = yes"
-    assert "set_country_flag = llmb_sp_sp_test_tank }" in live[projects_raids.PICK_FILE]
+    picked = "set_country_flag = llmb_sp_sp_test_tank set_variable = { llmb_mb_ok = 1 } }"   # #419
+    assert picked in live[projects_raids.PICK_FILE]
 
 
 def test_the_dlc_save_readers_scan_a_save_once_not_once_per_log_pass(monkeypatch):

@@ -840,11 +840,13 @@ class ModContext:
                             state: str | None = None):
         from ..policy_effects import plan_occupation_law
 
-        law = self.occupation_laws().get(law_id)
+        laws = self.occupation_laws()
+        law = laws.get(law_id)
         if law is None:
             return None
         return plan_occupation_law(law, country, occupied, effect_command=effect_command,
-                                   console=console, state=state, dlcs=self.dlcs)
+                                   console=console, state=state, dlcs=self.dlcs,
+                                   row=sorted(laws).index(law_id) + 1)
 
     def advisors(self, tag: str) -> list[dict]:
         def build() -> list[dict]:

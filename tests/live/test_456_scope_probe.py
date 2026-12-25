@@ -1,15 +1,17 @@
-"""#456 live probe: ops 13 and 24 in their scope form, posted through the mailbox to a running game.
+"""#456 live probe: ops 13 and 14 in their scope form, op 24 per province, posted through the
+mailbox to a running game.
 
 Only in the rehearsal rig (docs/live-channel.md, "Scope arguments"), with an install made with
 ``HOI4_MB_SCOPE_ARGS=1``. Opt-in: ``HOI4_SCOPE_PROBE=1`` plus the rig's paths; skipped otherwise.
 It posts through the same code a responder uses (memchannel.Session, deliver_order) and sends the
 game nothing else.
 
-What it checks, per op: the ack is ok=1 (op 24's ok=1 is set inside ``var:llmb_mb_a3``'s scope
-and past a guard that reads ``province = var:ROOT.llmb_mb_a0``, so it proves both resolved), the
-click line carries the posted id (``click|o13|a0=<state>``), and error.log gained no line naming
-the op file or a ``var:llmb_mb_a`` scope. What the order did in the game (the state's front flag,
-the bunker in the construction queue) is read off the next autosave by hand: the doc says how.
+What it checks, per op: the ack is ok=1 (op 14's is set inside ``var:llmb_mb_a0``'s scope, past
+the slot guard, right before its marker), the click line carries the posted id
+(``click|o13|a0=<state>``, ``click|o14|a0=<state>``; op 24's is a per-province nonce), and
+error.log gained no line naming the op file, a ``var:llmb_mb_a`` scope or a province. What the
+order did in the game (the state's front flag, the queued buildings) is read off the next
+autosave by hand: the doc says how.
 """
 
 from __future__ import annotations
@@ -39,8 +41,11 @@ def rig():
     mod = Path(_env("HOI4_PROBE_MOD"))
     tag = os.environ.get("HOI4_PROBE_TAG", "GER").upper()
     tables, op_table = mb_ops.load_installed(mod, tag)
-    if len(op_table["province_building"]["args"]) != 4:
-        pytest.fail("the installed op tables were not made with HOI4_MB_SCOPE_ARGS=1")
+    ops = (mod / mb_ops.ops_file(tag)).read_text(encoding="utf-8")
+    if "var:llmb_mb_a0 = {" not in ops:
+        pytest.fail("the installed op file was not made with HOI4_MB_SCOPE_ARGS=1")
+    if "province = var:" in ops:
+        pytest.fail("the installed op file puts a variable in province = (the pre-#456-fix form)")
     log = Path(_env("HOI4_PROBE_LOG"))
     error_log = log.with_name("error.log")
     session = memchannel.Session.start(
@@ -62,7 +67,7 @@ def _post(rig, order: dict, op: int, ident: int) -> dict:
             fh.seek(start)
             new_errors = fh.read().decode("utf-8", "replace")
     bad = [line for line in new_errors.splitlines()
-           if re.search(r"llm_bridge_mb_ops|var:llmb_mb_a|llmb_mb_a\d", line)]
+           if re.search(r"llm_bridge_mb_ops|var:llmb_mb_a|llmb_mb_a\d|Province id is required", line)]
     report.update(op=op, id=ident, click=clicks[-1:] or None, new_error_lines=bad[:5])
     print(json.dumps(report, default=str))
     return report
@@ -77,14 +82,24 @@ def test_456_front_order_runs_in_the_cell_state(rig):
     assert report["new_error_lines"] == [], report
 
 
-def test_456_province_building_runs_in_the_province_state(rig):
-    province = int(_env("HOI4_PROBE_PROVINCE"))
-    expected_state = rig["tables"].province_state(province)
-    report = _post(rig, {"name": "queue_province_building",
-                         "arguments": {"province": province, "building": "bunker", "count": 1}},
-                   mb_ops.OP_PROVINCE_BUILDING, province)
-    assert report["passed"], report        # ok=1: set inside var:llmb_mb_a3, past the province guard
-    assert report["click"] and f"|click|o24|a0={province}" in report["click"][0], report
+def test_456_construction_runs_in_the_cell_state(rig):
+    state = int(_env("HOI4_PROBE_STATE"))
+    building = os.environ.get("HOI4_PROBE_BUILDING", "infrastructure")
+    report = _post(rig, {"name": "queue_construction",
+                         "arguments": {"state": str(state), "building": building, "count": 1}},
+                   14, state)
+    assert report["passed"], report        # ok=1: set inside var:llmb_mb_a0, past the slot guard
+    assert report["click"] and f"|click|o14|a0={state}" in report["click"][0], report
     assert report["new_error_lines"] == [], report
-    report["expected_state"] = expected_state
-    print(json.dumps({"province": province, "state_in_a3": expected_state}))
+
+
+def test_456_province_building_stays_per_province(rig):
+    province = int(_env("HOI4_PROBE_PROVINCE"))
+    # the table ids are the catalog's (fortification, coastal_fortification, naval_base,
+    # supply_hub), not the game's building names (bunker, ...): rehearsal 8 asked for "bunker"
+    report = _post(rig, {"name": "queue_province_building",
+                         "arguments": {"province": province, "building": "fortification", "count": 1}},
+                   mb_ops.OP_PROVINCE_BUILDING, province)
+    assert report["passed"], report        # ok=1: set right before the marker, past the slot guard
+    assert report["click"], report
+    assert report["new_error_lines"] == [], report
