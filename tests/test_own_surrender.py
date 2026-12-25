@@ -19,7 +19,7 @@ def test_the_mod_logs_it_on_the_state_line_and_the_reader_parses_it():
     text = (MOD / "common" / "scripted_effects" / "llm_bridge_telemetry.txt").read_text(
         encoding="utf-8")
     assert "set_variable = { llmb_surr = surrender_progress }" in text
-    assert "|rslots=[?llmb_rslots]|surr=[?llmb_surr]\"" in text
+    assert "|rslots=[?llmb_rslots]|surr=[?llmb_surr]|" in text      # the tooltip fields follow (#453)
     attribute, convert = FIELDS["surr"]
     assert attribute == "surrender_progress" and convert("62.5") == 0.625
 
