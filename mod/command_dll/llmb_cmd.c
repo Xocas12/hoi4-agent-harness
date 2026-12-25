@@ -64,6 +64,7 @@ static int signatures_match(void) {
  * recipe's ctor is called with the already-allocated object in rcx and up to four POD arguments the
  * pipe carried; which arguments a command needs is per-kind work verified in the rig. */
 typedef struct { uint32_t ctor_rva, size; uint64_t arg[4]; uint32_t argc; } recipe_t;
+_Static_assert(sizeof(recipe_t) == 48, "recipe_t must match cmdchannel._RECIPE (48 bytes)");
 
 static void post_command(const recipe_t *r) {
     opnew_t opnew = (opnew_t)RVA(LLMB_OPERATOR_NEW_RVA);

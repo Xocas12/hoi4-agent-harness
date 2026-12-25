@@ -109,22 +109,40 @@ class WindowsTransport:
         from ctypes import wintypes
 
         k = ctypes.WinDLL("kernel32", use_last_error=True)
+        # restype must be a pointer type on 64-bit: the default (c_int) truncates handles/addresses.
         k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k.GetModuleHandleW.restype = wintypes.HMODULE
+        k.GetModuleHandleW.argtypes = (wintypes.LPCWSTR,)
+        k.GetProcAddress.restype = ctypes.c_void_p
+        k.GetProcAddress.argtypes = (wintypes.HMODULE, ctypes.c_char_p)
+        k.VirtualAllocEx.restype = ctypes.c_void_p
+        k.VirtualAllocEx.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t,
+                                     wintypes.DWORD, wintypes.DWORD)
+        k.WriteProcessMemory.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_char_p,
+                                         ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t))
+        k.CreateRemoteThread.restype = wintypes.HANDLE
+        k.CreateRemoteThread.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t,
+                                         ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD,
+                                         ctypes.c_void_p)
         proc = k.OpenProcess(0x0002 | 0x0008 | 0x0010 | 0x0020 | 0x0400, False, self.pid)
         if not proc:
             raise NotReady(f"OpenProcess({self.pid}) failed: {ctypes.get_last_error()}")
         try:
             path = str(dll).encode("utf-16-le") + b"\0\0"
             remote = k.VirtualAllocEx(proc, None, len(path), 0x3000, 0x04)
+            if not remote:
+                raise NotReady(f"VirtualAllocEx failed: {ctypes.get_last_error()}")
             written = ctypes.c_size_t(0)
             k.WriteProcessMemory(proc, ctypes.c_void_p(remote), path, len(path),
                                  ctypes.byref(written))
-            load = ctypes.cast(k.GetProcAddress(k.GetModuleHandleW("kernel32"), b"LoadLibraryW"),
-                               ctypes.c_void_p)
-            thread = k.CreateRemoteThread(proc, None, 0, load, ctypes.c_void_p(remote), 0, None)
+            load = k.GetProcAddress(k.GetModuleHandleW("kernel32"), b"LoadLibraryW")
+            thread = k.CreateRemoteThread(proc, None, 0, ctypes.c_void_p(load),
+                                          ctypes.c_void_p(remote), 0, None)
             if not thread:
                 raise NotReady(f"CreateRemoteThread failed: {ctypes.get_last_error()}")
             k.WaitForSingleObject(thread, 10000)
+            k.CloseHandle(thread)
         finally:
             k.CloseHandle(proc)
 
