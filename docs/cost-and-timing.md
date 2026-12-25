@@ -394,3 +394,23 @@ Honest failure modes, since they decide whether the numbers above survive contac
 - **A chatty model.** A model that narrates instead of acting can double output
   tokens. `max_tool_rounds_per_turn` caps the damage; the prompt's "take the
   smallest set of actions, then advance_time" is doing real work.
+
+## Model per role and the usage ledger (#573)
+
+Each LLM role can run on its own model: `--role-model ROLE=MODEL` (repeatable or comma
+separated) or `--models-config FILE` (`{"role_models": {"planner": "opus"}}`) on `baked`,
+`play-ai`, `debrief` and `review-run`; `HOI4_ROLE_MODELS` carries the same text. The roles are
+planner, goal_review, chat, quick, speak, decide, fact_guard, judge and debrief
+(`src/hoi4_harness/role_models.py`). The defaults are unchanged: `--plan-model` for planner,
+goal_review, decide and debrief, `--chat-model` for chat, quick, speak and fact_guard, and
+`review-run --model` for the judge. A goal review or a fact-guard resend gets a session of its own
+only when its role has a model of its own.
+
+Every answered turn writes one line to `<country>/usage.jsonl`: role, country, model, uncached
+input, cache read, cache write, output and the CLI's own cost figure. `hoi4-harness cost <run>`
+prints tokens and the API-equivalent cost per role and per country, and the post-game debrief
+carries the same table. These runs use the Claude Code subscription, so no turn is billed per
+token: the dollar column is what the same tokens would cost at API list prices, not spend. A run
+from before the ledger (rehearsals 8 and 9) is estimated from its logs: each role's turns are
+counted and multiplied by an assumed per-turn profile (`usage_ledger.PROFILE`), and the rows are
+marked as estimates with a half-to-double range.
