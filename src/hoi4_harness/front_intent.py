@@ -255,6 +255,10 @@ class Book:
         return found
 
 
+#: Why an intent has no direct unit orders when the session has no command DLL in the game.
+NO_DLL = "the command DLL is not attached"
+
+
 class FrontDesk:
     """The front intents of one country: the tool's handler, the routes, and the controller's
     tick.
@@ -273,8 +277,12 @@ class FrontDesk:
                  per_hour: int = tactical.PER_HOUR,
                  standing: Callable[[], dict] | None = None,
                  now: Callable[[], tuple[str | None, int | None]] | None = None,
-                 log: Callable[[str], None] | None = None, pair: bool = True):
+                 log: Callable[[str], None] | None = None, pair: bool = True,
+                 no_route: str | None = None):
         self.tag = tag.upper()
+        #: Why there is no command route when the DLL is not the reason (#549): the session has
+        #: the DLL but no unit route was asked for. None: the DLL is missing (NO_DLL is said).
+        self.no_route = no_route
         self.run_dir = Path(run_dir) if run_dir else None
         self.deliver = deliver
         #: The mod steering goes out beside the unit orders. False is the control arm of the
@@ -314,7 +322,7 @@ class FrontDesk:
         if intent.to_state is None:
             return decisions.MOD_ROUTE, "no to_state: the game's AI decides where they go"
         if not self.controller.available():
-            return decisions.MOD_ROUTE, "the command DLL is not attached"
+            return decisions.MOD_ROUTE, self.no_route or NO_DLL
         if self._why_not is not None:
             try:
                 why = self._why_not()
