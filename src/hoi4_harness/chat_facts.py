@@ -11,9 +11,10 @@ adjective or a tag: "soviets", "the baltics", "britain") with an event verb (ann
 declare, fall, capitulate) and names the countries for which ``facts`` (the State of the war,
 its "Lately elsewhere" line, the situation and the news the turn showed) has no line about such
 an event. A question, a hedge ("heard", "maybe"), a negation or a prediction ("will", "if") is
-not a claim. The responder sends such a line back once to hedge or drop the claim;
-``drop_unsupported`` cuts what still makes one from the second answer, and ``hedge`` softens a
-line that would be left with nothing.
+not a claim. The responder sends such a line back once to drop the claim;
+``drop_unsupported`` cuts what still makes one from the second answer, and a line left with
+nothing is not sent (the owner's rule: false information is never passed on, not as a rumour
+either; the harness says it is not sure instead, responder.HONEST_UNSURE).
 
 It is a filter, not a fact checker: a claim worded with no listed verb passes, and so does any
 claim about a country that a fitting line of ``facts`` names.
@@ -454,8 +455,8 @@ def note(claims: list[tuple[str, str]]) -> str:
                 "you declared war on them: say it the right way round, or drop it")
     said = "; ".join(f'"{w}" {what[k]}' for w, k in claims[:3])
     return (f"you said {said}, but nothing you were shown (the State of the war, its Lately "
-            "elsewhere line, the news) says that happened in this game: hedge it as something you "
-            "haven't seen or heard for sure, or drop it")
+            "elsewhere line, the news) says that happened in this game: drop it, or say you don't "
+            "know; don't pass it on as something you heard")
 
 
 def drop_unsupported(text: str, facts: str, me: str) -> str:
@@ -467,14 +468,6 @@ def drop_unsupported(text: str, facts: str, me: str) -> str:
     lines = (facts or "").splitlines()
     me = me.upper()
     return " ".join(s.strip() for s in _sentences(text) if not _claims(s, lines, me)).strip()
-
-
-def hedge(text: str) -> str:
-    """``text`` as something heard, not seen: the claim stays, marked as a rumour."""
-    text = (text or "").strip()
-    if not text:
-        return text
-    return "not sure but i heard " + text[0].lower() + text[1:]
 
 
 # --- faction membership and existence (#550) ----------------------------------------------------

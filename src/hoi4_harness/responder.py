@@ -162,6 +162,9 @@ HONEST = HARNESS_MARK + " no model answer in time. no harness facts on {what}."
 #: The honest answer to a line whose facts the previous honest line already gave (#482).
 HONEST_SAME = HARNESS_MARK + " no change since the previous status line."
 HONEST_PLAIN = HARNESS_MARK + " no model answer in time."
+#: The harness's line when the model's answer to the person was dropped because nothing the game
+#: showed backs what it said (the fact guard): the claim is not repeated, not even as a rumour.
+HONEST_UNSURE = HARNESS_MARK + " not sure right now."
 #: A line that asks about the war or the front without naming a country (#423).
 _WAR_ASK = re.compile(r"\b(?:war|front|fighting|offensive|push|line|campaign|how'?s it going)\b", re.I)
 #: Names for the war facts line when neither the person's words nor the game's names give one.
@@ -1923,15 +1926,19 @@ class Responder:
         return [m for m in asked if (tags := chat_facts.named_tags(m.text or "", self.tag))
                 and not named & set(tags)]
 
-    def _honest(self, line, n: int = 0) -> str:
+    def _honest(self, line, n: int = 0, unsure: bool = False) -> str:
         """The harness's status line for a line the model could not answer in time (#488: the
         harness speaking, marked as such, plain facts, no persona). A line about a war this
         country fights gets the game's facts on it (#423); any other gets the country's own
         figures, and names what it asked about when the harness has nothing on it. ``n`` is
-        kept for the callers."""
+        kept for the callers. ``unsure``: the model's answer was dropped by the fact guard, so the
+        line says the harness is not sure, not that no answer came."""
         del n
         text = getattr(line, "text", "") or ""
         facts = self._war_facts(text)
+        if unsure:
+            own = facts or self._own_facts(self._live_state())
+            return HONEST_UNSURE + (f" {own}" if own else "")
         if facts:
             return f"{HARNESS_MARK} no model answer in time. {facts}"
         tags = chat_facts.named_tags(text, self.tag)
@@ -2403,8 +2410,10 @@ class Responder:
 
         ``facts`` (a chat, quick or speak turn: what its prompt showed): a line that says a
         country fell, annexed or joined a war with nothing in ``facts`` behind it (chat_facts.py)
-        is sent back once like a repeat; with ``final`` the clause is dropped, or the line hedged
-        when nothing else is left, so the reply still goes out.
+        is sent back once like a repeat; with ``final`` its sentences are dropped, and a line left
+        with nothing is not sent: false information is never passed on, not even as a rumour.
+        A chat turn whose every answer to the person was dropped so sends the harness's line
+        (``HONEST_UNSURE``) instead.
 
         ``reserved``: a speak turn on a key event about the person's country: one own line passes
         the initiative's gap and month budget and chat_policy's credits."""
@@ -2472,8 +2481,17 @@ class Responder:
                     self._log(f"responder {self.tag}: sent back (claims {claims}): {text[:160]}")
                     continue
                 if claims:
-                    text = chat_facts.drop_unsupported(text, facts, self.tag) or chat_facts.hedge(text)
-                    self._log(f"responder {self.tag}: cut or hedged what nothing shown backs {claims}")
+                    # The sentences with the claim go; a line left with nothing is not sent, not
+                    # sent as a rumour either ("not sure but i heard ..." still passed the claim
+                    # on). A question it leaves unanswered gets the harness's line (_turn).
+                    text = chat_facts.drop_unsupported(text, facts, self.tag)
+                    if not text:
+                        self._log(f"responder {self.tag}: dropped a line nothing shown backs {claims}")
+                        dropped = getattr(self, "_dropped_unbacked", None)
+                        if dropped is not None:
+                            dropped.append(_norm(to))
+                        continue
+                    self._log(f"responder {self.tag}: cut what nothing shown backs {claims}")
                 # Faction membership and a faction's existence against the newest save's faction
                 # list and the log's joins (#550: "Britain's faction has been dissolved" went out
                 # with the Allies intact).
@@ -2574,6 +2592,8 @@ class Responder:
         began = time.monotonic()
         start = began
         self._asked = self._asked_text(waking)
+        #: Who a line the fact guard dropped whole was to, this turn (``_send_own``).
+        self._dropped_unbacked = []
         stamps = [m.ts for m in waking or () if m.frm == "person" and getattr(m, "ts", 0)]
         if stamps:
             start = began - min(REPLY_BOUND_S, max(0.0, time.time() - min(stamps)))
@@ -2660,6 +2680,13 @@ class Responder:
                 result.sent += sent
                 result.refused += refused
             self._answer_missed(head, waking, result, reply_ids, left)
+            if ("person" in getattr(self, "_dropped_unbacked", ())
+                    and not any(s.message.to == "person" for s in result.sent)):
+                # Every answer to the person said something nothing shown backs and was dropped:
+                # the harness says it does not know, with the game's own facts, and never the
+                # claim.
+                result.sent += self._send_honest(self._questions(
+                    [m for m in waking or () if m.frm == "person"]), reply_ids, unsure=True)
         finally:
             try:
                 self.typing.clear(self.tag)
@@ -2734,14 +2761,15 @@ class Responder:
         result.sent += sent
         result.refused += refused
 
-    def _send_honest(self, lines, reply_ids=None) -> list:
+    def _send_honest(self, lines, reply_ids=None, unsure: bool = False) -> list:
         """An honest short line to the person for each of ``lines`` (``_honest``), each one
         marked as the reply to its own line (rehearsal 8: both carried the newest owed line's id,
-        so the answer to #5 pointed at #6). ``reply_ids`` is not used for the marks."""
+        so the answer to #5 pointed at #6). ``reply_ids`` is not used for the marks. ``unsure``:
+        the model did answer, but the fact guard dropped it (``HONEST_UNSURE``)."""
         del reply_ids
         out = []
         for i, m in enumerate(lines or ()):
-            text = self._honest(m, i)
+            text = self._honest(m, i, unsure=unsure)
             sent, _refused = self._send_own([{"to": "person", "text": text}], ["person"], final=True,
                                             reply_ids={"person": m.id})
             if not sent:
