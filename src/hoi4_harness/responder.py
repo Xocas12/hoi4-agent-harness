@@ -1242,6 +1242,8 @@ class Responder:
             offset = 0
         try:
             with path.open("rb") as handle:
+                if offset > handle.seek(0, 2):
+                    offset = 0              # a new file under the old mark: read it from its start
                 handle.seek(offset)
                 data = handle.read()
         except OSError:

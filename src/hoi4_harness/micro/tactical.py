@@ -318,10 +318,14 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
         return found
 
     def ack(live, seq: int) -> str | None:
+        # The session's channel is shared with the clock and the production route, on other
+        # threads: whoever calls deliver() first takes the new lines. So the ack is looked for in
+        # what the channel keeps (``_acks``, every line it has read), not only in this call's.
         end = clock() + wait_s
         mark = f"|seq={seq}|"
         while True:
-            for line in live.deliver():
+            fresh = live.deliver()
+            for line in (*fresh, *reversed(list(getattr(live, "_acks", ())))):
                 if mark in line:
                     return line
             if clock() >= end:
@@ -511,14 +515,21 @@ class Controller:
         return rows
 
 
-def outcomes(intent, divisions: Iterable, layer=None) -> dict:
+def outcomes(intent, divisions: Iterable, layer=None, *, by_state: bool = False) -> dict:
     """What became of the divisions ``intent`` ordered, from a later save: ``arrived`` (standing
     in the destination state), ``sent_back`` (standing at the source again: the game's AI took
     them back, or they never left), ``on_the_way`` (anywhere else) and ``gone`` (no longer in the
     save). The measure #304 asks for before the controller is trusted: a move the AI undoes shows
-    here, not in the ack."""
+    here, not in the ack.
+
+    ``by_state``: the source is the state itself, never its neighbours. ``standing_at`` falls
+    back to the provinces next to a state nobody stands in, which is right for naming a front
+    and wrong once a move has emptied the source: the divisions that left would count as back."""
     by_key = {d.key: d for d in divisions}
-    at_source = {d.key for d in standing_at(by_key.values(), intent.state, layer)}
+    if by_state:
+        at_source = {d.key for d in by_key.values() if d.state == int(intent.state)}
+    else:
+        at_source = {d.key for d in standing_at(by_key.values(), intent.state, layer)}
     out = {"ordered": len(intent.ordered), "arrived": 0, "sent_back": 0, "on_the_way": 0, "gone": 0}
     for key in intent.ordered:
         d = by_key.get(key)

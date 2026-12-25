@@ -347,7 +347,7 @@ class FrontDesk:
             if checked["action"] == "clear":
                 self.book.drop(checked["state"])
                 intent = Intent("clear", "clear", checked["state"], date=date, hour=hour)
-                lines = self._post_mod(intent) + self._tidy(old, intent)
+                lines = self._post_mod(intent) + self._tidy(old, intent) + self._overridden(intent)
                 self.book.save()
                 head = (f"cleared: {old.words()}." if old is not None
                         else f"no intent stood at state {checked['state']}; the front order there "
@@ -362,7 +362,7 @@ class FrontDesk:
             intent.paired = self.pair or intent.route != "command"
             lines = self._post_mod(intent)
             self._steered(intent)
-            lines += self._tidy(old, intent)
+            lines += self._tidy(old, intent) + self._overridden(intent)
             self.book.save()
             self._record(intent)
             head = f"intent {intent.id}: {intent.words()}."
@@ -422,19 +422,61 @@ class FrontDesk:
 
     def _steered(self, intent: Intent) -> None:
         """Unit orders go out only beside their steering. An intent on the command route whose
-        ``set_front_order`` posts were not all taken (the live channel sent one to the plan, the
-        game's guard refused it) gives no unit orders: alone they are marched back within two
-        weeks. It stays on the mod route, with the reason. Not asked of the control arm."""
+        ``set_front_order`` posts are not all in the game (the live channel sent one to the plan,
+        the game's guard refused it, it is only queued, a later order replaced it) gives no unit
+        orders: alone they are marched back within two weeks. It stays on the mod route, with
+        the reason. Not asked of the control arm."""
         if intent.route != "command" or not intent.paired:
             return
-        lost = [p for p in intent.posts if not p.get("ok") and p.get("order") != "clear"]
+        taken = {(p["state"], p["order"]) for p in intent.posts
+                 if p.get("ok") and p.get("channel") == "live"}
+        lost = [p for p in intent.posts if p.get("order") != "clear"
+                and (p["state"], p["order"]) not in taken]
         if not lost:
             return
-        what = ", ".join(f"{p['order']} at state {p['state']}" for p in lost)
+        what = ", ".join(sorted({f"{p['order']} at state {p['state']}"
+                                 + (" only queued" if p.get("ok") else "") for p in lost}))
         intent.route = "mod"
         intent.route_why = (f"the steering was not taken ({what}), and unit orders without it "
                             "are marched back")
         intent.source = None
+
+    def _overridden(self, new: Intent) -> list[str]:
+        """The other standing intents whose steering ``new`` has just replaced (a state carries
+        one order: a clear at a move's destination, a second move out of it). The newer order
+        is the model's and stands; the older intent stops giving unit orders, since they would
+        go out without their steering. One line each, for the model."""
+        mine = {p["state"]: p["order"] for p in new.posts if p.get("ok")}
+        lines = []
+        for other in self.book.standing():
+            if other is new or other.action not in tactical.UNIT_ACTIONS:
+                continue
+            hit = [p for p in other.posts if p.get("ok") and p.get("order") != "clear"
+                   and mine.get(p["state"], p["order"]) != p["order"]]
+            if not hit:
+                continue
+            for p in hit:
+                p["ok"] = False
+                p["text"] = f"replaced by {mine[p['state']]} ({new.id})"
+            if other.route == "command" and other.status == "standing" and other.paired:
+                self._steered(other)
+                self._record(other)
+                lines.append(f"  {other.id} ({other.words()}) gives no more unit orders: its "
+                             f"steering at state {hit[0]['state']} was replaced.")
+        return lines
+
+    def _ensure(self, intent: Intent) -> None:
+        """Before the controller's pass: a standing command-route intent on a paired desk has
+        its steering in the game, or it gives no unit orders. Covers a book written before the
+        steering was posted beside the orders (#540), and one left by the control arm."""
+        if not self.pair or intent.status != "standing":
+            return
+        before = (len(intent.posts), intent.paired)
+        self._post_mod(intent)
+        intent.paired = True
+        self._steered(intent)
+        if (len(intent.posts), intent.paired) != before or intent.route != "command":
+            self._record(intent)
 
     def _tidy(self, old: Intent | None, new: Intent) -> list[str]:
         """Clear the flags ``old`` left on states ``new`` did not post to (a move's ``reinforce``
@@ -444,9 +486,13 @@ class FrontDesk:
             return []
         fresh = {p["state"] for p in new.posts}
         postures = self._postures(new)
+        # the steering another standing move or pull back relies on is not this one's to clear
+        relied = {p["state"] for other in self.book.standing()
+                  if other is not new and other is not old and other.action in tactical.UNIT_ACTIONS
+                  for p in other.posts if p.get("ok") and p.get("order") != "clear"}
         lines = []
         for state in sorted({p["state"] for p in old.posts if p.get("ok")} - fresh):
-            if str(state) in postures:
+            if str(state) in postures or state in relied:
                 continue
             order = {"name": "set_front_order", "arguments": {"state": int(state), "order": "clear"}}
             lines.append(self._post(new, order))
@@ -476,7 +522,12 @@ class FrontDesk:
                 return []
             if hour is None:
                 hour = self.now()[1]
+            for intent in [i for i in self.book.intents if i.route == "command"]:
+                self._ensure(intent)
             work = [i for i in self.book.intents if i.route == "command"]
+            if not any(i.status == "standing" for i in work):
+                self.book.save()
+                return []
             rows = self.controller.tick(hour, work)
             for row in rows:
                 if row.get("what") == "skipped" and "cannot carry" in str(row.get("reason")):
@@ -484,7 +535,8 @@ class FrontDesk:
                         if intent.status != "standing":
                             continue
                         intent.route, intent.route_why = "mod", str(row["reason"])
-                        intent.paired = True
+                        # a control-arm intent whose orders went out alone stays marked unpaired
+                        intent.paired = intent.paired or not intent.ordered
                         self._post_mod(intent)
                         self._record(intent)
             if rows:
@@ -508,7 +560,7 @@ class FrontDesk:
                         if i.status == "done":
                             line += ", no more to give"
                         if divisions is not None and i.ordered:
-                            got = tactical.outcomes(i, divisions, layer)
+                            got = tactical.outcomes(i, divisions, layer, by_state=True)
                             line += (f" ({got['arrived']} arrived, {got['on_the_way']} on the way, "
                                      f"{got['sent_back']} back at the source)")
                     if i.route != "command":

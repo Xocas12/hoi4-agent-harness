@@ -1247,8 +1247,9 @@ def _front_command(args, tag: str, run_dir: Path, user: Path | None, say):
         return None, True
     link = _command_link(args, run_dir, user, say) if user is not None else None
     if link is None:
-        say("--command-route: no command DLL in this session (--command-dll); front intents stay "
-            "on the mod route")
+        why = ("no Documents folder to read the game's saves from" if user is None
+               else "no command DLL in this session (--command-dll)")
+        say(f"--command-route: {why}; front intents stay on the mod route")
         return None, True
     route = tactical.command_route(link.channel, why=lambda: link.error)
     if pair:

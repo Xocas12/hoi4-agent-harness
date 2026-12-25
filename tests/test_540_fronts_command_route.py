@@ -442,3 +442,133 @@ def test_540_the_script_states_an_intent_through_the_probe_file(tmp_path):
     assert script.main(["state", "--run-dir", str(tmp_path), "move", "state=1"], out=printed.append) == 1
     assert "move needs to_state" in printed[-1]
     assert len((tmp_path / R.FRONT_PROBE_FILE).read_text().splitlines()) == 2      # the bad one: not written
+
+
+# --- found in review ------------------------------------------------------------------------------
+
+def test_540_a_book_from_before_the_pairing_gets_its_steering_before_any_more_orders(tmp_path):
+    # what the older code left: a command-route move with reinforce posted, no thin, no ``paired``
+    book = front_intent.Book(tmp_path)
+    old = front_intent.Intent("i1", "move", 1, 3, 3, route="command",
+                              source=[d.key for d in six() if d.state == 1],
+                              posts=[{"state": 3, "order": "reinforce", "channel": "live", "ok": True,
+                                      "text": "ack"}])
+    book.intents, book.serial = [old], 1
+    book.save()
+    raw = json.loads((tmp_path / front_intent.FILE).read_text())
+    del raw["intents"][0]["paired"]
+    (tmp_path / front_intent.FILE).write_text(json.dumps(raw))
+    tape = Tape(Transport())
+    desk = desk_for(tmp_path, six(), tape)
+    desk.tick()
+    assert tape.events == [("steer", 1, "thin"), ("unit", 105), ("unit", 104), ("unit", 103)]
+    # the control arm's book, reopened by a session that pairs: the steering first, then the rest
+    tape2 = Tape(Transport())
+    unpaired = desk_for(tmp_path / "u", six(), tape2, pair=False)
+    unpaired.controller.budget.per_hour = 1
+    unpaired.call(MOVE)
+    unpaired.tick()
+    assert tape2.events == [("unit", 105)]
+    tape3 = Tape(Transport())
+    paired = desk_for(tmp_path / "u", six(), tape3)
+    paired.tick(1001)
+    assert tape3.events[:2] == [("steer", 1, "thin"), ("steer", 3, "reinforce")]
+    assert tape3.units() == [104, 103] and paired.book.at(1).paired is True
+    # and with the steering refused at that point, no more unit orders
+    tape4 = Tape(Transport(), refuse={"thin"})
+    (tmp_path / front_intent.FILE).write_text(json.dumps(raw))
+    refused = desk_for(tmp_path, six(), tape4)
+    assert refused.tick() == [] and tape4.units() == []
+    assert refused.book.at(1).route == "mod" and rows(tmp_path, "intent")[-1]["route"] == "mod"
+
+
+def test_540_steering_that_is_only_queued_holds_the_unit_orders_back(tmp_path):
+    tape = Tape(Transport())
+    tape.deliver = lambda order: Delivered("queued", True, text="waiting for the live channel")
+    desk = desk_for(tmp_path, six(), tape)
+    ok, text = desk.call(MOVE)
+    assert ok and "No direct unit orders" in text and "only queued" in text
+    assert desk.tick() == [] and tape.units() == []
+
+
+def test_540_steering_replaced_under_a_standing_move_stops_its_unit_orders(tmp_path):
+    divisions = [div(n, 10, org=n) for n in range(1, 7)] + [div(20, 20), div(30, 31)]
+    tape = Tape(Transport())
+    desk = desk_for(tmp_path, divisions, tape)
+    desk.controller.budget.per_hour = 2
+    desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 6})
+    desk.call({"action": "move", "state": 2, "to_state": 3, "divisions": 1})
+    desk.tick(1000)
+    # the second move is replaced by a hold: the first move's reinforce at 3 is not cleared with it
+    desk.call({"action": "hold", "state": 2})
+    assert (3, "clear") not in tape.steering()
+    desk.tick(1001)
+    assert len(desk.book.at(1).ordered) == 4 and desk.book.at(1).route == "command"
+    # the model clears the destination itself: its order stands, and the move gives no more
+    ok, text = desk.call({"action": "clear", "state": 3})
+    assert "gives no more unit orders" in text and tape.steering()[-1] == (3, "clear")
+    before = len(tape.units())
+    assert desk.tick(1002) == [] and len(tape.units()) == before
+    intent = desk.book.at(1)
+    assert intent.route == "mod" and "reinforce at state 3" in intent.route_why
+    assert rows(tmp_path, "intent")[-1]["steering"][-1] == [3, "reinforce", False]
+
+
+def test_540_an_ack_another_thread_read_first_is_still_this_orders_ack(tmp_path):
+    t = Transport()
+    t.guard = {7}
+    ch = channel(t)
+    post = ch.post
+
+    def post_then_steal(recipe):                   # the clock's post_wait polls the same channel
+        seq = post(recipe)
+        assert ch.deliver()                        # ... and took the line before our ack() looked
+        return seq
+
+    ch.post = post_then_steal
+    route = tactical.command_route(lambda: ch, wait_s=0.0)
+    got = route(tactical.as_order(tactical.UnitOrder("7:51", 31, tactical.REDEPLOY)))
+    assert got.guard and not got.pending and not got.ok
+    got = route(tactical.as_order(tactical.UnitOrder("8:51", 31, tactical.REDEPLOY)))
+    assert got.ok and not got.pending
+
+
+def test_540_an_emptied_source_reads_zero_and_the_divisions_that_left_are_not_back():
+    layer = Layer()
+    intent = _intent(divisions=3, ordered=["1:51", "2:51", "3:51"], source=["1:51", "2:51", "3:51"])
+    start = [div(1, 12), div(2, 12), div(3, 12), div(8, 21)]
+    left = [div(1, 20), div(2, 20), div(3, 31), div(8, 21)]          # 20 borders state 1
+    rep = move_eval.report([intent], [move_eval.Save("a", "1941-06-22", start),
+                                      move_eval.Save("b", "1941-07-06", left)], layer)
+    last = rep["intents"][0]["readings"][-1]
+    assert (last["at_source"], last["at_destination"]) == (0, 1)
+    assert (last["arrived"], last["sent_back"], last["on_the_way"]) == (1, 0, 2)
+    # the reading the controller names a front by would have called the two in transit back
+    assert tactical.outcomes(intent, left, layer)["sent_back"] == 2
+
+
+def test_540_compare_never_pairs_the_baseline_with_a_later_reading_nor_uses_one_twice():
+    def run(label, days):
+        return {"label": label, "intents": [{
+            "intent": "i1", "words": "w", "action": "move", "state": 1, "to_state": 3, "asked": 4,
+            "ordered": 4, "route": "command", "paired": True, "steering": [],
+            "readings": [{"save": f"d{d}", "date": None, "days": d, "at_source": 0,
+                          "at_destination": 0, "at_source_change": 0, "at_destination_change": 0}
+                         for d in days]}]}
+
+    cmp = move_eval.compare(run("a", [0.0, 1.0, 14.0]), run("b", [1.9, 14.0, 15.5]))
+    got = [(m["a"] and m["a"]["save"], m["b"] and m["b"]["save"]) for m in cmp["intents"][0]["moments"]]
+    assert got == [("d0.0", None), ("d1.0", "d1.9"), ("d14.0", "d14.0"), (None, "d15.5")]
+    assert "no reading" in move_eval.render_compare(cmp)
+
+
+def test_540_a_probe_file_made_again_is_read_from_its_start(tmp_path, monkeypatch):
+    from hoi4_harness import responder as R
+
+    r = _live_responder(tmp_path, monkeypatch, Tape(Transport()), six())
+    probe = r.run_dir / R.FRONT_PROBE_FILE
+    probe.write_text(json.dumps({"id": "a", "front_intent": {"action": "hold", "state": 4}}) + "\n"
+                     + json.dumps({"id": "b", "front_intent": {"action": "list"}}) + "\n")
+    assert len(r.front_probe()) == 2
+    probe.write_text(json.dumps({"id": "c", "front_intent": {"action": "list"}}) + "\n")
+    assert [a["id"] for a in r.front_probe()] == ["c"]

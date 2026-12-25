@@ -6,8 +6,7 @@ session of 2026-12-25, docs/front-intent.md). So the measure is the saves. For a
 intents (``front_intents.json``) and two or more saves of the same game, ``report`` gives, per
 intent and per save:
 
-* how many of the country's divisions stand at the source and at the destination
-  (``tactical.standing_at``, the reading the controller itself picks its divisions from);
+* how many of the country's divisions stand in the source state and in the destination state;
 * what became of the divisions the intent ordered (``tactical.outcomes``): arrived, on the way,
   back at the source, gone;
 * the game days since the intent was given, or since the first save when the intent carries no
@@ -29,8 +28,9 @@ from dataclasses import dataclass
 from . import tactical
 
 #: Two readings are the same moment of two runs when their days since the intent differ by at
-#: most this (a save lands on the autosave's day, not on the hour asked for).
-SAME_DAY_SLACK = 2
+#: most this. It is below the gap between the readings that matter (the intent's day and the
+#: day after), so a baseline is never paired with a reading after the move.
+SAME_DAY_SLACK = 0.9
 
 
 @dataclass
@@ -55,11 +55,14 @@ def _days(since: int | None, date) -> float | None:
     return round((now - since) / 24, 1)
 
 
-def count_at(divisions: Iterable, state: int | None, layer=None) -> int | None:
-    """The divisions on the front at ``state`` (None without a state)."""
+def count_at(divisions: Iterable, state: int | None) -> int | None:
+    """The divisions standing in ``state`` (None without a state). By the state alone, at the
+    source as at the destination: ``tactical.standing_at`` turns to the neighbouring provinces
+    when a state is empty, and a source that a move has emptied would then count the very
+    divisions that left it."""
     if state is None:
         return None
-    return len(tactical.standing_at(divisions, state, layer))
+    return sum(1 for d in divisions if d.state == int(state))
 
 
 def reading(intent, save: Save, layer=None, since: int | None = None) -> dict:
@@ -67,14 +70,11 @@ def reading(intent, save: Save, layer=None, since: int | None = None) -> dict:
     divisions = list(save.divisions)
     out = {
         "save": save.name, "date": save.date, "days": _days(since, save.date),
-        "at_source": count_at(divisions, intent.state, layer),
-        # the destination is counted by the state the divisions stand in, as outcomes counts
-        # an arrival: its neighbours' divisions are not there yet
-        "at_destination": (sum(1 for d in divisions if d.state == int(intent.to_state))
-                           if intent.to_state is not None else None),
+        "at_source": count_at(divisions, intent.state),
+        "at_destination": count_at(divisions, intent.to_state),
     }
     if intent.ordered:
-        out.update(tactical.outcomes(intent, divisions, layer))
+        out.update(tactical.outcomes(intent, divisions, layer, by_state=True))
     return out
 
 
@@ -120,19 +120,23 @@ def _same(a: dict, b: dict) -> bool:
 
 def _pairs(mine: list[dict], theirs: list[dict]) -> list[tuple[dict, dict | None]]:
     """Each reading of ``mine`` with the reading of ``theirs`` taken at the same moment: the
-    nearest in days since the intent within SAME_DAY_SLACK, else the one in the same position
-    when neither run has days; None when there is none."""
-    out = []
+    nearest in days since the intent within SAME_DAY_SLACK that no earlier reading took, else
+    the one in the same position when neither run has days; None when there is none. A reading
+    of ``theirs`` nobody took comes last, with None for ``mine``."""
+    out, used = [], set()
     for i, row in enumerate(mine):
         match = None
         if row["days"] is not None:
-            near = [r for r in theirs if r["days"] is not None
+            near = [j for j, r in enumerate(theirs) if j not in used and r["days"] is not None
                     and abs(r["days"] - row["days"]) <= SAME_DAY_SLACK]
             if near:
-                match = min(near, key=lambda r: abs(r["days"] - row["days"]))
-        elif i < len(theirs) and theirs[i]["days"] is None:
-            match = theirs[i]
-        out.append((row, match))
+                match = min(near, key=lambda j: abs(theirs[j]["days"] - row["days"]))
+        elif i < len(theirs) and i not in used and theirs[i]["days"] is None:
+            match = i
+        if match is not None:
+            used.add(match)
+        out.append((row, theirs[match] if match is not None else None))
+    out += [(None, r) for j, r in enumerate(theirs) if j not in used]
     return out
 
 
@@ -141,7 +145,7 @@ def compare(a: dict, b: dict) -> dict:
     Per moment: the arrived, back-at-the-source and on-the-way counts of each run, and the
     change at the source and at the destination since each run's first save. An intent only one
     run has is listed under ``unmatched``; a reading with no partner within SAME_DAY_SLACK days
-    is listed with ``b`` empty, never matched to a later one."""
+    is listed with the other side empty, and no reading is used twice."""
     out = {"a": a.get("label") or "a", "b": b.get("label") or "b", "intents": [], "unmatched": []}
     left = list(b["intents"])
     for mine in a["intents"]:
@@ -152,7 +156,7 @@ def compare(a: dict, b: dict) -> dict:
         left.remove(theirs)
         moments = []
         for row, other in _pairs(mine["readings"], theirs["readings"]):
-            moments.append({"days": row["days"], "a": _brief(row), "b": _brief(other)})
+            moments.append({"days": (row or other)["days"], "a": _brief(row), "b": _brief(other)})
         out["intents"].append({
             "words": mine["words"],
             "a": {k: mine[k] for k in ("intent", "ordered", "route", "paired", "steering")},

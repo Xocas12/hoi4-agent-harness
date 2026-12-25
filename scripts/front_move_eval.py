@@ -40,6 +40,8 @@ from hoi4_harness.micro import move_eval  # noqa: E402
 
 def read_save(path: Path, tag: str, layer) -> move_eval.Save:
     seen = world.read_world(path, tag, layer=layer)
+    if tag not in seen.countries:
+        raise SystemExit(f"{path.name} has no country {tag}")
     return move_eval.Save(path.name, seen.date, list(seen.countries[tag].divisions))
 
 
@@ -50,14 +52,20 @@ def state(run_dir: Path, args: dict, wait_s: float, *, out=print, sleep=time.sle
 
     front_intent.parse(args)                # a malformed call is refused here, before the file
     ident = uuid.uuid4().hex[:8]
-    run_dir.mkdir(parents=True, exist_ok=True)
+    if not run_dir.is_dir():
+        out(f"{run_dir} is not a folder: give the country's responder run folder "
+            "(<session>/<tag in lower case>)")
+        return 2
     with (run_dir / FRONT_PROBE_FILE).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"id": ident, "front_intent": args}) + "\n")
     answers, end = run_dir / FRONT_PROBE_OUT, clock() + wait_s
     while True:
         if answers.is_file():
             for line in answers.read_text(encoding="utf-8").splitlines():
-                row = json.loads(line)
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue                # a line still being written
                 if row.get("id") == ident:
                     out(row["text"])
                     return 0 if row.get("ok") else 1

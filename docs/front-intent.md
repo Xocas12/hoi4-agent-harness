@@ -77,11 +77,19 @@ and before its first unit command:
 | move N from A to B | `thin` at A, `reinforce` at B | N unit commands |
 | pull_back from A to B | `withdraw` at A | its unit commands |
 
-If a steering post is not taken (the live channel sends it to the plan, the game's guard refuses
-it), the intent gives no unit orders at all: it stays on the mod route, and the `intent` row in
+If a steering post is not in the game (the live channel sends it to the plan, the game's guard
+refuses it, or it is only queued while the channel is not ready), the intent gives no unit
+orders at all: it stays on the mod route, and the `intent` row in
 `micro_decisions.jsonl` says which post was lost (`route_why`, and `steering` with each post and
 whether it was taken). A posture already standing at a move's destination counts as its steering
 there.
+
+The rule is asked again before every pass of the controller, so a book written before it (a
+move with no `thin`) or left by the control arm gets its steering before any more unit orders.
+A state carries one order, so a later order of the model's on a state a standing move steers (a
+`clear` at its destination, a second move out of it) replaces that steering: the newer order
+stands, and the older move gives no more unit orders and says so. Replacing or clearing one
+intent does not clear a flag another standing move or pull back relies on.
 
 The command route is used when a command route was given for `fronts`, the DLL is in the game
 and ready, the redeployment's layout is confirmed, a fresh save names divisions at the source,
@@ -167,15 +175,21 @@ restarted responder states nothing twice.
 Per arm, in the rig (a throwaway observer game, never a rehearsal that is running):
 
 1. Start from the same text save both times, with the country run by the game's AI and at least
-   15 of its divisions in one rear state A, and a second state B it holds on another front:
+   15 of its divisions in one rear state A, and a second state B it holds on another front.
+   Give each arm its own runs folder: the session folder is named for the matchup, so two arms
+   under one folder share `front_intents.json`, and the second arm's move would be answered
+   "that intent already stands" and post nothing.
    `hoi4-harness play-ai --me HAI --ai ENG --clock harness --live-channel --command-dll <dll>
-   --command-route fronts` (the second arm: `fronts-unpaired`). Wait for the responder's line
+   --command-route fronts --runs <folder>/paired` (the second arm: `fronts-unpaired` and
+   `--runs <folder>/unpaired`). `<session>` below is `<that runs folder>/play-hai-vs-eng`. Wait for the responder's line
    `front intents ENG: unit orders go through the command route, beside the mod steering`
    (the second arm: `WITHOUT the mod steering`) and for `command channel: attached to PID`.
 2. Take a named save, `<arm>-0`. Within the first game day:
    `python scripts/front_move_eval.py state --run-dir <session>/eng move state=A to_state=B divisions=15`.
    The answer must say `15 are ordered directly`. If it says `No direct unit orders (...)`, the
-   reason is in the brackets and the arm has not started: fix that first.
+   reason is in the brackets and the arm has not started: fix that first ("no fresh save" means
+   the responder has not read a save within 10 game days of the game's date yet). If it says
+   `that intent already stands`, the run folder is not a fresh one.
 3. Check `<session>/eng/micro_decisions.jsonl`: the `intent` row has `route: command`, `paired:
    true` and `steering: [[A, "thin", true], [B, "reinforce", true]]` (the control arm: `paired:
    false`, `steering: []`); then 10 `posted` rows in the first game hour, a `deferred` row, 5 in
@@ -187,8 +201,11 @@ Per arm, in the rig (a throwaway observer game, never a rehearsal that is runnin
 
 Then `python scripts/front_move_eval.py compare paired.json unpaired.json --out compare.md`.
 Per moment it gives, for each arm, how many of the ordered divisions are at the destination and
-how many are back at the source, and the change in the country's division count at the source
-and at the destination since the first save. The numbers go here whichever way they come out.
+how many are back at the source, and the change in the country's division count in the source
+state and in the destination state since the first save. Readings are paired when their days
+since the intent differ by less than a day, so take the saves of both arms at the same game
+dates; a reading with no partner is shown alone. `report` reads the intents standing in the
+book when it runs: one that was replaced or cleared since is not in it. The numbers go here whichever way they come out.
 A third arm with no `--command-route` at all (the mod route alone) says what the steering does
 without any unit order; `report` counts the source and the destination for it too.
 
