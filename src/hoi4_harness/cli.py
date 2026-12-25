@@ -1218,6 +1218,8 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         return SimpleNamespace(plan=None, tool=game_clock.ClockTool(game, tag, folder, log=say),
                                sweep=sweeper.sweep, desk=lambda mark=None: None, game=game)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
+    if mode == game_clock.PAUSE:
+        game_clock.quick_threads()         # the pause is posted between this process's other work
     plan = game_clock.ClockHold(game, f"{name}-plan", folder, mode=mode, log=say)
     return SimpleNamespace(
         plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep, game=game,
