@@ -119,3 +119,34 @@ def test_474_negative_no_generic_post_without_the_session_tail():
     data = build(COMMANDS, ai_assert=b"some other assert")
     r = cmdmap.post_recipe(data)
     assert r["generic_post"] is None
+
+
+def test_479_post_recipe_finds_the_local_user_getter_before_a_constructor():
+    """Every command constructor takes the sender's name; the recipe finds how the UI reads it (the
+    game-state global and the getter) from a site that then calls a command constructor."""
+    data = build(COMMANDS, sizes={"CMoveCommand": 0x40}, local_user="CPauseGame")
+    u = cmdmap.post_recipe(data)["local_user"]
+    assert u is not None and u["prologue"].startswith("405348")
+    img = cmdmap.read_image(data)
+    assert img.is_func(u["rva"]) and img.off(u["game_global_rva"]) is not None
+
+
+def test_479_negative_no_local_user_without_a_constructor_call():
+    """The same getter shape followed by a call to something that is not a command constructor is
+    not taken: the recipe says None rather than baking a wrong function into the DLL."""
+    data = build(COMMANDS, sizes={"CMoveCommand": 0x40}, local_user="CPauseGame",
+                 local_user_ctor=False)
+    assert cmdmap.post_recipe(data)["local_user"] is None
+
+
+def test_479_post_recipe_finds_the_commands_own_validity_slot():
+    """The DLL asks each command whether it is valid before posting, through the same vtable slot
+    the AI wrapper calls; the recipe reads that slot from the wrapper's body."""
+    from cmdmap_helpers import VALID_OFFSET
+    r = cmdmap.post_recipe(build(COMMANDS))
+    assert r["generic_post"]["valid_vtable_offset"] == VALID_OFFSET
+
+
+def test_479_negative_no_validity_slot_when_the_wrapper_does_not_ask():
+    r = cmdmap.post_recipe(build(COMMANDS, valid_call=False))
+    assert r["generic_post"] is not None and r["generic_post"]["valid_vtable_offset"] is None

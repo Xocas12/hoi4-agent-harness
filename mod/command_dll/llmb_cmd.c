@@ -3,16 +3,30 @@
  * Loaded into a running hoi4.exe from a folder OUTSIDE the install (never the game folder). It
  * does nothing until a message arrives on its pipe, and nothing at all if the image it was built
  * for does not match the one it is loaded into. Its one job: on the game's own render thread,
- * build a CCommand from a baked recipe and hand it to the game's generic post function - exactly
- * what the UI and the game's AI do - so the order is charged and validated by the engine, with no
- * console, click or keypress.
+ * build a CCommand from a recipe and hand it to the session's post function - exactly what the UI
+ * does - so the order is charged and validated by the engine, with no console, click or keypress.
  *
  * It verifies, at load, every address and byte signature in signatures.h (generated from the
  * executable by hoi4_harness.cmdmap, read-only). On ANY mismatch it writes the reason to its log
  * and never touches the game. The person is playing another country; this is single-player only.
  *
- * Runtime behaviour (the Present hook, the command construction, the ack timing) is proven only by
- * the rig probes P2/P3; this file is built offline and its compile is all that is checked here.
+ * What the rig showed (P2, 1.20.2.1): every command constructor takes the sending user's name as a
+ * `const std::string &` (CPauseGame copies it into its own fields at +0x28), and the UI posts
+ * with `session_post(sink, command, false)` where sink = (*singleton)->vtbl[sink_off](). The
+ * generic AI wrapper is NOT used: it dereferences a posting-country reference the DLL does not
+ * have. A recipe therefore says, per argument, whether it is an immediate value, the local user's
+ * name, or a pointer into the recipe's own blob (a small struct the constructor reads by reference).
+ *
+ * Before posting, the DLL asks the command itself whether it is valid - the virtual the game's AI
+ * wrapper calls (vtable +LLMB_VALID_VTABLE_OFFSET), e.g. "the production line exists and amount >=
+ * -1". A command that says no is destroyed, not posted, and acked `posted=0|guard=1`: the engine
+ * refused it, not the harness. (Posted anyway, such a command is dropped by the session too.)
+ *
+ * Factory mode (flags bit 1): every command class has a zero-argument factory the network layer
+ * uses to make an empty object before reading its fields. ctor_rva then names that factory, and the
+ * blob holds up to eight field writes (uint16 offset, uint8 width 1/2/4, pad, uint32 value) - the
+ * same fields a received command would carry. This reaches commands whose constructor takes more
+ * than four arguments or live objects (CSelectEventOptionCommand, CPassPeaceConferenceCommand).
  */
 #include <windows.h>
 #include <d3d11.h>
@@ -21,14 +35,20 @@
 #include <stdio.h>
 #include "signatures.h"
 
-/* --- the game functions we call, by the ABI the command map read off the executable ------------ */
-typedef void *(*opnew_t)(uint32_t size);              /* operator new: rcx=size -> ptr            */
-typedef void (*generic_post_t)(void *command);        /* post this command as the AI would (rcx)  */
+/* --- the game functions we call, by the ABI read off the executable ---------------------------- */
+typedef void *(*opnew_t)(uint64_t size);                         /* rcx=size -> ptr               */
+typedef void *(*get_sink_t)(void *singleton);                    /* (*singleton)->vtbl[off]()      */
+typedef uint8_t (*session_post_t)(void *sink, void *cmd, uint8_t forced);
+typedef void *(*local_user_t)(void *game);                       /* -> user record; name at +0x40 */
+typedef uint8_t (*valid_t)(void *cmd, uint8_t unused);           /* the command's own check     */
+typedef void (*dtor_t)(void *cmd, uint32_t free_it);             /* vtable slot 0               */
+typedef void *(*factory_t)(void);
 
-static HINSTANCE g_self;   /* our own module, for our folder */
-static HMODULE g_base;          /* the loaded hoi4.exe image base                                  */
+static HINSTANCE g_self;        /* our own module, for our folder */
+static HMODULE g_base;          /* the loaded hoi4.exe image base */
 static FILE   *g_log;
-static volatile LONG g_ready;   /* 1 once signatures matched and the hook is in                    */
+static volatile LONG g_ready;   /* 1 once the Present hook has run at least once */
+static uint32_t g_text_lo, g_text_hi;
 
 #define RVA(x) ((void *)((uintptr_t)g_base + (uintptr_t)(x)))
 
@@ -52,53 +72,166 @@ static int signatures_match(void) {
         logf("PE timestamp: want %u, got %u", LLMB_PE_TIMESTAMP, nt->FileHeader.TimeDateStamp);
         return 0;
     }
-    return sig_ok(LLMB_GENERIC_POST_RVA, LLMB_GENERIC_POST_SIG, sizeof LLMB_GENERIC_POST_SIG,
-                  "generic_post")
-        && sig_ok(LLMB_SESSION_POST_RVA, LLMB_SESSION_POST_SIG, sizeof LLMB_SESSION_POST_SIG,
+    const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++, s++)
+        if (memcmp(s->Name, ".text", 6) == 0) {
+            g_text_lo = s->VirtualAddress; g_text_hi = s->VirtualAddress + s->Misc.VirtualSize;
+        }
+    return sig_ok(LLMB_SESSION_POST_RVA, LLMB_SESSION_POST_SIG, sizeof LLMB_SESSION_POST_SIG,
                   "session_post")
         && sig_ok(LLMB_OPERATOR_NEW_RVA, LLMB_OPERATOR_NEW_SIG, sizeof LLMB_OPERATOR_NEW_SIG,
-                  "operator_new");
+                  "operator_new")
+        && sig_ok(LLMB_LOCAL_USER_RVA, LLMB_LOCAL_USER_SIG, sizeof LLMB_LOCAL_USER_SIG,
+                  "local_user");
 }
 
-/* Build a command from a recipe and post it. Runs ONLY on the render thread (from the hook). The
- * recipe's ctor is called with the already-allocated object in rcx and up to four POD arguments the
- * pipe carried; which arguments a command needs is per-kind work verified in the rig. */
-typedef struct { uint32_t ctor_rva, size; uint64_t arg[4]; uint32_t argc; } recipe_t;
-_Static_assert(sizeof(recipe_t) == 48, "recipe_t must match cmdchannel._RECIPE (48 bytes)");
+/* --- the recipe the pipe carries (cmdchannel._RECIPE, 128 bytes) -------------------------------- */
+enum { ARG_IMM = 0, ARG_USER = 1, ARG_BLOB = 2 };
+enum { FLAG_FORCED = 1, FLAG_FACTORY = 2 };
+#define RECIPE_MAGIC 0x324d4c4cu   /* "LLM2" */
+typedef struct {
+    uint32_t magic, seq, ctor_rva, size, argc, flags;
+    uint8_t kind[4];
+    uint32_t pad;
+    uint64_t arg[4];
+    uint8_t blob[64];
+} recipe_t;
+_Static_assert(sizeof(recipe_t) == 128, "recipe_t must match cmdchannel._RECIPE (128 bytes)");
 
-static void post_command(const recipe_t *r) {
-    opnew_t opnew = (opnew_t)RVA(LLMB_OPERATOR_NEW_RVA);
-    void *obj = opnew(r->size);
-    if (!obj) { logf("operator_new returned null for size %u", r->size); return; }
-    /* ctor(obj, arg0, arg1, arg2, arg3) - Microsoft x64: rcx=obj, rdx/r8/r9 then stack. */
-    typedef void (*ctor4_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t);
-    ((ctor4_t)RVA(r->ctor_rva))(obj, r->arg[0], r->arg[1], r->arg[2], r->arg[3]);
-    ((generic_post_t)RVA(LLMB_GENERIC_POST_RVA))(obj);
-    logf("LLMB|v5|dll|ack|ctor=0x%x", r->ctor_rva);
+/* The local user's name, as the UI reads it: local_user(*game)+0x40, an MSVC std::string. */
+static const void *local_user_name(void) {
+    void *game = *(void **)RVA(LLMB_GAME_GLOBAL_RVA);
+    if (!game) return NULL;
+    const char *user = ((local_user_t)RVA(LLMB_LOCAL_USER_RVA))(game);
+    return user ? user + 0x40 : NULL;
+}
+
+/* The command sink, or NULL in the menu / on a loading screen (Present runs there too). */
+static void *command_sink(void) {
+    if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) return NULL;
+    void *singleton = *(void **)RVA(LLMB_SINK_SINGLETON_RVA);
+    if (!singleton) return NULL;
+    return (*(get_sink_t **)singleton)[LLMB_SINK_VTABLE_OFFSET / 8](singleton);
+}
+
+/* Apply factory-mode field writes; 0 when one is out of bounds. */
+static int apply_fields(void *obj, const recipe_t *r) {
+    for (int i = 0; i < 8; i++) {
+        const uint8_t *e = r->blob + 8 * i;
+        uint16_t off = (uint16_t)(e[0] | e[1] << 8); uint8_t w = e[2];
+        uint32_t v; memcpy(&v, e + 4, 4);
+        if (w == 0) continue;
+        if ((w != 1 && w != 2 && w != 4) || off < 0x28 || off + w > r->size) return 0;
+        memcpy((char *)obj + off, &v, w);
+    }
+    return 1;
+}
+
+/* r->size must be the object size the game itself allocates (cmdmap reads it from the
+ * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
+ * smaller value lets the constructor or a field write run past the allocation. */
+static void post_command(recipe_t *r) {
+    LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
+    if (r->magic != RECIPE_MAGIC || r->argc > 4 || r->size < 0x28 || r->size > 0x1000
+        || r->ctor_rva < g_text_lo || r->ctor_rva >= g_text_hi) {
+        logf("LLMB|v5|dll|refused|seq=%u|malformed recipe (magic 0x%x ctor 0x%x size %u argc %u)",
+             r->seq, r->magic, r->ctor_rva, r->size, r->argc);
+        return;
+    }
+    /* No game, no post: checked before anything is allocated. */
+    void *sink = command_sink();
+    if (!sink) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
+    void *obj;
+    if (r->flags & FLAG_FACTORY) {
+        obj = ((factory_t)RVA(r->ctor_rva))();
+        if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|factory returned null", r->seq); return; }
+        if (!apply_fields(obj, r)) {
+            (*(dtor_t **)obj)[0](obj, 1);
+            logf("LLMB|v5|dll|refused|seq=%u|field write out of bounds", r->seq);
+            return;
+        }
+    } else {
+        uint64_t a[4] = {0, 0, 0, 0};
+        for (uint32_t i = 0; i < r->argc; i++) {
+            if (r->kind[i] == ARG_IMM) a[i] = r->arg[i];
+            else if (r->kind[i] == ARG_USER) {
+                const void *name = local_user_name();
+                if (!name) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
+                a[i] = (uint64_t)(uintptr_t)name;
+            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= sizeof r->blob - 16) {
+                a[i] = (uint64_t)(uintptr_t)(r->blob + r->arg[i]);
+            } else { logf("LLMB|v5|dll|refused|seq=%u|bad arg %u", r->seq, i); return; }
+        }
+        obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
+        if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|operator_new null", r->seq); return; }
+        memset(obj, 0, r->size);
+        /* ctor(obj, a0, a1, a2, a3) - Microsoft x64: rcx=obj, rdx/r8/r9 then the stack. */
+        typedef void *(*ctor4_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t);
+        ((ctor4_t)RVA(r->ctor_rva))(obj, a[0], a[1], a[2], a[3]);
+    }
+    /* The command's own validity check, as the AI wrapper asks it; no means the engine refused. */
+    valid_t valid = (*(valid_t **)obj)[LLMB_VALID_VTABLE_OFFSET / 8];
+    if (!valid(obj, 0)) {
+        (*(dtor_t **)obj)[0](obj, 1);
+        QueryPerformanceCounter(&t1);
+        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|us=%lld", r->seq, r->ctor_rva,
+             (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart));
+        return;
+    }
+    /* The session owns the command from here: it frees a dropped one itself. */
+    uint8_t ok = ((session_post_t)RVA(LLMB_SESSION_POST_RVA))(sink, obj, (uint8_t)(r->flags & FLAG_FORCED));
+    QueryPerformanceCounter(&t1);
+    logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=%u|guard=0|us=%lld", r->seq, r->ctor_rva, ok,
+         (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart));
 }
 
 /* --- the pipe, drained on the render thread via a vtable hook of IDXGISwapChain::Present -------- */
 /* We swap one slot of the swapchain's vtable (index 8, Present) for our own, saving the original.
- * Running from the game's own Present means the command is posted on the render thread, which is the
- * thread the command queue is served on, and nothing extra is drawn. No inline patching, no
- * trampoline: a vtable swap the Steam overlay does the same way. */
+ * Running from the game's own Present means the command is posted on the thread the UI posts from,
+ * and nothing extra is drawn. No inline patching, no trampoline. A reader thread moves whole
+ * messages from the pipe into a small queue; the hook only takes from the queue. */
 
 static HANDLE g_pipe = INVALID_HANDLE_VALUE;
 typedef HRESULT (STDMETHODCALLTYPE *present_t)(IDXGISwapChain *, UINT, UINT);
 static present_t g_present_orig;
+#define QCAP 1024
+static recipe_t g_q[QCAP];
+static volatile LONG g_qhead, g_qtail;
+static CRITICAL_SECTION g_qlock;
 
-static void drain_pipe_once(void) {
-    if (g_pipe == INVALID_HANDLE_VALUE) return;
-    recipe_t r; DWORD got = 0;
-    while (PeekNamedPipe(g_pipe, NULL, 0, NULL, &got, NULL) && got >= sizeof r) {
-        if (!ReadFile(g_pipe, &r, sizeof r, &got, NULL) || got != sizeof r) break;
-        if (r.argc <= 4) post_command(&r);        /* a malformed message is dropped, not posted */
+static DWORD WINAPI pipe_thread(LPVOID unused) {
+    (void)unused;
+    for (;;) {
+        if (!ConnectNamedPipe(g_pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) {
+            DisconnectNamedPipe(g_pipe);    /* e.g. ERROR_NO_DATA: a client came and went */
+            Sleep(50); continue;
+        }
+        recipe_t r; DWORD got;
+        while (ReadFile(g_pipe, &r, sizeof r, &got, NULL) && got == sizeof r) {
+            EnterCriticalSection(&g_qlock);
+            if (g_qtail - g_qhead < QCAP) g_q[g_qtail++ % QCAP] = r;
+            else logf("LLMB|v5|dll|refused|seq=%u|queue full", r.seq);
+            LeaveCriticalSection(&g_qlock);
+        }
+        DisconnectNamedPipe(g_pipe);
+    }
+}
+
+static void drain_queue(void) {
+    for (int n = 0; n < 64; n++) {            /* at most 64 commands a frame */
+        recipe_t r;
+        EnterCriticalSection(&g_qlock);
+        int have = g_qhead < g_qtail;
+        if (have) r = g_q[g_qhead++ % QCAP];
+        LeaveCriticalSection(&g_qlock);
+        if (!have) return;
+        post_command(&r);
     }
 }
 
 static HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain *swap, UINT sync, UINT flags) {
-    InterlockedExchange(&g_ready, 1);
-    drain_pipe_once();
+    if (InterlockedExchange(&g_ready, 1) == 0) logf("LLMB|v5|dll|present|first frame");
+    drain_queue();
     return g_present_orig(swap, sync, flags);
 }
 
@@ -139,11 +272,27 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     char *slash = strrchr(path, '\\'); if (slash) strcpy(slash + 1, "llmb_cmd.log");
     g_log = fopen(path, "a");
     g_base = GetModuleHandleA(NULL);
-    if (!signatures_match()) { logf("signatures did not match; doing nothing"); return 0; }
+    if (!signatures_match()) {
+        logf("signatures did not match; doing nothing (pid %lu)", GetCurrentProcessId());
+        return 0;
+    }
+    InitializeCriticalSection(&g_qlock);
+    /* One copy per game. A second copy's throwaway swapchain makes the Steam overlay re-hook
+     * Present over the first copy's hook, and the two then call each other until the stack
+     * overflows (rig 2026-12-25, crash hoi4_20261225_071314). So a second copy does nothing. */
+    char name[64]; snprintf(name, sizeof name, "Local\\llmb-cmd-%lu", GetCurrentProcessId());
+    HANDLE once = CreateMutexA(NULL, FALSE, name);
+    if (!once || GetLastError() == ERROR_ALREADY_EXISTS) {
+        logf("llmb_cmd is already loaded in this game; doing nothing (pid %lu)", GetCurrentProcessId());
+        return 0;
+    }
     char pipe[64]; snprintf(pipe, sizeof pipe, "\\\\.\\pipe\\llmb-cmd-%lu", GetCurrentProcessId());
-    g_pipe = CreateNamedPipeA(pipe, PIPE_ACCESS_INBOUND, PIPE_TYPE_MESSAGE | PIPE_WAIT, 1,
-                              0, 65536, 0, NULL);
+    g_pipe = CreateNamedPipeA(pipe, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                              PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT
+                              | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 65536, 0, NULL);
+    if (g_pipe == INVALID_HANDLE_VALUE) { logf("could not create %s; doing nothing", pipe); return 0; }
     if (install_present_hook()) { logf("could not install the present hook; doing nothing"); return 0; }
+    CreateThread(NULL, 0, pipe_thread, NULL, 0, NULL);
     logf("llmb_cmd ready: signatures matched, pipe %s", pipe);
     return 0;
 }

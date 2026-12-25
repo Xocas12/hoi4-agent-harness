@@ -273,11 +273,15 @@ _MOV_RCX_RIP = bytes.fromhex("488b0d")        # mov rcx, [rip+disp32]
 _MOV_RAX_RCX = bytes.fromhex("488b01")        # mov rax, [rcx]
 _CALL_RAX_OFF = bytes.fromhex("ff90")         # call qword ptr [rax+disp32]
 _MOV_ECX_IMM = 0xB9                           # mov ecx, imm32  (operator new's byte count)
+#: xor edx, edx; mov rcx, rbx; call [rax+disp8] - the command's own validity check, which the AI
+#: wrapper asks before posting (a command that says no is destroyed, not posted).
+_VALID_CALL = bytes.fromhex("33d2488bcbff50")
 
 
 def _find_generic_post(img: Image, ai_funcs: list[int], session_post: int | None) -> dict | None:
     """The AI post function whose body loads a singleton and tail-calls ``session_post``. Returns the
-    function, the singleton's data RVA and the sink vtable offset the call uses."""
+    function, the singleton's data RVA, the sink vtable offset the call uses, and the vtable offset of
+    the command's own validity check it calls first (``None`` when that call is not found)."""
     tva, tvs, tro, trs = img.sections[".text"]
     for start in ai_funcs:
         fn = img.func_of(start)
@@ -296,9 +300,11 @@ def _find_generic_post(img: Image, ai_funcs: list[int], session_post: int | None
                     if body[j] == 0xE8:
                         target = b + j + 5 + struct.unpack_from("<i", body, j + 5 - 4)[0]
                         if target == session_post:
+                            v = body.find(_VALID_CALL)
                             return {"rva": b, "end": e,
                                     "prologue": bytes(img.data[img.off(b):img.off(b) + 24]).hex(),
-                                    "singleton_rva": singleton, "sink_vtable_offset": off}
+                                    "singleton_rva": singleton, "sink_vtable_offset": off,
+                                    "valid_vtable_offset": body[v + 7] if v != -1 else None}
             i = body.find(_MOV_RCX_RIP, i + 1)
     return None
 
@@ -340,11 +346,36 @@ def _command_recipe(img: Image, ctor: int, opnew: int, text: bytes, tva: int) ->
     return None
 
 
+_LOCAL_USER = re.compile(rb"\x48\x8b\x0d(....)\xe8(....)\x48\x8d\x50\x40", re.S)
+
+
+def _local_user(img: Image, text: bytes, tva: int, ctors: set[int]) -> dict | None:
+    """How the UI reads the local user's name before it builds a command: ``mov rcx, [rip+game];
+    call local_user; lea rdx, [rax+0x40]`` and, within 32 bytes, a call to a command constructor
+    (rdx is the constructor's ``const std::string &`` sender). The most common (global, function)
+    pair at such sites; ``None`` when there is none."""
+    tally: dict[tuple[int, int], int] = {}
+    for m in _LOCAL_USER.finditer(text):
+        i = m.start()
+        nxt = text.find(b"\xe8", i + 16, i + 48)
+        if nxt == -1 or tva + nxt + 5 + struct.unpack_from("<i", text, nxt + 1)[0] not in ctors:
+            continue
+        g = tva + i + 7 + struct.unpack("<i", m.group(1))[0]
+        f = tva + i + 12 + struct.unpack("<i", m.group(2))[0]
+        tally[(g, f)] = tally.get((g, f), 0) + 1
+    if not tally:
+        return None
+    (g, f), _n = max(tally.items(), key=lambda kv: kv[1])
+    o = img.off(f)
+    return {"game_global_rva": g, "rva": f, "prologue": bytes(img.data[o:o + 24]).hex()}
+
+
 def post_recipe(data: bytes, commands: tuple[str, ...] = ()) -> dict:
     """What the command DLL bakes to build and post a command, from the file, read-only: the generic
     post function (with the command-sink singleton and its vtable offset), the session post function,
-    operator new, and for each name in ``commands`` its constructor and object size. Raises
-    NotAnImage for non-PE bytes; a value that could not be found is ``None``."""
+    operator new, the local user's name getter (``local_user``), and for each name in ``commands``
+    its constructor and object size. Raises NotAnImage for non-PE bytes; a value that could not be
+    found is ``None``."""
     img = read_image(data)
     full = command_map(data)
     session = full["post"]["session"][0]["rva"] if full["post"]["session"] else None
@@ -365,8 +396,10 @@ def post_recipe(data: bytes, commands: tuple[str, ...] = ()) -> dict:
             if rec:
                 break
         recipes[name] = rec
+    ctors = {b for bs in all_builders.values() for b in bs}
     return {
         "image": full["image"],
+        "local_user": _local_user(img, text, tva, ctors),
         "generic_post": generic,
         "session_post": full["post"]["session"][0] if full["post"]["session"] else None,
         "operator_new": opnew,
