@@ -43,7 +43,13 @@ DESIGN_TRIES = 3
 
 
 class NotNow(RuntimeError):
-    """The command route cannot carry this order now; the mod route's delivery stands alone."""
+    """The command route cannot carry this order now; the mod route's delivery stands alone.
+    ``later``: the cause passes (no game loaded yet, no frame drawn), so the route keeps the
+    target and carries it at its next chance (:meth:`ProductionRoute.retry`)."""
+
+    def __init__(self, why: str, later: bool = False):
+        super().__init__(why)
+        self.later = later
 
 
 @dataclass(frozen=True)
@@ -160,6 +166,9 @@ class ProductionRoute:
         self._industry = None
         self._lines: list[Line] = []
         self._read_at: float | None = None
+        #: target -> factories asked for while the game could not take a command (it was at the
+        #: menu, loading, or the DLL was not in it yet): carried by :meth:`retry`.
+        self.pending: dict[str, int] = {}
 
     # --- the game ---------------------------------------------------------------------------------
 
@@ -169,16 +178,16 @@ class ProductionRoute:
             raise NotNow(f"{missing[0]}'s layout is not confirmed for this game build")
         channel = self.channel()
         if channel is None:
-            raise NotNow("the command DLL is not in the game")
+            raise NotNow("the command DLL is not in the game", later=True)
         return channel
 
     def _post(self, channel, name: str, **values):
         recipe = cmdchannel.recipe_for(name, layouts=self.layouts, **values)
         ack = channel.post_wait(recipe, self.ack_s)
         if ack is None:
-            raise NotNow(f"{name}: no answer from the command DLL")
-        if ack.refused:
-            raise NotNow(f"{name}: the command DLL refused it ({ack.refused})")
+            raise NotNow(f"{name}: no answer from the command DLL", later=True)
+        if ack.refused:                                 # "no game yet": the menu or a loading screen
+            raise NotNow(f"{name}: the command DLL refused it ({ack.refused})", later=True)
         return ack
 
     def _stamp(self):
@@ -206,7 +215,7 @@ class ProductionRoute:
                 break
             last = stamp
         else:
-            raise NotNow("the game did not write the save that was asked for")
+            raise NotNow("the game did not write the save that was asked for", later=True)
         text = self.autosave.read_text(encoding="utf-8", errors="replace")
         industry = save.read(text, self.tag)
         if industry.production is None:
@@ -271,6 +280,31 @@ class ProductionRoute:
             return new[-1]
         return None
 
+    def retry(self) -> list[str]:
+        """Carry the targets that had to wait (``pending``). What was done, per target; a target
+        that still cannot be carried stays, one the engine refuses is dropped."""
+        out = []
+        for target, want in list(self.pending.items()):
+            try:
+                done, refused = self._carry(target, want)
+            except NotNow as exc:
+                if not exc.later:
+                    del self.pending[target]
+                    self._log(f"production {self.tag}: {target} -> {want} given up: {exc}")
+                break                                   # the same cause holds for the rest
+            except Exception as exc:  # noqa: BLE001
+                del self.pending[target]
+                self._read_at = None
+                self._log(f"production {self.tag}: {target} -> {want} failed: {type(exc).__name__}: {exc}")
+                continue
+            del self.pending[target]
+            if refused:
+                self._read_at = None
+            what = "; ".join(done) if done else f"the lines already ask for {want}"
+            out.append(f"{target} -> {want}: {what}")
+            self._log(f"production {self.tag}: {out[-1]} (carried late)")
+        return out
+
     def __call__(self, order: dict):
         from .baked import Delivered
 
@@ -283,10 +317,17 @@ class ProductionRoute:
             if kind == production.HULL or target in production.SHIP_TYPES or target == "convoy":
                 raise NotNow("ship and convoy lines are not carried by the command route")
             want = 0 if args.get("clear") else int(args.get("factories"))
-            done, refused = self._carry(target, want)
+            self.pending.pop(target, None)
+            try:
+                done, refused = self._carry(target, want)
+            except NotNow as exc:
+                if exc.later:
+                    self.pending[target] = want
+                raise
         except NotNow as exc:
             self._log(f"production {self.tag}: command route not used: {exc}")
-            return replace(got, text=f"{got.text} (the lines were not edited: {exc})")
+            later = "; they are edited once the game takes commands" if exc.later else ""
+            return replace(got, text=f"{got.text} (the lines were not edited: {exc}{later})")
         except Exception as exc:  # noqa: BLE001 - the mod route's delivery stands
             self._read_at = None
             self._log(f"production {self.tag}: command route failed: {type(exc).__name__}: {exc}")

@@ -363,3 +363,92 @@ def test_502_play_ai_hands_the_flag_to_each_responder():
     assert "command_route" in inspect.signature(play_session.Session.__init__).parameters
     text = inspect.getsource(play_session.Session)
     assert '["--command-route", self.command_route] if self.command_route else []' in text
+
+
+# --- the DLL is not loaded into a game that is still starting (the crash this route found) -------
+
+class _Fresh:
+    """A transport over a game with no DLL in it: it counts the loads."""
+
+    def __init__(self):
+        self.injected, self.matched = 0, None
+
+    def inject(self, dll):
+        self.injected += 1
+        self.matched = True
+
+    def attach(self):
+        pass
+
+    def signatures_matched(self):
+        return self.matched
+
+    def send(self, message):
+        raise OSError("no such pipe")
+
+    def acks(self):
+        return []
+
+
+def test_502_the_dll_is_not_loaded_while_the_game_is_starting():
+    game = _Fresh()
+    with pytest.raises(cmdchannel.NotReady, match="started 3 s ago"):
+        cmdchannel.connect(7, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=game,
+                           starting_fn=lambda pid: "the game started 3 s ago; the DLL is loaded after 60 s")
+    assert game.injected == 0
+    # the control: the same game once it has settled
+    assert cmdchannel.connect(7, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=game,
+                              starting_fn=lambda pid: None).ready()
+    assert game.injected == 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="reads a Windows process's start time and windows")
+def test_502_a_process_just_started_counts_as_starting():
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+    try:
+        assert "s ago" in cmdchannel.starting(child.pid)
+        assert cmdchannel.starting(child.pid, settle_s=0.0) == "the game has no window yet"
+    finally:
+        child.kill()
+    assert cmdchannel.starting(os.getpid(), settle_s=10 ** 9).startswith("the game started")
+
+
+# --- an answer given before the game could take commands ------------------------------------------
+
+def test_502_a_target_asked_at_the_menu_is_carried_when_the_game_takes_commands(tmp_path):
+    game = Game(tmp_path, THREE, attached=False)       # the desk asks at start: the game is at the menu
+    r = route(game, tmp_path)
+    got = r(order("infantry_equipment", 6))
+    assert r.pending == {"infantry_equipment": 6} and "once the game takes commands" in got.text
+    assert r.retry() == [] and r.pending                                # still at the menu: kept
+    game.attached = True
+    assert r.retry() == ["infantry_equipment -> 6: line 6094 +2 factories"]
+    assert game.total("infantry_equipment") == 6 and r.pending == {} and r.retry() == []
+
+
+def test_502_a_later_answer_replaces_the_waiting_one_and_a_lasting_cause_is_not_kept(tmp_path):
+    game = Game(tmp_path, THREE, attached=False)
+    r = route(game, tmp_path)
+    r(order("infantry_equipment", 6))
+    game.attached = True
+    r(order("infantry_equipment", 5))                  # carried now: nothing left waiting for it
+    assert r.pending == {} and game.total("infantry_equipment") == 5
+    r(order("ship_hull_light", 2))                     # never the command route's: not kept
+    assert r.pending == {}
+
+
+def test_502_the_desk_carries_waiting_targets_each_month(tmp_path):
+    game = Game(tmp_path, THREE, attached=False)
+    r = route(game, tmp_path)
+    settings = decisions.parse("all=game_ai")
+    desk = decisions.Desk("HAI", settings, ask=lambda prompt: None, deliver=r.mod, run_dir=tmp_path,
+                          routes=decisions.routes_for(r.mod, r, ["production"]))
+    r(order("artillery_equipment", 3))
+    game.attached = True
+    desk.month()
+    assert game.total("artillery") == 3 and r.pending == {}
+    rows = (tmp_path / "decisions.jsonl").read_text(encoding="utf-8")
+    assert "carried late" in rows and "line 6103 +2 factories" in rows

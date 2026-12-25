@@ -763,6 +763,16 @@ class Desk:
 
     def month(self) -> None:
         """A new save (monthly): the standing answers are asked again."""
+        for route in {id(r): r for r in self.routes.values()}.values():
+            retry = getattr(route, "retry", None)       # a command route's orders that had to wait
+            if retry is not None:
+                try:
+                    done = retry()
+                except Exception as exc:  # noqa: BLE001
+                    self._log(f"decisions {self.tag}: retry: {type(exc).__name__}: {exc}")
+                else:
+                    for what in done:
+                        self.record("production", "carried late", text=what)
         if self.on("diplomacy"):
             self._ask_diplomacy()
         if self.on("production"):
