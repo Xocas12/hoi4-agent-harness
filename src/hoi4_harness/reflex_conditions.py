@@ -49,7 +49,8 @@ CONDITIONS = {
     "coast_unguarded": ("true or state id: a coastal state this country controls has none of its "
                         "divisions in it (true: any such state; a state id: that one)"),
     "front_with": ("TAG or true: TAG (true: any country), at war with this country, controls a state "
-                   "bordering one this country controls"),
+                   "bordering one this country controls (judged live: only such states with a "
+                   "division of either side in them count)"),
 }
 
 #: Keys the live judge (live_rules) answers from the front picture, the mod's ``div`` lines read by

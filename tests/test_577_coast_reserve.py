@@ -77,12 +77,17 @@ def front_state(state, ctl, own, foe=0):
     return FrontState(state, ctl, ctl, False, False, own, 0, foe, 0)
 
 
-def live(own2=0, foe5=0, total=12):
-    rows = (front_state(2, "GER", own2), front_state(3, "SOV", 4, foe=37))
-    if foe5:
-        rows += (front_state(5, "GER", 0, foe=foe5),)
-    return SimpleNamespace(date="1943-09-01", front=rows, numbers=SimpleNamespace(divisions=total),
-                           control={}, enemies=())
+def live(own2=0, foe5=0, total=12, rows=None, day="1943-09-01"):
+    """A complete div run as the mod prints it: a line only for a state holding a division of
+    either side (S2 with none of ours and no enemy prints no line)."""
+    if rows is None:
+        rows = (front_state(3, "SOV", 4, foe=37),)
+        if own2:
+            rows = (front_state(2, "GER", own2),) + rows
+        if foe5:
+            rows += (front_state(5, "GER", 0, foe=foe5),)
+    return SimpleNamespace(date=day, front_date=day, front=tuple(rows),
+                           numbers=SimpleNamespace(divisions=total), control={}, enemies=())
 
 
 def numbers(value) -> list:
@@ -121,7 +126,8 @@ def test_577_empty_coasts_reserves_and_front_states_from_the_save():
 
 
 def test_577_newer_live_div_lines_replace_the_front_counts_and_say_so():
-    f = coast_reserve.facts("GER", pic=picture(), layer=Layer(), live=live(own2=0, foe5=2, total=12),
+    # S2 holds 3 of ours in the save; the newer run has no S2 line: none of ours there now
+    f = coast_reserve.facts("GER", pic=picture(), layer=Layer(), live=live(foe5=2, total=12),
                             name_of=names)
     assert f["live_date"] == "1943-09-01"
     coast = {r["state"]: r for r in f["coast"]["states"]}
@@ -135,9 +141,35 @@ def test_577_newer_live_div_lines_replace_the_front_counts_and_say_so():
                                      "divisions_total": 12, "not_on_front_states": 8}
     assert "live div lines of 1943-09-01" in coast_reserve.text(f)
     # an older live picture than the save is not used
-    old = live()
-    old.date = "1943-07-01"
+    old = live(day="1943-07-01")
     assert coast_reserve.facts("GER", pic=picture(), layer=Layer(), live=old)["live_date"] is None
+    # with the old run the save's 3 divisions in S2 stand, labelled save
+    (sov,) = coast_reserve.facts("GER", pic=picture(), layer=Layer(), live=old, name_of=names)["fronts"]
+    assert sov["states"][0] == {"state": 2, "name": "S2", "your_divisions": 3, "source": "save"}
+
+
+def test_577_a_complete_run_with_no_lines_is_live_too():
+    """At peace, or with nobody on the line, the run is complete with n=0: it is still the newest
+    word on the front states (live_front.LiveFront.front_date), not a reason to use the save."""
+    f = coast_reserve.facts("GER", pic=picture(), layer=Layer(), live=live(rows=(), total=10), name_of=names)
+    assert f["live_date"] == "1943-09-01"
+    (sov,) = f["fronts"]
+    assert sov["states"][0]["your_divisions"] == 0 and sov["states"][0]["source"] == "live"
+    assert sov["your_divisions_in_their_land"] == 0
+    # no complete run yet: the save
+    none_yet = live(rows=())
+    none_yet.front_date = None
+    assert coast_reserve.facts("GER", pic=picture(), layer=Layer(), live=none_yet)["live_date"] is None
+
+
+def test_577_live_front_records_the_date_of_the_last_complete_run(tmp_path):
+    from hoi4_harness.live_front import LiveFrontReader
+
+    log = tmp_path / "game.log"
+    log.write_text("[x][1943.9.1.1]: LLMB|v5|state|date=1943.9.1|tag=GER|pp=1\n"
+                   "[x][1943.9.1.1]: LLMB|v5|divend|tag=GER|n=0\n", encoding="utf-8")
+    snap = LiveFrontReader(log, "GER").poll()
+    assert snap.front == () and snap.front_date == "1943-09-01"
 
 
 def test_577_the_page_and_the_screen_are_registered():
@@ -154,6 +186,8 @@ def test_577_the_page_and_the_screen_are_registered():
     got = hooks.VIEWS["coast"].fn(ctx, None)
     assert got["view"] == "coast" and got["coast"]["with_none_of_your_divisions"] == 1
     assert "not known" in got["enemy_navy"]["note"]
+    # the screen has no live div lines and says so
+    assert got["live_date"] is None and got["source"].startswith("the newest save only")
 
 
 # --- (b) fog -------------------------------------------------------------------------------------------
@@ -194,7 +228,10 @@ def sight_for(answers: dict):
     def post(name, args, timeout_s):
         posted.append((name, dict(args)))
         seq = len(posted)
-        blocks[seq] = {"lines": answers[name.split(".", 1)[1]](args)}
+        got = answers[name.split(".", 1)[1]](args)
+        if not isinstance(got, list):
+            return got                      # a refusal (NotReady, a timeout) as the channel gives it
+        blocks[seq] = {"lines": got}
         return Ack(seq)
 
     sight = world_sight.LiveSight("GER", post, blocks.get, clock=lambda: 100.0)
@@ -320,6 +357,7 @@ def test_577_the_conditions_reference_lists_both():
     text = tools.conditions_text()
     assert "- `coast_unguarded`: true or state id: a coastal state this country controls" in text
     assert "- `front_with`: TAG or true: TAG (true: any country), at war with this country" in text
+    assert "(judged live: only such states with a division of either side in them count)" in text
     for key in ("coast_unguarded", "front_with"):
         description = reflex_conditions.CONDITIONS[key]
         assert "should" not in description and len(description) < 200
@@ -338,3 +376,55 @@ def test_577_the_page_renders_from_a_world_tree_context(tmp_path):
     assert "live div lines of 1943-09-01" in page and "state 5 (5): naval base 4; save" in page
     assert "Standing front_intent reserve: state 6 (6) since 1943-07-01" in page
     assert "(no save text read: not known)" in page
+
+
+def test_577_a_recheck_cut_short_counts_only_the_states_answered():
+    class Busy:
+        transient, reason = False, "another op is pending"
+
+    calls = []
+
+    def states_then_busy(args):
+        calls.append(args)
+        return states_lines(args) if len(calls) == 1 else Busy()
+
+    sight, _posted = sight_for({"front": front_lines, "country": country_lines, "states": states_then_busy})
+    listed = [{"state": s} for s in (5, 6, 8, 11, 12, 13, 14, 15, 16, 17)]
+    saved = {"coast": {"with_none_of_your_divisions": 10, "more": 0, "states": listed}}
+    got = sight.look("coast", fallback=lambda view, ident: saved)
+    assert got["coast_rechecked"] == "8 of the save's 10 listed"
+    assert got["coast_recheck_stopped"] == "another op is pending"
+    # nothing answered at all: no *_now list, and 0 rechecked
+    sight, _posted = sight_for({"front": front_lines, "country": country_lines, "states": lambda a: Busy()})
+    got = sight.look("coast", fallback=lambda view, ident: saved)
+    assert got["coast_rechecked"] == "0 of the save's 10 listed"
+    assert not [k for k in got if k.endswith("_now") or k == "coast_no_longer_yours"]
+
+
+def test_577_front_with_refuses_a_tag_the_playset_does_not_have():
+    items = ["exists:GER", "exists:ENG", "at_war:yes"]
+    rule = {"id": "w", "when": {"front_with": "ENG"}}
+    assert live_rules.refusal(rule, items) is None
+    for bad in ("EGN", "1AB", "en"):
+        why = live_rules.refusal({"id": "w", "when": {"front_with": bad}}, items)
+        assert why and "front_with" in why, bad
+    assert live_rules.refusal({"id": "w", "when": {"front_with": True}}, items) is None
+
+
+def test_577_the_navy_reading_is_cached_by_save_file_only(monkeypatch, tmp_path):
+    from hoi4_harness import air_navy as AN
+
+    reads = []
+    monkeypatch.setattr(AN, "picture", lambda text: reads.append(text) or {"date": "", "fleets": [],
+                                                                           "air": {}, "combats": []})
+    monkeypatch.setattr(AN, "region_map", lambda index: ({}, {}, set()))
+    monkeypatch.setattr(AN, "sides", lambda world, me: (set(), set()))
+    coast_reserve.enemy_navy("one", "GER", None, None, lambda t: None)
+    coast_reserve.enemy_navy("two", "GER", None, None, lambda t: None)
+    assert reads == ["one", "two"]                     # no key: read every time
+    save = tmp_path / "autosave.hoi4"
+    save.write_text("x", encoding="utf-8")
+    key = coast_reserve._save_key(save)
+    coast_reserve.enemy_navy("three", "GER", None, None, lambda t: None, key=key)
+    coast_reserve.enemy_navy("three", "GER", None, None, lambda t: None, key=key)
+    assert reads == ["one", "two", "three"]

@@ -94,6 +94,17 @@ def state_neighbours(layer) -> dict[int, set[int]]:
     return out
 
 
+def _front_date(live) -> str | None:
+    """The date of the newest complete ``div`` run (live_front.LiveFront.front_date: set when a
+    divend's count matched, also for a run of 0 lines at peace), or None when no run completed.
+    An object without ``front_date`` (an older LiveFront) counts a run only when it has rows."""
+    if live is None:
+        return None
+    if hasattr(live, "front_date"):
+        return getattr(live, "front_date", None)
+    return getattr(live, "date", None) if getattr(live, "front", ()) else None
+
+
 def _newer(live_date: str | None, save_date: str | None) -> bool:
     """The live lines are at least as new as the save (dates as YYYY-MM-DD or YYYY.M.D)."""
     def key(text):
@@ -117,8 +128,8 @@ def facts(me: str, *, pic=None, layer=None, live=None, intents=(), name_of=None,
     name_of = name_of or (lambda sid: f"state {sid}")
     world = getattr(pic, "world", None)
     save_date = getattr(pic, "date", None)
-    live_date = getattr(live, "date", None) if live is not None else None
-    use_live = live is not None and bool(getattr(live, "front", ())) and _newer(live_date, save_date)
+    live_date = _front_date(live)
+    use_live = live is not None and live_date is not None and _newer(live_date, save_date)
     out: dict = {"tag": me, "save_date": save_date, "live_date": live_date if use_live else None}
     if pic is None or layer is None or world is None:
         out["error"] = ("no save read yet (the game autosaves monthly)" if pic is None
@@ -143,13 +154,12 @@ def facts(me: str, *, pic=None, layer=None, live=None, intents=(), name_of=None,
     save_count = Counter(int(d.state) for d in pic.own if d.state is not None)
     fighting = set(getattr(pic, "fighting", ()) or ())
     live_rows = {int(r.state): r for r in (getattr(live, "front", ()) or ())} if use_live else {}
-    enemy_in = {int(d.state) for divs in (getattr(pic, "contact", {}) or {}).values() for d in divs
-                if d.state is not None and control.get(int(d.state)) == me}
-    enemy_in |= {s for s, r in live_rows.items() if r.controller.upper() == me and r.foe}
-
-    def own_in(sid: int) -> int:
-        row = live_rows.get(sid)
-        return int(row.own) if row is not None else save_count.get(sid, 0)
+    if use_live:
+        # the run covers every held state with an enemy division in it: the save's contact is older
+        enemy_in = {s for s, r in live_rows.items() if r.controller.upper() == me and r.foe}
+    else:
+        enemy_in = {int(d.state) for divs in (getattr(pic, "contact", {}) or {}).values() for d in divs
+                    if d.state is not None and control.get(int(d.state)) == me}
 
     held = sorted(s for s, c in control.items() if c == me)
     facing: dict[int, set[str]] = {}
@@ -157,6 +167,24 @@ def facts(me: str, *, pic=None, layer=None, live=None, intents=(), name_of=None,
         foes = {control.get(n) for n in adj.get(sid, ())} & enemies
         if foes:
             facing[sid] = foes
+    # The states the live run covers (llm_bridge_divisions.txt's every_state limit): held states
+    # bordering enemy-held land, enemy-held states bordering held ones, held states with an enemy
+    # division in them. The mod prints a line only for a state holding a division of either side,
+    # so a covered state with no line has none of ours now.
+    covered: set[int] = set()
+    if use_live:
+        covered = set(facing) | set(live_rows)
+        mine = set(held)
+        covered |= {s for s, c in control.items() if c in enemies and adj.get(s, set()) & mine}
+
+    def own_in(sid: int) -> int:
+        row = live_rows.get(sid)
+        if row is not None:
+            return int(row.own)
+        return 0 if sid in covered else save_count.get(sid, 0)
+
+    def source(sid: int) -> str:
+        return "live" if sid in covered else "save"
     on_line = set(facing) | enemy_in | {s for s, c in control.items() if c in enemies}
 
     # coasts
@@ -168,7 +196,7 @@ def facts(me: str, *, pic=None, layer=None, live=None, intents=(), name_of=None,
             continue
         port = max((ports.get(p, 0) for p in _provinces(layer, sid)), default=0)
         row = {"state": sid, "name": name_of(sid), "naval_base": port,
-               "source": "live" if sid in live_rows else "save"}
+               "source": source(sid)}
         if sid in facing:
             row["borders_enemy"] = sorted(facing[sid])
         if sid in enemy_in:
@@ -209,7 +237,7 @@ def facts(me: str, *, pic=None, layer=None, live=None, intents=(), name_of=None,
     for enemy in sorted({e for foes in facing.values() for e in foes}):
         states = sorted((s for s, foes in facing.items() if enemy in foes), key=lambda s: (own_in(s), s))
         rows = [{"state": s, "name": name_of(s), "your_divisions": own_in(s),
-                 "source": "live" if s in live_rows else "save"} for s in states]
+                 "source": source(s)} for s in states]
         theirs = sorted(((s, own_in(s)) for s, c in control.items() if c == enemy and own_in(s)),
                         key=lambda kv: (-kv[1], kv[0]))
         fronts.append({"enemy": enemy, "your_front_states": len(states),
@@ -217,7 +245,7 @@ def facts(me: str, *, pic=None, layer=None, live=None, intents=(), name_of=None,
                        "states_with_none": sum(1 for r in rows if not r["your_divisions"]),
                        "your_divisions_in_their_land": sum(n for _s, n in theirs),
                        "in_their_land": [{"state": s, "name": name_of(s), "your_divisions": n,
-                                          "source": "live" if s in live_rows else "save"}
+                                          "source": source(s)}
                                          for s, n in theirs[:5]],
                        "enemy_divisions_seen_next_to_you": seen.get(enemy, 0),
                        "states": rows[:FRONT_ROWS], "more": max(0, len(rows) - FRONT_ROWS)})
@@ -236,7 +264,7 @@ def facts(me: str, *, pic=None, layer=None, live=None, intents=(), name_of=None,
 _NAVY: dict[tuple, dict] = {}
 
 
-def enemy_navy(text: str, me: str, world, index, intel_of) -> dict:
+def enemy_navy(text: str, me: str, world, index, intel_of, key: tuple | None = None) -> dict:
     """Enemy task forces spotted (air_navy.spotted) and each enemy's ships through fog.show.
     ``world``: the public world (factions and wars, air_navy.sides); ``intel_of(tag)``: the intel
     ledger row for a tag, or None."""
@@ -245,12 +273,12 @@ def enemy_navy(text: str, me: str, world, index, intel_of) -> dict:
 
     if not text:
         return {"note": "no save text read: not known"}
-    key = (id(text), len(text))
-    data = _NAVY.get(key)
+    data = _NAVY.get(key) if key is not None else None
     if data is None:
         data = AN.picture(text)
-        _NAVY.clear()
-        _NAVY[key] = data
+        if key is not None:
+            _NAVY.clear()
+            _NAVY[key] = data
     provinces, names, sea = AN.region_map(index)
     friends, foes = AN.sides(world, me)
     date = data.get("date") or ""
@@ -303,6 +331,19 @@ def _picture(observer, me: str):
     return W.picture(world, me, {}, getattr(observer, "layer", None))
 
 
+def _save_key(path) -> tuple | None:
+    """(path, mtime, size) of the save, the navy cache's key; None: not cached."""
+    if not path:
+        return None
+    try:
+        from pathlib import Path
+
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    return (str(path), stat.st_mtime, stat.st_size)
+
+
 def from_page(ctx) -> dict:
     """The facts for a world-tree PageContext (pic, layer, live, run_dir, save_text, intel)."""
     me = str(ctx.tag).upper()
@@ -313,7 +354,8 @@ def from_page(ctx) -> dict:
     except Exception:  # noqa: BLE001 - no text: the navy part says so
         text = ""
     navy = enemy_navy(text, me, getattr(ctx, "public", None) or getattr(ctx, "world", None), index,
-                      lambda tag: intel.get(tag) if isinstance(intel, dict) else None) if text else None
+                      lambda tag: intel.get(tag) if isinstance(intel, dict) else None,
+                      key=_save_key(getattr(ctx, "save_path", None))) if text else None
     return facts(me, pic=getattr(ctx, "pic", None) or getattr(ctx, "picture", None),
                  layer=getattr(ctx, "layer", None), live=getattr(ctx, "live", None),
                  intents=_intents(getattr(ctx, "run_dir", None)), name_of=_name_of(index), navy=navy)
@@ -321,7 +363,8 @@ def from_page(ctx) -> dict:
 
 @hooks.view(VIEW, "id-less: coastal states you hold with none of your divisions, your divisions "
                   "not on a front line by state, your front states per enemy with your divisions "
-                  "in each, and the enemy navies you see; as of the newest save")
+                  "in each, and the enemy navies you see; from the newest save only (look "
+                  "view=now id=coast for the live counts)")
 def coast_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     observer = getattr(ctx, "observer", None)
     me = str(ctx.tag).upper()
@@ -331,10 +374,13 @@ def coast_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     from . import fog
 
     intel = fog.intel_for(me)
-    navy = enemy_navy(ctx.text(), me, ctx.world, ctx.index, lambda tag: intel.get(tag))
-    return {"view": VIEW, **facts(me, pic=pic, layer=getattr(observer, "layer", None),
-                                  intents=_intents(getattr(observer, "run_dir", None)),
-                                  name_of=_name_of(ctx.index), navy=navy)}
+    navy = enemy_navy(ctx.text(), me, ctx.world, ctx.index, lambda tag: intel.get(tag),
+                      key=_save_key(ctx.save_path))
+    got = facts(me, pic=pic, layer=getattr(observer, "layer", None),
+                intents=_intents(getattr(observer, "run_dir", None)), name_of=_name_of(ctx.index),
+                navy=navy)
+    return {"view": VIEW, "source": "the newest save only: no live div lines in this screen (look "
+                                    "view=now id=coast asks the game now)", **got}
 
 
 # --- the page --------------------------------------------------------------------------------------
@@ -495,6 +541,7 @@ def live_look(sight, fallback=None) -> dict:
     if listed:
         ask = listed[:LIVE_RECHECK]
         still, now_held, lost = [], [], []
+        answered = 0
         for i in range(0, len(ask), WS.STATES_PER_POST):
             chunk = ask[i:i + WS.STATES_PER_POST]
             got = sight.ask("states", dict(zip(WS._ARG_NAMES, chunk, strict=False)))
@@ -502,6 +549,7 @@ def live_look(sight, fallback=None) -> dict:
                 body["coast_recheck_stopped"] = got.why
                 break
             for f in got.block["states"]:
+                answered += 1
                 sid, own = WS._num(f.get("state")), WS._num(f.get("own")) or 0
                 if str(f.get("ctl") or "").upper() != me:
                     lost.append(sid)
@@ -511,12 +559,13 @@ def live_look(sight, fallback=None) -> dict:
                     still.append({"state": sid, **({"name": sight._name(sid)} if sight._name(sid) else {}),
                                   **({"enemy_divisions_in_it": WS._num(f.get("foe"))}
                                      if WS._num(f.get("vis")) == 1 and WS._num(f.get("foe")) else {})})
-        body["coast_with_none_of_your_divisions_now"] = still
-        if now_held:
-            body["coast_with_your_divisions_now"] = now_held
-        if lost:
-            body["coast_no_longer_yours"] = lost
-        body["coast_rechecked"] = f"{len(ask)} of the save's {len(listed)} listed" + (
+        if answered:
+            body["coast_with_none_of_your_divisions_now"] = still
+            if now_held:
+                body["coast_with_your_divisions_now"] = now_held
+            if lost:
+                body["coast_no_longer_yours"] = lost
+        body["coast_rechecked"] = f"{answered} of the save's {len(listed)} listed" + (
             f" (of {saved['coast'].get('with_none_of_your_divisions')} in all)"
             if saved["coast"].get("more") else "")
     out = sight._stamped(body, front.block["date"], front.wall)

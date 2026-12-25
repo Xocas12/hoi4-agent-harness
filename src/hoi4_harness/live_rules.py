@@ -52,11 +52,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
 RULES_FILE = "live_rules.json"
+#: The shape of a country tag (front_with); ``refusal`` also checks it against the playset's tags.
+_TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 #: The conditions the harness judges from the lines, and the state-line field each reads.
 LINE_ATOMS = {"pp_over": "pp", "stability_over": "stab", "war_support_over": "ws"}
 TIME_ATOMS = ("after", "before")
@@ -187,9 +190,13 @@ def refusal(rule: dict, items: Iterable[str] | None) -> str | None:
         if atom in LINE_ATOMS or atom in TIME_ATOMS or atom == "always":
             continue
         if atom in FRONT_ATOMS:
-            if _front_value(atom, value) is None:
+            got = _front_value(atom, value)
+            if got is None:
                 return {"enemy_in_state": f"{atom} {value!r} is not a state id",
                         "front_with": f"{atom} takes a country tag or true"}.get(atom, f"{atom} takes true")
+            if atom == "front_with" and got is not True and known is not None \
+                    and f"exists:{got}" not in known:
+                return f"front_with {value!r} is not a country tag in this playset"
             continue
         if atom not in GAME_ATOMS:
             return f"{atom} is not a condition the live channel can check"
@@ -211,7 +218,7 @@ def _front_value(atom: str, value):
         if value is True:
             return True
         tag = str(value).strip().upper() if isinstance(value, str) else ""
-        return tag if len(tag) == 3 and tag.isalnum() else None
+        return tag if _TAG.match(tag) else None
     try:
         state = int(str(value).strip())
     except (TypeError, ValueError):
