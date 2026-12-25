@@ -59,6 +59,8 @@ named `play-<you>-vs-<ais>.old-<time>` beside the session (nothing is deleted).
 hoi4-harness play-ai --me GER --ai SOV,ENG          # skip the questions
 hoi4-harness play-ai --model opus                   # haiku (fast), sonnet (default), opus (strongest)
 hoi4-harness play-ai --tell "SOV:play defensively"  # instructions for one AI, before the game
+hoi4-harness play-ai --brief SOV:sov.md             # a brief about one AI's country and the mods
+hoi4-harness play-ai --brief setup.md               # the same brief for every AI country
 hoi4-harness play-ai --new                          # a new game: fresh plans, last game set aside
 hoi4-harness play-ai --start 1939                   # the bookmark you will pick; the AIs plan for it
 ```
@@ -66,7 +68,20 @@ hoi4-harness play-ai --start 1939                   # the bookmark you will pick
 The step-by-step for one evening, with what to do when something breaks:
 [play-vs-llm.md](play-vs-llm.md).
 
-Without `--tell`, each AI plays by its own judgement.
+Each AI is told only that it is its country in HOI4 1.20, in full control, and does as it
+pleases (#467). Without `--tell`, it sets its own goals before the game: it reads its focus tree
+(every branch with its prerequisites, exclusive choices, what it commits the country to and where
+it ends) and a situation section, picks its path and goals, and the path goes into its plan as
+the `own_path` rule. It can change both whenever it likes during the game.
+
+The situation section is your `--brief` when you give one (plain text or markdown, kept as
+`brief.md` in the country's run folder and in its context for the whole game). Without one it is
+read from the playset's files, mods included: the bookmark's text for the country, the parties
+and ideologies, the leader, the national spirits, the focuses the bookmark features and the events
+that can fire for it on their own, each labelled with where it came from. The world (wars,
+factions, neighbours) comes from the start save. The briefing agent ([briefing.md](briefing.md))
+is a separate, campaign-mode tool that writes an orientation with a model; `--brief` is a file you
+write.
 
 ## What the AI does not control
 
