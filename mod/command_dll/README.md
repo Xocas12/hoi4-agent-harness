@@ -70,7 +70,7 @@ The UI's way, read off the executable and confirmed in the rig (P2, 1.20.2.1):
 Each ack ends `|paused=0/1|speed=0..4`: the clock just before the post, read the way the game does
 (`idler->vtbl[0x2f0]()` and the game state's speed field; `gen_signatures.py` finds both from the
 shape of `CPauseGame`'s and `CSetGameSpeedCommand`'s Execute, and leaves them out, so `-1`, when
-the shape is not there). Three recipe flags use it:
+the shape is not there). The recipe flags past the first two:
 
 | flag | meaning |
 |---|---|
@@ -78,8 +78,7 @@ the shape is not there). Three recipe flags use it:
 | 8 (`FLAG_IF_RUNNING`) | post only if the game is running; otherwise the same |
 | 16 (`FLAG_STATE`) | post nothing; ack `state=1` with the clock, and `check=` the validation path a post would take now (#542) |
 | 32 (`FLAG_CLASS_TESTS`) | build and post only when the validity check goes through the engine's wrapper; otherwise `refused\|class tests are off on this thread` and nothing is built (#537) |
-
-| 64 (`FLAG_EVENT`) | build `CSelectEventOptionCommand` from the game's own pending-event record (#502): eight plain arguments (pending id, country, option, the lookup's RVA, four offsets); refused by name when there is no such record, it is another country's, its event has no handle or it has no scope |
+| 64 (`FLAG_EVENT`) | build `CSelectEventOptionCommand` from the game's own pending-event record (#502): eight plain arguments (pending id, country, option, the lookup's RVA, four offsets); refused by name when there is no such record, it is another country's, its event has no handle or it has no scope, and `not on the game's main thread` when the record cannot be read safely |
 | 128 (`FLAG_ACTION`) | build `CDiplomaticActionCommand` in two stages (#502): seven plain arguments (the action's constructor and size, actor, target, the two `when` pointers, the date's offset in the game state) |
 
 A recipe with a flag past 16 is sent as recipe v4: v3's 256 bytes under the magic `LLM4`. A DLL

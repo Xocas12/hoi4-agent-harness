@@ -672,6 +672,10 @@ class Desk:
         reloaded = getattr(self.focus_state_fn, "reloaded", None)
         if reloaded is not None:
             reloaded()
+        for route in {id(r): r for r in self.routes.values()}.values():
+            reset = getattr(route, "reset", None)   # a command route's answers that still waited
+            if reset is not None:
+                reset()
         self.answers.clear()
         self.every_time.clear()
         self.asked_events.clear()
@@ -1316,6 +1320,8 @@ class Desk:
                     with self._lock:
                         self.unsent[value[0]] = getattr(got, "text", "") or "not delivered"
                 continue
+            if kind == "diplomacy" and value[2] == "send" and not getattr(got, "ok", False):
+                continue                    # not sent: not standing, and it can be offered again
             self._took(kind, value)
             if kind == "production" and getattr(got, "channel", "") == "queued" \
                     and getattr(got, "item", None):

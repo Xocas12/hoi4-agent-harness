@@ -368,8 +368,9 @@ static int in_text(uint64_t rva) { return rva >= g_text_lo && rva < g_text_hi; }
  *   arg4/arg5 where the record keeps its event and its scope   arg6 where a scope keeps its
  *   country   arg7 where an event keeps its handle
  * Nothing is built unless the record exists, has an event with a handle and a scope, and the
- * scope's country is arg1: the command's own check does not compare the country, and an event
- * with no handle is the empty id its check reads through (#502). NULL with *why set. */
+ * scope's country is arg1: the command's validity slot does not compare the country (a second
+ * check, vtable +0xa0, does, but when the post runs it is not read), and an event with no
+ * handle is the empty id the validity slot reads through (#502). NULL with *why set. */
 static void *build_event(const cmd_t *c, const char **why) {
     const recipe3_t *r = &c->r;
     typedef void *(*lookup_t)(void *game, int32_t id);
@@ -381,6 +382,9 @@ static void *build_event(const cmd_t *c, const char **why) {
         || r->arg[0] > 0x7fffffff || r->arg[2] > 0x7fffffff) {
         *why = "bad event recipe"; return NULL;
     }
+    /* The record is read here, before any engine check: only on the engine's main thread,
+     * where nothing else is moving the pending events. */
+    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return NULL; }
     void *game = *(void **)RVA(LLMB_GAME_GLOBAL_RVA);
     if (!game) { *why = "no game yet"; return NULL; }
     char *rec = ((lookup_t)RVA(r->arg[3]))(game, (int32_t)r->arg[0]);
@@ -426,8 +430,11 @@ static void *build_action(const cmd_t *c, const char **why) {
     memcpy(&when.date, game + r->arg[6], sizeof when.date);
     int32_t actor = (int32_t)r->arg[2], target = (int32_t)r->arg[3];
     void *action = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->arg[1]);
+    if (!action) { *why = "operator_new null"; return NULL; }
     void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
-    if (!action || !obj) { *why = "operator_new null"; return NULL; }
+    /* (the DLL has no operator delete: an action with no command to own it is left, 120 bytes,
+     * in a process that is out of memory) */
+    if (!obj) { *why = "operator_new null"; return NULL; }
     memset(action, 0, r->arg[1]);
     ((ctor_t)RVA(r->arg[0]))(action, (uint64_t)(uintptr_t)&actor, (uint64_t)(uintptr_t)&target,
                              (uint64_t)(uintptr_t)&when, 0, 0, 0, 0, 0, 0, 0, 0, 0);

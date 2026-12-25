@@ -47,7 +47,8 @@ PENDING = (
 
 
 def _save(player="GER", pending=PENDING):
-    return f'HOI4txt\nplayer="{player}"\ndate="1941.5.1.1"\n{pending}checksum="abc"'
+    head = f'player="{player}"\n' if player else ""          # "": a save that names no player
+    return f'HOI4txt\n{head}date="1941.5.1.1"\n{pending}checksum="abc"'
 
 
 class Game:
@@ -60,6 +61,7 @@ class Game:
         self.posted: list[tuple] = []
         self.saves, self.tick, self.stamp = 0, 0.0, 1_700_000_000
         self.guard: set[int] = set()            # pending ids / targets the engine's check refuses
+        self.broken: set[int] = set()           # pending ids whose post raises
         self.answer = "ack"
 
     def post_wait(self, recipe, timeout=5.0, **_kw):
@@ -76,6 +78,8 @@ class Game:
         assert recipe.wire == 4, "an event or an action goes as recipe v4"
         if recipe.flags & cmdchannel.FLAG_EVENT:
             pending, country, option = recipe.args[:3]
+            if pending in self.broken:
+                raise RuntimeError("the post broke")
             self.posted.append(("event", pending, country, option))
             if pending == 999:
                 return cmdchannel.Ack(1, refused="no such pending event")
@@ -358,20 +362,96 @@ def test_502_the_diplomacy_route_falls_back_with_a_reason(tmp_path):
     assert r(steer("POL", "non_aggression_pact", "send")).text == "steered" and game.posted == []
     assert any("CDiplomaticActionCommand's layout is not confirmed" in line for line in r.said)
     r = diplomacy(game)
-    assert r(steer("POL", "request_licensed_production", "send")).text == "steered"
+    # a send that could be asked for and was not made is not ok, and says why (review of #603)
+    got = r(steer("POL", "request_licensed_production", "send"))
+    assert not got.ok and got.text == ("steered; not sent by command (no command layout for "
+                                       "request_licensed_production)")
     assert any("no command layout for request_licensed_production" in line for line in r.said)
-    assert r(steer("FRA", "non_aggression_pact", "send")).text == "steered"
+    got = r(steer("FRA", "non_aggression_pact", "send"))
+    assert not got.ok and "FRA is not in the install's country tags" in got.text
     assert any("FRA is not in the install's country tags" in line for line in r.said)
     assert game.posted == []
     game.guard = {POL}                                     # the engine's own check says no
     got = r(steer("POL", "non_aggression_pact", "send"))
-    assert got.guard and "refused by the game's own check" in got.text
+    assert got.guard and not got.ok and "refused by the game's own check" in got.text
     game.attached = False
-    assert diplomacy(game)(steer("POL", "non_aggression_pact", "send")).text == "steered"
+    assert not diplomacy(game)(steer("POL", "non_aggression_pact", "send")).ok
     game.attached, game.answer = True, None
     r = diplomacy(game)
-    assert r(steer("POL", "non_aggression_pact", "send")).text == "steered"
+    got = r(steer("POL", "non_aggression_pact", "send"))
+    assert not got.ok and "no answer from the command DLL" in got.text
     assert any("no answer from the command DLL" in line for line in r.said)
+
+
+@pytest.mark.parametrize("case", ["refused", "plan"])
+def test_502_nothing_is_sent_when_the_mod_route_did_not_take_the_order(tmp_path, case):
+    game = Game(tmp_path)
+    mod = Delivered("live", False, text="refused") if case == "refused" \
+        else Delivered("plan", True, text="in the plan")
+    r = diplomacy(game, mod=lambda order: mod)
+    assert r(steer("POL", "non_aggression_pact", "send")) == mod
+    assert game.posted == []
+    # positive control: the same order through a mod route that took it is posted
+    assert diplomacy(game)(steer("POL", "non_aggression_pact", "send")).ok and len(game.posted) == 1
+
+
+def test_502_an_event_pending_twice_is_answered_twice_and_one_failure_hides_nothing(tmp_path):
+    game = Game(tmp_path)
+    game.pending = PENDING.replace('country="LUX"', 'country="GER"')     # news.270: 192 and 193
+    r = events(game)
+    got = r(answer(news__270=1))
+    assert game.posted == [("event", 192, GER, 0), ("event", 193, GER, 0)]
+    assert got.text.count("option 1 posted") == 2 and r.standing == {}
+    # the first post breaks: it is said, the second is still made and said
+    (tmp_path / "second").mkdir()
+    game2 = Game(tmp_path / "second")
+    game2.pending, game2.broken = game.pending, {192}
+    r2 = events(game2)
+    got = r2(answer(news__270=1))
+    assert game2.posted == [("event", 193, GER, 0)]
+    assert "news.270 (pending 192): not posted (RuntimeError: the post broke)" in got.text
+    assert "news.270 (pending 193): option 1 posted" in got.text and not got.ok
+    assert any("pending 193): option 1 posted" in line for line in r2.said)
+    assert any("pending 192): not posted" in line for line in r2.said)
+
+
+def test_502_another_timeline_and_a_save_with_no_player_leave_nothing_standing(tmp_path):
+    game = Game(tmp_path)
+    game.pending = "pending_events={\n}\n"
+    r = events(game)
+    r(answer(ace_promoted__1=2, news__270=0))               # option 0 is no option: not kept
+    assert r.standing == {"ace_promoted.1": 2}
+    desk = decisions.Desk("GER", decisions.parse("all=game_ai"), ask=lambda p: None, deliver=r.mod,
+                          run_dir=tmp_path, routes=decisions.routes_for(r.mod, {"events": r}, ["events"]))
+    desk._new_timeline()                                     # an earlier save was loaded
+    assert r.standing == {} and r.player is None
+    game.pending = PENDING
+    assert r.retry() == [] and game.posted == [] and game.saves == 1      # nothing asked again
+    # a save that names no player: read once, then the country counts as the AI's
+    (tmp_path / "third").mkdir()
+    game3 = Game(tmp_path / "third", player="")
+    r3 = events(game3)
+    r3(answer(ace_promoted__1=2))
+    r3.retry()
+    r3.retry()
+    assert game3.saves == 1 and game3.posted == []
+
+
+def test_502_the_desk_does_not_count_a_send_that_was_not_made(tmp_path):
+    game = Game(tmp_path)
+    game.answer = None                                       # the DLL does not answer
+    reply = {"answers": {}, "send": {"POL": ["non_aggression_pact"]}, "why": "x"}
+    route = diplomacy(game)
+    desk, _asked = _desk(tmp_path, route, reply)
+    desk._ask_diplomacy()
+    assert desk.step()
+    assert ("POL", "non_aggression_pact") not in desk.diplo and game.posted == []
+    # positive control: the same answer with a DLL that takes it is standing as sent
+    game2 = Game(tmp_path)
+    desk2, _ = _desk(tmp_path, diplomacy(game2), reply)
+    desk2._ask_diplomacy()
+    assert desk2.step()
+    assert desk2.diplo == {("POL", "non_aggression_pact"): "send"} and len(game2.posted) == 1
 
 
 # --- the desk ---------------------------------------------------------------------------------

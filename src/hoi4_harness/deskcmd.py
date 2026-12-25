@@ -153,6 +153,9 @@ class _Route:
     def retry(self) -> list[str]:
         return []
 
+    def reset(self) -> None:
+        """Another timeline (an earlier save was loaded): nothing of the last one stands."""
+
 
 class EventRoute(_Route):
     """``route(order) -> Delivered`` for the decision desk's events kind (decisions.routes_for).
@@ -212,7 +215,7 @@ class EventRoute(_Route):
             raise NotNow(self._ai_run())
         channel = self._ready()
         text = self._save(channel)
-        self.player = player(text)
+        self.player = player(text) or ""        # a save that names no player: not ours to answer
         if self.player != self.tag:
             raise NotNow(self._ai_run())
         mine = [p for p in pending_events(text) if p.country == self.tag]
@@ -221,21 +224,37 @@ class EventRoute(_Route):
             raise NotNow(f"none of {self.tag}'s {len(mine)} pending event(s) is one that was answered",
                          later=True)
         country = self._index(self.tag)
-        done, refused = [], False
+        # One answer is for every pending record of that event (it can be pending twice), and
+        # each post is its own: one that fails does not hide the ones made before it.
+        done, refused, settled = [], False, set()
         for p in todo:
             option = self.standing[p.event]
-            ack = self._post(channel, EVENT, pending_id=p.pending_id, country=country, option=option - 1)
+            try:
+                ack = self._post(channel, EVENT, pending_id=p.pending_id, country=country,
+                                 option=option - 1)
+            except Exception as exc:  # noqa: BLE001 - said, and the next one is still tried
+                done.append(f"{p.event} (pending {p.pending_id}): not posted "
+                            f"({type(exc).__name__}: {exc})")
+                refused = True
+                continue
             if ack.refused:
                 done.append(f"{p.event} (pending {p.pending_id}): not posted ({ack.refused})")
                 refused = True
             elif not ack.posted:
                 done.append(f"{p.event} (pending {p.pending_id}): the game refused option {option}")
                 refused = True
-                self.standing.pop(p.event, None)        # its own check said no: not asked again
+                settled.add(p.event)                    # its own check said no: not asked again
             else:
                 done.append(f"{p.event} (pending {p.pending_id}): option {option} posted")
-                self.standing.pop(p.event, None)
+                settled.add(p.event)
+        for event in settled:
+            self.standing.pop(event, None)
         return done, refused
+
+    def reset(self) -> None:
+        self.standing.clear()
+        self.player = None
+        self._said.clear()
 
     def _ai_run(self) -> str:
         return (f"{self.tag} is run by the game's AI (the save's player is {self.player or 'not named'}): "
@@ -270,9 +289,11 @@ class EventRoute(_Route):
             return got                      # refused, or only in the plan: nothing stands to answer
         for ident, option in events.items():
             try:
-                self.standing[str(ident)] = int(option)
+                n = int(option)
             except (TypeError, ValueError):
                 continue                    # an option by name: only the mod route knows it
+            if n >= 1:
+                self.standing[str(ident)] = n
         try:
             done, refused = self._answer()
         except NotNow as exc:
@@ -313,6 +334,15 @@ class DiplomacyRoute(_Route):
             self._once(f"{answer or 'an answer'} is given when the request arrives, by the mod's "
                        "standing answer: there is no command to post ahead")
             return got
+        if not getattr(got, "ok", False) or getattr(got, "channel", None) not in ("live", "queued"):
+            return got                      # refused, or only in the plan: nothing is sent now
+        if not self._usable(ACTION):        # the mod route is the route: its delivery as it is
+            self._once(f"{ACTION}'s layout is not confirmed for this game build")
+            return got
+
+        def unsent(why: str):
+            # not ok: the desk does not count it as sent, and may offer it again
+            return replace(got, ok=False, text=f"{got.text}; not sent by command ({why})")
         try:
             channel = self._ready()
             if action not in cmdchannel.actions(ACTION, layouts=self.layouts):
@@ -324,16 +354,16 @@ class DiplomacyRoute(_Route):
                 self._log(f"diplomacy {self.tag}: command route not used: {exc}")
             else:
                 self._once(str(exc))
-            return got
+            return unsent(str(exc))
         except Exception as exc:  # noqa: BLE001 - the mod route's delivery stands
             self._log(f"diplomacy {self.tag}: command route failed: {type(exc).__name__}: {exc}")
-            return got
+            return unsent(f"{type(exc).__name__}: {exc}")
         if ack.refused:
             self._log(f"diplomacy {self.tag}: {action} to {target} not posted ({ack.refused})")
-            return got
+            return unsent(ack.refused)
         if not ack.posted:
             self._log(f"diplomacy {self.tag}: the game refused {action} to {target}")
-            return replace(got, guard=True,
+            return replace(got, ok=False, guard=True,
                            text=f"{got.text}; sending it now was refused by the game's own check")
         self._log(f"diplomacy {self.tag}: {action} sent to {target} by command")
         return replace(got, text=f"{got.text}; sent to {target} now")

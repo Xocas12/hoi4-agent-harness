@@ -253,12 +253,14 @@ record of it (the save's `pending_id`).
   The route asks the game for a save (`CAutosave`, as the production route does), reads
   `pending_events`, and for each event that is this country's and that the model answered posts
   the answer. The answers that found no pending event stand, and are tried again at each new
-  save (`retry`).
+  month of the log (`retry`), until an earlier save is loaded (`reset`). The DLL reads the
+  record only on the game's main thread (`not on the game's main thread` otherwise).
 - The DLL builds the command from the game's record, not from the recipe: it looks the record
   up with the engine's own function, takes the record's event and scope, and calls the
   command's six-argument constructor as the window does. It refuses, by name and before
   anything is built: no such record, a record whose scope is another country's (the command's
-  own check does not compare that), an event with no handle (the empty id the check reads
+  validity check does not compare that; a second check of the class does, but when a post
+  runs it is not read), an event with no handle (the empty id the check reads
   through), a record with no scope.
 
 **Diplomacy** (`deskcmd.DiplomacyRoute`, `CDiplomaticActionCommand`). The command *sends* an
@@ -268,7 +270,13 @@ owns it. The layout has the three two-country actions of the desk's list:
 arguments that are not laid out (a licence's equipment, a state, an amount, the forces).
 
 - `answer: "send"` posts the action now, from this country to the target. The engine's own
-  check decides (cost, conditions), and the other side answers as it would a click.
+  check decides (cost, conditions), and the other side answers as it would a click. Nothing is
+  posted when the mod route refused the order or only planned it. A send that was not posted,
+  or that the game refused, comes back `ok=False` with the reason: the desk does not count it
+  as sent and can offer it again next month.
+- On the mod side a send is a desire (`diplo_action_desire 300`) held in the same variable as
+  an accept or refuse for that country and request, so a send replaces a standing answer for
+  the pair, and the desire stands after the send.
 - `accept` and `refuse` are answers to a request that has not arrived. For a country the AI
   runs the request is answered inside the engine when it arrives, so there is nothing to post
   ahead: they stay with the mod's standing answer, and the route says so once.
@@ -277,7 +285,9 @@ arguments that are not laid out (a licence's equipment, a state, an amount, the 
   one it always was.
 
 Not read: whether the engine takes a send whose actor no human plays (the production commands
-are taken for such a country). That is the first live check.
+are taken for such a country). The class's second check (vtable +0xa0, 0x11c7640, through
+0x1aa5120(cmd, &tag, out), the same helper the event command's uses) is where that is most
+likely decided. That is the first live check.
 
 ## What a live run must show (rehearsal 9)
 

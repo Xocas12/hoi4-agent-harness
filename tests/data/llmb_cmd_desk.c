@@ -72,7 +72,8 @@ uint8_t t_wrapper(void *cmd, uint64_t unused) {
     t_class_byte = saved;
     return ok;
 }
-uint8_t t_is_main(void) { return 1; }
+static uint8_t g_main = 1;
+uint8_t t_is_main(void) { return g_main; }
 uint8_t t_post(void *sink, void *cmd, uint8_t forced) {
     (void)sink; (void)forced; g_posts++; free(cmd); return 1;
 }
@@ -144,6 +145,10 @@ int main(int argc, char **argv) {
     post_command(&c);
     event(argv[1], "event.bin", 8, &c); c.wire = 3;                  /* not sent as v4 */
     post_command(&c);
+    g_main = 0;                                  /* not the engine's main thread: not even read */
+    event(argv[1], "event.bin", 10, &c);
+    post_command(&c);
+    g_main = 1;
     CHECK(g_ev.calls == 1 && g_posts == 1 && g_new_n == news && g_dtors == 0);
     /* 4: the engine's own check refuses (the option is out of range, say): destroyed, not posted */
     g_valid = 0;
