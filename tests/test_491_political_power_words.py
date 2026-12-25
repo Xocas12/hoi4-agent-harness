@@ -64,3 +64,23 @@ def test_491_now_md_and_the_index_now_block_render_the_top_bar_without_pp():
     # now.md and INDEX's Now block are render_full's lines (world_file.now_section).
     text = render_full(_state(42.0))
     assert text.splitlines()[1].startswith("political power 42")
+
+
+def test_491_no_string_the_harness_writes_says_a_bare_pp():
+    """Every string literal in the package (docstrings aside): the model-facing text is built from
+    them, so a bare "PP" anywhere is one a prompt can carry. review.py's pattern reads old briefs."""
+    import ast
+    from pathlib import Path
+
+    import hoi4_harness
+
+    found = []
+    for path in Path(hoi4_harness.__file__).parent.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docs = {id(n.body[0].value) for n in ast.walk(tree)
+                if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and n.body and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
+        found += [f"{path.name}:{n.lineno}" for n in ast.walk(tree)
+                  if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs
+                  and BARE.search(n.value) and path.name != "review.py"]
+    assert found == []
