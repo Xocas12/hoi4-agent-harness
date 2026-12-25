@@ -1836,6 +1836,11 @@ class Session:
             from .focus_steer import deliver_live
 
             return deliver_live(self, tag, order, timeout_s=timeout_s)
+        if str((order or {}).get("name")) == "pick_focus":
+            # the LLM's one focus: the pick gate's variables (#477)
+            from .focus_steer import deliver_pick
+
+            return deliver_pick(self, tag, order, timeout_s=timeout_s)
         try:
             tables, op_table_ = self.tables_for(tag)
             order = normalise_order(order, getattr(self, "index", None), tables)

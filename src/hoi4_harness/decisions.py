@@ -1,0 +1,1037 @@
+"""Who makes five of the country's choices: the LLM, or the game's own AI (#477).
+
+Each kind has a setting, ``llm`` (the default) or ``game_ai``:
+
+* ``focus``: the national focus started next;
+* ``events``: the option taken in each event window;
+* ``diplomacy``: whether a request from another country is accepted or refused;
+* ``production``: how many factories each equipment family gets;
+* ``prototypes``: the option taken when a special project's prototype reward is a choice.
+
+With ``game_ai`` nothing here runs for that kind, and the game plays it as before (the plan's
+steering, if any, still applies). With ``llm`` the :class:`Desk` finds the decision point in the
+game's log lines and screens, asks the LLM the concrete question, and delivers the answer through
+the live channel, so that the game's AI, which runs the country, takes that choice where the game
+allows it. How exact each kind is, and why, is in docs/llm-decisions.md. In short:
+
+* focus: exact. ``pick_focus`` sets the pick gate's two variables (steer_patch.pick_gate): every
+  other focus weighs 0 and the picked one w + 10, and a historical focus list (an AI
+  strategy plan) is switched off for the country while it holds its pick. The AI starts a focus
+  the day its slot frees (rehearsal 8), so the question is asked when the current focus starts,
+  a whole focus ahead. If the answer is late, the slot waits for it, as it waits for a person.
+* events: exact for an event answered before it fires (``only`` on the option, ``forbid`` on the
+  others, event_steer). The AI answers on the hour an event opens (213 of 218 windows in the
+  rehearsal 8 logs), so the LLM answers ahead: announced chains, events a focus fires, events
+  answered "every time". An event nobody could expect falls to the game's AI.
+* diplomacy, production, prototypes: steered, not exact (an ai_strategy or a weight the engine
+  weighs with its own; rehearsal 8 saw production minimums not held). See the doc.
+
+Nothing here touches the console or the screen: the variables are set through the mailbox ops,
+as every live order is.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import re
+import threading
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+KINDS: tuple[str, ...] = ("focus", "events", "diplomacy", "production", "prototypes")
+LLM, GAME_AI = "llm", "game_ai"
+#: The settings' environment variable (the same text as play-ai --decide).
+ENV = "HOI4_DECISIONS"
+SETTINGS_FILE = "decisions.json"
+LOG_FILE = "decisions.jsonl"
+
+_KIND_WORDS = {"focus": "focus", "focuses": "focus", "event": "events", "events": "events",
+               "diplomacy": "diplomacy", "diplo": "diplomacy", "diplomatic": "diplomacy",
+               "production": "production", "prototype": "prototypes", "prototypes": "prototypes",
+               "all": "all"}
+_WHO_WORDS = {"llm": LLM, "model": LLM, "ai": GAME_AI, "game": GAME_AI, "game_ai": GAME_AI,
+              "game-ai": GAME_AI}
+
+
+class DecisionError(ValueError):
+    pass
+
+
+# --- delivery routes ------------------------------------------------------------------------------
+#
+# The decision point, the LLM call and the per-kind setting are the same whatever makes the game
+# carry the answer out. Only that last step, the route, differs per kind.
+#
+# The interface. A route is a callable ``route(order: dict) -> Delivered``, one per kind
+# (``Desk(routes={kind: route})``, :func:`routes_for`). ``order`` is ``{"name": ..., "arguments":
+# {...}}``, the decision in plain words; the route translates it, the desk never does:
+#
+#   kind        name                      arguments
+#   focus       pick_focus                {"focus": "<focus id>"}  start this focus next, no other
+#                                         {"wait": true}           no focus starts until one is picked
+#                                         {"release": true}        the game's AI chooses again
+#   events      answer_events             {"events": {"<event id>": <option number, 1-based>}}
+#                                         ({"every_time": true} too: answer each firing so)
+#   diplomacy   diplomacy_steer           {"target": "<TAG>", "action": "<action>",
+#                                          "answer": "accept" | "refuse" | "clear"}
+#   production  production_target         {"equipment": "<family>", "factories": <n>}
+#                                         {"equipment": "<family>", "clear": true}
+#   prototypes  prefer_prototype_option   {"option": "<option token>"}
+#
+# The result is baked.Delivered (or anything with ``channel``, ``ok`` and ``text``):
+#
+# * ``channel == "live"``: the game acknowledged the order (the mod route: the mailbox ack;
+#   a command route: the command was posted and its ack line logged). ``ok`` False with
+#   ``guard`` True means the game's own check refused it (cost, condition).
+# * ``channel == "queued"``: accepted, not yet in the game (the channel is not ready); it will be
+#   carried when it is. The desk treats it as taken.
+# * ``channel == "plan"``, None, or a raised exception: not delivered. The desk records it; a focus
+#   pick counts as a failed answer and is asked again.
+#
+# Whether the game then did what was ordered is read back from the log, not from the ack (a
+# focus line, an event's evchoice line), as the desk already does for the mod route.
+#
+# * ``mod``: today's route, the mailbox ops and the patched weights (pick gate, event_steer,
+#   ai_strategy). Works without anything injected, so it is the route on Linux and macOS too.
+# * ``command``: the command DLL (#479, docs/llm-control-design.md) posting the command object
+#   the UI posts for the same choice. Not built yet; COMMAND_CLASSES says which class each kind
+#   would post, from the 1.20.2.1 command map (scripts/hoi4_command_map.py).
+MOD_ROUTE, COMMAND_ROUTE = "mod", "command"
+ROUTES = (MOD_ROUTE, COMMAND_ROUTE)
+COMMAND_CLASSES: dict[str, tuple[str, ...]] = {
+    # posted_by is empty for both in the map: the AI starts a focus without a command
+    "focus": ("CSetNationalFocusCommand", "CDropCurrentNationalFocusCommand"),
+    "events": ("CSelectEventOptionCommand",),                       # session (the UI's button)
+    # the AI's answer to a request is the "acting" command; the UI's is not separately named
+    "diplomacy": ("CIncomingDiplomaticActionActingCommand", "CDiplomaticActionCommand"),
+    "production": ("CSetProductionLineCommand", "CAddProductionLineCommand",
+                   "CAddProductionLineFactoriesCommand", "CRemoveProductionLineCommand",
+                   "CChangeProductionLinePriorityCommand", "CSetProductionLinePriorityCommand"),
+    "prototypes": ("CPrototypeRewardOptionCommand",),               # session (the UI's choice)
+}
+
+
+def routes_for(deliver, command=None, use_command: Iterable[str] = ()) -> dict[str, Callable]:
+    """One route per kind: ``command`` for the kinds named in ``use_command`` when a command
+    route is given, the mod route (``deliver``) for the rest."""
+    wanted = set(use_command)
+    unknown = wanted - set(KINDS)
+    if unknown:
+        raise DecisionError(f"no such kind: {', '.join(sorted(unknown))}")
+    if wanted and command is None:
+        raise DecisionError("the command route is not available (it needs the command DLL, #479)")
+    return {k: (command if k in wanted else deliver) for k in KINDS}
+
+
+def default() -> dict[str, str]:
+    return {kind: LLM for kind in KINDS}
+
+
+def parse(spec) -> dict[str, str]:
+    """``{kind: "llm"|"game_ai"}`` from ``"events=game_ai,focus=llm"``, ``"all=game_ai"``, a dict
+    or None. Kinds not named are ``llm``. DecisionError names a word it does not know."""
+    out = default()
+    if spec is None or spec == "":
+        return out
+    if isinstance(spec, dict):
+        items = list(spec.items())
+    else:
+        items = []
+        for part in re.split(r"[,\s]+", str(spec)):
+            if not part:
+                continue
+            kind, sep, who = part.partition("=")
+            if not sep:
+                raise DecisionError(f"{part!r}: write kind=llm or kind=game_ai")
+            items.append((kind, who))
+    for kind, who in items:
+        k = _KIND_WORDS.get(str(kind).strip().lower())
+        w = _WHO_WORDS.get(str(who).strip().lower())
+        if k is None:
+            raise DecisionError(f"unknown decision kind {kind!r}; known: {', '.join(KINDS)}, all")
+        if w is None:
+            raise DecisionError(f"{kind}={who!r}: say llm or game_ai")
+        for name in (KINDS if k == "all" else (k,)):
+            out[name] = w
+    return out
+
+
+def text(settings: dict[str, str]) -> str:
+    return ",".join(f"{k}={settings.get(k, LLM)}" for k in KINDS)
+
+
+def from_env(environ=None) -> dict[str, str]:
+    return parse((environ if environ is not None else os.environ).get(ENV))
+
+
+def enabled(settings: dict[str, str]) -> bool:
+    return any(settings.get(k) == LLM for k in KINDS)
+
+
+def _read(run_dir: Path | None) -> dict:
+    if run_dir is None:
+        return {}
+    try:
+        raw = json.loads((Path(run_dir) / SETTINGS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _write(run_dir: Path | None, raw: dict) -> None:
+    if run_dir is None:
+        return
+    path = Path(run_dir) / SETTINGS_FILE
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(raw, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def save(run_dir: Path, settings: dict[str, str]) -> Path:
+    """Record the settings in ``<run>/decisions.json`` (the state kept there stays)."""
+    raw = _read(run_dir)
+    raw["settings"] = dict(settings)
+    _write(run_dir, raw)
+    return Path(run_dir) / SETTINGS_FILE
+
+
+def load_state(run_dir: Path | None) -> dict:
+    """What the file keeps besides the settings (``focus_hold_posted``)."""
+    return {k: v for k, v in _read(run_dir).items() if k != "settings"}
+
+
+def _mark_state(run_dir: Path | None, **fields) -> None:
+    raw = _read(run_dir)
+    raw.update(fields)
+    _write(run_dir, raw)
+
+
+# --- the log lines ------------------------------------------------------------------------------
+
+_DATE = re.compile(r"\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.(\d{1,2}))?\]")
+_FOCUS = re.compile(r"LLMB\|v\d+\|focus\|tag=(?P<tag>[A-Z0-9]{3})\|id=(?P<id>[^|\s]+)")
+
+
+def log_date(line: str) -> str | None:
+    """``YYYY-MM-DD`` of a dated game.log line."""
+    m = _DATE.search(line)
+    return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else None
+
+
+def days_between(a: str, b: str) -> int:
+    """b - a in days (0 when either is not a date)."""
+    from datetime import date
+
+    try:
+        ya, ma, da = (int(x) for x in a.split("-"))
+        yb, mb, db = (int(x) for x in b.split("-"))
+        return (date(yb, mb, db) - date(ya, ma, da)).days
+    except (ValueError, AttributeError):
+        return 0
+
+
+class LogTail:
+    """New whole lines of game.log since it was opened (a shorter file starts over)."""
+
+    def __init__(self, path: Path | None):
+        self.path = Path(path) if path else None
+        self.offset = self.path.stat().st_size if self.path and self.path.exists() else 0
+
+    def read(self) -> list[str]:
+        if self.path is None or not self.path.exists():
+            return []
+        size = self.path.stat().st_size
+        if size < self.offset:
+            self.offset = 0
+        if size == self.offset:
+            return []
+        with self.path.open("rb") as handle:
+            handle.seek(self.offset)
+            data = handle.read(size - self.offset)
+        cut = data.rfind(b"\n")
+        if cut < 0:
+            return []
+        self.offset += cut + 1
+        return data[:cut].decode("utf-8", errors="replace").splitlines()
+
+
+# --- settings that shape the questions ----------------------------------------------------------
+
+#: The order questions are asked in (lower first): a focus slot waits for its answer.
+PRIORITY = {"focus": 0, "events": 1, "prototypes": 2, "diplomacy": 3, "production": 4}
+#: How long one LLM decision may take (s).
+DEADLINE_S = 150.0
+#: Decisions asked per real hour at most, every kind together; past it a question waits.
+CALLS_PER_HOUR = 60
+#: Failed focus answers in a row before the hold is released to the game's AI.
+FOCUS_FAILURES = 3
+#: Game days a standing pick may go unstarted with the slot empty before it is asked again.
+FOCUS_STUCK_DAYS = 3
+EVENTS_PER_QUESTION = 8
+#: Diplomacy: how many countries are asked about, and the requests from them we answer.
+DIPLO_COUNTRIES = 10
+ANSWERABLE = ("non_aggression_pact", "offer_military_access", "offer_join_faction",
+              "request_licensed_production", "ask_for_state_control", "give_state_control",
+              "request_foreign_manpower", "request_expeditionary_forces")
+CONTEXT_CHARS = 4000
+VIEW_CHARS = 9000
+
+
+@dataclass(order=True)
+class Question:
+    priority: int
+    seq: int
+    kind: str = field(compare=False)
+    key: str = field(compare=False)
+    prompt: str = field(compare=False)
+    #: ``answer -> [(kind, order, note, value), ...]``; raises DecisionError for a bad answer.
+    handle: Callable[[dict], list] = field(compare=False)
+    #: called with the reason when no usable answer came
+    failed: Callable[[str], None] | None = field(compare=False, default=None)
+
+
+def fire_ids(text: str) -> list[str]:
+    """Event ids a script fires (``country_event``/``news_event``, bare or with ``id =``)."""
+    from .event_steer import _FIRE
+
+    out = []
+    for m in _FIRE.finditer(text or ""):
+        if m.group("bare"):
+            out.append(m.group("bare"))
+            continue
+        found = re.search(r"(?<![A-Za-z0-9_])id\s*=\s*([A-Za-z0-9_.\-]+)", m.group("body") or "")
+        if found:
+            out.append(found.group(1))
+    return out
+
+
+def _reward_text(reward) -> str:
+    if reward is None:
+        return ""
+    if isinstance(reward, str):
+        return reward
+    # identifiers.Focus.reward is the parsed block: flatten it back to key = value text
+    def flat(node) -> str:
+        if isinstance(node, dict):
+            return " ".join(f"{k} = {flat(v)}" if not isinstance(v, list)
+                            else " ".join(f"{k} = {flat(x)}" for x in v) for k, v in node.items())
+        if isinstance(node, (list, tuple)):
+            if all(isinstance(x, (list, tuple)) and len(x) >= 2 for x in node):
+                return "{ " + " ".join(f"{x[0]} = {flat(x[-1])}" for x in node) + " }"
+            return "{ " + " ".join(flat(x) for x in node) + " }"
+        return str(node)
+    return flat(reward)
+
+
+def focus_candidates(focuses: dict, done: Iterable[str], current: str | None) -> list[str]:
+    """Focuses whose prerequisites ``done`` plus ``current`` meet and that nothing taken closes:
+    what can follow the current focus. The game still judges each one's ``available`` when the
+    pick is taken."""
+    taken = {f for f in done if f} | ({current} if current else set())
+    closed: set[str] = set()
+    for f in taken:
+        closed.update(getattr(focuses.get(f), "exclusive", None) or [])
+    out = []
+    for fid, focus in focuses.items():
+        if fid in taken or fid in closed:
+            continue
+        if any(x in taken for x in (getattr(focus, "exclusive", None) or [])):
+            continue
+        if all(any(g in taken for g in group) for group in (focus.prerequisites or [])):
+            out.append(fid)
+    return sorted(out)
+
+
+def prototype_choices(view) -> dict[str, list[str]]:
+    """``{reward: [option, ...]}`` of the prototype choices the special_projects view lists
+    (``prototype_choices`` rows anywhere in it: ``{"reward", "options"}``)."""
+    out: dict[str, list[str]] = {}
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "prototype_choices" and isinstance(value, list):
+                    for row in value:
+                        if isinstance(row, dict) and row.get("reward"):
+                            options = [str(o.get("option") or o.get("id") if isinstance(o, dict) else o)
+                                       for o in row.get("options") or []]
+                            if len(options) >= 2:
+                                out[str(row["reward"])] = options
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(view)
+    return out
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + " ...(cut)"
+
+
+class Desk:
+    """The decision points of one LLM country.
+
+    ``feed(lines)`` takes new game.log lines; ``month()`` runs on a new save; ``step()`` asks one
+    question (``start`` runs the loop on a thread, reading a :class:`LogTail`).
+
+    ``ask(prompt) -> dict | None``: one LLM decision. ``deliver(order) -> Delivered``: the
+    responder's baked.Delivery (the mod route); ``routes`` swaps it per kind (routes_for).
+    ``look(view, id) -> dict``: the game's screens. ``focus_state()
+    -> (completed, current)``: from the newest save. ``context() -> str``: put before each
+    question (the country's situation)."""
+
+    def __init__(self, tag: str, settings: dict[str, str], *, ask, deliver, index=None, look=None,
+                 focus_state=None, context=None, run_dir: Path | None = None, log=None,
+                 clock=time.time, calls_per_hour: int = CALLS_PER_HOUR, others=(), routes=None):
+        self.tag = tag.upper()
+        self.settings = {k: settings.get(k, LLM) for k in KINDS}
+        self.ask_fn, self.deliver_fn = ask, deliver
+        self.routes = {k: deliver for k in KINDS}
+        self.routes.update(routes or {})
+        self.index, self.look_fn = index, look
+        self.focus_state_fn, self.context_fn = focus_state, context
+        self.run_dir = Path(run_dir) if run_dir else None
+        self._log = log or (lambda message: None)
+        self.clock = clock
+        self.calls_per_hour = calls_per_hour
+        self.others = [t.upper() for t in others if t and t.upper() != self.tag]
+        self._queue: queue.PriorityQueue = queue.PriorityQueue()
+        self._queued: dict[str, int] = {}     # key -> the seq of its newest question
+        self._seq = 0
+        self._calls: list[float] = []
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.date = ""
+        # focus
+        self.current: str | None = None
+        self.focus_day = ""
+        self.pick: str | None = None
+        self.pick_day = ""
+        self.focus_failures = 0
+        self.released = False
+        self.synced = False             # the focus picture matches the game (a save or a line)
+        self._tail: LogTail | None = None
+        self.seen_done: list[str] = []
+        # events
+        from .event_steer import Windows
+
+        self.windows = Windows(self.tag)
+        self.answers: dict[str, int] = {}
+        self.every_time: dict[str, int] = {}
+        self.asked_events: set[str] = set()
+        # the steered kinds
+        self.diplo: dict[tuple[str, str], str] = {}
+        self.mix: dict[str, int] = {}
+        self.prototype_answered: set[str] = set()
+
+    def on(self, kind: str) -> bool:
+        return self.settings.get(kind) == LLM
+
+    # --- the record ---------------------------------------------------------------------------
+
+    def record(self, kind: str, what: str, **fields) -> None:
+        """One line in ``<run>/decisions.jsonl`` and the log: what a live test reads."""
+        note = fields.get("why") or fields.get("text") or ""
+        self._log(f"decisions {self.tag}: {kind}: {what}" + (f" ({note})" if note else ""))
+        if self.run_dir is None:
+            return
+        row = {"t": round(self.clock(), 1), "date": self.date, "tag": self.tag, "kind": kind,
+               "what": what, **fields}
+        try:
+            with (self.run_dir / LOG_FILE).open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, default=str) + "\n")
+        except OSError:
+            pass
+
+    # --- start --------------------------------------------------------------------------------
+
+    def begin(self) -> None:
+        """At start. With focus=game_ai, a hold an earlier run of this country posted is released
+        (one post), so the game's AI and its historical focus lists choose as before. With
+        focus=llm the first question is asked now."""
+        if not self.on("focus") and load_state(self.run_dir).get("focus_hold_posted"):
+            got = self._deliver("focus", {"name": "pick_focus", "arguments": {"release": True}},
+                                "focus=game_ai: the hold an earlier run set is released")
+            # only a live ack clears it: a queued release can be lost with the queue (#477 review)
+            if got is not None and getattr(got, "channel", "") == "live" and getattr(got, "ok", False):
+                _mark_state(self.run_dir, focus_hold_posted=False)
+        if self.on("focus"):
+            self._wait("the game has started")
+            if self.focus_state_fn is not None and self.current is None:
+                try:
+                    got = self.focus_state_fn()
+                    self.current = (got[1] or None) if got else None
+                    # WorldWatch says ([], None) before it has read a save: that is not a picture
+                    self.synced = bool(got and (got[0] or got[1]))
+                except Exception:  # noqa: BLE001 - no save yet
+                    self.current = None
+            self._ask_focus("the game has started")
+        self.month()
+
+    # --- lines --------------------------------------------------------------------------------
+
+    def feed(self, lines: list[str]) -> None:
+        with self._lock:
+            for line in lines:
+                if "LLMB|" not in line:
+                    continue
+                day = log_date(line)
+                if day and day != self.date:
+                    if self.date and days_between(self.date, day) < -1:
+                        self._new_timeline()
+                    new_month = bool(self.date) and day[:7] != self.date[:7]
+                    self.date = day
+                    if new_month:
+                        self.month()
+                    if not self.focus_day:
+                        self.focus_day = day     # counted from the first line seen
+                    self._day()
+                if self.on("focus"):
+                    m = _FOCUS.search(line)
+                    if m and m["tag"] == self.tag:
+                        self._focus_line(m["id"])
+            if self.on("events"):
+                self._event_lines(lines)
+
+    def _new_timeline(self) -> None:
+        """An earlier save was loaded, or a new game: none of that timeline's answers hold (the
+        save has its own variables), so everything is asked and sent again."""
+        self.current, self.focus_day, self.pick, self.pick_day = None, "", None, ""
+        self.synced = False
+        self.released, self.focus_failures = False, 0
+        self.seen_done.clear()
+        self.answers.clear()
+        self.every_time.clear()
+        self.asked_events.clear()
+        self.diplo.clear()
+        self.mix.clear()
+        self.prototype_answered.clear()
+        self.record("all", "the log's date went back (a save was loaded): asking again")
+        if self.on("focus"):
+            self._wait("a save was loaded")
+            self._ask_focus("a save was loaded")
+
+    def _wait(self, why: str) -> None:
+        """Hold the slot with no pick, so the game's AI starts nothing before the LLM answers."""
+        got = self._deliver("focus", {"name": "pick_focus", "arguments": {"wait": True}},
+                            f"no focus starts until the LLM picks one ({why})")
+        if got is not None and getattr(got, "channel", "") != "plan":
+            _mark_state(self.run_dir, focus_hold_posted=True)
+
+    def _day(self) -> None:
+        if not self.on("focus") or self.released:
+            return
+        if days_between(self.focus_day, self.date) < 2:
+            return
+        # A whole day with no focus line of ours: the slot is empty.
+        if self.current is not None:
+            self.seen_done.append(self.current)
+            self.record("focus", f"{self.current} completed")
+            self.current = None
+        stuck = (self.pick and days_between(self.pick_day or self.date, self.date) >= FOCUS_STUCK_DAYS
+                 and days_between(self.focus_day, self.date) > FOCUS_STUCK_DAYS)
+        if stuck:
+            note = (f"{self.pick} was picked {days_between(self.pick_day, self.date)} days ago and "
+                    "has not started: the game does not allow it now")
+            self.record("focus", "pick not started", why=note, focus=self.pick)
+            self.pick = None
+            self._ask_focus(note)
+        elif not self.pick:
+            self._ask_focus("your focus slot is empty")
+
+    def _focus_line(self, fid: str) -> None:
+        self.focus_day = self.date
+        if fid == self.current:
+            self.synced = True
+            return
+        if not self.synced and self.current is None:
+            # the first focus line of a run started mid-game: it was running before the desk
+            # (no save read yet), not a choice against the pick; the pick may have been made
+            # without knowing what is done, so it is asked again
+            self.synced = True
+            self.current = fid
+            self.record("focus", f"{fid} was already running", focus=fid, pick=self.pick,
+                        followed=None)
+            self._ask_focus(f"{fid} is running")
+            return
+        self.synced = True
+        if self.current:
+            self.seen_done.append(self.current)
+        self.current = fid
+        followed = None if not self.pick else self.pick == fid
+        self.record("focus", f"{fid} started" + ("" if followed is None else
+                                                 ": the LLM's pick" if followed
+                                                 else f", not the LLM's pick {self.pick}"),
+                    focus=fid, pick=self.pick, followed=followed)
+        self.pick, self.pick_day = None, ""
+        self._ask_focus(f"{fid} has just started")
+        if self.on("events"):
+            self.expect_events()
+
+    # --- focus ----------------------------------------------------------------------------------
+
+    def _focuses(self) -> dict:
+        if self.index is None or not hasattr(self.index, "focuses_for"):
+            return {}
+        try:
+            return self.index.focuses_for(self.tag) or {}
+        except Exception:  # noqa: BLE001 - no tree: the question lists nothing
+            return {}
+
+    def _done(self) -> list[str]:
+        done: list[str] = []
+        if self.focus_state_fn is not None:
+            try:
+                got = self.focus_state_fn()
+                done = list(got[0] or []) if got else []
+            except Exception:  # noqa: BLE001
+                done = []
+        return [*done, *[f for f in self.seen_done if f not in done]]
+
+    def _ask_focus(self, reason: str) -> None:
+        focuses = self._focuses()
+        current = self.current
+        candidates = focus_candidates(focuses, self._done(), current) if focuses else []
+        when = f"when {current} completes" if current else "now (your focus slot is empty)"
+        listed = []
+        for fid in candidates[:80]:
+            f = focuses[fid]
+            days = f", {round(f.cost * 7)} days" if getattr(f, "cost", None) else ""
+            closes = f", closes {', '.join(f.exclusive)}" if getattr(f, "exclusive", None) else ""
+            listed.append(f"- {fid}{days}{closes}")
+        prompt = (f"DECISION: national focus. Choose the focus {self.tag} starts {when} ({reason}). "
+                  "Only the focus you choose will be started, and none until you choose.\n"
+                  + ("Focuses whose prerequisites will be met (the game still checks each one's own "
+                     "conditions when it starts):\n" + "\n".join(listed) + "\n" if listed else "")
+                  + "Answer with the JSON object {\"focus\": \"<focus id>\", \"why\": \"...\"}.")
+
+        def handle(answer: dict) -> list:
+            fid = str(answer.get("focus") or "").strip()
+            if not fid:
+                raise DecisionError("no focus named")
+            if focuses and fid not in focuses:
+                raise DecisionError(f"{fid} is not a focus of {self.tag}'s tree")
+            if fid == self.current or fid in self._done():      # the game moved on since asked
+                raise DecisionError(f"{fid} is running or done already")
+            if candidates and fid not in candidates:
+                raise DecisionError(f"{fid} cannot follow now: a prerequisite is missing or it is closed")
+            return [("focus", {"name": "pick_focus", "arguments": {"focus": fid}},
+                     str(answer.get("why") or ""), fid)]
+
+        self._put("focus", "focus", prompt, handle, self._focus_failed)
+
+    def _focus_failed(self, why: str) -> None:
+        self.focus_failures += 1
+        if self.released:
+            return
+        if self.focus_failures >= FOCUS_FAILURES:
+            self._deliver("focus", {"name": "pick_focus", "arguments": {"release": True}},
+                          f"{self.focus_failures} focus decisions failed ({why}): the hold is "
+                          "released and the game's AI picks")
+            self.released = True
+        else:
+            self._ask_focus(f"the last answer could not be used: {why}")
+
+    # --- events ---------------------------------------------------------------------------------
+
+    def _event_lines(self, lines: list[str]) -> None:
+        from .event_steer import _TAKEN
+
+        before = set(self.windows.expected)
+        self.windows.feed(lines, self.index)
+        for line in lines:
+            m = _TAKEN.search(line)
+            if not m or m["tag"] != self.tag:
+                continue
+            ident, n = m["id"], int(m["n"])
+            posted = self.answers.pop(ident, None)
+            if posted is not None:
+                self.record("events", f"{ident}: option {n} taken", event=ident, option=n,
+                            llm=posted, followed=posted == n)
+            else:
+                self.record("events", f"{ident}: option {n} taken by the game's AI (no answer stood)",
+                            event=ident, option=n, llm=None, followed=None)
+            if ident in self.every_time:
+                self._post_events({ident: self.every_time[ident]}, "answered every time")
+        if set(self.windows.expected) - before:
+            self.expect_events()
+
+    def _expected(self) -> dict[str, str]:
+        """event id -> why it is expected, for the events not answered or asked yet."""
+        out: dict[str, str] = {}
+        for ident, (low, _high, by) in self.windows.expected.items():
+            out[ident] = f"announced by {by}, due from {low}"
+        focuses = self._focuses()
+        for fid, why in ((self.current, "fired when your current focus completes"),
+                         (self.pick, "fired by the focus you picked next")):
+            focus = focuses.get(fid) if fid else None
+            for ident in fire_ids(_reward_text(getattr(focus, "reward", None))):
+                out.setdefault(ident, f"{why} ({fid})")
+        try:
+            events = self.windows.bind(self.index)
+            catalog = events.catalog if events is not None else {}
+        except Exception:  # noqa: BLE001 - no event files: nothing can be answered ahead
+            catalog = {}
+        keep = {}
+        for ident, why in out.items():
+            event = catalog.get(ident)
+            if event is None or event.hidden or len(event.options) < 2:
+                continue
+            if ident in self.answers or ident in self.asked_events:
+                continue
+            keep[ident] = why
+        return keep
+
+    def expect_events(self) -> None:
+        """Ask about the expected events nobody has answered (one question, a batch)."""
+        if not self.on("events"):
+            return
+        pending = self._expected()
+        if not pending:
+            return
+        events = self.windows.bind(self.index)
+        batch = dict(list(pending.items())[:EVENTS_PER_QUESTION])
+        self.asked_events.update(batch)
+        parts = []
+        for ident, why in batch.items():
+            view = events.view(ident) if events is not None else {}
+            parts.append(f"## {ident} ({why})\n" + _cut(json.dumps(view, default=str), 2500))
+        prompt = ("DECISION: events. These events are expected for your country. The game takes "
+                  "the option you choose the moment the event opens; without an answer the game's "
+                  "AI picks. Choose an option for each, by its number.\n\n" + "\n\n".join(parts)
+                  + "\n\nAnswer with the JSON object {\"answers\": [{\"event\": \"<id>\", "
+                    "\"option\": <n>, \"every_time\": false, \"why\": \"...\"}]} (every_time: the "
+                    "same answer each time this event fires again).")
+
+        def handle(answer: dict) -> list:
+            rows = answer.get("answers")
+            if not isinstance(rows, list):
+                raise DecisionError("no answers list")
+            chosen: dict[str, int] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                ident = str(row.get("event") or "")
+                try:
+                    n = int(row.get("option"))
+                except (TypeError, ValueError):
+                    continue
+                if ident in batch and n >= 1:
+                    chosen[ident] = n
+                    if row.get("every_time"):
+                        self.every_time[ident] = n
+            if not chosen:
+                raise DecisionError("no usable answer")
+            return [("events", {"name": "answer_events", "arguments": {"events": chosen}},
+                     "; ".join(f"{k}: {v}" for k, v in chosen.items()), chosen)]
+
+        def failed(_why: str) -> None:
+            self.asked_events.difference_update(batch)
+
+        self._put("events", "events:" + ",".join(sorted(batch)), prompt, handle, failed)
+
+    def _post_events(self, chosen: dict[str, int], why: str) -> None:
+        got = self._deliver("events", {"name": "answer_events", "arguments": {"events": chosen}}, why)
+        if got is not None and getattr(got, "channel", "") != "plan":
+            self.answers.update(chosen)
+
+    # --- the monthly kinds ----------------------------------------------------------------------
+
+    def month(self) -> None:
+        """A new save (monthly): the standing answers are asked again."""
+        if self.on("diplomacy"):
+            self._ask_diplomacy()
+        if self.on("production"):
+            self._ask_production()
+        if self.on("prototypes"):
+            self._ask_prototypes()
+        if self.on("events"):
+            self.expect_events()
+
+    def _look(self, name: str, ident: str | None = None):
+        if self.look_fn is None:
+            return None
+        try:
+            return self.look_fn(name, ident)
+        except Exception as exc:  # noqa: BLE001
+            return {"error": f"{name} could not be read: {exc}"}
+
+    def _diplo_countries(self) -> list[str]:
+        from .diplo_live import targets
+
+        known = [t for t in targets() if t != self.tag]
+        majors = [t for t in ("GER", "ENG", "FRA", "ITA", "SOV", "USA", "JAP") if t in known]
+        out: list[str] = []
+        for t in [*[o for o in self.others if o in known], *majors, *known]:
+            if t not in out:
+                out.append(t)
+        return out[:DIPLO_COUNTRIES]
+
+    def _ask_diplomacy(self) -> None:
+        from .diplo_live import STEER_ACTIONS
+
+        countries = self._diplo_countries()
+        actions = "\n".join(f"- {a}: {STEER_ACTIONS[a][0]}" for a in ANSWERABLE)
+        standing = {f"{t}:{a}": v for (t, a), v in self.diplo.items()}
+        prompt = (f"DECISION: diplomatic answers. Other countries may send {self.tag} these "
+                  f"requests:\n{actions}\nFor each country below, say how you answer each request "
+                  "it may send: accept or refuse (a request you leave out is judged by the game's "
+                  "AI). The game applies your answer when the request arrives.\nCountries: "
+                  + ", ".join(countries)
+                  + (f"\nYour answers standing now: {json.dumps(standing)}" if standing else "")
+                  + "\n\nAnswer with the JSON object {\"answers\": {\"<TAG>\": {\"<request>\": "
+                    "\"accept\" or \"refuse\"}}, \"why\": \"...\"}.")
+
+        def handle(answer: dict) -> list:
+            table = answer.get("answers")
+            if not isinstance(table, dict):
+                raise DecisionError("no answers table")
+            orders = []
+            for target, row in table.items():
+                target = str(target).upper()
+                if target not in countries or not isinstance(row, dict):
+                    continue
+                for action, said in row.items():
+                    said = str(said).lower()
+                    if action not in ANSWERABLE or said not in ("accept", "refuse"):
+                        continue
+                    if self.diplo.get((target, action)) == said:
+                        continue
+                    orders.append(("diplomacy", {"name": "diplomacy_steer", "arguments": {
+                        "target": target, "action": action, "answer": said}},
+                        f"{target} {action}: {said}", (target, action, said)))
+            return orders
+
+        self._put("diplomacy", "diplomacy", prompt, handle)
+
+    def _ask_production(self) -> None:
+        screen = self._look("production")
+        if screen is not None:
+            # what the lines are now, against the mix standing: the live test's evidence
+            self.record("production", "screen", mix=dict(self.mix),
+                        lines=_cut(json.dumps((screen or {}).get("lines") if isinstance(screen, dict)
+                                              else screen, default=str), 3000))
+        mix = json.dumps(self.mix) if self.mix else "none yet"
+        prompt = (f"DECISION: production. Set {self.tag}'s production mix: how many military "
+                  "factories (dockyards for ships and convoys) each equipment family, ship role "
+                  "or plane role gets. The game's AI is told to keep at least that many on each and "
+                  "builds the newest version you have researched. Keep the total at or under the "
+                  "factories you have: past it the AI shares them out itself. Your production "
+                  "screen:\n" + _cut(json.dumps(screen, default=str), VIEW_CHARS)
+                  + f"\nThe mix standing now: {mix}\n\nAnswer with the JSON object {{\"mix\": "
+                    "{\"<equipment, family or role>\": <factories>}, \"why\": \"...\"} "
+                    "(0 drops one).")
+
+        def handle(answer: dict) -> list:
+            table = answer.get("mix")
+            if not isinstance(table, dict):
+                raise DecisionError("no mix")
+            orders = []
+            for equipment, factories in table.items():
+                try:
+                    n = int(factories)
+                except (TypeError, ValueError):
+                    continue
+                equipment = str(equipment)
+                if n < 0 or self.mix.get(equipment, 0) == n:
+                    continue
+                args = ({"equipment": equipment, "clear": True} if n == 0
+                        else {"equipment": equipment, "factories": n})
+                orders.append(("production", {"name": "production_target", "arguments": args},
+                               f"{equipment}: {n}", (equipment, n)))
+            for equipment in [e for e in self.mix if e not in table]:
+                orders.append(("production", {"name": "production_target", "arguments": {
+                    "equipment": equipment, "clear": True}}, f"{equipment}: dropped", (equipment, 0)))
+            return orders
+
+        self._put("production", "production", prompt, handle)
+
+    def _ask_prototypes(self) -> None:
+        view = self._look("special_projects")
+        if view is None:
+            return
+        pending = {k: v for k, v in prototype_choices(view).items()
+                   if k not in self.prototype_answered}
+        if not pending:
+            return
+        listed = "\n".join(f"- reward {reward}: options {', '.join(options)}"
+                           for reward, options in pending.items())
+        prompt = ("DECISION: prototype rewards. When one of your special projects rolls one of "
+                  "these rewards, the option you choose here is the one taken.\n" + listed
+                  + "\nYour special projects:\n" + _cut(json.dumps(view, default=str), VIEW_CHARS)
+                  + "\n\nAnswer with the JSON object {\"options\": {\"<reward>\": \"<option>\"}, "
+                    "\"why\": \"...\"}.")
+
+        def handle(answer: dict) -> list:
+            table = answer.get("options")
+            if not isinstance(table, dict):
+                raise DecisionError("no options")
+            orders = []
+            for reward, option in table.items():
+                if reward in pending and str(option) in pending[reward]:
+                    orders.append(("prototypes", {"name": "prefer_prototype_option",
+                                                  "arguments": {"option": str(option)}},
+                                   f"{reward}: {option}", str(reward)))
+            return orders
+
+        self._put("prototypes", "prototypes", prompt, handle)
+
+    # --- asking -------------------------------------------------------------------------------
+
+    def _put(self, kind: str, key: str, prompt: str, handle, failed=None) -> None:
+        with self._lock:
+            # the newest question for a key replaces a waiting one (it knows more); the old one
+            # stays in the heap and is skipped in step (#477 review)
+            self._seq += 1
+            self._queued[key] = self._seq
+            self._queue.put(Question(PRIORITY[kind], self._seq, kind, key, prompt, handle, failed))
+
+    def pending(self) -> list[str]:
+        with self._lock:
+            return sorted(self._queued)
+
+    def _budget_ok(self) -> bool:
+        now = self.clock()
+        self._calls = [t for t in self._calls if now - t < 3600]
+        return len(self._calls) < self.calls_per_hour
+
+    def step(self) -> bool:
+        """Ask one question. False when none waits, or the hourly budget is spent."""
+        if not self._budget_ok():
+            return False
+        while True:
+            try:
+                q: Question = self._queue.get_nowait()
+            except queue.Empty:
+                return False
+            with self._lock:
+                if self._queued.get(q.key) != q.seq:
+                    continue                    # replaced by a newer question for the same key
+                del self._queued[q.key]
+            break
+        self._calls.append(self.clock())
+        context = ""
+        if self.context_fn is not None:
+            try:
+                context = _cut(str(self.context_fn() or ""), CONTEXT_CHARS)
+            except Exception:  # noqa: BLE001
+                context = ""
+        prompt = (f"Game date {self.date or 'unknown'}.\n" + (context + "\n\n" if context else "")
+                  + q.prompt)
+        began = self.clock()
+        error = ""
+        try:
+            answer = self.ask_fn(prompt)
+        except Exception as exc:  # noqa: BLE001 - a failed call is a failed answer
+            answer, error = None, f"{type(exc).__name__}: {exc}"
+        took = round(self.clock() - began, 1)
+        if answer is None:
+            error = error or "no answer (timed out or unreadable)"
+            self.record(q.kind, "no answer", why=error, seconds=took)
+            if q.failed:
+                q.failed(error)
+            return True
+        try:
+            orders = q.handle(answer)
+        except DecisionError as exc:
+            self.record(q.kind, "answer refused", why=str(exc), answer=answer, seconds=took)
+            if q.failed:
+                q.failed(str(exc))
+            return True
+        self.record(q.kind, "answered", answer=answer, seconds=took)
+        # the log moved on during the call: catch up first, so the pick's day is today's
+        # (an old date would make the next lines read as the pick not starting, #477 review)
+        seq_before = self._seq
+        if self._tail is not None:
+            try:
+                lines = self._tail.read()
+            except OSError:
+                lines = []
+            if lines:
+                self.feed(lines)
+        for kind, order, note, value in orders:
+            got = self._deliver(kind, order, note)
+            if got is None or getattr(got, "channel", "") == "plan":
+                if kind == "focus" and q.failed:
+                    q.failed(getattr(got, "text", "") or "not delivered")
+                continue
+            self._took(kind, value)
+            if kind == "focus":
+                with self._lock:
+                    # a focus question the catch-up read queued is answered by this pick
+                    if self._queued.get("focus", 0) > seq_before:
+                        del self._queued["focus"]
+        return True
+
+    def _took(self, kind: str, value) -> None:
+        if kind == "focus":
+            self.pick, self.pick_day, self.focus_failures = value, self.date, 0
+            self.released = False       # a hold is on again: watch it (#477 review)
+            _mark_state(self.run_dir, focus_hold_posted=True)
+            if self.on("events"):
+                self.expect_events()
+        elif kind == "events":
+            self.answers.update(value)
+        elif kind == "diplomacy":
+            target, action, said = value
+            self.diplo[(target, action)] = said
+        elif kind == "production":
+            equipment, n = value
+            if n:
+                self.mix[equipment] = n
+            else:
+                self.mix.pop(equipment, None)
+        elif kind == "prototypes":
+            self.prototype_answered.add(value)
+
+    def _deliver(self, kind: str, order: dict, note: str):
+        try:
+            got = self.routes.get(kind, self.deliver_fn)(order)
+        except Exception as exc:  # noqa: BLE001
+            self.record(kind, "not delivered", order=order, why=f"{type(exc).__name__}: {exc}")
+            return None
+        self.record(kind, "delivered", order=order, channel=getattr(got, "channel", None),
+                    ok=getattr(got, "ok", None), text=getattr(got, "text", ""), note=note)
+        return got
+
+    # --- the thread ---------------------------------------------------------------------------
+
+    def start(self, tail: LogTail | None = None, poll_s: float = 0.5) -> Desk:
+        self._tail = tail
+
+        def run() -> None:
+            try:
+                self.begin()
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"decisions {self.tag}: start: {type(exc).__name__}: {exc}")
+            while not self._stop.is_set():
+                if tail is not None:
+                    try:
+                        lines = tail.read()
+                    except OSError:
+                        lines = []
+                    if lines:
+                        self.feed(lines)
+                try:
+                    if not self.step():
+                        self._stop.wait(poll_s)
+                except Exception as exc:  # noqa: BLE001 - the desk must outlive one bad turn
+                    self._log(f"decisions {self.tag}: {type(exc).__name__}: {exc}")
+                    self._stop.wait(5.0)
+
+        self._thread = threading.Thread(target=run, name=f"decide-{self.tag}", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()

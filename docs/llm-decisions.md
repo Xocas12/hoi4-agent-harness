@@ -1,0 +1,184 @@
+# Who decides: the LLM or the game's AI (#477)
+
+Five choices of an LLM country each have a setting: `llm` (the default) or `game_ai`.
+
+| kind | what is chosen |
+|---|---|
+| `focus` | the national focus started next |
+| `events` | the option taken in each event window |
+| `diplomacy` | accept or refuse a request another country sends |
+| `production` | how many factories each equipment family or role gets |
+| `prototypes` | the option taken when a prototype reward is a choice |
+
+```
+hoi4-harness play-ai --decide events=game_ai,production=game_ai
+hoi4-harness play-ai --decide all=game_ai,focus=llm
+HOI4_DECISIONS=all=game_ai hoi4-harness play-ai ...
+```
+
+`--decide` (or `HOI4_DECISIONS` when it is not given) goes into `session.json` and to every
+responder (`baked --decide`), which writes it to `<run>/decisions.json`. With `game_ai` nothing
+below runs for that kind: no question, no post, and the game picks as it did before (the plan's
+steering still applies). The LLM's choices need the live channel; without it the responder says so
+and the game's AI makes them.
+
+## How it works
+
+`decisions.Desk` (one per LLM country, its own thread) reads game.log, finds each decision point,
+asks the LLM one concrete question, and delivers the answer live through `baked.Delivery`. The
+question goes to its own session: the plan's system prompt, no tools, one turn, the plan model,
+150 s at most, 60 questions an hour at most. Each question starts with the game date and the
+country's world summary. Every step is a line in `<run>/decisions.jsonl` (`answered`, `delivered`,
+and for each focus started or event taken whether it was the LLM's choice: `followed`).
+
+## Focus: exact
+
+**The pick gate.** Every focus copy (steer_patch, the same copies as the weights) gets two
+modifiers after the five-modifier gate, on two country variables:
+
+```
+modifier = { factor = 0 check_variable = { llmb_xh_focus = 1 } NOT = { check_variable = { llmb_x_focus = <row> } } }
+modifier = { add = 10 check_variable = { llmb_x_focus = <row> } }
+```
+
+With the hold (`llmb_xh_focus = 1`) every focus but the picked row weighs 0, whatever the plan's
+flags, a path's wants or the game's own modifiers say. The picked one weighs w + 10, more than 0
+whatever its own weight. There is no factor: one on top of a path's `only` (x 10000) would pass
+the engine's number range. The game still checks its prerequisites, `available` and cost when it starts, as for a click. With
+the hold on and no pick, no focus can start: the slot waits for the LLM as it would for a person
+deciding. With both variables unset (focus=game_ai) the modifiers are off and the weight is the
+game's own.
+
+**Historical AI focuses.** With the Historical AI Focuses rule on (save `historical=1`), or a
+country's AI behaviour rule set, the game's AI runs an AI strategy plan
+(`common/ai_strategy_plans`) whose `ai_national_focuses` list it takes in order. Rehearsal 8 saw
+GER follow `German_historical` focus by focus past an `only` want. A person with the rule on still
+picks any focus, so the LLM must too. steer_patch copies every plan file that has a focus list
+(1.20: 126 files, 360 plans, 0.85 MB) with, per plan:
+
+- `NOT = { check_variable = { llmb_xh_focus = 1 } }` added to its `enable`;
+- its `abort` made `OR = { check_variable = { llmb_xh_focus = 1 } AND = { <the old abort> } }`
+  (an `abort` added if it has none).
+
+While the LLM holds its pick, the country runs no plan with a focus list. The plan's research
+and idea weights and its `ai_strategy` entries go with it for that country. With the hold unset
+every plan runs as before. The copies are owned by steer_patch (its header), installed and
+removed with its other copies, and never written to the game install.
+
+**The op.** `steer_patch.want_pick` (a0 kind, a1 row, a2 hold) is one leaf that copies the cells
+into the two variables, with no per-country table. The order `pick_focus {focus}` posts it;
+`pick_focus {wait: true}` posts row 0, hold 1: no focus starts until one is picked (posted at
+start and after a save is loaded, before the first question). `pick_focus {release: true}` posts
+row 0, hold 0, and the game's AI chooses again.
+
+**Not gated.** A focus steer_patch leaves alone keeps its own weight while the hold is on: a
+single-value `ai_will_do = N`, a row past the table's limit, a file it skips. If the pick cannot
+start (its `available` fails) or the slot waits, the game's AI can take one of those. A live run
+should list any such focus that starts (decisions.jsonl: started, not the LLM's pick).
+
+**When it asks.** The focus line (`LLMB|v5|focus`, daily, only while a focus is in progress)
+says when a focus starts. In rehearsal 8 the AI started the next focus the day after the last
+ended, so the desk asks for the next focus when the current one starts: a whole focus (35 days
+or more) ahead. It also asks at start and whenever a whole day passes with no focus line. A pick
+the game has not started 3 days after the slot emptied is asked again (its own conditions fail).
+After 3 failed answers in a row the hold is released and the game's AI picks. With
+focus=game_ai, a hold an earlier run left in the save is released at start; the run's mark is
+cleared only on a live ack, so a release that never reached the game is tried again next run.
+After a save is loaded every answer of the other timeline is forgotten and asked again.
+
+## Events: exact when answered ahead
+
+The game's AI answers an event on the game hour it opens: of the 218 `evopen`/`event` pairs of
+GER in the rehearsal 8 logs, 213 closed in the same hour and 5 within a day. A question asked
+when the window opens is too late, so the desk answers ahead and delivers `answer_events` (`only`
+on the chosen option, `forbid` on the others, spent when the event is answered; docs/events.md):
+
+- events an option's tooltip announced (`event_steer.Windows.expected`);
+- events the current focus or the picked next focus fires in its reward;
+- events the LLM answered with `every_time`, re-posted after each firing.
+
+Up to 8 events per question. Each firing is recorded with the LLM's option and the one taken. An
+event nothing announced (a random or triggered event) falls to the game's AI: no hook fires
+before the AI answers it, and holding a window open would need every option at 0, whose outcome
+the game does not document.
+
+## Diplomacy, production, prototypes: steered
+
+These three have no effect that makes the choice itself, so the desk asks the LLM and posts the
+strongest steering the game has.
+
+- **Diplomacy.** Monthly, the LLM gives accept or refuse per country (the other players, the
+  majors, then the directive countries, 10 at most) and per request it can send us
+  (`non_aggression_pact`, `offer_military_access`, `offer_join_faction`,
+  `request_licensed_production`, `ask_for_state_control`, `give_state_control`,
+  `request_foreign_manpower`, `request_expeditionary_forces`). Changes go out as
+  `diplomacy_steer`: `diplo_action_acceptance` +300 or -1000. A refusal at -1000 should hold; an
+  acceptance is weighed with the engine's own reasons. These targets are unproven
+  (`diplo_live.STEER_ACTIONS`). A request that comes as an event (a demand, an offer written in
+  script) is an event, answered as above.
+- **Production.** Monthly, the LLM sets factories per family or role, delivered as
+  `production_target` (0 clears). The desk records the production screen next to the standing mix
+  each month. Rehearsal 8 is evidence that this route is weak: with fighter 20, light hull 5 and
+  submarine 8 set (the variables are in the save), the lines went fighter 1 to 0, light hull 4 to 1
+  and submarines 10 to 0 in 57 days. The 13 minimums the save holds come to 95 military factories and 18
+  dockyards; whether that was more than GER had is not checked. The documentation says the strategy "doesn't take into
+  account how many factories are actually available", so the prompt now tells the LLM to keep the
+  total at or under its factories. Whether that holds is the live test below. The production screen has no effect that sets a
+  line's factories, and a line opened by `add_equipment_production` is the AI's to remove.
+  `llmb_GER_production.txt` also had 27 "Malformed token: support_ship" errors in rehearsal 8
+  (`support_ship` is not an `equipment_production_min_factories` category).
+- **Prototypes.** When the special projects screen lists prototype choices, the LLM picks an
+  option per reward, delivered as `prefer_prototype_option`. That route weighs options by an
+  `ai_chance` key that only the design draft documents (#419), so it may do nothing.
+
+## Routes: the mod today, the command DLL next
+
+The decision point, the LLM call and the setting are the same for every route; only the step that
+makes the game carry the answer out differs, and it is chosen per kind (`decisions.routes_for`,
+`Desk(routes=...)`). The order handed to a route is the decision itself: the focus id, the event
+option numbers, accept or refuse per country and action, factories per equipment family, the
+prototype option.
+
+- `mod` (built, the default): the mailbox ops and patched weights described above. It needs
+  nothing injected, so it is also the route on Linux and macOS.
+- `command` (not built): the command DLL (#479, [llm-control-design.md](llm-control-design.md))
+  posting the command object the UI posts for the same choice, at the engine's own cost and checks.
+  That would make all five kinds exact. The classes, from the 1.20.2.1 command map
+  (`scripts/hoi4_command_map.py`; `posted_by` in brackets):
+
+| Kind | Classes |
+|---|---|
+| focus | `CSetNationalFocusCommand` [none], `CDropCurrentNationalFocusCommand` [none] |
+| events | `CSelectEventOptionCommand` [session] |
+| diplomacy | `CIncomingDiplomaticActionActingCommand` [ai], `CDiplomaticActionCommand` [ai, session] |
+| production | `CSetProductionLineCommand` [ai, session], `CAddProductionLineCommand` [session], `CAddProductionLineFactoriesCommand` [session], `CRemoveProductionLineCommand` [session], `CChangeProductionLinePriorityCommand` [ai, session], `CSetProductionLinePriorityCommand` [ai] |
+| prototypes | `CPrototypeRewardOptionCommand` [session] |
+
+"none" means the map found no post site for the class; the AI picks a focus without posting a
+command, so the focus class is the UI's, posted for an AI country. The event and prototype classes
+are UI-posted too. Each is a path the AI does not take for itself, which is the risk the design
+page names for UI-only commands.
+
+## What a live run must show (rehearsal 9)
+
+Run with the Historical AI Focuses rule on and `--decide` left at its default.
+
+1. **Focus.** `historical=1` in the save. For three focuses in a row, decisions.jsonl has
+   `delivered` for `pick_focus` with `channel: live`, then `<focus> started: the LLM's pick`
+   (`followed: true`), at least one of them off `German_historical`'s list. The save holds
+   `llmb_x_focus` = the picked row and `llmb_xh_focus = 1` on GER only. error.log names no
+   `common/ai_strategy_plans` copy and no focus copy.
+2. **Focus, game AI.** A second launch with `--decide focus=game_ai`: decisions.jsonl shows the
+   release, `llmb_xh_focus` is 0 in the next save, and GER takes `German_historical`'s next focus.
+3. **Events.** One event announced or fired by a focus is answered ahead with an option the AI
+   would not take. decisions.jsonl shows `followed: true` for it, and its `llmb_w_event_<row>`
+   variables are gone from the next save.
+4. **Diplomacy.** A refusal of `offer_join_faction` or `non_aggression_pact` for a country that
+   then sends it: the request is refused (the save shows no pact or membership).
+5. **Production.** Over two months, with a mix that adds up to the factories GER has, compare the
+   monthly `screen` rows with the mix. If the lines do not hold the mix within 2 factories per
+   family, this route has failed and a stronger one is needed.
+6. **Prototypes.** A project with a choice reward: the picked option is in the project's history
+   (`option=<token>`).
+7. **Latency.** The `seconds` of each `answered` row: a focus answer must come before the current
+   focus ends at the speed played.
