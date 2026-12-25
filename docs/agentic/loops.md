@@ -64,5 +64,5 @@ provider key, run `tests/live/` or dispatch `live-model.yml`.
 
 - Anything that spends money: `--provider anthropic|openai|google`, `tests/live/` with
   `HOI4_LIVE_PROVIDER_TESTS=1`, dispatching `.github/workflows/live-model.yml`, a real key.
-- The live game and the input driver (`--adapter` other than `mock`, `calibration.py`, lobby).
+- The live game and the input driver (`--adapter` other than `mock`, `calibration.py`).
 - Creating a cloud schedule.

@@ -86,6 +86,14 @@ class Reply:
     context_tokens: int = 0
     #: Wall time from the message written to the first event of the answer.
     first_event_s: float | None = None
+    #: The turn's usage summed over its model calls (the result event's ``usage``): uncached
+    #: input, cache reads, cache writes and output, for the cost ledger (usage_ledger.py).
+    input_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    output_tokens: int = 0
+    #: The model id the CLI ran (its init event's ``model``), e.g. claude-sonnet-5-6.
+    model_id: str = ""
 
 
 def _usage_tokens(usage) -> int:
@@ -125,7 +133,8 @@ class ClaudeSession:
                  max_context_tokens: int = MAX_CONTEXT_TOKENS, interrupt_grace_s: float = 3.0,
                  popen: Callable[..., subprocess.Popen] | None = None,
                  log: Callable[[str], None] | None = None, spend=None, label: str = "",
-                 thinking: bool = True):
+                 thinking: bool = True, role: str = "",
+                 on_usage: Callable[[Reply, str], None] | None = None):
         from ...spend import Ledger
 
         #: The run's shared spend cap (spend.py; HOI4_SPEND_CAP_USD): a spent cap answers every
@@ -136,6 +145,11 @@ class ClaudeSession:
         #: and a plan session, on different models, and the bare model name read as a per-country
         #: difference on 12-17 (#321).
         self.label = label
+        #: The role this session plays (plan, chat, quick, speak, decide, ...) and where each
+        #: answered turn's usage goes: ``on_usage(reply, role)`` (usage_ledger.Recorder).
+        self.role = role
+        self.on_usage = on_usage
+        self.model_id = ""
         #: False: the model answers without extended thinking (``MAX_THINKING_TOKENS=0``). Haiku
         #: thought for 10 to 20 s before a one-line chat reply even at ``--effort low`` (12-18
         #: measurement, #338); without it the same reply took 1.6 to 2.2 s.
@@ -415,8 +429,11 @@ class ClaudeSession:
             pass
 
     def ask(self, text: str, images: Sequence[Path] = (), deadline_s: float = 25.0, *,
-            hold_s: float | None = None, on_hold: Callable[[], None] | None = None) -> Reply:
-        """Send one user message; wait for the answer up to ``deadline_s``."""
+            hold_s: float | None = None, on_hold: Callable[[], None] | None = None,
+            usage_role: str | None = None) -> Reply:
+        """Send one user message; wait for the answer up to ``deadline_s``. ``usage_role``: the
+        role this one turn is booked to (a fact-guard resend on the chat session), else the
+        session's own."""
         from ...spend import SpendCapReached
 
         try:
@@ -436,8 +453,20 @@ class ClaudeSession:
                 remaining = max(1.0, deadline_s - reply.elapsed_s)
                 again = self._ask(text, list(images), remaining, None, None)
                 again.elapsed_s += reply.elapsed_s
+                self._book(reply, usage_role)
+                self._book(again, usage_role)
                 return again
+            self._book(reply, usage_role)
             return reply
+
+    def _book(self, reply: Reply, usage_role: str | None) -> None:
+        """Hand the turn's usage to ``on_usage``; a failing ledger never loses the reply."""
+        if getattr(self, "on_usage", None) is None:
+            return
+        try:
+            self.on_usage(reply, usage_role or getattr(self, "role", ""))
+        except Exception as exc:  # noqa: BLE001 - accounting must not break a turn
+            self._log(f"claude session: usage not recorded: {type(exc).__name__}: {exc}")
 
     def _ask(self, text, images, deadline_s, hold_s, on_hold) -> Reply:
         if not self.alive:
@@ -478,6 +507,7 @@ class ClaudeSession:
             kind = event.get("type")
             if kind == "system" and event.get("subtype") == "init":
                 self.init = event
+                self.model_id = str(event.get("model") or getattr(self, "model_id", ""))
                 continue
             if kind == "_eof":
                 reply.is_error = True
@@ -550,6 +580,12 @@ class ClaudeSession:
         self.context_tokens = (last or self._last_call_tokens
                                or _usage_tokens(usage))
         reply.context_tokens = self.context_tokens
+        if isinstance(usage, dict):
+            reply.input_tokens = int(usage.get("input_tokens") or 0)
+            reply.cache_read_tokens = int(usage.get("cache_read_input_tokens") or 0)
+            reply.cache_write_tokens = int(usage.get("cache_creation_input_tokens") or 0)
+            reply.output_tokens = int(usage.get("output_tokens") or 0)
+        reply.model_id = getattr(self, "model_id", "")
         result = event.get("result")
         if isinstance(result, str) and result:
             reply.text = result
