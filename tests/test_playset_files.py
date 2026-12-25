@@ -44,7 +44,7 @@ def test_the_playset_files_are_built_from_the_enabled_mods_and_stamped(tmp_path)
     regions = (installed / REGIONS_FILE).read_text(encoding="utf-8")
     assert "id = 50" in regions                       # the mod's own region
     assert json.loads((installed / playset_files.STAMP).read_text(encoding="utf-8")) == {
-        "mods": [entry]}
+        "mods": [entry], playset_files.STAMP_KEY: playset_files.running_hash(user, game)}
     assert playset_files.stale(installed, user) is None
 
 

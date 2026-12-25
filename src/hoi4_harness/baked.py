@@ -777,6 +777,13 @@ def _write_live_files(mod_dir: Path, tag: str, index, plan: dict | None) -> list
         files.update(projects_raids.live_mod_files(index, tag))
     except Exception:  # noqa: BLE001 - without them those two ops refuse in the game
         files = {}
+    try:
+        from . import peace
+
+        # the peace op's leaf calls llmb_<TAG>_peace_live: written with every op file (wave 2d)
+        written += peace.install_live(mod_dir, index, tag)
+    except Exception as exc:  # noqa: BLE001 - the peace aims then work only from the plan
+        _logger.warning("peace files for %s not written: %s: %s", tag, type(exc).__name__, exc)
     for rel, text in files.items():
         path = mod_dir / rel
         if path.exists():
@@ -1669,12 +1676,15 @@ def focus_view(index, tag: str):
                                                                   current)
 
 
-def offline_channel(game_dir: Path, tag: str):
-    """A console channel that only plans (no driver, nothing sent), for compiling."""
+def offline_channel(game_dir: Path, tag: str, mod_dirs=()):
+    """A console channel that only plans (no driver, nothing sent), for compiling. ``mod_dirs``:
+    the playset's mod folders in load order (play-ai passes the person's, wave 3d), so the index,
+    and every table built from it, is the merged playset's, not vanilla's."""
     from .adapters.console import ConsoleChannel, ConsoleConfig
     from .config import HarnessConfig
 
-    config = HarnessConfig(game_dir=Path(game_dir), country=tag)
+    config = HarnessConfig(game_dir=Path(game_dir), country=tag,
+                           mod_dirs=[Path(m) for m in mod_dirs or ()])
     from types import SimpleNamespace
 
     # No driver sends anything; a few planners ask whether this is a dry run (it is).

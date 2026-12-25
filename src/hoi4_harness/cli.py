@@ -785,6 +785,28 @@ def cmd_chat(args: argparse.Namespace) -> int:
         return 0
 
 
+def _playset_mods(user: Path | None) -> list[Path]:
+    """The mod folders ``user``'s dlc_load.json enables that are on disk, in load order."""
+    if user is None:
+        return []
+    from .playset_files import enabled_mod_dirs
+
+    try:
+        return [f for f in enabled_mod_dirs(user)[1] if f.is_dir()]
+    except Exception:  # noqa: BLE001 - an unreadable dlc_load.json: the game's own files only
+        return []
+
+
+def playset_refusal(mod_dir: Path, tag: str, user: Path | None, game_dir: Path,
+                    live: bool) -> str | None:
+    """Wave 3d: why the installed tables do not fit the playset the game will load, or None."""
+    if user is None:
+        return None
+    from .playset_files import check_installed, running_hash
+
+    return check_installed(mod_dir, [tag], running_hash(user, game_dir), live=live)
+
+
 def cmd_baked(args: argparse.Namespace) -> int:
     """``baked``: write a plan for an LLM country and compile it into the mod (docs/baked-plan.md)."""
     from . import baked, paths
@@ -830,7 +852,11 @@ def cmd_baked(args: argparse.Namespace) -> int:
             print(f"the last game's files in {run_dir} are set aside in {aside.folder}", flush=True)
             if aside.failed:
                 print(f"could not be moved (in use): {', '.join(aside.failed)}", flush=True)
-    channel = baked.offline_channel(Path(args.game_dir), tag)
+    # The playset the game will load (wave 3d): the mods dlc_load.json enables, in order, so the
+    # index and every table built from it are the merged playset's (llm_bridge is not among them).
+    mod_folders = _playset_mods(user)
+    channel = (baked.offline_channel(Path(args.game_dir), tag, mod_folders) if mod_folders
+               else baked.offline_channel(Path(args.game_dir), tag))
     client = ClaudeCliClient(model=args.model, timeout_seconds=600)
     instructions = None
     note = run_dir / "instructions.txt"
@@ -945,6 +971,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                 say(f"wrote {path}")
         except Exception as exc:  # noqa: BLE001 - without the tables every order waits for a launch
             say(f"live channel: install failed ({type(exc).__name__}: {exc}); orders go into the plan")
+        why = playset_refusal(mod_dir, tag, user, Path(args.game_dir), live=True)
+        if why:
+            # The tables a post encodes through are another playset's: every op number would
+            # name the wrong decision, state or button. Refuse rather than open the chat.
+            say(f"cannot start: {why}")
+            return 1
         # A fresh launch: the plan the game reads carries every queued order and every rule
         # added live, so the queue and the harness's rules start empty (#349).
         from .live_queue import clear as clear_queue
@@ -1077,7 +1109,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    chat_model=args.chat_model, live_channel=args.live_channel,
                                    start=args.start, hook_docs=args.hook_docs,
                                    launch_game=not args.no_launch, debrief=args.debrief,
-                                   talk=getattr(args, "talk", None) or "normal")
+                                   talk=getattr(args, "talk", None) or "normal",
+                                   vanilla=bool(getattr(args, "vanilla", False)))
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -2794,6 +2827,9 @@ def build_parser() -> argparse.ArgumentParser:
                               "(the default, #360)")
     play_ai.add_argument("--no-live-channel", dest="live_channel", action="store_false",
                          help="no live channel: a revised plan runs from the next launch")
+    play_ai.add_argument("--vanilla", action="store_true",
+                         help="play vanilla plus the AI mod instead of your own playset (your mods "
+                              "come back afterwards); by default your mods load, the AI mod last")
     play_ai.add_argument("--game-dir", dest="game_dir")
     play_ai.add_argument("--runs", default=None,
                          help="where sessions are kept (~/.hoi4-harness/play/runs; with --user-dir, "
