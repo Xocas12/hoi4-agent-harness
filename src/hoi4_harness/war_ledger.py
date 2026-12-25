@@ -353,7 +353,13 @@ class WarLedger:
                 # ends every war between others it was in. Review of #392: SOV-FIN was shown as
                 # going on 14 months after the Winter War ended.
                 other = f.get("other", "").upper()
-                if f.get("k") == "peace" and f.get("on") == "0" and tag and other:
+                if f.get("k") == "war" and f.get("on", "1") != "0" and tag and other and tag != other:
+                    # Parity D7: a war pair with no harness country in it or at war with one
+                    # (llm_bridge_world_on_actions.txt, the complement of evt 21), the attacker's
+                    # side first. Read as evt 21: a third country answering a call to arms is
+                    # listed among the wars between others, or as fighting our enemies.
+                    self._event({"tag": tag, "other": other, "kind": "21"}, day)
+                elif f.get("k") == "peace" and f.get("on") == "0" and tag and other:
                     self._peace(tag, other)
                 elif f.get("k") == "at_peace" and f.get("on", "1") != "0" and tag:
                     self._peace(tag)

@@ -76,13 +76,13 @@ def test_390_every_line_the_mod_prints_is_read_by_the_harness():
                  for m in re.findall(r'log = "(LLMB\|v5\|diplo\|[^"]*)"', _strip(text))]
     assert len(templates) >= 20
     kinds = set()
+    tags = {"THIS": "HUN", "PREV": "ROM", "FROM": "FIN"}
     for template in templates:
-        line = re.sub(r"\[(\w+)\.GetTag\]", lambda m: {"THIS": "HUN", "PREV": "ROM"}.get(m[1], "ITA"),
-                      template)
+        line = re.sub(r"\[(\w+)\.GetTag\]", lambda m: tags.get(m[1], "ITA"), template)
         assert _read([line]) != [None], template
         kinds.add(re.search(r"k=(\w+)", line)[1])
-    assert kinds <= set(world_news.DIPLO)
-    assert kinds == set(world_news.DIPLO) - {"supply_low", "at_peace"}
+    assert kinds <= set(world_news.DIPLO) | world_news.WORLD_DIPLO
+    assert kinds == (set(world_news.DIPLO) | world_news.WORLD_DIPLO) - {"supply_low", "at_peace"}
     # Not one template leaves other= blank where the contract needs it, or names the actor twice.
     for template in templates:
         tag = re.search(r"tag=([^|]*)", template)[1]
@@ -116,7 +116,8 @@ def test_390_vanilla_defines_every_hook_and_says_on_join_faction_skips_add_to_fa
     for path in (INSTALL / "common" / "on_actions").glob("*.txt"):
         defined |= set(re.findall(r"^\t(on_\w+)\s*=\s*\{", path.read_text(encoding="utf-8-sig",
                                                                          errors="replace"), re.M))
-    assert hooks <= defined, hooks - defined
+    # A probed engine string (mod_docs.PROBED_ON_ACTIONS, parity D9) is defined by no vanilla file.
+    assert hooks - set(mod_docs.PROBED_ON_ACTIONS) <= defined, hooks - defined
     # No trigger reads a unit's or a country's supply, which is why supply_low is never printed.
     # The two with "supply" in the name count supply hubs and truck/train stock against need.
     triggers = (INSTALL / "documentation" / "triggers_documentation.md").read_text(encoding="utf-8")

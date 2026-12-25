@@ -49,6 +49,19 @@ LLMB|v5|diplo|k=<kind>|tag=<X>|other=<Y>|on=<0 or 1>
 | `supply_low` | the country (`other` optional) | X's army is short of supply | X's army is supplied again |
 | `encircled` | the country whose units are cut off (`other` optional: who did it) | X has units encircled | X's encircled units are free or gone |
 | `at_peace` | the country that is at war with nobody now (on_peace; no `other`) | X made peace: at war with nobody now | (same) |
+| `war` | the attacker's side / the defender's (on_war_relation_added) | the war ledger's "X and Y at war (X on the attacking side)" | (never printed) |
+| `government` | the country (no `other`; fields `party`, `ideology`) | X changed its ruling party: P (I) now governs | (never printed) |
+
+`war` and `government` are world-wide (parity wave 4a; `llm_bridge_world_on_actions.txt`).
+`war` prints every war pair that evt kind 21 does not (no harness country on either side or at
+war with either), so each pair prints once; the harness reads it as evt 21: the war ledger lists
+it among the wars between other countries, or as a country fighting our enemies, and the World
+news section leaves it out. `government` prints for every country; its item replaces evt 38's
+(which names no party) for the same country and day. Neither makes a speak note.
+
+The same file logs a probe line, not a `diplo` one, from the undocumented
+`on_become_faction_member` (parity D9): `LLMB|v5|probe|k=on_become_faction_member|root=X|from=Y`.
+Nothing reads it; it is there to learn from a live log whether the hook fires.
 
 The harness's own country reads as "you" in these texts ("you got military access through HUN").
 
