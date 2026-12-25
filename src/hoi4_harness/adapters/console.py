@@ -820,10 +820,16 @@ class ConsoleChannel:
             raise Refused("the reader cannot see political power, so affordability is unknown")
         if state.political_power < cost:
             raise Refused(f"{advisor} costs {cost:g} political power, {state.political_power:g} held")
+        # The slot must have room, as on the screen (#416): the country's other advisors of that
+        # slot, fewer than the slot holds.
+        others = [a.get("token") for a in ctx.advisors(country)
+                  if a.get("slot") == role.slot and a.get("token") != role.token]
+        capacity = policy_effects.slot_capacity(index).get(role.slot or "")
+        free = policy_effects.slot_free_trigger(role.slot, capacity, others)
         plan = policy_effects.plan_advisor(advisor, char, role.token, cost, by_role[0], country,
                                            effect_command=self.config.effect_command,
                                            console=self.transport != "inbox",
-                                           dlcs=index.playset.dlcs)
+                                           dlcs=index.playset.dlcs, slot_free=free)
         if not plan.executable:
             raise Refused(f"{advisor} cannot be hired faithfully: {plan.reason}")
         return self._marked(call, plan.nonce, plan.line, plan.done, plan.unchecked)
@@ -975,9 +981,9 @@ class ConsoleChannel:
             raise Refused(f"{advisor}'s role names no idea token, so whether it is hired cannot be tested")
         if not role.can_be_fired:
             raise Refused(f"{advisor} cannot be fired: the role says can_be_fired = no")
-        char = index.advisor_character(advisor)
         nonce = "d" + secrets.token_hex(5)
-        body = (f'if = {{ limit = {{ has_idea = {role.token} }} deactivate_advisor = {char} '
+        # deactivate_advisor takes the idea token, as activate_advisor does (#416 review)
+        body = (f'if = {{ limit = {{ has_idea = {role.token} }} deactivate_advisor = {role.token} '
                 f'log = "LLMB|v5|click|{nonce}" }}')
         self.click_markers[id(call)] = nonce
         self.click_done[id(call)] = f"{advisor} dismissed"

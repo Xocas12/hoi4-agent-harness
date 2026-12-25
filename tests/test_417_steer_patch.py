@@ -36,14 +36,18 @@ DOC_GATE = (rf" modifier = \{{ factor = 0 {_check('= 1')} \}}"
             rf" modifier = \{{ factor = 100 {_check('> 3')} \}}")
 
 
+#: The block added to a focus / event option without one (#451), as docs/steer-patch.md writes it.
+DOC_ADDED = rf" (?:ai_will_do|ai_chance) = \{{ factor = 1{DOC_GATE} \}} "
+
+
 def strip(text: str) -> str:
-    """The patched text with the header and every gate removed, from the gate's documented
-    shape, not from patch_text's insert list or steer_patch's own regex."""
+    """The patched text with the header, every added block and every gate removed, from their
+    documented shapes, not from patch_text's insert list or steer_patch's own regex."""
     bom = "\ufeff" if text.startswith("\ufeff") else ""
     body = text[len(bom):]
     head, _, rest = body.partition("\n")
     assert head.rstrip("\r") == sp.HEADER
-    return bom + re.sub(DOC_GATE + " ", "", rest)
+    return bom + re.sub(DOC_GATE + " ", "", re.sub(DOC_ADDED, "", rest))
 
 
 def raw(path: Path) -> str:
@@ -163,7 +167,7 @@ def test_417_patch_text_composes_over_event_steers_patch(ger):
     alone, count_alone = sp.patch_text("event", original, rows)
     assert count == count_alone > 0
     assert both.count("llmb_w_event_") == alone.count("llmb_w_event_")
-    assert re.sub(DOC_GATE + " ", "", both) == logged
+    assert re.sub(DOC_GATE + " ", "", re.sub(DOC_ADDED, "", both)) == logged
 
 
 # --- the scopes and the missing blocks ---------------------------------------------------------
@@ -201,19 +205,18 @@ def test_417_each_kind_reads_the_variable_in_its_own_scope():
     assert "x_hold" in ability and "llmb_w_ability_2" not in ability      # no ai_will_do: refused
     decision = sp.scan("decision", SAMPLE["decision"])
     assert [(i.id, i.steerable) for i in decision] == [("dec_one", True), ("dec_two", False)]
-    # an entry without its weight block is refused for every kind: the default weight is not
-    # documented, so adding a block could change the unsteered game (review of #417)
+    # a focus or event option without its weight block gets one at the game's default (#451);
+    # the other kinds still refuse such an entry
     focus, n = sp.patch_text("focus", SAMPLE["focus"])
-    assert n == 1 and "ai_will_do = { base = 1" not in focus and "f_one }" in focus
+    assert n == 3 and focus.count("ai_will_do = { factor = 1 modifier") == 2
     scanned = sp.scan("focus", SAMPLE["focus"])
     assert [(i.id, i.steerable, i.parent) for i in scanned] == [
-        ("f_one", False, "t"), ("f_two", True, "t"), ("s_one", False, "shared")]
+        ("f_one", True, "t"), ("f_two", True, "t"), ("s_one", True, "shared")]
     event, n = sp.patch_text("event", SAMPLE["event"])
-    assert n == 1 and "ai_chance = { factor = 1" not in event
+    assert n == 2 and event.count("ai_chance = { factor = 1 modifier") == 1
     assert [(i.id, i.steerable) for i in sp.scan("event", SAMPLE["event"])] == [
-        ("x.1#1", False), ("x.1#2", True)]
-    for kind in sp.KINDS:
-        assert not sp.KIND_SPECS[kind].add_missing, kind
+        ("x.1#1", True), ("x.1#2", True)]
+    assert {k for k in sp.KINDS if sp.KIND_SPECS[k].add_missing} == {"focus", "event"}
 
 
 def weight(vm: ScriptVM, country: Country, block: list) -> float:

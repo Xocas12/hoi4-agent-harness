@@ -174,15 +174,17 @@ def test_349_lever_lines_drop_the_kinds_with_no_live_route():
     out = live_routes.filter_levers(page)
     assert "Levers: none while the game runs (edit_template: no live route)" in out
     assert "some text" in out
-    mixed = ("Levers: set_occupation_law, steer_production garrison, spy_mission "
+    # set_occupation_law went live in #416: a kind that is never live stands in for it
+    mixed = ("Levers: design_division_template, steer_production garrison, spy_mission "
              "root_out_resistance, spy_operation operation_collaboration_government, take_decision "
              "(collaboration governments).")
     got = live_routes.filter_levers(mixed)
-    # spy_mission/spy_operation (#413) and take_decision (#428, the surface op) are live
+    # spy_mission/spy_operation (#413) and take_decision (#428, the surface op) are live;
+    # set_occupation_law went live in #416, so a never-live kind stands in for the refused one
     assert got.startswith("Levers: steer_production garrison, spy_mission root_out_resistance, "
                           "spy_operation operation_collaboration_government, take_decision "
                           "(collaboration governments).")
-    assert "not while the game runs: set_occupation_law;" in got
+    assert "not while the game runs: design_division_template;" in got
     kept = "Levers: diplomacy_act, set_ai_directive prepare_war"
     assert live_routes.filter_levers(kept) == kept
     # a lever text with parentheses holding commas stays one item
