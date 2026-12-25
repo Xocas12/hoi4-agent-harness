@@ -1194,7 +1194,8 @@ def _clock_parts(args, tag: str, person: str | None, run_dir: Path, user: Path |
         return saves[-1] if saves else None
 
     link = cmdchannel.Link(pid_files, save, Path(dll), log=say)
-    return game_clock.Clock(link.channel, owner), pid_files[0].parent / "clock", link
+    return (game_clock.Clock(link.channel, owner, game=lambda: link.pid),
+            pid_files[0].parent / "clock", link)
 
 
 def cmd_play_ai(args: argparse.Namespace) -> int:

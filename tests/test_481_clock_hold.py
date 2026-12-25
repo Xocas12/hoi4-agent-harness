@@ -301,6 +301,29 @@ def test_481_a_hold_whose_process_died_does_not_freeze_the_game(tmp_path):
     assert not game.paused
 
 
+def test_481_negative_an_earlier_games_record_does_not_resume_the_next_games_load_pause(tmp_path):
+    """Rig 2026-12-25: a game was killed while held; the next game's load pause was lifted (and
+    its speed set) by the sweep, from the record the first one left."""
+    pid = [100]
+    game = FakeGame(speed=3)
+    c = Clock(channel(game), clock.HARNESS, game=lambda: pid[0])
+    h = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer, alive=lambda p: False)
+    h.begin()
+    record = json.loads((tmp_path / "clock" / "state.json").read_text())
+    assert record["ours"] and record["game"] == 100
+    h.holding = False                                              # the holder died with the game
+    pid[0], game.paused, game.speed = 200, True, 1                 # the next game, paused at load
+    sent = len(game.posts())
+    assert h.sweep() is False and game.paused and game.speed == 1
+    assert h.begin() and game.paused                               # a hold on it: the game's own pause
+    h.end()
+    assert game.paused and game.speed == 1 and len(game.posts()) == sent
+    # the control: the same record in the same game is acted on
+    pid[0] = 100
+    (tmp_path / "clock" / "state.json").write_text(json.dumps(record))
+    assert h.sweep() is True and not game.paused
+
+
 def test_481_a_hold_is_let_go_by_its_own_watchdog(tmp_path):
     Timer.made.clear()
     game = FakeGame()

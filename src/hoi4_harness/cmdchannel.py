@@ -622,6 +622,11 @@ class Link:
         self._next_try = 0.0
         self.error: str | None = None
 
+    @property
+    def pid(self) -> int | None:
+        """The game process the channel is in, or was last tried for."""
+        return self._pid
+
     def _live_pids(self) -> list[int]:
         if self._pids is not None:
             return sorted(self._pids())

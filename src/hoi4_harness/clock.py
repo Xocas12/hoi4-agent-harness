@@ -94,7 +94,11 @@ class Clock:
     def __init__(self, channel, owner: str = PLAYER, *, layouts: dict | None = None,
                  timeout: float = 5.0, allow_static: bool = False, settle_s: float = 2.0,
                  sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic,
+                 game: Callable[[], object] | None = None):
+        #: ``game() -> id``: which game process the channel is in (the Link's PID). A hold's
+        #: record is for one game: what an earlier game's holder left is not acted on in the next.
+        self._game = game
         self.settle_s, self._sleep, self._clock = settle_s, sleep, clock
         self._channel = channel
         self.owner = owner
@@ -106,6 +110,12 @@ class Clock:
 
     def channel(self):
         return self._channel() if callable(self._channel) else self._channel
+
+    def game_id(self):
+        try:
+            return self._game() if self._game is not None else None
+        except Exception:  # noqa: BLE001
+            return None
 
     def why_not(self) -> str | None:
         """Why the clock cannot be used now; None when it can."""
@@ -323,10 +333,16 @@ class ClockHold:
         return self.folder / f"{self.name}.hold"
 
     def _shared(self) -> dict:
+        """The record of what to put back, if it is this game's. One written in an earlier game
+        process (a game killed while it was held) says nothing about this one: its load pause
+        is the game's own."""
         try:
-            return json.loads((self.folder / "state.json").read_text(encoding="utf-8"))
+            shared = json.loads((self.folder / "state.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
+        if not isinstance(shared, dict) or shared.get("game") != self.clock.game_id():
+            return {}
+        return shared
 
     def _save_shared(self, shared: dict) -> None:
         path = self.folder / "state.json"
@@ -371,7 +387,8 @@ class ClockHold:
                     self._write("think")
                     if not state.paused and not shared.get("ours"):
                         # the first hold on a running game: remember the speed to put back
-                        shared = {"ours": True, "speed": state.speed, "mode": self.mode}
+                        shared = {"ours": True, "speed": state.speed, "mode": self.mode,
+                                  "game": self.clock.game_id()}
                     # The record first, the command second: a command that went out without its
                     # ack coming back is then still undone, by this hold's end or by the sweep.
                     self._save_shared(shared)
@@ -590,10 +607,12 @@ class ClockTool:
                 shared = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 shared = {}
+            if shared.get("game") != self.clock.game_id():
+                shared = {}
             if shared.get("ours") and live_holds(self.folder):
                 # a hold is on: this is the speed it puts back when it ends
                 shared["speed"] = speed
-                path.write_text(json.dumps(shared), encoding="utf-8")
+                _write_whole(path, shared)
                 if shared.get("slowed") or shared.get("mode") == SLOW:
                     return True, (f"The game speed will be {speed} once the orders being delivered "
                                   "are in (it runs at the slowest speed until then).")
