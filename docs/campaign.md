@@ -1,5 +1,10 @@
 # Campaign mode: an unattended run, the game's AI executes, the model steers
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 A fresh 1936 game, one country (Germany), 1936-01-01 to 1948-12-31, objective
 "conquer the world", a real model under a hard dollar cap, and a report at the end.
 
@@ -300,7 +305,12 @@ recorded choice and does not ask again. An unreadable reply falls back to the ru
 option and says so. Where the playset has no rule for the country, the log says so and the
 choice steers the guidance only.
 
-With `campaign_lobby_rule = true` (`--lobby-rule`) the harness also clicks the rule into the
+**Since #568 the lobby is yours.** `--lobby-rule`, `--lobby-scan` and `--new-game` stop with "the
+lobby is not clicked for you any more": set the rule and Historical AI Focuses yourself and press
+START, then start the campaign without those flags. The rest of this section is the record of the
+click paths, which now run against test doubles only.
+
+With `campaign_lobby_rule = true` (`--lobby-rule`) the harness also clicked the rule into the
 new-game lobby (Custom Game Rules, the option, Historical AI Focuses off, START), with a
 check that the game window is in front before every click; if it is not, the path stops there.
 **This needs live calibration:** only the Custom Game Rules button (1640, 764), the Historical

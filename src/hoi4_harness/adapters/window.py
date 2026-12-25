@@ -1,20 +1,18 @@
-"""Which window is actually focused.
+"""Which window is in front, and where the pointer is. Read only.
 
-Synthetic input goes wherever the focus is. If the game loses focus -- you
-alt-tab, a launcher steals it, an update popup appears -- the harness types army
-hotkeys into a browser or an editor. ``pyautogui.FAILSAFE`` catches a runaway
-mouse; nothing catches misdirected keystrokes.
+Nothing here sends a key, a click or a window message, and nothing brings a window to the
+front (no_input.py): the call that pulled the game window forward and the one that asked it
+to change its keyboard layout were deleted with the input they served. What is left reads:
+the focused window's title and client area, whether a window exists, the pointer's position.
 
-So input is gated on the focused window's title. The rule this module exists to
-enforce: **an unimplemented platform reports "unsupported", never "fine"**. A
-guard that always passes is worse than no guard, because it is trusted.
+The rule the focus check keeps: **an unimplemented platform reports "unsupported", never
+"fine"**. A guard that always passes is worse than no guard, because it is trusted.
 """
 
 from __future__ import annotations
 
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 
 
@@ -141,66 +139,6 @@ def window_visible(title: str) -> bool:
     return _find_window(title) is not None
 
 
-def take_focus(title: str, *, user32=None, find=None, pause=None, thread_id=None) -> bool:
-    """Ask Windows to bring the visible top-level window whose title contains ``title`` to
-    the front. Used only when ``campaign_take_focus`` is on. True only when that window IS in
-    front afterwards. Sends no key. Windows only: False elsewhere.
-
-    Live 11-30 (overnight bench, nobody at the PC for 30 min) SetForegroundWindow was refused
-    for half an hour while this returned True after every request, so the load walk waited on
-    a request that could not work. Now the result is checked, and a refused request is retried
-    once with SwitchToThisWindow, which Windows handles as a task switch."""
-    hwnd = (find or _find_window)(title)
-    if hwnd is None:
-        return False
-    import ctypes
-
-    user32 = user32 or ctypes.windll.user32
-    pause = pause or time.sleep
-    this_thread = thread_id() if thread_id else ctypes.windll.kernel32.GetCurrentThreadId()
-    _ask_front(user32, hwnd, this_thread)
-    pause(0.3)
-    if user32.GetForegroundWindow() == hwnd:
-        return True
-    user32.SwitchToThisWindow(hwnd, True)
-    pause(0.5)
-    return user32.GetForegroundWindow() == hwnd
-
-
-def _ask_front(user32, hwnd, this_thread: int) -> None:
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, 9)           # SW_RESTORE
-    # Windows only lets the foreground thread hand the focus over; attaching to its input
-    # queue for the call is the sanctioned way, and sends no key.
-    foreground = user32.GetForegroundWindow()
-    fg_thread = user32.GetWindowThreadProcessId(foreground, None) if foreground else 0
-    attached = bool(fg_thread and fg_thread != this_thread
-                    and user32.AttachThreadInput(this_thread, fg_thread, True))
-    try:
-        user32.SetForegroundWindow(hwnd)
-    finally:
-        if attached:
-            user32.AttachThreadInput(this_thread, fg_thread, False)
-
-
-_FRESH_TAKE = ("import sys; from hoi4_harness.adapters.window import take_focus; "
-               "sys.exit(0 if take_focus(sys.argv[1]) else 1)")
-
-
-def take_focus_fresh(title: str, *, run=subprocess.run, timeout: float = 30.0) -> bool:
-    """``take_focus`` from a NEW python process. Windows refused the foreground to a long-running
-    harness process twice on 2026-11-22 (the rules for who may take the foreground depend on the
-    caller), while a fresh process got it at once. True when the child found the window and made
-    the request. Sends no key."""
-    if not title.strip():
-        return False
-    try:
-        done = run([sys.executable, "-c", _FRESH_TAKE, title], capture_output=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0
-
-
 def client_rect() -> tuple[int, int, int, int] | None:
     """The focused window's client area as ``(x, y, width, height)`` in screen
     pixels, or None where it cannot be read (not Windows, no window).
@@ -228,80 +166,29 @@ def client_rect() -> tuple[int, int, int, int] | None:
     return (origin.x, origin.y, rect.right - rect.left, rect.bottom - rect.top)
 
 
-# --- the keyboard layout the game window types with --------------------------------------------
-#
-# The scan codes the harness sends (keys.ScanCodeKeys) are the US layout's: `grave` opens the
-# console, `minus` with shift is `_`. Under another layout the same physical keys mean other
-# characters. Seen live 2026-11-21 with a Spanish/Galician layout on the game window: the console
-# key typed `º` and the console received `ºrun llmb?turn.txt` ("Unknown command"), so nothing the
-# console channel sent ever ran. Windows keeps the input layout per window, so the game can be on
-# a different layout than the terminal that started the harness.
+def pointer_position() -> tuple[int, int] | None:
+    """Where the person's mouse pointer is, in screen pixels (Windows; None elsewhere). Reads
+    it; never moves it."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
 
-#: The US English keyboard layout handle (language 0x0409, layout 0x0409).
-US_LAYOUT = 0x04090409
-WM_INPUTLANGCHANGEREQUEST = 0x0050
-
-
-class LayoutUnavailable(RuntimeError):
-    """The game window types with another layout and the US one cannot be selected."""
+    point = wintypes.POINT()
+    if not ctypes.windll.user32.GetCursorPos(ctypes.byref(point)):
+        return None
+    return int(point.x), int(point.y)
 
 
-def foreground_layout() -> int | None:
-    """The keyboard layout handle of the focused window's thread (Windows), else None."""
+def desktop_size() -> tuple[int, int] | None:
+    """The primary display's size in pixels (Windows; None elsewhere)."""
     if sys.platform != "win32":
         return None
     import ctypes
 
     user32 = ctypes.windll.user32
-    handle = user32.GetForegroundWindow()
-    if not handle:
-        return None
-    thread = user32.GetWindowThreadProcessId(handle, None)
-    return user32.GetKeyboardLayout(thread) & 0xFFFFFFFF
-
-
-def installed_layouts() -> list[int]:
-    if sys.platform != "win32":
-        return []
-    import ctypes
-
-    user32 = ctypes.windll.user32
-    count = user32.GetKeyboardLayoutList(0, None)
-    handles = (ctypes.c_void_p * count)()
-    user32.GetKeyboardLayoutList(count, handles)
-    return [(h or 0) & 0xFFFFFFFF for h in handles]
-
-
-def request_layout(layout: int) -> None:
-    """Ask the focused window to switch its input layout (it applies it asynchronously)."""
-    import ctypes
-
-    user32 = ctypes.windll.user32
-    user32.PostMessageW(user32.GetForegroundWindow(), WM_INPUTLANGCHANGEREQUEST, 0, layout)
-
-
-def ensure_us_layout(*, read=foreground_layout, installed=installed_layouts,
-                     request=request_layout, sleep=None, tries: int = 10) -> str | None:
-    """Make the focused window type with the US layout. Returns a line for the log when it
-    switched, None when it already was (or the platform has no per-window layout). Raises
-    LayoutUnavailable when the US layout is not installed or the switch does not take."""
-    current = read()
-    if current is None or current & 0xFFFF == US_LAYOUT & 0xFFFF:
-        return None
-    if not any(h & 0xFFFF == US_LAYOUT & 0xFFFF for h in installed()):
-        raise LayoutUnavailable(
-            f"the game window types with keyboard layout {current:#010x}, the harness sends US "
-            "scan codes (the console key would type another character), and no US English layout "
-            "is installed: add one in Windows settings (Time & language, Language, Keyboard)")
-    import time
-
-    pause = sleep or time.sleep
-    request(US_LAYOUT)
-    for _ in range(tries):
-        pause(0.05)
-        now = read()
-        if now is not None and now & 0xFFFF == US_LAYOUT & 0xFFFF:
-            return (f"keyboard layout of the game window switched from {current:#010x} to US "
-                    "(the harness types US scan codes)")
-    raise LayoutUnavailable(f"asked the game window to switch from layout {current:#010x} to US "
-                            "and it did not: switch it by hand (Win+Space) and start again")
+    try:
+        user32.SetProcessDPIAware()
+    except (AttributeError, OSError):
+        pass
+    return int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))

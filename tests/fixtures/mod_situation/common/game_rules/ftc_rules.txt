@@ -1,0 +1,6 @@
+ftc_nuclear_war_rule = {
+	name = "FTC_RULE_NUCLEAR"
+	group = "RULE_GROUP_GENERAL"
+	default = { name = ON text = "RULE_OPTION_ON" }
+	option = { name = OFF text = "RULE_OPTION_OFF" }
+}

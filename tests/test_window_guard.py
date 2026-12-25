@@ -140,5 +140,8 @@ def test_the_focused_case_passes_the_guard_and_reaches_the_input_layer():
 
 
 def test_no_test_can_reach_the_real_keyboard():
-    with pytest.raises(AssertionError, match="real keystroke"):
+    # #568: there is no real keyboard to reach; a driver with no injected one refuses
+    from hoi4_harness.no_input import SyntheticInputRemoved
+
+    with pytest.raises(SyntheticInputRemoved, match="does not click"):
         driver(focused()).press("space")

@@ -30,7 +30,6 @@
   },
   "observe_world": true,
   "campaign_review_min_days": 21,
-  "campaign_take_focus": true,
   "campaign_contested_production": true,
   "campaign_keep_saves": 40
 }
