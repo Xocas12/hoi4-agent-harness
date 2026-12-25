@@ -4,7 +4,8 @@
 with ``checksum="..."``, so every read was refused as "not whole", and ``retry()`` gave up on the
 waiting targets without a word. The fixture is cut from rehearsal 9's own autosave
 (autosave-final-1941-11-01.hoi4): its header, GER's production block, GER's designs and the save's
-real last lines, byte for byte; GER's 19 lines read from it are the 19 read from the whole save.
+real last lines, line for line (the game wrote CRLF line ends, the fixture has LF; read_text
+reads both alike). GER's 19 lines read from it are the 19 read from the whole save.
 """
 
 import os
@@ -88,7 +89,7 @@ def test_544_a_whole_1_20_save_that_ends_with_its_checksum_is_whole():
     text = real_save()
     assert not text.rstrip().endswith("}")          # what the old test asked for
     assert prodcmd.whole(text)
-    assert prodcmd.whole(text.replace("\r\n", "\n")) and prodcmd.whole(text + "\n")
+    assert prodcmd.whole(text.replace("\n", "\r\n")) and prodcmd.whole(text + "\n")
     assert prodcmd.whole("a={\n\tb=1\n}\n")          # one that ends with its last brace still is
 
 
@@ -138,7 +139,8 @@ def test_544_a_target_that_waits_at_the_review_is_logged_and_recorded_with_its_r
     assert r.pending == {"artillery_equipment": 20, "infantry_equipment": 30}      # kept
     for target, want in r.pending.items():
         line = f"{target} -> {want} waits: the save was not whole when it was read"
-        assert sum(line in s for s in r.said) == 1, r.said
+        assert sum(line in s for s in said) == 1, said          # once in the shared log
+        assert not any(line in s for s in r.said)
     rows = (tmp_path / "decisions.jsonl").read_text(encoding="utf-8").splitlines()
     waits = [row for row in rows if '"what": "waits"' in row]
     assert len(waits) == 2 and all("not whole" in row for row in waits)
@@ -169,3 +171,11 @@ def test_544_the_route_reads_the_lines_of_rehearsal_9s_whole_autosave(tmp_path):
     r = route(game)
     r._read(game)
     assert len(r._lines) == 19 and r._lines == prodcmd.lines(save.read(real_save(), "GER"))
+
+
+def test_544_a_binary_save_is_given_up_not_kept_waiting(tmp_path):
+    game = Game(tmp_path, "HOI4bin" + "\x00{" * 50)
+    r = route(game)
+    r.pending = {"artillery_equipment": 20}
+    assert r.retry() == [] and r.pending == {}
+    assert r.unsettled and r.unsettled[0][0] == "given up" and "binary" in r.unsettled[0][1]

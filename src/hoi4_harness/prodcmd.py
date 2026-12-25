@@ -237,6 +237,8 @@ class ProductionRoute:
         else:
             raise NotNow("the game did not write the save that was asked for", later=True)
         text = self.autosave.read_text(encoding="utf-8", errors="replace")
+        if not text.startswith("HOI4txt"):              # a binary save is never whole text: given up
+            raise NotNow(f"the save has no production for {self.tag} (a binary save cannot be read)")
         if not whole(text):
             raise NotNow("the save was not whole when it was read", later=True)
         industry = save.read(text, self.tag)
@@ -366,8 +368,8 @@ class ProductionRoute:
         return out
 
     def _unsettled(self, what: str, text: str) -> None:
+        # logged once, by the desk's record of it (Desk.month): the route and the desk share a log
         self.unsettled.append((what, text))
-        self._log(f"production {self.tag}: {text}")
 
     def __call__(self, order: dict):
         got = self.mod(order)
