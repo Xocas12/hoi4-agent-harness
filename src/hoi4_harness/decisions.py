@@ -101,17 +101,22 @@ class DecisionError(ValueError):
 #   ai_strategy). Works without anything injected, so it is the route on Linux and macOS too.
 # * ``command``: the command DLL (#479, docs/llm-control-design.md) posting the command object
 #   the UI posts for the same choice. Built for production (prodcmd.ProductionRoute, #502:
-#   ``--command-route production``) and for the front intents (``--command-route fronts``,
-#   below); COMMAND_CLASSES says which class each other kind would post, from the 1.20.2.1
-#   command map (scripts/hoi4_command_map.py).
+#   ``--command-route production``), for events and diplomacy (deskcmd.EventRoute and
+#   DiplomacyRoute, #502: ``--command-route events,diplomacy``; their layouts are read from the
+#   executable and not yet posted, so they post only as ``events-unproven`` /
+#   ``diplomacy-unproven``) and for the front intents (``--command-route fronts``, below);
+#   COMMAND_CLASSES says which class each other kind would post, from the 1.20.2.1 command map
+#   (scripts/hoi4_command_map.py). A command route delivers the mod's order as well, first, and
+#   falls back to it alone, with the reason logged, whenever the command cannot be posted.
 MOD_ROUTE, COMMAND_ROUTE = "mod", "command"
 ROUTES = (MOD_ROUTE, COMMAND_ROUTE)
 COMMAND_CLASSES: dict[str, tuple[str, ...]] = {
     # posted_by is empty for both in the map: the AI starts a focus without a command
     "focus": ("CSetNationalFocusCommand", "CDropCurrentNationalFocusCommand"),
     "events": ("CSelectEventOptionCommand",),                       # session (the UI's button)
-    # the AI's answer to a request is the "acting" command; the UI's is not separately named
-    "diplomacy": ("CIncomingDiplomaticActionActingCommand", "CDiplomaticActionCommand"),
+    # a send is CDiplomaticActionCommand (built: deskcmd.DiplomacyRoute); the AI's answer to a
+    # request is the "acting" command, which nothing posts ahead of the request
+    "diplomacy": ("CDiplomaticActionCommand", "CIncomingDiplomaticActionActingCommand"),
     "production": ("CSetProductionLineCommand", "CAddProductionLineCommand",
                    "CAddProductionLineFactoriesCommand", "CRemoveProductionLineCommand",
                    "CChangeProductionLinePriorityCommand", "CSetProductionLinePriorityCommand"),
@@ -131,14 +136,19 @@ FRONT_COMMAND_CLASSES: tuple[str, ...] = ("CStrategicRedeploymentCommand", "CMov
 
 def routes_for(deliver, command=None, use_command: Iterable[str] = ()) -> dict[str, Callable]:
     """One route per kind (the five, and ``fronts``): ``command`` for the kinds named in
-    ``use_command`` when a command route is given, the mod route (``deliver``) for the rest."""
+    ``use_command`` when a command route is given, the mod route (``deliver``) for the rest.
+    ``command`` is one route for every kind named, or ``{kind: route}`` with one per kind."""
     wanted = set(use_command)
     unknown = wanted - set(ROUTED)
     if unknown:
         raise DecisionError(f"no such kind: {', '.join(sorted(unknown))}")
     if wanted and command is None:
         raise DecisionError("the command route is not available (it needs the command DLL, #479)")
-    return {k: (command if k in wanted else deliver) for k in ROUTED}
+    per_kind = command if isinstance(command, dict) else {k: command for k in wanted}
+    missing = wanted - set(per_kind)
+    if missing:
+        raise DecisionError(f"no command route was given for {', '.join(sorted(missing))}")
+    return {k: (per_kind[k] if k in wanted else deliver) for k in ROUTED}
 
 
 def default() -> dict[str, str]:
@@ -662,6 +672,10 @@ class Desk:
         reloaded = getattr(self.focus_state_fn, "reloaded", None)
         if reloaded is not None:
             reloaded()
+        for route in {id(r): r for r in self.routes.values()}.values():
+            reset = getattr(route, "reset", None)   # a command route's answers that still waited
+            if reset is not None:
+                reset()
         self.answers.clear()
         self.every_time.clear()
         self.asked_events.clear()
@@ -940,12 +954,13 @@ class Desk:
         for route in {id(r): r for r in self.routes.values()}.values():
             retry = getattr(route, "retry", None)       # a command route's orders that had to wait
             if retry is not None:
+                kind = getattr(route, "kind", "") or "production"
                 try:
                     for what in retry():
-                        self.record("production", "carried late", text=what)
+                        self.record(kind, "carried late", text=what)
                     # a target that waits, or was given up, is a row too (#544): not silent
                     for what, text in getattr(route, "unsettled", None) or ():
-                        self.record("production", what, text=text)
+                        self.record(kind, what, text=text)
                 except Exception as exc:  # noqa: BLE001
                     self._log(f"decisions {self.tag}: retry: {type(exc).__name__}: {exc}")
         if self.on("diplomacy"):
@@ -982,14 +997,23 @@ class Desk:
         countries = self._diplo_countries()
         actions = "\n".join(f"- {a}: {STEER_ACTIONS[a][0]}" for a in ANSWERABLE)
         standing = {f"{t}:{a}": v for (t, a), v in self.diplo.items()}
+        # what the diplomacy route can send now, by command (deskcmd.DiplomacyRoute, #502); none
+        # on the mod route, and the question is then the one it always was
+        sendable = [a for a in getattr(self.routes.get("diplomacy"), "sendable", ()) or ()
+                    if a in STEER_ACTIONS]
         prompt = (f"DECISION: diplomatic answers. Other countries may send {self.tag} these "
                   f"requests:\n{actions}\nFor each country below, say how you answer each request "
                   "it may send: accept or refuse (a request you leave out is judged by the game's "
                   "AI). The game applies your answer when the request arrives.\nCountries: "
                   + ", ".join(countries)
                   + (f"\nYour answers standing now: {json.dumps(standing)}" if standing else "")
+                  + ("\nYou can also send one of these to a country now, as the diplomacy screen "
+                     "would: " + ", ".join(sendable) + ". The game's own cost and conditions "
+                     "apply, and the other country decides." if sendable else "")
                   + "\n\nAnswer with the JSON object {\"answers\": {\"<TAG>\": {\"<request>\": "
-                    "\"accept\" or \"refuse\"}}, \"why\": \"...\"}.")
+                    "\"accept\" or \"refuse\"}}, "
+                  + ("\"send\": {\"<TAG>\": [\"<request>\"]}, " if sendable else "")
+                  + "\"why\": \"...\"}.")
 
         def handle(answer: dict) -> list:
             table = answer.get("answers")
@@ -1009,6 +1033,18 @@ class Desk:
                     orders.append(("diplomacy", {"name": "diplomacy_steer", "arguments": {
                         "target": target, "action": action, "answer": said}},
                         f"{target} {action}: {said}", (target, action, said)))
+            sends = answer.get("send") if sendable else None
+            for target, row in (sends.items() if isinstance(sends, dict) else ()):
+                target = str(target).upper()
+                if target not in countries or not isinstance(row, list):
+                    continue
+                for action in row:
+                    if action not in sendable or self.diplo.get((target, action)) == "send":
+                        continue                    # not one it can send, or sent already
+                    orders = [o for o in orders if o[3][:2] != (target, action)]   # a send replaces
+                    orders.append(("diplomacy", {"name": "diplomacy_steer", "arguments": {
+                        "target": target, "action": action, "answer": "send"}},
+                        f"{target} {action}: send", (target, action, "send")))
             return orders
 
         self._put("diplomacy", "diplomacy", prompt, handle)
@@ -1284,6 +1320,8 @@ class Desk:
                     with self._lock:
                         self.unsent[value[0]] = getattr(got, "text", "") or "not delivered"
                 continue
+            if kind == "diplomacy" and value[2] == "send" and not getattr(got, "ok", False):
+                continue                    # not sent: not standing, and it can be offered again
             self._took(kind, value)
             if kind == "production" and getattr(got, "channel", "") == "queued" \
                     and getattr(got, "item", None):

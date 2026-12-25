@@ -120,6 +120,11 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   production lines through that DLL, beside the mod's minimum ([llm-decisions.md](llm-decisions.md)).
   It does not depend on who owns the clock. It asks the game for an autosave when a production
   answer is carried out: in a game you play, that is a short hitch and a new `autosave.hoi4`.
+- `--command-route events,diplomacy` wires the event and diplomacy commands (#502). Their
+  layouts are not yet confirmed in a game, so these words post nothing; `events-unproven` and
+  `diplomacy-unproven` post them as read from the executable, for the rehearsal
+  ([llm-decisions.md](llm-decisions.md)). An event answer asks the game for an autosave, as a
+  production answer does, once if the country is run by the game's AI.
 - `--command-route fronts` (or `production,fronts`) has a `front_intent` move or pull back post
   unit orders through that DLL as well: the divisions are named from the newest save, at most 10
   an in-game hour, and the mod steering (`thin`, `reinforce`, `withdraw`) is posted first, every

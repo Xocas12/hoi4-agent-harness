@@ -360,11 +360,11 @@ def test_502_the_desk_gets_the_command_route_only_when_asked_and_only_with_a_dll
     assert set(routes(command_route="production").values()) == {delivery.deliver}
     assert any("no command DLL" in line for line in said)
     # asked with one: production alone goes through the command route
-    got = routes(command_route="production,events", command_dll=str(dll))
+    got = routes(command_route="production,prototypes", command_dll=str(dll))
     assert isinstance(got["production"], prodcmd.ProductionRoute)
     assert all(got[k] is delivery.deliver for k in decisions.KINDS if k != "production")
     assert got["production"].autosave == tmp_path / "save games" / "autosave.hoi4"
-    assert any("events has no command route" in line for line in said)
+    assert any("prototypes has no command route" in line for line in said)
 
 
 
