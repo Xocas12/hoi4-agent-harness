@@ -46,8 +46,9 @@ def test_there_are_63_kinds_and_every_one_is_a_tool():
     # #428: press, and click_gui_button (its alias) as a plan order kind; #419
     # prefer_prototype_option: 61.
     # #418: diplomacy_steer, recall_attache, revoke_guarantee (diplo_live): 64; steer_air left
-    # (#412, it duplicated air_mission): 63.
-    assert len(tools.kinds(include_refused=True)) == 63
+    # (#412, it duplicated air_mission): 63. #459: release_subject left (no 1.20 button frees a
+    # subject; baked.INSTEAD refuses it): 62.
+    assert len(tools.kinds(include_refused=True)) == 62
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:
