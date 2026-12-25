@@ -39,6 +39,8 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     # and take_decision live
     expected = {**snap["routes"], **{k: ["Live", "surface_ops.surface"]
                                      for k in ("press", "click_gui_button", "take_decision")}}
+    # #440 (wave 2d): peace_aims is live through peace.aims
+    expected["peace_aims"] = ["Live", "peace.aims"]
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

@@ -113,20 +113,28 @@ leader rules move from `not_checked` to the refusals.
 ## F. Conference lines and the ai_peace route
 
 **Steps.**
-1. Give the AI country a `peace_aims` order with one state it would not take on its own
-   (`take_states: [<a state of the enemy it does not hold>]`) and one to leave
-   (`leave_states: [<a state it holds>]`), in a war that will end (a quick war above).
-2. Play until the war ends.
-3. Read `game.log` for the conference lines and the weekly counts, and the next autosave for who
-   owns the two states.
+1. While the game runs with the live channel on, give the AI country a `peace_aims` order with one
+   state it would not take on its own (`take_states: [<a state of the enemy it does not hold>]`)
+   and one to leave (`leave_states: [<a state it holds>]`), in a war that will end (a quick war
+   above). It goes live (#440): the reply says "live", and `deliver.jsonl` has the post with op
+   `peace.aims` and ack ok=1.
+2. Save at once (a manual save is a player's action) and read the save: the wanted state's block
+   holds `llmb_pa_<TAG>=1`, the left one's `llmb_pa_<TAG>=2`, and no other state has the variable.
+3. Play until the war ends.
+4. Read `game.log` for the conference lines and the weekly counts, `error.log` for any line naming
+   `llmb_<TAG>_peace` (either file), and the next autosave for who owns the two states.
 
-**Pass.** `game.log` has `evt|...|kind=39|detail=before`, then `kind=34`, then `kind=35`, naming the
-AI country and the loser; a weekly `LLMB|v5|pcn|tag=<TAG>|before=N|started=N|ended=N` line after
-it with N at least 1, and N rising later for a conference with no harness country in it (any
-AI-only war that ends). The AI took the wanted state if the conference offered it and it had the
-score, and did not take the left state. **Fail.** No kind 39/34/35 line for the harness's own
-conference (the hooks or the filter are wrong); counts that never rise for AI-only conferences (the
-hooks do not fire for them); the left state taken.
+**Pass.** The save shows the variables after step 2; `error.log` names neither peace file;
+`game.log` has `evt|...|kind=39|detail=before`, then `kind=34`, then `kind=35`, naming the AI
+country and the loser; a weekly `LLMB|v5|pcn|tag=<TAG>|before=N|started=N|ended=N` line after it
+with N at least 1, and N rising later for a conference with no harness country in it (any AI-only
+war that ends). The AI took the wanted state if the conference offered it and it had the score,
+and did not take the left state. **Fail.** No variable in the save (the op's leaf, the decoder
+or `ROOT.llmb_pa_v` from a state scope does not work: try `PREV.` next); an `error.log` line for
+the peace files (a scope or keyword the game rejects in `ai_peace`: `check_variable` inside
+`FROM.FROM.FROM`); no kind 39/34/35 line for the harness's own conference (the hooks or the
+filter are wrong); counts that never rise for AI-only conferences (the hooks do not fire for
+them); the left state taken.
 
 ## G. A conference snapshot in `on_peaceconference_started`
 
@@ -144,17 +152,28 @@ score fields (`pc_current_score` and the rest) to that line, one at a time, each
 test. **Fail.** A crash or an `error.log` line about the triggers: the hook runs outside the
 conference's scope, and the snapshot stays out.
 
-## H. The mailbox route for `peace_aims`
+## H. `peace_aims` while the game runs: add up, newest wins, drop, clear (#440)
 
-**Why.** `peace_aims` is hidden from the live channel (its files are read at launch,
-`live_routes.py`); the mailbox route must queue it for the next launch, not drop it.
+**Why.** Since #440 `peace_aims` is live: one post sets the aim variables (`llmb_pa_<TAG>` on a
+state, `llmb_pa_<TAG>_puppet` / `_liberate` / `_govt` on a country, `llmb_pa_<TAG>_only` on the
+country) through the op `peace.aims` and the decoder in
+`common/scripted_effects/llmb_<TAG>_peace.txt`. The fake game's VM runs that script
+(`tests/test_440_peace_aims_live.py`); only the game shows that the real engine reads the cells,
+switches scope to a state and a country from inside the decoder, and reads `ROOT.llmb_pa_v` there.
 
-**Steps.** While the rig's game runs with the live channel and the mailbox on, have the AI stage a
-`peace_aims` order (a planning turn), then a second one with different aims, then quit and relaunch
-from the autosave.
+**Steps.** While the rig's game runs with the live channel and the mailbox on:
+1. Order `peace_aims` with `take_states: [A]`, `leave_states: [B]`, `puppet: [X]`. Save.
+2. Order `peace_aims` with `take_states: [B]`, `give_states: {<an ally>: [C]}`. Save.
+3. Order `peace_aims` with `drop_countries: [X]`, `only: true`. Save.
+4. Order `peace_aims` with `clear: true`. Save.
+5. Order `peace_aims` with eight aims (e.g. eight states to take).
 
-**Pass.** While running, the order is refused with "not available while the game runs" and kept in
-the plan; after the relaunch `common/peace_conference/ai_peace/llmb_<TAG>_peace.txt` and
-`common/scripted_effects/llmb_<TAG>_peace_clear.txt` exist in the installed mod with both sets of
-aims, and after each rule's condition holds the save shows both `llmb_peace_aims_<N>` flags on the
-country (aims add up). A `clear: true` order then clears both flags in the next save.
+**Pass.** Every order's reply says live and its post acks ok=1. In the saves: after 1, state A
+`llmb_pa_<TAG>=1`, B `=2`, country X `llmb_pa_<TAG>_puppet=1`; after 2, A still 1 (aims add up),
+B 1 (the newest aim wins), C `100 + n` with n the ally's place in the sorted tags of
+`llmb_mb_tables_<TAG>.json`; after 3, X has no `_puppet` variable and the country has
+`llmb_pa_<TAG>_only=1`; after 4, no state or country has any `llmb_pa_<TAG>` variable and `_only`
+is 0. Order 5 is refused before any post with "at most 7" and how to split it. `error.log` names
+neither peace file. **Fail.** Any variable missing or wrong in a save: note which step, and read
+the decoder's branch for that kind.
+
