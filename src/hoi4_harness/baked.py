@@ -670,8 +670,9 @@ class Delivery:
                 if channel == "probe":
                     op_name, args = order.get("name"), order.get("arguments") or {}
                 else:
-                    norm = normalise_order(order, getattr(session, "index", None))
-                    op_name, args = order_to_op(norm, session.tables_for(self.tag)[1])
+                    tables, op_table_ = session.tables_for(self.tag)
+                    norm = normalise_order(order, getattr(session, "index", None), tables)
+                    op_name, args = order_to_op(norm, op_table_)
                 row["op"], row["args"] = session.encode(self.tag, op_name, args)
             except Exception:  # noqa: BLE001 - the numbers are a help in the log, never a blocker
                 pass
