@@ -284,8 +284,9 @@ option's `ai_chance`. Since #437 an `answer_events` order reaches the running ga
   the normal path (queue, ack, plan fallback): `only` on the chosen option; `forbid` on the others
   when the chosen option has no `trigger`, else `clear` (a greyed-out button falls back to the
   game's AI among the rest, as for a player who cannot click it). A chosen option with no
-  `ai_chance` is answered by forbidding all the others, when it has no trigger and they can all be
-  forbidden. `0` / `"ai"` clears every option. Refused with the reason (the order stays in the plan):
+  `ai_chance` is refused: its weight is undocumented (the reason steer_patch adds no block), so
+  forbidding the rest could leave every option at 0. `0` / `"ai"` clears every option (it does not
+  undo an answer a launch plan carries). Refused with the reason (the order stays in the plan):
   steer_patch not bound, a hidden event, no weighable option, or the installed copy has no gate.
 - **Spent with the window.** Every option of an event with a gated option runs
   `hidden_effect = { clear_variable = llmb_w_event_<row> ... }` for all that event's rows, so taking
@@ -296,8 +297,10 @@ option's `ai_chance`. Since #437 an `answer_events` order reaches the running ga
   `llmb_event_watch`; the window is open from that line to the option line. (The table above says
   a mod cannot add to a vanilla `immediate`: that is true of an on_action; a whole-file copy can.)
 - **The alerts.** `world_file.alerts` lists the windows open now and the events the tooltip of an
-  option taken announced (`country_event`/`news_event` outside `hidden_effect`, dated from the
-  option line, or from the save's `delayed_event` when an option's tooltip announces it), each with
+  option taken announced (`country_event`/`news_event` at the option's own level or inside
+  `if`/`random_list`, never inside `hidden_effect` or another country's scope, and never from a
+  hidden event's option; dated from the option line, and from the save's `delayed_event` once so
+  announced; dropped 7 days past its last date; all cleared when the log's date goes back), each with
   its options, the game's AI default (base `ai_chance` weights; modifiers not evaluated) and the
   standing live answer. Hidden events, and scheduled events nothing a player reads announced, stay
   fogged (fog audit row 34).

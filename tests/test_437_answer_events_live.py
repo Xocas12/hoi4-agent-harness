@@ -223,9 +223,11 @@ def test_437_an_answer_posts_one_want_per_option_with_the_documented_steps(live)
     # a chosen option with a trigger: the rest are cleared, never forbidden (it may be greyed out)
     posts, notes = E.live_orders(order({"t.2": 1}), live.index, "GER")
     assert steps(posts) == {two[1]: 4, two[2]: 0} and "condition" in notes[0]
-    # a chosen option without ai_chance: every other one forbidden
-    posts, notes = E.live_orders(order({"t.3": "t.3.a"}), live.index, "GER")
-    assert steps(posts) == {three[2]: 1} and "no weight of its own" in notes[0]
+    # a chosen option without ai_chance: its weight is undocumented, so no live answer (#441 review)
+    with pytest.raises(E.LiveRefused, match="option 1 has no weight"):
+        E.live_orders(order({"t.3": "t.3.a"}), live.index, "GER")
+    posts, _ = E.live_orders(order({"t.3": "t.3.b"}), live.index, "GER")
+    assert steps(posts) == {three[2]: 4}
     # handing it back to the game's AI clears every option
     posts, _ = E.live_orders(order({"t.1": "ai"}), live.index, "GER")
     assert steps(posts) == {one[1]: 0, one[2]: 0, one[3]: 0}
@@ -399,11 +401,33 @@ def test_437_the_alerts_date_a_save_delayed_event_only_when_a_tooltip_announced_
                     '\t\tdelayed_event={ event="t.3" hours=0 days=1 months=0 }\n'
                     '\t\tdelayed_event={ event="t.4" hours=0 days=1 months=0 }\n\t}\n}\n',
                     encoding="utf-8")
-    _bind(live.index)
+    w = _bind(live.index)
+    # nothing this country saw announced t.2 yet: the save's schedule stays fogged
+    assert not any(a.startswith("event expected") for a in world_file.alerts(_source(live.index, save)))
+    w.feed(["[1][1939.01.06.01]: LLMB|v5|event|id=t.1|opt=2|tag=GER"], live.index)
     found = world_file.alerts(_source(live.index, save))
     due = [a for a in found if a.startswith("event expected")]
     assert len(due) == 1 and due[0].startswith(
         "event expected 1939-01-11 (announced by t.1 option 2): 'Ultimatum' (t.2)")
+
+
+def test_437_only_this_countrys_shown_tooltips_announce_and_stale_entries_go(live):
+    known = {e.id: e for e in E.scan(EVENTS)}
+    known["t.4"].options[0].full = "name = t.4.a country_event = { id = t.2 days = 1 }"
+    w = _bind(live.index)
+    w.events._catalog = known
+    w.feed(["[1][1939.01.06.01]: LLMB|v5|event|id=t.4|opt=1|tag=GER"], live.index)
+    assert w.expected == {}                                       # a hidden event's chain
+    scoped = E.Option(1, None, "", "POL = { country_event = p.1 } every_country = { news_event = n.2 }"
+                      " hidden_effect = { country_event = h.1 } country_event = own.1")
+    assert E.chains(scoped) == [("own.1", 0.0, 0.0)]
+    w.feed(["[1][1939.01.06.01]: LLMB|v5|event|id=t.1|opt=2|tag=GER"], live.index)
+    assert set(w.expected) == {"t.2"}
+    w.feed(["[1][1939.02.01.01]: LLMB|v5|evopen|id=t.5|tag=GER"], live.index)
+    found = world_file.alerts(_source(live.index))
+    assert not any("t.2" in a for a in found) and w.expected == {}    # 7 days past its last date
+    w.feed(["[1][1938.06.01.01]: LLMB|v5|evopen|id=t.1|tag=GER"], live.index)
+    assert w.open == {"t.1": "1938-06-01"}                             # a reload: t.5 is gone
 
 
 def test_437_world_file_feeds_the_window_from_the_log_lines(live):

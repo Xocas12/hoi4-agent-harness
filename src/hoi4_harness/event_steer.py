@@ -19,8 +19,8 @@ launch. While the game runs an answer goes live instead (parity 2c, docs/events.
 copies carry steer_patch's variable gate on every option's ``ai_chance`` (:func:`compose`), the
 harness posts ``steer_patch.want`` on the option rows (:func:`live_orders`), taking an option
 clears them (:func:`live_patch`), and the alerts list the windows open and the events announced
-(:func:`alert_lines`). An option whose own ``trigger`` fails cannot be taken, and the game's AI then picks among
-the rest by their weights times 0, which is the first one it can take.
+(:func:`alert_lines`). An option whose own ``trigger`` fails cannot be taken, and the game's AI
+then picks among the rest by their weights times 0, which is the first one it can take.
 """
 
 from __future__ import annotations
@@ -50,6 +50,12 @@ class Option:
     name: str | None
     #: The option's script, comments out, whitespace collapsed (effects, trigger, ai_chance).
     script: str
+    #: The same, not cut at 1500 characters (the live answer reads its trigger and chains).
+    full: str = ""
+
+    @property
+    def whole(self) -> str:
+        return self.full or self.script
 
 
 @dataclass
@@ -217,7 +223,9 @@ def scan(text: str, name: str = "") -> list[Event]:
     for kind, a, b, ident in _events(doc):
         opts = []
         for n, (oa, ob) in enumerate(doc.blocks(a + 1, b, "option"), start=1):
-            opts.append(Option(n, doc.value(oa + 1, ob, "name"), _flat(text[oa + 1:ob])))
+            body = _flat(text[oa + 1:ob], 10 ** 9)
+            short = body if len(body) <= 1500 else body[:1500].rsplit(" ", 1)[0] + " ..."
+            opts.append(Option(n, doc.value(oa + 1, ob, "name"), short, body))
         trigger = _inner(doc, a + 1, b, "trigger")
         mtth = _inner(doc, a + 1, b, "mean_time_to_happen")
         out.append(Event(
@@ -672,23 +680,21 @@ _FIRE = re.compile(r"(?<![A-Za-z0-9_])(country_event|news_event)\s*=\s*"
 
 def _has_trigger(option: Option) -> bool:
     """The option has its own ``trigger`` (a condition a player sees as a greyed-out button)."""
-    doc = _Doc(option.script, strict=False)
-    return bool(doc.blocks(0, len(option.script), "trigger"))
+    doc = _Doc(option.whole, strict=False)
+    return bool(doc.blocks(0, len(option.whole), "trigger"))
 
 
 def chains(option: Option) -> list[tuple[str, float, float]]:
-    """``(event id, days, up to days)`` for each event the option fires that its tooltip shows: a
-    ``country_event`` or ``news_event`` outside any ``hidden_effect``. A player reads "event X
-    happens in N days" on the button before clicking it; a hidden one is not shown."""
-    script = option.script
+    """``(event id, days, up to days)`` for each event the option fires on the country itself that
+    its tooltip shows: a ``country_event`` or ``news_event`` at the option's own level or inside
+    ``if``/``else``/``random_list`` only. One inside ``hidden_effect`` is not shown; one inside a
+    scope block (``POL = { ... }``, ``FROM``, ``every_country``) fires for another country, whose
+    window this country never sees and whose weights its answer cannot move (review of #441)."""
+    script = option.whole
     doc = _Doc(script, strict=False)
-    hidden = []
-    for m in re.finditer(r"(?<![A-Za-z0-9_])hidden_effect\s*=\s*\{", script):
-        brace = m.end() - 1
-        hidden.append((brace, doc.close.get(brace, len(script))))
     out = []
     for m in _FIRE.finditer(script):
-        if any(a < m.start() < b for a, b in hidden):
+        if doc.in_comment(m.start()) or not _own_level(doc, script, m.start()):
             continue
         if m.group("bare"):
             out.append((m.group("bare"), 0.0, 0.0))
@@ -708,20 +714,36 @@ def chains(option: Option) -> list[tuple[str, float, float]]:
     return out
 
 
+#: Blocks a fire may sit in and still be the option's own country's, shown in its tooltip.
+_OWN_BLOCKS = frozenset({"if", "else", "else_if", "random_list", "random", "limit"})
+_KEY_BEFORE = re.compile(r"([A-Za-z0-9_.\-:@]+)\s*=\s*$")
+
+
+def _own_level(doc: _Doc, script: str, pos: int) -> bool:
+    """Every block around ``pos`` is one of :data:`_OWN_BLOCKS` or a ``random_list`` weight."""
+    for brace, close in doc.close.items():
+        if brace < pos < close:
+            key = _KEY_BEFORE.search(script, max(0, brace - 80), brace)
+            name = key.group(1) if key else ""
+            if name not in _OWN_BLOCKS and not name.replace(".", "").isdigit():
+                return False
+    return True
+
+
 def ai_default(event: Event) -> str:
     """What the game's AI leans to without an answer, from each option's ``ai_chance`` base
     (``factor``/``base``); its modifiers depend on the moment and are not evaluated here."""
     weights: list[float | None] = []
     conditional = False
     for option in event.options:
-        doc = _Doc(option.script, strict=False)
-        found = doc.blocks(0, len(option.script), "ai_chance")
+        doc = _Doc(option.whole, strict=False)
+        found = doc.blocks(0, len(option.whole), "ai_chance")
         if not found:
             weights.append(None)
             continue
         a, b = found[0]
         base = doc.value(a + 1, b, "base") or doc.value(a + 1, b, "factor")
-        conditional = conditional or "modifier" in option.script[a:b]
+        conditional = conditional or "modifier" in option.whole[a:b]
         try:
             weights.append(float(base) if base is not None else 1.0)
         except ValueError:
@@ -766,7 +788,13 @@ class Windows:
                 continue
             stamp = _LOG_DATE.search(line)
             if stamp:
-                self.date = f"{int(stamp.group(1)):04d}-{int(stamp.group(2)):02d}-{int(stamp.group(3)):02d}"
+                day = f"{int(stamp.group(1)):04d}-{int(stamp.group(2)):02d}-{int(stamp.group(3)):02d}"
+                if self.date and day < _add_days(self.date, -1):
+                    # an earlier save was loaded, or a new game: that timeline's windows are gone
+                    self.open.clear()
+                    self.answered.clear()
+                    self.expected.clear()
+                self.date = day
             if (m := _OPEN.search(line)) and m["tag"] == self.tag:
                 self.open[m["id"]] = self.date
                 self.expected.pop(m["id"], None)
@@ -782,7 +810,8 @@ class Windows:
         events = self.bind(index)
         event = events.catalog.get(ident) if events is not None else None
         option = next((o for o in event.options if o.n == n), None) if event else None
-        if option is None or not self.date:
+        if option is None or event.hidden or not self.date:
+            # a hidden event's option has no button, so its chains were never announced
             return
         for target, low, high in chains(option):
             found = events.catalog.get(target)
@@ -882,13 +911,11 @@ def plan_wants(index, event: Event, choice) -> tuple[list[tuple[object, str]], s
                     f"option {n} has a condition: while it fails the button is greyed out and the "
                     "game's AI picks among the rest by its own weights")
         return [(chosen, "only")] + [(i, "forbid") for i in others], ""
-    # The chosen option has no weight to raise: forbidding every other one leaves it the only
-    # option with weight, when all of them can be forbidden and it can always be clicked.
-    if len(others) == len(event.options) - 1 and not _has_trigger(option):
-        return ([(i, "forbid") for i in others],
-                f"option {n} has no weight of its own; every other option is forbidden")
-    raise LiveRefused(f"{event.id} option {n} has no weight (ai_chance) the harness can raise and "
-                      "not every other option can be forbidden, so it cannot be answered live")
+    # The chosen option has no ai_chance: the game's weight for it is documented nowhere (the
+    # reason steer_patch adds no block, docs/steer-patch.md), so forbidding the others could leave
+    # every option at 0 and the AI on the first one it can take (review of #441).
+    raise LiveRefused(f"{event.id} option {n} has no weight (ai_chance) the harness can raise, so "
+                      "it cannot be answered live; the plan carries it from the next launch")
 
 
 def live_orders(order: dict, index, tag: str) -> tuple[list[dict], list[str]]:
@@ -955,6 +982,10 @@ def _options_text(event: Event, loc: dict[str, str]) -> str:
     return ", ".join(parts)
 
 
+#: Days past an announced event's last date before the alerts stop expecting it.
+EXPECTED_GRACE_DAYS = 7
+
+
 def alert_lines(c, limit: int = 4) -> list[str]:
     """The alert strip's event lines for world_file.alerts: the windows open now (as a player sees
     them pending) and the events the tooltips of the options taken announced (scheduled in the
@@ -980,14 +1011,19 @@ def alert_lines(c, limit: int = 4) -> list[str]:
                    f"{_options_text(event, loc)}; {ai_default(event)}; "
                    + (f"your live answer: option {answer}" if answer
                       else "answer it with answer_events"))
+    # Expired: an announced event that has not come days after its last date (its trigger
+    # failed, or the line was missed) is dropped, so it cannot crowd out the real ones.
+    stale = _add_days(w.date, -EXPECTED_GRACE_DAYS) if w.date else ""
+    for ident in [k for k, v in w.expected.items() if stale and v[1] < stale]:
+        w.expected.pop(ident, None)
     due = dict(w.expected)
-    save_days = _scheduled(c, tag)
-    announced = chain_targets(events.catalog) if save_days else {}
+    # The save dates only what this country's own option tooltips announced (fog: a scheduled
+    # event queued by a focus, a decision or a hidden effect is never listed).
+    save_days = _scheduled(c, tag) if due else {}
     for ident, days in save_days.items():
-        if ident in due or ident in announced:
+        if ident in due:
             day = _add_days(getattr(c, "save_date", "") or w.date, days)
-            source = due[ident][2] if ident in due else announced[ident]
-            due[ident] = (day, day, source)
+            due[ident] = (day, day, due[ident][2])
     upcoming = sorted((v[0], k, v) for k, v in due.items()
                       if k in events.catalog and not events.catalog[k].hidden and k not in w.open)
     for _day, ident, (low, high, source) in upcoming[:limit]:
@@ -1000,27 +1036,6 @@ def alert_lines(c, limit: int = 4) -> list[str]:
                    f"{_options_text(event, loc)}; {ai_default(event)}; "
                    + (f"your live answer: option {answer}" if answer
                       else "you can answer it ahead with answer_events"))
-    return out
-
-
-_TARGETS: dict[int, tuple[dict, dict[str, str]]] = {}
-
-
-def chain_targets(known: dict[str, Event]) -> dict[str, str]:
-    """``event id -> "<event> option <n>"``: every event some option of a shown event fires with
-    its tooltip showing it (:func:`chains`). A scheduled event outside this map was queued by
-    something a player does not read, and stays fogged."""
-    held = _TARGETS.get(id(known))
-    if held is not None and held[0] is known:
-        return held[1]
-    out: dict[str, str] = {}
-    for event in known.values():
-        if event.hidden:
-            continue
-        for option in event.options:
-            for target, _low, _high in chains(option):
-                out.setdefault(target, f"{event.id} option {option.n}")
-    _TARGETS[id(known)] = (known, out)
     return out
 
 

@@ -467,7 +467,8 @@ class Delivery:
             why = next((row.get("why") for row in self.history[start:]
                         if row.get("channel") == "plan" and row.get("why")), "it was not delivered")
             if any(r.channel != "plan" for r in results):
-                why += " (some of its option weights were already set live; repeat the order)"
+                why += (" (its other option weights were set live or are queued: repeat the order, "
+                        "or answer 0 to clear them)")
             return self._done(order, self._plan(name, why), why)
         note = f" ({'; '.join(notes)})" if notes else ""
         queued = [r for r in results if r.channel == "queued"]
