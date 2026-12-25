@@ -318,6 +318,15 @@ _PAIR = re.compile(
     r"(?:took|taken|taking|take|takes|grabbed|grabbing)\s+(?:\w+\s+){0,3}?"
     r"(?:states?|land|territory|provinces?|bits?|chunks?|pieces?)\s+off(?:\s+of)?)\s+",
     re.I)
+#: What makes "fighting" a fight beside someone, not against them (rehearsal 9, 1940-10-05: "our
+#: Italian and Balkan partners are fighting alongside us, and Hungary joined the Axis" was read as
+#: Italy fighting Hungary).
+_PAIR_BESIDE = re.compile(r"^(?:\s*(?:alongside|beside|next to|together|with us|with me|"
+                          r"on (?:our|my|the same|"
+                          r"their|its) side|for (?:us|me))\b)", re.I)
+#: Between the verb and the country it is said of: nothing that ends the clause (", and Hungary
+#: joined": Hungary is the next clause's subject, not the one fought).
+_PAIR_GAP = re.compile(r"[,;:.!?]|\s[-–—]\s|\b(?:and|but|while|so|us|me|we|i)\b", re.I)
 #: A facts event that backs a war between two countries: it names both and says war, not a handover.
 _PAIR_BACK = re.compile(r"\bwar\b|declar|fighting|\btook\b|attack|capitulated to", re.I)
 _PAIR_NOT = re.compile(r"handed|not at war|same side|transfer", re.I)
@@ -358,6 +367,8 @@ def _pair_claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[s
         before = [t for a, b, t in spans if b <= m.start()]
         after = [(a, b, t) for a, b, t in spans if a >= m.end() - 1]
         if not before or not after:
+            continue
+        if _PAIR_BESIDE.match(sentence[m.end() - 1:]) or _PAIR_GAP.search(sentence[m.end():after[0][0]]):
             continue
         subject = [t for t in before[-1] if t != me]
         obj = [t for t in after[0][2] if t != me]
@@ -448,29 +459,14 @@ def note(claims: list[tuple[str, str]]) -> str:
 
 
 def drop_unsupported(text: str, facts: str, me: str) -> str:
-    """``text`` without the clauses that make an unbacked claim. '' when nothing is left."""
+    """``text`` without the sentences that make an unbacked claim. '' when nothing is left.
+
+    A whole sentence, not a clause: cutting clauses at ", " and " and " left rehearsal 9's
+    "Our Italian, and Hungary joined the Axis on 1 September." (#550), since " and " also joins
+    the nouns of one clause. What is left is the line's other sentences, as written."""
     lines = (facts or "").splitlines()
     me = me.upper()
-    kept = []
-    for sentence in _sentences(text):
-        if not _claims(sentence, lines, me):
-            kept.append(sentence.strip())
-            continue
-        clauses, seps = _clauses(sentence)
-        pair = bool(_pair_claims(sentence, lines, me))
-        out = ""
-        for i, clause in enumerate(clauses):
-            if _clause_claims(clause, lines, me) or (pair and _PAIR.search(clause + " ")) \
-                    or _joined_claims(clause, lines, me):
-                continue
-            out += (seps[i - 1] if out and i else "") + clause
-        out = out.strip(" ,;:-–—")
-        end = sentence.rstrip()[-1:]
-        if out and out[-1] not in ".!?…" and end in ".!?…":
-            out += end
-        if re.search(r"\w", out):
-            kept.append(out)
-    return " ".join(kept).strip()
+    return " ".join(s.strip() for s in _sentences(text) if not _claims(s, lines, me)).strip()
 
 
 def hedge(text: str) -> str:
@@ -479,6 +475,208 @@ def hedge(text: str) -> str:
     if not text:
         return text
     return "not sure but i heard " + text[0].lower() + text[1:]
+
+
+# --- faction membership and existence (#550) ----------------------------------------------------
+
+#: Words a player names a faction by, and the word of the faction's name in the save they stand for
+#: (1.20's factions are "axis", "allies", "comintern"; Japan's is "Greater East-Asian
+#: Co-Prosperity Sphere").
+FACTION_WORDS: dict[str, str] = {"axis": "axis", "allies": "allies", "allied": "allies",
+                                 "comintern": "comintern", "co-prosperity sphere": "co-prosperity",
+                                 "co prosperity sphere": "co-prosperity"}
+_FACTION_WORD_RE = "|".join(sorted((re.escape(w) for w in FACTION_WORDS), key=len, reverse=True))
+#: A faction as a line names it: "the Axis", "our Axis faction", "Britain's faction", "the
+#: faction of the UK", "our alliance", "the British-led faction". The country of a possessive is
+#: read by ``_spans`` from the words.
+_COUNTRY_RE = "|".join(sorted({re.escape(n) for names in NAMES.values() for n in names} | set(NAMES),
+                              key=len, reverse=True))
+_FACTION_REF = re.compile(
+    rf"(?<![\w.])(?:the\s+)?(?:(?P<our>our|my)\s+(?:own\s+)?)?"
+    rf"(?:(?P<word>{_FACTION_WORD_RE})(?:\s+(?:faction|alliance|bloc|pact))?"
+    rf"|(?P<owner>{_COUNTRY_RE}|their|its)['’]s?\s+(?:faction|alliance|bloc)"
+    rf"|(?P<plain>faction|alliance|bloc)(?:\s+of\s+(?:the\s+)?(?P<of>{_COUNTRY_RE}))?)(?![\w])", re.I)
+#: "X joined the Axis", "X is now in Britain's faction", "X signed up with the allies".
+_JOIN = re.compile(r"\b(?:has\s+|have\s+|had\s+)?(?:now\s+|just\s+|also\s+|finally\s+|officially\s+)*"
+                   r"(?:joined|joining|entered|signed (?:up )?(?:with|to)|"
+                   r"(?:is|are|was|were)\s+(?:now\s+|still\s+|also\s+)*"
+                   r"(?:in|part of|members? of|inside))\s+", re.I)
+#: "X left the Allies", "X was kicked out of the Axis".
+_LEFT = re.compile(r"\b(?:has\s+|have\s+)?(?:now\s+|just\s+)*(?:left|quit|walked out of|"
+                   r"(?:was|were|got|been)\s+"
+                   r"(?:kicked|thrown|expelled|dismissed)\s+(?:out\s+)?(?:of|from))\s+", re.I)
+#: "Britain's faction has been dissolved", "the Allies are gone", "the comintern broke up".
+_DISSOLVED = re.compile(
+    r"^\s*(?:(?:has|have|had|is|are|was|were|got|been|now|just|finally|already|effectively|officially)\s+)*"
+    r"(?:dissolved|disbanded|dissolving|disbanding|broken up|broke up|breaking up|fallen apart|fell apart|"
+    r"falling apart|collapsed|collapsing|gone|ended|no more|no longer exists?|ceased to exist|"
+    r"wound up|dead)\b", re.I)
+#: A facts event that backs a faction's end or a member leaving.
+_ENDED_BACK = re.compile(r"dissolv|disband|left (?:the |your |\w+'s )?faction|faction_leave|kicked|expelled|"
+                         r"dismissed from", re.I)
+
+
+def _faction_lists(factions) -> dict[str, tuple[str, ...]]:
+    """``{"faction:axis": {"name", "members"}}`` (chat.Factions), ``{"axis": [tags]}`` or
+    ``[(name, ideology, members)]`` as ``{lower-case name: members}``."""
+    out: dict[str, tuple[str, ...]] = {}
+    if isinstance(factions, dict):
+        items = factions.items()
+    else:
+        items = [(row[0], row[-1]) for row in factions or ()]
+    for key, value in items:
+        name, members = str(key), value
+        if isinstance(value, dict):
+            name, members = str(value.get("name") or key), value.get("members") or []
+        name = name.lower()
+        if name.startswith("faction:"):
+            name = name[len("faction:"):]
+        out[name.replace("_", " ")] = tuple(str(t).upper() for t in members or ())
+    return out
+
+
+def _resolve(ref: re.Match, sentence: str, lists: dict[str, tuple[str, ...]], me: str,
+             subject: tuple[str, ...] = ()) -> tuple[str, tuple[str, ...] | None] | None:
+    """(the faction as written, its members, or None when it does not exist) for one
+    ``_FACTION_REF``, or None when the words do not say which faction."""
+    words = ref.group(0)
+    if ref.group("our"):
+        mine = [m for m in lists.values() if me in m]
+        return words, (mine[0] if mine else None)
+    if ref.group("word"):
+        key = FACTION_WORDS[ref.group("word").lower()]
+        named = [m for n, m in lists.items() if key in n]
+        if named:
+            return words, named[0]
+        # A renamed faction is not one that went away: unknown, not checked.
+        return None
+    owner = ref.group("owner") or ref.group("of")
+    if owner:
+        tags = [t for _a, _b, ts in _spans(owner) for t in ts]
+        if not tags and re.search(r"\b(?:their|its|his|her)\s*$", owner, re.I) and subject:
+            tags = list(subject)
+        if re.search(r"\b(?:our|my)\s*$", owner, re.I):
+            tags = [me]
+        if not tags:
+            return None
+        tag = tags[-1]
+        held = [m for m in lists.values() if tag in m]
+        return words, (held[0] if held else None)
+    return None
+
+
+def _subjects(sentence: str, at: int, me: str) -> list[tuple[int, int, tuple[str, ...]]]:
+    """The countries the verb at ``at`` is said of: those named in its clause before it (", and
+    Hungary joined": Hungary; "Italy and Hungary joined": both), or for "which joined" the last
+    country of the clause before."""
+    clauses = [(m.start(), m.end()) for m in _SOFT.finditer(sentence)]
+    start = max((e for _s, e in clauses if e <= at), default=0)
+    spans = sorted((a, b, t) for a, b, t in _spans(sentence) if start <= a and b <= at)
+    # "Britain's faction" before the verb is the faction, not a subject
+    spans = [(a, b, t) for a, b, t in spans
+             if not re.match(r"['’]s?\s+(?:faction|alliance|bloc)", sentence[b:])]
+    if not spans and re.match(r"\s*(?:which|who|that)\b", sentence[start:at], re.I):
+        spans = sorted(_spans(sentence[:start]))[-1:]
+    return spans
+
+
+def _joined_backed(tag: str, members: tuple[str, ...] | None, me: str, facts_lines: list[str]) -> bool:
+    """A facts event says ``tag`` joined this faction (``members``): "HUN joined your faction"
+    (ours), "YUG joined ENG's faction" (another member named), the log's faction_join. Such a
+    line can be newer than the save the list was read from. With ``members`` unknown, any join."""
+    for line in facts_lines:
+        for seg in _segments(line):
+            if not (_named(tag, seg) and re.search(r"\bjoin|faction_join", seg, re.I)):
+                continue
+            if members is None:
+                return True
+            if (me in members and re.search(r"your faction", seg, re.I)) or any(
+                    _named(t, seg) for t in members if t != tag):
+                return True
+    return False
+
+
+def faction_claims(text: str, factions, facts: str, me: str) -> list[tuple[str, str, str]]:
+    """(the words as written, the kind, why it is wrong) for each claim of ``text`` about faction
+    membership or a faction's existence that the faction list (``factions``: the newest save's,
+    chat.Factions; or the live one) and ``facts`` (the log's joins) do not back. Kinds:
+    "member" (a country said to have joined, or to be in, a faction it is not in and that no
+    join line names), "left" (a country said to have left a faction it is still in) and
+    "dissolved" (a faction said to be dissolved or gone that the list still has). Rehearsal 9
+    (#550): "Britain's faction has been dissolved in the log" went out with the Allies intact.
+    [] when ``factions`` is empty: no list, no check. A question, a hedge, a negation or a
+    prediction is not a claim."""
+    lists = _faction_lists(factions)
+    if not lists:
+        return []
+    me = me.upper()
+    facts_lines = (facts or "").splitlines()
+    out: list[tuple[str, str, str]] = []
+    for sentence in _sentences(text):
+        if _NOT_A_CLAIM.search(sentence):
+            continue
+        for ref in _FACTION_REF.finditer(sentence):
+            after = sentence[ref.end():]
+            gone = _DISSOLVED.match(after)
+            subject = tuple(t for _a, _b, ts in _subjects(sentence, ref.start(), me) for t in ts)
+            got = _resolve(ref, sentence, lists, me, subject)
+            if got is None:
+                continue
+            words, members = got
+            if gone and members:
+                if any(re.search(r"dissolv|disband", seg, re.I) and any(_named(t, seg) for t in members)
+                       for line in facts_lines for seg in _segments(line)):
+                    continue
+                listed = ", ".join(members[:6]) + (", ..." if len(members) > 6 else "")
+                out.append((words.strip(), "dissolved", f"{words.strip()} still exists: the faction "
+                            f"list has it with {len(members)} member(s) ({listed})"))
+                continue
+            lead = sentence[:ref.start()]
+            join = None
+            for m in _JOIN.finditer(lead):
+                if m.end() == len(lead):
+                    join = m
+            left = None
+            for m in _LEFT.finditer(lead):
+                if m.end() == len(lead):
+                    left = m
+            verb = join or left
+            if verb is None:
+                continue
+            for a, b, tags in _subjects(sentence, verb.start(), me):
+                said = sentence[a:b]
+                for tag in tags:
+                    if join is not None:
+                        if (members is not None and tag in members) \
+                                or _joined_backed(tag, members, me, facts_lines):
+                            continue
+                        where = next((n for n, m in lists.items() if tag in m), None)
+                        out.append((said, "member", f"{said} is not in {words.strip()}: "
+                                    + (f"it is in the {where} faction" if where else "it is in no faction")))
+                    elif members is not None and tag in members and not any(
+                            _ENDED_BACK.search(seg) and _named(tag, seg)
+                            for line in facts_lines for seg in _segments(line)):
+                        out.append((said, "left", f"{said} is still in {words.strip()}"))
+    seen, unique = set(), []
+    for claim in out:
+        if (claim[0].lower(), claim[1]) not in seen:
+            seen.add((claim[0].lower(), claim[1]))
+            unique.append(claim)
+    return unique
+
+
+def faction_note(claims: list[tuple[str, str, str]]) -> str:
+    """The send-back reason for a line with faction claims the faction list contradicts."""
+    said = "; ".join(f'"{w}": {why}' for w, _k, why in claims[:3])
+    return (f"what you said about the factions does not match the faction list: {said}. Say what "
+            "it shows, or drop it")
+
+
+def drop_factions(text: str, factions, facts: str, me: str) -> str:
+    """``text`` without the sentences ``faction_claims`` finds wrong (whole sentences). '' when
+    nothing is left."""
+    return " ".join(s.strip() for s in _sentences(text)
+                    if not faction_claims(s, factions, facts, me)).strip()
 
 
 # --- talk about our own next operations (rehearsal 5) --------------------------------------------

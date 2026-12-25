@@ -1483,6 +1483,15 @@ class Responder:
         except (OSError, ValueError, TimeoutError):
             pass
 
+    def _faction_list(self) -> dict[str, dict]:
+        """The newest save's factions (chat.Factions: ``{"faction:<id>": {"name", "members"}}``),
+        {} when none can be read: the faction check then passes every line."""
+        try:
+            got = self.factions.all()
+        except Exception:  # noqa: BLE001 - a check that cannot read its list checks nothing
+            return {}
+        return {k: v for k, v in got.items() if isinstance(v, dict)}
+
     def _faction_members(self) -> dict[str, list[str]]:
         return {c: list(row.get("members") or []) for c, row in self.factions.all().items()
                 if isinstance(row, dict)}
@@ -2465,6 +2474,22 @@ class Responder:
                 if claims:
                     text = chat_facts.drop_unsupported(text, facts, self.tag) or chat_facts.hedge(text)
                     self._log(f"responder {self.tag}: cut or hedged what nothing shown backs {claims}")
+                # Faction membership and a faction's existence against the newest save's faction
+                # list and the log's joins (#550: "Britain's faction has been dissolved" went out
+                # with the Allies intact).
+                factions = self._faction_list() if facts is not None else {}
+                fwrong = chat_facts.faction_claims(text, factions, facts, self.tag) if factions else []
+                if fwrong and not final:
+                    voiced.append(Refused(to, text, chat_facts.faction_note(fwrong)))
+                    self._log(f"responder {self.tag}: sent back (factions {[w[:2] for w in fwrong]}): "
+                              f"{text[:160]}")
+                    continue
+                if fwrong:
+                    text = chat_facts.drop_factions(text, factions, facts, self.tag)
+                    self._log(f"responder {self.tag}: cut what the faction list contradicts "
+                              f"{[w[:2] for w in fwrong]}")
+                    if not text:
+                        continue
                 # Economy, fuel and state-control claims against the numbers and the map (#495):
                 # "my factories are doing nothing", "hessen's gone" with Hessen ours.
                 wrong = chat_facts.economy_claims(text, eco, asked)

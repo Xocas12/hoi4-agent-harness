@@ -52,10 +52,12 @@ def test_371_questions_hedges_negations_and_predictions_are_not_claims():
         assert F.unsupported(line, FACTS, "GER") == [], line
 
 
-def test_371_only_the_clause_with_the_claim_is_dropped():
+def test_371_only_the_sentence_with_the_claim_is_dropped():
+    # The whole sentence since #550: a clause cut left rehearsal 9's "Our Italian, and Hungary
+    # joined the Axis on 1 September."
     line = "poland's done. soviets grabbed the baltics too, still waiting on you"
     assert F.unsupported(line, FACTS, "GER") == [("the baltics", "annex")]
-    assert F.drop_unsupported(line, FACTS, "GER") == "poland's done. still waiting on you"
+    assert F.drop_unsupported(line, FACTS, "GER") == "poland's done."
 
 
 def test_371_a_lately_elsewhere_line_backs_a_third_party_claim():
@@ -96,7 +98,7 @@ def test_371_an_unbacked_claim_goes_back_once_and_the_fixed_line_is_sent(tmp_pat
 def test_371_a_second_unbacked_answer_is_cut_not_sent_back_again(tmp_path, monkeypatch):
     def chat(text, session, **_):
         return {"messages": [{"to": "person",
-                              "text": "soviets grabbed the baltics, anyway you're next"}],
+                              "text": "soviets grabbed the baltics. anyway you're next"}],
                 "wants_plan_change": False}
 
     w, r, _p = _world(tmp_path, monkeypatch, chat)
