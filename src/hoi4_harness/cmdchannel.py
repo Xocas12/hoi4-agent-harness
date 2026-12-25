@@ -224,7 +224,11 @@ class Ack:
     """One ``LLMB|v5|dll|ack|`` or ``|refused|`` line. ``posted``: the session took the command.
     ``guard``: the command's own validity check refused it (the engine, not the harness).
     ``skip``: an only-if-paused / only-if-running post found the other state. ``paused`` and
-    ``speed`` (0 slowest .. 4): the clock just before the post; None when the DLL could not tell."""
+    ``speed`` (0 slowest .. 4): the clock just before the post; None when the DLL could not tell.
+    ``check`` (#542): how the validity check was asked, ``wrapper`` (the engine's own, class tests
+    on: a handle of the wrong class is refused) or ``raw`` (the slot itself: only a handle that
+    resolves to nothing is); empty from a DLL built before it said. ``lax``: the engine's
+    class-test byte after the check, 1 at rest; None when the DLL did not say."""
     seq: int
     posted: bool = False
     guard: bool = False
@@ -233,6 +237,8 @@ class Ack:
     paused: bool | None = None
     speed: int | None = None
     line: str = ""
+    check: str = ""
+    lax: int | None = None
 
 
 def parse_ack(line: str) -> Ack | None:
@@ -254,10 +260,17 @@ def parse_ack(line: str) -> Ack | None:
         except (KeyError, ValueError):
             return None
 
-    paused, speed = num("paused"), num("speed")
+    paused, speed, lax = num("paused"), num("speed"), num("lax")
+    check = kv.get("check", "")
     return Ack(seq, posted=num("posted") == 1, guard=num("guard") == 1, skip=num("skip") == 1,
                paused=None if paused is None or paused < 0 else bool(paused),
-               speed=None if speed is None or speed < 0 else speed, line=line.strip())
+               speed=None if speed is None or speed < 0 else speed, line=line.strip(),
+               check=check if check in VALIDATION_PATHS else "",
+               lax=None if lax is None or lax < 0 else lax)
+
+
+#: How the DLL asks a command whether it is valid (#542).
+VALIDATION_PATHS = ("wrapper", "raw")
 
 
 #: Ack lines and parsed acks kept: a responder lives for a whole campaign.
@@ -296,10 +309,23 @@ def recipe_version(transport) -> int:
     return int(ask()) if callable(ask) else 2
 
 
+def validation(transport) -> str:
+    """How the DLL behind ``transport`` validates a command before it posts it (#542):
+    ``wrapper`` when it logged that it goes through the engine's own validity wrapper (a handle
+    of the wrong class is then refused, ``guard=1``), else ``raw`` (a DLL built before #542, one
+    for an image where the wrapper was not found, or a transport that says nothing): the raw
+    check refuses only a handle that resolves to nothing, and a wrong-class handle can crash the
+    game inside the check (#537)."""
+    ask = getattr(transport, "validation", None)
+    got = ask() if callable(ask) else "raw"
+    return got if got in VALIDATION_PATHS else "raw"
+
+
 class Transport(Protocol):
     def inject(self, dll: Path) -> None: ...
     def signatures_matched(self) -> bool | None: ...   # None: not known yet (no log line)
     # optional: recipe_version() -> int, the newest recipe the injected DLL takes (2 when absent)
+    # optional: validation() -> "wrapper" | "raw", how the DLL asks the validity check (#542)
     def send(self, message: bytes) -> None: ...
     def acks(self) -> list[str]: ...                    # new 'LLMB|v5|dll|ack|' / '|refused|' lines
 
@@ -447,6 +473,17 @@ class DllLog:
         want = "llmb_cmd recipe v3" + (f" (pid {self.pid})" if self.pid is not None else "")
         return 3 if any(want in line for line in text.splitlines()) else 2
 
+    def validation(self) -> str:
+        """``wrapper`` when this game's DLL logged ``llmb_cmd validation wrapper (pid N)``, else
+        ``raw`` (it said raw, or it is a build from before #542 and said nothing)."""
+        if not self.path.exists():
+            return "raw"
+        with open(self.path, "rb") as fh:
+            fh.seek(self.start)
+            text = fh.read().decode("utf-8", errors="replace")
+        want = "llmb_cmd validation wrapper" + (f" (pid {self.pid})" if self.pid is not None else "")
+        return "wrapper" if any(want in line for line in text.splitlines()) else "raw"
+
     def acks(self) -> list[str]:
         """New complete ``|dll|ack|`` and ``|dll|refused|`` lines since the last call."""
         if not self.path.exists():
@@ -529,6 +566,9 @@ class WindowsTransport:
 
     def recipe_version(self) -> int:
         return self._log.recipe_version()
+
+    def validation(self) -> str:
+        return self._log.validation()
 
     def send(self, message: bytes) -> None:
         """One message, the pipe opened and closed around it: the DLL's pipe serves one client at a

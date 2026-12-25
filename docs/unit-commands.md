@@ -237,8 +237,8 @@ stack is `llmb_cmd.dll+0x2484`, not 0x22e2f17. **So the crash was in the DLL's o
 post, made with the class tests off; the weak guard is ours, not the engine's.** Through
 0x22e2ef0 the cast at 0x10f72af would have failed for the army and the check would have returned
 false. As the DLL calls it today, its guard refuses a handle that resolves to nothing, as the rig
-saw, and does not refuse a handle of the wrong class, for any command. The DLL is not changed
-here; that is #542.
+saw, and does not refuse a handle of the wrong class, for any command. That was the DLL at the
+time of the crash; it now validates through the wrapper ([The DLL's guard](#the-dlls-guard-542)).
 
 **What the dump holds.** `r15`, the object `{53, 15318}` resolved to, is 0x28501784f50:
 
@@ -285,6 +285,76 @@ army is probably `COrderAssignCommand` with the army's handle at +0x40. That is 
 read and test, after this one.
 
 **The rig test** is in #537: a save first, the game paused, a handle that resolves to nothing,
-a save again, then one division into a new army in its own theatre. No wrong-class handle is ever
-posted on purpose, and no division of another theatre: as the DLL validates today, neither is
-refused.
+a save again, then one division into a new army in its own theatre. No division of another
+theatre is posted on purpose: the engine's check skips that test for an AI-run country. A
+wrong-class handle is posted on purpose only in the #542 check below, on a `confirmed` command
+and only after the DLL's log says `validation wrapper`.
+
+## The DLL's guard (#542)
+
+Built and tested offline; not yet posted into a game. The live check is in `docs/rehearsal10.md`.
+
+**What the DLL does now.** Before it posts a command it asks the command whether it is valid
+through the engine's wrapper, 0x22e2ef0, not through the vtable slot. The wrapper saves the byte
+at 0x143146920, writes 0, calls slot 9 and restores the byte, so the typed handle tests inside
+the check cast the object to the class they name. A handle of the wrong class is then refused
+like one that resolves to nothing: destroyed, not posted, `posted=0|guard=1`. Every ack names the
+path it took and the byte after it: `check=wrapper|lax=1`, or `check=raw` when the slot was called
+directly. The DLL also logs `llmb_cmd validation wrapper (pid N)` (or `raw`) once, before its
+ready line; `cmdchannel.validation(transport)` reads it.
+
+**The threads, as read from the executable.**
+
+- The byte has three accessors and no other reference in `.text`: 0x2352b90 (save and write 0),
+  0x2352bf0 (restore) and 0x2352c40 (read; 313 call sites, the typed tests). The two writers are
+  called from the wrapper and from one other function, 0x2402fc0, which is `CNetworkServer`'s
+  vtable slot 20: multiplayer hosting, not reached in a single-player game.
+- The wrapper has 24 call sites. Five are in the session's command code: 0x22ce817 (validate,
+  then execute, in 0x22ce760), two in 0x22d0460, which calls 0x22ce760, and two in 0x22ceee0.
+  0x22d0460 is called from 0xe158e0, which is called from vtable slot 4 of `CInGameIdler`
+  (0xe46a70) and of `CFrontEndIdler` (0xb92710): the idler's per-frame function. Its other
+  callers are two console handlers (reached from the command table at 0x3760), `CLargefileHandler`
+  slot 11 and `CProxyServer` slot 2 (multiplayer transfer), and 0x1e74680, reached from the
+  front-end idler's slot 4 through 0xbb86d0. 0x22ceee0 is entered by a jump from 0x22cec60,
+  whose own caller was not found (no direct call, no vtable).
+- The other nineteen sites are in interface code. The owners that resolve by vtable or by a
+  bound lambda's type: `CRepairOrderWindow`, `CCountryConstructionsView`, `CAgencyUpgradesWindow`,
+  `CAutoImportPriorityWindow` and `CCountryTradeView`, `CEquipmentUpgradeDesignerWindow`,
+  `CNaviesView` and `CLeaderGroupPortrait`, the industrial organisation's `CTraitTreeItem`. One
+  site's function (0x209a450, called from 0x209d4b5) has no owner found; it sits between the
+  trait tree's functions.
+- The engine has its own "is this the main thread": 0x2561120 reads a thread-local flag that
+  0x2561140 sets once, in the program's start-up function (0x128680). The functions that hand
+  out a new object id (0x228e8b0 and its neighbours, beside the handle lookup at 0x228e830)
+  assert it, with the text `ThreadIsMainThread() && "You are probably not allowed to do this here"`.
+  A command's execute makes objects with new ids, and the pump calls execute straight after the
+  wrapper (0x22ce82d), so the pump is on the main thread. That the interface code is on it too
+  is taken from what it is (window and widget classes, drawn and clicked from the idler), not
+  from an assertion read at each site.
+
+**Why the save and restore cannot interleave.** The hazard is two writers on two threads: one
+saves 1 and writes 0, the other saves that 0, the first restores 1, the second restores 0, and
+the byte is left at 0. In a single-player game every engine writer whose caller was found is on
+the main thread, as above. The DLL posts from its `Present` hook and cannot tell from the file which thread that is,
+so it asks the engine at each post: it takes the wrapper only when 0x2561120 says this thread is
+the main one. Then the DLL's call and the engine's calls are on one thread and each window (save,
+check, restore) is closed before the next opens; `Present` is not called from inside a validity
+check. On any other thread the DLL calls the slot directly and the ack says `check=raw`: the
+guard it had before, which refuses only a handle that resolves to nothing.
+
+What is left is a reader on another thread (a worker running a typed test) seeing 0 during the
+DLL's window. It then casts instead of only resolving: a handle of the right class still passes.
+The engine's own wrapper calls from the interface and the pump expose a worker to exactly that
+already, so the DLL adds windows, not a new condition. Not shown from the file: that the main
+thread is the one `Present` runs on. If it is not, every ack will say `check=raw`, the rehearsal
+check fails at its first step, and the class check has to be done on our side from the save.
+
+**How it is found.** `cmdmap.validity_guard` finds the wrapper by its shape (the two calls
+around `call [rax+0x48]`), checks that both callees name one byte, that the byte is 1 in the
+file, that the slot is the one the AI's post wrapper calls, and finds the predicate as the
+function the `ThreadIsMainThread()` assertions call. If any of it is missing it returns nothing,
+`gen_signatures.py` leaves the wrapper out of `signatures.h`, and the DLL keeps the raw call and
+says so. With it, the DLL checks the first 24 bytes of both functions at load like its other
+addresses. `tests/test_542_validity_wrapper.py` compiles the DLL's validation path against a
+stand-in engine: a wrong-class handle is acked `guard=1` through the wrapper, and the same
+program built without the wrapper fails that check.
