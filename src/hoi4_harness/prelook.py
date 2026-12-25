@@ -301,6 +301,8 @@ class TurnLooks:
             elif look.lines:
                 stale = True
                 out += [f"- NOT LIVE, from {look.as_of}: {line}" for line in look.lines]
+            elif look.live:
+                out.append(f"- {look.what}: the game answered with nothing to show [{look.as_of}]")
             else:
                 stale = True
                 out.append(f"- {look.what}: could not be looked at ({look.why or look.as_of}); "

@@ -44,9 +44,9 @@ POST_TIMEOUT_S = 3.0
 #: How long a look keeps retrying a post the channel turned down for a moment (another op
 #: pending: an order of the plan job going out).
 BUSY_WAIT_S = 4.0
-#: Under a clock hold's peek (#545): the game has just been let run at the slowest speed, half a
-#: game hour a second. The channel takes a post once it has seen the clock move (one hour), and
-#: the mod runs it on the next.
+#: Under a clock hold's peek (#545): the game has just been let run (clock.PEEK_SPEED). The
+#: channel takes a post once it has seen the clock move (one hour), and the mod runs it on the
+#: next.
 PEEK_WAIT_S = 2.5
 PEEK_POST_TIMEOUT_S = 2.0
 #: Lines of a map answer the look shows (the full sweep is ~1,081 states).
@@ -361,11 +361,12 @@ class LiveSight:
                 answer.why = f"{answer.why}; {refused}"
             return answer
         self.peeks += 1
+        session = getattr(self.peek, "session", None)
         try:
             return self._ask(short, args, wait_s=PEEK_WAIT_S, timeout_s=PEEK_POST_TIMEOUT_S,
                              keep=self.peek.keep)
         finally:
-            self.peek.shut()
+            self.peek.shut(session)
 
     def _ask(self, short: str, args: dict, wait_s: float = BUSY_WAIT_S,
              timeout_s: float = POST_TIMEOUT_S, keep: Callable[[], None] | None = None) -> Answer:
@@ -374,7 +375,9 @@ class LiveSight:
             why = self.why_not()
             if why is not None:
                 # Under a peek the channel still says "game paused" until it sees the clock move.
-                if keep is None or self.monotonic() >= deadline:
+                # Any other reason (a write breaker, a channel still locating) is not the
+                # pause's: the look fails now and no game time is spent waiting.
+                if keep is None or "game paused" not in why or self.monotonic() >= deadline:
                     return Answer(None, why)
                 self.sleep(0.1)
                 keep()
@@ -568,7 +571,7 @@ class LiveSight:
             saved = out["screen"].get("save_date") if isinstance(out["screen"], dict) else None
             # Never without an as-of (#545): the reader must be able to say how old this is.
             out["as_of"] = (f"the save of {saved} (not live)" if saved else
-                            "the newest save (not live; its date is in the screen)")
+                            "the newest save (not live; its date is not known)")
             out["source"] = "the newest save, not the game as it is now"
         else:
             out["as_of"] = "nothing: no live answer and no save to fall back on"
@@ -693,6 +696,7 @@ class _Peeking:
 
     def __init__(self, sight, why: str):
         self.sight, self.peek, self.why, self.opened = sight, sight.peek, why, False
+        self.session = None
 
     def __enter__(self) -> bool:
         if self.peek is None or getattr(self.sight._batch, "now", None) is not None:
@@ -700,6 +704,7 @@ class _Peeking:
         self.opened = bool(self.peek.open(self.why))
         if self.opened:
             self.sight.peeks += 1
+            self.session = getattr(self.peek, "session", None)
         self.sight._batch.now = self
         return self.opened
 
@@ -707,7 +712,7 @@ class _Peeking:
         if getattr(self.sight._batch, "now", None) is self:
             self.sight._batch.now = None
             if self.opened:
-                self.peek.shut()
+                self.peek.shut(self.session)
 
 
 def for_responder(tag: str, delivery, index=None) -> LiveSight:

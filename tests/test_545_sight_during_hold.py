@@ -255,6 +255,206 @@ def test_545_a_peek_left_open_is_shut_by_its_watchdog_and_the_budget_is_kept(tmp
     assert game.paused
 
 
+# --- what the review of the first version found ------------------------------------------------------
+
+class LosesAcks(ClockGame):
+    """``lose = "resume"`` / ``"pause"``: the ack of the next such command does not come (the
+    command itself lands)."""
+    lose = ""
+
+    def send(self, message):
+        n = len(self.sent)
+        super().send(message)
+        last = self.sent[n] if len(self.sent) > n else None
+        if last and last[0] == "pause" and self.lose == ("pause" if last[2] else "resume"):
+            self.lose = ""
+            self._acks.pop()
+
+
+def quick_peek(game, tmp_path, **kw):
+    c = Clock(channel(game), clock.HARNESS, sleep=lambda s: None, timeout=0.05, settle_s=0.05)
+    c.state()
+    kw.setdefault("timer", Timer)
+    hold = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer)
+    return c, hold, ClockPeek(c, "ger-peek", tmp_path / "clock", **kw)
+
+
+def test_545_a_peek_that_fails_to_open_after_its_command_went_out_hands_the_clock_back(tmp_path):
+    """Review: the resume landed, its ack did not, and the game ran at speed 3 under the hold
+    until the hold ended."""
+    game = LosesAcks(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path)
+    hold.begin()
+    game.lose = "resume"
+    assert peek.open("look") is False and "could not be run" in peek.refused
+    assert game.paused and game.speed == 0                         # paused again, at the hold's speed
+    assert not (tmp_path / "clock" / "ger-peek.hold").exists()
+    hold.applying()
+    assert not game.paused and game.speed == 0                     # the orders go out at speed 1
+    hold.end()
+    assert game.speed == 4
+
+
+def test_545_a_hand_back_that_fails_is_tried_again(tmp_path):
+    """Review: a pause whose ack was late left the peek closed, the speed at 3 and nothing to
+    retry."""
+    Timer.made.clear()
+    marks = []
+    game = LosesAcks(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path, mark=lambda kind, **f: marks.append(f))
+    hold.begin()
+    assert peek.open("look")
+    game.lose = "pause"
+    peek.shut()
+    assert game.paused and game.speed == 2                         # paused; the speed did not follow
+    assert marks[-1]["step"] == "peek_end" and marks[-1]["back"] is False
+    assert Timer.made[-1].seconds == clock.PEEK_RETRY_S
+    assert peek.open("the next look") is True                      # an open settles what is owed first
+    peek.shut()
+    assert game.paused and game.speed == 0
+    # and without another look, the timer does it
+    assert peek.open("look")
+    game.lose = "pause"
+    peek.shut()
+    assert game.speed == 2
+    Timer.made[-1].fn()
+    assert game.paused and game.speed == 0 and not (tmp_path / "clock" / "ger-peek.hold").exists()
+
+
+def test_545_orders_that_start_going_out_under_a_peek_still_go_at_speed_1(tmp_path):
+    game = ClockGame(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path)
+    hold.begin()
+    assert peek.open("a chat turn's looks")
+    hold.applying()                                                # the plan thread decided meanwhile
+    peek.shut()
+    assert not game.paused and game.speed == 0                     # review: it stayed at speed 3
+    hold.end()
+    assert not game.paused and game.speed == 4
+
+
+def test_545_a_peek_does_not_lift_a_pause_that_is_not_a_new_decisions(tmp_path):
+    """Review: keep() resumed any pause made while the peek was open, a person's too."""
+    game = ClockGame(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path)
+    hold.begin()
+    assert peek.open("look")
+    game.paused = True                                             # a person's space bar, a menu
+    peek.keep()
+    assert game.paused
+    desk = ClockHold(c, "ger-desk", tmp_path / "clock", timer=Timer)
+    desk.begin()                                                   # a decision that began under the peek
+    game.paused = True
+    peek.keep()
+    assert not game.paused                                         # run on for the look, once
+    game.paused = True
+    peek.keep()
+    assert game.paused                                             # not again for the same hold
+    peek.shut()
+    assert game.paused
+
+
+def test_545_a_record_without_a_speed_is_not_given_one_by_a_peek(tmp_path):
+    import json
+
+    game = ClockGame(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path)
+    hold.begin()
+    path = tmp_path / "clock" / "state.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "speed": None}))
+    assert peek.open("look") and not game.paused and game.speed == 4   # runs as it is
+    peek.shut()
+    hold.end()
+    assert not game.paused and game.speed == 4                     # review: it was left at speed 1
+
+
+def test_545_a_shut_that_comes_late_does_not_close_a_later_peek(tmp_path):
+    Timer.made.clear()
+    game = ClockGame(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path)
+    hold.begin()
+    assert peek.open("thread a")
+    first = peek.session
+    Timer.made[-1].fn()                                            # the watchdog closed it
+    assert peek.open("thread b") and peek.session != first
+    peek.shut(first)                                               # thread a's late shut
+    assert peek.is_open() and not game.paused
+    peek.shut(peek.session)
+    assert game.paused
+
+
+def test_545_a_peeks_watchdog_is_what_is_left_of_the_budget(tmp_path):
+    Timer.made.clear()
+    now = [0.0]
+    game = ClockGame(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path, mono=lambda: now[0], budget_s=4.0)
+    hold.begin()
+    assert peek.open() and Timer.made[-1].seconds == clock.PEEK_MAX_S
+    now[0] = 2.5
+    peek.shut()
+    assert peek.open() and Timer.made[-1].seconds == pytest.approx(1.5)   # not another 3 s
+    peek.close()
+
+
+def test_545_a_peek_needs_a_pause_of_ours_not_only_a_deciding_hold(tmp_path):
+    import json
+
+    game = ClockGame(paused=True, speed=4)                         # the game's own pause
+    c, hold, peek = quick_peek(game, tmp_path)
+    assert hold.begin() and hold.stopped is False                  # a decision under it: no record
+    assert peek.open() is False and game.posts() == []
+    # nor under a pause nobody can vouch for yet (a late ack: #481)
+    (tmp_path / "clock" / "state.json").write_text(json.dumps(
+        {"pending": 7, "pid": 1, "chan": 0, "t": 0, "mode": "pause", "game": c.game_id()}))
+    peek._alive = lambda pid: True
+    assert peek.open() is False and game.posts() == []
+
+
+def test_545_a_channel_that_is_not_ready_for_another_reason_is_not_waited_for(tmp_path):
+    """Review: under a peek any why_not was waited out for 2.5 s with the game running."""
+    w = held_game(tmp_path)
+    w.sight.why_not = lambda: "the live channel is not ready: write breaker until 21:40"
+    hour = w.g.vm.hour
+    out = w.sight.look("Minsk", fallback=save_screen, peek=True)
+    assert out["live"] is False and "write breaker" in out["why"]
+    assert w.g.vm.hour - hour <= 1 and w.g.paused
+    assert out["as_of"] == "the save of 1940.06.01 (not live)"
+
+
+def test_545_a_responder_gives_its_live_sight_the_peek(tmp_path, monkeypatch):
+    from test_baked_chat import World
+
+    game = ClockGame(speed=4)
+    c, hold, peek = quick_peek(game, tmp_path)
+    w = World(tmp_path, monkeypatch, person="POL", llm=("GER",))
+    r = w.responder("GER", clock_peek=peek)
+    if r.live_sight is not None:
+        assert r.live_sight.peek is peek and peek.mark_fn == r.mark
+    closed = []
+    monkeypatch.setattr(peek, "close", lambda: closed.append(1))
+    r.close()
+    assert closed == [1]
+
+
+def test_545_looks_that_fail_outright_still_leave_a_line_in_the_prompt(tmp_path, monkeypatch):
+    from test_baked_chat import World
+
+    w = World(tmp_path, monkeypatch, person="POL", llm=("GER",))
+    r = w.responder("GER")
+
+    r.live_sight = PausedSight()
+    monkeypatch.setattr(prelook.TurnLooks, "before", lambda self, texts: 1 / 0)
+    text = r._look_first("chat", ["is vitebsk lost?"])
+    assert "The looks for this turn failed" in text and "ZeroDivisionError" in text
+
+
+def test_545_a_live_answer_with_nothing_in_it_is_not_called_a_failure():
+    looks = prelook.TurnLooks(PausedSight(), "GER", index=Index(), fallback=save_screen)
+    looks.looks.append(prelook.Look("states 206", [], "game hour 1940.06.02.3 (live)", True, 0.2))
+    text = looks.prompt()
+    assert "the game answered with nothing to show" in text and "could not be looked at" not in text
+
+
 # --- never silently nothing: the turn's prompt -------------------------------------------------------
 
 class PausedSight:

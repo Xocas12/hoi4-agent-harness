@@ -176,8 +176,13 @@ nothing, and the country answered "I don't know". Now a look that a person's que
 model itself asks for lets the held game run just long enough to be answered (a *peek*):
 
 - the game runs at speed 3 until the look is in and is paused again, at most 3 s a peek and 8 s
-  of peeks in any 5 minutes. All looks of one chat turn share one peek, and a turn whose peek ran
-  out does not open another;
+  of peeks in any 5 minutes for each country. The looks made before a chat turn share one peek,
+  and when that peek runs out the rest of them are answered from the save. A look the model
+  makes itself during the turn (`look view=now`), and the check of a drafted line against the
+  game, open their own, inside the same 8 s;
+- a peek never runs a clock that is not the harness's pause: a person's clock, the game's own
+  pause, a game that runs, a pause made while the peek is open that is not a new decision's.
+  If the command that pauses the game again is not acknowledged, it is tried again every 2 s;
 - measured in the rig (25 December): a chat turn's looks took 0.72 s at the median and let the
   game run 3 game hours (12 at most); 12 of 16 looks under a hold were live, and the other 4 came
   after the 8 s were spent. At speed 1 the same looks took 29 s, because the mod takes one mailbox

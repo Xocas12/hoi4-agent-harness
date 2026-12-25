@@ -2288,7 +2288,13 @@ class Responder:
             looks.before([t for t in texts if t])
         except Exception as exc:  # noqa: BLE001 - a look never stops a turn
             self._log(f"responder {self.tag}: {role} looks failed: {type(exc).__name__}: {exc}")
-            return ""
+            self.mark("looks", role=role, looks=[], failed=f"{type(exc).__name__}: {exc}"[:160])
+            # never silent (#545): the turn is told that nothing was looked at, and whatever
+            # looks were made before the failure still go in
+            return (looks.prompt() + "\n" if looks.looks else "") + (
+                "The looks for this turn failed before they were through "
+                f"({type(exc).__name__}): for anything not shown above you have no reading of the "
+                "game as it is now. Say so, and say what your last save or note is as of.")
         self._log(f"responder {self.tag}: {role} {looks.log_line()}")
         self.mark("looks", role=role, seconds=looks.seconds,
                   looks=[{"what": lk.what, "live": lk.live, "s": round(lk.seconds, 3), "as_of": lk.as_of}
