@@ -245,8 +245,9 @@ alone (a round number above GER's 11.2 MB then), and #438 kept the number and me
 Raise it on purpose, with the new sizes here. `llmb_mb_sizes.json` in the mod folder records
 each install.
 
-**Scope arguments (#456, off by default).** With `HOI4_MB_SCOPE_ARGS=1` in the environment of
-the process that installs the op tables, ops 13 and 14 stop writing one leaf per state. The state
+**Scope arguments (#456, on by default).** Ops 13 and 14 do not write one leaf per state.
+`HOI4_MB_SCOPE_ARGS=0` in the environment of the process that installs the op tables turns this
+off. The state
 travels in its cell as before, and the leaf runs in `var:llmb_mb_a0 = { ... }`, guarded by the
 cell being > 0. The click marker reads `click|o<op>|a0=<state>` (`[?ROOT.llmb_mb_a0]`: ROOT, since
 op 14's marker sits inside the state's scope). The form is written only when every state of the
@@ -278,8 +279,8 @@ state 64; op 14 acked ok=1 and its construction was in state 62's queue from the
 but the ack proved nothing (above); op 24 failed. The probe, for the fixed form:
 
 1. In the rehearsal rig only (`C:/dev/hoi4-rehearse`, `--user-dir C:/dev/hoi4-rehearse/user
-   --hook-docs`; never the real playset or Documents). Start the session with the switch on:
-   `set HOI4_MB_SCOPE_ARGS=1` in the shell, then `hoi4-harness play-ai ... --user-dir
+   --hook-docs`; never the real playset or Documents). Start the session (the switch is on unless
+   `HOI4_MB_SCOPE_ARGS=0` is set): `hoi4-harness play-ai ... --user-dir
    C:/dev/hoi4-rehearse/user --hook-docs` with GER as an LLM country. Check that
    `user/mod/llm_bridge/common/scripted_effects/llm_bridge_mb_ops_GER.txt` has
    `var:llmb_mb_a0 = {` and no `province = var:`.

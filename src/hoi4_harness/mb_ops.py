@@ -120,17 +120,17 @@ ID_TABLES = ("state", "region", "sea_region", "province")
 #: Argument tables that are carried as a number and never branched on: the leaf copies the cell.
 VALUE_TABLE = "value"
 
-#: The switch for scope arguments (#456): ``HOI4_MB_SCOPE_ARGS=1`` at install makes ops 13 and 14
-#: read their state from the cell as a scope (``var:llmb_mb_a0 = { ... }``) instead of one leaf
-#: per id. Op 24 keeps one leaf per province either way: 1.20 takes no variable for ``province =``
-#: (rehearsal 8, error.log "Malformed token: var:ROOT.llmb_mb_a0"). Off (the default) until it is
-#: turned on in its own change (docs/live-channel.md, "Scope arguments").
+#: The switch for scope arguments (#456): on by default, ops 13 and 14 read their state from the
+#: cell as a scope (``var:llmb_mb_a0 = { ... }``) instead of one leaf per id; ``HOI4_MB_SCOPE_ARGS=0``
+#: at install turns it off. Op 24 keeps one leaf per province either way: 1.20 takes no variable
+#: for ``province =`` (rehearsal 8, error.log "Malformed token: var:ROOT.llmb_mb_a0"). Rehearsal 8
+#: passed ops 13 and 14 live in this form (docs/live-channel.md, "Scope arguments").
 SCOPE_ARGS_ENV = "HOI4_MB_SCOPE_ARGS"
 
 
 def scope_args_on() -> bool:
-    """Whether this install writes scope arguments (:data:`SCOPE_ARGS_ENV`)."""
-    return os.environ.get(SCOPE_ARGS_ENV, "").strip() == "1"
+    """Whether this install writes scope arguments (:data:`SCOPE_ARGS_ENV`): on unless it is 0."""
+    return os.environ.get(SCOPE_ARGS_ENV, "").strip() != "0"
 
 
 #: The fixed opcodes of #349 (16-27; 23 and 27 stay reserved for the focus path).

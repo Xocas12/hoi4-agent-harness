@@ -31,6 +31,8 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .loctext import strip_codes
+
 _TOKEN = re.compile(rb'"[^"]*"|[{}=]|[^\s{}="]+')
 
 #: Relations kept, and how a line about each reads. Trade and market access are left out:
@@ -366,8 +368,10 @@ class _Reader:
                 amount = float(block.get("threat", 0))
             except ValueError:
                 amount = 0.0
-            world.tension.append((block["tag"], block["label"].strip(), amount))
-            world.threat_log.append((block["tag"], block["label"].strip(), amount,
+            # the save writes the label's colour codes as control bytes (loctext)
+            label = " ".join(strip_codes(block["label"]).split())
+            world.tension.append((block["tag"], label, amount))
+            world.threat_log.append((block["tag"], label, amount,
                                      block.get("date", "")))
 
 
@@ -455,7 +459,7 @@ def _loc(names: dict[str, str], key: str) -> str | None:
         text = _REF.sub(lambda m: names.get(m[1], m[0]), text)
     if not text or "$" in text or "[" in text:
         return None
-    return re.sub(r"\u00a7.", "", text).strip() or None
+    return strip_codes(text).strip() or None
 
 
 def display_name(world: PublicWorld, names: dict[str, str], tag: str) -> str:

@@ -709,13 +709,21 @@ class SurfaceCatalog:
             if not targeted:
                 guard.append(Clause("not_active", f"NOT = {{ has_decision = {d.id} }}",
                                     "not already running"))
-            state_trigger = S.text(spec, "state_trigger")
+            # common/decisions/_documentation.md names the key state_trigger, but every vanilla
+            # file writes state_target; reading only the documented name
+            # took state-targeted decisions for country-targeted ones, and the probe looped them
+            # over countries with state triggers inside (is_capital in a country scope, #427).
+            state_trigger = S.text(spec, "state_target") or S.text(spec, "state_trigger")
+            if targeted and d.targets and all(t.isdigit() for t in d.targets):
+                state_trigger = state_trigger or "yes"
             if targeted:
                 if d.targets:
                     test = " ".join(f"state = {t}" if t.isdigit() else f"tag = {t}" for t in d.targets)
                     guard.append(Clause("target_in_list", f"OR = {{ {test} }}",
                                         "the target is one of " + ", ".join(d.targets), "target"))
-                if S.text(spec, "target_non_existing") != "yes" and not state_trigger:
+                # exists is a country trigger: a state target has no such test (195 = { exists =
+                # yes } is "Invalid scope type for trigger exists" at load, #427)
+                if S.text(spec, "target_non_existing") != "yes" and state_trigger in (None, "no"):
                     guard.append(Clause("target_exists", "exists = yes", "the target exists", "target"))
             effect_nodes = [n for k in ("complete_effect", "remove_effect") for n in (S.block(spec, k) or [])]
             reach_class, detail, _opaque = _reach_class(effect_nodes, scripted, tags, tag)
@@ -764,7 +772,7 @@ class SurfaceCatalog:
                 fidelity, why = "no", ("its targets are computed by the game (target_array or "
                                        "targets_dynamic), so the harness cannot list or check them")
             elif targeted and state_trigger not in (None, "no") and not d.targets:
-                fidelity, why = "no", (f"a state-targeted decision (state_trigger = {state_trigger}): "
+                fidelity, why = "no", (f"a state-targeted decision (state_target = {state_trigger}): "
                                        "the states the game offers are not translated into a guard yet")
             elif _mentions_is_ai(every):
                 fidelity, why = "no", ("its conditions test is_ai, and the country the harness drives "
@@ -782,6 +790,10 @@ class SurfaceCatalog:
                 why = ((why + "; ") if why else "") + (
                     f"{rule}: the activate effect ignores it and no trigger tests it, so the harness "
                     "must track its own takes")
+            # what FROM is, whatever the fidelity verdict says first: the probe must never loop a
+            # state target (or one the game computes) over countries (#427)
+            target_kind = ("game" if d.targets_dynamic or S.get(spec, "target_array") is not None
+                           else "state" if state_trigger not in (None, "no") else "country")
             if targeted:
                 action = f"activate_targeted_decision = {{ target = {TARGET} decision = {d.id} }}"
             else:
@@ -795,7 +807,8 @@ class SurfaceCatalog:
                 targets=tuple(d.targets), ai_hook="ai_will_do",
                 window=self._window_of(category.scripted_gui if category is not None else None),
                 extra={"fire_only_once": d.fire_only_once, "days_remove": d.days_remove,
-                       "days_re_enable": d.days_re_enable, "priority": d.priority}))
+                       "days_re_enable": d.days_re_enable, "priority": d.priority,
+                       **({"target_kind": target_kind} if targeted else {})}))
         return out
 
     def _window_of(self, gui_id: str | None) -> str | None:

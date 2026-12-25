@@ -79,6 +79,7 @@ from .initiative import (
     Initiative,
     about_person,
     asked_quiet,
+    asked_wall_s,
     fresh,
     game_day,
     important,
@@ -109,11 +110,29 @@ QUICK_DEADLINE_S = 20.0
 REPLY_BOUND_S = 60.0
 #: The chat thread looks for new lines this often (#361).
 CHAT_POLL_S = 0.3
-#: The chat and quick sessions are rebuilt for a new game month at most this often (wall
-#: seconds), and never while a person's line waits or within PERSON_QUIET_S of one (#361): at
-#: speed 5 every tick spanned a month, and 39 rebuilds in 30 minutes left a cold process on the
-#: reply path. A long context still rebuilds them (ClaudeSession.max_context_tokens).
-REBUILD_MIN_S = 600.0
+#: Every session (chat, quick, speak and plan) is rebuilt for a new game month at most this
+#: often (wall seconds), the chat and quick ones never while a person's line waits or within
+#: PERSON_QUIET_S of one (#361). At speed 5 a game month is a real minute: rehearsal 8 rebuilt
+#: the plan and speak sessions every month and the chat ones every 10 minutes, and most of the
+#: person's lines met a process that had just started. The date is in every prompt, so a new
+#: month needs no new process; a long context still rebuilds one (ClaudeSession.max_context_tokens).
+REBUILD_MIN_S = 1800.0
+#: The longest a line from the person waits for a model answer before the harness answers it
+#: (#423): a slow turn on a loaded PC is waited for, not cut at REPLY_BOUND_S and replaced
+#: with "not sure". Past REPLY_BOUND_S the person is told once that the answer is coming.
+PATIENT_CAP_S = 90.0
+#: The world tree's last build may trail the game's date by this many game days before the
+#: prompt opens with a banner saying its files are stale (#482).
+TREE_LAG_DAYS = 30
+#: The harness's own lines (the model did not answer) are marked as the harness's status, not
+#: the country speaking (#488: no persona; the harness gives facts, plainly).
+HARNESS_MARK = "[harness status]"
+#: The line that tells the person, once per wait, that the answer is coming (#423).
+THINKING_LINE = HARNESS_MARK + " the model is still working on an answer."
+#: How long the chat and quick sessions get to answer an interrupt before the process is
+#: killed (ClaudeSession.interrupt_grace_s). A kill leaves the next turn a cold process: on a
+#: loaded PC the default 3 s killed the chat and quick processes at almost every timeout.
+CHAT_INTERRUPT_GRACE_S = 10.0
 PERSON_QUIET_S = 30.0
 #: A bare reaction ("?", "lol", "ok wow"): it answers the country's own last line, and the
 #: model should clarify or react, not give a status update (#363: "?" got one on 12-18).
@@ -128,10 +147,15 @@ REPLY_TRIES = 3
 #: After this many tries in a row that sent the person nothing, each owed line gets an honest
 #: short answer from the harness instead of another wait (rehearsal 7).
 HONEST_AFTER = 2
-HONEST = ("honestly not sure what's going on with {what} right now",
-          "no idea about {what} at the moment, haven't been watching",
-          "can't really tell you about {what} right now")
-HONEST_PLAIN = ("honestly not sure on that one right now", "no idea on that one at the moment")
+HONEST = HARNESS_MARK + " no model answer in time. no harness facts on {what}."
+#: The honest answer to a line whose facts the previous honest line already gave (#482).
+HONEST_SAME = HARNESS_MARK + " no change since the previous status line."
+HONEST_PLAIN = HARNESS_MARK + " no model answer in time."
+#: A line that asks about the war or the front without naming a country (#423).
+_WAR_ASK = re.compile(r"\b(?:war|front|fighting|offensive|push|line|campaign|how'?s it going)\b", re.I)
+#: Names for the war facts line when neither the person's words nor the game's names give one.
+_WAR_NAMES = {"SOV": "the soviets", "ENG": "britain", "USA": "the us", "FRA": "france", "ITA": "italy",
+              "JAP": "japan", "GER": "germany", "CHI": "china", "POL": "poland"}
 #: The least time a late line to the person gives the quick session (#361): a little past the
 #: bound beats no answer.
 QUICK_MIN_S = 10.0
@@ -421,7 +445,8 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
                                         else CHAT_MAX_TURNS if chat else PLAN_MAX_TURNS),
                              mcp_config=None if quick else mcp_config,
                              effort="low" if chat else "medium", log=log,
-                             label=f"{tag} {role}".strip(), thinking=not chat)
+                             label=f"{tag} {role}".strip(), thinking=not chat,
+                             interrupt_grace_s=CHAT_INTERRUPT_GRACE_S if chat else 3.0)
 
     return make
 
@@ -525,7 +550,7 @@ class Responder:
         self._commits: list[tuple] = []
         self._commit_lock = threading.Lock()
         self._commit_thread: threading.Thread | None = None
-        self._rebuilt_at = {"chat": clock(), "quick": clock()}
+        self._rebuilt_at = {"chat": clock(), "quick": clock(), "speak": clock(), "plan": clock()}
         self._speak_lock = threading.Lock()
         self._speak_thread: threading.Thread | None = None
         self.month: tuple | None = None
@@ -1250,6 +1275,12 @@ class Responder:
                 self._tree_seen.pop(role, None)
             index = tree.index_text(role)
             shown.append(index)
+            # (a stand-in self in the tests of #376 has neither)
+            lag = self._tree_lag(tree) if hasattr(self, "_tree_lag") else ""
+            if lag:
+                parts.insert(0, lag)              # the top of the tree text: read first (#482)
+            if hasattr(self, "_live_now"):
+                index = self._live_now(index)
             changed = tree.changes_since(role)
             if changed:
                 parts.append("Changed since you last looked:\n" + changed)
@@ -1590,15 +1621,94 @@ class Responder:
                 and not named & set(tags)]
 
     def _honest(self, line, n: int = 0) -> str:
-        """A short honest answer for a line the models could not answer in time: no claim, no
-        promise, no holding line. ``n`` picks the wording (several in one turn differ)."""
-        tags = chat_facts.named_tags(getattr(line, "text", "") or "", self.tag)
-        names = [w for w, ts in chat_facts.mentions(line.text or "") if any(t in tags for t in ts)]
-        pick = (n + len(self._own_recent())) % len(HONEST)
-        if names:
-            what = " and ".join(dict.fromkeys(n.lower() for n in names[:2]))
-            return HONEST[pick].format(what=what)
-        return HONEST_PLAIN[pick % len(HONEST_PLAIN)]
+        """The harness's status line for a line the model could not answer in time (#488: the
+        harness speaking, marked as such, plain facts, no persona). A line about a war this
+        country fights gets the game's facts on it (#423); any other gets the country's own
+        figures, and names what it asked about when the harness has nothing on it. ``n`` is
+        kept for the callers."""
+        del n
+        text = getattr(line, "text", "") or ""
+        facts = self._war_facts(text)
+        if facts:
+            return f"{HARNESS_MARK} no model answer in time. {facts}"
+        tags = chat_facts.named_tags(text, self.tag)
+        names = [w for w, ts in chat_facts.mentions(text) if any(t in tags for t in ts)]
+        own = self._own_facts(self._live_state())
+        head = (HONEST.format(what=" and ".join(dict.fromkeys(x.lower() for x in names[:2])))
+                if names else HONEST_PLAIN)
+        return head + (f" {own}" if own else "")
+
+    def _own_facts(self, state) -> str:
+        """The country's own figures from the game's lines ('' with none): date, states,
+        divisions, manpower, wars."""
+        if state is None:
+            return ""
+        bits = []
+        camp = getattr(state, "campaign", None)
+        if camp is not None and getattr(camp, "controlled_states", 0):
+            bits.append(f"{camp.controlled_states} states controlled")
+        if camp is not None and getattr(camp, "divisions", 0):
+            bits.append(f"{camp.divisions} divisions")
+        if getattr(state, "manpower", 0):
+            bits.append(f"{state.manpower:,} manpower")
+        wars = [w.against for w in getattr(state, "wars", None) or () if getattr(w, "against", None)]
+        if wars:
+            bits.append("at war with " + ", ".join(wars[:4]))
+        date = getattr(state, "date", "") or ""
+        if not bits:
+            return ""
+        return f"{self.tag}" + (f" on {date[:10]}" if date else "") + ": " + ", ".join(bits) + "."
+
+    def _live_state(self):
+        """The game state the log reader last read (no new read), or None."""
+        live = getattr(self.sight, "live", None) if self.sight is not None else None
+        state = getattr(getattr(live, "adapter", None), "_state", None)
+        return state if getattr(state, "wars", None) is not None else None
+
+    def _war_facts(self, text: str) -> str:
+        """What the game's lines say about the wars ``text`` asks about ('' when it asks about
+        none): the wars with the countries it names, or, naming none, the war on the biggest
+        front when it asks about the war or the front. Dates, surrender progress, the enemy's
+        divisions by our intel, and our own states and divisions: no guess, no plan."""
+        state = self._live_state()
+        if state is None:
+            return ""
+        wars = [w for w in state.wars or () if getattr(w, "against", None)]
+        if not wars:
+            return ""
+        tags = chat_facts.named_tags(text, self.tag)
+        hit = [w for w in wars if w.against in tags]
+        if not hit and not tags and _WAR_ASK.search(text):
+            fronts = [w for w in wars if w.borders] or wars
+            hit = sorted(fronts, key=lambda w: -(w.enemy_divisions or 0))[:1]
+        if not hit:
+            return ""
+        names = {t: w for w, ts in chat_facts.mentions(text) for t in ts}
+        try:
+            game_names = self._tag_names() if callable(getattr(self, "_tag_names", None)) else {}
+            game_names = game_names if isinstance(game_names, dict) else {}
+        except Exception:  # noqa: BLE001 - the names are a help
+            game_names = {}
+        parts = []
+        for w in hit[:2]:
+            name = (names.get(w.against) or game_names.get(w.against)
+                    or _WAR_NAMES.get(w.against) or w.against).lower()
+            bits = [f"at war with {name}" + (f" since {w.since[:7]}" if w.since else "")]
+            if w.enemy_divisions:
+                bits.append(f"{w.enemy_divisions} enemy divisions known to {self.tag} intel")
+            if w.surrender_progress is not None:
+                bits.append(f"enemy surrender progress {round(w.surrender_progress * 100)}%")
+            parts.append(", ".join(bits))
+        camp = getattr(state, "campaign", None)
+        mine = []
+        if camp is not None and camp.controlled_states:
+            mine.append(f"{camp.controlled_states} states controlled")
+        if camp is not None and camp.divisions:
+            mine.append(f"{camp.divisions} divisions")
+        if getattr(state, "manpower", 0):
+            mine.append(f"{state.manpower:,} manpower")
+        line = f"{self.tag}: " + "; ".join(parts) + "."
+        return line + (f" {self.tag} has " + ", ".join(mine) + "." if mine else "")
 
     @staticmethod
     def _reply_ids(waking) -> dict[str, int]:
@@ -2076,6 +2186,11 @@ class Responder:
         def left() -> float:
             return REPLY_BOUND_S - 4.0 - (time.monotonic() - start)
 
+        def patience() -> float:
+            # PATIENT_CAP_S from the person's oldest line (#423): what a late quick turn may take
+            waited = self._waited([m for m in waking or () if m.frm == "person"])
+            return PATIENT_CAP_S - 2.0 - (waited if waited is not None else time.monotonic() - began)
+
         late = "person" in senders and left() < self.quick_deadline_s + 5.0
 
         to = senders[0] if senders else "global"
@@ -2141,9 +2256,11 @@ class Responder:
             # A late line to the person still gets the quick session, with a short deadline: an
             # answer a little past the bound beats none.
             if owed and (left() > 5.0 or "person" in owed):
-                sent, refused = self._quick_turn(head, owed, max(QUICK_MIN_S, min(self.quick_deadline_s,
-                                                                                 left())),
-                                                 focus=focus, reply_ids=reply_ids)
+                # Past the bound a quick turn still gets its whole deadline while the person's
+                # wait is under PATIENT_CAP_S (#423): 10 s on a loaded PC timed out every time.
+                quick_s = max(QUICK_MIN_S, min(self.quick_deadline_s, max(left(), patience())))
+                sent, refused = self._quick_turn(head, owed, quick_s, focus=focus,
+                                                 reply_ids=reply_ids)
                 result.sent += sent
                 result.refused += refused
             self._answer_missed(head, waking, result, reply_ids, left)
@@ -2160,8 +2277,10 @@ class Responder:
                           and not any(s.message.to == "person" for s in result.sent)
                           and any(r.to == "person" for r in result.refused))
         owed_id = min((m.id for m in waking or () if m.frm == "person"), default=None)
+        tries = self._person_tries.get(owed_id, 0) + 1 if owed_id is not None else 0
         if ((answer is None and not result.sent) or refused_person) and owed_id is not None \
-                and self._person_tries.get(owed_id, 0) + 1 >= HONEST_AFTER:
+                and tries >= HONEST_AFTER and (patience() <= 0 or tries >= REPLY_TRIES
+                                               or self._chat_fails + 1 >= REPLY_TRIES):
             # Rehearsal 7 (12-24): two questions were never answered after a chat and a quick
             # timeout each. The second try that gets nothing answers each owed line honestly.
             result.sent += self._send_honest(self._questions(
@@ -2175,6 +2294,8 @@ class Responder:
             what = "answer refused" if refused_person else "no answer"
             if self._chat_fails < REPLY_TRIES:
                 self._chat_retry_at = self.clock() + RETRY_S
+                if "person" in senders and owed_id is not None:
+                    self._tell_thinking(owed_id)
                 self._log(f"responder {self.tag}: {what} to {', '.join(senders)}; "
                           f"trying again in {RETRY_S:.0f} s")
                 if answer is not None:
@@ -2217,16 +2338,52 @@ class Responder:
         result.sent += sent
         result.refused += refused
 
-    def _send_honest(self, lines, reply_ids) -> list:
-        """An honest short line to the person for each of ``lines`` (``_honest``)."""
-        if not lines:
-            return []
-        msgs = [{"to": "person", "text": self._honest(m, i)} for i, m in enumerate(lines)]
-        sent, _refused = self._send_own(msgs, ["person"], final=True, reply_ids=reply_ids or {})
-        for item in sent:
-            self._log(f"responder {self.tag}: answered honestly (no model answer in time): "
-                      f"{item.message.text}")
-        return sent
+    def _send_honest(self, lines, reply_ids=None) -> list:
+        """An honest short line to the person for each of ``lines`` (``_honest``), each one
+        marked as the reply to its own line (rehearsal 8: both carried the newest owed line's id,
+        so the answer to #5 pointed at #6). ``reply_ids`` is not used for the marks."""
+        del reply_ids
+        out = []
+        for i, m in enumerate(lines or ()):
+            text = self._honest(m, i)
+            sent, _refused = self._send_own([{"to": "person", "text": text}], ["person"], final=True,
+                                            reply_ids={"person": m.id})
+            if not sent:
+                # The repeat filter can empty a line the harness wrote (the same war facts asked
+                # twice): the owed line still gets one, as is (PR #483 review).
+                sent, _refused = self._send([{"to": "person", "text": text}], self._now_date(),
+                                            {"person": m.id})
+            if not sent:
+                # nearly the same as the line just sent (chat_policy's repeat check): say so
+                sent, _refused = self._send([{"to": "person", "text": HONEST_SAME}],
+                                            self._now_date(), {"person": m.id})
+            for item in sent:
+                self._log(f"responder {self.tag}: answered honestly (no model answer in time): "
+                          f"{item.message.text}")
+            out += sent
+        return out
+
+    def _tell_thinking(self, owed_id: int) -> None:
+        """Tell the person once per owed line that the answer is coming (#423), when it has
+        waited past REPLY_BOUND_S: the turn is retried, not given up. The line is the
+        country's own (no reply mark), so it never counts as the answer."""
+        told = getattr(self, "_thinking_told", None)
+        if told is None:
+            told = self._thinking_told = set()
+        if owed_id in told:
+            return
+        waited = self._waited([m for m in self.chat.log.messages() if m.id == owed_id])
+        if waited is None or waited < REPLY_BOUND_S:
+            return
+        try:
+            sent, _refused = self._send([{"to": "person", "text": THINKING_LINE}], self._now_date())
+        except Exception as exc:  # noqa: BLE001 - a notice must never cost the retry
+            self._log(f"responder {self.tag}: could not say it is thinking: {exc}")
+            return
+        if sent:
+            told.add(owed_id)
+            self._log(f"responder {self.tag}: told the person the answer is coming "
+                      f"(waited {waited:.0f} s)")
 
     def _after_reply(self, answer: dict, senders: list[str], kind: str, result: TurnResult) -> None:
         """What the chat turn staged, delivered and installed after the reply went out. With the
@@ -2269,15 +2426,38 @@ class Responder:
         if "person" not in senders:
             return
         days, source = answer.get("quiet_days"), "model"
+        said = " ".join(str(m.get("text") or "") for m in answer.get("messages") or []
+                        if isinstance(m, dict) and str(m.get("to") or "").lower() in
+                        ("person", "player", str(self.person or "").lower()))
+        line = self._person_line()
+        asked = asked_quiet(line, said)
+        wall = asked_wall_s(line) if asked or (isinstance(days, int) and days > 0) else None
+        if wall and isinstance(days, int) and days > 0:
+            # game days and real minutes both asked for: whichever ends later
+            until = self.initiative.set_quiet(self._now_date(), days, wall_s=wall)
+            self.mark("quiet", days=days, until=until, source=source, wall_s=round(wall))
+            self._log(f"responder {self.tag}: quiet for {days} game days "
+                      f"(and at least {wall / 60:.0f} real minutes, asked for)")
+            return
+        if wall:
+            # Real minutes asked for hold for those minutes (#423): "hold off messaging me for 5
+            # minutes" came back as quiet_days 0, which lifted the quiet instead of setting it.
+            held = self.initiative.set_quiet_wall(self._now_date(), wall)
+            self.mark("quiet", days=0, until=None, source="harness" if days is None else source,
+                      wall_s=round(held))
+            self._log(f"responder {self.tag}: quiet for {held / 60:.0f} real minutes (asked for)")
+            return
+        if days == 0 and asked:
+            days = None                 # a 0 to a line that asks for quiet is not a lift
+        elif days == 0 and not self.initiative.quiet_left(self._now_date()) \
+                and not self.initiative.quiet_wall_left():
+            self.initiative.person_spoke(self._now_date())
+            return                      # nothing to lift: no quiet was held
         if days is None:
             # Rehearsal 6 (12-19): the quick session answered "keep it quiet, dont ping me" with
             # "got it, radio silence" and no quiet_days; nothing held the next own lines. The
             # person's own words (or our yes to them) are enough.
-            said = " ".join(str(m.get("text") or "") for m in answer.get("messages") or []
-                            if isinstance(m, dict) and str(m.get("to") or "").lower() in
-                            ("person", "player", str(self.person or "").lower()))
-            line = self._person_line()
-            if asked_quiet(line, said):
+            if asked:
                 days, source = QUIET_DEFAULT_DAYS, "harness"
             elif QUIET_LIFT.search(line) and self.initiative.quiet_left(self._now_date()):
                 # "ok no need to keep it quiet anymore": the person asks us to talk again (PR #401
@@ -2697,6 +2877,71 @@ class Responder:
             self.kick.set()
         return woke
 
+    def _tree_health(self) -> None:
+        """Tell the tree the game's date (its pages are judged stale against it, #423), and log
+        a build error once when it changes: GameSight kept them in ``tree_error``, read by
+        nothing, so a tree that stopped building said nothing."""
+        tree = getattr(self.sight, "tree", None) if self.sight is not None else None
+        if tree is not None:
+            try:
+                tree.today = self._now_date() or ""
+            except Exception:  # noqa: BLE001 - a date hint is a help
+                pass
+        last = getattr(tree, "last", None)
+        gen = getattr(last, "generation", None)
+        if gen is not None and gen != getattr(self, "_tree_gen_said", None):
+            self._tree_gen_said = gen
+            took = sum((getattr(last, "seconds", None) or {}).values())
+            self._log(f"responder {self.tag}: world tree: build {gen} for {getattr(last, 'date', '?')} "
+                      f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)")
+        errors = [getattr(self.sight, "tree_error", None), getattr(tree, "error", None)]
+        text = "; ".join(str(e) for e in errors if e)
+        if text != getattr(self, "_tree_error_said", ""):
+            self._tree_error_said = text
+            if text:
+                self._log(f"responder {self.tag}: world tree: {text[:300]}")
+
+    def _live_now(self, index: str) -> str:
+        """The INDEX with its "Now" and "Alerts" sections replaced by the log reader's live state
+        when that is newer (#482: the tree stopped building at 1942-12-11 and every chat turn
+        for seven game months got December's PP 6, fuel under 25% and rifles 0)."""
+        from .world_file import iso
+
+        found = re.search(r"^## Now \(log (\d{4}-\d{2}-\d{2})\)", index or "", re.M)
+        state = self._live_state()
+        live = iso(getattr(state, "date", "") or "") if state is not None else ""
+        if not found or not live or live <= found.group(1):
+            return index
+        try:
+            from .observation.render import render_full
+
+            lines = [ln for ln in render_full(state, max_events=0).splitlines()[1:9]
+                     if ln.strip() and not ln.startswith(("Since last turn", "AT WAR ", "  "))]
+        except Exception:  # noqa: BLE001 - without it the stale block goes, marked
+            lines = []
+        index = _drop_section(_drop_section(index, "## Now"), "## Alerts")
+        block = [f"## Now (live, log {live}; the tree's Now of {found.group(1)} is replaced)"] + lines
+        head, sep, rest = index.partition("\n## ")
+        return head.rstrip("\n") + "\n\n" + "\n".join(block) + ("\n\n## " + rest if sep else "\n")
+
+    def _tree_lag(self, tree) -> str:
+        """A banner for the top of the prompt when the tree was last built more than
+        TREE_LAG_DAYS game days before today (a restart serves the last run's tree until its
+        first save is read; a build that fails keeps the old pages), '' otherwise."""
+        from .world_file import days_between
+
+        try:
+            built = str(tree.read_point().get("date") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+        today = self._now_date() or ""
+        age = days_between(built[:10], today[:10]) if built and today else None
+        if age is None or age <= TREE_LAG_DAYS:
+            return ""
+        return (f"STALE WORLD TREE: its files were last built for {built[:10]}, {age} game days before "
+                f"today ({today[:10]}): their numbers and lists are stale. Trust the live blocks "
+                "here over them, and hedge what you take from a file.")
+
     def _tree_pass(self, lines: list[str]) -> list:
         """The world tree's log pass; with the fast path at most every TREE_MIN_S (its lines
         wait, none is skipped)."""
@@ -2737,7 +2982,7 @@ class Responder:
                 label = f"{self.month[0]}-{self.month[1]:02d}"
                 for role, session in (("chat", self.chat_session), ("plan", self.plan_session),
                                       ("speak", self.speak_session), ("quick", self.quick_session)):
-                    if role in self._rebuilt_at and not self._may_rebuild(role):
+                    if not self._may_rebuild(role):
                         continue
                     try:
                         if session.new_month(label) and role in self._rebuilt_at:
@@ -2758,6 +3003,7 @@ class Responder:
         for date, text in news:
             self.world_news.note(date, text)
         found = self._new_standing(self._tree_pass(lines)) if self.sight is not None else []
+        self._tree_health()
         found += self.line_alerts(lines)
         with self._wake_lock:
             woke = self.debounce.wake(found, alerts_mod.WAKE)
@@ -2861,6 +3107,13 @@ class Responder:
     def _chat_loop(self) -> None:
         while not self._stopping.is_set():
             try:
+                # Warmed here too, not only in tick (#423): a tick that runs a tree pass or a
+                # save read takes tens of seconds, and a process killed by a timeout stayed
+                # down until then, so the retry 20 s later started a cold one.
+                self.warm()
+            except Exception:  # noqa: BLE001 - warming is a help, never a blocker
+                pass
+            try:
                 self.chat_turn()
             except Exception as exc:  # noqa: BLE001 - a failed turn must not end the chat
                 self._log(f"responder {self.tag}: chat turn failed: {type(exc).__name__}: {exc}")
@@ -2925,10 +3178,13 @@ class Responder:
             return False
 
     def _may_rebuild(self, role: str) -> bool:
-        """Whether the chat or quick session may be rebuilt for a new game month now (#361): at
-        most every REBUILD_MIN_S, not during a chat turn, not while the person waits."""
+        """Whether a session may be rebuilt for a new game month now (#361, #423): at most every
+        REBUILD_MIN_S; the chat and quick ones not during a chat turn, nor while the person
+        waits."""
         if self.clock() - self._rebuilt_at.get(role, float("-inf")) < REBUILD_MIN_S:
             return False
+        if role not in ("chat", "quick"):
+            return True
         return not self._in_chat and not self._person_waiting()
 
     def _may_speak(self, reserved: bool = False) -> bool:

@@ -1221,9 +1221,10 @@ _SAFE_NAME = re.compile(r"[^A-Za-z0-9_.\-]+")
 
 
 def write_views(tree_dir: str | Path, lookup: Callable[[str, str | None], object],
-                wanted: Iterable[tuple[str, str | None]]) -> list[Path]:
+                wanted: Iterable[tuple[str, str | None]], asof: str = "") -> list[Path]:
     """Views that are not files yet, written as views/<view>.md or views/<view>/<id>.md so a plain
-    Read reaches them. A view that fails is written with its error, not skipped."""
+    Read reaches them. A view that fails is written with its error, not skipped. ``asof``: the
+    game date they are read at, in the same header line as every page of the tree (#423)."""
     out = []
     for view, ident in wanted:
         try:
@@ -1235,5 +1236,6 @@ def write_views(tree_dir: str | Path, lookup: Callable[[str, str | None], object
         name = _SAFE_NAME.sub("_", view)
         rel = Path("views") / (f"{name}/{_SAFE_NAME.sub('_', str(ident))}.md" if ident else f"{name}.md")
         title = f"# {view}" + (f" {ident}" if ident else "")
-        out.append(_write(Path(tree_dir) / rel, f"{title}\n\n{body}\n"))
+        head = (f"{title}\nsource: save | as of {asof} | file: {rel.as_posix()}" if asof else title)
+        out.append(_write(Path(tree_dir) / rel, f"{head}\n\n{body}\n"))
     return out

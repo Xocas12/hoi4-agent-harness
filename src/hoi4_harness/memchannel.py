@@ -56,6 +56,7 @@ import os
 import random
 import re
 import struct
+import sys
 import threading
 import time
 from collections import deque
@@ -654,8 +655,16 @@ class Locator:
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  threaded: bool = False, note: Callable[..., None] | None = None,
                  lock_wait_s: float = 180.0, move_wait_s: float = 6.0,
-                 set_priority: Callable[[int], None] | None = None, slots: Iterable[int] | None = None):
+                 set_priority: Callable[[int], None] | None = None, slots: Iterable[int] | None = None,
+                 isolated: bool | None = None):
         self.mem = mem
+        #: Run the locate in a child process (memlocate.py) rather than a thread of this one
+        #: (#423). The scan is about 24 s of Python CPU; in the responder its thread shared the
+        #: GIL with the save reader, the world tree and the fast path, and rehearsal 8's two
+        #: locates took 105 s and 436 s (process CPU 95 s and 389 s over them) where the
+        #: standalone CLI took 27 s. A child has a GIL of its own. Default: threaded, on a real
+        #: game process (WinProcess); the child's result reaches this one through CellCache.
+        self.isolated = (threaded and isinstance(mem, WinProcess)) if isolated is None else isolated
         #: The slots of the session's countries. A first attach's beacon pass stops once each of
         #: these, and each slot whose country game.log shows logging mailbox lines (``saw``: the
         #: other responders' countries, so the cache still serves them), has a confirmed live
@@ -750,6 +759,88 @@ class Locator:
 
     def _run(self, slots: list[int] | None, near: int | None, floor: float,
              asking: int | None = None, stop_for: list[int] | None = None) -> None:
+        if self.isolated and self.cache.path is not None and getattr(self.mem, "pid", 0):
+            if self._run_child(slots, near, floor, asking, stop_for):
+                return
+        self._run_here(slots, near, floor, asking, stop_for)
+
+    def _child_command(self, slots, near, floor, asking, stop_for) -> list[str]:
+        # "--name=value": a negative floor would read as an option of its own
+        cmd = [sys.executable, "-m", "hoi4_harness.memlocate", f"--pid={self.mem.pid}",
+               f"--cache-dir={self.cache.dir}", f"--floor={float(floor)!r}",
+               f"--move-wait={float(self.move_wait_s)!r}", f"--lock-wait={float(self.lock_wait_s)!r}"]
+        if slots:
+            cmd.append("--slots=" + ",".join(str(s) for s in slots))
+        if near is not None:
+            cmd.append(f"--near={int(near)}")
+        if asking is not None:
+            cmd.append(f"--asking={int(asking)}")
+        if stop_for:
+            cmd.append("--stop-for=" + ",".join(str(s) for s in stop_for))
+        return cmd
+
+    def _run_child(self, slots, near, floor, asking, stop_for) -> bool:
+        """The locate in a child process (``isolated``). True when the child answered (its
+        result is taken in, found or not); False to run it here instead (no child)."""
+        import subprocess
+
+        cmd = self._child_command(slots, near, floor, asking, stop_for)
+        kwargs = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x08000000           # CREATE_NO_WINDOW
+        src = str(Path(__file__).resolve().parents[1])
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(
+            p for p in (src, os.environ.get("PYTHONPATH", "")) if p)}
+        t0 = self.clock()
+        try:
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=self.lock_wait_s + 900,
+                                  env=env, **kwargs)
+            answer = json.loads((done.stdout or "").strip().splitlines()[-1])
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError) as exc:
+            self.note("locate_child_failed", why=f"{type(exc).__name__}: {exc}")
+            return False
+        if not answer.get("opened", True):
+            self.note("locate_child_failed", why=str(answer.get("error")))
+            return False
+        now = self.clock()
+        cached = self.cache.load()
+        given = {}
+        for slot, row in (answer.get("cells") or {}).items():
+            try:
+                given[int(slot)] = Cells.from_json(row)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                pass
+        with self._mutex:
+            for slot in answer.get("found") or []:
+                cells = given.get(int(slot)) or cached.get(int(slot))
+                if cells is not None:
+                    cells.t = now
+                    cells.source = "scan" if answer.get("ran") else "cache"
+                    self.found[int(slot)] = cells
+            for slot, why in (answer.get("rejected") or {}).items():
+                self.found.pop(int(slot), None)
+                self.rejected[int(slot)] = (now, str(why))
+            self.error = answer.get("error")
+            if answer.get("ran"):
+                self.locates += 1
+            else:
+                self.cache_loads += 1
+            for report in answer.get("reports") or []:
+                self.reports = (self.reports + [report])[-5:]
+            self.done_t = now
+        for row in answer.get("notes") or []:
+            if isinstance(row, dict) and row.get("kind"):
+                self.note(str(row["kind"]), **{k: v for k, v in row.items() if k != "kind"},
+                          isolated=True)
+        for report in answer.get("reports") or []:
+            self.note("locate", near=hex(near) if near else None, isolated=True,
+                      wall_s=round(now - t0, 3), **report)
+        if answer.get("error"):
+            self.note("locate_error", why=answer["error"], isolated=True)
+        return True
+
+    def _run_here(self, slots: list[int] | None, near: int | None, floor: float,
+                  asking: int | None = None, stop_for: list[int] | None = None) -> None:
         mem = self.mem
         cpu0 = time.thread_time()
         pcpu0 = time.process_time()

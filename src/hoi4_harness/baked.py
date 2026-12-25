@@ -2945,7 +2945,9 @@ class GameSight:
             try:
                 from . import tools
 
-                tools.write_views(tree.out, self.lookup, list(TREE_VIEWS))
+                last = getattr(tree, "last", None)
+                tools.write_views(tree.out, self.lookup, list(TREE_VIEWS),
+                                  asof=str(getattr(last, "date", "") or ""))
             except Exception as exc:  # noqa: BLE001
                 self.tree_error = f"views: {type(exc).__name__}: {exc}"
         self._write_factions()
