@@ -469,7 +469,11 @@ def live_look(sight, fallback=None) -> dict:
         if r["foe"]:
             row["enemy_divisions_in_it"] = r["foe"]
         thin.append(row)
+    invaded = [{"state": r["state"], **({"name": sight._name(r["state"])} if sight._name(r["state"]) else {}),
+                "enemy_divisions_in_it": r["foe"], "your_divisions": r["own"]}
+               for r in yours if r["foe"]]
     body: dict = {"view": "now", "id": VIEW,
+                  "your_states_with_enemy_divisions_in_them": invaded,
                   "front_states_yours_fewest_first": thin,
                   "front_states_yours": len(yours), "divisions_in_front_states": on_line}
     complete = front.block.get("front_n") is not None and front.block["front_n"] == len(rows)

@@ -237,6 +237,8 @@ def test_577_look_now_coast_is_composed_from_the_existing_ops():
     assert got["divisions_in_front_states"] == 10 and got["divisions_total"] == 40
     assert got["divisions_not_in_front_states"] == 30
     assert [r["state"] for r in got["front_states_yours_fewest_first"]] == [2, 7]
+    assert got["your_states_with_enemy_divisions_in_them"] == [
+        {"state": 7, "enemy_divisions_in_it": 1, "your_divisions": 6}]
     assert got["coast_with_none_of_your_divisions_now"] == [{"state": 5, "enemy_divisions_in_it": 2}]
     assert got["coast_with_your_divisions_now"] == [{"state": 6, "your_divisions": 3}]
     assert got["coast_no_longer_yours"] == [8]
