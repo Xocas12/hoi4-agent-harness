@@ -94,7 +94,7 @@ AI does with the navy, not the navy. `clear` drops the flag. A revised plan that
 stops its block (the file is rewritten without it).
 
 Not duplicated: naval dominance, convoy raiding region, avoid region, strike force home base and
-air superiority by region (`set_region_order`, `steer_navy`, `steer_air`), invasion of a country
+air superiority by region (`set_region_order`, `steer_navy`, `air_mission`), invasion of a country
 (`set_ai_directive invade`), plane and ship mix (`steer_production units`).
 
 ## Limits

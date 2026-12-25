@@ -162,8 +162,9 @@ def tree_files(index, tag: str) -> list[Path]:
 
 # --- the live path (parity 2b): the focus path as steer_patch wants -------------------------------
 #
-# steer_patch (docs/steer-patch.md) gates every focus that has an ``ai_will_do`` on a country
-# variable, ``llmb_w_focus_<row>``, and one live op (``steer_patch.want``) sets it. A
+# steer_patch (docs/steer-patch.md) gates every focus on a country variable,
+# ``llmb_w_focus_<row>`` (a focus without ``ai_will_do`` gets one that weighs the game's default,
+# #451), and one live op (``steer_patch.want``) sets it. A
 # ``set_focus_path`` order delivered live becomes a few wants: ``only`` for every focus of the
 # path (x10000: above an older plan path's flags, +1000, which stay set in the game), ``forbid`` for
 # the ones the model rejects (``avoid``), and ``clear`` for each focus the previous path wanted
@@ -255,12 +256,19 @@ def order_path(arguments: dict, focuses: dict | None) -> tuple[list[str], list[s
     return path, list(dict.fromkeys(avoid))
 
 
+#: Why a focus of the country's tree has no row in the installed table. Since #451 every focus
+#: is gated, one without ``ai_will_do`` too, so what is left is rare: a single-value
+#: ``ai_will_do``, a focus file the reader refused, or a playset changed since the install.
+NO_ROW = ("no row in the installed weight table: its ai_will_do is a single value, its file "
+          "could not be read, or the playset changed since the launch")
+
+
 def wants(path: list[str], avoid: list[str], rows: dict[str, int],
           previous: dict[str, str]) -> tuple[list[tuple[str, str]], dict[str, str], list[str]]:
     """``(posts, wanted, unsteerable)``: the ``(focus, step)`` wants to post, in order (clears
     of the previous path first, then the rejected focuses, then the path); the steer they leave
-    (focus -> step); and the focuses of path and avoid that have no row (no ``ai_will_do`` in the
-    game's files, so no variable weighs them). A want already in force is not posted again."""
+    (focus -> step); and the focuses of path and avoid that have no row in the installed table
+    (:data:`NO_ROW`), so no variable weighs them. A want already in force is not posted again."""
     wanted: dict[str, str] = {}
     steerable = [f for f in path if f in rows]
     for n, fid in enumerate(steerable):
@@ -343,8 +351,8 @@ def note(tag: str, run_dir: Path | None = None) -> str:
     left = state(tag, run_dir).get("unsteerable") or []
     if not left:
         return ""
-    return (f"; {', '.join(left)} cannot be weighed live (no ai_will_do in the game's files), so "
-            "the game's AI picks among those as it would for itself")
+    return (f"; {', '.join(left)} cannot be weighed live ({NO_ROW}), so the game's AI picks among "
+            "those as it would for itself")
 
 
 def deliver_live(session, tag: str, order: dict, timeout_s: float = 30.0):
@@ -386,9 +394,8 @@ def deliver_live(session, tag: str, order: dict, timeout_s: float = 30.0):
         kept = {f: s for f, s in left.items() if s != "stale"}
         stale = sorted(f for f, s in left.items() if s == "stale")
         _save(tag, run_dir, {**({"wanted": kept} if kept else {}), **({"stale": stale} if stale else {})})
-        return NotReady(f"none of {', '.join([*path, *avoid])} has an ai_will_do in the game's files, "
-                        "so no live weight reaches it; the path goes into the focus tree at the "
-                        "next launch", transient=False)
+        return NotReady(f"none of {', '.join([*path, *avoid])} can be weighed live ({NO_ROW}); the "
+                        "path goes into the focus tree at the next launch", transient=False)
     result = Ack(0, 0, (), 1, 0.0, None, line=f"{ORDER}: every want already in force")
     done = dict(previous)
     for fid, step in posts:

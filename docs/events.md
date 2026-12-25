@@ -278,14 +278,17 @@ option's `ai_chance`. Since #437 an `answer_events` order reaches the running ga
   lines and the plan's flag answers), then `live_patch` (below), then `steer_patch.patch_text("event",
   ...)` over the result: steer_patch's five-modifier gate on `llmb_w_event_<row>` at the end of
   every `ai_chance` of every steerable option, with steer_patch's own rows (`event_steer.compose`).
+  An option with no `ai_chance` gets `ai_chance = { factor = 1 <gate> }`: 1 is the game's
+  default (docs/steer-patch.md, #451), so the option weighs what it did until a want is set.
   A steer_patch event copy already in the mod is taken over; any other file there is left alone.
 - **The posts.** `baked.Delivery` turns `{"events": {"<id>": choice}}` into one
   `steer_patch.want` post per steerable option of each event (`event_steer.live_orders`), each through
   the normal path (queue, ack, plan fallback): `only` on the chosen option; `forbid` on the others
   when the chosen option has no `trigger`, else `clear` (a greyed-out button falls back to the
-  game's AI among the rest, as for a player who cannot click it). A chosen option with no
-  `ai_chance` is refused: its weight is undocumented (the reason steer_patch adds no block), so
-  forbidding the rest could leave every option at 0. `0` / `"ai"` clears every option (it does not
+  game's AI among the rest, as for a player who cannot click it). An option with no `ai_chance`
+  in the game's files is answered like any other since #451 (it has the added block). A chosen
+  option with no row (a single-value `ai_chance`, an unread file) is refused, since forbidding the
+  rest could leave every option at 0. `0` / `"ai"` clears every option (it does not
   undo an answer a launch plan carries). Refused with the reason (the order stays in the plan):
   steer_patch not bound, a hidden event, no weighable option, or the installed copy has no gate.
 - **Spent with the window.** Every option of an event with a gated option runs
