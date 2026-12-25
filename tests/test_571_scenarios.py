@@ -190,3 +190,15 @@ def test_571_a_journalled_post_is_what_440g_reads(tmp_path):
                     report={"passed": True, "result": "Ack(ok=1)"})
     got = RG.grade(RG.Run(session), ["#440g"])[0]
     assert got.verdict == RG.MANUAL and "1 peace_aims orders, 1 live and acked" in got.evidence[0]
+
+
+def test_571_a_guard_refused_ack_still_counts_as_arrived(tmp_path):
+    journal = tmp_path / "posts.jsonl"
+    SC.journal_post(journal, tag="ITA", order={"name": "press"}, rc=1,
+                    report={"passed": False, "result": "Ack(seq=3, op=9, args=(1,), ok=2, wall_s=0.4, "
+                                                       "game_hours=1, line='')"})
+    SC.journal_post(journal, tag="ITA", order={"name": "press"}, rc=1,
+                    report={"passed": False, "result": "Timeout(retracted=True)"})
+    rows = [json.loads(x) for x in journal.read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["ok"] is True and rows[0]["ack_ok"] == 2
+    assert rows[1]["ok"] is False and rows[1]["ack_ok"] is None

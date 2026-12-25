@@ -256,8 +256,13 @@ def journal_post(journal: Path, *, tag: str, order: dict, rc: int, report: dict)
     """One row per mailbox post in the shape the grader reads beside deliver.jsonl
     (rehearsal_grade.POSTS_LOG): the order, live, and ok when the order stage passed."""
     journal.parent.mkdir(parents=True, exist_ok=True)
+    # The stage's "passed" also wants a click marker line, which not every leaf logs; the ack's own
+    # ok is what says the game ran the order (1 taken, 2 refused by its guard: it still arrived).
+    m = re.search(r"\bAck\(.*?\bok=(\d+)", str(report.get("result") or ""))
+    ack_ok = int(m[1]) if m else None
     row = {"ts": time.time(), "tag": tag, "order": order, "channel": "live",
-           "ok": bool(report.get("passed")), "pending": False, "rc": rc,
+           "ok": ack_ok in (1, 2), "ack_ok": ack_ok, "passed": bool(report.get("passed")),
+           "pending": False, "rc": rc,
            "result": report.get("result") or report.get("reason"), "source": "r10_scenario post"}
     with journal.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row) + "\n")

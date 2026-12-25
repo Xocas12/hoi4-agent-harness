@@ -992,7 +992,8 @@ def _mods(r: Run, ident: str, title: str) -> Result:
     # reached the game's mailbox guard (ok=1 taken, ok=2 refused by its guard).
     press = [d for t in r.tags() for d in r.rows(t, POSTS_LOG) if _named(d) == "press"]
     if not press:
-        return Result(ident, title, PASS, ev + [f"no press order in {POSTS_LOG}: the load order alone"])
+        return Result(ident, title, PASS, ev + [f"no press order in {POSTS_LOG}: graded on the load order "
+                                                "alone (the mod-only press was not posted)"])
     acked = [d for d in press if d.get("ok")]
     return Result(ident, title, PASS if acked else FAIL,
                   ev + [f"{len(press)} press post(s) of a mod-only decision, {len(acked)} acked"]
