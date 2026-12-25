@@ -236,6 +236,7 @@ WATCH_TOOL = ToolSpec(
                     "fill_below": {"type": "integer", "minimum": 1, "maximum": 100},
                     "order_days": {"type": "integer", "minimum": 1, "maximum": 730},
                     "clear": {"type": "boolean"}},
+     "required": [],
      "additionalProperties": False})
 
 

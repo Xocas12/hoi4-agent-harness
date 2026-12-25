@@ -75,7 +75,10 @@ def test_327_session_plans_for_its_start_tells_the_responder_and_the_person(tmp_
     session.start_helpers()
     responder = next(a for a in spawned if "baked" in a)
     assert responder[responder.index("--start") + 1] == "1939"
-    session.launch()
+    try:
+        session.launch()
+    finally:
+        session.game_pids.stop()       # launch() starts the pids.json poll; it ends here (#604)
     assert any("Single Player -> 1939 -> POL" in s for s in said)
     with pytest.raises(ValueError):
         _session(tmp_path, [], [], "1937")

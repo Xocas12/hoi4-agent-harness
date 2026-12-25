@@ -12,6 +12,8 @@ import functools
 import json
 import sys
 import tempfile
+import threading
+import warnings
 from pathlib import Path
 
 import pytest
@@ -19,10 +21,40 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import input_ban  # noqa: E402
+from thread_guard import ThreadLeftRunning, harness_thread, threads_left  # noqa: E402
 
 
 class RealInputInTest(AssertionError):
     pass
+
+
+@pytest.fixture(autouse=True)
+def _a_no_thread_left_running(request):
+    """A thread a test starts ends with the test (#604). One that outlives it runs on into the
+    next tests: test_512 patches Path.read_text process-wide and counted a play session's
+    game-pids poll reading pids.json, left running by test_327/test_329 (and test_481 the same
+    way with builtins.open, #588). pytest orders autouse fixtures by name, so the ``_a_`` sorts it
+    first and it is torn down after every other fixture.
+    A non-daemon thread fails the test (it would also hold the process open at exit); a daemon
+    thread running harness code is a ThreadLeftRunning warning naming the test and the thread."""
+    before = set(threading.enumerate())
+    yield
+    left = threads_left(before)
+    if not left:
+        return
+
+    def names(threads):
+        return ", ".join(f"{t.name} ({getattr(t, '_target', None)!r})" for t in threads)
+
+    blocking = [t for t in left if not t.daemon]
+    if blocking:
+        pytest.fail(f"{request.node.nodeid} left non-daemon threads running: {names(blocking)}; "
+                    "stop or join them in the test's teardown", pytrace=False)
+    harness = [t for t in left if harness_thread(t)]
+    if harness:
+        warnings.warn(ThreadLeftRunning(f"{request.node.nodeid} left harness threads running: "
+                                        f"{names(harness)}; stop them in the test's teardown"),
+                      stacklevel=1)
 
 
 @pytest.fixture(autouse=True)

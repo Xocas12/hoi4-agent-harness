@@ -4,7 +4,20 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from hoi4_harness import play_session
+
+#: The sessions this module's test launched: launch() starts the game-pids poll, which reads
+#: pids.json every few seconds until stopped. Left running it went on into later tests (#604).
+LAUNCHED: list = []
+
+
+@pytest.fixture(autouse=True)
+def _stop_launched_sessions():
+    yield
+    while LAUNCHED:
+        LAUNCHED.pop().game_pids.stop()
 
 
 def _helpers(tmp_path, me, ais):
@@ -18,6 +31,7 @@ def _helpers(tmp_path, me, ais):
                                    run_root=tmp_path / "runs", out=said.append, spawn=spawn,
                                    running=lambda: False, launch_game=False)
     session.start_helpers()
+    LAUNCHED.append(session)
     session.launch()
     return session, spawned, said
 
