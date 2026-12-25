@@ -289,9 +289,6 @@ FOCUS_STUCK_DAYS = 3
 #: the running game, or the save it was started from. Past it the question is asked with what is
 #: known, and says that the completed focuses are not known.
 FOCUS_PICTURE_DAYS = 31
-#: How many days before the log's first date of a load the loaded save may be dated (the mod's
-#: first line of a load can come a day after the save's date: world.RELOAD_SLACK_DAYS).
-LOAD_SLACK_DAYS = 2
 EVENTS_PER_QUESTION = 8
 #: Diplomacy: how many countries are asked about, and the requests from them we answer.
 DIPLO_COUNTRIES = 10
@@ -422,9 +419,10 @@ class GameFocus:
     """The desk's ``focus_state`` for a running game (#546): ``(completed, current)`` from the
     newest save of this game (``watch() -> (completed, current) | None``, None until the watch
     has read one), and until then from the save the game was started from: the text save in
-    ``save_dir`` dated the day the log shows the game was loaded at (``loaded() -> "YYYY-MM-DD" |
-    None``), or up to LOAD_SLACK_DAYS before it. A new 1936 game with no such save has completed
-    nothing. None while neither is known: the desk then waits before it asks."""
+    ``save_dir`` that world.started_from the day the log shows the game was loaded at (``loaded()
+    -> "YYYY-MM-DD" | None``), by the start-save rule the world readers use (#558); of several,
+    the one written last. A new 1936 game with no such save has completed nothing. None while
+    neither is known: the desk then waits before it asks."""
 
     def __init__(self, tag: str, watch, save_dir: Path | None, loaded, log=None):
         self.tag = tag.upper()
@@ -464,6 +462,7 @@ class GameFocus:
         self._start = None
 
     def _find(self, day: str) -> tuple | None:
+        from . import world as W
         from .adapters.savegame import save_date, save_files
 
         try:
@@ -471,14 +470,10 @@ class GameFocus:
         except OSError:
             files = []
         for path, _mtime in files:
-            try:
-                with path.open("rb") as handle:
-                    head = handle.read(4096).decode("utf-8", errors="replace")
-            except OSError:
-                continue
-            m = re.search(r'\bdate="?([\d.]+)', head) if head.startswith("HOI4txt") else None
+            head = W._head(path)
+            m = re.search(r'\bdate="?([\d.]+)', head) if head and head.startswith("HOI4txt") else None
             saved = save_date(m.group(1)) if m else None
-            if not saved or not 0 <= days_between(saved, day) <= LOAD_SLACK_DAYS:
+            if not W.started_from(saved, day):
                 continue
             got = save_focus(path, self.tag)
             if got is not None:
@@ -486,7 +481,7 @@ class GameFocus:
                 self._log(f"decisions {self.tag}: focus: the completed focuses are read from "
                           f"{path.name} ({len(got[0])} completed) until a save of this game is read")
                 return got
-        if day[:7] == "1936-01" and days_between("1936-01-01", day) <= LOAD_SLACK_DAYS:
+        if day[:7] == "1936-01" and days_between("1936-01-01", day) <= W.RELOAD_SLACK_DAYS:
             self.source = "the 1936 start: no focus completed"
             return [], None
         self.source = f"no save dated {day} in the save folder"
