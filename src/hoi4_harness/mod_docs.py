@@ -35,6 +35,14 @@ STRUCTURAL = {
             "the baked compiler copies from common/ideas carry it)",
     "ELSE_IF": "the uppercase else_if vanilla writes next to ELSE",
 }
+#: on_actions the mod hooks only to probe them: missing from common/on_actions/_documentation.md,
+#: found as an engine string in the 1.20 exe. Each with where it was found and what the probe
+#: line settles; a probe that never fires live is taken out again.
+PROBED_ON_ACTIONS = {
+    "on_become_faction_member": "hoi4.exe 1.20 string table (parity audit D9); "
+                                "llm_bridge_world_on_actions.txt logs `probe|k=on_become_faction_member` "
+                                "to learn whether it fires for joins by add_to_faction",
+}
 #: Scope keywords (script_concept_documentation.md, "Supported Targets" lines of every entry).
 SCOPES = {"ROOT", "THIS", "PREV", "FROM", "OWNER", "CONTROLLER", "CAPITAL", "OCCUPIED"}
 #: Parameters of loop effects (effects_documentation.md:4313 for_loop_effect, :8585 while_loop_effect).
@@ -143,6 +151,9 @@ class Checker:
             here = f"{where}/{key}"
             if key in CONTAINERS or key in STRUCTURAL:
                 if isinstance(value, list):
+                    if key == "count_triggers":
+                        # its amount is a parameter (triggers_documentation.md, count_triggers)
+                        value = [n for n in value if n[0] != "amount"]
                     self.statements(rel, value, here)
                 continue
             if _is_scope(key):
@@ -175,7 +186,7 @@ class Checker:
                 for on, _, body in value:
                     if on is None:
                         continue
-                    if not self.known(on):
+                    if not self.known(on) and on not in PROBED_ON_ACTIONS:
                         self.missing.append((rel, on, "on_actions"))
                     for part, _, inner in body if isinstance(body, list) else []:
                         if part in ("effect", "trigger") and isinstance(inner, list):

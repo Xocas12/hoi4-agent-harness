@@ -324,6 +324,17 @@ class GameState:
     stability: float = 0.0
     war_support: float = 0.0
     manpower: int = 0
+    #: The top bar's tooltips (the state line's ppg, wsb/wsc/wsv, mpdep, dep_k; parity wave 4d).
+    #: None when unread. The daily political power gain before spending.
+    pp_growth: float | None = None
+    #: War support lost to bombing, casualties and sunk convoys, each 0-1.
+    ws_bombing: float | None = None
+    ws_casualties: float | None = None
+    ws_convoys: float | None = None
+    #: Manpower in the deployment view (divisions training or waiting to deploy).
+    manpower_deploying: int | None = None
+    #: Manpower in the army in the field, in thousands.
+    army_manpower_k: float | None = None
     #: Countries the log says capitulated (the mod's evt 2; enemies of the player, or the player
     #: itself), tag -> the game day (#371).
     capitulations: dict = field(default_factory=dict)

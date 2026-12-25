@@ -179,14 +179,14 @@ def test_an_advisor_is_activated_charged_and_marked_inside_the_guard(tmp_path, i
     (line,) = plan(channel, HIRE)
     assert re.fullmatch(
         r"eval_effect SWE = \{ if = \{ limit = \{ has_political_power > 24\.99 "
-        r"NOT = \{ has_idea = SWE_cheap_tok \} \} activate_advisor = SWE_cheap_one "
+        r"NOT = \{ has_idea = SWE_cheap_tok \} \} activate_advisor = SWE_cheap_tok "
         r"add_political_power = -25 log = \"LLMB\|v5\|click\|p[0-9a-f]{10}\" \} \}", line), line
 
 
 def test_an_advisor_may_be_named_by_idea_token(tmp_path, index):
     _, _, _, channel = rig(tmp_path, index)
     call = ActionCall("hire_advisor", {"advisor_id": "SWE_cheap_tok"})
-    assert "activate_advisor = SWE_cheap_one add_political_power = -25" in plan(channel, call)[0]
+    assert "activate_advisor = SWE_cheap_tok add_political_power = -25" in plan(channel, call)[0]
 
 
 def test_a_directive_selects_its_target_then_raises_through_the_mod(tmp_path, index):
