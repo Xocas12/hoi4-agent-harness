@@ -16,7 +16,7 @@ The operating-system senders were deleted, not switched off: the scan-code sende
 XTest, CGEvent), the pyautogui mouse, the lobby and load-menu clickers and the call that pulled
 the game window to the front. What is left of the old hotkey adapters runs against the fake game
 only, through an injected sender, and says :class:`SyntheticInputRemoved` anywhere else.
-``tests/test_no_synthetic_input.py`` scans every module and script for a way back in.
+``tests/test_568_no_synthetic_input.py`` scans every module and script for a way back in.
 """
 
 from __future__ import annotations

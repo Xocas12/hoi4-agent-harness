@@ -26,7 +26,7 @@ anthropic = ["anthropic>=0.40"]
 openai = ["openai>=1.40"]
 google = ["google-genai>=0.3"]
 # Screen capture only. There is no input library here and none may be added: the harness sends
-# no mouse or keyboard input (src/hoi4_harness/no_input.py, tests/test_no_synthetic_input.py).
+# no mouse or keyboard input (src/hoi4_harness/no_input.py, tests/test_568_no_synthetic_input.py).
 screen = ["mss>=9.0"]
 input = ["mss>=9.0"]  # the old name of `screen`, kept so an existing install line still works
 all = ["anthropic>=0.40", "openai>=1.40", "google-genai>=0.3", "mss>=9.0"]

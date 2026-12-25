@@ -272,7 +272,12 @@ The save's player tag is read to check P3, but it is never printed or written.
 - `-hands_off` or `-human_ai` if P3 passed;
 - `-nosound` if P6 passed with it.
 
-If P2 or P4 did not pass, the night stops and reports. There is no clicking fallback.
+If P2 or P4 did not pass, the night stops and reports. There is no clicking fallback, here or
+anywhere: since #568 no agent and no code in the repository sends a key or a click to the game
+or to any window ([no-input.md](no-input.md)). A rehearsal with play-ai starts the same way as
+the night does: `play-ai --continue-save <SAVE>` (the game's `-continuelastsave`), then
+`hoi4-harness clock resume --run <session folder>` for a harness-owned clock, or the person
+loads the save.
 
 ## The night (`run`)
 

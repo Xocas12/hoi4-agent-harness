@@ -213,15 +213,12 @@ class InputDriverAdapter(GameAdapter):
     ):
         """``gui`` is the mouse and ``keys`` the keyboard (anything with ``chord(spec)`` and
         ``type_text(text)``), both injected: the fake game's, or a test double. There is no
-        real one (no_input.py), so a driver that is not a dry run and was given neither is
-        refused here, before anything is built on it. With only ``gui`` injected, keys go
+        real one (no_input.py): a driver given neither refuses at its first key or click, and
+        the adapter builders refuse to make one for a real game. With only ``gui`` injected, keys go
         through it. ``index`` is the identifier index that localised names and tech positions
         come from."""
         self.config = config or InputConfig()
         self.dry_run = dry_run
-        if not dry_run and gui is None and keys is None:
-            raise removed("an input driver on a real game (no fake game's keys= or gui=)",
-                          "The hotkey and click adapters now run against the fake game only.")
         self.log: list[str] = []
         self._focus_check = focus_check
         #: Recorded click paths, one per action (see ui_scripts.py). An action

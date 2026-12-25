@@ -74,7 +74,33 @@ def test_568_only_the_chat_overlay_brings_a_window_to_the_front():
     # and the overlay only calls it from the person's own actions
     text = (REPO / "src/hoi4_harness/chat_overlay.py").read_text(encoding="utf-8")
     assert text.count(".activate(") == 2
-    assert "def open_for_typing" in text and "def back_to_game" in text
+    # open_for_typing: the person's click on the entry, and the tick's Ctrl+Enter edge.
+    # back_to_game: the person's Escape, and their Enter (send). Nothing else may call either:
+    # a call on a message's arrival would take the keyboard from the game.
+    assert text.count("self.open_for_typing()") == 2 and text.count("self.back_to_game()") == 2
+    assert 'bind("<Button-1>", lambda e: self.open_for_typing()' in text
+    assert 'bind("<Escape>", lambda e: self.back_to_game())' in text
+    before = text[:text.rindex("self.open_for_typing()")][-400:]
+    assert "chat_key" in before, "the tick opens the panel on something other than the chat key"
+
+
+def test_568_no_test_sends_input_either():
+    """The suite runs on the person's PC, perhaps with the game open. Tests hold the banned
+    words as strings (the controls below), so here: imports, and APIs used as code."""
+    hits = [hit for path in sorted((REPO / "tests").rglob("*.py"))
+            for hit in input_ban.scan_test_code(path.read_text(encoding="utf-8"),
+                                                path.relative_to(REPO).as_posix())]
+    assert not hits, "\n".join(str(h) for h in hits)
+    assert input_ban.scan_test_code("import ctypes\nctypes.windll.user32.SendInput(1, 0, 28)\n")
+    assert input_ban.scan_test_code("import pyautogui\n")
+
+
+def test_568_no_shipped_profile_asks_for_the_focus_or_the_click_restart():
+    for path in sorted(list((REPO / "profiles").glob("*.json")) + list((REPO / "bench").glob("*.json"))):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            assert not data.get("campaign_take_focus"), path.name
+            assert data.get("campaign_on_memory") != "restart", path.name
 
 
 # --- the negative controls: each way in is caught ---------------------------------------------------
@@ -101,6 +127,10 @@ SENDERS = {
     "AppleScript keys": "run(['osascript', '-e', 'tell application \"System Events\" to keystroke \" \"'])\n",
     "code for python -c": "CODE = 'import ctypes; ctypes.windll.user32.SendInput(1, 0, 28)'\n",
     "a renamed structure": "class KEYBDINPUT:\n    pass\n",
+    "the keyboard library by name": "kb = __import__('keyboard')\n",
+    "the mouse library by name": "import importlib\nm = importlib.import_module('mouse')\n",
+    "an injected touch": "user32.InjectTouchInput(1, None)\n",
+    "a tk event aimed at a window": "root.event_generate('<Key-space>', warp=True)\n",
 }
 
 
@@ -138,6 +168,10 @@ def test_568_negative_control_the_lobby_clicker_and_the_focus_take_are_caught():
     take = ("def take_focus(hwnd):\n    user32.SetForegroundWindow(hwnd)\n"
             "    user32.SwitchToThisWindow(hwnd, True)\n")
     assert [fn for _, fn in input_ban.focus_calls(take)] == ["take_focus", "take_focus"]
+    for front in ("user32.ShowWindow(h, 9)\n", "user32.SetWindowPos(h, 0, 0, 0, 0, 0, 3)\n",
+                  "run(['wmctrl', '-a', title])\n", "app.activateWithOptions_(2)\n",
+                  "run(['osascript', '-e', 'tell application \"X\" to activate'])\n"):
+        assert input_ban.focus_calls(front), front
 
 
 def test_568_negative_control_other_languages_are_read_as_text():
@@ -182,8 +216,12 @@ def test_568_the_keyboard_and_the_mouse_exist_only_as_the_fake_games():
     assert not hasattr(keys, "_sendinput")
     with pytest.raises(SyntheticInputRemoved, match="does not click"):
         keys.ScanCodeKeys()
+    live = InputDriverAdapter(InputConfig(enforce_focus=False), dry_run=False)
     with pytest.raises(SyntheticInputRemoved, match="does not click"):
-        InputDriverAdapter(InputConfig(enforce_focus=False), dry_run=False)
+        live.press("space")
+    live.config.coordinates["x"] = (5, 5)
+    with pytest.raises(SyntheticInputRemoved, match="does not click"):
+        live.click("x")
     sent = []
     board = keys.ScanCodeKeys(send=lambda code, up: sent.append((code, up)), sleep=lambda s: None)
     board.chord("space")
@@ -284,8 +322,28 @@ def test_568_continue_save_refuses_a_save_that_is_not_there_before_anything_star
     bare = _session(tmp_path / "c", continue_save="")[0]
     with pytest.raises(play_session.LaunchRefused, match="continue_game.json is missing"):
         bare.continue_target()
-    session.launch_game = True
-    assert any("no save 'missing'" in p for p in session.check())
+    assert any("no save 'missing'" in p for p in session.check())      # a dry run says so too
+
+
+def test_568_a_refused_launch_puts_the_persons_continue_back(tmp_path):
+    session, user, _ = _session(tmp_path, continue_save="rehearsal_1939")
+    (user / "save games" / "rehearsal_1939.hoi4").write_text("x", encoding="utf-8")
+    (user / "continue_game.json").write_text('{"filename": "mine.hoi4"}', encoding="utf-8")
+    session.point_continue()
+    assert "rehearsal_1939" in (user / "continue_game.json").read_text(encoding="utf-8")
+    session.restore_continue()
+    assert json.loads((user / "continue_game.json").read_text(encoding="utf-8")) == {"filename": "mine.hoi4"}
+    # and with no file before, none is left behind
+    other, user2, _ = _session(tmp_path / "b", continue_save="s")
+    (user2 / "save games" / "s.hoi4").write_text("x", encoding="utf-8")
+    other.point_continue()
+    other.restore_continue()
+    assert not (user2 / "continue_game.json").exists()
+    # a session that wrote nothing touches nothing
+    plain, user3, _ = _session(tmp_path / "c")
+    (user3 / "continue_game.json").write_text("{}", encoding="utf-8")
+    plain.restore_continue()
+    assert (user3 / "continue_game.json").read_text(encoding="utf-8") == "{}"
 
 
 def test_568_the_launch_goes_out_with_the_load_argument(tmp_path, monkeypatch):
@@ -409,7 +467,7 @@ def test_568_the_cli_has_the_clock_and_the_continue_save_flag(tmp_path, capsys):
 # --- the tests' own guard ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("module", sorted(input_ban.NAMED_MODULES))
+@pytest.mark.parametrize("module", sorted(input_ban.INPUT_MODULES))
 def test_568_no_input_library_can_be_imported_in_a_test(module):
     with pytest.raises(ImportError):
         __import__(module)

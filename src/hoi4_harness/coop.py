@@ -336,6 +336,9 @@ class Win32HotkeyListener(HotkeyListener):  # pragma: no cover - needs Windows
             finally:
                 user32.UnregisterHotKey(None, 1)
 
+        self._stop.clear()
+        self._ready.clear()
+        self.error = None
         self._thread = threading.Thread(target=run, name="handover-hotkey", daemon=True)
         self._thread.start()
         self._ready.wait(5)

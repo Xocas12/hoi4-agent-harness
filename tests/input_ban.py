@@ -39,6 +39,8 @@ INPUT_TOKENS = re.compile(r"""(?<![A-Za-z0-9_])(?:
     | CGEventPost[A-Za-z]* | CGEventCreate(?:Keyboard|Mouse|ScrollWheel)Event[0-9A-Za-z]*
     | CGWarpMouseCursorPosition | CGDisplayMoveCursorToPoint | IOHIDPostEvent
     | AXUIElementPerformAction | SendKeys | SendWait | AppActivate
+    | Inject(?:Keyboard|Mouse|Touch|SyntheticPointer)Input | NtUserSendInput | WriteConsoleInput[AW]?
+    | accDoDefaultAction | event_generate
     | ydotool | wtype | cliclick | xte | AutoHotkey | nircmd
 )(?![A-Za-z0-9_])""", re.VERBOSE)
 
@@ -56,9 +58,12 @@ APPLESCRIPT = re.compile(r"\b(?:keystroke|key code|click at|key down|key up)\b")
 FOCUS_TOKENS = re.compile(r"""(?<![A-Za-z0-9_])(?:
       SetForegroundWindow | BringWindowToTop | SwitchToThisWindow | AttachThreadInput | SetFocus
     | SetActiveWindow | AllowSetForegroundWindow | LockSetForegroundWindow
+    | ShowWindow(?:Async)? | SetWindowPos | SetWindowPlacement | wmctrl
     | XSetInputFocus | XRaiseWindow | XSendEvent | XMapRaised
-    | activateWithOptions: | activateIgnoringOtherApps: | makeKeyAndOrderFront:
+    | activateWithOptions[:_]? | activateIgnoringOtherApps[:_]? | makeKeyAndOrderFront[:_]?
 )(?![A-Za-z0-9_])""", re.VERBOSE)
+#: AppleScript that puts an application in front.
+APPLESCRIPT_FRONT = re.compile(r"tell application\b.*\b(?:to activate|activate\b)|\bset frontmost\b", re.S)
 
 #: Source that is not Python is scanned as text, comments and all.
 TEXT_SUFFIXES = frozenset({".c", ".h", ".cpp", ".hpp", ".cc", ".js", ".ts", ".ps1", ".psm1", ".sh",
@@ -147,11 +152,27 @@ def scan_python(text: str, path: str = "<text>") -> list[Hit]:
             hits.append(Hit(path, line, f"input API {match.group(0)}"))
         if APPLESCRIPT.search(word) and "System Events" in text:
             hits.append(Hit(path, line, "AppleScript input through System Events"))
-    if any("xdotool" in value for _, value in strings):
-        for node, value in strings:
-            sent = XDOTOOL_VERBS.intersection(value.split())
-            if sent and (value in XDOTOOL_VERBS or "xdotool" in value):
-                hits.append(Hit(path, node.lineno, f"xdotool {sorted(sent)[0]}"))
+    for node, value in strings:                 # one string: os.system("xdotool click 1")
+        words = value.split()
+        if "xdotool" in words and XDOTOOL_VERBS.intersection(words):
+            hits.append(Hit(path, node.lineno, f"xdotool {sorted(XDOTOOL_VERBS.intersection(words))[0]}"))
+    for node in ast.walk(tree):                 # one command: ["xdotool", "key", "space"]
+        if isinstance(node, (ast.List, ast.Tuple)):
+            items = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+            if "xdotool" in items and XDOTOOL_VERBS.intersection(items):
+                hits.append(Hit(path, node.lineno, f"xdotool {sorted(XDOTOOL_VERBS.intersection(items))[0]}"))
+    for node in ast.walk(tree):                 # __import__("keyboard"), import_module("mouse")
+        if isinstance(node, ast.Call):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if called in ("__import__", "import_module", "find_spec"):
+                for arg in node.args[:1]:
+                    named = arg.value if isinstance(arg, ast.Constant) else None
+                    if isinstance(named, str) and _module_hit(named):
+                        hits.append(Hit(path, node.lineno, f"imports the input library {arg.value}"))
+        elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) \
+                and isinstance(node.slice.value, str) and _module_hit(node.slice.value) \
+                and getattr(node.value, "attr", "") == "modules":
+            hits.append(Hit(path, node.lineno, f"imports the input library {node.slice.value}"))
     return sorted(set(hits), key=lambda h: (h.line, h.what))
 
 
@@ -192,8 +213,11 @@ def focus_calls(text: str, path: str = "<text>") -> list[tuple[Hit, str]]:
                     else node.value.decode("latin-1") if isinstance(node.value, bytes) else None)
         if word is None:
             continue
-        for match in FOCUS_TOKENS.finditer(word):
-            out.append((Hit(path, node.lineno, f"focus call {match.group(0)}"), owner.get(id(node), "?")))
+        found = [m.group(0) for m in FOCUS_TOKENS.finditer(word)]
+        if isinstance(node, ast.Constant) and APPLESCRIPT_FRONT.search(word):
+            found.append("AppleScript activate")
+        for name in found:
+            out.append((Hit(path, node.lineno, f"focus call {name}"), owner.get(id(node), "?")))
     return out
 
 
@@ -214,3 +238,21 @@ def scan_file(path: Path, repo: Path) -> list[Hit]:
     shown = path.relative_to(repo).as_posix()
     text = path.read_text(encoding="utf-8", errors="replace")
     return scan_python(text, shown) if path.suffix == ".py" else scan_text(text, shown)
+
+
+def scan_test_code(text: str, path: str = "<text>") -> list[Hit]:
+    """For the tests themselves, which hold the banned words as strings (the negative controls):
+    imports, and input APIs used as a name or an attribute. A test can run on the person's own
+    PC with the game open, so it may not send input either."""
+    tree = ast.parse(text, filename=path)
+    hits = []
+    for line, name in _imports(tree):
+        module = _module_hit(name)
+        if module:
+            hits.append(Hit(path, line, f"imports the input library {module}"))
+    for node in ast.walk(tree):
+        word = (node.id if isinstance(node, ast.Name)
+                else node.attr if isinstance(node, ast.Attribute) else None)
+        if word and INPUT_TOKENS.fullmatch(word):
+            hits.append(Hit(path, node.lineno, f"input API {word}"))
+    return hits

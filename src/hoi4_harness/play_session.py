@@ -514,11 +514,10 @@ class Session:
             problems.append(f"Hearts of Iron IV was not found in {self.game_dir}")
         if self.running():
             problems.append("Hearts of Iron IV is running: close it first")
-        if self.launch_game:
-            try:
-                self.continue_target()             # before the models plan, not after
-            except LaunchRefused as exc:
-                problems.append(str(exc))
+        try:
+            self.continue_target()                 # before the models plan, not after
+        except LaunchRefused as exc:
+            problems.append(str(exc))
         try:
             from .agent.llm.claude_cli import find_cli
 
@@ -900,9 +899,28 @@ class Session:
         if save is None:
             return
         self.dir.mkdir(parents=True, exist_ok=True)
-        write_continue(self.user_dir, save, keep=self.dir / f"{CONTINUE_FILE}.before")
+        kept = self.dir / f"{CONTINUE_FILE}.before"
+        kept.unlink(missing_ok=True)               # an earlier session's copy is not this one's
+        write_continue(self.user_dir, save, keep=kept)
+        self._continue_written = True
         self.out(f"The game will load {save.name} by itself ({CONTINUE_ARG}); the Continue it had "
                  f"is kept in {self.dir / (CONTINUE_FILE + '.before')}.")
+
+    def restore_continue(self) -> None:
+        """A launch that was refused after --continue-save NAME repointed the game's Continue:
+        the file that was there is put back, so the person's Continue button loads their save."""
+        kept, was = self.dir / f"{CONTINUE_FILE}.before", getattr(self, "_continue_written", False)
+        if not was:
+            return
+        target = self.user_dir / CONTINUE_FILE
+        try:
+            if kept.is_file():
+                shutil.copyfile(kept, target)
+            else:
+                target.unlink(missing_ok=True)     # there was none before
+        except OSError as exc:
+            self.out(f"Could not put {target} back ({exc}); the copy is {kept}.")
+        self._continue_written = False
 
     def how_to_start(self) -> str:
         """What the person reads about getting into the game. play-ai clicks nothing."""
@@ -1139,6 +1157,7 @@ class Session:
             if self.launch_game:
                 self.wait()
         except LaunchRefused as exc:
+            self.restore_continue()
             self.out(f"Cannot start the game: {exc}")
             code = 1
         except KeyboardInterrupt:

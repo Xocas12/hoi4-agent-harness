@@ -1453,6 +1453,8 @@ def cmd_clock(args: argparse.Namespace) -> int:
     try:
         clock = game_clock.for_session(Path(args.run), dll=args.command_dll, user_dir=args.user_dir,
                                        log=say)
+        if args.speed is not None and args.what != "speed":
+            raise game_clock.ClockRefused(f"{args.what} takes no number")
         if args.what == "pause":
             print("paused" if clock.pause() else "already paused")
         elif args.what == "resume":
@@ -1467,7 +1469,7 @@ def cmd_clock(args: argparse.Namespace) -> int:
             print("autosave asked for (save games/autosave.hoi4)")
         if args.what in ("state", "pause", "resume", "speed"):
             print(clock.state().text())
-    except game_clock.ClockRefused as exc:
+    except (game_clock.ClockRefused, ValueError) as exc:   # ValueError: a layout not confirmed
         print(f"clock: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -2917,8 +2919,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--user-dir", dest="user_dir", metavar="PATH",
                        help="the game's user folder, where dlc_load.json is (default: found)")
         p.add_argument("--headless", action="store_true",
-                       help="read the game's log, act through the console and the keyboard: "
-                            "no mouse, no screen (docs/headless.md)")
+                       help="read the game's log, act through the console and the keyboard of "
+                            "the FAKE game (no real key is ever sent): docs/headless.md")
         p.add_argument("--headless-clock", dest="headless_clock",
                        choices=["auto", "console", "keys", "exact"],
                        help="with --headless: how the clock is driven (docs/headless.md)")

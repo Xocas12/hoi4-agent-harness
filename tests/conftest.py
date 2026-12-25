@@ -27,7 +27,7 @@ class RealInputInTest(AssertionError):
 
 @pytest.fixture(autouse=True)
 def _no_real_input(monkeypatch):
-    for module in input_ban.NAMED_MODULES:
+    for module in input_ban.INPUT_MODULES:
         monkeypatch.setitem(sys.modules, module, None)        # `import pyautogui` -> ImportError
     # The chat overlay's window backend can reach the desktop off Windows (#471): built from the
     # process environment it is refused while that environment has a display. A test of the
