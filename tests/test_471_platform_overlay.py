@@ -70,7 +70,7 @@ def test_471_play_ai_says_when_the_chat_is_a_separate_window(tmp_path, monkeypat
 
     import test_374_overlay_lifetime as lifetime
 
-    def lines_for(env):
+    def lines_for(env, native=True):
         said = []
         for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "HOI4_CHAT_OVERLAY"):
             monkeypatch.delenv(name, raising=False)
@@ -79,6 +79,8 @@ def test_471_play_ai_says_when_the_chat_is_a_separate_window(tmp_path, monkeypat
         folder = tmp_path / str(len(list(tmp_path.iterdir())))
         folder.mkdir()
         session, spawned = lifetime._session(folder, monkeypatch, SimpleNamespace(add=lambda child: True))
+        if native:
+            (folder / "game" / "hoi4").write_text("")          # the native build is installed
         session.out = said.append
         assert session.run() == 0
         assert any("chat-overlay" in child.argv for child in spawned)
@@ -91,6 +93,7 @@ def test_471_play_ai_says_when_the_chat_is_a_separate_window(tmp_path, monkeypat
     wayland = lines_for({"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"})
     assert len(wayland) == 1 and "Wayland" in wayland[0] and "not as a panel on the game" in wayland[0]
     assert lines_for({"DISPLAY": ":0"}) == []
+    assert lines_for({"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, native=False) == []   # Proton
     monkeypatch.setattr(sys, "platform", "win32")
     assert lines_for({"WAYLAND_DISPLAY": "wayland-0"}) == []            # Windows: as it was
 
@@ -189,16 +192,14 @@ def test_471_a_backend_with_a_missing_call_falls_back_too(monkeypatch, capsys):
 def test_471_the_suite_cannot_reach_the_real_display(monkeypatch):
     """The conftest guard: with a display in the environment, the platform layer's sender and
     backend refuse to be built from it inside a test."""
-    import conftest
-
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
     monkeypatch.setattr(keysend, "_sender", None)
-    with pytest.raises(conftest.RealInputInTest):
+    with pytest.raises(AssertionError, match="reached for the real display"):
         keysend.send(0x39, False)
-    with pytest.raises(conftest.RealInputInTest):
+    with pytest.raises(AssertionError, match="reached for the real display"):
         windowing.backend()
 
 

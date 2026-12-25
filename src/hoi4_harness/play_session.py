@@ -712,10 +712,12 @@ class Session:
         overlay = windowless if windowless.exists() else Path(python)
         err = (self.dir / "overlay.err").open("a", encoding="utf-8")
         from . import plat
+        from .plat import gamepaths
 
-        if not plat.is_windows():
-            # Linux and macOS (#471): where no panel can follow the game window (Wayland, macOS
-            # by default, no display), the same command opens the chat as a separate window.
+        if not plat.is_windows() and gamepaths.native_executable(self.game_dir) is not None:
+            # The native Linux and macOS game (#471): where no panel can follow its window
+            # (Wayland, macOS by default, no display), the same command opens the chat as a
+            # separate window, and the person is told.
             from .plat import windowing
 
             mode, why = windowing.overlay_plan()
