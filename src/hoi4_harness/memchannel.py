@@ -59,6 +59,7 @@ import struct
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -401,6 +402,12 @@ class WinProcess:
 
 
 # --- following game.log --------------------------------------------------------------------------
+
+
+#: Sight answers a channel keeps (#496), and lines per answer (an owner sweep is ~1,100).
+SIGHTS_KEPT = 32
+SIGHT_LINES_MAX = 4000
+_SIGHT_HEAD = re.compile(r"LLMB\|v5\|sight\|tag=(?P<tag>[A-Za-z0-9]{3})\|q=(?P<q>-?[\d.]+)")
 
 
 class LogFollower:
@@ -974,6 +981,12 @@ class MemChannel:
         #: Every click-marker line (``LLMB|v5|click|<nonce>``: an order passed its own guard).
         #: Untagged, so with several countries it holds theirs too.
         self.clicks: list[str] = []
+        #: Live sight answers (#496, world_sight.py): each ``LLMB|v5|sight|tag=<this>|q=<seq>``
+        #: header opens a block that holds every LLMB line logged after it until this country's
+        #: next mb line (the op's ack: the dispatch logs it right after the body), as
+        #: ``{"q": seq, "lines": [...], "closed": bool}``, newest last.
+        self.sights: deque[dict] = deque(maxlen=SIGHTS_KEPT)
+        self._sight_open: dict | None = None
         self.pending: _Pending | None = None
         self.breaker_until = -1e300
         self.retry_at = 0.0
@@ -1027,6 +1040,11 @@ class MemChannel:
             got = parse_mb(raw)
             if got is None and "LLMB|v5|click|" in raw:
                 self.clicks.append(raw)
+            if got is None and "LLMB|v5|" in raw:
+                self._sight_line(raw)
+            elif got is not None and got.tag == self.tag and self._sight_open is not None:
+                self._sight_open["closed"] = True
+                self._sight_open = None
             if got is not None and got.tag != self.tag:
                 self.locator.saw(modgen.mb_slot(got.tag))
             if got is None or got.tag != self.tag:
@@ -1050,6 +1068,28 @@ class MemChannel:
         if len(self.lines) > 5000 and self.pending is None:
             del self.lines[:-2000]
         return new
+
+    def _sight_line(self, raw: str) -> None:
+        head = _SIGHT_HEAD.search(raw)
+        if head is not None and head.group("tag").upper() == self.tag:
+            if self._sight_open is not None:
+                self._sight_open["closed"] = True
+            try:
+                q = int(round(float(head.group("q"))))
+            except ValueError:
+                q = None
+            self._sight_open = {"q": q, "lines": [raw], "closed": False}
+            self.sights.append(self._sight_open)
+        elif self._sight_open is not None:
+            if len(self._sight_open["lines"]) < SIGHT_LINES_MAX:
+                self._sight_open["lines"].append(raw)
+
+    def sight(self, seq: int) -> dict | None:
+        """The sight block whose header carried ``seq`` (newest first), or None."""
+        for block in reversed(self.sights):
+            if block["q"] == seq:
+                return block
+        return None
 
     # --- journal, state --------------------------------------------------------------------------
 

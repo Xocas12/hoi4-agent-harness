@@ -532,10 +532,20 @@ def _meta_specs(tag: str, live: bool = False) -> list[ToolSpec]:
                          "you/army.md#2; a country: GER), find id=<word> (searches every file), "
                          "changes, events, or a screen (divisions, battles, fronts, state id=<state "
                          "number>, country id=<TAG>, odds, focus <id>, event <id>, the plugin views). "
-                         "The tree's files can also be Read directly.",
+                         "The tree's files can also be Read directly. view=now asks the running "
+                         "game itself (live, seconds old): id=<state id or name, p<province>, TAG, "
+                         "front, map, me, or a screen name>; facets narrows it. The answer gives its "
+                         "as-of and where it came from. Each turn the harness already looks up the "
+                         "states and countries the conversation names, and a line naming one is "
+                         "checked against the game before it is sent.",
                  {"type": "object", "properties": {
-                     "view": {"type": "string", "description": "file, find, changes, events, or a screen"},
-                     "id": {"type": "string", "description": "the path, word, state number or tag"}},
+                     "view": {"type": "string",
+                              "description": "file, find, changes, events, now, or a screen"},
+                     "id": {"type": "string", "description": "the path, word, state number or tag"},
+                     "facets": {"type": "array", "items": {"type": "string"},
+                                "description": "view=now only: e.g. control, divisions, buildings, "
+                                               "occupation (a state); politics, army, industry, "
+                                               "territory, war (a country)"}},
                   "required": ["view"], "additionalProperties": False}),
         ToolSpec("say", "Have a message reach a country by a game event when a condition holds "
                         "(a promise kept at the right hour, a warning). Staged like a rule.",
@@ -902,7 +912,13 @@ class ToolHost:
         if self.look_fn is None:
             return Outcome("look is not available here; the views are files: Read views/ and "
                            "reference/", True)
-        result = self.look_fn(args["view"], args.get("id"))
+        if args.get("facets"):
+            try:
+                result = self.look_fn(args["view"], args.get("id"), facets=args["facets"])
+            except TypeError:               # a look without facets (no live channel)
+                result = self.look_fn(args["view"], args.get("id"))
+        else:
+            result = self.look_fn(args["view"], args.get("id"))
         text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False,
                                                                   indent=1, default=str)
         is_error = isinstance(result, dict) and set(result) == {"error"}
