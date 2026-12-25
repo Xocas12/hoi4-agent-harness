@@ -82,6 +82,6 @@ def test_493_manpower_shows_the_last_30_days_next_to_the_90_day_trend(tmp_path):
             ("1941-08-15", 1_130_000), ("1941-08-30", 1_160_000)]
     state = _log(tmp_path, rows)
     text = trend_text(state)
-    assert "manpower +60,000/month over the last 30 days" in text, text
+    assert "manpower pool +60,000/month over the last 30 days" in text, text  # #517 label
     assert "-80,000/month over 90 days" in text, text
     assert "months to zero" not in text

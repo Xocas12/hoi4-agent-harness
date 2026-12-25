@@ -324,6 +324,12 @@ class GameState:
     stability: float = 0.0
     war_support: float = 0.0
     manpower: int = 0
+    #: What ``manpower`` is (#517, manpower_words.py): "free" (the top bar's figure, the mod's
+    #: mpf_k), "free_over" (the same, over 2,000,000), "pool" (the pool the free figure is taken
+    #: from: the mod's mp_k or a save's states, when no free figure was read) or "" (unknown).
+    manpower_source: str = ""
+    #: The pool (the mod's mp_k) beside a free ``manpower``; None when ``manpower`` is the pool.
+    manpower_pool: int | None = None
     #: The top bar's tooltips (the state line's ppg, wsb/wsc/wsv, mpdep, dep_k; parity wave 4d).
     #: None when unread. The daily political power gain before spending.
     pp_growth: float | None = None

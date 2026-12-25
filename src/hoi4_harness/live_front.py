@@ -96,6 +96,10 @@ class KeyNumbers:
     divisions: int | None
     controlled_states: int | None
     occupied_states: int | None
+    #: The top bar's free manpower in thousands (the mod's mpf_k, #517); None on an older mod,
+    #: when ``manpower_k`` (the pool) is all there is. ``manpower_free_over``: past 2,000k.
+    manpower_free_k: float | None = None
+    manpower_free_over: bool = False
 
 
 @dataclass(frozen=True)
@@ -601,7 +605,8 @@ class LiveFrontReader:
             convoys=_float(f.get("convoys")), convoy_threat=_float(f.get("cthreat")),
             casualties_k=_float(f.get("cas_k")), command_power=_float(f.get("cp")),
             divisions=self._army_divs, controlled_states=_int(f.get("cstates")),
-            occupied_states=_int(f.get("ostates")))
+            occupied_states=_int(f.get("ostates")), manpower_free_k=_float(f.get("mpf_k")),
+            manpower_free_over=str(f.get("mpf_over", "")).strip() == "1")
 
     def _build(self) -> LiveFront:
         if self._history_seq != self._seq:

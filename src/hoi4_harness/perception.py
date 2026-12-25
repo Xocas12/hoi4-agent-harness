@@ -92,7 +92,9 @@ _MAP_KINDS = (b"own", b"ownbegin", b"ownend")
 #: The state line's numbers the situation follows (own numbers only: no fog question).
 TRACKED = (("pp", "political power", "{:.0f}"), ("stab", "stability", "{:.0f}%"),
            ("ws", "war support", "{:.0f}%"),
-           ("mp_k", "manpower", "{:,.0f}k"), ("cstates", "states controlled", "{:.0f}"))
+           # #517: the top bar's figure (mpf_k, has_manpower) and the pool it is taken from (mp_k)
+           ("mpf_k", "manpower (free, as on the top bar)", "{:,.0f}k"),
+           ("mp_k", "manpower pool", "{:,.0f}k"), ("cstates", "states controlled", "{:.0f}"))
 
 
 def game_hour(stamp: tuple | None) -> int | None:
@@ -696,6 +698,9 @@ class Perception:
                     if kind == b"state":
                         self.ledger.line("state", {"tag": me, "surr": f.get("surr")},
                                          _iso(line_stamp or stamp or self._last_stamp))
+                        if f.get("mpf_over") == "1":
+                            f.pop("mpf_k", None)      # past 2,000k: the mod's number is a cap
+                            self.situation.numbers.pop("mpf_k", None)
                         for key, _label, _fmt in TRACKED:
                             try:
                                 self.situation.numbers[key] = float(f[key])

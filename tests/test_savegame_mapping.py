@@ -124,7 +124,7 @@ def test_an_absent_queue_is_an_empty_one(state):
 
 def test_the_brief_carries_the_real_numbers(state):
     brief = render_full(state)
-    assert "political power 891" in brief and "stability 83%" in brief and "manpower 32,980" in brief
+    assert "political power 891" in brief and "stability 83%" in brief and "manpower pool 33k" in brief
     assert "9 civ / 3 mil / 3 dockyards" in brief
     assert "SWE_defense_act" in brief and "infantry_weapons2" in brief
     assert "12 divisions" in brief

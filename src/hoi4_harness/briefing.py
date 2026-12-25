@@ -211,7 +211,8 @@ def _own_section(world, me: str, names: dict[str, str]) -> str:
     lines.append(f"Political power {pol.get('political_power', 0)}; elections "
                  f"{'allowed' if pol.get('elections_allowed') else 'not allowed'}")
     lines.append(f"Stability {eco.get('stability_base')}%, war support {eco.get('war_support_base')}% "
-                 f"(base); manpower available {eco.get('manpower', {}).get('available', 0):,}")
+                 f"(base); manpower pool {eco.get('manpower', {}).get('available', 0):,} "
+                 "(the top bar's free figure is what garrisons and training leave of it)")
     if full.ideas.get("laws"):
         lines.append("Laws: " + ", ".join(full.ideas["laws"]))
     if full.ideas.get("spirits"):
