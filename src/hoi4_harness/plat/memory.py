@@ -11,8 +11,10 @@
   route exists that the harness can take by itself for a person who is not root; a refusal is
   reported with what would be needed, and play-ai goes on with the plan path.
 
-Both keep only private, writable, anonymous memory in ``regions`` (the heap the game's variable
-nodes live in), return short reads as short, and refuse to write through a read-only handle.
+``regions`` is the private, writable memory the game's variable nodes can live in: anonymous
+mappings only on Linux; on macOS every private read-write region (a library's data too, which
+costs reading and nothing else). Both return short reads as short, and refuse to write
+through a read-only handle.
 
 A refused open raises ``memchannel.ChannelError`` whose text says which privilege is missing and
 what the person can do (:func:`linux_refusal`, :func:`mac_refusal`). Nothing is retried with more
@@ -102,14 +104,16 @@ def _layout_from(value) -> varnodes.NodeLayout | None:
 
 
 def layout_for(executable: Path | None = None, osname: str | None = None,
-               environ: Mapping[str, str] | None = None, home: Path | None = None) -> varnodes.NodeLayout:
+               environ: Mapping[str, str] | None = None, home: Path | None = None,
+               default: varnodes.NodeLayout | None = None) -> varnodes.NodeLayout:
     """The node layout for a game whose executable is ``executable``:
 
     1. ``HOI4_NODE_LAYOUT``: a layout's name (msvc, libstdcxx, libcxx, libcxx-alt) or the path
        of a JSON file describing one;
     2. the layout ``hoi4-harness mem-probe --save`` found on this machine, when it was saved for
        an executable of the same size (a game update is probed again);
-    3. the platform default (:func:`default_layout`)."""
+    3. ``default`` (what the process itself shows, LinuxProcess), else the platform default
+       (:func:`default_layout`)."""
     env = os.environ if environ is None else environ
     named = (env.get(LAYOUT_ENV) or "").strip()
     if named:
@@ -137,7 +141,7 @@ def layout_for(executable: Path | None = None, osname: str | None = None,
             found = _layout_from(saved.get("layout"))
             if found is not None:
                 return found
-    return default_layout(osname, executable)
+    return default or default_layout(osname, executable)
 
 
 def save_layout(layout: varnodes.NodeLayout, executable: Path, home: Path | None = None) -> Path:
@@ -218,7 +222,19 @@ class LinuxProcess:
         except OSError:
             self.image = ""
         self.create_time = self._start_ticks() or 0
-        self.layout = layout or layout_for(Path(self.image) if self.image else None, LINUX)
+        self.layout = layout or layout_for(Path(self.image) if self.image else None, LINUX,
+                                           default=self._library_layout())
+
+    def _library_layout(self) -> varnodes.NodeLayout | None:
+        """The C++ library the game has mapped says which string it uses: libc++ (clang) or
+        libstdc++. None when neither shows (statically linked): the platform default stays."""
+        try:
+            text = (self._proc / str(self.pid) / "maps").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        if "/libc++.so" in text:
+            return varnodes.LIBCXX
+        return varnodes.LIBSTDCXX if "/libstdc++.so" in text else None
 
     @classmethod
     def open(cls, pid: int, read_only: bool = False, proc: Path = Path("/proc")) -> LinuxProcess:
@@ -260,7 +276,7 @@ class LinuxProcess:
         while len(out) < size:
             try:
                 got = os.pread(self._fd, size - len(out), address + len(out))
-            except OSError:
+            except (OSError, OverflowError, ValueError):
                 break
             if not got:
                 break
@@ -305,14 +321,14 @@ def mac_refusal(pid: int, code: int, root: bool, sip: str | None = None, hardene
                 "signed with the debugger entitlement. play-ai runs as you and asks for neither, "
                 "so the live channel is off and the plan path is used: a revised plan applies "
                 "from the next launch (docs/platforms.md, \"macOS memory access\").")
-    why = "the game is signed with the hardened runtime" if hardened else "the game is protected"
-    return (f"{head} Even root was refused: {why}"
-            + (f" and System Integrity Protection is {sip}" if sip else "")
-            + ". No route exists short of turning SIP off or re-signing the game, and play-ai does "
-              "neither. The plan path is used (docs/platforms.md).")
+    return (f"{head} Even root was refused. The likely cause, not checked here, is that the game "
+            "is signed with the hardened runtime while System Integrity Protection is on "
+            "(`codesign -dv --entitlements - <the game's app>` and `csrutil status` show both). "
+            "play-ai does not turn SIP off or re-sign the game. The plan path is used "
+            "(docs/platforms.md, \"macOS memory access\").")
 
 
-class MachApi:  # pragma: no cover - needs macOS; the real one is exercised on the macOS runner
+class MachApi:  # pragma: no cover - needs macOS. Never executed on a Mac as of #470.
     """The few Mach calls, bound once with their argument types."""
 
     def __init__(self):
@@ -412,7 +428,11 @@ class MacProcess:
                 raise _channel_error(f"PID {pid} is not running")
             is_root = (os.geteuid() == 0) if root is None and hasattr(os, "geteuid") else bool(root)
             raise _channel_error(mac_refusal(int(pid), code, is_root))
-        return cls(int(pid), task, api, read_only)
+        try:
+            return cls(int(pid), task, api, read_only)
+        except Exception:
+            api.release(task)
+            raise
 
     def regions(self) -> list[tuple[int, int]]:
         out = []

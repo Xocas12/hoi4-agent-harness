@@ -211,7 +211,9 @@ The route that may work, for an owner who chooses it: run play-ai itself as root
 including the AI responders and their tools, and files it writes in your user folder become
 root's. It is your decision to make, not something the harness does or suggests in its output.
 Whether Steam's `hoi4` binary is signed with the hardened runtime is not known here; if it is,
-root is refused too and the error says so. Probe 3 below finds out. Turning SIP off or re-signing
+root is probably refused too, and the error then names the two commands that show why. A probe
+saved under `sudo` lands in root's home, where a later ordinary run does not read it: pass the
+layout with `HOI4_NODE_LAYOUT` instead. Probe 3 below finds out. Turning SIP off or re-signing
 the game would also work and is not recommended: both weaken protections for the whole machine or
 break the game's signature.
 
@@ -224,18 +226,21 @@ for is data (`varnodes.NodeLayout`), one per library:
 | Name | Library | String size | Name at | Length at | Used by default for |
 | --- | --- | --- | --- | --- | --- |
 | `msvc` | Microsoft | 32 | 0 | 16 (8 bytes), capacity 15 at 24 | Windows. Measured on `hoi4.exe` 1.20 |
-| `libstdcxx` | GNU libstdc++ | 32 | 16 | 8 (8 bytes); a pointer to the name at 0 | Linux. Assumed |
-| `libcxx` | LLVM libc++ | 24 | 1 | 0 (1 byte, twice the length) | macOS, Intel binary (also under Rosetta). Assumed |
+| `libstdcxx` | GNU libstdc++ | 32 | 16 | 8 (8 bytes); a pointer to the name at 0 | Linux, unless the game has `libc++.so` mapped. Assumed |
+| `libcxx` | LLVM libc++ | 24 | 1 | 0 (1 byte, twice the length) | macOS, an Intel-only binary (also under Rosetta); Linux when the game has `libc++.so` mapped. Assumed |
 | `libcxx-alt` | LLVM libc++, alternate layout | 24 | 0 | 23 (1 byte) | macOS, arm64 binary. Assumed |
+
+For a universal macOS binary the choice follows the architecture of the Python that runs the
+harness, which is wrong when the game is forced to Rosetta; the probe settles it.
 
 "Assumed" means: this is how that library lays out a short string, and the Windows measurement
 says the game keeps a variable's name as a string directly before its value. Whether the Linux
 and macOS builds keep the same node (and were built with those libraries) has not been measured.
 A wrong layout is safe: the helper finds no mailbox, never reaches ready, and writes nothing (a
-test holds it to that); every write is preceded by a check that the bytes at the address are
+test holds every pair of the four to that); every write is preceded by a check that the bytes at the address are
 still that variable's node.
 
-The layout a process gets, first match wins:
+The layout a process gets on Linux and macOS, first match wins (Windows always uses `msvc`):
 
 1. `HOI4_NODE_LAYOUT`: one of the names above, or the path of a JSON file describing a layout
    (`{"name": "mine", "header": 40, "name_at": 8, "size_at": 0, "size_kind": "u64", "room": 23}`;
@@ -259,7 +264,7 @@ This probe only reads the game. Use a throwaway, non-ironman save.
    game with
 
    ```
-   HOI4_PTRACE_ANY=1 hoi4-harness play-ai --me GER --ai SOV
+   HOI4_PTRACE_ANY=1 hoi4-harness play-ai --me GER --ai SOV --no-live-channel
    ```
 
    which makes the shim name every program of yours, not just play-ai's, as allowed to read and

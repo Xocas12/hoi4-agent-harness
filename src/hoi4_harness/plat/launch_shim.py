@@ -56,7 +56,7 @@ def allow_tracer(pid: int | str, libc=None) -> str | None:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print("usage: launch_shim.py <tracer pid> <executable> [arguments...]", file=sys.stderr)
+        print("usage: launch_shim.py <tracer pid | any> <executable> [arguments...]", file=sys.stderr)
         return 2
     tracer, command = (ANY if argv[0] == ANY else int(argv[0])), argv[1:]
     if tracer and sys.platform.startswith("linux"):

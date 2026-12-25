@@ -75,15 +75,21 @@ def cmd_mem_probe(args: argparse.Namespace, *, opener=None, games=None, out=prin
         image = str(getattr(proc, "image", ""))
         default = memory.default_layout(executable=Path(image) if image else None).name
         result = memprobe.probe(proc)
+        tried = result.pop("tried")
         result.update(pid=int(pid), image=image, default=default)
+        alive = getattr(proc, "alive", None)
+        if alive is not None and not alive():
+            out(f"mem-probe: PID {pid} exited during the probe; nothing below can be relied on")
+            return 3
         if args.dump or not result["passing"]:
             result["dump"] = memprobe.dump(proc) if args.dump else []
         saved = None
         if args.save and len(result["passing"]) == 1 and image:
-            from ..varnodes import LAYOUTS
-
-            saved = memory.save_layout(LAYOUTS[result["passing"][0]], Path(image))
-            result["saved"] = str(saved)
+            try:
+                saved = memory.save_layout(tried[result["passing"][0]], Path(image))
+                result["saved"] = str(saved)
+            except OSError as exc:
+                out(f"mem-probe: the layout could not be saved: {exc}")
     finally:
         memchannel.close_process(proc)
     if args.json:

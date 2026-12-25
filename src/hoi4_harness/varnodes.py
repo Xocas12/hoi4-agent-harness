@@ -135,10 +135,26 @@ class NodeLayout:
 
     @classmethod
     def from_json(cls, row: dict) -> NodeLayout:
-        return cls(str(row["name"]), int(row["header"]), int(row["name_at"]), int(row["size_at"]),
+        made = cls(str(row["name"]), int(row["header"]), int(row["name_at"]), int(row["size_at"]),
                    str(row["size_kind"]), int(row["room"]),
                    None if row.get("cap_at") is None else int(row["cap_at"]), int(row.get("cap") or 0),
                    None if row.get("ptr_at") is None else int(row["ptr_at"]))
+        made.check()
+        return made
+
+    def check(self) -> None:
+        """ValueError unless every field lies inside the header: a described layout (JSON) must
+        not make the scan read outside the bytes it holds."""
+        width = 8 if self.size_kind == "u64" else 1
+        if self.size_kind not in ("u64", "u8", "u8x2"):
+            raise ValueError(f"size_kind {self.size_kind!r} is not u64, u8 or u8x2")
+        if self.header <= 0 or self.header % 8 or self.header > 256:
+            raise ValueError("header must be a multiple of 8 between 8 and 256")
+        if self.room < 1 or self.name_at < 0 or self.name_at + self.room + 1 > self.header:
+            raise ValueError("the inline name (room + its NUL) must lie inside the header")
+        for at, size in ((self.size_at, width), (self.cap_at, 8), (self.ptr_at, 8)):
+            if at is not None and not 0 <= at <= self.header - size:
+                raise ValueError(f"offset {at} lies outside the header")
 
 
 #: MSVC: 16 inline bytes, size, capacity 15. Measured on hoi4.exe 1.20 (12-18).

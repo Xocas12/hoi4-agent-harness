@@ -193,7 +193,7 @@ def launch_command(game_dir: Path, args: Sequence[str], *, tracer_pid: int | Non
     env = os.environ if environ is None else environ
     prefix = shlex.split(env.get(LAUNCH_PREFIX_ENV, "") or "")
     tracer: int | str = os.getpid() if tracer_pid is None else int(tracer_pid)
-    if tracer and osname == LINUX and (env.get(PTRACE_ANY_ENV) or "").strip() == "1":
+    if osname == LINUX and (env.get(PTRACE_ANY_ENV) or "").strip() == "1":
         tracer = "any"                    # the person asked: the probe from another terminal
     return [python or sys.executable, str(SHIM), str(tracer), *prefix, *command]
 

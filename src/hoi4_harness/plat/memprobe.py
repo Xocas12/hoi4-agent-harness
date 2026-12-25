@@ -36,7 +36,12 @@ def probe(proc, layouts: Iterable[varnodes.NodeLayout] | None = None, *,
     rows: dict[str, dict] = {}
     passing = []
     try:
-        for layout in (layouts or varnodes.LAYOUTS.values()):
+        known = list(layouts or varnodes.LAYOUTS.values())
+        if layouts is None and had is not None and had not in known:
+            known.append(had)                    # a described layout (HOI4_NODE_LAYOUT) is tried too
+        tried: dict[str, varnodes.NodeLayout] = {}
+        for layout in known:
+            tried[layout.name] = layout
             proc.layout = layout
             report = locate(proc, move_wait_s=move_wait_s)
             rows[layout.name] = {
@@ -54,7 +59,7 @@ def probe(proc, layouts: Iterable[varnodes.NodeLayout] | None = None, *,
                 pass
         else:
             proc.layout = had
-    return {"layouts": rows, "passing": passing}
+    return {"layouts": rows, "passing": passing, "tried": tried}
 
 
 def dump(proc, limit: int = 8, chunk: int = 4 << 20) -> list[dict]:

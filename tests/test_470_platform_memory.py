@@ -99,18 +99,23 @@ def test_470_the_whole_channel_works_over_each_layout(layout, laid_out, tmp_path
         assert varnodes.guard(game.mem, addr + 8, name) is None
 
 
-@pytest.mark.parametrize("layout", OTHERS, ids=lambda x: x.name)
-def test_470_the_wrong_layout_finds_nothing_and_writes_nothing(layout, laid_out):
+PAIRS = [(a, b) for a in varnodes.LAYOUTS.values() for b in varnodes.LAYOUTS.values() if a is not b]
+
+
+@pytest.mark.parametrize("has,assumed", PAIRS, ids=lambda x: x.name)
+def test_470_the_wrong_layout_finds_nothing_and_writes_nothing(has, assumed, laid_out):
     """The negative control of the test above, and the safety property: a channel that assumes
-    a layout the game does not have never reaches ready and never writes."""
-    laid_out(layout)
+    a layout the game does not have finds no beacon, never reaches ready and never writes."""
+    laid_out(has)
     game = FakeGame(("SOV",), seed=3, rate=2.0)
     game.advance(3)
-    game.mem.layout = varnodes.MSVC if layout is not varnodes.MSVC else varnodes.LIBCXX
+    game.mem.layout = assumed
+    report = varnodes.locate_mailboxes(game.mem, clock=game.clock(), sleep=game.sleeper())
+    assert report.beacons == 0 and report.cells == {}
     ch = channel(game)
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="not done"):
         ready(game, ch, limit_s=120)
-    assert game.mem.writes == [] and not ch.ready()
+    assert game.mem.writes == [] and not ch.ready() and ch.cells == {}
 
 
 # --- which layout a process gets -----------------------------------------------------------------
@@ -166,6 +171,34 @@ def test_470_a_custom_layout_from_json_drives_the_channel(laid_out):
     ready(game, ch)
     assert ch.cells == game.cells("SOV")
     assert isinstance(ch.post(1, [7]), memchannel.Ack)
+
+
+def test_470_a_described_layout_is_checked_before_it_is_used(tmp_path):
+    good = {"name": "mine", "header": 40, "name_at": 8, "size_at": 0, "size_kind": "u64", "room": 23}
+    varnodes.NodeLayout.from_json(good)
+    for bad in ({"size_kind": "u16"}, {"size_at": -1}, {"size_at": 36}, {"header": 44}, {"room": 32},
+                {"ptr_at": 40}, {"cap_at": -8}, {"name_at": -1}):
+        with pytest.raises(ValueError):
+            varnodes.NodeLayout.from_json({**good, **bad})
+    described = tmp_path / "bad.json"
+    described.write_text(json.dumps({**good, "size_at": 99}), encoding="utf-8")
+    with pytest.raises(memchannel.ChannelError, match="not a known layout"):
+        memory.layout_for(None, "linux", {"HOI4_NODE_LAYOUT": str(described)}, tmp_path)
+    for layout in varnodes.LAYOUTS.values():
+        layout.check()
+
+
+def test_470_linux_takes_the_layout_of_the_library_the_game_has_mapped(tmp_path, monkeypatch):
+    monkeypatch.delenv("HOI4_NODE_LAYOUT", raising=False)
+    monkeypatch.setenv("HOI4_HARNESS_HOME", str(tmp_path / "home"))
+    for mapped, want in (("/games/hoi4/libc++.so.1", varnodes.LIBCXX),
+                         ("/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30", varnodes.LIBSTDCXX),
+                         ("/usr/lib/libm.so.6", varnodes.LIBSTDCXX)):
+        proc = _fake_proc(tmp_path / want.name / mapped.rsplit("/", 1)[-1])
+        maps = proc / "4242" / "maps"
+        maps.write_text(maps.read_text() + f"7f00-7f10 r-xp 00000000 08:01 9 {mapped}\n")
+        p = memory.LinuxProcess(4242, None, True, proc=proc)
+        assert p.layout is want, mapped
 
 
 # --- Linux: a fake /proc -------------------------------------------------------------------------
@@ -330,7 +363,8 @@ def test_470_a_mac_refusal_says_what_macos_wants_and_falls_back(monkeypatch):
     assert "asks for neither" in text and "sudo" not in text
     with pytest.raises(memchannel.ChannelError) as rooted:
         memory.MacProcess.open(77, api=FakeMach(code=5), root=True)
-    assert "Even root was refused" in str(rooted.value) and "play-ai does" in str(rooted.value)
+    assert "Even root was refused" in str(rooted.value) and "not checked here" in str(rooted.value)
+    assert "codesign" in str(rooted.value) and "csrutil status" in str(rooted.value)
     monkeypatch.setattr(memory, "_mac_alive", lambda pid: False)
     with pytest.raises(memchannel.ChannelError, match="not running"):
         memory.MacProcess.open(77, api=FakeMach(code=5), root=False)
@@ -463,7 +497,12 @@ def test_470_any_reader_is_only_on_request_and_only_on_linux(tmp_path):
                                    environ={"HOI4_PTRACE_ANY": "1"})
     off = process.launch_command(game, ["-x"], tracer_pid=0, osname="linux",
                                  environ={"HOI4_PTRACE_ANY": "1"})
-    assert plain[2] == "55" and asked[2] == "any" and off[2] == "0"
+    (game / "hoi4.app" / "Contents" / "MacOS").mkdir(parents=True)
+    (game / "hoi4.app" / "Contents" / "MacOS" / "hoi4").write_bytes(b"x")
+    mac = process.launch_command(game, ["-x"], tracer_pid=55, osname="macos",
+                                 environ={"HOI4_PTRACE_ANY": "1"})
+    assert plain[2] == "55" and asked[2] == "any" and mac[2] == "55"
+    assert off[2] == "any"        # the probe run is read-only: no live channel, any reader
 
     class Libc:
         def __init__(self):
