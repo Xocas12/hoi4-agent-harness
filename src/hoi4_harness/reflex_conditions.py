@@ -42,6 +42,11 @@ CONDITIONS = {
                         "of its divisions"),
 }
 
+#: Keys the live judge (live_rules) answers from the front picture, the mod's ``div`` lines read by
+#: perception (#515), so a rule added while the game runs can use them; the others are compiled
+#: into the launch plan only.
+LIVE_JUDGED = ("enemy_in_state", "enemy_in_own_territory")
+
 #: key -> the scripted trigger in llm_bridge_cond_triggers.txt.
 SCRIPTED = {
     "core_enemy_held": "llmb_cond_core_enemy_held",

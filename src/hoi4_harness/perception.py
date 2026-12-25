@@ -32,7 +32,10 @@ Fog: this reads what every player of that country sees: its own exact numbers (t
 and ``army`` lines), map control (``ctl``, the political map), and events that name countries
 (``evt``). Of the ``war`` line it reads who the enemy is and whether it shares a front (the war
 ledger, war_ledger.py, #371); the enemy division count and the ``intelb`` buckets are foreign
-numbers and are never read here; they stay with the tree, which bands them through fog.py.
+numbers and are never read here; they stay with the tree, which bands them through fog.py. Of the
+``div`` lines (the front picture) it reads which states are on the line and who holds them, and
+whether an enemy division stands in a state this country controls (#515): units in one's own
+territory are always on the map. The enemy counts across the line are not read.
 """
 
 from __future__ import annotations
@@ -75,6 +78,10 @@ WAR_DECLARED, CAPITULATION, CORE_LOST = "1", "2", "27"
 #: How long a kind=27 that ended a batch waits for its ctl line when no new line comes (s).
 CORE_HOLD_S = 0.5
 ENEMY_LANDING, ENEMY_PARADROP, NUKE = "30", "32", "36"
+#: Game days a front-picture alert (#515) is not repeated for the same state or country.
+FRONT_QUIET_DAYS = 30
+#: Game days a country must be off the line before its return counts as a new front.
+FRONT_GONE_DAYS = 90
 #: Who enters a war, annexes, puppets, joins a faction (with ``other`` the far side).
 RELATION_KINDS = frozenset({"21", "23", "24", "25"})
 JUSTIFYING = "22"
@@ -522,6 +529,17 @@ class Perception:
         self._date_seen = ""
         self._date_written = ""
         self._date_written_at = -1e9
+        #: The front picture (#515): the ``div`` lines of the run in progress, and the last complete
+        #: picture, state -> (controller, enemy divisions in it if we control it, else 0). None
+        #: until the first complete run, which only sets it (no alert from the first look).
+        self._div_rows: list[tuple[int, str, int]] = []
+        self._front: dict[int, tuple[str, int]] | None = None
+        #: (state or tag) -> the date it was last alerted: one alert per FRONT_QUIET_DAYS, since
+        #: a state on the edge of the picture comes and goes (rehearsal 8: 848 three times in
+        #: eleven days).
+        self._front_said: dict[object, str] = {}
+        #: Country -> the last date it held land on the line (front_opened, #515).
+        self._front_seen: dict[str, str] = {}
 
     # -- interest -----------------------------------------------------------------------------
 
@@ -566,6 +584,7 @@ class Perception:
         events: list[tuple[str, Alert]] = []
         evts: set[str] = set()
         ctl_states: list[int] = []
+        pictures: list[list[tuple[int, str, int]]] = []   # complete div runs, in order
         stamp = None
         count = 0
         lines = list(lines)
@@ -637,9 +656,27 @@ class Perception:
                 elif kind == b"focus":
                     if raw.find(b"|tag=" + me.encode() + b"|", kend) >= 0:
                         evts.add("focus")
+                elif kind == b"div":
+                    if _mine(raw, kend, me):
+                        f = _fields(raw, kend + 1)
+                        try:
+                            ctl = f.get("ctl", "").upper()
+                            # The enemy count only where we hold the state: on our own map.
+                            foe = int(f.get("foe", "0")) if ctl == me else 0
+                            self._div_rows.append((int(f["state"]), ctl, foe))
+                        except (KeyError, ValueError):
+                            pass        # no state id: the line is left out and the run's count will not match
                 elif kind in (b"war", b"divend"):
                     if _mine(raw, kend, me):
                         f = _fields(raw, kend + 1)
+                        if kind == b"divend":
+                            rows, self._div_rows = self._div_rows, []
+                            try:
+                                n = int(f.get("n", ""))
+                            except ValueError:
+                                n = -1
+                            if 0 <= n <= len(rows):
+                                pictures.append(rows[len(rows) - n:])
                         # Who, whether there is a front, and the surrender progress the war
                         # screen shows everyone (#394): never ``divs``.
                         self.ledger.line(kind.decode(), {"tag": f.get("tag", ""),
@@ -744,6 +781,8 @@ class Perception:
                 filed.append(("wake", Alert("control", WAKE, me, text, iso,
                                             f"ctl|{frm}|{to}|{_ids(states)}")))
             filed += events
+            for rows in pictures:
+                filed += self._front_change(rows, iso)
             order = {lane: n for n, lane in enumerate(LANES)}
             filed.sort(key=lambda item: order[item[0]])
             for lane, alert in filed:
@@ -754,10 +793,16 @@ class Perception:
             spent = time.perf_counter() - started
             self.stats.busy_s += spent
             self.stats.worst_batch_s = max(self.stats.worst_batch_s, spent)
+            # The states we hold with an enemy division in them, as of this batch's newest
+            # picture (live_rules' enemy_in_state / enemy_in_own_territory, #515).
+            enemy_in = (sorted(s for s, (c, foe) in self._front.items() if c == me and foe)
+                        if pictures and self._front is not None else None)
         alerts = [a for _lane, a in filed]
         if self.listeners and count:
             info = {"stamp": stamp, "numbers": dict(self.situation.numbers), "evts": sorted(evts),
                     "ctl": ctl_states}
+            if enemy_in is not None:
+                info["enemy_in"] = enemy_in
             for fn in list(self.listeners):
                 try:
                     fn(info)
@@ -800,6 +845,59 @@ class Perception:
         """The reader thread is alive and has written a game date: from then on it keeps the
         file, not the tick (before its first stamp, a paused game at start, the tick does)."""
         return bool(self._date_written) and self._thread is not None and self._thread.is_alive()
+
+    def _front_change(self, rows: list[tuple[int, str, int]], iso: str) -> list[tuple[str, Alert]]:
+        """Compare a complete front picture with the last one (#515); the first only sets it.
+
+        * Enemy divisions in a state we control that was on no front at the last picture: urgent.
+          Rehearsal 8: the Allies landed at Antwerp (1943-08-31) behind an empty coast and the
+          planner heard of it 26 days later, as "BEL got back a state".
+        * A country holding land on our line that held none at the last picture: a front opened
+          (a landing taking its first state, a new enemy joining the war on our border): wake."""
+        me = self.tag
+        now = {s: (c, foe) for s, c, foe in rows}
+        before, self._front = self._front, now
+        if before is None:
+            return []
+        out: list[tuple[str, Alert]] = []
+        contact = [s for s in sorted(now) if now[s][0] == me and now[s][1] and s not in before
+                   and self._front_new(s, iso)]
+        if contact:
+            seen = sum(now[s][1] for s in contact)
+            out.append(("urgent", Alert(
+                "enemy_contact", URGENT, me,
+                f"enemy divisions in {self._names(contact)} ({seen} seen), a state the last front "
+                "picture did not show (no division of either side there): a landing, a drop or a "
+                "push into an empty sector", iso, f"contact|{_ids(contact)}")))
+        # A country holding land on the line that held none there for FRONT_GONE_DAYS. The picture
+        # lists only states with a division in them, so a country's presence flickers (rehearsal 8:
+        # NOR three times in 1940); a country back after months (BEL at Antwerp in 1943, last seen
+        # in 1940) is a new front.
+        here = {c for c, _foe in now.values() if c and c != me}
+        old = {c for c, _foe in before.values() if c and c != me}
+        old |= {t for t, day in self._front_seen.items()
+                if iso and day and 0 <= _days_between(day, iso) <= FRONT_GONE_DAYS}
+        for tag in here:
+            self._front_seen[tag] = iso
+        for tag in sorted(here - old):
+            if not self._front_new(tag, iso):
+                continue
+            states = sorted(s for s, (c, _foe) in now.items() if c == tag)
+            out.append(("wake", Alert(
+                "front_opened", WAKE, me,
+                f"a new front: {tag} holds {self._names(states)} on your line, and held nothing "
+                f"on it in the last {FRONT_GONE_DAYS} days", iso, f"front|{tag}|{iso}")))
+        return out
+
+    def _front_new(self, what: object, iso: str) -> bool:
+        """Not alerted in the last FRONT_QUIET_DAYS (and remembered as alerted now)."""
+        if not iso:
+            return True         # no date yet: nothing to measure the quiet period from
+        last = self._front_said.get(what)
+        if last and abs(_days_between(last, iso)) < FRONT_QUIET_DAYS:
+            return False
+        self._front_said[what] = iso
+        return True
 
     def _event(self, f: dict[str, str], interest: set[str], stamp) -> tuple[str, Alert] | None:
         me = self.tag
