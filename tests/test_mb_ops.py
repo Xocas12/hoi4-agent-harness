@@ -268,8 +268,12 @@ def test_real_install_leaf_bodies_equal_the_baked_compile(monkeypatch, switch):
     # right before it, through the country when the marker is in a state's scope; the leaf
     # starts at ok=2 (#F4: refused orders acked ok=1 before)
     markers = len(re.findall(r'log = "LLMB\|v5\|click\|', text))
-    acked = len(re.findall(r'llmb_r1 = yes (?:\} )?log = "LLMB\|v5\|click\|', text))
+    acked = len(re.findall(r'(?:\bSOV = \{ llmb_r1 = yes \}|(?<!\{ )llmb_r1 = yes) log = "LLMB\|v5\|click\|',
+                           text))
     assert markers and acked == markers
+    # op 14's ok=1 is set on the country from inside the state scope, not on the state (#349)
+    scoped = 'SOV = { llmb_r1 = yes } log = "LLMB|v5|click|o14s195"'
+    assert (scoped in text) == (switch == "1")
     assert ('|click|o14s195"' in text) == (switch == "1")
     assert load_errors(parse(text)) == []
     checker = mod_docs.check(MOD, extra=[("common/scripted_effects/llm_bridge_mb_ops_SOV.txt", text)],
