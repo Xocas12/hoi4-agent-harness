@@ -1079,7 +1079,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                                                                   tag=tag),
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
-                          clock_hold=held.plan, clock_tool=held.tool,
+                          clock_hold=held.plan, clock_tool=held.tool, clock_peek=held.peek,
                           front_command=front_command, front_pair=front_pair)
     responder.clock_sweep = held.sweep
     if held.tool is not None:
@@ -1148,7 +1148,8 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     from . import clock as game_clock
 
     parts = _clock_parts(args, tag, person, run_dir, user, say)
-    none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None)
+    none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None,
+                           peek=None)
     if parts is None:
         say("clock: no command DLL in this session; the game runs while the model decides")
         return none
@@ -1163,11 +1164,14 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         # no hold, but the tool can pause: its pause is still lifted if this process dies
         sweeper = game_clock.ClockHold(game, f"{name}-sweep", folder, log=say)
         return SimpleNamespace(plan=None, tool=game_clock.ClockTool(game, tag, folder, log=say),
-                               sweep=sweeper.sweep, desk=lambda mark=None: None, game=game)
+                               sweep=sweeper.sweep, desk=lambda mark=None: None, game=game, peek=None)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
     plan = game_clock.ClockHold(game, f"{name}-plan", folder, mode=mode, log=say)
+    # A look made while the game is held paused lets it run for the hours it needs (#545).
+    peek = game_clock.ClockPeek(game, f"{name}-peek", folder, log=say) if mode == "pause" else None
     return SimpleNamespace(
         plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep, game=game,
+        peek=peek,
         desk=lambda mark=None: game_clock.ClockHold(game, f"{name}-desk", folder, mode=mode, log=say,
                                                     mark=mark))
 

@@ -130,6 +130,37 @@ def state_line(row: dict, me: str) -> str:
     return "; ".join(str(p) for p in parts)
 
 
+def saved_state_line(screen: dict, me: str) -> str | None:
+    """One state as the newest save has it (the ``state`` screen), for a look that could not be
+    answered live (#545). None when the screen says nothing about who holds it."""
+    if not isinstance(screen, dict) or "error" in screen or screen.get("state") is None:
+        return None
+    holder = screen.get("held_by")
+    if not holder or holder == "?":
+        return None
+    name = screen.get("name") or f"state {screen.get('state')}"
+    owner = screen.get("owner")
+    parts = [f"{name} (state {screen.get('state')}): controlled by {holder}"
+             + (f", owned by {owner}" if owner and owner not in (holder, "?") else "")]
+    split = screen.get("controlled_by")
+    if isinstance(split, dict) and len(split) > 1:
+        parts.append("provinces held: " + ", ".join(f"{who} {n}" for who, n in split.items()))
+    own, foe = screen.get("own"), screen.get("enemy_seen")
+    if isinstance(own, list) and isinstance(foe, list):
+        parts.append(f"divisions: yours {len(own)}, enemy seen {len(foe)}")
+    return "; ".join(parts)
+
+
+def saved_country_line(tag: str, screen: dict) -> str | None:
+    """A country as the newest save has it (the ``country`` screen): its plain fields."""
+    if not isinstance(screen, dict) or "error" in screen or screen.get("known") is False:
+        return None
+    bits = [f"{key} {value}" for key, value in screen.items()
+            if key not in ("view", "tag", "save_date", "save_note", "since_your_last_look", "note")
+            and isinstance(value, (str, int, float, bool)) and value not in ("", None)]
+    return f"{tag}: " + "; ".join(bits)[:400] if bits else None
+
+
 def country_line(row: dict) -> str:
     bits = [f"{row.get('tag')}: stability {row.get('stability_pct')}%, war support "
             f"{row.get('war_support_pct')}%, divisions {row.get('divisions')}"]
@@ -152,6 +183,8 @@ class Look:
     as_of: str
     live: bool
     seconds: float
+    #: Why it is not live, in the channel's words ("" when it is).
+    why: str = ""
 
 
 @dataclass
@@ -166,47 +199,92 @@ class TurnLooks:
     countries: dict[str, dict] = field(default_factory=dict)
     looks: list[Look] = field(default_factory=list)
     misses: list[str] = field(default_factory=list)
+    #: States answered from the newest save because the live look failed (#545): shown with
+    #: their as-of, never used to contradict a drafted line, and not asked for again this turn.
+    saved: dict[int, str] = field(default_factory=dict)
+
+    def _look(self, ident: str) -> dict:
+        """One look; under the clock hold's peek when the sight has one (#545)."""
+        if getattr(self.sight, "peek", None) is not None:
+            return self.sight.look(ident, fallback=self.fallback, peek=True)
+        return self.sight.look(ident, fallback=self.fallback)
 
     @property
     def seconds(self) -> float:
         return round(sum(look.seconds for look in self.looks), 2)
 
     def look_states(self, ids) -> list[int]:
-        ids = [i for i in ids if i not in self.states][:MAX_STATES]
+        ids = [i for i in ids if i not in self.states and i not in self.saved][:MAX_STATES]
         if not ids or self.sight is None:
             return []
         began = time.monotonic()
-        out = self.sight.look(", ".join(str(i) for i in ids), fallback=self.fallback)
+        out = self._look(", ".join(str(i) for i in ids))
         took = time.monotonic() - began
         rows = out.get("states") or out.get("states_live") or []
         for row in rows:
             if isinstance(row, dict) and row.get("state") is not None:
                 self.states[int(row["state"])] = row
         live = out.get("live", True) is not False and "error" not in out
+        what = f"states {', '.join(str(i) for i in ids)}"
+        if live:
+            self.looks.append(Look(what, [state_line(r, self.me) for r in rows if isinstance(r, dict)],
+                                   str(out.get("as_of") or "not live"), True, took))
+        elif rows:                          # the posts that were answered before one was not
+            self.looks.append(Look(what, [state_line(r, self.me) for r in rows if isinstance(r, dict)],
+                                   str(out.get("states_live_as_of") or "live"), True, 0.0))
         if not live:
-            self.misses.append(f"states {ids}: {out.get('why') or out.get('error')}")
-        self.looks.append(Look(f"states {', '.join(str(i) for i in ids)}",
-                               [state_line(r, self.me) for r in rows if isinstance(r, dict)],
-                               str(out.get("as_of") or out.get("states_live_as_of") or "not live"),
-                               live, took))
+            why = str(out.get("why") or out.get("error") or "no answer")
+            self.misses.append(f"states {ids}: {why}")
+            # What the newest save has for the states the game did not answer for (#545).
+            screens = out.get("screens") or ([out["screen"]] if "screen" in out else [])
+            lines = []
+            for screen in screens:
+                line = saved_state_line(screen, self.me)
+                if line and isinstance(screen, dict) and int(screen["state"]) not in self.states:
+                    self.saved[int(screen["state"])] = line
+                    lines.append(line)
+            left = [i for i in ids if i not in self.states and i not in self.saved]
+            if lines:
+                self.looks.append(Look(what, lines, str(out.get("as_of") or "the newest save (not live)"),
+                                       False, took, why))
+            if left or not (lines or rows):
+                self.looks.append(Look(f"states {', '.join(str(i) for i in left or ids)}", [],
+                                       "nothing: no live answer and nothing in the newest save",
+                                       False, 0.0 if lines else took, why))
         return [int(r["state"]) for r in rows if isinstance(r, dict) and r.get("state") is not None]
 
     def look_country(self, tag: str) -> None:
         if tag in self.countries or self.sight is None:
             return
         began = time.monotonic()
-        out = self.sight.look(tag, fallback=self.fallback)
+        out = self._look(tag)
         took = time.monotonic() - began
         row = out.get("country") if isinstance(out.get("country"), dict) else None
         live = row is not None
         self.countries[tag] = row or {}
-        if not live:
-            self.misses.append(f"{tag}: {out.get('why') or out.get('error') or out.get('note')}")
-        self.looks.append(Look(tag, [country_line(row)] if row else [], str(out.get("as_of") or "not live"),
-                               live, took))
+        if live:
+            self.looks.append(Look(tag, [country_line(row)], str(out.get("as_of") or "not live"), live, took))
+            return
+        why = str(out.get("why") or out.get("error") or out.get("note") or "no answer")
+        self.misses.append(f"{tag}: {why}")
+        line = saved_country_line(tag, out.get("screen"))
+        self.looks.append(Look(tag, [line] if line else [],
+                               str(out.get("as_of") or "not live") if line else
+                               "nothing: no live answer and nothing in the newest save",
+                               False, took, why))
 
     def before(self, texts) -> None:
         states, tags = subjects(texts, self.index, self.me)
+        if not states and not tags:
+            return
+        peeking = getattr(self.sight, "peeking", None)
+        if peeking is None:
+            self._before(states, tags)
+            return
+        with peeking("a chat turn's looks"):        # one peek for all of them (#545)
+            self._before(states, tags)
+
+    def _before(self, states, tags) -> None:
         self.look_states(states)
         for tag in tags:
             self.look_country(tag)
@@ -216,11 +294,24 @@ class TurnLooks:
         if not self.looks:
             return ""
         out = ["What the game shows now for what the conversation names (looked up for this turn):"]
+        stale = False
         for look in self.looks:
-            if look.lines:
+            if look.lines and look.live:
                 out += [f"- {line} [{look.as_of}]" for line in look.lines]
+            elif look.lines:
+                stale = True
+                out += [f"- NOT LIVE, from {look.as_of}: {line}" for line in look.lines]
             else:
-                out.append(f"- {look.what}: no live answer ({look.as_of})")
+                stale = True
+                out.append(f"- {look.what}: could not be looked at ({look.why or look.as_of}); "
+                           f"you have {look.as_of}")
+        if stale:
+            # Rehearsal 9 (#545): a look that failed left only "no live answer", and the reply
+            # was "I don't know" about a state the save of that month answered for.
+            out.append("Where a line above is not live, answer from it and say what it is as of "
+                       "(the save's date), and that you could not look just now. Where nothing "
+                       "could be looked at, say that you cannot see it at this moment and why; "
+                       "do not guess, and do not answer as if you had looked.")
         return "\n".join(out)
 
     def facts(self) -> str:
@@ -229,7 +320,7 @@ class TurnLooks:
     def log_line(self) -> str:
         if not self.looks and not self.misses:
             return "looks: none (nothing named)"
-        rows = [f"{look.what} ({'live' if look.live else 'not live'}, {look.seconds:.2f} s)"
+        rows = [f"{look.what} ({'live' if look.live else 'not live: ' + look.as_of}, {look.seconds:.2f} s)"
                 for look in self.looks]
         return f"looks ({self.seconds:.2f} s): " + "; ".join(rows) + \
             (f"; missed: {'; '.join(self.misses)}" if self.misses else "")
@@ -245,7 +336,8 @@ class TurnLooks:
         a state's control the game contradicts."""
         new: list[str] = []
         claims = list(self._claims(text))
-        unseen = [sid for sid in states_in(text, self.index) if sid not in self.states]
+        unseen = [sid for sid in states_in(text, self.index)
+                  if sid not in self.states and sid not in self.saved]
         if unseen and self.sight is not None:
             self.look_states(unseen)
             claimed = {sid for _s, sid, _k in claims}
