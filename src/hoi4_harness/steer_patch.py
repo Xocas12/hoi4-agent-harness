@@ -266,12 +266,13 @@ def full_gate(kind: str, row: int) -> str:
 
 def pick_gate(kind: str, row: int) -> str:
     """The pick gate of one entry (leading space): forbidden while the hold is on and another
-    row is picked; the picked row weighs (w + 10) x 10000, as ``only`` does."""
+    row is picked; the picked row gets 10 added, so it weighs more than 0 whatever its own weight
+    (nothing else may be taken, so no factor is needed: a factor on top of the steer gate's
+    ``only`` would pass the engine's fixed-point range, #477 review)."""
     pick, hold, row = pick_variable(kind), hold_variable(kind), int(row)
     return (f" modifier = {{ factor = 0 check_variable = {{ {hold} = 1 }} "
             f"NOT = {{ check_variable = {{ {pick} = {row} }} }} }}"
-            f" modifier = {{ add = 10 check_variable = {{ {pick} = {row} }} }}"
-            f" modifier = {{ factor = 10000 check_variable = {{ {pick} = {row} }} }}")
+            f" modifier = {{ add = 10 check_variable = {{ {pick} = {row} }} }}")
 
 
 _PICK_RE = re.escape(pick_gate("KIND", 7)).replace("KIND", "[a-z]+").replace("7", r"\d+")

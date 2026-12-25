@@ -420,8 +420,9 @@ def deliver_live(session, tag: str, order: dict, timeout_s: float = 30.0):
 
 def deliver_pick(session, tag: str, order: dict, timeout_s: float = 30.0):
     """``pick_focus`` through the mailbox (#477): one post of ``steer_patch.want_pick``. With
-    ``focus`` the game's AI may start that focus and no other (the hold); with ``release: true``
-    (or no focus) the hold goes off and the game's AI chooses again. NotReady (non-transient)
+    ``focus`` the game's AI may start that focus and no other (the hold); with ``wait: true`` the
+    hold goes on with no pick, so no focus starts until one is picked; with ``release: true`` (or
+    neither) the hold goes off and the game's AI chooses again. NotReady (non-transient)
     when the pick gate is not installed or the focus has no row in this country's table."""
     from . import steer_patch
     from .memchannel import NotReady
@@ -436,9 +437,13 @@ def deliver_pick(session, tag: str, order: dict, timeout_s: float = 30.0):
         return NotReady(f"no live op {steer_patch.PICK_OP_NAME} in {tag}'s install", transient=False)
     args = (order or {}).get("arguments") or {}
     focus = str(args.get("focus") or "").strip()
-    release = args.get("release") in (True, "yes", "true", 1) or not focus
+    yes = (True, "yes", "true", 1)
+    wait = args.get("wait") in yes and not focus
+    release = args.get("release") in yes or (not focus and not wait)
     number = steer_patch.kind_number("focus")
-    if release:
+    if wait and not release:
+        post = {"kind": number, "row": 0, "hold": 1}
+    elif release:
         post = {"kind": number, "row": 0, "hold": 0}
     else:
         if focus not in rows:

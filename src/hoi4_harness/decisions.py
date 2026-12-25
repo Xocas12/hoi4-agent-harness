@@ -15,7 +15,7 @@ the live channel, so that the game's AI, which runs the country, takes that choi
 allows it. How exact each kind is, and why, is in docs/llm-decisions.md. In short:
 
 * focus: exact. ``pick_focus`` sets the pick gate's two variables (steer_patch.pick_gate): every
-  other focus weighs 0 and the picked one (w + 10) x 10000, and a historical focus list (an AI
+  other focus weighs 0 and the picked one w + 10, and a historical focus list (an AI
   strategy plan) is switched off for the country while it holds its pick. The AI starts a focus
   the day its slot frees (rehearsal 8), so the question is asked when the current focus starts,
   a whole focus ahead. If the answer is late, the slot waits for it, as it waits for a person.
@@ -64,10 +64,36 @@ class DecisionError(ValueError):
 # --- delivery routes ------------------------------------------------------------------------------
 #
 # The decision point, the LLM call and the per-kind setting are the same whatever makes the game
-# carry the answer out. Only that last step, the route, differs per kind. A route is a callable
-# ``route(order) -> Delivered`` (baked.Delivery.deliver's shape); the order is the decision in
-# plain words (the focus id, the event option numbers, accept/refuse per country and action, the
-# factories per equipment family, the prototype option), so a route translates it, not the desk.
+# carry the answer out. Only that last step, the route, differs per kind.
+#
+# The interface. A route is a callable ``route(order: dict) -> Delivered``, one per kind
+# (``Desk(routes={kind: route})``, :func:`routes_for`). ``order`` is ``{"name": ..., "arguments":
+# {...}}``, the decision in plain words; the route translates it, the desk never does:
+#
+#   kind        name                      arguments
+#   focus       pick_focus                {"focus": "<focus id>"}  start this focus next, no other
+#                                         {"wait": true}           no focus starts until one is picked
+#                                         {"release": true}        the game's AI chooses again
+#   events      answer_events             {"events": {"<event id>": <option number, 1-based>}}
+#                                         ({"every_time": true} too: answer each firing so)
+#   diplomacy   diplomacy_steer           {"target": "<TAG>", "action": "<action>",
+#                                          "answer": "accept" | "refuse" | "clear"}
+#   production  production_target         {"equipment": "<family>", "factories": <n>}
+#                                         {"equipment": "<family>", "clear": true}
+#   prototypes  prefer_prototype_option   {"option": "<option token>"}
+#
+# The result is baked.Delivered (or anything with ``channel``, ``ok`` and ``text``):
+#
+# * ``channel == "live"``: the game acknowledged the order (the mod route: the mailbox ack;
+#   a command route: the command was posted and its ack line logged). ``ok`` False with
+#   ``guard`` True means the game's own check refused it (cost, condition).
+# * ``channel == "queued"``: accepted, not yet in the game (the channel is not ready); it will be
+#   carried when it is. The desk treats it as taken.
+# * ``channel == "plan"``, None, or a raised exception: not delivered. The desk records it; a focus
+#   pick counts as a failed answer and is asked again.
+#
+# Whether the game then did what was ordered is read back from the log, not from the ack (a
+# focus line, an event's evchoice line), as the desk already does for the mod route.
 #
 # * ``mod``: today's route, the mailbox ops and the patched weights (pick gate, event_steer,
 #   ai_strategy). Works without anything injected, so it is the route on Linux and macOS too.
@@ -393,6 +419,8 @@ class Desk:
         self.pick_day = ""
         self.focus_failures = 0
         self.released = False
+        self.synced = False             # the focus picture matches the game (a save or a line)
+        self._tail: LogTail | None = None
         self.seen_done: list[str] = []
         # events
         from .event_steer import Windows
@@ -434,13 +462,16 @@ class Desk:
         if not self.on("focus") and load_state(self.run_dir).get("focus_hold_posted"):
             got = self._deliver("focus", {"name": "pick_focus", "arguments": {"release": True}},
                                 "focus=game_ai: the hold an earlier run set is released")
-            if got is not None and getattr(got, "channel", "") != "plan":
+            # only a live ack clears it: a queued release can be lost with the queue (#477 review)
+            if got is not None and getattr(got, "channel", "") == "live" and getattr(got, "ok", False):
                 _mark_state(self.run_dir, focus_hold_posted=False)
         if self.on("focus"):
+            self._wait("the game has started")
             if self.focus_state_fn is not None and self.current is None:
                 try:
                     got = self.focus_state_fn()
                     self.current = (got[1] or None) if got else None
+                    self.synced = got is not None
                 except Exception:  # noqa: BLE001 - no save yet
                     self.current = None
             self._ask_focus("the game has started")
@@ -472,13 +503,29 @@ class Desk:
                 self._event_lines(lines)
 
     def _new_timeline(self) -> None:
-        """An earlier save was loaded, or a new game: that timeline's answers may not hold."""
+        """An earlier save was loaded, or a new game: none of that timeline's answers hold (the
+        save has its own variables), so everything is asked and sent again."""
         self.current, self.focus_day, self.pick, self.pick_day = None, "", None, ""
+        self.synced = False
+        self.released, self.focus_failures = False, 0
+        self.seen_done.clear()
         self.answers.clear()
+        self.every_time.clear()
         self.asked_events.clear()
+        self.diplo.clear()
+        self.mix.clear()
+        self.prototype_answered.clear()
         self.record("all", "the log's date went back (a save was loaded): asking again")
         if self.on("focus"):
+            self._wait("a save was loaded")
             self._ask_focus("a save was loaded")
+
+    def _wait(self, why: str) -> None:
+        """Hold the slot with no pick, so the game's AI starts nothing before the LLM answers."""
+        got = self._deliver("focus", {"name": "pick_focus", "arguments": {"wait": True}},
+                            f"no focus starts until the LLM picks one ({why})")
+        if got is not None and getattr(got, "channel", "") != "plan":
+            _mark_state(self.run_dir, focus_hold_posted=True)
 
     def _day(self) -> None:
         if not self.on("focus") or self.released:
@@ -504,7 +551,19 @@ class Desk:
     def _focus_line(self, fid: str) -> None:
         self.focus_day = self.date
         if fid == self.current:
+            self.synced = True
             return
+        if not self.synced and self.current is None:
+            # the first focus line of a run started mid-game: it was running before the desk
+            # (no save read yet), not a choice against the pick; the pick may have been made
+            # without knowing what is done, so it is asked again
+            self.synced = True
+            self.current = fid
+            self.record("focus", f"{fid} was already running", focus=fid, pick=self.pick,
+                        followed=None)
+            self._ask_focus(f"{fid} is running")
+            return
+        self.synced = True
         if self.current:
             self.seen_done.append(self.current)
         self.current = fid
@@ -883,6 +942,15 @@ class Desk:
                 q.failed(str(exc))
             return True
         self.record(q.kind, "answered", answer=answer, seconds=took)
+        # the log moved on during the call: catch up first, so the pick's day is today's
+        # (an old date would make the next lines read as the pick not starting, #477 review)
+        if self._tail is not None:
+            try:
+                lines = self._tail.read()
+            except OSError:
+                lines = []
+            if lines:
+                self.feed(lines)
         for kind, order, note, value in orders:
             got = self._deliver(kind, order, note)
             if got is None or getattr(got, "channel", "") == "plan":
@@ -895,6 +963,7 @@ class Desk:
     def _took(self, kind: str, value) -> None:
         if kind == "focus":
             self.pick, self.pick_day, self.focus_failures = value, self.date, 0
+            self.released = False       # a hold is on again: watch it (#477 review)
             _mark_state(self.run_dir, focus_hold_posted=True)
             if self.on("events"):
                 self.expect_events()
@@ -925,6 +994,8 @@ class Desk:
     # --- the thread ---------------------------------------------------------------------------
 
     def start(self, tail: LogTail | None = None, poll_s: float = 0.5) -> Desk:
+        self._tail = tail
+
         def run() -> None:
             try:
                 self.begin()

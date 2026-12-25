@@ -117,7 +117,7 @@ def test_477_the_pick_gate_holds_every_other_focus_at_0_and_weighs_the_pick_as_o
     # the LLM picks f_b, which the game's AI weighs 0: only f_b can be taken
     vm.set(ger, sp.pick_variable("focus"), rows["f_b"])
     vm.set(ger, sp.hold_variable("focus"), 1)
-    assert {f: weight(vm, ger, b) for f, b in blocks.items()} == {"f_a": 0, "f_b": 100000, "f_c": 0}
+    assert {f: weight(vm, ger, b) for f, b in blocks.items()} == {"f_a": 0, "f_b": 10, "f_c": 0}
     # a want of a path (only on f_a) does not beat the hold
     vm.set(ger, sp.variable("focus", rows["f_a"]), sp.step_number("only"))
     assert weight(vm, ger, blocks["f_a"]) == 0
@@ -251,6 +251,8 @@ def test_477_pick_focus_posts_the_row_and_the_hold_and_release_clears_both(tmp_p
     assert got.ok == 1 and s.posts[-1] == (sp.PICK_OP_NAME, {"kind": 1, "row": 12, "hold": 1})
     s.deliver_order("GER", {"name": "pick_focus", "arguments": {"release": True}})
     assert s.posts[-1] == (sp.PICK_OP_NAME, {"kind": 1, "row": 0, "hold": 0})
+    s.deliver_order("GER", {"name": "pick_focus", "arguments": {"wait": True}})
+    assert s.posts[-1] == (sp.PICK_OP_NAME, {"kind": 1, "row": 0, "hold": 1})      # nothing starts
     refused = s.deliver_order("GER", {"name": "pick_focus", "arguments": {"focus": "zz"}})
     assert isinstance(refused, memchannel.NotReady) and not refused.transient
     old = FakeSession(tmp_path / "old", {"f_a": 11}, ops=(sp.OP_NAME,))
@@ -357,6 +359,64 @@ def test_477_game_ai_asks_nothing_and_only_releases_a_hold_an_earlier_run_left(t
     desk2.begin()
     assert delivered2 == [{"name": "pick_focus", "arguments": {"release": True}}] and asked2 == []
     assert decisions.load_state(tmp_path)["focus_hold_posted"] is False
+
+
+def test_477_review_the_slot_waits_from_the_start_and_a_pick_after_a_release_is_watched(tmp_path):
+    desk, asked, delivered = make_desk(tmp_path, [None, None, None, {"focus": "b"}, None],
+                                       settings="all=game_ai,focus=llm")
+    desk.begin()
+    assert delivered[0] == {"name": "pick_focus", "arguments": {"wait": True}}   # before any answer
+    assert decisions.load_state(tmp_path)["focus_hold_posted"] is True
+    for _ in range(3):
+        desk.step()
+    assert desk.released and delivered[-1] == {"name": "pick_focus", "arguments": {"release": True}}
+    desk.feed([line("1936-01-02", "focus|tag=GER|id=a")])          # the game's AI starts a
+    desk.step()                                                     # the LLM answers again: b
+    assert desk.pick == "b" and desk.released is False              # the hold is on: watched again
+    desk.feed([line(f"1936-01-{d:02d}", "focus|tag=GER|id=a") for d in range(3, 31)]
+              + [line(f"1936-02-0{d}", "state|tag=GER") for d in range(1, 6)])
+    assert any(r["what"] == "pick not started" for r in _rows(tmp_path))
+    assert "focus" in desk.pending()
+
+
+def test_477_review_a_loaded_save_forgets_every_answer_of_the_other_timeline(tmp_path):
+    desk, _, delivered = make_desk(tmp_path, [], settings="all=game_ai,focus=llm,production=llm")
+    desk.feed([line("1937-03-02", "focus|tag=GER|id=a")])
+    desk.seen_done.append("b")
+    desk.mix, desk.released, desk.focus_failures = {"fighter": 5}, True, 3
+    desk.diplo[("SOV", "x")] = "accept"
+    desk.feed([line("1936-06-01", "state|tag=GER")])
+    assert desk.seen_done == [] and desk.mix == {} and desk.diplo == {}
+    assert desk.released is False and desk.focus_failures == 0
+    assert delivered[-1] == {"name": "pick_focus", "arguments": {"wait": True}}
+
+
+def test_477_review_a_focus_running_at_start_is_not_a_choice_against_the_pick(tmp_path):
+    desk, _, _ = make_desk(tmp_path, [{"focus": "c"}], settings="all=game_ai,focus=llm")
+    desk.begin()
+    desk.step()                                         # picked with nothing known: c
+    desk.feed([line("1936-05-02", "focus|tag=GER|id=a")])
+    row = [r for r in _rows(tmp_path) if r.get("focus") == "a"][0]
+    assert row["what"] == "a was already running" and row["followed"] is None
+    assert "focus" in desk.pending()                    # asked again, now knowing a
+
+
+def test_477_review_the_pick_day_is_read_after_the_call_and_a_queued_release_keeps_the_mark(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("", encoding="utf-8")
+    desk, _, _ = make_desk(tmp_path, [{"focus": "b"}], settings="all=game_ai,focus=llm")
+    desk._tail = decisions.LogTail(log)
+    desk.feed([line("1936-01-02", "focus|tag=GER|id=a")])
+    log.write_text("\n".join(line(f"1936-01-{d:02d}", "state|tag=GER") for d in range(3, 9)) + "\n",
+                   encoding="utf-8")                   # the game ran on during the call
+    desk.step()
+    assert desk.pick == "b" and desk.pick_day == "1936-01-08"
+    decisions._mark_state(tmp_path, focus_hold_posted=True)
+    d2 = decisions.Desk("GER", decisions.parse("all=game_ai"), ask=lambda p: None,
+                        deliver=lambda o: SimpleNamespace(channel="queued", ok=True, text=""),
+                        run_dir=tmp_path)
+    d2.begin()
+    assert decisions.load_state(tmp_path)["focus_hold_posted"] is True       # tried again next run
 
 
 class FakeEvents:

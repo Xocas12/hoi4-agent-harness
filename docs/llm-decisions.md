@@ -33,18 +33,18 @@ and for each focus started or event taken whether it was the LLM's choice: `foll
 
 ## Focus: exact
 
-**The pick gate.** Every focus copy (steer_patch, the same copies as the weights) gets three
+**The pick gate.** Every focus copy (steer_patch, the same copies as the weights) gets two
 modifiers after the five-modifier gate, on two country variables:
 
 ```
 modifier = { factor = 0 check_variable = { llmb_xh_focus = 1 } NOT = { check_variable = { llmb_x_focus = <row> } } }
 modifier = { add = 10 check_variable = { llmb_x_focus = <row> } }
-modifier = { factor = 10000 check_variable = { llmb_x_focus = <row> } }
 ```
 
 With the hold (`llmb_xh_focus = 1`) every focus but the picked row weighs 0, whatever the plan's
-flags, a path's wants or the game's own modifiers say. The picked one weighs (w + 10) x 10000. The
-game still checks its prerequisites, `available` and cost when it starts, as for a click. With
+flags, a path's wants or the game's own modifiers say. The picked one weighs w + 10, more than 0
+whatever its own weight. There is no factor: one on top of a path's `only` (x 10000) would pass
+the engine's number range. The game still checks its prerequisites, `available` and cost when it starts, as for a click. With
 the hold on and no pick, no focus can start: the slot waits for the LLM as it would for a person
 deciding. With both variables unset (focus=game_ai) the modifiers are off and the weight is the
 game's own.
@@ -67,7 +67,14 @@ removed with its other copies, and never written to the game install.
 
 **The op.** `steer_patch.want_pick` (a0 kind, a1 row, a2 hold) is one leaf that copies the cells
 into the two variables, with no per-country table. The order `pick_focus {focus}` posts it;
-`pick_focus {release: true}` posts row 0, hold 0, and the game's AI chooses again.
+`pick_focus {wait: true}` posts row 0, hold 1: no focus starts until one is picked (posted at
+start and after a save is loaded, before the first question). `pick_focus {release: true}` posts
+row 0, hold 0, and the game's AI chooses again.
+
+**Not gated.** A focus steer_patch leaves alone keeps its own weight while the hold is on: a
+single-value `ai_will_do = N`, a row past the table's limit, a file it skips. If the pick cannot
+start (its `available` fails) or the slot waits, the game's AI can take one of those. A live run
+should list any such focus that starts (decisions.jsonl: started, not the LLM's pick).
 
 **When it asks.** The focus line (`LLMB|v5|focus`, daily, only while a focus is in progress)
 says when a focus starts. In rehearsal 8 the AI started the next focus the day after the last
@@ -75,7 +82,9 @@ ended, so the desk asks for the next focus when the current one starts: a whole 
 or more) ahead. It also asks at start and whenever a whole day passes with no focus line. A pick
 the game has not started 3 days after the slot emptied is asked again (its own conditions fail).
 After 3 failed answers in a row the hold is released and the game's AI picks. With
-focus=game_ai, a hold an earlier run left in the save is released once at start.
+focus=game_ai, a hold an earlier run left in the save is released at start; the run's mark is
+cleared only on a live ack, so a release that never reached the game is tried again next run.
+After a save is loaded every answer of the other timeline is forgotten and asked again.
 
 ## Events: exact when answered ahead
 
