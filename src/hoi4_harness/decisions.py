@@ -23,8 +23,10 @@ allows it. How exact each kind is, and why, is in docs/llm-decisions.md. In shor
   others, event_steer). The AI answers on the hour an event opens (213 of 218 windows in the
   rehearsal 8 logs), so the LLM answers ahead: announced chains, events a focus fires, events
   answered "every time". An event nobody could expect falls to the game's AI.
-* diplomacy, production, prototypes: steered, not exact (an ai_strategy or a weight the engine
-  weighs with its own; rehearsal 8 saw production minimums not held). See the doc.
+* prototypes: exact once a reward rolls, not seen in a game yet (#554): the reward's split copy
+  that carries only the picked option is the one that can roll (projects_raids.reward_split).
+* diplomacy, production: steered, not exact (an ai_strategy or a weight the engine weighs with
+  its own; rehearsal 8 saw production minimums not held). See the doc.
 
 Nothing here touches the console or the screen: the variables are set through the mailbox ops,
 as every live order is.
@@ -1052,8 +1054,10 @@ class Desk:
         listed = "\n".join(f"- reward {reward}: options {', '.join(options)}"
                            for reward, options in pending.items())
         prompt = ("DECISION: prototype rewards. When one of your special projects rolls one of "
-                  "these rewards, the game's AI picks the option: 1.20 gives an option no weight "
-                  "the harness can steer (#547), so your choice is recorded, not enforced.\n" + listed
+                  "these rewards at the end of a prototype iteration, it can only come with the "
+                  "option you pick here (not yet verified in a game). The game still decides when "
+                  "and whether the reward rolls; a reward that already rolled is not changed.\n"
+                  + listed
                   + "\nYour special projects:\n" + _cut(json.dumps(view, default=str), VIEW_CHARS)
                   + "\n\nAnswer with the JSON object {\"options\": {\"<reward>\": \"<option>\"}, "
                     "\"why\": \"...\"}.")
@@ -1065,8 +1069,9 @@ class Desk:
             orders = []
             for reward, option in table.items():
                 if reward in pending and str(option) in pending[reward]:
+                    # reward:option: two rewards can offer the same option token (#554)
                     orders.append(("prototypes", {"name": "prefer_prototype_option",
-                                                  "arguments": {"option": str(option)}},
+                                                  "arguments": {"option": f"{reward}:{option}"}},
                                    f"{reward}: {option}", str(reward)))
             return orders
 
@@ -1081,6 +1086,21 @@ class Desk:
             self._seq += 1
             self._queued[key] = self._seq
             self._queue.put(Question(PRIORITY[kind], self._seq, kind, key, prompt, handle, failed))
+        # The clock stops where the question arises, not when its turn comes (#481). A question
+        # the hourly budget keeps waiting does not hold the game meanwhile.
+        if self.clock_hold is not None and self._budget_ok():
+            self._early_hold(f"decision: {kind}")
+
+    def _early_hold(self, why: str | None) -> None:
+        """``why``: hold the clock early for a question; None: let an early hold go again."""
+        hold = self.clock_hold
+        try:
+            if why is not None:
+                hold.begin(why, early=True)
+            elif hasattr(hold, "drop_early"):
+                hold.drop_early()
+        except Exception as exc:  # noqa: BLE001 - the question is asked with or without the hold
+            self._log(f"decisions {self.tag}: early clock hold: {type(exc).__name__}: {exc}")
 
     def pending(self) -> list[str]:
         with self._lock:
@@ -1094,11 +1114,15 @@ class Desk:
     def step(self) -> bool:
         """Ask one question. False when none waits, or the hourly budget is spent."""
         if not self._budget_ok():
+            if self.clock_hold is not None:
+                self._early_hold(None)
             return False
         while True:
             try:
                 q: Question = self._queue.get_nowait()
             except queue.Empty:
+                if self.clock_hold is not None:
+                    self._early_hold(None)      # the question it was for was dropped
                 return False
             with self._lock:
                 if self._queued.get(q.key) != q.seq:
@@ -1121,6 +1145,9 @@ class Desk:
         try:
             return self._answer(q, prompt)
         finally:
+            if self.pending() and self._budget_ok():
+                # another question waits: the clock is kept for it, not let run in between
+                self._early_hold("decision: the next question")
             hold.end()
 
     def _answer(self, q: Question, prompt: str) -> bool:

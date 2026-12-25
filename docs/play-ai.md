@@ -139,6 +139,51 @@ paused when a hold begins (the pause at load, a menu) is left paused, so an unat
 has to be started once: `python scripts/cmdpost.py ... clock resume`, or a country's `game_clock`.
 Each country's `timeline.jsonl` has a `clock_hold` row for every begin, apply and end.
 
+**Where a hold lands.** The pause is posted from the place the harness first sees the reason for a
+decision (the log line that wakes a plan job, the question that reaches the decision desk), before
+anything is written or queued, in one message to the DLL. The decision that follows takes that
+hold over; one that nothing takes over within a minute is let go. What that gives, measured in the
+rig on 25 December (speed 5, 1940):
+
+| | rehearsal 9 | now |
+|---|---|---|
+| reason seen to pause acknowledged | not recorded | 63 ms median, 125 ms at the 90th percentile |
+| reason seen to the game saying it stands | 714 ms median, 2.6 s at the 90th percentile | 172 ms median |
+| game hours from a state changing hands to the hold | 10 median, 40 at the 90th percentile (82 holds) | 1 to 2 (4 holds) |
+
+So the clause is in wall time: the pause is acknowledged within 150 ms of the reason being seen
+(90th percentile), and the game stands about 110 ms after that (the game runs a command a few
+frames after it takes it; nothing outside the game shortens that). In game hours that is within
+1 at speeds 1 to 3 (a game hour is 309 ms or more), 1 to 2 at speed 4 (186 ms) and 2 to 6 at speed
+5, which is unpaced (9 to 22 game hours a second, 45 to 110 ms an hour). A session that needs the
+hour at any price runs at speed 3.
+
+Two things are outside that clause, and the rows show both:
+
+- A reason seen while the orders of the decision before are going out (`step: carry`). The game
+  is then running at speed 1 so the mod can take those orders, one an hour. It stays at speed 1
+  until they are in and is paused again without going back to its own speed in between; in
+  rehearsal 9 it ran at full speed there, 413 ms at the median.
+- The hours a live look costs under the hold (a peek: #545).
+
+A pause whose acknowledgement does not come in time (frames stalled for longer than the 5 s the
+clock waits) is not known to have stopped a running game: the game may have been paused by its own
+load. Until the late acknowledgement is in, the hold folder's record says only that a post is
+pending; nobody resumes on it and no new hold begins over it. The process that posted settles it
+on its next hold or sweep: the post paused the game (the record becomes an ordinary one, with the
+speed to put back) or it did not (the record goes, and the game's own pause is left alone).
+
+Every hold row names its hold (`hold: ger-plan`, `ger-desk`), and a hold that could not be taken
+is a row too (`step: refused`, with the reason and the milliseconds it took to fail). The `wake`
+row's `hour` is read before the pause is posted, so it is the trigger's hour and not the hold's.
+`plan_start` and `decided` carry `hour`, the newest hour stamp in `game.log` once the log stands
+still, so the two can be compared: in rehearsal 9 their `date` came from the last tick and
+differed in 122 of 233 cycles while the game had not moved. A `begin` row carries `early`,
+`pre_ms`, `post_ms` and `held_ms` (to just before the post, to its acknowledgement, to the game
+saying it stands). `python scripts/clock_hold_check.py <run>/<tag>/timeline.jsonl <logs>/game.log
+--max-lag 3 --max-post-ms 150 --min-live 0.7` prints all of it for a session and exits 1 when a
+limit is not met.
+
 While the game is paused the live channel answers "game paused": the mod reads its mailbox on the
 game's hourly tick. So during a paused hold a `look view=now` falls back to the newest save, and
 orders go out when the hold lets the clock run again. `--clock-hold slow` keeps live looks
