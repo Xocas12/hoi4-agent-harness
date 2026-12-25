@@ -311,7 +311,7 @@ def test_the_state_survives_a_restart(game):
 def test_without_a_save_the_log_sections_stand_and_the_others_say_why(game):
     (game["saves"] / "autosave.hoi4").unlink()
     world, _ = build(game)
-    assert "PP 42" in read(game, "you/now.md")
+    assert "political power 42" in read(game, "you/now.md")
     assert WF.NO_SAVE in read(game, "you/army.md") and WF.NO_SAVE in read(game, "world/wars.md")
     index = read(game, "INDEX.md")
     assert "no save read yet" in index and "you/army.md | " in index and "save not yet" in index

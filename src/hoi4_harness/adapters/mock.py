@@ -802,7 +802,7 @@ class MockAdapter(GameAdapter):
     def _do_hire_advisor(self, call: ActionCall) -> ActionResult:
         cost = 150.0
         if self.state.political_power < cost:
-            return self._fail(call, f"Needs {cost} PP, have {self.state.political_power:.0f}.")
+            return self._fail(call, f"Needs {cost} political power, have {self.state.political_power:.0f}.")
         self.state.political_power -= cost
         self._advisor_pp_bonus += 0.15
         return self._ok(call, f"Hired {call.arguments['advisor_id']}.", pp_left=self.state.political_power)

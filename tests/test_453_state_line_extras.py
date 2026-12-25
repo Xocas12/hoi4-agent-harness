@@ -27,7 +27,7 @@ def _state(tmp_path, line: str):
 
 
 def _top(state) -> str:
-    return next(line for line in render_full(state).splitlines() if line.startswith("PP "))
+    return next(line for line in render_full(state).splitlines() if line.startswith("political power "))
 
 
 def test_453_the_state_line_prints_the_six_fields_from_documented_variables():
@@ -60,7 +60,7 @@ def test_453_the_reader_maps_them_to_the_game_state(tmp_path):
 def test_453_an_older_line_leaves_them_unread_and_an_unexpanded_token_is_unknown(tmp_path):
     old = _state(tmp_path, BASE)
     assert old.pp_growth is None and old.manpower_deploying is None and old.ws_bombing is None
-    assert _top(old) == "PP 120 | stability 72% | war support 64% | manpower 1,234,000"
+    assert _top(old) == "political power 120 | stability 72% | war support 64% | manpower 1,234,000"
     broken = _state(tmp_path, BASE + "|ppg=[?llmb_ppg]|dep_k=2000")
     assert "pp_growth" in broken.unknown_fields
     top = _top(broken)
@@ -70,6 +70,7 @@ def test_453_an_older_line_leaves_them_unread_and_an_unexpanded_token_is_unknown
 
 def test_453_the_brief_shows_the_gain_the_maluses_and_the_manpower(tmp_path):
     top = _top(_state(tmp_path, BASE + EXTRA))
-    assert top == ("PP 120 (gain +1.85/day) | stability 72% | war support 64% (lost to bombing -3%, "
+    assert top == ("political power 120 (gain +1.85/day) | stability 72% | war support 64% "
+                   "(lost to bombing -3%, "
                    "convoys sunk -1%) | manpower 1,234,000 (45,500 in training/deployment; "
                    "2,150,500 in the army)")

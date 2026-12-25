@@ -143,9 +143,22 @@ def collect(run: Path, tag: str) -> dict:
     ran_applied: dict[str, list[str]] = {}   # "delivered live" in a plan turn's report: a fallback
     refused: list[tuple[str, str]] = [("start", _cut(r)) for r in baked.get("refused") or []]
     replans = []
+    goals: list[tuple[str, str]] = []        # how its goals changed (#510), oldest first
     for row in timeline:
         kind, date = row.get("kind"), str(row.get("date") or "?")
-        if kind == "plan_start":
+        if kind in ("goal_review", "goals_changed"):
+            source = ("review " + ", ".join(map(str, row.get("reviews") or []))
+                      if kind == "goal_review" else "planning turn")
+            text = f"{source}: {row.get('decision') or '?'}"
+            if row.get("decision") in ("change", "drop"):
+                text += "; goals now: " + ("; ".join(map(str, row.get("goals") or [])) or "(none)")
+            if row.get("why"):
+                text += f"; why: {_cut(row.get('why'), 300)}"
+            goals.append((date, text))
+        elif kind == "goal_review_set":
+            goals.append((date, f"scheduled review {row.get('review')} ({row.get('trigger')})"
+                                + (f": {_cut(row.get('note'), 200)}" if row.get("note") else "")))
+        elif kind == "plan_start":
             replans.append((date, [_cut(r, 200) for r in row.get("reasons") or []][:6]))
         elif kind == "applied":
             for item in row.get("applied") or []:
@@ -204,7 +217,8 @@ def collect(run: Path, tag: str) -> dict:
     return {"tag": tag, "summary": _cut(plan.get("summary"), 1500), "rules": rules[:MAX_RULES],
             "replans": replans[-MAX_REPLANS:], "deliveries": deliveries[-MAX_DELIVERIES:],
             "refused": refused[-MAX_REFUSED:], "chat": chat[-MAX_CHAT:],
-            "held": held_lines[-MAX_HELD:],
+            "held": held_lines[-MAX_HELD:], "goals": goals[-MAX_REPLANS:],
+            "goals_at_end": [str(g) for g in plan.get("goals") or []],
             "dates": (min(dates), max(dates)) if dates else None}
 
 
@@ -231,6 +245,10 @@ def prompt(notes: dict, person: str | None) -> str:
         seen = (f"ran {rule['first']}" + (f" .. {rule['last']}" if rule["last"] != rule["first"] else "")
                 if rule.get("first") else "no dated record of it running")
         lines.append(f"- {rule['id']}: when {rule['when'] or '?'}; why: {rule['why'] or '?'}; {seen}")
+    lines += ["", "## Your goals at the end"]
+    lines += [f"- {g}" for g in notes.get("goals_at_end") or []] or ["(none)"]
+    lines += ["", "## How your goals changed: the reviews you scheduled and their outcomes"]
+    lines += [f"- {date}: {text}" for date, text in notes.get("goals") or []] or ["(no review, no change)"]
     lines += ["", "## When you re-planned, and what made you"]
     lines += [f"- {date}: " + "; ".join(reasons)
               for date, reasons in notes.get("replans") or []] or ["(never)"]
