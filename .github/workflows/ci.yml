@@ -20,6 +20,28 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev,maps]"
       - run: ruff check src tests
+      # A display, so the platform layer's X11 tests run against a real server (#471), and a
+      # window manager for the calls that need one. The other real-kernel tests of the layer
+      # (/proc, the launch shim, another process's memory) need nothing installed.
+      - name: display for the X11 tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb openbox
+      - run: xvfb-run -a pytest -q
+
+  # The suite on macOS (#472): one Python version, no matrix. The runner has no game, so the
+  # install-gated tests skip, as they do on Linux.
+  test-macos:
+    name: tests (macOS, py3.12)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,maps]"
+      - run: ruff check src tests
       - run: pytest -q
 
   agent-smoke:
