@@ -110,7 +110,8 @@ def _front_orders() -> tuple[str, ...]:
 
         return (*ALL_ORDERS, "clear")
     except Exception:  # noqa: BLE001 - the v1 list when the domain module is not importable
-        return ("push", "exploit", "attack", "careful", "probe", "hold", "reserve", "invade", "clear")
+        return ("push", "exploit", "attack", "careful", "probe", "hold", "reserve", "invade",
+                "withdraw", "thin", "reinforce", "clear")
 
 
 #: Every front order the plan path compiles (exploit and careful too: #349), and clear.

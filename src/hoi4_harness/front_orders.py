@@ -62,7 +62,22 @@ CONCENTRATION: dict[str, tuple[int, int]] = {
 RESERVE_RATIO = 0.1
 #: Invade: the AI's naval invasion planner aims at the flagged (coastal, enemy) state.
 INVADE = ("ordertype = invasion execution_type = rush execute_order = yes", 200)
-ALL_ORDERS = (*ORDERS, "reserve", "invade")
+#: Allocation orders (#530): they change how many divisions the AI keeps on a stretch, where the
+#: orders above change what the stretch does. order -> (front_control fields or None, the
+#: front_unit_request value, concentration target weight, concentration front factor).
+#: ``withdraw`` asks for fewer divisions (a negative request: ai_strategy/_documentation.md:318
+#: "increasing/decreasing unit requests"; vanilla ENG.txt and CHI.txt use -40 to -100) and turns
+#: the attack off, so the AI's allocator takes divisions off the stretch; ``reinforce`` asks for
+#: more and ``thin`` for somewhat fewer; neither sets a front_control, so the AI's own plan
+#: decides what the stretch does. A state carries one order: a posture already standing there
+#: asks for divisions itself, so front_intent leaves it in place rather than replace it with
+#: ``reinforce``.
+ALLOCATION: dict[str, tuple[str | None, int, int, int]] = {
+    "withdraw": ("execution_type = careful execute_order = no manual_attack = no", -100, -150, -100),
+    "thin": (None, -50, 0, 0),
+    "reinforce": (None, 150, 0, 0),
+}
+ALL_ORDERS = (*ORDERS, "reserve", "invade", *ALLOCATION)
 FLAG = "llmb_front_{order}"
 #: The same order set on a state the orderer's enemy holds (see the module docstring).
 FOE_FLAG = "llmb_front_{order}_foe"
@@ -129,6 +144,23 @@ def strategies() -> str:
         "}",
         "",
     ]
+    for order, (control, request, target, front) in ALLOCATION.items():
+        trig = state_trigger(order)
+        out += [
+            f"llmb_front_{order} = {{",
+            f"\tenable = {{ llm_bridge_is_harness = yes {_any_flagged(order)} }}",
+            f"\tabort = {{ OR = {{ llm_bridge_is_harness = no NOT = {{ {_any_flagged(order)} }} }} }}",
+        ]
+        if control:
+            out.append(f"\tai_strategy = {{ type = front_control state_trigger = {{ {trig} }} "
+                       f"ratio = 0 priority = {PRIORITY} ordertype = front {control} }}")
+        out += [
+            f"\tai_strategy = {{ type = front_unit_request state_trigger = {{ {trig} }} "
+            f"value = {request} }}",
+            *_concentration(trig, target, front),
+            "}",
+            "",
+        ]
     out += _reflex_block()
     return "\n".join(out)
 
@@ -475,6 +507,11 @@ LEVERS: list[dict] = [
     {"lever": "react within the hour to a lost state", "reach": "script",
      "how": "front_reflex: on_state_control_changed + llm_bridge_front_hourly",
      "doc": "common/on_actions/_documentation.md:69", "evidence": "overnight S7/S11 measure it"},
+    {"lever": "take divisions off a stretch, or shift them between fronts", "reach": "script",
+     "how": "set_front_order withdraw / thin / reinforce -> front_unit_request -100 / -50 / +150 "
+            "(front_intent pull_back and move, #530); with the command DLL the divisions are "
+            "ordered directly as well (micro/tactical.py), at most 10 an in-game hour",
+     "doc": "common/ai_strategy/_documentation.md:317-334", "evidence": "unmeasured live"},
     {"lever": "draw a front line for an army (assign_army_front)", "reach": "click",
      "how": "sovereign mode only (auto_fronts.py, adapters/armies.py): the mouse, visible input",
      "doc": "no script effect", "evidence": "click path built; not run live in a person's game"},

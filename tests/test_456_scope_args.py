@@ -119,8 +119,8 @@ def test_456_off_writes_the_per_id_tree(monkeypatch):
 
 def test_456_with_the_switch_ops_13_and_14_are_one_leaf_per_other_argument(monkeypatch):
     off, _grids, _on_ops, on = _both(monkeypatch)
-    assert on.count("var:llmb_mb_a0 = {") == 9 + 2                  # front orders + buildings
-    assert on.count("if = { limit = { check_variable = { llmb_mb_a0 > 0 } }") == 9 + 2
+    assert on.count("var:llmb_mb_a0 = {") == 12 + 2                 # front orders + buildings
+    assert on.count("if = { limit = { check_variable = { llmb_mb_a0 > 0 } }") == 12 + 2
     assert 'log = "LLMB|v5|click|o13|a0=[?ROOT.llmb_mb_a0]"' in on
     assert 'log = "LLMB|v5|click|o14|a0=[?ROOT.llmb_mb_a0]"' in on
     assert "[?llmb_mb_a" not in on
@@ -173,7 +173,7 @@ def test_456_every_post_runs_the_per_id_body_synthetic(monkeypatch):
     _off, grids, on_ops, on = _both(monkeypatch)
     checked, bad = scope_walk("GER", on, grids, on_ops)
     assert bad == [], bad[:2]
-    assert checked == 4 * 9 + 4 * 2
+    assert checked == 4 * 12 + 4 * 2
 
 
 def test_456_the_walk_detects_a_wrong_scope(monkeypatch):

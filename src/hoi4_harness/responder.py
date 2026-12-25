@@ -497,7 +497,8 @@ class Responder:
                  speak_deadline_s: float = SPEAK_DEADLINE_S, initiative: Initiative | None = None,
                  threaded: bool = True, live: bool = False, log: Callable[[str], None] | None = None,
                  clock: Callable[[], float] = time.time, perception=None, talk: str | None = None,
-                 clock_hold=None, clock_tool=None):
+                 clock_hold=None, clock_tool=None,
+                 front_command: Callable[[dict], object] | None = None):
         self.tag = tag.upper()
         #: clock.ClockHold (#481): the game clock is held while a plan job decides, when the
         #: harness owns the clock and the command DLL is attached. None: the clock is never touched.
@@ -661,6 +662,19 @@ class Responder:
             from . import watch as watch_mod
 
             self.watch = watch_mod.WatchList(self.run_dir, resolve=self.live_sight.resolve)
+        #: The front intents (#530): the model's hold / attack / pull back / reserve / move, kept
+        #: in <run_dir>/front_intents.json. ``front_command`` is the command route of the
+        #: ``fronts`` kind (micro/tactical.command_route); without it the intents steer the
+        #: game's AI through set_front_order only.
+        self.fronts = None
+        self._fronts_thread: threading.Thread | None = None
+        if live:
+            from . import front_intent
+
+            self.fronts = front_intent.FrontDesk(
+                self.tag, self.run_dir, deliver=self.delivery.deliver, command=front_command,
+                divisions=self._own_divisions, layer=self._map_layer,
+                standing=self._front_standing, now=self._front_now, log=self._log)
         if look is not None or self.live_sight is not None:
             screens = look
 
@@ -685,6 +699,7 @@ class Responder:
         self.chat_host.controls_fn = self.plan_host.controls_fn = self._controls     # #516
         if self.clock_tool is not None:                                              # #481
             self.chat_host.clock_fn = self.plan_host.clock_fn = self.clock_tool.call
+        self.plan_host.fronts = self.fronts
         self.servers: list = []
         configs: dict[str, Path | None] = {"chat": None, "plan": None}
         if mcp:
@@ -1152,6 +1167,80 @@ class Responder:
         self._push(f"{self.tag}: " + "; ".join(report)[:400], "plan", audience="spectate")
         return report
 
+    # --- the front intents (#530) ---------------------------------------------------------------
+
+    #: A save older than this many game hours does not say where the divisions stand now
+    #: (micro/assist.py FRESH_DAYS, the same hazard): no unit orders from it.
+    FRONT_SAVE_HOURS = 240
+
+    def _own_divisions(self) -> list | None:
+        """The own divisions of the newest save the sight has read; None before the first, and
+        when that save is more than FRONT_SAVE_HOURS behind the game."""
+        from . import watch as watch_mod
+
+        own = getattr(self.sight, "own", None) if getattr(self, "sight", None) is not None else None
+        observer = getattr(own, "observer", None)
+        if observer is None:
+            return None
+        pic = observer.picture(own._state())
+        if pic is None:
+            return None
+        saved, now = watch_mod.game_hour(pic.date), self._front_now()[1]
+        if saved is None or now is None or now - saved > self.FRONT_SAVE_HOURS:
+            return None
+        return list(pic.own)
+
+    def _map_layer(self):
+        own = getattr(self.sight, "own", None) if getattr(self, "sight", None) is not None else None
+        return getattr(own, "layer", None)
+
+    def _front_standing(self) -> dict[str, str]:
+        """The plan's front orders, state -> order (the intents' own are the desk's to know)."""
+        out: dict[str, str] = {}
+        for rule in (getattr(self, "plan", None) or {}).get("rules") or []:
+            for order in (rule.get("do") or []) if isinstance(rule, dict) else []:
+                args = order.get("arguments") if isinstance(order, dict) else None
+                if (isinstance(args, dict) and order.get("name") == "set_front_order"
+                        and str(args.get("state", "")).isdigit()):
+                    out[str(args["state"])] = str(args.get("order"))
+        return {k: v for k, v in out.items() if v != "clear"}
+
+    def _front_now(self) -> tuple[str | None, int | None]:
+        """``(date, hour)``: the hour from game.log's newest stamp. With a log and no stamp in
+        its tail the hour is not known (None), never the day's midnight: the controller's caps
+        are counted per hour."""
+        from . import watch as watch_mod
+
+        log = self._game_log()
+        date = self._order_date()
+        if log:
+            return date, watch_mod.log_hour(log)
+        return date, watch_mod.game_hour(date)
+
+    def fronts_tick(self) -> threading.Thread | None:
+        """The tactical controller's pass, on a side thread (it may read a new save): one at a
+        time, and only while an intent has unit orders owed."""
+        fronts = getattr(self, "fronts", None)
+        if fronts is None or not fronts.controller.available() or not fronts.owed():
+            return None
+        last = getattr(self, "_fronts_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                rows = fronts.tick()
+                posted = sum(1 for r in rows if str(r.get("what", "")).startswith("posted"))
+                if posted:
+                    self._log(f"responder {self.tag}: front intents: {posted} unit order(s) posted")
+            except Exception as exc:  # noqa: BLE001 - the controller must never kill its thread
+                self._log(f"responder {self.tag}: front intents: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"fronts-{self.tag}")
+        self._fronts_thread = thread
+        thread.start()
+        return thread
+
     # --- the watch list (#496) ------------------------------------------------------------------
 
     def watch_tick(self, wait: bool = False) -> threading.Thread | None:
@@ -1410,6 +1499,9 @@ class Responder:
             war = world_news.label_tags(war, names, self.tag) + "\n" + world_news.NAMES_RULE
         if world:
             shown.append(war)
+        fronts = getattr(self, "fronts", None)
+        if fronts is not None and role == "plan" and fronts.book.standing():
+            parts.append(fronts.listing())        # the intents in force (#530), so none is re-given
         if tree is not None:
             try:
                 self._tree_seen[role] = tree.read_point()
@@ -3443,6 +3535,10 @@ class Responder:
             self.watch_tick()
         except Exception as exc:  # noqa: BLE001 - the watch list must never stop the tick
             self._log(f"responder {self.tag}: watch: {type(exc).__name__}: {exc}")
+        try:
+            self.fronts_tick()
+        except Exception as exc:  # noqa: BLE001 - the front intents must never stop the tick
+            self._log(f"responder {self.tag}: front intents: {type(exc).__name__}: {exc}")
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,

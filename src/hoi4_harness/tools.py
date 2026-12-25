@@ -229,7 +229,7 @@ def order_schema(kind: str) -> dict:
 #: What the model is told about a kind while the live channel is on (#349).
 LIVE_NOTES = {
     "set_front_order": " Orders: push, exploit, attack, careful, probe, hold, reserve, invade, "
-                       "clear; the state by id or name.",
+                       "withdraw, thin, reinforce, clear; the state by id or name.",
     "steer_production": " id takes a category (infantry, armor, fighter, ...) or an equipment "
                         "archetype (infantry_equipment_1 means infantry).",
     "set_ai_directive": " While the game runs, weight is ignored: the directive has the mod's "
@@ -592,6 +592,17 @@ GAME_CLOCK = ToolSpec(
      "required": ["action"], "additionalProperties": False})
 
 
+def _front_intent_spec() -> ToolSpec:
+    from . import front_intent
+
+    return ToolSpec(front_intent.TOOL["name"], front_intent.TOOL["description"],
+                    front_intent.TOOL["parameters"])
+
+
+#: The front intent tool (#530): hold, attack, pull back, reserve, move N divisions.
+FRONT_INTENT = _front_intent_spec()
+
+
 CHECK_ORDER = ToolSpec(
     "check_order",
     "Check one order without staging it: {name, arguments}. Returns accepted (with its political "
@@ -608,8 +619,8 @@ def order_specs(tag: str, live: bool = False, clock: bool = False) -> list[ToolS
     configured, so game_clock is offered (never when a person owns the clock, #481)."""
     from . import goal_review, live_routes, surface_ops
 
-    specs = (_meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS] + ([WATCH] if live else [])
-             + ([GAME_CLOCK] if clock else []))
+    specs = (_meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS]
+             + ([WATCH, FRONT_INTENT] if live else []) + ([GAME_CLOCK] if clock else []))
     for kind in kinds():
         if live and not live_routes.is_live(kind):
             continue
@@ -685,6 +696,8 @@ class ToolHost:
         self.look_fn = look_fn
         #: watch.WatchList (#496), when the live channel is configured.
         self.watch = watch
+        #: front_intent.FrontDesk (#530), when the live channel is configured.
+        self.fronts = None
         self.say_fn = say_fn
         self.condition_fn = condition_fn if condition_fn is not None else _baked_condition
         self.live = live
@@ -741,11 +754,11 @@ class ToolHost:
         name = strip_tool_prefix(name)
         handlers = {"add_rule": self._add_rule, "drop_rule": self._drop_rule, "plan": self._plan,
                     "look": self._look, "say": self._say, "check_order": self._check_order,
-                    "watch": self._watch}
+                    "watch": self._watch, "front_intent": self._front_intent}
         if name in handlers:
             # checked against the schema without the live enum, so a hidden kind is refused by
             # compile_order with its reason, not by a bare "not one of"
-            meta = {s.name: s for s in _meta_specs(self.tag) + [CHECK_ORDER, WATCH]}
+            meta = {s.name: s for s in _meta_specs(self.tag) + [CHECK_ORDER, WATCH, FRONT_INTENT]}
             errors = check(args, meta[name].parameters)
             if errors:
                 return Outcome(f"{name} refused: " + "; ".join(errors)
@@ -981,6 +994,14 @@ class ToolHost:
         if len(text) > self.look_chars:
             text = text[:self.look_chars] + "\n... (cut)"
         return Outcome(text, is_error)
+
+    def _front_intent(self, args: dict) -> Outcome:
+        if self.fronts is None:
+            return Outcome("front_intent needs the live channel (play-ai --live-channel); without "
+                           "it use set_front_order in a rule: the plan carries it at the next "
+                           "launch", True)
+        ok, text = self.fronts.call(args)
+        return Outcome(text if ok else f"front_intent refused: {text}", not ok)
 
     def _watch(self, args: dict) -> Outcome:
         if self.watch is None:
