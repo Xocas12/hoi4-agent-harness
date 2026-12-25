@@ -189,7 +189,8 @@ def test_361_rebuild_min_interval(tmp_path, monkeypatch):
         now[0] += 40
         ger.tick()
     assert ger.chat_session.months == [] and ger.quick_session.months == []
-    assert len(ger.plan_session.months) == 10            # the plan session still rebuilds
+    # #423: nor the plan and speak sessions: a game month is a real minute at speed 5
+    assert ger.plan_session.months == [] and ger.speak_session.months == []
     now[0] += responder_mod.REBUILD_MIN_S
     news.next()
     ger.tick()

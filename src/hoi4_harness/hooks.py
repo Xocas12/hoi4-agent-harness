@@ -44,6 +44,7 @@ PLUGINS: tuple[str, ...] = (
     "air_navy",
     "espionage",
     "faction_detail",
+    "politics_live",       # the occupation law files a plan's set_occupation_law needs (#416)
     "game_rules_info",
     "leader_info",
     "projects_raids",

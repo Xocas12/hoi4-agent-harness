@@ -7,10 +7,12 @@ script a human's click runs, and nothing else:
 
 * the item's guard clauses, in order, each its own ``if``: the first that fails is logged
   ``LLMB|v5|act|tag=<TAG>|item=<id>|ok=0|fail=<clause label>`` and nothing is charged or run;
-* when every clause holds, the cost the game charges for the click (political power,
-  command power; a cost the item's own effect takes is left to the effect), then the item's
-  ``action`` (``activate_decision``, the button's click effect), then
-  ``LLMB|v5|act|...|ok=1``;
+* when every clause holds, the item's ``action`` (``activate_decision``, the button's click
+  effect), then ``LLMB|v5|act|...|ok=1``. The cost is charged once, by whoever the screen's click
+  leaves it to: ``activate_(targeted_)decision`` charges a decision's ``cost`` itself (seen live
+  in rehearsal 8, #428), a custom cost is taken by the decision's own effect, and a button's
+  click effect takes what it costs. The ``cost`` clause (``has_political_power``) and the
+  ``custom_cost_trigger`` are in the guard, so a press the screen would block is never charged;
 * for a ``fire_only_once`` decision or one with a cooldown (``activate_*`` ignores both, and no
   trigger tests either), the harness records its own takes in country flags and adds the clause
   that tests them;
@@ -35,11 +37,10 @@ Live layout (the 12 MB op-file budget of docs/live-channel.md stays untouched):
   ``llmb_mb_tables_<TAG>.json`` so an order's item id encodes to its row. Run it after
   ``mb_ops.install_live``, which writes that file.
 
-Unverified live (the game is never launched here): that ``activate_decision`` and
-``activate_targeted_decision`` run the complete effect without charging the cost themselves (the
-effects documentation says nothing about cost; ``modcontext/execute.py`` made the same
-assumption), that ``activate_targeted_decision`` takes ``target = var:<TAG>.llmb_sf_target``, and
-that temp variables keep their value inside ``for_each_scope_loop``.
+Unverified live (the game is never launched here): that ``activate_targeted_decision`` charges
+its cost the way ``activate_decision`` does (rehearsal 8 saw only the latter), that it takes
+``target = var:<TAG>.llmb_sf_target``, and that temp variables keep their value inside
+``for_each_scope_loop``.
 """
 
 from __future__ import annotations
@@ -311,8 +312,20 @@ def _test(script: str, scope: str, tag: str, tgt: str | None, in_row: bool) -> s
     return f"AND = {{ {script} }}"
 
 
+#: Kinds whose action is ``activate_decision`` / ``activate_targeted_decision``. Those effects
+#: charge the decision's ``cost`` themselves, as the click on the screen does: rehearsal 8 pressed
+#: GER's war_building_slot (cost 50) at 50.14 political power and the country was at -49.15 the
+#: next day, once from the press's own ``add_political_power = -50`` and once from the effect
+#: (#428). A custom cost is paid by the decision's own complete_effect, which the effect runs.
+GAME_CHARGES = frozenset({"decision", "targeted_decision"})
+
+
 def _charge(item: SurfaceItem) -> list[str]:
-    """What the game charges for the click; a cost the effect itself takes is left to it."""
+    """What the press must charge on top of the action: nothing for a decision (the activate effect
+    charges its cost, see :data:`GAME_CHARGES`); for a button, the cost the screen names that its
+    click effect does not take itself."""
+    if item.kind in GAME_CHARGES:
+        return []
     out = []
     if item.cost.political_power > 0 and "political power" not in item.cost.paid_by_effect:
         out.append(f"add_political_power = -{item.cost.political_power:g}")

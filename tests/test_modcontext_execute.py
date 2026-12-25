@@ -38,8 +38,7 @@ def test_a_decision_is_taken_under_its_own_conditions_and_cost(tmp_path, index):
     assert lines(channel, take("swe_cheap")) == [
         "eval_effect SWE = { if = { limit = { tag = SWE has_country_flag = swe_open has_war = no "
         "OR = { is_in_faction = no num_of_factories > 5 } has_political_power > 24.99 "
-        "NOT = { has_decision = swe_cheap } } activate_decision = swe_cheap "
-        "add_political_power = -25 } }"]
+        "NOT = { has_decision = swe_cheap } } activate_decision = swe_cheap } }"]
 
 
 def test_a_free_decision_charges_nothing(tmp_path, index):
@@ -57,7 +56,7 @@ def test_a_targeted_decision_checks_its_target_trigger_in_the_countrys_scope(tmp
     assert line == (
         "eval_effect SWE = { if = { limit = { has_war = no is_ally_with = ROOT "
         "has_political_power > 9.99 } activate_targeted_decision = "
-        "{ target = FIN decision = swe_aid } add_political_power = -10 } }")
+        "{ target = FIN decision = swe_aid } } }")
     (line,) = lines(channel, take("swe_from_reader", target="FIN"))
     assert line == (
         "eval_effect SWE = { if = { limit = { FIN = { is_ally_with = ROOT } } "

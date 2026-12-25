@@ -890,6 +890,13 @@ def _write_live_files(mod_dir: Path, tag: str, index, plan: dict | None) -> list
     except Exception:  # noqa: BLE001 - without them those two ops refuse in the game
         files = {}
     try:
+        from . import politics_live
+
+        # the occupation laws' ai_will_do read the default the live op stores (#416)
+        files.update(politics_live.occupation_files(index))
+    except Exception as exc:  # noqa: BLE001 - the op still sets the default and clears overrides
+        _logger.warning("occupation law files not written: %s: %s", type(exc).__name__, exc)
+    try:
         from . import peace
 
         # the peace op's leaf calls llmb_<TAG>_peace_live: written with every op file (wave 2d)
@@ -900,7 +907,10 @@ def _write_live_files(mod_dir: Path, tag: str, index, plan: dict | None) -> list
         path = mod_dir / rel
         if path.exists():
             head = path.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0]
-            if head.startswith(_hooks.PATCHED) and f"tag={tag.upper()}" not in head:
+            # another country's patch stays; the shared occupation laws (tag=ALL, the same for
+            # every country) are rewritten, so a game patch or a new term reaches them (#416)
+            shared = head == _hooks.patched_header("politics_live", "ALL").rstrip("\n")
+            if head.startswith(_hooks.PATCHED) and f"tag={tag.upper()}" not in head and not shared:
                 continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -2935,7 +2945,9 @@ class GameSight:
             try:
                 from . import tools
 
-                tools.write_views(tree.out, self.lookup, list(TREE_VIEWS))
+                last = getattr(tree, "last", None)
+                tools.write_views(tree.out, self.lookup, list(TREE_VIEWS),
+                                  asof=str(getattr(last, "date", "") or ""))
             except Exception as exc:  # noqa: BLE001
                 self.tree_error = f"views: {type(exc).__name__}: {exc}"
         self._write_factions()

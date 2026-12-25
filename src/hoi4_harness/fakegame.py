@@ -1483,6 +1483,13 @@ class FakeGame:
                 if self.faction is None or self.faction_leader:
                     raise ScriptError("leave_faction: not a member of a faction")
                 self.faction = None
+            elif key == "set_occupation_law_where_available" and scope.get("state") is None \
+                    and scope.get("country_tag") is None:
+                # the default, and every override below it cleared (effects_documentation.md, 1.20;
+                # the fake treats every law as available as the default)
+                self.occupation_law = str(entry.value)
+                self.occupation_overrides.clear()
+                self.state_occupation_laws.clear()
             elif key == "set_occupation_law":
                 law = str(entry.value)
                 tag = scope.get("country_tag")
