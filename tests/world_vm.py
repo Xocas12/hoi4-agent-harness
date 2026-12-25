@@ -36,6 +36,10 @@ class C:
     naps: set[str] = field(default_factory=set)
     wars: set[str] = field(default_factory=set)
     neighbours: set[str] = field(default_factory=set)
+    #: The ruling party and its ideology as the game's loc objects print them (GetRulingParty,
+    #: GetRulingIdeology).
+    party: str = ""
+    ideology: str = ""
 
 
 @dataclass(eq=False)
@@ -223,6 +227,8 @@ class World:
             who, what = m.group(1), m.group(2)
             if what == "GetTag" and who in ctx and ctx[who] is not None:
                 return ctx[who].tag
+            if what in ("GetRulingParty", "GetRulingIdeology") and who in ctx and ctx[who] is not None:
+                return ctx[who].party if what == "GetRulingParty" else ctx[who].ideology
             self.unknown.append(f"loc {m.group(0)}")
             return m.group(0)
         return re.sub(r"\[(\w+)\.(\w+)\]", repl, text)
@@ -317,6 +323,9 @@ class World:
             return any(self._all(self._enter(ctx, c), value) for c in list(self.countries.values()))
         if key == "any_neighbor_country":
             return any(self._all(self._enter(ctx, self.countries[t]), value) for t in sorted(this.neighbours)
+                       if t in self.countries)
+        if key == "any_enemy_country":
+            return any(self._all(self._enter(ctx, self.countries[t]), value) for t in sorted(this.wars)
                        if t in self.countries)
         if key == "any_state":
             return any(self._all(self._enter(ctx, s), value) for s in self.states.values())

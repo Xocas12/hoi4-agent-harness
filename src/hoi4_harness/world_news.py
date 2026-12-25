@@ -50,6 +50,12 @@ Finland had aged out after 180 days though it was still in force. So:
 * the rule no longer tells the model to deny what it was counted in "+N more", and a chat turn
   can pull every kept item about the countries the person named (``asked_about``).
 
+Parity wave 4a (C:/dev/hoi4-parity-audit.md D7, P9): two world-wide ``diplo`` kinds.
+``k=war`` is every war pair no harness country is in or at war with (third countries answering a
+call to arms were unseen: on_declare_war fires for the declarer only); it goes to the war ledger,
+not this section. ``k=government`` is a ruling party changing anywhere, with the new party's name
+and ideology: it replaces evt 38's nameless item, which covered only neighbours and enemies.
+
 Fog: every line read here is something every player sees: a World News window, a declaration of
 war, a faction join, a government falling. No foreign number is read.
 """
@@ -397,7 +403,8 @@ def parse(line: str, me: str, events=None) -> list[Item]:
 
     Read here: ``declare`` (the war ledger also reads it), ``evt`` kinds 1, 2, 21, 23, 24, 25 (as
     the ledger's: ``kind`` "war"/"map", left out of the section), 34/35 (peace conference), 36 (a
-    nuke) and 38 (ruling party), every ``event`` line, and the ``diplo`` lines."""
+    nuke) and 38 (ruling party), every ``event`` line, and the ``diplo`` lines, among them the
+    world-wide ``war`` (a ledger kind) and ``government`` ones (``_world_line``)."""
     m = _KIND.search(line or "")
     if not m:
         return []
@@ -419,6 +426,8 @@ def parse(line: str, me: str, events=None) -> list[Item]:
         ident = f.get("id", "")
         item = event_item(ident, n, a, me, events, day) if ident and a else None
         return [item] if item else []
+    if kind == "diplo" and f.get("k") in WORLD_DIPLO:
+        return _world_line(f, a, me, day)
     if kind == "diplo":
         what = DIPLO.get(f.get("k", ""))
         if what is None or not a or f.get("for", me).upper() != me:
@@ -486,6 +495,45 @@ def parse(line: str, me: str, events=None) -> list[Item]:
     return []
 
 
+#: The world-wide ``diplo`` kinds (llm_bridge_world_on_actions.txt, parity wave 4a), read by
+#: ``_world_line`` rather than through DIPLO.
+WORLD_DIPLO = frozenset({"war", "government"})
+#: The words a government item that names the new party ends its party with (``_world_line``): such
+#: an item replaces the bare evt 38 one of the same country and day (``WorldNews._add``).
+GOV_NAMED = " now governs"
+
+
+def _world_line(f: dict[str, str], a: str, me: str, day: str) -> list[Item]:
+    """The two world-wide ``diplo`` kinds (llm_bridge_world_on_actions.txt, parity D7 and P9).
+
+    ``k=war``: a war pair no harness country is in or at war with (on_war_relation_added, the
+    complement of evt kind 21), the attacker's side first. It is the war ledger's (Wars between
+    other countries), so it is an item of a ledger kind under evt 21's key: one item per pair
+    whichever of the two lines printed it.
+
+    ``k=government``: a ruling party changed anywhere (on_ruling_party_change), with the new
+    party and its ideology as the game names them. Same key as evt 38's item (the harness country,
+    its neighbours and enemies), which names no party: this one replaces it."""
+    if f.get("for", me).upper() != me or not a or f.get("on", "1") == "0":
+        return []
+    if f["k"] == "war":
+        b = f.get("other", "").upper()
+        if not b or b == a:
+            return []
+        from .war_ledger import WAR_SIDES
+
+        return [Item(day, "war", WAR_SIDES.format(a=a, b=b), R_WAR_MAJOR if _major(a, b) else R_FACTION,
+                     f"evt|21|{a}|{b}", (a, b))]
+    party, ideology = f.get("party", ""), f.get("ideology", "")
+    rank = R_TREATY if _major(a) else R_GOVERNMENT
+    if not party:
+        text = f"{_who(a, me)} changed {'your' if a == me else 'its'} ruling party (a new government)"
+    else:
+        text = (f"{'you' if a == me else a} changed {'your' if a == me else 'its'} ruling party: "
+                f"{party}{f' ({ideology})' if ideology else ''}{GOV_NAMED}")
+    return [Item(day, "government", text, rank, f"gov|{a}|{day}", (a,))]
+
+
 def note_text(line: str, me: str, events=None) -> str | None:
     """The news note (baked.GameNews) of the lines this module reads that the old reader did not:
     other countries' event windows, a ruling party changing, a ``diplo`` line. None otherwise."""
@@ -499,6 +547,11 @@ def note_text(line: str, me: str, events=None) -> str | None:
         return None                     # the old reader's (baked._WAR_KINDS, peace.py)
     if items[0].ally:
         return None                     # a pact between allies is no news (#396 ally=1)
+    if m["k"] == "diplo" and _fields(m["rest"]).get("k") in WORLD_DIPLO:
+        # The world-wide lines (parity D7, P9) are the ledger's and the World news section's;
+        # as speak notes every war pair and party change anywhere would crowd out the country's
+        # own. evt 38 keeps the note for the harness country, its neighbours and enemies.
+        return None
     return items[0].text
 
 
@@ -857,6 +910,11 @@ class WorldNews:
                 self._rewind(item.day)
             self.day = max(self.day, item.day)
         known = self.items.get(item.key)
+        if (known is not None and item.kind == known.kind == "government"
+                and item.text.endswith(GOV_NAMED) and not known.text.endswith(GOV_NAMED)):
+            # The world line names the party; evt 38's item of the same change does not.
+            self.items[item.key] = item
+            return True
         if known is not None and item.state:
             # A relation's new state replaces the old one; the same state again is no news.
             if known.text == item.text:
