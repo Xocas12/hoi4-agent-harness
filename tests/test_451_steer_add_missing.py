@@ -1,6 +1,8 @@
 """#451: every focus and every event option can be steered. A focus without ``ai_will_do`` and an
-option without ``ai_chance`` get a block that weighs the game's default weight (1, documented in
-the install) plus steer_patch's gate, so the unsteered game weighs them as before and a want moves
+option without ``ai_chance`` get a block that weighs the game's default weight (1, inferred from
+the install's special-project documentation of the same blocks; the fake VM's weigher assumes it
+too, so these tests pin the insertion and the gate arithmetic, and only live test 8 can show the
+engine agrees) plus steer_patch's gate, so the unsteered game weighs them as before and a want moves
 them like any other row; on in the live install, event_steer's compose and the plan copies, for
 every file of the playset, mods included."""
 

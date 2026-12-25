@@ -44,8 +44,9 @@ ai_will_do = { factor = 1 <the gate> }      # a focus
 ai_chance = { factor = 1 <the gate> }       # an event option
 ```
 
-1 is the default the install documents for both blocks (`steer_patch.DEFAULT_WEIGHT`, sources
-below). With the variable unset every gate modifier is off, so the weight is 1, as it was without
+1 is inferred, not documented for focuses or events: the install documents a default of 1 for the
+same two blocks only where special projects use them (`steer_patch.DEFAULT_WEIGHT`, sources
+below). Until live test 8 passes this is the one unverified assumption the unsteered game rests on. With the variable unset every gate modifier is off, so the weight is 1, as it was without
 the block, and the game's own AI chooses as before for every country; a want moves it as on any
 other row (`more` 110, `only` 110000). `KindSpec.add_missing` is on for `focus` and `event` and off
 for the other kinds, where an entry without its block is still listed with `steerable = False`

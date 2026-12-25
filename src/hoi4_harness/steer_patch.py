@@ -90,17 +90,19 @@ class KindSpec:
     #: ``<block> = { factor = <the game's default weight>`` (:data:`DEFAULT_WEIGHT`).
     missing: str = ""
     #: Write ``missing`` into an entry without a weight block, so the entry is steerable too. On
-    #: for focuses and event options (#451), whose default weight the install documents; off for
-    #: the other kinds, where such an entry is listed with ``steerable = False``.
+    #: for focuses and event options (#451), whose default weight is taken as 1
+    #: (:data:`DEFAULT_WEIGHT`, inferred, unverified live); off for the other kinds, where such an
+    #: entry is listed with ``steerable = False``.
     add_missing: bool = False
 
 
-#: The weight the game gives an entry without its weight block. The install documents it for
-#: the weight blocks it describes and says nothing else about it: an ``ai_chance`` on an option
-#: "defaults to 1" (common/special_projects/special_projects_documentation.md:322) and an
-#: ``ai_will_do`` "Default value is 1" (common/special_projects/projects/documentation.md:143).
-#: The added block is ``factor = 1`` with the gate, which weighs 1 while no want is set: the
-#: game's AI weighs the entry as it did without the block (docs/steer-patch.md, #451).
+#: The weight the game is taken to give an entry without its weight block. INFERRED: no install
+#: file documents it for focuses or events. The install documents 1 for the same two blocks
+#: where special projects use them: an option's ``ai_chance`` "defaults to 1"
+#: (common/special_projects/special_projects_documentation.md:322) and an ``ai_will_do``
+#: "Default value is 1" (common/special_projects/projects/documentation.md:143). The added block
+#: is ``factor = 1`` with the gate, which weighs 1 while no want is set; whether the engine weighs
+#: a block-less focus or option 1 too is live test 8 in docs/steer-patch.md (#451).
 DEFAULT_WEIGHT = 1
 
 KIND_SPECS: dict[str, KindSpec] = {
@@ -318,7 +320,7 @@ def _verdict(kind: str, doc: _Doc, entry: _Entry) -> tuple[str, list[int], bool]
     if spec.missing and spec.add_missing:
         return "", [entry.close], False
     return (f"it has no {spec.block}: steer_patch adds one only for focuses and event options, whose "
-            "default weight the install documents"), [], False
+            "default weight is taken as 1"), [], False
 
 
 def read_text(path: Path) -> str:

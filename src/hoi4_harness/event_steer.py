@@ -743,12 +743,12 @@ def ai_default(event: Event) -> str:
         if not found:
             weights.append(1.0)
             continue
-        written = True
         a, b = found[0]
         base = doc.value(a + 1, b, "base") or doc.value(a + 1, b, "factor")
         conditional = conditional or "modifier" in option.whole[a:b]
         try:
             weights.append(float(base) if base is not None else 1.0)
+            written = True
         except ValueError:
             weights.append(None)
     known = [(w, i + 1) for i, w in enumerate(weights) if w is not None]
