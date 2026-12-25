@@ -241,12 +241,16 @@ def _own_takes(item: SurfaceItem, tag: str) -> tuple[list[tuple[str, str, str]],
     if item.kind not in ("decision", "targeted_decision"):
         return [], []
     scope = "target" if item.kind == "targeted_decision" else "ROOT"
+    # a state target keeps its records as state flags: has_country_flag in a state is "Invalid
+    # scope" (KaiserreduX's state-targeted integration decisions, the mod atlas's checks, #591);
+    # vanilla sets state flags with days the same way (CHI_decisions.txt, INS.txt)
+    kind = "state" if scope == "target" and extra.get("target_kind") == "state" else "country"
     who = _flag_id(f"{tag}_{item.id}")
     clauses, records = [], []
     if extra.get("fire_only_once"):
         flag = f"llmb_sf_once_{who}"
-        clauses.append(("fire_only_once", f"NOT = {{ has_country_flag = {flag} }}", scope))
-        records.append((f"set_country_flag = {flag}", scope))
+        clauses.append(("fire_only_once", f"NOT = {{ has_{kind}_flag = {flag} }}", scope))
+        records.append((f"set_{kind}_flag = {flag}", scope))
     days = int(extra.get("days_re_enable") or 0)
     if item.kind == "targeted_decision":
         # activate_targeted_decision cannot activate one that is active (effects documentation);
@@ -256,8 +260,8 @@ def _own_takes(item: SurfaceItem, tag: str) -> tuple[list[tuple[str, str, str]],
         days += int(extra.get("days_remove") or 0)
     if days > 0:
         flag = f"llmb_sf_busy_{who}"
-        clauses.append(("cooldown", f"NOT = {{ has_country_flag = {flag} }}", scope))
-        records.append((f"set_country_flag = {{ flag = {flag} days = {days} value = 1 }}", scope))
+        clauses.append(("cooldown", f"NOT = {{ has_{kind}_flag = {flag} }}", scope))
+        records.append((f"set_{kind}_flag = {{ flag = {flag} days = {days} value = 1 }}", scope))
     return clauses, records
 
 

@@ -462,8 +462,9 @@ def build_layout(catalog, tag: str) -> Layout:
         raw = {s for _l, s in _common_group_clauses(pressable)}
         entries: list[Entry] = []
         parent = layout.groups[group]["shown_by"]
-        blind = clauses[1] or (group.startswith("category:")
-                               and (layout.groups.get(parent) or {}).get("unchecked"))
+        blind = (clauses[1] or (group.startswith("category:")
+                                and (layout.groups.get(parent) or {}).get("unchecked"))
+                 or _elsewhere(catalog, group))
         if blind:
             # The window's own visibility cannot be read outside its screen: nothing in it is
             # probed (a clause with FROM would run unset in on_weekly and could hold).
@@ -500,6 +501,25 @@ def build_layout(catalog, tag: str) -> Layout:
                                          binding, kind,
                                          kind == "var" and bool(_SIMPLE_VAR.match(binding))))
     return layout
+
+
+def _elsewhere(catalog, group: str) -> str | None:
+    """Why a scripted GUI's conditions cannot be probed from the country: its window is drawn for
+    a selected state or country or a map icon (``context_type``), so its ``visible`` and its
+    buttons' triggers run in that scope. KaiserreduX's ``ganus_warlord_window``
+    (selected_state_context) tests ``is_claimed_by`` and ``has_state_flag``, which the probe ran in
+    the country's scope (the mod atlas's checks, #591)."""
+    from .modcontext.gui import PLAYER_CONTEXTS
+
+    try:
+        gui = catalog.ctx.guis().get(group)
+    except Exception:  # noqa: BLE001
+        return None
+    context = getattr(gui, "context", None)
+    if gui is None or context in PLAYER_CONTEXTS or context is None:
+        return None
+    return (f"its window is drawn for a selected state or country or a map icon ({context}), "
+            "so its conditions run in that scope")
 
 
 def _shown_by(catalog, group: str) -> str | None:

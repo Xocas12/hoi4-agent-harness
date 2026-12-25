@@ -51,6 +51,13 @@ scripted_gui = {
 	SWE_state_map_gui = {
 		context_type = selected_state_context
 		window_name = "SWE_state_map_window"
+		visible = {
+			is_capital = no
+			ROOT = { original_tag = SWE }
+		}
+		triggers = {
+			swe_mark_click_enabled = { NOT = { has_state_flag = SWE_marked } }
+		}
 		effects = {
 			swe_mark_click = { set_state_flag = SWE_marked }
 		}

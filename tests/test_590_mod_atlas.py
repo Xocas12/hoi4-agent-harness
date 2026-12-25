@@ -94,8 +94,9 @@ def test_590_coverage_adds_up_to_the_definitions(atlas):
     assert cov["windows"]["decision_category"]["total"] == defs["decision_category"] == 1
     for kind, row in items.items():
         assert row["pressable"] + row["steered"] + row["read_only"] + row["refused"] == row["total"], kind
-    assert items["gui_button"] == {"total": 5, "readable": 5, "pressable": 4, "steered": 0,
+    assert items["gui_button"] == {"total": 5, "readable": 4, "pressable": 4, "steered": 0,
                                    "read_only": 0, "refused": 1}
+    assert items["targeted_decision"]["total"] == defs["targeted_decision"] == 1
     assert items["mission"]["refused"] == 1
     assert cov["windows"]["scripted_gui"]["total"] == defs["scripted_gui"] == 3
     assert cov["definitions"]["scripted_gui"] > 3          # the whole playset, vanilla included
@@ -133,7 +134,7 @@ def test_590_scope_check_reads_the_playset_definitions():
 def test_590_every_press_has_balanced_braces_and_no_harness_finding(atlas):
     res = static_checks(atlas, ["SWE"])
     pressable = [e for e in atlas.entries() if e.verdict == "pressable"]
-    assert res.pressed == len(pressable) == 7
+    assert res.pressed == len(pressable) == 8
     assert res.unbalanced == [] and res.failed == [] and res.harness == []
     own = dict(res.mod_own)
     assert "wrong in every scope" in own["SWE:decision:SWE_broken_trial"]
@@ -165,9 +166,32 @@ def test_590_mod_atlas_command_writes_the_pages_coverage_and_checks(tmp_path, ca
     assert "4 screens" in capsys.readouterr().out
     md = (out / "atlas.md").read_text(encoding="utf-8")
     assert md.startswith("# Mod atlas: Minigame Test Mod")
-    assert "| gui_button | 5 | 5 | 4 | 0 | 0 | 1 |" in md
+    assert "| gui_button | 5 | 4 | 4 | 0 | 0 | 1 |" in md
     assert "## The Investigation (`SWE_investigation_gui`)" in md
     data = json.loads((out / "atlas.json").read_text(encoding="utf-8"))
     assert data["coverage"]["items"]["gui_button"]["total"] == 5
-    assert data["checks"]["pressed"] == 7 and data["checks"]["harness"] == []
-    assert "Press scripts generated: 7" in (out / "checks.md").read_text(encoding="utf-8")
+    assert data["checks"]["pressed"] == 8 and data["checks"]["harness"] == []
+    assert "Press scripts generated: 8" in (out / "checks.md").read_text(encoding="utf-8")
+
+
+def test_590_a_state_target_keeps_the_harness_takes_as_state_flags(atlas):
+    """KaiserreduX's state-targeted fire_only_once decisions (ARG_Integrate_Uruguay and 83 more)
+    got ``has_country_flag`` / ``set_country_flag`` in the state's scope from the press."""
+    item = _entries(atlas)["targeted_decision:SWE_seize_the_archive"].item
+    press = surface_ops.press_script(atlas.cat, item, "SWE", target="1")
+    assert "1 = { NOT = { has_state_flag = llmb_sf_once_SWE_SWE_seize_the_archive } }" in press
+    assert "1 = { set_state_flag = llmb_sf_once_SWE_SWE_seize_the_archive }" in press
+    assert "country_flag" not in press
+    assert C.check(f"p = {{ {press} }}", definitions=True) == []
+
+
+def test_590_a_window_drawn_for_a_selected_state_is_not_probed_from_the_country(atlas):
+    """KaiserreduX's ganus_warlord_window (selected_state_context) tests is_claimed_by and
+    has_state_flag; the probe ran them in the country's scope."""
+    layout = P.build_layout(atlas.cat, "SWE")
+    key = "gui_button:SWE_state_map_gui.swe_mark_click"
+    assert "selected_state_context" in layout.unprobed[key]
+    text = P.probe_script(atlas.cat, "SWE", layout)
+    assert "is_capital = no ROOT" not in text and "SWE_marked" not in text
+    win = atlas.window("SWE_state_map_gui")
+    assert not win.readable and "selected_state_context" in win.read_why

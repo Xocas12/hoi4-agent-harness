@@ -198,8 +198,41 @@ class Atlas:
             return False
         return True
 
+    def _prefetch(self) -> None:
+        """Read every name, .gui container and raw localisation string the pages need in one pass
+        each: the catalog reads them per window, and a big mod's localisation is hundreds of
+        files (KaiserreduX took over 15 minutes window by window)."""
+        from .catalog import _IDENT
+
+        guis = [g for g in self.ctx.guis().values() if self._keep(g.source)]
+        inlays = [w for w in self.cat.inlays().values() if self._keep(w.source)]
+        decisions = [d for d in self.ctx.decisions().values() if self._keep(d.source)]
+        boxes: set[str] = set()
+        for gui in guis:
+            boxes |= {n for n in [gui.window, *self.cat._lists(gui.id)] if n}
+        boxes |= {w.window for w in inlays if w.window}
+        found = self.cat.containers(boxes)
+        texts = {t for box in found.values() for _e, t in box.texts if _IDENT.match(t) and "[" not in t}
+        cats = {d.category for d in decisions}
+        self.cat._raw_loc(texts | cats | {f"{c}_desc" for c in cats})
+        keys = set(texts) | cats | {f"{c}_desc" for c in cats}
+        for gui in guis:
+            keys |= {gui.id, f"{gui.id}_desc", gui.window or ""}
+            for button in gui.buttons.values():
+                keys |= {f"{gui.id}.{button.key}", f"{gui.id}.{button.key}_desc", button.element}
+        for d in decisions:
+            keys |= {d.id, f"{d.id}_desc", d.category}
+        for w in inlays:
+            keys |= {w.id, *(f"{w.id}.{b}" for b in w.buttons), *w.buttons}
+        keys |= set(self.ctx.balances())
+        self.ctx.names(keys - {""})
+
     def windows(self) -> list[Window]:
         if self._windows is None:
+            try:
+                self._prefetch()
+            except Exception as exc:  # noqa: BLE001 - only speed is lost
+                self.errors.append(f"prefetch: {type(exc).__name__}: {exc}")
             out: list[Window] = []
             for build in (self._gui_windows, self._category_windows, self._inlay_windows,
                           self._bop_windows, self._palettes, self._diplomacy):
@@ -207,8 +240,36 @@ class Atlas:
                     out += build()
                 except Exception as exc:  # noqa: BLE001 - one broken part must not hide the rest
                     self.errors.append(f"{build.__name__}: {type(exc).__name__}: {exc}")
+            try:
+                self._name_entries(out)
+            except Exception as exc:  # noqa: BLE001 - the ids stand
+                self.errors.append(f"names: {type(exc).__name__}: {exc}")
             self._windows = out
         return self._windows
+
+    @staticmethod
+    def _sorted(items: list[SurfaceItem]) -> list[SurfaceItem]:
+        from .catalog import KINDS as CATALOG_KINDS
+
+        order = {k: i for i, k in enumerate(CATALOG_KINDS)}
+        return sorted(items, key=lambda it: (order.get(it.kind, 99), it.group, it.id))
+
+    def _name_entries(self, out: list[Window]) -> None:
+        """Names every entry in one pass over the localisation (``catalog.labelled`` per window
+        reads every file again for each window's new keys)."""
+        keys = {k for w in out for e in w.entries
+                for k in (e.item.id, f"{e.item.id}_desc", e.item.group, e.item.element or "")}
+        self.ctx.names(keys - {""})
+        guis = self.ctx.guis()
+        for w in out:
+            if not w.entries:
+                continue
+            named = {(it.kind, it.id): it for it in self.cat.labelled([e.item for e in w.entries])}
+            if w.kind == "scripted_gui" and w.id in guis:
+                named = {(it.kind, it.id): it for it in self._button_labels(list(named.values()),
+                                                                            guis[w.id], w)}
+            for e in w.entries:
+                e.item = named.get((e.item.kind, e.item.id), e.item)
 
     def _entry(self, item: SurfaceItem, owners, anyone, window: Window | None,
                kind: str | None = None) -> Entry:
@@ -244,6 +305,7 @@ class Atlas:
 
         try:
             _clauses, why = P._definition_group_scripts(self.cat, group)
+            why = why or P._elsewhere(self.cat, group)
         except Exception as exc:  # noqa: BLE001
             return False, f"its window could not be read ({type(exc).__name__})"
         return (why is None), (why or "")
@@ -279,7 +341,7 @@ class Atlas:
             except Exception as exc:  # noqa: BLE001
                 self.errors.append(f"scripted_gui {gui.id}: {type(exc).__name__}: {exc}")
                 items = []
-            items = self._button_labels(self.cat.labelled(items), gui, win)
+            items = self._sorted(items)
             names = self.ctx.names({gui.id, gui.window or "", f"{gui.id}_desc"} - {""})
             win.label = names.get(gui.id) or names.get(gui.window or "", "")
             win.description = names.get(f"{gui.id}_desc", "")
@@ -357,7 +419,7 @@ class Atlas:
             except Exception as exc:  # noqa: BLE001
                 self.errors.append(f"category numbers {cid}: {type(exc).__name__}: {exc}")
             kinds = {d.id: d.kind for d in mine}
-            for it in self.cat.labelled(items):
+            for it in self._sorted(items):
                 own, anyone_d = d_owners.get(it.id, (owners, anyone))
                 kind = "mission" if kinds.get(it.id) == "mission" else None
                 win.entries.append(self._entry(it, own, anyone_d, win, kind))
@@ -384,7 +446,7 @@ class Atlas:
                 except Exception as exc:  # noqa: BLE001
                     self.errors.append(f"inlay {window.id}: {type(exc).__name__}: {exc}")
                     items = []
-                win.entries = [self._entry(it, owners, False, win) for it in self.cat.labelled(items)]
+                win.entries = [self._entry(it, owners, False, win) for it in self._sorted(items)]
             else:
                 win.readable, win.read_why = False, "no focus tree of the playset shows it"
             out.append(win)
@@ -406,7 +468,7 @@ class Atlas:
                          owners=(owner,) if owner else (), category=bar.decision_category)
             if owner:
                 items = [it for it in self.cat._bop(owner) if it.group == bar.id]
-                win.entries = [self._entry(it, (owner,), False, win) for it in self.cat.labelled(items)]
+                win.entries = [self._entry(it, (owner,), False, win) for it in self._sorted(items)]
             else:
                 win.readable, win.read_why = False, ("no country owns the bar by its id, its "
                                                      "decision category or its file name")
@@ -419,7 +481,7 @@ class Atlas:
             return []
         items = [it for it in self.cat._continuous(rep) if self._keep(it.source)]
         out: dict[str, Window] = {}
-        for it in self.cat.labelled(items):
+        for it in self._sorted(items):
             win = out.setdefault(it.group, Window(it.group, "palette", label=it.group_label,
                                                   source=it.source, any_country=True))
             win.entries.append(self._entry(it, (), True, win))
@@ -434,7 +496,7 @@ class Atlas:
             return []
         win = Window("scripted_diplomatic_actions", "diplomacy", label="Diplomatic actions (scripted)",
                      source=items[0].source, any_country=True)
-        win.entries = [self._entry(it, (), True, win) for it in self.cat.labelled(items)]
+        win.entries = [self._entry(it, (), True, win) for it in self._sorted(items)]
         return [win]
 
     # --- coverage ----------------------------------------------------------------------------
@@ -708,6 +770,7 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
     from .. import surface_probe as P
 
     scripted = scripted if scripted is not None else C.playset_scripted(atlas.cat.playset)
+    table = table if table is not None else C.load_snapshot()      # once, not per check
     out = CheckResult()
     seen: set[str] = set()
 
@@ -715,6 +778,10 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
         """(name, via) of the findings the item's own clauses and effect give on their own, in
         the scope the mod wrote them for: those the press copied verbatim."""
         words: set[tuple[str, str]] = set()
+        from .gui import PLAYER_CONTEXTS
+
+        if (it.extra or {}).get("context", "player_context") not in PLAYER_CONTEXTS:
+            return words    # the mod runs these in a selected state or country, not here
         parts = [(c.script, "trigger") for c in it.guard if c.scope == "ROOT" and TARGET not in c.script]
         if it.action and TARGET not in it.action and "row" not in it.args:
             parts.append((it.action, "effect"))
