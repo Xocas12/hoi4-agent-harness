@@ -418,6 +418,41 @@ def deliver_live(session, tag: str, order: dict, timeout_s: float = 30.0):
     return result
 
 
+def deliver_pick(session, tag: str, order: dict, timeout_s: float = 30.0):
+    """``pick_focus`` through the mailbox (#477): one post of ``steer_patch.want_pick``. With
+    ``focus`` the game's AI may start that focus and no other (the hold); with ``wait: true`` the
+    hold goes on with no pick, so no focus starts until one is picked; with ``release: true`` (or
+    neither) the hold goes off and the game's AI chooses again. NotReady (non-transient)
+    when the pick gate is not installed or the focus has no row in this country's table."""
+    from . import steer_patch
+    from .memchannel import NotReady
+
+    tag = tag.upper()
+    rows = installed_rows(getattr(session, "mod_dir", None), tag)
+    if rows is None:
+        return NotReady("the focus weights (steer_patch.py) are not installed for this country",
+                        transient=False)
+    op_table = (session.tables_for(tag) or (None, None))[1] or {}
+    if steer_patch.PICK_OP_NAME not in op_table:
+        return NotReady(f"no live op {steer_patch.PICK_OP_NAME} in {tag}'s install", transient=False)
+    args = (order or {}).get("arguments") or {}
+    focus = str(args.get("focus") or "").strip()
+    yes = (True, "yes", "true", 1)
+    wait = args.get("wait") in yes and not focus
+    release = args.get("release") in yes or (not focus and not wait)
+    number = steer_patch.kind_number("focus")
+    if wait and not release:
+        post = {"kind": number, "row": 0, "hold": 1}
+    elif release:
+        post = {"kind": number, "row": 0, "hold": 0}
+    else:
+        if focus not in rows:
+            return NotReady(f"focus {focus} has no row in {tag}'s installed weight table ({NO_ROW})",
+                            transient=False)
+        post = {"kind": number, "row": rows[focus], "hold": 1}
+    return session.post(tag, steer_patch.PICK_OP_NAME, post, timeout_s=timeout_s)
+
+
 def summary(tag: str, run_dir: Path | None = None) -> dict:
     """The focus view's ``steer`` entry: the path the game's AI is steered to now."""
     got = state(tag, run_dir)
