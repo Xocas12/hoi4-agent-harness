@@ -73,6 +73,27 @@ llmb_front_invade = {
 	ai_strategy = { type = invasion_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_invade CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_invade_foe is_controlled_by = FROM } } } value = 200 }
 }
 
+llmb_front_withdraw = {
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_withdraw has_state_flag = llmb_front_withdraw_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_withdraw has_state_flag = llmb_front_withdraw_foe } } } } }
+	ai_strategy = { type = front_control state_trigger = { OR = { AND = { has_state_flag = llmb_front_withdraw CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_withdraw_foe is_controlled_by = FROM } } } ratio = 0 priority = 300 ordertype = front execution_type = careful execute_order = no manual_attack = no }
+	ai_strategy = { type = front_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_withdraw CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_withdraw_foe is_controlled_by = FROM } } } value = -100 }
+	ai_strategy = { type = force_concentration_target_weight state_trigger = { OR = { AND = { has_state_flag = llmb_front_withdraw CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_withdraw_foe is_controlled_by = FROM } } } value = -150 }
+	ai_strategy = { type = force_concentration_front_factor state_trigger = { OR = { AND = { has_state_flag = llmb_front_withdraw CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_withdraw_foe is_controlled_by = FROM } } } ratio = 0 value = -100 }
+}
+
+llmb_front_thin = {
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_thin has_state_flag = llmb_front_thin_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_thin has_state_flag = llmb_front_thin_foe } } } } }
+	ai_strategy = { type = front_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_thin CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_thin_foe is_controlled_by = FROM } } } value = -50 }
+}
+
+llmb_front_reinforce = {
+	enable = { llm_bridge_is_harness = yes any_state = { OR = { has_state_flag = llmb_front_reinforce has_state_flag = llmb_front_reinforce_foe } } }
+	abort = { OR = { llm_bridge_is_harness = no NOT = { any_state = { OR = { has_state_flag = llmb_front_reinforce has_state_flag = llmb_front_reinforce_foe } } } } }
+	ai_strategy = { type = front_unit_request state_trigger = { OR = { AND = { has_state_flag = llmb_front_reinforce CONTROLLER = { has_war_with = FROM } } AND = { has_state_flag = llmb_front_reinforce_foe is_controlled_by = FROM } } } value = 150 }
+}
+
 # Reflex (front_reflex.py, llm_bridge_front_hourly): the own states next to a state just
 # lost carry a timed flag; the AI holds there and sends divisions, below the model's
 # orders (priority 250 < 300), until the flag lapses.

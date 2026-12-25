@@ -48,6 +48,15 @@ on_actions = {
 					if = { limit = { has_state_flag = llmb_front_invade NOT = { has_state_flag = llmb_front_invade_foe } } clr_state_flag = llmb_front_invade set_state_flag = llmb_front_invade_foe set_state_flag = llmb_front_swapping }
 					if = { limit = { has_state_flag = llmb_front_invade_foe NOT = { has_state_flag = llmb_front_invade } NOT = { has_state_flag = llmb_front_swapping } } clr_state_flag = llmb_front_invade_foe set_state_flag = llmb_front_invade }
 					clr_state_flag = llmb_front_swapping
+					if = { limit = { has_state_flag = llmb_front_withdraw NOT = { has_state_flag = llmb_front_withdraw_foe } } clr_state_flag = llmb_front_withdraw set_state_flag = llmb_front_withdraw_foe set_state_flag = llmb_front_swapping }
+					if = { limit = { has_state_flag = llmb_front_withdraw_foe NOT = { has_state_flag = llmb_front_withdraw } NOT = { has_state_flag = llmb_front_swapping } } clr_state_flag = llmb_front_withdraw_foe set_state_flag = llmb_front_withdraw }
+					clr_state_flag = llmb_front_swapping
+					if = { limit = { has_state_flag = llmb_front_thin NOT = { has_state_flag = llmb_front_thin_foe } } clr_state_flag = llmb_front_thin set_state_flag = llmb_front_thin_foe set_state_flag = llmb_front_swapping }
+					if = { limit = { has_state_flag = llmb_front_thin_foe NOT = { has_state_flag = llmb_front_thin } NOT = { has_state_flag = llmb_front_swapping } } clr_state_flag = llmb_front_thin_foe set_state_flag = llmb_front_thin }
+					clr_state_flag = llmb_front_swapping
+					if = { limit = { has_state_flag = llmb_front_reinforce NOT = { has_state_flag = llmb_front_reinforce_foe } } clr_state_flag = llmb_front_reinforce set_state_flag = llmb_front_reinforce_foe set_state_flag = llmb_front_swapping }
+					if = { limit = { has_state_flag = llmb_front_reinforce_foe NOT = { has_state_flag = llmb_front_reinforce } NOT = { has_state_flag = llmb_front_swapping } } clr_state_flag = llmb_front_reinforce_foe set_state_flag = llmb_front_reinforce }
+					clr_state_flag = llmb_front_swapping
 				}
 			}
 			# Taken by a harness country (a retake by the side that lost it, or any other): the

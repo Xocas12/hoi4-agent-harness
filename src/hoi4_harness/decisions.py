@@ -115,16 +115,26 @@ COMMAND_CLASSES: dict[str, tuple[str, ...]] = {
 }
 
 
+#: Routed like the five kinds, but not a desk question: the model states a front intent with a
+#: tool (front_intent.py, #530) and its unit orders go by this kind's route. On the command route
+#: the order is ``{"name": "unit_order", "arguments": {"division": "<id>:<type>", "province": n,
+#: "kind": "redeploy" | "move"}}`` (micro/tactical.py); the mod route carries the intent's
+#: ``set_front_order`` posts either way.
+FRONTS = "fronts"
+ROUTED: tuple[str, ...] = (*KINDS, FRONTS)
+FRONT_COMMAND_CLASSES: tuple[str, ...] = ("CStrategicRedeploymentCommand", "CMoveCommand")
+
+
 def routes_for(deliver, command=None, use_command: Iterable[str] = ()) -> dict[str, Callable]:
-    """One route per kind: ``command`` for the kinds named in ``use_command`` when a command
-    route is given, the mod route (``deliver``) for the rest."""
+    """One route per kind (the five, and ``fronts``): ``command`` for the kinds named in
+    ``use_command`` when a command route is given, the mod route (``deliver``) for the rest."""
     wanted = set(use_command)
-    unknown = wanted - set(KINDS)
+    unknown = wanted - set(ROUTED)
     if unknown:
         raise DecisionError(f"no such kind: {', '.join(sorted(unknown))}")
     if wanted and command is None:
         raise DecisionError("the command route is not available (it needs the command DLL, #479)")
-    return {k: (command if k in wanted else deliver) for k in KINDS}
+    return {k: (command if k in wanted else deliver) for k in ROUTED}
 
 
 def default() -> dict[str, str]:

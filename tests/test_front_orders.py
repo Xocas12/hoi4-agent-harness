@@ -47,8 +47,8 @@ def test_an_order_leaves_one_flag_on_the_state_and_clear_leaves_none():
     assert front_orders.effect(42, "push").endswith("set_state_flag = llmb_front_push } }")
     clear = front_orders.effect(42, "clear")
     assert "set_state_flag" not in clear
-    # each role's eight flags, under the role's own limit
-    assert clear.count("clr_state_flag") == 2 * len(front_orders.ALL_ORDERS) == 16
+    # each role's eleven flags, under the role's own limit
+    assert clear.count("clr_state_flag") == 2 * len(front_orders.ALL_ORDERS) == 22
 
 
 def test_front_orders_are_steering_so_a_game_ai_country_can_give_them():

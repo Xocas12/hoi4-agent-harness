@@ -137,7 +137,7 @@ def test_the_one_call_tool_compiles_or_refuses_with_the_valid_choices():
     schema = FO.SECTOR_TOOL["parameters"]["properties"]["postures"]["additionalProperties"]
     assert schema["enum"] == list(FO.SECTOR_POSTURES)
     assert FO.ORDER_ENUM == ["push", "exploit", "attack", "careful", "probe", "hold", "reserve",
-                             "invade", "clear"]
+                             "invade", "withdraw", "thin", "reinforce", "clear"]
 
 
 # --- two LLM countries on one front: each side's posture steers only its own AI -------------------
