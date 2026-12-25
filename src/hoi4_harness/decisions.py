@@ -420,13 +420,17 @@ class GameFocus:
     newest save of this game (``watch() -> (completed, current) | None``, None until the watch
     has read one), and until then from the save the game was started from: the text save in
     ``save_dir`` that world.started_from the day the log shows the game was loaded at (``loaded()
-    -> "YYYY-MM-DD" | None``), by the start-save rule the world readers use (#558); of several,
-    the one written last. A new 1936 game with no such save has completed nothing. None while
+    -> "YYYY-MM-DD" | None``), by the start-save rule the world readers use (#558): up to
+    ``slack()`` days before it (world.Campaign.start_slack: two for the load the session started
+    from, none after a later load, so the left timeline's start save is never the picture); of
+    several, the one written last. A new 1936 game with no such save has completed nothing. None while
     neither is known: the desk then waits before it asks."""
 
-    def __init__(self, tag: str, watch, save_dir: Path | None, loaded, log=None):
+    def __init__(self, tag: str, watch, save_dir: Path | None, loaded, log=None, slack=None):
         self.tag = tag.upper()
         self.watch, self.save_dir, self.loaded = watch, Path(save_dir) if save_dir else None, loaded
+        #: ``() -> int``: the days a start save may be dated before the load day (None: two)
+        self.slack = slack
         self._log = log or (lambda message: None)
         self._start: tuple[str, tuple] | None = None      # (loaded day, picture)
         #: the watch's picture when a save was loaded (``reloaded``): not taken until it changes
@@ -469,11 +473,12 @@ class GameFocus:
             files = save_files(self.save_dir) if self.save_dir and self.save_dir.is_dir() else []
         except OSError:
             files = []
+        slack = self.slack() if self.slack is not None else W.RELOAD_SLACK_DAYS
         for path, _mtime in files:
             head = W._head(path)
             m = re.search(r'\bdate="?([\d.]+)', head) if head and head.startswith("HOI4txt") else None
             saved = save_date(m.group(1)) if m else None
-            if not W.started_from(saved, day):
+            if not W.started_from(saved, day, slack):
                 continue
             got = save_focus(path, self.tag)
             if got is not None:

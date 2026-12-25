@@ -165,3 +165,53 @@ def test_558_the_focus_desk_reads_the_start_save_by_the_same_rule(r9):
         state = decisions.GameFocus("GER", None, r9["saves"], lambda d=day: d)
         assert (state() is not None) is found, day
         assert W.started_from("1939-08-15", day) is found, day
+
+
+def test_558_after_a_later_load_the_focus_desk_does_not_take_the_left_timelines_start_save(r9):
+    campaign = r9["campaign"]
+    state = decisions.GameFocus("GER", None, r9["saves"], campaign.loaded, slack=campaign.start_slack)
+    got = state()
+    assert got is not None and RHINE in got[0]            # the load the session started from
+    with r9["log"].open("a", encoding="utf-8") as fh:
+        fh.write(r9_line("1939-09-10"))
+        fh.write(r9_line("1939-08-17"))       # a later load, one day past the left start save
+    state.reloaded()                          # what the desk does on a new timeline
+    assert campaign.loaded() == "1939-08-17" and state() is None
+    assert "no save dated 1939-08-17" in state.source
+
+
+def test_558_play_ai_gives_the_focus_desk_the_sessions_start_slack(r9, monkeypatch):
+    from types import SimpleNamespace
+
+    from hoi4_harness import cli
+
+    got = {}
+
+    class Desk:
+        def __init__(self, tag, settings, **kw):
+            got.update(kw)
+
+        def start(self, tail):
+            return self
+
+    monkeypatch.setattr(decisions, "Desk", Desk)
+    monkeypatch.setattr(decisions, "LogTail", lambda path: None)
+    import hoi4_harness.responder as responder
+
+    monkeypatch.setattr(responder, "default_session_factory", lambda *a, **k: lambda *a2, **k2: None)
+    monkeypatch.delenv("HOI4_DECIDE", raising=False)
+    args = SimpleNamespace(decide="all=game_ai,focus=llm", live_channel=True, chat_model="m",
+                           plan_model="m", command_dll=None, command_route=None)
+    sight = SimpleNamespace(watch=SimpleNamespace(focus_state=lambda: None), lookup=None)
+    responder_ = SimpleNamespace(_write_system=lambda kind: "", _world_text=lambda: "")
+    user = r9["saves"].parent
+    cli._start_decisions(args, "GER", responder_, SimpleNamespace(deliver=lambda o: None),
+                         SimpleNamespace(index=None), sight, user, user, r9["log"],
+                         [], None, lambda s: None, user=user)
+    state = got["focus_state"]
+    assert state.slack() == W.RELOAD_SLACK_DAYS and RHINE in state()[0]
+    with r9["log"].open("a", encoding="utf-8") as fh:
+        fh.write(r9_line("1939-09-10"))
+        fh.write(r9_line("1939-08-17"))
+    state.reloaded()
+    assert state.slack() == 0 and state() is None
