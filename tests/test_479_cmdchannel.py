@@ -57,14 +57,15 @@ def test_479_negative_bad_arguments_are_refused():
     with pytest.raises(ValueError):
         Recipe(1, 8, (Blob(49),)).pack()       # a 16-byte struct must fit in the blob
     with pytest.raises(ValueError):
-        Recipe(1, 8, blob=bytes(65)).pack()
+        Recipe(1, 8, blob=bytes(121)).pack()    # past recipe v3's blob too (#528)
     with pytest.raises(TypeError):
         Recipe(1, 8, ("GER",)).pack()
 
 
-def test_479_more_than_four_args_is_refused():
+def test_479_more_than_twelve_args_is_refused():
+    """Four fit recipe v2; five to twelve go as v3 (#528, tests/test_528_unit_commands.py)."""
     with pytest.raises(ValueError):
-        Recipe(ctor_rva=1, size=8, args=(1, 2, 3, 4, 5)).pack()
+        Recipe(ctor_rva=1, size=8, args=tuple(range(13))).pack()
 
 
 def test_479_post_sends_when_the_dll_signatures_matched():
@@ -153,7 +154,7 @@ def test_479_negative_recipe_for_refuses_what_the_rig_has_not_confirmed():
         cmdchannel.recipe_for("CRemoveProductionLineCommand", line_id=141)
     with pytest.raises(ValueError, match="PE timestamp"):
         cmdchannel.recipe_for("CPauseGame", pe_timestamp=1)
-    with pytest.raises(ValueError, match="recipe v2"):
+    with pytest.raises(ValueError, match="cannot be carried"):
         cmdchannel.recipe_for("CSelectEventOptionCommand", allow_static=True, option=1)
 
 

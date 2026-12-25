@@ -19,15 +19,28 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-#: struct recipe_t in llmb_cmd.c: magic, seq, ctor_rva, size, argc, flags (uint32 each), kind[4]
+#: struct recipe2_t in llmb_cmd.c: magic, seq, ctor_rva, size, argc, flags (uint32 each), kind[4]
 #: (uint8), pad, arg[4] (uint64), blob[64]. 128 bytes, one pipe message per command.
 _RECIPE = struct.Struct("<6I4B4x4Q64s")
 RECIPE_BYTES = _RECIPE.size
 RECIPE_MAGIC = 0x324D4C4C          # "LLM2"
 BLOB_BYTES = 64
+MAX_ARGS = 4
+#: struct recipe3_t (#528): the same head, kind[12], pad, arg[12], blob[120]. 256 bytes. Only a
+#: recipe that does not fit v2 is sent this way, so a DLL built before v3 keeps taking the rest.
+_RECIPE3 = struct.Struct("<6I12B4x12Q120s")
+RECIPE3_BYTES = _RECIPE3.size
+RECIPE3_MAGIC = 0x334D4C4C         # "LLM3"
+BLOB3_BYTES = 120
+MAX_ARGS3 = 12
 ARG_IMM, ARG_USER, ARG_BLOB = 0, 1, 2
 FLAG_FORCED, FLAG_FACTORY = 1, 2
-_FIELD = struct.Struct("<HBxI")             # factory mode: offset, width (1/2/4), pad, value
+_FIELD = struct.Struct("<HBxI")             # factory mode: offset, op, pad, value
+#: Factory ops past the plain widths 1/2/4 (v3 only): append one element to the game array at the
+#: offset. An 8-byte element (a {type, id} handle) takes two entries, the second marked OP_HIGH.
+OP_APPEND4, OP_APPEND8, OP_HIGH = 0x14, 0x18, 0xFF
+#: The game's array header (data pointer, capacity, count, allocator): 24 bytes inside the object.
+ARRAY_BYTES = 24
 
 
 class _User:
@@ -51,7 +64,8 @@ class Blob:
 @dataclass(frozen=True)
 class Recipe:
     """A command to build and post: the constructor's RVA, the object's byte size, up to four
-    arguments (an int, ``USER`` or a ``Blob``), the blob bytes, and ``flags`` (bit 0: post as the
+    arguments (an int, ``USER`` or a ``Blob``; twelve as recipe v3, the fifth onward on the
+    stack as the constructor expects them), the blob bytes, and ``flags`` (bit 0: post as the
     AI does, past the session's paused-game drop). The argument layout is per command and
     confirmed in the rig (``cmd_layouts.json``); the channel only marshals it."""
     ctor_rva: int
@@ -59,35 +73,62 @@ class Recipe:
     args: tuple = ()
     blob: bytes = b""
     flags: int = 0
+    #: Factory mode with an array append: only the v3 DLL does those.
+    appends: bool = False
 
     @classmethod
     def from_factory(cls, factory_rva: int, size: int, fields: dict[int, tuple[int, int]],
-                     flags: int = 0) -> Recipe:
+                     flags: int = 0, appends: tuple = ()) -> Recipe:
         """Factory mode: ``factory_rva`` is the command's zero-argument factory (the one the network
         layer makes an empty command with), and ``fields`` maps an offset in the object to
-        ``(width, value)``, the fields a received command would carry. At most eight; offsets below
-        0x28 (the CCommand base the session fills) and past ``size`` are refused."""
-        if len(fields) > 8:
-            raise ValueError("a factory recipe writes at most eight fields")
+        ``(width, value)``, the fields a received command would carry. Offsets below 0x28 (the
+        CCommand base the session fills) and past ``size`` are refused.
+
+        ``appends`` (v3): ``(array offset, element width 4 or 8, value)`` each, one element added
+        to the game array whose 24-byte header sits at that offset, in the order given: the
+        divisions of an order (8-byte ``{type, id}`` handles, the type in the low half) or the
+        provinces of a path (4 bytes). Eight entries without appends (v2), fifteen with (an 8-byte
+        element takes two)."""
         blob = b""
         for off, (width, value) in sorted(fields.items()):
             if width not in (1, 2, 4) or off < 0x28 or off + width > size:
                 raise ValueError(f"field at {off:#x} (width {width}) is outside the command's own fields")
             blob += _FIELD.pack(off, width, value & 0xFFFFFFFF)
-        return cls(factory_rva, size, (), blob, flags | FLAG_FACTORY)
+        for off, width, value in appends:
+            if width not in (4, 8) or off < 0x28 or off + ARRAY_BYTES > size:
+                raise ValueError(f"array at {off:#x} (element width {width}) is outside the "
+                                 "command's own fields")
+            if width == 4:
+                blob += _FIELD.pack(off, OP_APPEND4, value & 0xFFFFFFFF)
+            else:
+                blob += _FIELD.pack(off, OP_APPEND8, value & 0xFFFFFFFF)
+                blob += _FIELD.pack(off, OP_HIGH, (value >> 32) & 0xFFFFFFFF)
+        limit = BLOB3_BYTES if appends else BLOB_BYTES
+        if len(blob) > limit:
+            raise ValueError(f"a factory recipe {'with appends ' if appends else ''}holds at most "
+                             f"{limit // _FIELD.size} entries")
+        return cls(factory_rva, size, (), blob, flags | FLAG_FACTORY, bool(appends))
+
+    @property
+    def wire(self) -> int:
+        """The recipe version this is sent as: 2 when it fits (four arguments, a 64-byte blob, no
+        array append), else 3."""
+        return 3 if (len(self.args) > MAX_ARGS or len(self.blob) > BLOB_BYTES or self.appends) else 2
 
     def pack(self, seq: int = 0) -> bytes:
-        if len(self.args) > 4:
-            raise ValueError("a command recipe carries at most four arguments")
-        if len(self.blob) > BLOB_BYTES:
-            raise ValueError(f"a recipe blob is at most {BLOB_BYTES} bytes")
+        v3 = self.wire == 3
+        max_args, blob_bytes = (MAX_ARGS3, BLOB3_BYTES) if v3 else (MAX_ARGS, BLOB_BYTES)
+        if len(self.args) > max_args:
+            raise ValueError(f"a command recipe carries at most {MAX_ARGS3} arguments")
+        if len(self.blob) > blob_bytes:
+            raise ValueError(f"a recipe blob is at most {BLOB3_BYTES} bytes")
         kinds, vals = [], []
         for a in self.args:
             if a is USER:
                 kinds.append(ARG_USER)
                 vals.append(0)
             elif isinstance(a, Blob):
-                if not 0 <= a.offset <= BLOB_BYTES - 16:      # the DLL refuses a later one
+                if not 0 <= a.offset <= blob_bytes - 16:      # the DLL refuses a later one
                     raise ValueError(f"blob offset {a.offset} is outside the blob")
                 kinds.append(ARG_BLOB)
                 vals.append(a.offset)
@@ -96,8 +137,11 @@ class Recipe:
                 vals.append(a & 0xFFFFFFFFFFFFFFFF)
             else:
                 raise TypeError(f"a recipe argument is an int, USER or Blob, not {a!r}")
-        kinds += [0] * (4 - len(kinds))
-        vals += [0] * (4 - len(vals))
+        kinds += [0] * (max_args - len(kinds))
+        vals += [0] * (max_args - len(vals))
+        if v3:
+            return _RECIPE3.pack(RECIPE3_MAGIC, seq, self.ctor_rva, self.size, len(self.args),
+                                 self.flags, *kinds, *vals, self.blob.ljust(BLOB3_BYTES, b"\0"))
         return _RECIPE.pack(RECIPE_MAGIC, seq, self.ctor_rva, self.size, len(self.args), self.flags,
                             *kinds, *vals, self.blob.ljust(BLOB_BYTES, b"\0"))
 
@@ -113,9 +157,12 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
                allow_static: bool = False, **values) -> Recipe:
     """A Recipe for command ``name`` from ``cmd_layouts.json``. Arguments come from ``values`` by
     the layout's names (an ``imm`` may have a default; a ``blob`` takes its ``fields``; ``user`` is
-    filled by the DLL). Refused (ValueError): a layout for another game build (``pe_timestamp``),
-    one only read from the disassembly unless ``allow_static``, and kinds recipe v2 cannot carry
-    (``ptr_int``, ``ptr_object``, ``owned_object``)."""
+    filled by the DLL). A layout with ``"mode": "factory"`` is built through the command's factory
+    instead: its ``fields`` (offset, width, name or default) and ``appends`` (an array offset and
+    the names of an element's values; a value may be a list, one element each). Refused
+    (ValueError): a layout for another game build (``pe_timestamp``), one only read from the
+    disassembly unless ``allow_static``, and kinds no recipe can carry (``ptr_int``,
+    ``ptr_object``, ``owned_object``)."""
     lay = layouts if layouts is not None else load_layouts()
     want = lay["image"]["pe_timestamp"]
     if pe_timestamp is not None and pe_timestamp != want:
@@ -125,9 +172,11 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
         raise ValueError(f"no layout for {name}")
     if cmd["status"] != "confirmed" and not allow_static:
         raise ValueError(f"{name}'s layout is {cmd['status']}, not confirmed in the rig")
+    if cmd.get("mode") == "factory":
+        return _factory_recipe(name, cmd, values)
     bad = [a["kind"] for a in cmd["args"] if a["kind"] not in ("user", "imm", "blob")]
     if bad:
-        raise ValueError(f"{name}: argument kind {bad[0]!r} cannot be carried by recipe v2")
+        raise ValueError(f"{name}: argument kind {bad[0]!r} cannot be carried by a recipe")
     args: list = []
     blob = b""
     for a in cmd["args"]:
@@ -145,7 +194,33 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
             fields = [int(values[f]) for f in a["fields"]]
             args.append(Blob(len(blob)))
             blob += struct.pack(a["struct"], *fields)
+            blob += b"\0" * (-len(blob) % 8)            # each struct starts on an 8-byte boundary
     return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), tuple(args), blob)
+
+
+def _factory_recipe(name: str, cmd: dict, values: dict) -> Recipe:
+    fields: dict[int, tuple[int, int]] = {}
+    for f in cmd.get("fields", ()):
+        if f.get("name") not in values and "default" not in f:
+            raise ValueError(f"{name} needs {f['name']}")
+        fields[int(f["offset"], 16)] = (int(f["width"]), int(values.get(f.get("name"), f.get("default", 0))))
+    appends: list[tuple[int, int, int]] = []
+    for a in cmd.get("appends", ()):
+        names = a["fields"]
+        missing = [n for n in names if n not in values]
+        if missing:
+            raise ValueError(f"{name} needs {', '.join(missing)}")
+        columns = [v if isinstance(v, (list, tuple)) else [v] for v in (values[n] for n in names)]
+        if len({len(c) for c in columns}) != 1:
+            raise ValueError(f"{name}: {', '.join(names)} must list the same number of elements")
+        for row in zip(*columns, strict=True):
+            if len(names) == 1:
+                appends.append((int(a["offset"], 16), 4, int(row[0])))
+            else:                                       # a handle: {type, id}, the type in the low half
+                appends.append((int(a["offset"], 16), 8,
+                                (int(row[0]) & 0xFFFFFFFF) | (int(row[1]) & 0xFFFFFFFF) << 32))
+    return Recipe.from_factory(int(cmd["factory_rva"], 16), int(cmd["size"]), fields,
+                               appends=tuple(appends))
 
 
 class Transport(Protocol):

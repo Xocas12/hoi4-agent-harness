@@ -3,6 +3,7 @@
     python scripts/cmdpost.py --pid N --pids <pids.json> --save <text save> --dll <dir>/llmb_cmd.dll inject
     python scripts/cmdpost.py ... layout CRemoveProductionLineCommand line_type=56 line_id=141
     python scripts/cmdpost.py ... burst 200 CPauseGame
+    python scripts/cmdpost.py ... --allow-static layout CMoveCommand unit_type=51 unit_id=256 province=2493
 
 ``inject`` loads the DLL (once per game) and prints its verdict. ``layout`` posts one command from
 ``cmd_layouts.json`` (``--allow-static`` for a layout the rig has not confirmed) and prints its ack.
@@ -61,8 +62,9 @@ def main(argv: list[str]) -> int:
         return 1
     n = int(a.rest.pop(0)) if a.what == "burst" else 1
     name, values = a.rest[0], dict(kv.split("=", 1) for kv in a.rest[1:])
-    recipe = cmdchannel.recipe_for(name, allow_static=a.allow_static,
-                                   **{k: int(v, 0) for k, v in values.items()})
+    # a list (the divisions of an order, the provinces of a path) is written a,b,c
+    recipe = cmdchannel.recipe_for(name, allow_static=a.allow_static, **{
+        k: [int(x, 0) for x in v.split(",")] if "," in v else int(v, 0) for k, v in values.items()})
     base = int(time.time()) % 100000 * 1000
     lines, lat = [], []
     for k in range(n):
