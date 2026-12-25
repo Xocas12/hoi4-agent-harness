@@ -1,0 +1,151 @@
+{
+  "about": "Argument layouts of hoi4.exe command constructors for llmb_cmd.dll (#479, #502). status 'confirmed' = posted in the rig and the effect read back from a later save; 'static' = read from the disassembly (and at most checked by the command's own validity check), effect not read back. cmdchannel.recipe_for() builds a Recipe from a confirmed entry and refuses the rest unless asked. An object id in memory is {type, id} (the type first), the reverse of the save's id={ id=N type=M }.",
+  "image": {
+    "version": "1.20.2.1",
+    "pe_timestamp": 1797266916
+  },
+  "commands": {
+    "CPauseGame": {
+      "ctor_rva": "0xe57930",
+      "size": 80,
+      "args": [
+        {
+          "name": "sender",
+          "kind": "user"
+        },
+        {
+          "name": "unused_a",
+          "kind": "imm",
+          "default": 0
+        },
+        {
+          "name": "unused_b",
+          "kind": "imm",
+          "default": 0
+        }
+      ],
+      "effect": "toggles pause, as the UI's pause button does (the UI passes 0, 0)",
+      "status": "confirmed",
+      "evidence": "rig 2026-12-25 pid 38732: clock paused 02:00 1 Sep 1944 -> running after one post (dll/p2_before_clock.png, p2_after_clock.png); 200 posts acked in order, p99 219 ms; again on pid 30764"
+    },
+    "CSetProductionLineAmountToProduceCommand": {
+      "ctor_rva": "0x11d79d0",
+      "size": 56,
+      "args": [
+        {
+          "name": "line",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "line_type",
+            "line_id"
+          ],
+          "note": "a production line: 8 bytes, then its {type, id} (type 56 for military lines in 1.20.2.1)"
+        },
+        {
+          "name": "amount",
+          "kind": "imm"
+        }
+      ],
+      "effect": "sets a production line's amount= (the save's military_lines id={ id type } block)",
+      "status": "confirmed",
+      "evidence": "rig 2026-12-25 pid 30764: HAI line {56,141} amount -1 -> 500 posted 1944-10-02 (guard=0), 1944-11-01 save amount=227 (500 less a month's output); ENG line {56,11} amount 321 posted, line finished and gone by 1944-11-01. Engine refused (guard=1): id-first layout, line 999999, amount -5"
+    },
+    "CRemoveProductionLineCommand": {
+      "ctor_rva": "0x11d6770",
+      "size": 48,
+      "args": [
+        {
+          "name": "line",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "line_type",
+            "line_id"
+          ],
+          "note": "a production line: 8 bytes, then its {type, id} (type 56 for military lines in 1.20.2.1)"
+        }
+      ],
+      "effect": "removes a production line",
+      "status": "confirmed",
+      "evidence": "rig 2026-12-25 pid 30764: HAI line {56,141} removed 1944-11-18 (guard=0); a re-post 3 s later and an amount order on it were refused (guard=1); HAI has no military_lines in the 1944-12-01 save. Line 999999 refused"
+    },
+    "CChangeProductionLinePriorityCommand": {
+      "ctor_rva": "0x11d4020",
+      "size": 56,
+      "args": [
+        {
+          "name": "line",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "line_type",
+            "line_id"
+          ],
+          "note": "a production line: 8 bytes, then its {type, id} (type 56 for military lines in 1.20.2.1)"
+        },
+        {
+          "name": "priority",
+          "kind": "imm"
+        }
+      ],
+      "effect": "moves a production line in the list (the AI passes 0)",
+      "status": "static",
+      "evidence": "ctor: qword [rdx+8] -> +0x28, r8d -> +0x30. Rig: ENG line {56,12} -> 0 posted (guard=0), line 999999 refused (guard=1); the save shows priority 0 but ENG's line 11 above it also left the list, so the effect is not separated from that"
+    },
+    "CSelectEventOptionCommand": {
+      "ctor_rva": "0x15dcec0",
+      "size": 240,
+      "args": [
+        {
+          "name": "option",
+          "kind": "imm",
+          "note": "edx -> +0x28"
+        },
+        {
+          "name": "country",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "type",
+            "id"
+          ],
+          "note": "[r8+8] -> +0x2c"
+        },
+        {
+          "name": "event_id",
+          "kind": "ptr_int",
+          "note": "[r9] -> +0x34, asserted > 0"
+        },
+        {
+          "name": "scope",
+          "kind": "ptr_object",
+          "note": "5th (stack) arg, 0xb0-byte scope copy-constructed into +0x38; must come from the pending event"
+        },
+        {
+          "name": "extra",
+          "kind": "imm",
+          "note": "6th (stack) arg -> +0xe8"
+        }
+      ],
+      "effect": "chooses an event option",
+      "status": "static",
+      "evidence": "UI site 0xa5f043 sets sink+0x725=1 before posting. Six arguments and a live scope object: recipe v2 (four register arguments) cannot call the constructor; 0x15dcdf0 is the copy constructor. Factory mode (0xa5c350, fields at +0x28/+0x2c/+0x34/+0xe8) can build it but was not posted: its validity check reads the country at +0x374 after a lookup that is null for an empty id",
+      "factory_rva": "0xa5c350"
+    },
+    "CDiplomaticActionCommand": {
+      "ctor_rva": "0x1187440",
+      "size": 136,
+      "args": [
+        {
+          "name": "action",
+          "kind": "owned_object",
+          "note": "a heap CDiplomaticAction subclass built first by its own constructor (e.g. 0x16a1620 at the 0x11e6545 site); stored at +0x28"
+        }
+      ],
+      "effect": "sends a diplomatic action",
+      "status": "static",
+      "evidence": "two-stage construction; recipe v2 cannot build the inner action yet"
+    }
+  }
+}

@@ -105,12 +105,14 @@ Highest value first, each gated behind its own area flag (opt-in; the AI keeps t
 1. **Command map + running-image probe** — *built* (this PR): `cmdmap.py`, `hoi4_command_map.py`,
    `cmdprobe.py`, `test_474`. Nothing can be posted faithfully until the post function and every
    class's layout are pinned and re-checked against the running image; this is that, read-only.
-2. **The command DLL skeleton** — *built (compiles), live-unverified* (#479): `mod/command_dll/`
-   (the DLL, the `build.py` that compiles it with llvm-mingw, `gen_signatures.py` that reads the
-   recipe from the executable), `src/hoi4_harness/cmdchannel.py` (inject, pipe, ack, the ready
-   gate), and `cmdmap.post_recipe` (the generic-post function, the command-sink singleton + vtable
-   offset, operator new, and each command's constructor + candidate size). The runtime — the
-   Present hook, the command construction, the acks — is proven only by rig probes P2/P3.
+2. **The command DLL** — *built, runs in the rig* (#479): `mod/command_dll/` (the DLL, `build.py`
+   with llvm-mingw, `gen_signatures.py`), `src/hoi4_harness/cmdchannel.py` (inject, pipe, ack, the
+   ready gate, `recipe_for`), `cmdmap.post_recipe`, and the confirmed argument layouts in
+   `src/hoi4_harness/data/cmd_layouts.json`. Rig 2026-12-25: the signature gate (and its negative),
+   `CPauseGame` with its effect on the clock, 200 posts in order with p99 219 ms, a clean save and
+   reload, and three production orders read back from later saves; the engine's own validity check
+   refuses invalid orders (`guard=1`). How a command is built and posted is in
+   `mod/command_dll/README.md`; the evidence is on #479 and #502.
 3. **Battle plans and army/division orders** — *designed*: the `COrder*` and `CMove*` family.
 4. **Exact timing and game speed** — *designed*: `CSetGameSpeedCommand`, and timing as "post at this
    tick".
@@ -253,8 +255,8 @@ the fourth because it is a hidden read, not an order. Each keeps its reason on t
 | Probe | What it shows | How |
 |---|---|---|
 | **P1 (built)** | the running image matches the file, so the pinned post function and vtables are valid | `scripts/cmdprobe.py --pid <game>`; read-only handle; exit 0. Offline negatives in `test_474`. |
-| **P2** | the DLL can post one zero-arg command (`CPauseGame`) and the log acks it, no console, no crash | DLL skeleton (step 2); rig; `screen.capture_window` shows no console (reuse D3 of `dll-channel.md`). |
-| **P3** | an army/division order posts and the next save shows it | rig; `ArmyLedger` reads it back. |
+| **P2 (passed 12-25)** | the DLL can post one command (`CPauseGame`) and the log acks it, no console, no crash | rig; `screen.capture_window` before/after; 200 posts p99 219 ms; the autosave reloads. |
+| **P3 (production passed 12-25)** | an invalid order is refused by the engine; valid orders post and the next save shows them | rig: production amount/remove read back from saves; events and diplomacy need factory mode / two-stage construction (#502). Army/division orders (`ArmyLedger`) are #480. |
 | **P4** | speed and timing post on the chosen tick; speed is absent under `--player-clock` | rig (headless) + offline catalog test. |
 | **P5** | each cannot-do row that is built posts and verifies; the UI-posted ones do not crash an AI country | rig, one at a time, UI-posted classes last. |
 

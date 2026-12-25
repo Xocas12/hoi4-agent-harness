@@ -100,18 +100,24 @@ class Builder:
 
 #: The sink vtable offset the generic post uses (mirrors the real `call [rax+0x88]`).
 SINK_OFFSET = 0x88
+#: The vtable offset of the command's own validity check the generic post calls (the real `+0x48`).
+VALID_OFFSET = 0x48
 
 
 def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
           ai_assert: bytes = cmdmap.AI_POST_ASSERT, sizes: dict[str, int] | None = None,
-          no_opnew: tuple[str, ...] = ()) -> bytes:
+          no_opnew: tuple[str, ...] = (), local_user: str | None = None,
+          local_user_ctor: bool = True, valid_call: bool = True) -> bytes:
     """``commands``: class name -> the paths that post it, of "ai" and "session".
 
     The "ai" path is the real generic-post shape: it loads a command-sink singleton
     (``mov rcx,[rip+d]; mov rax,[rcx]; call [rax+SINK_OFFSET]``) and tail-calls the session post.
     A command in ``sizes`` is built through the ``mov ecx,<size>; call operator_new; call ctor``
     idiom; one named in ``no_opnew`` is built without it (stack-built), so its recipe is ``None``.
-    Also built: ``CNotACommand`` (no CCommand base) posted through the session."""
+    With ``local_user`` (a class name), that class is also built the UI's way: ``mov rcx,[rip+game];
+    call local_user; lea rdx,[rax+0x40]; call ctor`` (with ``local_user_ctor=False`` the last call
+    goes to a non-constructor). Also built: ``CNotACommand`` (no CCommand base) posted through the
+    session."""
     sizes = sizes or {}
     b = Builder()
     s0, s1, s2 = b.func(), b.func(b"\x32\xc0\xc3"), b.func(b"\xb0\x01\xc3")
@@ -121,10 +127,15 @@ def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
     at = b.here()
     session = b.func(b.lea(at, log) + b"\xc3")
     opnew = b.func(b"\x48\x83\xec\x28\x48\x83\xc4\x28\xc3")   # a distinct allocator stub
+    game = b.blob(struct.pack("<Q", 0))                 # the game-state pointer slot
+    user_fn = b.func(b"\x40\x53\x48\x83\xec\x20\xc3")   # local_user(game) stub
     at = b.here()
-    # mov rcx,[rip+singleton] (7) | mov rax,[rcx] (3) | call [rax+off] (6) | lea rax,check (7) | call
-    ai = b.func(b.mov_rcx_rip(at, singleton) + b"\x48\x8b\x01" + b.call_rax_off(SINK_OFFSET)
-                + b.lea(at + 16, check) + b.call(at + 23, session) + b"\xc3")
+    # [xor edx,edx; mov rcx,rbx; call [rax+VALID_OFFSET] (8)] | mov rcx,[rip+singleton] (7) |
+    # mov rax,[rcx] (3) | call [rax+off] (6) | lea rax,check (7) | call session (5)
+    pre = bytes.fromhex("33d2488bcbff50") + bytes([VALID_OFFSET]) if valid_call else b""
+    at2 = at + len(pre)
+    ai = b.func(pre + b.mov_rcx_rip(at2, singleton) + b"\x48\x8b\x01" + b.call_rax_off(SINK_OFFSET)
+                + b.lea(at2 + 16, check) + b.call(at2 + 23, session) + b"\xc3")
     base_td, _base_vt = b.klass(".?AVCCommand@@", [s0, s1, s2])
     plan = [(f".?AV{n}@@", [base_td], paths) for n, paths in commands.items()]
     plan.append((".?AVCNotACommand@@", [], ("session",)))
@@ -134,6 +145,11 @@ def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
         at = b.here()
         ctor = b.func(b.lea(at, vtable) + b"\xc3")
         short = name[4:-2]
+        if short == local_user:
+            at = b.here()
+            # mov rcx,[rip+game] (7) | call user_fn (5) | lea rdx,[rax+0x40] (4) | call ctor (5)
+            b.func(b.mov_rcx_rip(at, game) + b.call(at + 7, user_fn) + b"\x48\x8d\x50\x40"
+                   + b.call(at + 16, ctor if local_user_ctor else s1) + b"\xc3")
         for path in paths:
             at = b.here()
             pre = b""
