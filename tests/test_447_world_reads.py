@@ -70,6 +70,10 @@ ENG_RELATIONS = """\t\tdiplomacy={
 """
 WEATHER = """weather={
 \tprovinces={
+\t\t"0"={
+\t\t\tprovince=0
+\t\t\ttemperature=0
+\t\t}
 \t\t"1"={
 \t\t\tprovince=1
 \t\t\ttemperature=-8.10843
@@ -92,6 +96,10 @@ WEATHER = """weather={
 \t\t}
 \t}
 \tregions={
+\t\t"0"={
+\t\t\tregion=0
+\t\t\ttemperature=0
+\t\t}
 \t\t"1"={
 \t\t\tregion=1
 \t\t\tblizzard=yes
@@ -253,6 +261,7 @@ def test_447_tension_thresholds_per_ideology_and_yours_with_your_spirits(index, 
 
 def test_447_weather_by_region_with_mud_snow_and_one_province(index, public):
     assert public.weather_regions[1] == {"weather": ["blizzard"], "temperature": -12.4}
+    assert 0 not in public.weather_regions and 0 not in public.ground     # the save's sentinel
     assert public.ground[1] == (-8.1, False, 10.4) and public.ground[2] == (13.2, True, 0.0)
     out = X.weather_view(ctx(index, public), None)
     assert out["regions_by_weather"] == {"blizzard": 1, "heavy rain": 1, "clear": 1}
@@ -346,7 +355,8 @@ def test_447_air_lists_your_living_aces_and_counts_the_lost(full, grid):
     world = world_of(full, grid)
     air = ask(world, grid, "air")
     assert air["aces"] == {"alive": [{"name": "Hans Rudel", "callsign": "Adler",
-                                      "kind": "close air support", "grade": "genius"}], "lost": 1}
+                                      "kind": "support (close air support, tactical or naval bomber)",
+                                      "grade": "genius"}], "lost": 1}
     other = ask(world, grid, "air", "GER", TWF.EXACT)
     assert "aces" not in other and "Vati" not in json.dumps(other)
 
@@ -356,14 +366,21 @@ def test_447_railway_guns_yours_in_full_anothers_only_where_you_see(full, grid):
     own = ask(world, grid, "railway_guns")
     assert own["count"] == 2
     first, second = own["railway_guns"]
-    assert (first["name"], first["province"], first["state"], first["strength"], first["army"],
-            first["moving"]) == ("1o Cannone da 381/40", 6, 11, 2000.0, "29594", False)
-    assert second["moving"] is True and second["army"] is None
+    assert (first["name"], first["province"], first["state"], first["strength"], first["max_strength"],
+            first["army_id"], first["moving"]) == (
+        "1o Cannone da 381/40", 6, 11, 2000.0, 2000, "29594", False)
+    assert second["moving"] is True and second["army_id"] is None
     pic = W.picture(world, "SWE", {}, grid)
     assert 7 in pic.seen and 12 not in pic.seen
     ger = ask(world, grid, "railway_guns", "GER")
     assert ger["seen"] == [{"name": "Dora", "province": 7, "state": 12}]
     assert "Gustav" not in json.dumps(ger)
+    # an ally's guns are on the map wherever they stand, still without strength or army
+    from hoi4_harness import world_full as F
+
+    allied = F.view_railway_guns(world.full, "SWE", "GER", pic.seen, 60, {"GER"})
+    assert [g["name"] for g in allied["seen"]] == ["Dora", "Gustav"]
+    assert "strength" not in json.dumps(allied["seen"])
     assert "railway_guns" in __import__("hoi4_harness.baked", fromlist=["LOOK_VIEWS"]).LOOK_VIEWS
 
 

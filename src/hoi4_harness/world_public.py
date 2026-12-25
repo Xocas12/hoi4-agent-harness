@@ -244,6 +244,8 @@ class _Reader:
                     region = int(got.get("region") or path[2])
                 except ValueError:
                     return
+                if region <= 0:            # the save's sentinel entry "0"={ region=0 ... }
+                    return
                 self.world.weather_regions[region] = {
                     "weather": [k for k in WEATHER_KINDS if got.get(k) == "yes"],
                     "temperature": temperature}
@@ -252,6 +254,8 @@ class _Reader:
                     province = int(got.get("province") or path[2])
                     snow = float(got.get("snow", "0"))
                 except ValueError:
+                    return
+                if province <= 0:
                     return
                 self.world.ground[province] = (temperature, got.get("mud") == "yes", round(snow, 1))
 
@@ -745,8 +749,7 @@ def tension_lines(world: PublicWorld, names: dict[str, str], other: str = "") ->
         when = f" {_day(e[3])}" if e[3] else ""
         return (f"{name(world, names, e[0])}: " if who else "") + f"{e[1]}{when} ({e[2]:+.1f})"
 
-    # The game shows tension between 0 and 100 %; the log's sum can run past either end.
-    total = min(max(sum(e[2] for e in log), 0.0), 100.0)
+    total = world_tension(world)
     lines = [f"World tension {total:.0f}% (the log's {len(log)} entries summed); newest first: "
              + "; ".join(entry(e) for e in newest[:MAX_TENSION])]
     theirs = [e for e in newest if e[0] == other.upper()]
@@ -1452,7 +1455,8 @@ class WorldWatch:
 
 
 def world_tension(world: PublicWorld) -> float:
-    """World tension in percent as tension_lines reads it: the save's log summed, 0..100."""
+    """World tension in percent: the save's log summed, 0..100 (the game shows tension between 0
+    and 100 %; the log's sum can run past either end). tension_lines and the tension view."""
     log = world.threat_log or [(t, label, v, "") for t, label, v in world.tension]
     return min(max(sum(e[2] for e in log), 0.0), 100.0)
 

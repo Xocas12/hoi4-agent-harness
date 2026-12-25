@@ -474,7 +474,7 @@ ACTIONS += [
                 "air", "politics", "economy", "diplomacy", "research", "occupation", "supply",
                 "commanders", "templates", "railway_guns"]},
              "id": {"type": "string", "description": "State id for view=state; a country tag for "
-                    "country, faction, navy, air, politics, economy and diplomacy."},
+                    "country, faction, navy, air, politics, economy, diplomacy and railway_guns."},
              "limit": {"type": "integer", "minimum": 1, "maximum": 120}},
             ["view"],
         ),

@@ -522,8 +522,10 @@ def read_trains(stockpile: dict[str, int]) -> dict[str, int]:
 
 #: ``ace.modifier`` is ``<kind>_<grade>`` (fighter_good, support_genius, read on a 1942 save
 #: 12-25); the air screen names the kind of plane and the ace's grade.
-_ACE_KINDS = {"fighter": "fighter", "support": "close air support", "bomber": "bomber",
-              "naval": "naval bomber", "heavy": "heavy fighter"}
+#: ``common/aces/00_aces.txt`` defines three kinds: fighter_*, bomber_* and support_* (support
+#: covers close air support, tactical and naval bombers).
+_ACE_KINDS = {"fighter": "fighter", "bomber": "bomber",
+              "support": "support (close air support, tactical or naval bomber)"}
 
 
 def read_aces(block: dict) -> dict:
@@ -543,6 +545,10 @@ def read_aces(block: dict) -> dict:
     return {"alive": alive, "lost": lost} if alive or lost else {}
 
 
+#: ``max_strength`` of each railway gun sub-unit (common/units/railway_gun.txt, 1.20).
+_RAILWAY_GUN_MAX = {"railway_gun": 2000, "super_heavy_railway_gun": 3500}
+
+
 def read_railway_guns(block: dict, layer=None) -> list[dict]:
     """``countries.<TAG>.units.railway_gun``: each gun's name, province, strength, manpower, the
     army it is assigned to (``army``, an army id; none: unassigned) and whether it is moving
@@ -557,7 +563,8 @@ def read_railway_guns(block: dict, layer=None) -> list[dict]:
                     "state": layer.state_of(location) if layer is not None and location else None,
                     "strength": round(_num(gun.get("strength")), 1),
                     "manpower": _int(gun.get("manpower")),
-                    "army": sg._ident(gun.get("army")) or None,
+                    "max_strength": _RAILWAY_GUN_MAX.get(str(gun.get("definition") or "railway_gun")),
+                    "army_id": sg._ident(gun.get("army")) or None,
                     "moving": bool(_items(gun.get("path")))})
     return out
 
@@ -1208,7 +1215,8 @@ NEW_VIEWS = ("faction", "intel", "projects", "navy", "air", "politics", "economy
              "research", "occupation", "supply", "commanders", "railway_guns")
 
 
-def view_railway_guns(full: FullWorld, me: str, tag: str | None, seen: set[int], limit: int) -> dict:
+def view_railway_guns(full: FullWorld, me: str, tag: str | None, seen: set[int], limit: int,
+                      allies: set[str] | None = None) -> dict:
     """Railway guns (W9): your own all, with army and strength; another country's only those in
     a province you see (your land, where your units stand and next to them: world.picture's
     ``seen``), as the map shows them, with the name and where only."""
@@ -1220,6 +1228,13 @@ def view_railway_guns(full: FullWorld, me: str, tag: str | None, seen: set[int],
     if country is None:
         return {"view": "railway_guns", "tag": tag, "seen": [],
                 "note": "that country was not read from the save (not a neighbour, enemy or partner)"}
+    if tag in (allies or set()):
+        # A player sees every allied unit on the map (world.picture: faction partners, subjects,
+        # overlord): where each gun stands, not its strength or army.
+        spotted = [{"name": g["name"], "province": g["province"], "state": g["state"]}
+                   for g in country.railway_guns]
+        return {"view": "railway_guns", "tag": tag, "seen": spotted[:limit],
+                "note": "an ally: its railway guns are on your map wherever they stand"}
     spotted = [{"name": g["name"], "province": g["province"], "state": g["state"]}
                for g in country.railway_guns if g.get("province") in seen]
     return {"view": "railway_guns", "tag": tag, "seen": spotted[:limit],
@@ -1268,5 +1283,6 @@ def query(pic, view: str, ident: str | None, layer=None, limit: int = 60) -> dic
     if view == "occupation":
         return view_occupation(world, me, layer, limit)
     if view == "railway_guns":
-        return view_railway_guns(full, me, ident, set(getattr(pic, "seen", ()) or ()), limit)
+        return view_railway_guns(full, me, ident, set(getattr(pic, "seen", ()) or ()), limit,
+                                 set(getattr(pic, "allies", ()) or ()))
     return view_supply(world, me, pic, layer, limit)
