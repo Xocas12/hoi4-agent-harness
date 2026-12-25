@@ -1340,7 +1340,7 @@ class WorldWatch:
             return False
         mark = (str(path), stat.st_mtime, stat.st_size)
         if (mark == self._seen or self._tries.get(mark, 0) >= MAX_TRIES
-                or time.time() - stat.st_mtime < settle_seconds):
+                or (settle_seconds > 0 and time.time() - stat.st_mtime < settle_seconds)):
             return False
         try:
             _KEEP_BYTES.on = True
