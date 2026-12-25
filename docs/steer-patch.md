@@ -150,10 +150,42 @@ decisions of `mod_context().decision_for(tag)`; options of the events whose text
 or names no country; every continuous focus, ability and diplomatic action. `want_args(...,
 tag=)` refuses an entry outside it, because its file may not be installed.
 
-The live op is `steer_patch.want` with `routes=()`: it carries no order kind yet. 2b
-(`set_focus_path`), 2c (`answer_events`) and 2d (`peace_aims`) translate their orders into
-one or more wants and post them; when one of them makes its kind live it adds that kind to the
-op's `routes` (one line in `_live_ops`).
+The live op is `steer_patch.want`. 2b (`set_focus_path`), 2c (`answer_events`) and 2d
+(`peace_aims`) translate their orders into one or more wants and post them; when one of them
+makes its kind live it adds that kind to the op's `routes` (one line in `_live_ops`).
+`set_focus_path` is there (2b, #439).
+
+## The focus path live (2b, #439)
+
+- **Install.** `baked.install_live_for` (every LLM country's responder in play-ai / baked) runs
+  `baked._install_steer` before `mb_ops.install_live`: `steer_patch.install` for the countries
+  whose op file is in the mod plus this one (so one country's install never drops another's
+  copies), bound to the channel's index (the session's merged playset, wave 3d), the row table
+  stamped with the playset hash (`playset_files.STAMPED` checks it at start), `mark_installed` on.
+  The op files are compiled after, so the want op has its leaf.
+- **One copy per focus file.** A plan's copy (focus_steer's header) wins the path; the live
+  install adds steer_patch's gates to it in place (`focus_steer.compose`), and a plan compiled
+  while steer_patch is bound writes the composed copy itself (flags, then gates). A plan install
+  overwrites steer_patch's own copy with its composed one; when a later plan drops the path, the
+  file goes back to steer_patch's gated copy, not the bare original.
+- **The order.** `Session.deliver_order` hands `set_focus_path` to `focus_steer.deliver_live`,
+  which reads the installed row table and posts, one want each: `forbid` for `avoid`, `only` for
+  the path's first focus, `much_more` for the rest, and `clear` for each focus the previous path
+  wanted that the new one drops (kept in `<run>/focus_steer_<TAG>.json`, so a restarted harness
+  still clears them). A want already in force is not posted again. A focus with no `ai_will_do`
+  in the game's files has no row (GER: 326 of 438); the reply names it and the game's AI weighs it
+  alone. A path with no weighable focus falls back to the plan (its old wants are cleared first).
+- **What it does not do.** The plan's flags (`llmb_focus_*`, set at launch) stay set in the
+  game; a live path then still wins (`only` is x10000 over a +1000 add), but the flags are not
+  cleared live.
+- **The focus view** carries `steer`: the path, each focus's step, `avoid` and the focuses not
+  weighed.
+
+Live test for 2b: post `set_focus_path` with a focus GER would not pick next (e.g. `goal` on a
+branch the AI avoids): the ack is ok=1 for each want, `llmb_w_focus_<row>` is set on GER in the
+save, and GER's next focus is on the path; a second order with another path clears the first's
+variables (0 in the next save) and the AI follows the new one; `avoid` on the focus the AI is
+about to pick moves it to another.
 
 ## Size and load time (vanilla 1.20, measured 2026-12-24)
 
