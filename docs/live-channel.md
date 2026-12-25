@@ -283,7 +283,9 @@ but the ack proved nothing (above); op 24 failed. The probe, for the fixed form:
    `user/mod/llm_bridge/common/scripted_effects/llm_bridge_mb_ops_GER.txt` has
    `var:llmb_mb_a0 = {` and no `province = var:`.
 2. Once the install is written, stop GER's responder process, so that the probe is the only
-   writer to GER's mailbox. The probe finds the cells itself (`memchannel.Session.start`, as
+   writer to GER's mailbox. Create `ger/responder.stop` in the matchup folder first: play-ai
+   restarts a responder that exits (responder_watch, #473) unless that file marks the stop as
+   deliberate. The probe finds the cells itself (`memchannel.Session.start`, as
    `python -m hoi4_harness.memchannel order` does).
 3. Pick a state GER owns with a free infrastructure level (`HOI4_PROBE_STATE`, e.g. 64) and a
    province of a GER state with a free fortification level (`HOI4_PROBE_PROVINCE`). Run:

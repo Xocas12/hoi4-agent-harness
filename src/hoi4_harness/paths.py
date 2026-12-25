@@ -55,7 +55,16 @@ def documents_roots() -> Iterator[Path]:
     # The native Linux build: ~/.local/share/Paradox Interactive/..., not Documents.
     xdg = Path(os.environ["XDG_DATA_HOME"]) if os.environ.get("XDG_DATA_HOME") else home / ".local" / "share"
     if xdg not in seen:
+        seen.add(xdg)
         yield xdg
+    # A Flatpak or Snap Steam keeps the game's data in a home of its own (plat.gamepaths, #468).
+    # Last, and only folders that exist: a machine without such a package gets what it always got.
+    from .plat import gamepaths
+
+    for box in gamepaths.sandbox_data_homes(home):
+        if box not in seen and box.is_dir():
+            seen.add(box)
+            yield box
 
 
 def default_game_dirs() -> Iterator[Path]:
