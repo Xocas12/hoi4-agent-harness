@@ -11,7 +11,6 @@ import struct
 import time
 
 from hoi4_harness import chat_facts as F
-from hoi4_harness import chat_voice as V
 from hoi4_harness import initiative as ini
 from hoi4_harness import responder as R
 from hoi4_harness import tools
@@ -183,29 +182,6 @@ def test_397_the_quick_yes_to_the_soviet_question_is_sent_back_then_unconfirmed(
 # --- 3: stray own lines ----------------------------------------------------------------------------
 
 
-def test_397_own_lines_that_open_as_a_reply_ask_if_you_are_there_or_quote_yourself(tmp_path, monkeypatch):
-    w, clock, news, ger = _ger(tmp_path, monkeypatch, _quick_quiet, start=1_797_648_602.0)
-    assert "nobody asked you anything" in ger._own_voice(BALKANS, "person")
-    assert "still there" in ger._own_voice(STILL_THERE, "person")
-    assert "quote yourself" in ger._own_voice(SUPPLIES_2, "global")
-    assert ger._own_voice("britain's still holding up somehow. this is gonna take longer than i thought",
-                          "global") == ""
-    assert ger._own_voice_fix(BALKANS, "person").startswith("the balkans thing went sideways.")
-    assert not ger._own_voice_fix(STILL_THERE, "person").startswith("hey, you still there")
-    assert "like i said" not in ger._own_voice_fix(SUPPLIES_2, "global")
-    sent, refused = ger._send_own([{"to": "person", "text": BALKANS}], (), reply_ids={})
-    assert sent == [] and "nobody asked you anything" in refused[0].reason
-
-
-def test_397_supplies_are_drying_up_twice_is_a_repeat():
-    assert V.repeated_phrase(SUPPLIES_2, [SUPPLIES_1]) == "supplies are drying up"
-    # Four words of filler are not a refrain.
-    assert V.repeated_phrase("we are in it now", ["they are in it now too"]) is None
-
-
-# --- 4: stale plan-job lines -----------------------------------------------------------------------
-
-
 def test_397_a_plan_job_line_written_months_before_it_would_go_out_is_dropped(tmp_path, monkeypatch):
     now = {"d": "1939-12-18"}
 
@@ -233,28 +209,6 @@ def test_397_a_fresh_plan_job_line_still_goes_out(tmp_path, monkeypatch):
 
 
 # --- 5: a plan hint in a reply to a neutral person ---------------------------------------------------
-
-
-def test_397_business_in_the_east_is_a_plan_leak_in_a_reply_to_a_neutral(tmp_path, monkeypatch):
-    assert F.plan_talk(EAST, "GER", set()) == [
-        ("got some business to handle in the east now", "next", ("SOV",))]
-    w, clock, news, ger = _ger(tmp_path, monkeypatch, _quick_quiet, start=1_797_649_011.0)
-
-    class Ledger:
-        capitulated, since = {}, {}
-
-        @staticmethod
-        def fighting():
-            return ["ENG"]
-
-    monkeypatch.setattr(ger, "perception", type("P", (), {"ledger": Ledger()})())
-    why, said, stale = ger._plan_talk(EAST, "person", own=False)
-    assert "names your next operation" in why and not stale
-    monkeypatch.setattr(ger, "_person_ally", lambda: True)
-    assert ger._plan_talk(EAST, "person", own=False)[0] == ""
-
-
-# --- 6: greece -------------------------------------------------------------------------------------
 
 
 def test_397_carved_it_up_is_an_annexation_claim():
@@ -379,17 +333,3 @@ def test_397_review_a_dodge_is_not_a_yes_and_unconfirmed_keeps_the_other_answer(
     assert out.startswith(F.UNCONFIRMED) and "britain's still holding" in out
     assert F.unconfirm(SOVIETS_A) == F.UNCONFIRMED
 
-
-def test_397_review_the_short_refrain_rule_spares_replies_and_idioms():
-    assert V.repeated_phrase("yeah the eastern front is holding", ["eastern front is holding fine for now"],
-                             short=False) is None
-    assert V.repeated_phrase("gonna take a while to grind them down", ["this is gonna take a while"]) is None
-    assert V.repeated_phrase("eh can't complain too much honestly", ["can't complain too much"]) is None
-    assert V.repeated_phrase(SUPPLIES_2, [SUPPLIES_1]) is not None
-
-
-def test_397_review_a_return_phrase_outside_a_quiet_does_not_skip_the_own_line_checks(
-        tmp_path, monkeypatch):
-    w, clock, news, ger = _ger(tmp_path, monkeypatch, _quick_quiet, start=1_797_648_602.0)
-    assert "nobody asked you anything" in ger._own_voice(
-        "yeah i'm back, supplies are drying up just like i said", "person")

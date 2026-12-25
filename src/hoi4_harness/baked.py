@@ -670,8 +670,9 @@ class Delivery:
                 if channel == "probe":
                     op_name, args = order.get("name"), order.get("arguments") or {}
                 else:
-                    norm = normalise_order(order, getattr(session, "index", None))
-                    op_name, args = order_to_op(norm, session.tables_for(self.tag)[1])
+                    tables, op_table_ = session.tables_for(self.tag)
+                    norm = normalise_order(order, getattr(session, "index", None), tables)
+                    op_name, args = order_to_op(norm, op_table_)
                 row["op"], row["args"] = session.encode(self.tag, op_name, args)
             except Exception:  # noqa: BLE001 - the numbers are a help in the log, never a blocker
                 pass
@@ -1534,11 +1535,26 @@ def start_text(start: str | None) -> str:
     return STARTS[key]
 
 
+def framing(tag: str, start: str | None = None) -> str:
+    """Who the model is (#467): the country, in full control, doing as it pleases. Nothing about
+    how to sound or what to tell anyone."""
+    return (f"You are {tag} in Hearts of Iron IV 1.20, {start_text(start)}. You are in full "
+            f"control of {tag} and do as you please.")
+
+
+def others_text(tag: str, player: str, person: bool = True) -> str:
+    """The other side of the game, as a fact."""
+    if person:
+        return f"A person plays {player}."
+    return f"No person plays in this game; {player} is played by another LLM, as you are."
+
+
 def system_prompt(tag: str, player: str, instructions: str | None = None, sheet: str = "", *,
-                  person: bool = True, start: str | None = None) -> str:
+                  person: bool = True, start: str | None = None, brief: str | None = None) -> str:
     """The plan prompt. ``person=False``: no person plays; ``player`` is another LLM-run country
     (a ``--no-person`` run), and the prompt says so (#321). ``start``: the bookmark the game
-    starts from, "1936" or "1939" (#327)."""
+    starts from, "1936" or "1939" (#327). ``brief``: the person's brief about the country and
+    the setup (situation.py), kept in the standing context (#467)."""
     specs = []
     for name in ACTIONS:
         spec = catalog.get(name)
@@ -1559,8 +1575,8 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
                  "over any other it could take, and (live) never one in avoid (a later set_focus_path "
                  'replaces the path).\n  arguments: {"focuses": ["focus ids, in order"], '
                  '"goal": "focus id (optional)", "avoid": ["focus ids (optional)"]}')
-    specs.append(f"- {EVENT_ORDER}: how you answer event windows, decided ahead as a player who "
-                 "knows the event is coming: the option you pick in each (a number from 1, or the "
+    specs.append(f"- {EVENT_ORDER}: how you answer event windows, decided ahead: the option you "
+                 "pick in each (a number from 1, or the "
                  "option's name), for country and news events; open the event view to read an "
                  "event's options first. Events you leave out are answered by the game's AI. You "
                  "hear of every event window the moment it is answered."
@@ -1569,34 +1585,26 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
     giver = "Instructions from the person, given before the game:" if person else \
         "Instructions given before the game:"
     told = (f"\n\n{giver}\n{instructions.strip()}\n" if instructions and instructions.strip() else "")
-    if person:
-        who = (f"You play {tag}; another player, a person, plays {player}. Play {tag} the way a good "
-               "human\nplayer would: to win, by your own judgement. You are the person at the keyboard")
-    else:
-        who = (f"You play {tag}; another player plays {player}: another LLM-run country, like yours. "
-               f"No person\nplays in this game. Play {tag} the way a good human player would: to win, "
-               "by your own\njudgement. You are the player at the keyboard")
-    ref = f"\n\nReference (ids from this game's files):\n{sheet}" if sheet else ""
-    return f"""You are a player in a game of Hearts of Iron IV 1.20 (vanilla), {start_text(start)}.
-{who}, not the country's
-leader: talk as a player talks about their game, never as a historical figure. The game as it stands
-decides who leads {tag} and which way it went (a coup, a civil war or another focus path changes
-history): play the country the game shows you, not the historical one, and look before you assume.
-Say only what the game shows: an order is done when the game shows it done (the save, the views, the
-news), not when you wrote it; a revised plan runs from the next launch. Live 12-16 you told the other
-player guarantees were "filed as of this message" while the save had none.{told}
+    from .situation import brief_block
 
-You write a plan, and the harness compiles it into the game: rules checked every game hour in {tag}'s
-scope. A rule runs its orders the first hour its condition holds. An order the game refuses that hour
-(a law short of war support, a decision not yet available) is retried hourly while the condition
-holds; once every order has run, the rule is done. A
-rule with "every_weeks": N runs again every N weeks while its condition holds (keep building, keep
-adjusting). Orders that cost political power wait until {tag} can pay. The game's AI carries out what
-you steer and runs what you leave alone (battle plans, division moves), so steer as much as you can:
-focus path, research, production (production_target), templates, construction, laws, advisors,
-diplomacy, fronts.
-A revised plan reaches the running game only when the harness says so (the live channel); otherwise
-it runs from the next launch.
+    briefed = f"\n\n{brief_block(brief)}" if brief_block(brief) else ""
+    ref = f"\n\nReference (ids from this game's files):\n{sheet}" if sheet else ""
+    return f"""{framing(tag, start)} {others_text(tag, player, person)}
+The game as it stands decides who leads {tag} and what has happened: the save, the views and the
+news show it. An order is done when the game shows it done, not when you wrote it.{told}{briefed}
+
+You act through a plan, and the harness compiles it into the game: rules checked every game hour
+in {tag}'s scope. A rule runs its orders the first hour its condition holds. An order the game
+refuses that hour (a law short of war support, a decision not yet available) is retried hourly
+while the condition holds; once every order has run, the rule is done. A rule with
+"every_weeks": N runs again every N weeks while its condition holds. Orders that cost political
+power wait until {tag} can pay. The game's AI carries out what you steer and runs what you leave
+alone (battle plans, division moves).
+What a plan can steer: focus path, research, production (production_target), templates,
+construction, laws, advisors, diplomacy, fronts.
+A revised plan reaches the running game only when the harness says so (the live channel);
+otherwise it runs from the next launch. You may change any part of the plan, your focus path and
+your goals included, whenever you like.
 
 Orders (the arguments follow each schema):
 {chr(10).join(specs)}
@@ -1613,12 +1621,14 @@ id to have it fire again.{ref}"""
 
 
 def ask(client, tag: str, player: str, request: str, instructions: str | None = None,
-        sheet: str = "", *, person: bool = True, start: str | None = None) -> dict:
+        sheet: str = "", *, person: bool = True, start: str | None = None,
+        brief: str | None = None) -> dict:
     """One model call; the JSON object it answered."""
     from .agent.llm.base import Msg
     from .agent.llm.claude_cli import extract_json
 
-    system = system_prompt(tag, player, instructions, sheet, person=person, start=start)
+    system = system_prompt(tag, player, instructions, sheet, person=person, start=start,
+                           brief=brief)
 
     def call(text: str):
         prose = getattr(client, "prose", None)
@@ -1642,18 +1652,146 @@ def ask(client, tag: str, player: str, request: str, instructions: str | None = 
 last_answer: dict = {}
 
 
+#: The rule id the path chosen before the game goes in as (#467).
+OWN_PATH_RULE = "own_path"
+
+
+def goals_request(tag: str, tree: str, situation: str, world: str | None) -> str:
+    """The pre-game goal-setting request (#467): the situation, the world and the focus tree."""
+    return (
+        f"Before the game starts, decide what {tag} goes for. Read your situation and your focus "
+        "tree below, choose the path you take through the tree, and set your own goals for this "
+        "game."
+        + (f"\n\n{situation}" if situation else "")
+        + (f"\n\n{world}" if world else "")
+        + (f"\n\n{tree}" if tree else "\n\nThe focus tree could not be read: open the focus view.")
+        + "\n\nReply with one JSON object and nothing else: "
+        '{"analysis": "what the tree and the situation offer, and why you take this path", '
+        '"goals": ["your goals for this game, in the order you mean to reach them, one line '
+        'each"], "path": {"focuses": ["focus ids, in the order you will take them"], '
+        '"goal": "focus id to work towards (optional)", "avoid": ["focus ids (optional)"]}}')
+
+
+def set_goals(client, channel, tag: str, player: str, *, world: str | None = None, lookup=None,
+              person: bool = True, start: str | None = None, brief: str | None = None,
+              log=None) -> dict:
+    """The model's own goals and path before the game (#467): ``{"analysis", "goals", "path",
+    "left_out"}``. It reads its focus tree (focus_tree) and the brief, or without one the
+    situation read from the files (situation.py). Focus ids the tree does not have are left out of
+    the path and named in ``left_out``."""
+    from . import focus_tree, situation
+
+    index = getattr(channel, "index", None)
+    done = situation.start_completed(index, tag, start) if index is not None else []
+    try:
+        tree = focus_tree.tree_text(index, tag, completed=done)
+    except Exception as exc:  # noqa: BLE001 - an odd mod file must not cost the country its plan
+        (log or _log)(f"focus tree of {tag} not read: {type(exc).__name__}: {exc}")
+        tree = ""
+    if brief and brief.strip():
+        about = "The brief you were given is above, before the orders: read it first."  # once
+    else:
+        try:
+            about = situation.situation_text(index, tag, start, world_read=bool(world))
+        except Exception as exc:  # noqa: BLE001 - the situation is a help
+            (log or _log)(f"situation of {tag} not read: {type(exc).__name__}: {exc}")
+            about = ""
+    request = goals_request(tag, tree, about, world)
+    data = ask_looking(client, tag, player, request, None, "", lookup, person=person, start=start,
+                       brief=brief, log=log)
+    data = data if isinstance(data, dict) else {}
+    known = set(index.focuses_for(tag.upper())) if index is not None and hasattr(index, "focuses_for") \
+        else None
+    raw = data.get("path") if isinstance(data.get("path"), dict) else {}
+    left_out: list[str] = []
+
+    def keep(ids) -> list[str]:
+        out = []
+        for f in ids if isinstance(ids, list) else []:
+            if not isinstance(f, str):
+                continue
+            if known is not None and f not in known:
+                left_out.append(f)
+            elif f not in out:
+                out.append(f)
+        return out
+
+    path: dict = {"focuses": [f for f in keep(raw.get("focuses")) if f not in done]}
+    goal = raw.get("goal")
+    if isinstance(goal, str) and goal:
+        if known is None or goal in known:
+            path["goal"] = goal
+        else:
+            left_out.append(goal)
+    avoid = keep(raw.get("avoid"))
+    if avoid:
+        path["avoid"] = avoid
+    goals = [str(g) for g in data.get("goals") or [] if str(g).strip()] \
+        if isinstance(data.get("goals"), list) else ([str(data["goals"])] if data.get("goals") else [])
+    return {"analysis": str(data.get("analysis") or ""), "goals": goals, "path": path,
+            "left_out": left_out}
+
+
+def goals_text(tag: str, chosen: dict) -> str:
+    """What the plan request says of the goals the model set itself."""
+    path = chosen.get("path") or {}
+    goals = chosen.get("goals") or ["(none)"]
+    return (f"Before the game you set {tag}'s goals:\n- " + "\n- ".join(goals)
+            + f"\nYour path through the focus tree: {json.dumps(path)}"
+            + (f"\n(Not in your tree, left out: {', '.join(chosen['left_out'])})"
+               if chosen.get("left_out") else "")
+            + (f"\nThe harness puts that path in your plan as rule {OWN_PATH_RULE} ({FOCUS_ORDER}, "
+               "from the first week). Write the rest of the plan to reach your goals; a rule of "
+               f"yours with the id {OWN_PATH_RULE} replaces it." if path.get("focuses") or path.get("goal")
+               else f"\nThat path names no focus still to take, so no {FOCUS_ORDER} rule was put in "
+                    "your plan: write one yourself if you want one. Write the plan to reach your "
+                    "goals."))
+
+
+def with_goals(plan: dict, chosen: dict | None) -> dict:
+    """``plan`` with the goals the model set (``goals``, ``analysis``) and its chosen path as the
+    ``own_path`` rule in front, unless the plan has a rule of that id itself."""
+    if not chosen or not isinstance(plan, dict):
+        return plan
+    plan = dict(plan)
+    for key in ("goals", "analysis"):
+        if chosen.get(key):
+            plan[key] = chosen[key]
+    rules = [r for r in plan.get("rules") or [] if isinstance(r, dict)]
+    path = chosen.get("path") or {}
+    if (path.get("focuses") or path.get("goal")) and not any(
+            str(r.get("id")) == OWN_PATH_RULE for r in rules):
+        rules.insert(0, {"id": OWN_PATH_RULE, "when": {"always": True},
+                         "do": [{"name": FOCUS_ORDER, "arguments": path}],
+                         "why": "the path chosen before the game"})
+    plan["rules"] = rules
+    return plan
+
+
 def make_plan(client, channel, tag: str, player: str, request: str = "",
               retries: int = 1, instructions: str | None = None, world: str | None = None,
-              lookup=None, *, person: bool = True, start: str | None = None) -> tuple[dict, Compiled]:
+              lookup=None, *, person: bool = True, start: str | None = None,
+              brief: str | None = None) -> tuple[dict, Compiled]:
     """Ask for a plan, compile it, and give the model one go at what was refused. With a game in
     progress, ``world`` and ``lookup`` (game_context) let it see the game before it writes.
     ``person=False``: ``player`` is another LLM country, not a person, so a ``say`` to the
-    person is refused rather than sent to that country (#321)."""
+    person is refused rather than sent to that country (#321).
+
+    Without ``instructions`` the model first sets its own goals and path (set_goals, #467); the
+    plan carries them. ``brief``: the person's brief (situation.py), read before the goals and
+    kept in the prompt."""
     watch = (player,) if person else ()
-    ask_text = (request or f"Write {tag}'s plan for this game.") + (f"\n\n{world}" if world else "")
+    chosen = None
+    if not (instructions and instructions.strip()):
+        chosen = set_goals(client, channel, tag, player, world=world, lookup=lookup,
+                           person=person, start=start, brief=brief)
+        last_answer["goals"] = chosen
+    ask_text = ((request or f"Write {tag}'s plan for this game.")
+                + (f"\n\n{goals_text(tag, chosen)}" if chosen else "")
+                + (f"\n\n{world}" if world else ""))
     sheet = reference(getattr(channel, "index", None), tag, start=start)
-    plan = ask_looking(client, tag, player, ask_text, instructions, sheet, lookup, person=person,
-                       start=start)
+    plan = with_goals(ask_looking(client, tag, player, ask_text, instructions, sheet, lookup,
+                                  person=person, start=start, brief=brief), chosen)
     last_answer["plan"] = plan
     compiled = compile_plan(plan, tag, channel, watch)
     for _ in range(retries):
@@ -1662,7 +1800,13 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
         fix = (f"{ask_text}\n\nYour plan was:\n{json.dumps(plan)}\n\nThese parts could not be "
                "compiled and were left out:\n- " + "\n- ".join(compiled.refused)
                + "\n\nReply with the whole plan again, fixed.")
-        plan = ask(client, tag, player, fix, instructions, sheet, person=person, start=start)
+        if chosen and any(r.startswith(f"rule {OWN_PATH_RULE}:") for r in compiled.refused):
+            # The chosen path itself did not compile: not put back again; the model's fixed plan
+            # carries its own set_focus_path if it wants one.
+            chosen = {**chosen, "path": {}}
+            fix += f" Your {OWN_PATH_RULE} path is not put in again: include a fixed one yourself."
+        plan = with_goals(ask(client, tag, player, fix, instructions, sheet, person=person,
+                              start=start, brief=brief), chosen)
         last_answer["plan"] = plan
         compiled = compile_plan(plan, tag, channel, watch)
     return plan, compiled
@@ -1902,13 +2046,22 @@ def merge_rules(rules: list, changed: list, drop) -> list:
 #: within seconds, but still only once the harness says it ran.
 REVISION_TEXT = {
     False: ("A revised plan takes effect the next time the game is launched, not now: until then "
-            "the game runs the plan in force, so never tell the other player a revised order is "
-            "done or filed (say you have ordered it, or will). "),
+            "the game runs the plan in force. "),
     True: ("A revised plan goes to the running game through the live channel, usually within a "
            "second or two, and a rule with a condition is judged live once it holds; it is not "
-           "done until the harness says it ran, so never tell the other player a revised order is "
-           "done or filed (say you have ordered it, or will). "),
+           "done until the harness says it ran. "),
 }
+
+#: Mid-game (#467): the path and the goals are the model's to change at any time.
+REPLAN_TEXT = ("You may change your focus path (a new set_focus_path) and your goals whenever "
+               "you like. ")
+
+
+def goals_line(plan: dict) -> str:
+    """The goals the plan carries (set before the game, #467), as a prompt line ('' without)."""
+    goals = [str(g) for g in plan.get("goals") or []] if isinstance(plan, dict) else []
+    return ("Your goals (you set them; change them as you see fit):\n- " + "\n- ".join(goals)
+            + "\n\n") if goals else ""
 
 
 def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir: Path | None,
@@ -1944,21 +2097,21 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
         if sight is not None:
             world = sight.world()      # after the live read: its age is against the live date
     request = (
-        f"The other player ({player}) wrote to you in the game's chat. You play {tag}. Your plan in "
-        f"force:\n{json.dumps(plan)}\n\n"
+        f"New lines in the game's chat ({player} is the other side). You are {tag}. Your plan in "
+        f"force:\n{json.dumps({k: v for k, v in plan.items() if k not in ('analysis', 'goals')})}\n\n"
+        + goals_line(plan)
         + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
         + (f"{world}\n\n" if world else "")
         + (since_you_looked(notes) + "\n\n" if notes and not tiered else "")
         + "The chat (newest last):\n" + "\n".join(history)
-        + "\n\nReply as yourself, a player in this game talking to another player. What you say, "
-        "what you promise, whether you keep it, and whether you change your plan is your call. "
-        + REVISION_TEXT[bool(channel_on)]
+        + "\n\nWhat you write back, and whether you change your plan, is up to you. "
+        + REVISION_TEXT[bool(channel_on)] + REPLAN_TEXT
         + "To change your plan, send only the rules you add "
         "or change (a rule with the id of one in force replaces it) and the ids of any you drop; "
         "every other rule stays as it is. Reply with one JSON object: "
         '{"reply": "your message", "rules": [...] (only rules you add or change), '
         '"drop": ["rule ids"] (only rules you remove), "summary": "your whole plan in a few '
-        'sentences" (only when you change it)}')
+        'sentences" (only when you change it), "goals": ["..."] (only when you change them)}')
     data = ask_looking(client, tag, player, request, instructions, sheet, lookup,
                        rounds=CHAT_LOOK_ROUNDS)
     chat.mark_seen()
@@ -1994,12 +2147,19 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
                 if len(retried.refused) < len(compiled.refused) and retried.rules:
                     data, compiled = fixed, retried
         if compiled.rules:
-            plan = {"rules": data["rules"],
+            plan = {**plan, "rules": data["rules"],
                     "summary": data.get("summary") or plan.get("summary", "")}
+            if isinstance(data.get("goals"), list) and data["goals"]:
+                plan["goals"] = [str(g) for g in data["goals"]]
             if mod_dir is not None:
                 install(compiled, mod_dir)
             if run_dir is not None:
                 save(run_dir, plan, compiled)
+    elif isinstance(data.get("goals"), list) and data["goals"]:
+        # New goals with no rule changed (#467): kept with the plan in force.
+        plan = {**plan, "goals": [str(g) for g in data["goals"]]}
+        if run_dir is not None:
+            save(run_dir, plan, compile_plan(plan, tag, channel, (player,)))
     return plan, reply
 
 
@@ -2263,20 +2423,20 @@ def since_you_looked(notes, today: str | None = None) -> str:
 def speak_up(client, chat, tag: str, player: str, plan: dict, notes: list[str], state: str | None,
              date: str | None, instructions: str | None = None, sheet: str = "",
              world: str | None = None, lookup=None) -> str | None:
-    """Offer the player the chance to write first. Returns what it sent, or None (it chose not)."""
+    """Offer the country the chance to write first. Returns what it sent, or None (it chose not)."""
     history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-12:]
     request = (
-        f"You play {tag}; the other player plays {player}. The game is at {date or 'an unknown date'}. "
+        f"You are {tag}; {player} is the other side. The game is at {date or 'an unknown date'}. "
         + (since_you_looked(notes, date) + "\n\n" if notes
            else "Nothing in particular happened for a while.\n\n")
         + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
         + (f"{world}\n\n" if world else "")
         + f"Your plan's summary: {plan.get('summary', '')}\n\n"
+        + goals_line(plan)
         + ("The chat so far (newest last):\n" + "\n".join(history) + "\n\n" if history
            else "Nobody has written in the chat yet.\n\n")
-        + "Do you want to write to the other player now? Only if you have a reason; most of the time "
-        "a player stays quiet. Reply with one JSON object: {\"message\": \"...\"} to write, or "
-        "{\"message\": \"\"} to stay quiet.")
+        + "Write in the chat now if you want to. Reply with one JSON object: {\"message\": \"...\"} "
+        "to write, or {\"message\": \"\"} to write nothing.")
     data = ask_looking(client, tag, player, request, instructions, sheet, lookup,
                        rounds=CHAT_LOOK_ROUNDS)
     text = " ".join(str(data.get("message") or "").split())
@@ -3265,13 +3425,14 @@ def _open_looks(looks, lookup, seen: list[dict], log) -> None:
 
 def ask_looking(client, tag: str, player: str, request: str, instructions: str | None,
                 sheet: str, lookup, rounds: int = LOOK_ROUNDS, log=None, *, person: bool = True,
-                start: str | None = None) -> dict:
+                start: str | None = None, brief: str | None = None) -> dict:
     """``ask``, letting the model open views first (``lookup(view, id) -> dict``) for up to
     ``rounds`` rounds. Without ``lookup`` it is a plain ``ask``. A look asked for in the last
     round is still opened, and the model is asked once more for its answer with it: live 12-16
     a final-round look left the person with "..." for a reply. Each look is logged."""
     if lookup is None:
-        return ask(client, tag, player, request, instructions, sheet, person=person, start=start)
+        return ask(client, tag, player, request, instructions, sheet, person=person, start=start,
+                   brief=brief)
     log = log or _log
     seen: list[dict] = []
     data: dict = {}
@@ -3285,7 +3446,8 @@ def ask_looking(client, tag: str, player: str, request: str, instructions: str |
         if extra:
             text += ("\n\nYou asked to look once more; what you asked for is above. This is the "
                      "last call: answer now with the JSON object asked for, without \"look\".")
-        data = ask(client, tag, player, text, instructions, sheet, person=person, start=start)
+        data = ask(client, tag, player, text, instructions, sheet, person=person, start=start,
+                   brief=brief)
         looks = data.get("look") if isinstance(data, dict) else None
         if not looks or extra:
             return data

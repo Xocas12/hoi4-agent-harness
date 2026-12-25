@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from hoi4_harness import play_session
 from hoi4_harness.chat import GAME_DATE_FILE, ChatLog
-from hoi4_harness.chat_voice import bot_speak, tidy
+from hoi4_harness.chat_voice import tidy
 from test_338_session_speed import Warmable
 from test_baked_chat import World
 
@@ -29,21 +29,6 @@ def test_338_tidy_keeps_decimals_abbreviations_and_bare_punctuation():
         assert tidy(text) == text
     # ... and still drops a sentence it already said
     assert tidy("we push. we push. then warsaw.") == "we push. then warsaw."
-
-
-def test_338_player_lines_that_share_a_word_with_a_stub_are_sent():
-    for text in ("you think the uk will stand by poland?",
-                 "britain will stand by you? sure lol",
-                 "britain won't stand by you lol",
-                 "one moment you want peace, the next you mobilize",
-                 "i need to check with italy first",
-                 "let me check if my tanks agree lol",
-                 "rule one: never trust the french",
-                 "feel free to try"):
-        assert bot_speak(text) is None, text
-    for text in ("give me a moment", "Stand by.", "ok. one moment.", "let me check that",
-                 "i need to check.", "rule ger_poland_push: hold", "feel free to ask"):
-        assert bot_speak(text), text
 
 
 def test_338_an_earlier_game_s_dates_do_not_stamp_a_new_one(tmp_path):

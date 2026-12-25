@@ -267,7 +267,9 @@ running game has shown it, the switch stays off. The probe (not run yet):
    C:/dev/hoi4-rehearse/user --hook-docs` with GER as an LLM country. Check that
    `user/mod/llm_bridge/llmb_mb_tables_GER.json` lists four arguments for `province_building`.
 2. Once the install is written, stop GER's responder process, so that the probe is the only
-   writer to GER's mailbox. The probe finds the cells itself (`memchannel.Session.start`, as
+   writer to GER's mailbox. Create `ger/responder.stop` in the matchup folder first: play-ai
+   restarts a responder that exits (responder_watch, #473) unless that file marks the stop as
+   deliberate. The probe finds the cells itself (`memchannel.Session.start`, as
    `python -m hoi4_harness.memchannel order` does).
 3. Pick a state GER owns (`HOI4_PROBE_STATE`, e.g. 64) and one of its provinces with a free
    bunker slot (`HOI4_PROBE_PROVINCE`). Run:

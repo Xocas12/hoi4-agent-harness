@@ -123,6 +123,15 @@ reasons are from the audit's "Stays (d)" list and Appendix B, and the docs named
 | Requesting lend-lease | The engine's request action has no script route (audit D11). |
 | Declaring war without a justified goal | A player needs the goal first; `justify_war_goal`, then a directive. |
 | Reading stability's breakdown | No variable or trigger in 1.20 (#453). |
+| Army motorization button | A UI-only order-group setting; no effect sets it. |
+| Supply-node motorization priority | A UI-only per-hub setting; no effect sets it. |
+
+A route out of this table — the game's own player/AI command objects, posted invisibly through the
+command queue — is designed in [llm-control-design.md](llm-control-design.md), with the read-only
+evidence (`scripts/hoi4_command_map.py`) and the live probes it needs. A row leaves this table only
+when its route is built and a live probe passes; the four with no command route found
+(XP research boosts, joint research facility, declaring war without a goal, reading stability) stay,
+with the reason in the design.
 
 ## Later
 
