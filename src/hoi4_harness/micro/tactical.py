@@ -1,0 +1,424 @@
+"""The tactical controller (#530, the first slice of #480): unit orders for a front intent.
+
+The model states an operational intent (front_intent.py): move N divisions from one front to
+another, pull back from a salient. This module turns one into unit orders and posts them as the
+commands the game's AI and the UI post for the same thing (docs/unit-commands.md):
+``CStrategicRedeploymentCommand`` for a move between states that do not touch (the rail move a
+player gives), ``CMoveCommand`` for a move into a neighbouring state.
+
+Where the handles come from. A division is named by the ``{type, id}`` pair the save writes
+(``division={ id={ id=256 type=51 } ...``, world.Division.key ``"<id>:<type>"``). Nothing is read
+from the game's memory: the newest save says which divisions stand where, and a handle that no
+longer exists is refused by the command's own validity check (the DLL's ``guard=1``).
+
+Limits (docs/llm-control-design.md), held here and nowhere else:
+
+* at most ``per_hour`` (10) unit orders per in-game hour for the country;
+* at most one order per division per in-game hour;
+* an intent orders each division once. If the game's AI sends it back, the controller does not
+  fight for it: ``outcomes`` reports it, and the mod-route steering (front_orders ``withdraw``,
+  ``thin``, ``reinforce``) is what makes the AI's allocator agree with the move;
+* nothing here pauses the game or changes its speed: the only commands it can build are the two
+  in ``COMMANDS``.
+
+An order over a limit waits for a later hour. Every post, deferral, refusal and skipped tick is a
+row in ``<run_dir>/micro_decisions.jsonl`` (``controller: "tactical"``), the file the other micro
+controllers write.
+
+Nothing here has moved a division in the game yet: the layouts are read off the executable
+(``status: static`` in data/cmd_layouts.json) and ``command_route`` refuses a static layout unless
+told otherwise, so in a session the intent goes by the mod route until the rig confirms them.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+PER_HOUR = 10
+DECISIONS_FILE = "micro_decisions.jsonl"
+NAME = "tactical"
+REDEPLOY, MOVE = "redeploy", "move"
+#: order kind -> the command class it is posted as. The controller builds nothing else.
+COMMANDS = {REDEPLOY: "CStrategicRedeploymentCommand", MOVE: "CMoveCommand"}
+#: Intent actions that carry unit orders (the rest are postures the game's AI carries out).
+UNIT_ACTIONS = ("move", "pull_back")
+#: Seconds channel_post waits for the DLL's ack line.
+ACK_S = 2.0
+
+
+@dataclass(frozen=True)
+class UnitOrder:
+    division: str                  # world.Division.key, "<id>:<type>"
+    province: int
+    kind: str                      # REDEPLOY | MOVE
+    intent: str = ""
+    reason: str = ""
+
+    @property
+    def handle(self) -> tuple[int, int]:
+        """``(type, id)``, the order the command's blob takes them in."""
+        ident, _, kind = self.division.partition(":")
+        return int(kind), int(ident)
+
+
+@dataclass
+class Posted:
+    """How one post went. ``ok``: the session took the command. ``guard``: the command's own
+    validity check refused it (the engine's refusal, not the harness's). ``unavailable``: the
+    command route cannot carry it now (no DLL, an unconfirmed layout): not the division's fault,
+    so the order is left for the mod route."""
+
+    ok: bool
+    guard: bool = False
+    unavailable: bool = False
+    text: str = ""
+
+
+class HourBudget:
+    """The two caps, counted per in-game hour. A clock that goes backwards (a reload) starts a
+    new hour: nothing posted before the reload counts against it."""
+
+    def __init__(self, per_hour: int = PER_HOUR):
+        self.per_hour = max(0, int(per_hour))
+        self.hour: int | None = None
+        self.count = 0
+        self.divisions: set[str] = set()
+
+    def _roll(self, hour: int) -> None:
+        if hour != self.hour:
+            self.hour, self.count, self.divisions = hour, 0, set()
+
+    def refusal(self, hour: int, division: str) -> str | None:
+        """Why this division cannot be ordered in ``hour``, None when it can."""
+        self._roll(hour)
+        if division in self.divisions:
+            return "this division already has an order this hour"
+        if self.count >= self.per_hour:
+            return f"{self.per_hour} unit orders already given this hour"
+        return None
+
+    def spend(self, hour: int, division: str) -> None:
+        self._roll(hour)
+        self.count += 1
+        self.divisions.add(division)
+
+    def left(self, hour: int) -> int:
+        self._roll(hour)
+        return max(0, self.per_hour - self.count)
+
+
+def _provinces(layer, state: int) -> list[int]:
+    found = getattr(layer, "states", {}).get(int(state)) if layer is not None else None
+    return list(getattr(found, "provinces", None) or ())
+
+
+def _is_land(layer, province: int) -> bool:
+    prov = getattr(layer, "provinces", {}).get(province)
+    return getattr(prov, "kind", "land") == "land"
+
+
+def standing_at(divisions: Iterable, state: int, layer=None) -> list:
+    """The own divisions on the front at ``state``: those standing in it; when none do (the model
+    named the enemy state its line faces), those in the provinces next to it."""
+    divs = list(divisions)
+    inside = [d for d in divs if d.state == int(state)]
+    if inside or layer is None:
+        return inside
+    near: set[int] = set()
+    for p in _provinces(layer, state):
+        near.update(layer.neighbours(p))
+    return [d for d in divs if d.province in near]
+
+
+def touching(layer, a: int, b: int) -> bool:
+    """Whether states ``a`` and ``b`` share a province border."""
+    there = set(_provinces(layer, b))
+    return any(n in there for p in _provinces(layer, a) for n in layer.neighbours(p))
+
+
+def destination(divisions: Iterable, state: int, layer) -> int | None:
+    """The province of ``state`` a moved division is sent to: where most own divisions already
+    stand in it (so it is a province the country holds), else its lowest-numbered land province."""
+    counts: dict[int, int] = {}
+    for d in divisions:
+        if d.state == int(state):
+            counts[d.province] = counts.get(d.province, 0) + 1
+    if counts:
+        return min(counts, key=lambda p: (-counts[p], p))
+    land = sorted(p for p in _provinces(layer, state) if _is_land(layer, p))
+    return land[0] if land else None
+
+
+def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = ()) -> tuple[list[UnitOrder], str | None]:
+    """``(orders, why_not)``: the unit orders still owed for ``intent``, or the reason it has
+    none. A move takes the divisions with the most organisation (they are going to fight); a pull
+    back takes the weakest first (they need the rest most). Ties go by the handle, so the same
+    save always gives the same orders. ``taken``: divisions another standing intent has ordered,
+    which this one leaves alone (two intents never pull one division two ways)."""
+    if intent.action not in UNIT_ACTIONS:
+        return [], f"{intent.action} is carried out by the game's AI under the front order"
+    if intent.to_state is None:
+        return [], "no destination state: the game's AI decides where they go"
+    divs = list(divisions)
+    here = [d for d in standing_at(divs, intent.state, layer) if d.key and ":" in d.key]
+    already = set(intent.ordered)
+    want = intent.divisions if intent.divisions is not None else len(here) + len(already)
+    owed = want - len(already)
+    if owed <= 0:
+        return [], "every division of this intent has its order"
+    target = destination(divs, intent.to_state, layer)
+    if target is None:
+        return [], f"state {intent.to_state} has no province on this map"
+    busy = set(taken) - already
+    pool = [d for d in here if d.key not in already and d.key not in busy]
+    if not pool:
+        return [], f"no division of yours stands at state {intent.state} in the newest save"
+
+    def org(d) -> float:
+        return float(d.organisation) if d.organisation is not None else 0.0
+
+    def handle(d) -> tuple[int, int]:
+        ident, _, kind = d.key.partition(":")
+        return int(kind or 0), int(ident)
+
+    strongest_first = intent.action == "move"
+    pool.sort(key=lambda d: ((-org(d) if strongest_first else org(d)), handle(d)))
+    kind = MOVE if touching(layer, intent.state, intent.to_state) else REDEPLOY
+    reason = (f"{intent.action} from state {intent.state} to state {intent.to_state} "
+              f"(intent {intent.id})")
+    return [UnitOrder(d.key, target, kind, intent.id, reason) for d in pool[:owed]], None
+
+
+def recipe(order: UnitOrder, *, allow_static: bool = False, layouts: dict | None = None):
+    """The cmdchannel.Recipe for one unit order. ValueError when the layout may not be used."""
+    from .. import cmdchannel
+
+    if order.kind not in COMMANDS:
+        raise ValueError(f"not a unit order: {order.kind!r}")
+    unit_type, unit_id = order.handle
+    return cmdchannel.recipe_for(COMMANDS[order.kind], layouts=layouts, allow_static=allow_static,
+                                 unit_type=unit_type, unit_id=unit_id, province=int(order.province))
+
+
+#: The order the command route of the ``fronts`` kind takes (decisions.routes_for):
+#: ``{"name": "unit_order", "arguments": {"division": "<id>:<type>", "province": n, "kind":
+#: "redeploy" | "move"}}``.
+UNIT_ORDER = "unit_order"
+
+
+def as_order(order: UnitOrder) -> dict:
+    return {"name": UNIT_ORDER, "arguments": {"division": order.division,
+                                              "province": int(order.province), "kind": order.kind}}
+
+
+def from_order(order: dict) -> UnitOrder:
+    args = (order or {}).get("arguments") or {}
+    if (order or {}).get("name") != UNIT_ORDER:
+        raise ValueError(f"not a unit order: {(order or {}).get('name')!r}")
+    division, kind = str(args.get("division", "")), str(args.get("kind", ""))
+    ident, sep, unit_type = division.partition(":")
+    if not (sep and ident.isdigit() and unit_type.isdigit()):
+        raise ValueError(f"division must be '<id>:<type>' from the save, not {division!r}")
+    if kind not in COMMANDS:
+        raise ValueError(f"kind must be one of {', '.join(COMMANDS)}")
+    return UnitOrder(division, int(args["province"]), kind)
+
+
+def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
+                  sleep: Callable[[float], None] = time.sleep,
+                  clock: Callable[[], float] = time.monotonic) -> Callable[[dict], object]:
+    """The command route of the ``fronts`` kind: ``route(order) -> baked.Delivered`` over a
+    cmdchannel.CommandChannel. ``live`` and ok: the session took the command; ``guard``: the
+    command's own validity check refused it; ``plan``: the route cannot carry it (not ready, a
+    layout the rig has not confirmed), nothing was sent. A move the injected DLL cannot carry
+    (CMoveCommand needs recipe v3) is sent as a strategic redeployment, which fits v2."""
+    from .. import cmdchannel
+    from ..baked import Delivered
+
+    def ack(seq: int) -> str | None:
+        end = clock() + wait_s
+        mark = f"|seq={seq}|"
+        while True:
+            for line in channel.deliver():
+                if mark in line:
+                    return line
+            if clock() >= end:
+                return None
+            sleep(0.05)
+
+    def route(order: dict):
+        note = ""
+        try:
+            unit = from_order(order)
+            built = recipe(unit, allow_static=allow_static)
+            if built.wire > cmdchannel.recipe_version(channel.transport) and unit.kind == MOVE:
+                built = recipe(UnitOrder(unit.division, unit.province, REDEPLOY),
+                               allow_static=allow_static)
+                note = " (as a strategic redeployment: the injected DLL takes recipe v2)"
+            seq = channel.post(built)
+        except (ValueError, cmdchannel.NotReady) as exc:
+            return Delivered("plan", False, text=str(exc))
+        line = ack(seq)
+        if line is None:
+            return Delivered("live", False, pending=True,
+                             text=f"no ack for seq {seq} within {wait_s:g}s{note}")
+        if "|guard=1" in line:
+            return Delivered("live", False, guard=True,
+                             text=f"the game's own check refused it{note}")
+        return Delivered("live", "|posted=1" in line, text=line.rsplit("LLMB|", 1)[-1] + note)
+
+    return route
+
+
+def post_via(route: Callable[[dict], object]) -> Callable[[UnitOrder], Posted]:
+    """The controller's ``post`` over a ``fronts`` command route."""
+
+    def post(order: UnitOrder) -> Posted:
+        try:
+            got = route(as_order(order))
+        except Exception as exc:  # noqa: BLE001 - a route that raised did not deliver
+            return Posted(False, unavailable=True, text=f"{type(exc).__name__}: {exc}")
+        text = getattr(got, "text", "") or ""
+        if getattr(got, "channel", None) != "live":
+            return Posted(False, unavailable=True, text=text)
+        return Posted(bool(getattr(got, "ok", False)), guard=bool(getattr(got, "guard", False)),
+                      text=text)
+
+    return post
+
+
+class Controller:
+    """Posts the unit orders of the standing intents, inside the caps.
+
+    ``post(UnitOrder) -> Posted`` is the command route (``post_via``), or None when there is
+    none: then ``tick`` does nothing and says why once. ``divisions() -> list[world.Division] |
+    None`` is the newest save's own divisions, ``layer`` the map (or a callable returning it)."""
+
+    def __init__(self, tag: str, run_dir: Path | None, *, post: Callable[[UnitOrder], Posted] | None,
+                 divisions: Callable[[], list | None], layer=None, per_hour: int = PER_HOUR,
+                 log: Callable[[str], None] | None = None):
+        self.tag = tag.upper()
+        self.run_dir = Path(run_dir) if run_dir else None
+        self.post, self.divisions, self._layer = post, divisions, layer
+        self.budget = HourBudget(per_hour)
+        self.log = log or (lambda text: None)
+        #: (intent id, hour) pairs whose deferral is already logged: one row an hour, not one a tick.
+        self._deferred: set[tuple[str, int]] = set()
+        self._idle: str | None = None
+
+    @property
+    def layer(self):
+        return self._layer() if callable(self._layer) else self._layer
+
+    def available(self) -> bool:
+        return self.post is not None
+
+    def _row(self, hour: int | None, what: str, **fields) -> dict:
+        row = {"controller": NAME, "tag": self.tag, "hour": hour, "what": what, **fields}
+        if self.run_dir is not None:
+            try:
+                self.run_dir.mkdir(parents=True, exist_ok=True)
+                with (self.run_dir / DECISIONS_FILE).open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(row, sort_keys=True) + "\n")
+            except OSError:
+                pass
+        return row
+
+    def _skip(self, hour: int, why: str) -> list[dict]:
+        if why == self._idle:
+            return []
+        self._idle = why
+        self.log(f"micro {self.tag}: no unit orders: {why}")
+        return [self._row(hour, "skipped", reason=why)]
+
+    def tick(self, hour: int | None, intents: Iterable) -> list[dict]:
+        """One pass at in-game ``hour``: post what the caps allow. Returns the rows it logged.
+        ``intents`` are front_intent.Intent; their ``ordered`` lists are updated in place (the
+        caller saves the book when anything was returned)."""
+        everyone = list(intents)
+        work = [i for i in everyone if i.action in UNIT_ACTIONS and i.status == "standing"
+                and i.to_state is not None]
+        if not work:
+            return []
+        if hour is None:
+            return self._skip(-1, "the game hour is not known (no stamped line in game.log)")
+        if self.post is None:
+            return self._skip(hour, "no command route (the command DLL is not attached)")
+        divisions = self.divisions()
+        if divisions is None:
+            return self._skip(hour, "no save read yet: the divisions are not known")
+        layer = self.layer
+        if layer is None:
+            return self._skip(hour, "the map is not loaded: no province to send a division to")
+        self._idle = None
+        rows: list[dict] = []
+        for intent in work:
+            # a finished intent's divisions too: the save may still show them at the source
+            taken = {key for other in everyone if other is not intent for key in other.ordered}
+            orders, why = plan(intent, divisions, layer, taken)
+            if not orders:
+                if why and "every division" in why:
+                    intent.status = "done"
+                    rows.append(self._row(hour, "done", intent=intent.id,
+                                          divisions=list(intent.ordered)))
+                elif why and (intent.id, -1) not in self._deferred:
+                    self._deferred.add((intent.id, -1))
+                    rows.append(self._row(hour, "nothing to order", intent=intent.id, reason=why))
+                continue
+            waiting = 0
+            for order in orders:
+                refusal = self.budget.refusal(hour, order.division)
+                if refusal is not None:
+                    waiting += 1
+                    continue
+                posted = self.post(order)
+                if posted.unavailable:
+                    # the route, not the division: nothing was sent, nothing counts against the cap
+                    rows += self._skip(hour, f"the command route cannot carry it: {posted.text}")
+                    return rows
+                self.budget.spend(hour, order.division)
+                base = {"intent": intent.id, "division": order.division, "province": order.province,
+                        "command": COMMANDS[order.kind], "reason": order.reason, "text": posted.text}
+                if posted.guard:
+                    # spent above: the one-per-division cap keeps it from being asked again this hour
+                    rows.append(self._row(hour, "refused by the game", **base))
+                elif posted.ok:
+                    intent.ordered.append(order.division)
+                    rows.append(self._row(hour, "posted", **base))
+                else:
+                    rows.append(self._row(hour, "not posted", **base))
+            if waiting and (intent.id, hour) not in self._deferred:
+                self._deferred.add((intent.id, hour))
+                rows.append(self._row(hour, "deferred", intent=intent.id, waiting=waiting,
+                                      reason=f"{self.budget.per_hour} unit orders an hour, one per "
+                                             f"division: {waiting} wait for a later hour"))
+            if intent.divisions is not None and len(intent.ordered) >= intent.divisions:
+                intent.status = "done"
+                rows.append(self._row(hour, "done", intent=intent.id, divisions=list(intent.ordered)))
+        return rows
+
+
+def outcomes(intent, divisions: Iterable, layer=None) -> dict:
+    """What became of the divisions ``intent`` ordered, from a later save: ``arrived`` (standing
+    in the destination state), ``sent_back`` (standing at the source again: the game's AI took
+    them back, or they never left), ``on_the_way`` (anywhere else) and ``gone`` (no longer in the
+    save). The measure #304 asks for before the controller is trusted: a move the AI undoes shows
+    here, not in the ack."""
+    by_key = {d.key: d for d in divisions}
+    at_source = {d.key for d in standing_at(by_key.values(), intent.state, layer)}
+    out = {"ordered": len(intent.ordered), "arrived": 0, "sent_back": 0, "on_the_way": 0, "gone": 0}
+    for key in intent.ordered:
+        d = by_key.get(key)
+        if d is None:
+            out["gone"] += 1
+        elif intent.to_state is not None and d.state == int(intent.to_state):
+            out["arrived"] += 1
+        elif key in at_source:
+            out["sent_back"] += 1
+        else:
+            out["on_the_way"] += 1
+    return out

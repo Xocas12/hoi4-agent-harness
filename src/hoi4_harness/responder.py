@@ -496,7 +496,8 @@ class Responder:
                  plan_deadline_s: float = PLAN_DEADLINE_S, debounce_s: float = DEBOUNCE_SECONDS,
                  speak_deadline_s: float = SPEAK_DEADLINE_S, initiative: Initiative | None = None,
                  threaded: bool = True, live: bool = False, log: Callable[[str], None] | None = None,
-                 clock: Callable[[], float] = time.time, perception=None, talk: str | None = None):
+                 clock: Callable[[], float] = time.time, perception=None, talk: str | None = None,
+                 front_command: Callable[[dict], object] | None = None):
         self.tag = tag.upper()
         self.person = person.upper() if person else None
         self.llm_tags = [t.upper() for t in llm_tags if t and t.upper() != self.tag]
@@ -652,6 +653,19 @@ class Responder:
             from . import watch as watch_mod
 
             self.watch = watch_mod.WatchList(self.run_dir, resolve=self.live_sight.resolve)
+        #: The front intents (#530): the model's hold / attack / pull back / reserve / move, kept
+        #: in <run_dir>/front_intents.json. ``front_command`` is the command route of the
+        #: ``fronts`` kind (micro/tactical.command_route); without it the intents steer the
+        #: game's AI through set_front_order only.
+        self.fronts = None
+        self._fronts_thread: threading.Thread | None = None
+        if live:
+            from . import front_intent
+
+            self.fronts = front_intent.FrontDesk(
+                self.tag, self.run_dir, deliver=self.delivery.deliver, command=front_command,
+                divisions=self._own_divisions, layer=self._map_layer,
+                standing=self._front_standing, now=self._front_now, log=self._log)
         if look is not None or self.live_sight is not None:
             screens = look
 
@@ -674,6 +688,7 @@ class Responder:
                                         channel_on=live, rule_check=check,
                                         review_fn=self._review_tool, watch=self.watch)
         self.chat_host.controls_fn = self.plan_host.controls_fn = self._controls     # #516
+        self.plan_host.fronts = self.fronts
         self.servers: list = []
         configs: dict[str, Path | None] = {"chat": None, "plan": None}
         if mcp:
@@ -1141,6 +1156,69 @@ class Responder:
         self._push(f"{self.tag}: " + "; ".join(report)[:400], "plan", audience="spectate")
         return report
 
+    # --- the front intents (#530) ---------------------------------------------------------------
+
+    def _own_divisions(self) -> list | None:
+        """The own divisions of the newest save the sight has read, None before the first."""
+        own = getattr(self.sight, "own", None) if self.sight is not None else None
+        observer = getattr(own, "observer", None)
+        if observer is None:
+            return None
+        pic = observer.picture(own._state())
+        return list(pic.own) if pic is not None else None
+
+    def _map_layer(self):
+        own = getattr(self.sight, "own", None) if self.sight is not None else None
+        return getattr(own, "layer", None)
+
+    def _front_standing(self) -> dict[str, str]:
+        """The front orders in force, state -> order: the plan's set_front_order orders, then
+        what the front intents posted."""
+        out: dict[str, str] = {}
+        for rule in (self.plan or {}).get("rules") or []:
+            for order in (rule.get("do") or []) if isinstance(rule, dict) else []:
+                args = order.get("arguments") if isinstance(order, dict) else None
+                if (isinstance(args, dict) and order.get("name") == "set_front_order"
+                        and str(args.get("state", "")).isdigit()):
+                    out[str(args["state"])] = str(args.get("order"))
+        if self.fronts is not None:
+            for intent in self.fronts.book.intents:
+                for post in intent.posts:
+                    if post.get("ok"):
+                        out[str(post["state"])] = post["order"]
+        return {k: v for k, v in out.items() if v != "clear"}
+
+    def _front_now(self) -> tuple[str | None, int | None]:
+        from . import watch as watch_mod
+
+        log = self._game_log()
+        date = self._order_date()
+        hour = watch_mod.log_hour(log) if log else None
+        return date, hour if hour is not None else watch_mod.game_hour(date)
+
+    def fronts_tick(self) -> threading.Thread | None:
+        """The tactical controller's pass, on a side thread (it may read a new save): one at a
+        time, and only when an intent has unit orders owed."""
+        if self.fronts is None or not self.fronts.controller.available():
+            return None
+        last = self._fronts_thread
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                rows = self.fronts.tick()
+                posted = sum(1 for r in rows if r.get("what") == "posted")
+                if posted:
+                    self._log(f"responder {self.tag}: front intents: {posted} unit order(s) posted")
+            except Exception as exc:  # noqa: BLE001 - the controller must never kill its thread
+                self._log(f"responder {self.tag}: front intents: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"fronts-{self.tag}")
+        self._fronts_thread = thread
+        thread.start()
+        return thread
+
     # --- the watch list (#496) ------------------------------------------------------------------
 
     def watch_tick(self, wait: bool = False) -> threading.Thread | None:
@@ -1399,6 +1477,9 @@ class Responder:
             war = world_news.label_tags(war, names, self.tag) + "\n" + world_news.NAMES_RULE
         if world:
             shown.append(war)
+        fronts = getattr(self, "fronts", None)
+        if fronts is not None and role == "plan" and fronts.book.standing():
+            parts.append(fronts.listing())        # the intents in force (#530), so none is re-given
         if tree is not None:
             try:
                 self._tree_seen[role] = tree.read_point()
@@ -3407,6 +3488,10 @@ class Responder:
             self.watch_tick()
         except Exception as exc:  # noqa: BLE001 - the watch list must never stop the tick
             self._log(f"responder {self.tag}: watch: {type(exc).__name__}: {exc}")
+        try:
+            self.fronts_tick()
+        except Exception as exc:  # noqa: BLE001 - the front intents must never stop the tick
+            self._log(f"responder {self.tag}: front intents: {type(exc).__name__}: {exc}")
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,

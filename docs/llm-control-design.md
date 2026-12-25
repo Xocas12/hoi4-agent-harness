@@ -115,7 +115,10 @@ Highest value first, each gated behind its own area flag (opt-in; the AI keeps t
    `mod/command_dll/README.md`; the evidence is on #479 and #502.
 3. **Battle plans and army/division orders** — *designed*, layouts read (#528): the `COrder*` and
    `CMove*` family. `docs/unit-commands.md` has each command's object, constructor and handles
-   (all static, none posted yet), and recipe v3 carries the ones v2 could not.
+   (all static, none posted yet), and recipe v3 carries the ones v2 could not. The first user of
+   them is the front intent tool (#530, `docs/front-intent.md`): the model says hold, attack, pull
+   back, reserve or move N divisions, and a controller posts at most 10 unit orders an in-game
+   hour, falling back to front orders that steer the AI's allocation.
 4. **Exact timing and game speed** — *designed*: `CSetGameSpeedCommand`, and timing as "post at this
    tick".
 5. **The cannot-do rows** — *designed* or *not possible*, one section each below.
