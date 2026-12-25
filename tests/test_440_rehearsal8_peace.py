@@ -131,6 +131,12 @@ def test_440_saved_aims_reads_the_lower_case_names_the_save_holds():
     assert peace.saved_aims(SAVE, "ITA")["states"] == {"220": 1.0}
 
 
+def test_440_saved_aims_reads_crlf_lines():
+    """1.20 saves mix CRLF and LF lines (rehearsal 8's aim lines are CRLF): read as bytes or with
+    newline="", the line ends in a carriage return."""
+    assert peace.saved_aims(SAVE.replace("\n", "\r\n"), "GER") == peace.saved_aims(SAVE, "GER")
+
+
 @pytest.mark.skipif(not R8_SAVE.exists(), reason="rehearsal 8's autosave (read only)")
 def test_440_rehearsal_8s_post_reached_the_save():
     text = R8_SAVE.read_text(encoding="utf-8", errors="replace")

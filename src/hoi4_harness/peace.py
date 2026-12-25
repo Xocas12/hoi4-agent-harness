@@ -262,7 +262,7 @@ def saved_aims(text: str, tag: str) -> dict:
     var = state_var(tag).lower()
     suffixes = {COUNTRY_AIMS[k]: k for k in COUNTRY_AIMS}
     out: dict = {"states": {}, "countries": {}, "only": None}
-    line = re.compile(rf"\n\t(?:(\d+)=\{{|\t\t{re.escape(var)}=(-?[\d.]+)[ \t]*(?=\n))", re.I)
+    line = re.compile(rf"\n\t(?:(\d+)=\{{|\t\t{re.escape(var)}=(-?[\d.]+)[ \t\r]*(?=\r?\n))", re.I)
     state = None
     for m in line.finditer(_section(text, "states")):
         if m.group(1):
@@ -271,7 +271,7 @@ def saved_aims(text: str, tag: str) -> dict:
             out["states"][state] = float(m.group(2))
     start = re.search(r"(?m)^countries=\{", text)
     country = re.compile(rf"\n\t(?:([A-Z][A-Z0-9]{{2}})=\{{|\t\t{re.escape(var)}_([a-z]+)=(-?[\d.]+)"
-                         r"[ \t]*(?=\n))", re.I)
+                         r"[ \t\r]*(?=\r?\n))", re.I)
     owner = None
     end = re.compile(r"(?m)^[a-z_]+=").search(text, start.end()) if start else None
     for m in country.finditer(text, start.end() if start else 0, end.start() if end else len(text)):
