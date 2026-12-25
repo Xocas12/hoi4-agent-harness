@@ -232,9 +232,56 @@ def _gate_text(var: str, scope: str) -> str:
             f" modifier = {{ factor = 100 {check('> 3')} }}")
 
 
-#: One inserted gate, exactly (the fidelity tests remove these and compare with the original).
+# --- the pick gate (#477): the LLM's one choice, and nothing else ------------------------------
+#
+# A kind in PICK_KINDS gets three more modifiers after the gate, on two country variables:
+# ``llmb_x_<kind>`` holds the row the LLM picked and ``llmb_xh_<kind>`` (1) holds every other
+# entry of the kind at 0. With the hold on, the game's AI can start only the picked entry, at the
+# game's own price and only when its prerequisites and ``available`` hold, as a click would; with
+# no pick it starts nothing (the slot waits for the LLM, as it waits for a person). With both
+# variables unset (the game-AI setting) the three modifiers are off and the weight is the game's.
+
+#: The kinds the pick gate is written for.
+PICK_KINDS: tuple[str, ...] = ("focus",)
+#: The live op that sets the pick and the hold (one leaf, no table: a0 kind, a1 row, a2 hold).
+PICK_OP_NAME = "steer_patch.want_pick"
+#: The order kind that op carries (live only: no plan compile).
+PICK_ORDER = "pick_focus"
+
+
+def pick_variable(kind: str) -> str:
+    """``llmb_x_<kind>``: the row the LLM picked (0: none)."""
+    return f"llmb_x_{kind}"
+
+
+def hold_variable(kind: str) -> str:
+    """``llmb_xh_<kind>``: 1 while only the picked entry may be taken."""
+    return f"llmb_xh_{kind}"
+
+
+def full_gate(kind: str, row: int) -> str:
+    """Everything patch_text appends to one weight block: the steer gate, plus the pick gate (#477)."""
+    return gate(kind, row) + (pick_gate(kind, row) if kind in PICK_KINDS else "")
+
+
+def pick_gate(kind: str, row: int) -> str:
+    """The pick gate of one entry (leading space): forbidden while the hold is on and another
+    row is picked; the picked row gets 10 added, so it weighs more than 0 whatever its own weight
+    (nothing else may be taken, so no factor is needed: a factor on top of the steer gate's
+    ``only`` would pass the engine's fixed-point range, #477 review)."""
+    pick, hold, row = pick_variable(kind), hold_variable(kind), int(row)
+    return (f" modifier = {{ factor = 0 check_variable = {{ {hold} = 1 }} "
+            f"NOT = {{ check_variable = {{ {pick} = {row} }} }} }}"
+            f" modifier = {{ add = 10 check_variable = {{ {pick} = {row} }} }}")
+
+
+_PICK_RE = re.escape(pick_gate("KIND", 7)).replace("KIND", "[a-z]+").replace("7", r"\d+")
+
+#: One inserted gate, exactly (the fidelity tests remove these and compare with the original):
+#: the five modifiers, and on a PICK_KINDS entry the pick gate right after them.
 GATE_RE = re.compile("|".join(
-    "(?:" + re.escape(_gate_text("VAR", scope)).replace("VAR", r"llmb_w_[a-z]+_\d+") + ")"
+    "(?:" + re.escape(_gate_text("VAR", scope)).replace("VAR", r"llmb_w_[a-z]+_\d+")
+    + f"(?:{_PICK_RE})?)"
     for scope in sorted({spec.scope for spec in KIND_SPECS.values()})))
 
 
@@ -373,7 +420,7 @@ def patch_text(kind: str, text: str, rows: Mapping[str, int] | None = None) -> t
         why, at, has_block = _verdict(kind, doc, entry)
         if why:
             continue
-        piece = gate(kind, row)
+        piece = full_gate(kind, row)
         for pos in at:
             inserts.append((pos, piece + " " if has_block else f" {spec.missing}{piece} }} "))
         count += 1
@@ -580,7 +627,82 @@ def generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
                                "weights stay the game's own")
             continue
         out[rel] = with_header(patched)
+    if "focus" in kinds:
+        out.update(plan_files(index))      # #477: the LLM's pick outranks a historical focus list
     out[DISPATCH_FILE] = dispatch_text(catalog)
+    return out
+
+
+# --- historical focus lists (#477) ---------------------------------------------------------------
+#
+# With the Historical AI Focuses rule on (save ``historical=1``), or a country's AI behaviour rule
+# set to a path, the game's AI runs an AI strategy plan (common/ai_strategy_plans) whose
+# ``ai_national_focuses`` list it takes in order; the list outranks every ``ai_will_do``
+# (rehearsal 8: GER took German_historical's list, focus by focus, past an ``only`` want). A
+# person with the rule on still picks any focus, so the LLM country must too: in the copy, a plan
+# that carries a focus list is not enabled, and is aborted, while the country's focus hold
+# (``llmb_xh_focus``) is on. The hold is set only by a pick (focus=llm); with focus=game_ai it is
+# never set and every plan runs as before. The plan's other parts (research and idea weights, its
+# ai_strategy entries) go with it for that country while the LLM holds its focus.
+
+PLAN_FOLDER = "common/ai_strategy_plans"
+
+
+def _hold_check() -> str:
+    return f"check_variable = {{ {hold_variable('focus')} = 1 }}"
+
+
+def plan_patch(text: str) -> tuple[str, int]:
+    """``text`` with every plan that has ``ai_national_focuses`` gated on the focus hold:
+    ``NOT = { <hold> }`` added to its ``enable``, and its ``abort`` made ``OR = { <hold>
+    AND = { <the old abort> } }`` (an ``abort`` added when it has none). Returns the text and
+    the number of plans gated."""
+    doc = _Doc(text, strict=False)
+    inserts: list[tuple[int, int, str]] = []        # (start, end, replacement)
+    count = 0
+    for _key, a, b in _children(doc, -1, len(text)):
+        if not doc.blocks(a + 1, b, "ai_national_focuses"):
+            continue
+        enable = doc.blocks(a + 1, b, "enable")
+        if enable:
+            pos = enable[0][1]
+            inserts.append((pos, pos, f" NOT = {{ {_hold_check()} }} "))
+        else:
+            inserts.append((b, b, f"\tenable = {{ NOT = {{ {_hold_check()} }} }}\n"))
+        abort = doc.blocks(a + 1, b, "abort")
+        if abort:
+            left, right = abort[0]
+            body = text[left + 1:right]
+            if _COMMENT_OR_SPACE.fullmatch(body):
+                inserts.append((left + 1, left + 1, f" {_hold_check()} "))
+            else:
+                inserts.append((left + 1, left + 1, f" OR = {{ {_hold_check()} AND = {{"))
+                inserts.append((right, right, "} } "))
+        else:
+            inserts.append((b, b, f"\tabort = {{ {_hold_check()} }}\n"))
+        count += 1
+    out, last = [], 0
+    for start, end, piece in sorted(inserts, key=lambda item: (item[0], item[1])):
+        out += [text[last:start], piece]
+        last = end
+    return "".join(out) + text[last:], count
+
+
+_COMMENT_OR_SPACE = re.compile(r"(?:\s|#[^\n]*)*")
+
+
+def plan_files(index) -> dict[str, str]:
+    """``rel path -> copy`` of every strategy plan file of the playset with a focus list."""
+    from . import industry_files
+
+    out = {}
+    for rel, path in sorted(industry_files.source_files(index, PLAN_FOLDER).items()):
+        try:
+            patched, count = plan_patch(read_text(path))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if count:
+            out[rel] = with_header(patched)
     return out
 
 
@@ -698,7 +820,8 @@ def owned(path: Path) -> bool:
 
 def _owned_files(root: Path) -> list[Path]:
     out = []
-    for folder in sorted({spec.folder for spec in KIND_SPECS.values()} | {"common/scripted_effects"}):
+    for folder in sorted({spec.folder for spec in KIND_SPECS.values()}
+                         | {"common/scripted_effects", PLAN_FOLDER}):
         base = root / folder
         if base.exists():
             out += [p for p in sorted(base.rglob("*.txt")) if owned(p)]
@@ -780,12 +903,40 @@ def want_body(tag: str, args: dict) -> str:
     return f"{DISPATCH_EFFECT} = yes"
 
 
+def pick_body(tag: str, args: dict) -> str:
+    """The pick op's one leaf (#477): a0 the kind (only PICK_KINDS), a1 the row (0: none), a2 the
+    hold (1 on, 0 off: the game's AI chooses again). Any other kind acks ok=2. ValueError (no
+    leaf) while unbound, as for the want op: without the copies the variables gate nothing."""
+    if not bound():
+        raise ValueError("steer_patch: not installed for this playset (install / bind_index)")
+    branches = [f"{'if' if i == 0 else 'else_if'} = {{ limit = {{ check_variable = "
+                f"{{ llmb_mb_a0 = {kind_number(kind)} }} }} set_variable = {{ {pick_variable(kind)} = "
+                f"llmb_mb_a1 }} set_variable = {{ {hold_variable(kind)} = llmb_mb_a2 }} }}"
+                for i, kind in enumerate(PICK_KINDS)]
+    return " ".join(branches) + " else = { set_variable = { llmb_mb_ok = 2 } }"
+
+
+def pick_args(index, kind: str, item_id: str | None, tag: str | None = None) -> dict:
+    """``{"kind", "row", "hold"}`` of a pick post: ``item_id`` None or "" releases the hold (row 0,
+    hold 0). ValueError for a kind without the pick gate or an entry outside the table."""
+    if kind not in PICK_KINDS:
+        raise ValueError(f"{kind} has no pick gate; known: {', '.join(PICK_KINDS)}")
+    if not item_id:
+        return {"kind": kind_number(kind), "row": 0, "hold": 0}
+    row = want_args(index, kind, item_id, "only", tag=tag)["row"]
+    return {"kind": kind_number(kind), "row": row, "hold": 1}
+
+
 def _live_ops():
     from .mb_ops import VALUE_TABLE, Arg, LiveOp
 
     return [LiveOp("want", (Arg("kind", VALUE_TABLE, len(KINDS)), Arg("row", VALUE_TABLE, ROW_LIMIT),
                             Arg("step", VALUE_TABLE, len(STEPS) - 1)),
-                   want_body, routes=("set_focus_path", "answer_events"))]
+                   want_body, routes=("set_focus_path", "answer_events")),
+            # #477: named after "want" so it sorts after it and no earlier op number moves
+            LiveOp("want_pick", (Arg("kind", VALUE_TABLE, len(KINDS)), Arg("row", VALUE_TABLE, ROW_LIMIT),
+                                 Arg("hold", VALUE_TABLE, 1)),
+                   pick_body, routes=(PICK_ORDER,))]
 
 
 LIVE_OPS = _live_ops()

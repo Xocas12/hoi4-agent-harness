@@ -326,7 +326,8 @@ def test_418_a_steer_carries_action_and_answer_in_the_numbers_its_tree_reads(fre
     ops = _ops()
     tables = _tables(ops)
     tree = diplo_live.steer_tree("GER")
-    assert tree.count("every_other_country") == 0 and tree.count("LLMB|v5|click") == 1
+    assert tree.count("every_other_country") == 0
+    assert tree.count("LLMB|v5|click") == len(diplo_live.STEER_ACTIONS)     # one per branch
     for action in ("improve_relation", "request_foreign_manpower"):
         for answer in diplo_live.ANSWERS:
             _n, cells = mb_ops.encode("diplo_live.diplomacy_steer",
@@ -335,6 +336,7 @@ def test_418_a_steer_carries_action_and_answer_in_the_numbers_its_tree_reads(fre
             assert cells[1] == list(diplo_live.targets()).index("ITA") + 1
             assert cells[2] == diplo_live.code(answer)
             assert (f"{{ limit = {{ GER = {{ check_variable = {{ llmb_mb_a0 = {cells[0]} }} }} }} "
-                    f"set_variable = {{ llmb_dl_GER_{action} = GER.llmb_mb_a2 }} }}") in tree
+                    f"set_variable = {{ llmb_dl_GER_{action} = GER.llmb_mb_a2 }} "
+                    f"{diplo_live.marker('diplomacy_steer', {'me': 'GER'})} }}") in tree
     leaf = _leaves("diplomacy_steer")
     assert leaf.count("every_other_country") == 1          # one leaf, not one per action/answer

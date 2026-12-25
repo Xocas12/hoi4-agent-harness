@@ -321,11 +321,23 @@ def plan_advisor(advisor: str, character: str, token: str | None, cost: float,
 # --- occupation laws ----------------------------------------------------------------------
 
 
+#: The occupier's variable naming its default law by row (1-based, in the playset's sorted law
+#: ids): the patched laws' ai_will_do reads it (politics_live.occupation_patch, #416).
+OCCUPATION_VAR = "llmb_occ"
+
+
 def plan_occupation_law(law: dict, country: str, occupied: str | None = None, *,
                         effect_command: str = "eval_effect", console: bool = True,
-                        state: str | None = None, dlcs=None) -> PolicyPlan:
+                        state: str | None = None, dlcs=None, row: int = 0) -> PolicyPlan:
     """The line that sets ``country``'s occupation law: the default, the override for ``occupied``
-    (a country), or the override for one ``state`` (an id) the country controls and does not own."""
+    (a country), or the override for one ``state`` (an id) the country controls and does not own.
+
+    The default is set with ``set_occupation_law_where_available``, which also clears every
+    country and state override below it (effects_documentation.md, 1.20): with plain
+    ``set_occupation_law`` the default changed but every occupied state kept the law the AI had
+    picked for it (rehearsal 8, #416: GER's default_law was harsh_quotas_occupation in the save
+    while all 66 occupied states stayed on military_governor_occupation). ``row`` (the law's row in
+    the sorted law ids) is stored in ``llmb_occ`` so the AI's later per-state picks lean to it."""
     ident = law["id"]
     if not _SAFE_ID.match(ident):
         return _refuse("its id has characters the console would split on")
@@ -358,9 +370,14 @@ def plan_occupation_law(law: dict, country: str, occupied: str | None = None, *,
         body = f"{occupied} = {{ set_occupation_law = {ident} }}"
         done = f"occupation law {ident} set for {occupied}'s land"
     else:
-        body = f"set_occupation_law = {ident}"
-        done = f"default occupation law set to {ident}"
-    unchecked = ["the law's ai_will_do: the game's AI may pick another law for a state later"]
+        body = f"set_occupation_law_where_available = {ident}"
+        if row > 0:
+            body += f" set_variable = {{ {OCCUPATION_VAR} = {row} }}"
+        done = f"default occupation law set to {ident} (every country and state override cleared)"
+    unchecked = ["the law's ai_will_do: the game's AI may pick another law for a state later "
+                 "(the default leans it to this law only where the patched law files are "
+                 "installed, and only for a law with an AI weight: secret_police_oversight has "
+                 "none in 1.20)"]
     if state:
         unchecked.append("whether the law may be set on a state (a law can be limited to a country "
                          "or the default: the game declines it then, and nothing changes)")

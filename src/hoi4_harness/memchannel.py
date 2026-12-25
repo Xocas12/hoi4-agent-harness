@@ -184,7 +184,10 @@ def decode(data: bytes, scale: int) -> float:
 
 def allowed_pids(pid_files: Iterable[Path]) -> set[int]:
     """Live ``game`` rows of the rig's or harness's pids.json files (scripts/overnight.py PidBook)."""
+    from . import plat
+
     out = set()
+    images = plat.game_images()          # hoi4.exe, and off Windows the native build's hoi4 (#469)
     for path in pid_files:
         try:
             rows = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -192,7 +195,7 @@ def allowed_pids(pid_files: Iterable[Path]) -> set[int]:
             continue
         for row in rows if isinstance(rows, list) else []:
             if (isinstance(row, dict) and row.get("role") == "game" and row.get("status") == "live"
-                    and str(row.get("image", "")).lower() == GAME_IMAGE):
+                    and str(row.get("image", "")).lower() in images):
                 try:
                     out.add(int(row["pid"]))
                 except (KeyError, TypeError, ValueError):
@@ -1836,9 +1839,15 @@ class Session:
             from .focus_steer import deliver_live
 
             return deliver_live(self, tag, order, timeout_s=timeout_s)
+        if str((order or {}).get("name")) == "pick_focus":
+            # the LLM's one focus: the pick gate's variables (#477)
+            from .focus_steer import deliver_pick
+
+            return deliver_pick(self, tag, order, timeout_s=timeout_s)
         try:
-            order = normalise_order(order, getattr(self, "index", None))
-            op_name, args = order_to_op(order, self.tables_for(tag)[1])
+            tables, op_table_ = self.tables_for(tag)
+            order = normalise_order(order, getattr(self, "index", None), tables)
+            op_name, args = order_to_op(order, op_table_)
         except OpError as exc:
             return NotReady(str(exc), transient=False)
         return self.post(tag, op_name, args, timeout_s=timeout_s)

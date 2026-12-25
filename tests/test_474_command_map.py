@@ -81,3 +81,41 @@ def test_474_negative_probe_fails_on_a_patched_function_or_vtable():
     struct.pack_into("<Q", read.mem, result["classes"]["CPauseGame"]["vtable"], BASE + 0x1000)
     report = cmdmap.verify_running(data, read, BASE)
     assert not report["ok"] and any("CPauseGame vtable" in p for p in report["problems"])
+
+
+def test_474_post_recipe_finds_the_generic_post_and_its_singleton():
+    from cmdmap_helpers import SINK_OFFSET
+    data = build(COMMANDS, sizes={"CMoveCommand": 0x40, "COrderNewFrontCommand": 0xF0})
+    r = cmdmap.post_recipe(data, commands=("CMoveCommand", "COrderNewFrontCommand", "CPauseGame"))
+    assert r["generic_post"] is not None
+    assert r["generic_post"]["sink_vtable_offset"] == SINK_OFFSET
+    assert r["generic_post"]["singleton_rva"] is not None
+    assert r["session_post"]["rva"] == cmdmap.command_map(data)["post"]["session"][0]["rva"]
+    assert r["operator_new"] is not None
+
+
+def test_474_post_recipe_reads_object_size_and_ctor_per_command():
+    data = build(COMMANDS, sizes={"CMoveCommand": 0x40, "COrderNewFrontCommand": 0xF0})
+    r = cmdmap.post_recipe(data, commands=("CMoveCommand", "COrderNewFrontCommand"))
+    assert r["commands"]["CMoveCommand"]["size"] == 0x40
+    assert r["commands"]["COrderNewFrontCommand"]["size"] == 0xF0
+    mp = cmdmap.command_map(data)["classes"]
+    assert r["commands"]["CMoveCommand"]["ctor"] in mp["CMoveCommand"]["builders"]
+
+
+def test_474_negative_recipe_is_none_for_a_stack_built_command():
+    """A command whose caller does not use operator_new has no size/ctor recipe, and the map says
+    None instead of guessing."""
+    data = build(COMMANDS, sizes={"CMoveCommand": 0x40, "CPauseGame": 0x20},
+                 no_opnew=("CPauseGame",))
+    r = cmdmap.post_recipe(data, commands=("CMoveCommand", "CPauseGame"))
+    assert r["commands"]["CMoveCommand"]["size"] == 0x40
+    assert r["commands"]["CPauseGame"] is None
+
+
+def test_474_negative_no_generic_post_without_the_session_tail():
+    """If no AI function tail-calls the session post after loading a singleton, there is no generic
+    post to bake, rather than a wrong one."""
+    data = build(COMMANDS, ai_assert=b"some other assert")
+    r = cmdmap.post_recipe(data)
+    assert r["generic_post"] is None
