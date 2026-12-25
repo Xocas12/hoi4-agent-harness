@@ -85,7 +85,8 @@ move a division for good it has to change army or plan; see the next table.
 | `COrderDeleteCommand` | 0x38 | AI, UI | 0x18d0cc0 | handle +0x28, int +0x30 | not laid out |
 
 As read from the executable, and not posted since: `COrderGroupCommand` makes a **new army** in a
-theatre out of the listed divisions; it does not put a division into an army that exists. This file used to say the opposite, with the army's
+theatre out of the listed divisions; it does not put a division into an army that exists. This
+file used to say the opposite, with the army's
 handle at +0x48, and a post built that way crashed the game (#537). What the executable says is in
 [The crash, read offline](#the-crash-read-offline-537): +0x48 is the theatre's handle, and the
 layout in `cmd_layouts.json` now carries it under that name. It is still `unsafe` and is not
