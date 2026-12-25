@@ -115,7 +115,7 @@ step). Most looked-at first. "planned" on the memory route means designed below,
 
 | Area | Screen | Route now | Freshness | Status |
 |---|---|---|---|---|
-| 1 | top bar and alerts | query op | seconds (asked on demand) | live: stability, war_support, manpower, divisions, factories, states, war; memory read: PP and fuel exact: planned |
+| 1 | top bar and alerts | query op | seconds (asked on demand) | live: stability, war_support, manpower, divisions, factories, states, war; memory read: political power and fuel exact: planned |
 | 2 | map and map modes | query op | seconds (asked on demand) | live: controller, owner, occupied |
 | 3 | units on the map, outliner | query op | seconds (asked on demand) | live: controller, owner, core, contested, divisions, buildings, population, occupation; memory read: unit positions: planned |
 | 16 | fronts, armies, battle plans | query op | seconds (asked on demand) | live: front_states, divisions; memory read: army/plan objects: planned |
@@ -155,8 +155,8 @@ step). Most looked-at first. "planned" on the memory route means designed below,
    query facet can count factories per state now (done), but the lines need memory or the save.
 3. **Supply and logistics** (13): no script trigger. Memory only.
 4. **Research** (8): the probe line says what is researched daily; progress is in the save.
-5. **Politics, advisors, laws** (4): stability and war support are live; PP live is the daily
-   state line, exact PP needs memory.
+5. **Politics, advisors, laws** (4): stability and war support are live; political power live is the daily
+   state line, exact political power needs memory.
 6. **Navy and air** (17, 18): missions and positions: memory, or the save.
 7. **Operations and agents** (19): operation progress: memory only.
 8. The rest (factions, decisions and mission timers, MIOs, projects, peace conferences, events,
@@ -203,7 +203,7 @@ the save) turns the route off and the look falls back to the save, saying so.
 
 Why it is not built here: steps 3 and 4 need a running game to learn and verify the offsets, and
 this work was not to launch HOI4 or touch the person's game. Targets in order: battles (CCombat),
-operation progress, supply per province, exact PP and fuel, mission and decision timers, project
+operation progress, supply per province, exact political power and fuel, mission and decision timers, project
 progress. The first probe belongs in the rehearsal rig, after the vtable census (steps 1-2), which
 needs only the executable and a read-only scan.
 
