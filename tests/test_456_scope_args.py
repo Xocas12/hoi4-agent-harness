@@ -290,7 +290,7 @@ def test_456_op_14_acks_ok_1_only_when_a_level_was_queued(monkeypatch, scope, fr
 
 def test_456_op_14_is_unmarked_with_the_switch_off(monkeypatch):
     """Off, the per-state tree shares its bodies as scripted effects; a marked body is not
-    shared, and SOV's file grew from 11.66 to 14.04 MB with markers (over the 12 MB budget)."""
+    shared, and SOV's file grew from 11.76 to 14.04 MB with markers (over the 12 MB budget)."""
     text = mb_ops.dispatch_text("GER", _ops(monkeypatch, False, (14,)), _tables(), subs={})
     assert "|click|" not in text
 

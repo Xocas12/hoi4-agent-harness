@@ -489,7 +489,7 @@ def core_ops(body_fn: Callable[[str, dict], tuple[str, float]] | None = None) ->
     """The fixed ops, with leaf bodies from ``body_fn`` (see :func:`baked_body_fn`)."""
     out = []
     # op 14's marker only in the scope form: a marked body is not shared as a scripted effect
-    # (_factor), and the per-state tree grew by 2.4 MB with it (SOV 11.66 -> 14.04 MB, #456)
+    # (_factor), and the per-state tree grew by 2.4 MB with it (SOV 11.76 -> 14.04 MB, #456)
     mark = scope_args_on()
     for op in _core_ops():
         if op.order and op.effect_body is None and body_fn is not None:
