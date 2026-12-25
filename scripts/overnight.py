@@ -826,7 +826,7 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
     def launch_hook(self, argv: list[str]) -> int | None:
         """``--isolation hook``: start the Frida helper (``docs_hook run``) through WMI, so it
         belongs to no console and outlives this process; it spawns the game. The helper's PID."""
-        from hoi4_harness.campaign.restart import _ps_quote
+        from hoi4_harness.campaign.launch import _ps_quote
 
         if sys.platform != "win32":
             return None
@@ -842,7 +842,7 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
 
     def launch_real(self, extra: Sequence[str]) -> int | None:
         """The live_setup fallback: the person's own folder (prepared and backed up first)."""
-        from hoi4_harness.campaign.restart import wmi_launch
+        from hoi4_harness.campaign.launch import wmi_launch
 
         return wmi_launch(self.game_dir, ["-gdpr-compliant", native.DEBUG_FLAG, *extra])
 
@@ -875,7 +875,7 @@ class SystemOps:  # pragma: no cover - the real machine; tests use a fake with t
         return (image is None) if ran else None
 
     def kill(self, pid: int, tree: bool = False) -> bool:
-        from hoi4_harness.campaign.restart import kill_pid
+        from hoi4_harness.campaign.launch import kill_pid
 
         if tree:
             out = _quiet(["taskkill", "/PID", str(int(pid)), "/T", "/F"], timeout=30)

@@ -57,7 +57,7 @@ from .agent.llm import PROVIDERS, build_llm
 from .agent.loop import AgentLoop
 from .agent.memory import Memory
 from .calibration import DEFAULT_FILENAME, DEFAULT_TARGETS
-from .config import HarnessConfig
+from .config import HarnessConfig, RetiredConfigKey
 from .confirm import TerminalConfirmer
 from .control import ALIASES, ControlError
 from .env import HOI4Env
@@ -138,6 +138,37 @@ def _apply_player_flags(config: HarnessConfig, args: argparse.Namespace) -> None
                     row[key] = value
             except ValueError:
                 raise SystemExit(f"--{attr.replace('_', '-')} {item!r}: not a number") from None
+
+
+#: Flags deleted in #586 with the menu walks they started (an agent does not click, #568). Each
+#: still parses, so its user gets this sentence instead of argparse's "unrecognized arguments".
+RETIRED_FLAGS: dict[str, str] = {
+    "--lobby-rule": "the harness no longer clicks the path's rule into the lobby",
+    "--lobby-scan": "the harness no longer reads and clicks the Custom Game Rules window",
+    "--lobby-calibrate": "the harness no longer reads and clicks the Custom Game Rules window",
+    "--new-game": "the harness no longer walks from the main menu to the lobby",
+}
+
+
+class _RetiredFlag(argparse.Action):
+    """A flag deleted in #586: using it stops with what replaced it (no input is sent)."""
+
+    def __init__(self, option_strings, dest, why: str = "", **kwargs):
+        kwargs.update(nargs=0, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        super().__init__(option_strings, dest, **kwargs)
+        self.why = why
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        raise SystemExit(
+            f"{option_string} was removed in #586: {self.why}, because an agent does not click "
+            "(#568). Set the lobby yourself, or load a save with no input: "
+            "`play-ai --continue-save [SAVE]`. See docs/no-input.md")
+
+
+def _retired_flags(parser: argparse.ArgumentParser, flags: dict[str, str]) -> None:
+    for flag, why in flags.items():
+        parser.add_argument(flag, dest=f"_retired_{flag.strip('-').replace('-', '_')}",
+                            action=_RetiredFlag, why=why)
 
 
 def _config_from_args(args: argparse.Namespace) -> HarnessConfig:
@@ -269,15 +300,6 @@ def _config_from_args(args: argparse.Namespace) -> HarnessConfig:
         config.campaign_briefing = True
     if getattr(args, "briefing_web", False):
         config.briefing_web_search = True
-    if getattr(args, "lobby_rule", False):
-        config.campaign_lobby_rule = True
-    if getattr(args, "lobby_scan", False):
-        config.campaign_lobby_rule = config.campaign_lobby_scan = True
-    if getattr(args, "new_game", False):
-        config.campaign_new_game = True
-    if getattr(args, "lobby_calibrate", False):
-        config.campaign_lobby_rule = config.campaign_lobby_scan = True
-        config.campaign_lobby_calibrate = True
     spec = getattr(args, "control", None)
     if spec:
         if "=" in spec or spec in ALIASES:
@@ -588,60 +610,26 @@ def cmd_sensing_audit(args: argparse.Namespace) -> int:
 
 def cmd_bench(args: argparse.Namespace) -> int:
     """Step 1 of the plan: fixed saves, the model against the game's AI alone (bench.py)."""
-    import json as _json
-
     from . import bench as BN
 
     runs = Path(args.runs)
     if args.report:
         print(BN.report(BN.read_results(runs)))
         return 0
-    base = _json.loads(Path(args.profile).read_text(encoding="utf-8"))
-    # the bench's own keys are not campaign settings: the arms are read from ``base``
-    config = HarnessConfig.from_env().merge(BN.config_keys(base))
-    config.dry_run = False
-    if args.game_dir:
-        config.game_dir = Path(args.game_dir)
-    from .adapters.savegame import find_save_dir
-    from .campaign.restart import build_for_run
-
-    save_dir = Path(config.save_dir) if config.save_dir else find_save_dir()
-    scenarios = BN.load_scenarios(Path(args.scenarios))
-    if args.only:
-        wanted = {k.strip() for k in args.only.split(",")}
-        scenarios = [s for s in scenarios if s.key in wanted]
-    env = _env_from_config(config)
-    state: dict = {}
-    restarter = build_for_run(config, env.adapter, print, lambda: state,
-                              lambda **kw: state.update(kw), save_dir)
-    if restarter is None:
-        print("bench: the game is no longer relaunched and loaded by click (an agent does not "
-              "click); nothing run")
-        return 2
-    known = BN.arm_names(base)
-    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
-    unknown = [a for a in arms if a not in known]
-    if unknown:
-        print(f"bench: unknown arm(s) {', '.join(unknown)}; known: {', '.join(known)}")
-        return 2
-    for scn in scenarios:
-        for _ in range(args.repeats):
-            for arm in arms:
-                rep = BN.next_rep(runs, scn.key, arm)
-                BN.run_one(scn, arm, rep, base=base, save_dir=save_dir, game_dir=config.game_dir,
-                           runs_root=runs, load_game=restarter.load)
-    print(BN.report(BN.read_results(runs)))
-    return 0
+    # #586: each scenario relaunched the game and loaded its save by click (GameRestarter.load),
+    # which is gone with the rest of the menu walks: an agent does not click (docs/no-input.md).
+    print("bench: the game is no longer relaunched and loaded by click (an agent does not click, "
+          "#568); nothing run. Load each save with `play-ai --continue-save SAVE` and see "
+          "docs/no-input.md")
+    return 2
 
 
 def cmd_night(args: argparse.Namespace) -> int:
     """Step 5 of the plan: keep a campaign going overnight (night.py)."""
-    import os as _os
     import subprocess as _sp
 
     from . import night as NT
     from .adapters.savegame import find_save_dir
-    from .campaign.restart import build_for_run
     from .campaign.watch import process_pids
     from .rival.safety import system_input_watch
 
@@ -660,21 +648,11 @@ def cmd_night(args: argparse.Namespace) -> int:
         with open(log_path, "a", encoding="utf-8") as handle:
             handle.write(line + "\n")
 
-    state: dict = {}
-    restarter = None
-
     def relaunch(save: Path):
-        nonlocal restarter
-        if restarter is None:
-            env = _env_from_config(config)
-            restarter = build_for_run(config, env.adapter, log, lambda: state,
-                                      lambda **kw: state.update(kw), save_dir)
-            if restarter is None:
-                raise RuntimeError("the game is no longer relaunched and loaded by click (an agent "
-                                   "does not click)")
-        now = time.time()
-        _os.utime(save, (now, now))            # the newest file: the top of the Load list
-        return restarter.load(save)
+        # #586: the relaunch walked the Load menu by click (GameRestarter, deleted).
+        raise RuntimeError(f"the game is no longer relaunched and loaded by click (an agent does "
+                           f"not click, #568): load {save.name} yourself, or start the game with "
+                           "`play-ai --continue-save`; see docs/no-input.md")
 
     night = NT.Night(Path(args.profile), run_dir, save_dir, config.game_dir,
                      max_rounds=args.max_rounds, idle_needed=args.idle_minutes * 60)
@@ -3059,20 +3037,8 @@ def build_parser() -> argparse.ArgumentParser:
                            "war, capitulation, faction (comma list)")
     play.add_argument("--briefing-web", dest="briefing_web", action="store_true",
                       help="with --briefing: let the briefing model search the web for mods")
-    play.add_argument("--lobby-rule", dest="lobby_rule", action="store_true",
-                      help="with --choose-path: click the rule and Historical AI Focuses off into "
-                           "the new-game lobby before starting (needs calibration; see "
-                           "docs/campaign.md)")
-    play.add_argument("--new-game", dest="new_game", action="store_true",
-                      help="with --lobby-scan or --lobby-rule: first walk from the main menu to "
-                           "the lobby with the country selected (OCR; the majors by name)")
-    play.add_argument("--lobby-scan", dest="lobby_scan", action="store_true",
-                      help="with --choose-path: set the rule by reading the Custom Game Rules "
-                           "window (OCR: collapse sections, find the row, pick the option) "
-                           "instead of recorded points (#160; implies --lobby-rule)")
-    play.add_argument("--lobby-calibrate", dest="lobby_calibrate", action="store_true",
-                      help="read the open Custom Game Rules window once, log every line, click "
-                           "nothing and stop (open the window by hand first; #160)")
+    # #586: the lobby and menu walks are deleted; the flags stay only to say what replaced them.
+    _retired_flags(play, RETIRED_FLAGS)
     play.add_argument("--control", metavar="game_ai|llm|economy|sovereign|DOMAIN=CONTROLLER,...",
                       help="campaign: who plays the country. game_ai (default): the game's AI "
                            "runs it, the model steers. llm: independent mode, the model plays "
@@ -3827,6 +3793,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except PlaysetMismatch as exc:
         # A scenario run against the wrong playset is a usage error, not a crash.
+        print(f"{args.command}: {exc}", file=sys.stderr)
+        return 2
+    except RetiredConfigKey as exc:
+        # A profile that still names a setting deleted in #586.
         print(f"{args.command}: {exc}", file=sys.stderr)
         return 2
 
