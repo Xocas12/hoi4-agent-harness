@@ -73,8 +73,11 @@ Useful extras:
 
 In the console window:
 
-1. `Your game settings are backed up (<name>); the playset is now vanilla plus the AI mod.` Your own
-   mods are off for the session and come back at the end. Keep the backup name.
+1. `Your game settings are backed up (<name>); the playset is yours (N mod(s): ...) with the AI mod
+   loaded last.` Your own mods load, in your order, and the AI mod after them; the LLM countries'
+   plans and live orders are built from that playset (#435). With `--vanilla`:
+   `... the playset is now vanilla plus the AI mod.`, and your mods come back at the end. Keep the
+   backup name.
 2. `The AI countries are planning (a few minutes the first time)...`, then
    `GER wrote its plan: N rules. <summary>`. Two to five minutes.
 3. A short wait while the LLM's chat process opens (about 30 s). If it fails you get

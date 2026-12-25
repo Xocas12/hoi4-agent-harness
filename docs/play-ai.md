@@ -29,8 +29,8 @@ Or type `hoi4-harness play-ai` in a terminal. It asks two questions:
 
 Then it:
 
-- backs up your game settings and switches to vanilla plus the AI mod (your mods come back
-  afterwards);
+- backs up your game settings and adds the AI mod to your playset, after your own mods (your
+  settings come back afterwards; `--vanilla` plays vanilla plus the AI mod instead);
 - lets each AI country write its plan (a few minutes the first time);
 - opens the chat panel and starts Hearts of Iron IV.
 

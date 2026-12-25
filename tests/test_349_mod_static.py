@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hoi4_harness import baked, live_rules, mb_ops, mod_docs, production
+from hoi4_harness import baked, live_rules, mb_ops, mio, mod_docs, peace, production
 
 INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
 MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
@@ -44,7 +44,13 @@ def test_349_an_offline_install_is_documented_script(installed):
 
     tree = (installed.mod / surface_ops.dispatch_file("GER")).read_text(encoding="utf-8")
     assert f"{surface_ops.press_effect('GER')} = {{" in tree
-    checker = mod_docs.check(MOD, extra=list(installed.files.items()),
+    # The live MIO leaves call scripted triggers and effects of their own (install_live_for
+    # writes them with mio.live_mod_files): checked with the dispatch (#415).
+    scripted = mio.live_script_files(installed.channel.index, "GER")
+    # The peace op's leaf calls llmb_GER_peace_live, written by install_live_for with the op
+    # files (peace.install_live, #440): checked with the dispatch too.
+    scripted = {**scripted, **peace.files(installed.channel.index, "GER")}
+    checker = mod_docs.check(MOD, extra=list(installed.files.items()) + list(scripted.items()),
                              also_defined=set(mod_docs.playset_defined(INSTALL))
                              | {surface_ops.press_effect("GER")})
     assert checker.missing == [], checker.missing[:5]

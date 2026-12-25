@@ -407,6 +407,14 @@ def _in_row(cat, item: SurfaceItem, tag: str, row_expr: str, inner, where: str, 
             f"{inner(False)} }} }} {missing}")
 
 
+def _steer_installed(steer_patch) -> bool:
+    """steer_patch's copies and dispatch are in the mod (``steer_patch.bound()``, #417): without
+    them a steered press sets a variable nothing reads. A stand-in without ``bound`` counts as
+    installed."""
+    bound = getattr(steer_patch, "bound", None)
+    return bool(bound()) if callable(bound) else True
+
+
 def _steer_variable(item: SurfaceItem, cat) -> tuple[str, int]:
     """``(variable, step value)`` the AI-steering patch reads for ``item``, or PressError."""
     try:
@@ -415,11 +423,17 @@ def _steer_variable(item: SurfaceItem, cat) -> tuple[str, int]:
         raise PressError(f"{item.id} is done by the game's AI ({item.fidelity_reason}); its steering "
                          "patch (steer_patch.py, wave 2a) is not in this build, so it cannot be "
                          "steered yet") from None
+    if not _steer_installed(steer_patch):
+        raise PressError(f"{item.id} is done by the game's AI ({item.fidelity_reason}); its steering "
+                         "patch (steer_patch.py) is not installed in this game's mod, so it cannot "
+                         "be steered while this game runs")
     kind = STEER_KIND[item.kind]
     index = getattr(getattr(cat, "ctx", None), "index", None)
     found = steer_patch.lookup(index, kind, item.id)
     if found is None:
         raise PressError(f"{item.id} has no row in the AI-steering patch, so it cannot be steered")
+    if not getattr(found, "steerable", True):
+        raise PressError(f"{item.id} cannot be steered: {getattr(found, 'why', '')}")
     step = STEER_STEP[item.kind]
     return steer_patch.variable(kind, found.row), steer_patch.STEPS.index(step)
 
@@ -783,8 +797,8 @@ def offer_text(tag: str, cat=None) -> str:
     if not rows:
         return ""
     try:
-        from . import steer_patch  # type: ignore[attr-defined]  # noqa: F401
-        steerable = True
+        from . import steer_patch  # type: ignore[attr-defined]
+        steerable = _steer_installed(steer_patch)
     except ImportError:
         steerable = False
     can = [it for it in rows if it.fidelity != "no" and (steerable or it.kind not in AI_STEERED)]

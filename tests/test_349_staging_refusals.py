@@ -87,7 +87,7 @@ def test_349_an_order_kind_with_the_mcp_prefix_is_read_without_it():
         assert not named.is_error and "p2" in host.staged, named.text
     # a hidden kind with the prefix is still refused with its reason while live
     live = tools.ToolHost("GER", compile_ok, live=True, channel_on=True)
-    out = live.call("check_order", {"name": "mcp__hoi4__peace_aims", "arguments": {}})
+    out = live.call("check_order", {"name": "mcp__hoi4__edit_template", "arguments": {}})
     assert out.is_error and "not available while the game runs" in out.text
 
 
@@ -169,9 +169,10 @@ def test_349_the_live_texts_match_the_measured_latency():
 
 
 def test_349_lever_lines_drop_the_kinds_with_no_live_route():
-    page = ("# Peace conference: GER\n\nsome text\n\nLevers: peace_aims\n")
+    # peace_aims went live in #440; edit_template stays hidden (its arguments are lists)
+    page = ("# Templates: GER\n\nsome text\n\nLevers: edit_template\n")
     out = live_routes.filter_levers(page)
-    assert "Levers: none while the game runs (peace_aims: no live route)" in out
+    assert "Levers: none while the game runs (edit_template: no live route)" in out
     assert "some text" in out
     mixed = ("Levers: set_occupation_law, steer_production garrison, spy_mission "
              "root_out_resistance, spy_operation operation_collaboration_government, take_decision "
@@ -192,7 +193,7 @@ def test_349_lever_lines_drop_the_kinds_with_no_live_route():
 
 def test_349_tree_pages_filter_levers_only_while_the_channel_is_on():
     world_file.load_pages()
-    world_file.register_page("test349/peace.md", lambda ctx: "# Peace\n\nLevers: peace_aims\n")
+    world_file.register_page("test349/peace.md", lambda ctx: "# Peace\n\nLevers: edit_template\n")
     try:
         ctx = SimpleNamespace(date="1939.09.01")
 
@@ -201,9 +202,9 @@ def test_349_tree_pages_filter_levers_only_while_the_channel_is_on():
             return "\n".join(secs[0].lines)
 
         live_routes.set_channel(False)
-        assert "Levers: peace_aims" in body()
+        assert "Levers: edit_template" in body()
         live_routes.set_channel(True)
-        assert "peace_aims: no live route" in body() and "Levers: peace_aims\n" not in body()
+        assert "edit_template: no live route" in body() and "Levers: edit_template\n" not in body()
     finally:
         live_routes.set_channel(False)
         world_file.unregister_page("test349/peace.md")
@@ -230,11 +231,11 @@ def test_349_reference_orders_lists_only_live_kinds_when_live(tmp_path):
     tools.write_reference(tmp_path, "GER", live=True)
     text = (tmp_path / "reference" / "orders.md").read_text(encoding="utf-8")
     headings = {line[3:] for line in text.splitlines() if line.startswith("## ")}
-    assert "peace_aims" not in headings and "air_mission" in headings
-    assert "- peace_aims: " in text and "## Not available while the game runs" in text
+    assert "edit_template" not in headings and "air_mission" in headings and "peace_aims" in headings
+    assert "- edit_template: " in text and "## Not available while the game runs" in text
     tools.write_reference(tmp_path, "GER")
     off = (tmp_path / "reference" / "orders.md").read_text(encoding="utf-8")
-    assert "## peace_aims" in off and "Not available while the game runs" not in off
+    assert "## edit_template" in off and "Not available while the game runs" not in off
 
 
 def test_349_the_prompts_say_conditional_rules_are_judged_live(tmp_path, monkeypatch):

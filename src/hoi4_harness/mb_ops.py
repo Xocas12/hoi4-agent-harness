@@ -287,6 +287,7 @@ class Tables:
     @classmethod
     def from_json(cls, text: str) -> Tables:
         raw = json.loads(text)
+        raw.pop("playset_stamp", None)      # playset_files.STAMP_KEY: the playset it was built from
         extra = {k: tuple(v) for k, v in (raw.pop("extra", None) or {}).items()}
         return cls(**{k: tuple(v) for k, v in raw.items()}, extra=extra)
 
@@ -1221,6 +1222,10 @@ def normalise_order(order: dict, index) -> dict:
         from .surface_ops import normalise_args
 
         args = normalise_args(name, args)       # decision_id / gui + button -> item (#428)
+    if name == "peace_aims" and index is not None:
+        from .peace import live_args
+
+        args = live_args(args, index)       # the whole order in the op's eight cells (wave 2d)
     if index is not None:
         if "state" in args and not str(args["state"]).strip().isdigit():
             resolve = getattr(index, "resolve_state", None)
@@ -1300,8 +1305,32 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
         from .surface_ops import install_or_stub
 
         written += install_or_stub(mod_dir, channel.index, tags)
+    _stamp_tables(mod_dir, tags, channel.index, written)
     written.append(write_live_config(mod_dir, True))
     return written
+
+
+def _stamp_tables(mod_dir: Path, tags: Sequence[str], index, written: Sequence[Path]) -> None:
+    """Stamp the number tables (and press rows) this install wrote with the playset they were
+    built from (playset_files.STAMP_KEY, wave 3d): a start checks it against the playset the game
+    loads. Only files in ``written``: a leftover from another playset must keep its old stamp."""
+    playset = getattr(index, "playset", None)
+    if playset is None:
+        return
+    from .playset_files import playset_stamp, stamp_json
+
+    names = {TABLES_FILE} | {n for t in tags
+                             for n in (tables_file(t.upper()), f"llmb_surface_{t.upper()}.json")}
+    paths = {Path(p) for p in written if Path(p).name in names}
+    if not paths:
+        return
+    try:
+        stamp = playset_stamp(playset)
+    except Exception as exc:  # noqa: BLE001 - unstamped tables fail the start check, which says so
+        _log.warning("mb_ops: playset stamp failed: %s", exc)
+        return
+    for path in paths:
+        stamp_json(path, stamp)
 
 
 def uninstall_live(mod_dir: Path) -> list[Path]:
