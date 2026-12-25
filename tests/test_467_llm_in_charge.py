@@ -259,6 +259,9 @@ def test_467_c_the_focus_tree_reads_as_branches_with_what_they_commit_to(tmp_pat
     assert "Branch 2 of 2: SWE_industry (Bofors Works), 1 focuses, 49 days" in text
     done = focus_tree.tree_text(index, "SWE", completed=["SWE_root"])
     assert "SWE_root (Stockholm Accord) [35d] Done" in done
+    # a tree too big for any focus line keeps every branch's summary
+    short = focus_tree.tree_text(index, "SWE", max_chars=1000)
+    assert "Branch 2 of 2: SWE_industry" in short and "  SWE_root (Stockholm" not in short
 
 
 def test_467_c_with_no_instructions_it_sets_its_goals_from_the_tree_and_the_plan_carries_them(tmp_path):
@@ -312,8 +315,10 @@ def test_467_d_a_brief_replaces_the_situation_and_stays_in_the_context(tmp_path,
     brief = situation.read_brief(run_dir)
     client = Client(GOALS, PLAN)
     baked.make_plan(client, _channel(index), "SWE", "FIN", brief=brief)
-    assert "Kalmar Union path" in client.asked[0] and "Situation of SWE" not in client.asked[0]
+    # in the standing context of every call, once (not repeated in the goal request)
     assert all("Kalmar Union path" in s for s in client.systems)
+    assert "Kalmar Union path" not in client.asked[0] and "Situation of SWE" not in client.asked[0]
+    assert "The brief you were given is above" in client.asked[0]
     # the responder reads it from its run folder
     w = World(tmp_path / "w", monkeypatch, person="POL", llm=())
     (w.tmp / "runs" / "ger").mkdir(parents=True)
@@ -353,3 +358,31 @@ def test_467_e_mid_game_prompts_say_the_path_can_change_and_new_goals_are_kept(t
     ger.run_pending_job()
     assert ger.plan["goals"] == ["Take the Baltic"]
     assert "goals" in ger.plan_session.system and "focus path" in ger.chat_session.system
+    # saved with the plan though no rule changed, so a restart keeps them
+    saved = json.loads((w.tmp / "runs" / "ger" / baked.PLAN_FILE).read_text(encoding="utf-8"))
+    assert saved["plan"]["goals"] == ["Take the Baltic"]
+    # the chat and speak turns see the goals in force, not the ones written into a system file
+    assert "Take the Baltic" in ger.speak_prompt(["x"])
+
+
+def test_467_e_chat_once_keeps_goals_an_empty_list_does_not_wipe(tmp_path):
+    log = ChatLog(tmp_path / "chat.jsonl")
+    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
+    log.post("person", "SOV", "change of plan?")
+    rule = {"id": "b", "do": [{"name": "set_ai_directive",
+                               "arguments": {"directive": "ally", "target": "FIN"}}]}
+    client = Client({"reply": "maybe", "rules": [rule], "goals": []})
+    plan, _ = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER",
+                              {"rules": [], "summary": "hold", "goals": ["Hold Leningrad"]}, None,
+                              run_dir=tmp_path / "run")
+    assert plan["goals"] == ["Hold Leningrad"] and plan["rules"][-1]["id"] == "b"
+    assert '"analysis"' not in client.asked[0]
+
+
+def test_467_c_a_path_with_nothing_left_to_take_puts_no_rule_and_says_so(tmp_path):
+    index = _index(tmp_path)
+    nothing = {"analysis": "", "goals": ["Wait"], "path": {"avoid": ["SWE_march_east"]}}
+    client = Client(nothing, PLAN)
+    plan, compiled = baked.make_plan(client, _channel(index), "SWE", "FIN")
+    assert baked.OWN_PATH_RULE not in compiled.rules
+    assert "no set_focus_path rule was put in" in client.asked[1]

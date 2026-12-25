@@ -233,15 +233,14 @@ UNSEEN_FACTS_RULE = (
 #: bargains first ("danzig for no war", later "white peace?"), and nothing told the chat model what
 #: the game can carry out, so it could promise a negotiated peace HOI4 does not have.
 DEALS = (
-    "Deals: promise only what the game can do, or bluff knowing you can't. No war, or not yet: "
+    "Deals: what the game can carry out. No war, or not yet: "
     "you hold off with an avoid-war or befriend directive on them (it needs a planning turn, and "
     "you can drop it later). Military access or docking rights: one side asks, the other accepts. "
     "Help: volunteers or lend-lease. What the game cannot do: there is no negotiated or white "
     "peace, and no border or state changes hands by agreement; a war ends only when one side "
     "capitulates and a peace conference splits what it held (or by a Conditional Surrender, "
-    "below). A demand for a state is a threat, "
-    "not a trade. Asked for any of that, say no, or bluff knowing you can't deliver. A deal you mean "
-    "to keep needs a planning turn (wants_plan_change), or it never happens.")
+    "below), so a state cannot be traded. A deal you mean to keep needs a planning turn "
+    "(wants_plan_change), or it never happens.")
 
 #: The plan summary is what the country means to do, not what has happened (audit chat-accuracy
 #: gap 5): the first speak turn of rehearsal 3 had only the summary and said "france down".
@@ -731,7 +730,6 @@ class Responder:
         extra = f"\n\nBefore the game the person told you:\n{self.instructions}" if self.instructions else ""
         brief = brief_block(self.brief)
         extra += f"\n\n{brief}" if brief else ""
-        extra += f"\n\n{baked.goals_line(self.plan).strip()}" if baked.goals_line(self.plan) else ""
         return common + body + extra
 
     def _write_system(self, role: str) -> Path:
@@ -1494,6 +1492,7 @@ class Responder:
             + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}"
+            + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
             + self._plan_done_line(today))
         focus = self._answer_first(waking)
         tail = (f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
@@ -1640,6 +1639,7 @@ class Responder:
                else "\n\nNobody has said anything in the chat yet. Someone has to go first.")
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}"
+            + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
             + self._plan_done_line(today)
             + ("\n\n" + tree if tree else "")
             + "\n\nWrite to whoever you like: "
@@ -1884,7 +1884,7 @@ class Responder:
 
         date = self._now_date()
         if facts is not None:
-            # What others told us is what a player may repeat (VOICE), but only what they stated:
+            # What others told us may be repeated, but only what they stated:
             # a question or a denial backs nothing. Our own earlier lines are not evidence
             # (rehearsal 2's Baltic claim came back in rehearsal 3). What earlier prompts showed
             # is (the session saw it): the plan job's reports, events gone from Lately elsewhere.
@@ -2399,9 +2399,15 @@ class Responder:
             with self._plan_lock:
                 self.plan = {**self.plan, "summary": str(answer["summary"])}
         if isinstance(answer.get("goals"), list) and answer["goals"]:
-            # Its own goals, changed when it likes (#467); kept with the plan.
+            # Its own goals, changed when it likes (#467): kept with the plan and saved now (apply
+            # above saved before they changed, or not at all when no rule changed).
             with self._plan_lock:
                 self.plan = {**self.plan, "goals": [str(g) for g in answer["goals"]]}
+                try:
+                    baked.save(self.run_dir, self.plan,
+                               baked.compile_plan(self.plan, self.tag, self.channel, self._watch()))
+                except Exception as exc:  # noqa: BLE001 - the goals stay in memory either way
+                    self._log(f"responder {self.tag}: new goals not saved: {type(exc).__name__}: {exc}")
         self.plan_host.reset()
         self._mark_read("plan")
         # The plan job may speak first too (#323): through the initiative's budget, except a

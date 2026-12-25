@@ -166,9 +166,10 @@ def history(index, tag: str, start: tuple[int, int, int]) -> dict:
                              if isinstance(f, str) and str(f) not in out["completed"]]
 
     apply(parsed)
-    dated = sorted(((key, n), block) for k, value in parsed.items()
-                   if (key := _date_key(k)) is not None and key <= start
-                   for n, block in enumerate(_as_list(value)) if isinstance(block, dict))
+    dated = sorted((((key, n), block) for k, value in parsed.items()
+                    if (key := _date_key(k)) is not None and key <= start
+                    for n, block in enumerate(_as_list(value)) if isinstance(block, dict)),
+                   key=lambda item: item[0])     # never the blocks: "1936.1.1" and "1936.01.01"
     for _key, block in dated:
         apply(block)
     return out

@@ -1670,9 +1670,19 @@ def set_goals(client, channel, tag: str, player: str, *, world: str | None = Non
 
     index = getattr(channel, "index", None)
     done = situation.start_completed(index, tag, start) if index is not None else []
-    tree = focus_tree.tree_text(index, tag, completed=done)
-    about = (situation.brief_block(brief) if brief and brief.strip() else
-             situation.situation_text(index, tag, start, world_read=bool(world)))
+    try:
+        tree = focus_tree.tree_text(index, tag, completed=done)
+    except Exception as exc:  # noqa: BLE001 - an odd mod file must not cost the country its plan
+        (log or _log)(f"focus tree of {tag} not read: {type(exc).__name__}: {exc}")
+        tree = ""
+    if brief and brief.strip():
+        about = "The brief you were given is above, before the orders: read it first."  # once
+    else:
+        try:
+            about = situation.situation_text(index, tag, start, world_read=bool(world))
+        except Exception as exc:  # noqa: BLE001 - the situation is a help
+            (log or _log)(f"situation of {tag} not read: {type(exc).__name__}: {exc}")
+            about = ""
     request = goals_request(tag, tree, about, world)
     data = ask_looking(client, tag, player, request, None, "", lookup, person=person, start=start,
                        brief=brief, log=log)
@@ -1717,9 +1727,12 @@ def goals_text(tag: str, chosen: dict) -> str:
             + f"\nYour path through the focus tree: {json.dumps(path)}"
             + (f"\n(Not in your tree, left out: {', '.join(chosen['left_out'])})"
                if chosen.get("left_out") else "")
-            + f"\nThe harness puts that path in your plan as rule {OWN_PATH_RULE} ({FOCUS_ORDER}, "
-              "from the first week). Write the rest of the plan to reach your goals; a rule of "
-              f"yours with the id {OWN_PATH_RULE} replaces it.")
+            + (f"\nThe harness puts that path in your plan as rule {OWN_PATH_RULE} ({FOCUS_ORDER}, "
+               "from the first week). Write the rest of the plan to reach your goals; a rule of "
+               f"yours with the id {OWN_PATH_RULE} replaces it." if path.get("focuses") or path.get("goal")
+               else f"\nThat path names no focus still to take, so no {FOCUS_ORDER} rule was put in "
+                    "your plan: write one yourself if you want one. Write the plan to reach your "
+                    "goals."))
 
 
 def with_goals(plan: dict, chosen: dict | None) -> dict:
@@ -1774,6 +1787,11 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
         fix = (f"{ask_text}\n\nYour plan was:\n{json.dumps(plan)}\n\nThese parts could not be "
                "compiled and were left out:\n- " + "\n- ".join(compiled.refused)
                + "\n\nReply with the whole plan again, fixed.")
+        if chosen and any(r.startswith(f"rule {OWN_PATH_RULE}:") for r in compiled.refused):
+            # The chosen path itself did not compile: not put back again; the model's fixed plan
+            # carries its own set_focus_path if it wants one.
+            chosen = {**chosen, "path": {}}
+            fix += f" Your {OWN_PATH_RULE} path is not put in again: include a fixed one yourself."
         plan = with_goals(ask(client, tag, player, fix, instructions, sheet, person=person,
                               start=start, brief=brief), chosen)
         last_answer["plan"] = plan
@@ -2067,7 +2085,7 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
             world = sight.world()      # after the live read: its age is against the live date
     request = (
         f"New lines in the game's chat ({player} is the other side). You are {tag}. Your plan in "
-        f"force:\n{json.dumps(plan)}\n\n"
+        f"force:\n{json.dumps({k: v for k, v in plan.items() if k not in ('analysis', 'goals')})}\n\n"
         + goals_line(plan)
         + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
         + (f"{world}\n\n" if world else "")
@@ -2118,7 +2136,7 @@ def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir:
         if compiled.rules:
             plan = {**plan, "rules": data["rules"],
                     "summary": data.get("summary") or plan.get("summary", "")}
-            if isinstance(data.get("goals"), list):
+            if isinstance(data.get("goals"), list) and data["goals"]:
                 plan["goals"] = [str(g) for g in data["goals"]]
             if mod_dir is not None:
                 install(compiled, mod_dir)

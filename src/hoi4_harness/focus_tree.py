@@ -82,11 +82,18 @@ def tree_text(index, tag: str, completed=(), max_chars: int = MAX_CHARS) -> str:
         out = _render(index, tag.upper(), focuses, texts, done, roots, owner, children, gist_chars)
         if len(out) <= max_chars:
             return out
+    # Still too long (a huge modded tree): every branch's summary, no focus lines, so no branch
+    # is lost to a cut at the end.
+    note = "\n(Too many focuses to list each: open the focus view for one.)"
+    out = _render(index, tag.upper(), focuses, texts, done, roots, owner, children, 0, lines=False)
+    if len(out) + len(note) <= max_chars:
+        return out + note
     return out[:max_chars].rsplit("\n", 1)[0] + "\n... (cut: open the focus view for the rest)"
 
 
-def _render(index, tag, focuses, texts, done, roots, owner, children, gist_chars) -> str:
-    lines = [
+def _render(index, tag, focuses, texts, done, roots, owner, children, gist_chars,
+            lines: bool = True) -> str:
+    out = [
         f"Focus tree of {tag}: {len(focuses)} focuses in {len(roots)} branches (a branch is "
         "everything that grows from one root focus, a focus with no prerequisite).",
         "Each focus: id (name) <- prerequisites (groups split by ' | ' are all needed; ids "
@@ -97,8 +104,8 @@ def _render(index, tag, focuses, texts, done, roots, owner, children, gist_chars
     for n, root in enumerate(roots, 1):
         members = [fid for fid in focuses if owner.get(fid) == root]
         total = sum(focus_info.days(focuses[f], texts.get(f)) or 0 for f in members)
-        lines.append("")
-        lines.append(f"Branch {n} of {len(roots)}: {_label(index, root)}, {len(members)} focuses, "
+        out.append("")
+        out.append(f"Branch {n} of {len(roots)}: {_label(index, root)}, {len(members)} focuses, "
                      f"{total} days if every one is taken in turn")
         commits = []
         for fid in members:
@@ -106,7 +113,7 @@ def _render(index, tag, focuses, texts, done, roots, owner, children, gist_chars
             if text:
                 commits.append(f"{_label(index, fid)}: {text}")
         if commits:
-            lines.append("  commits the country: " + " || ".join(commits))
+            out.append("  commits the country: " + " || ".join(commits))
         pairs, seen = [], set()
         for fid in members:
             for other in focuses[fid].exclusive:
@@ -115,11 +122,11 @@ def _render(index, tag, focuses, texts, done, roots, owner, children, gist_chars
                     seen.add(key)
                     pairs.append(f"{_label(index, fid)} x {_label(index, other)}")
         if pairs:
-            lines.append("  exclusive choices: " + "; ".join(pairs))
+            out.append("  exclusive choices: " + "; ".join(pairs))
         ends = [fid for fid in members if not children.get(fid)]
         if ends:
-            lines.append("  ends in: " + ", ".join(_label(index, f) for f in ends))
-        for fid in members:
+            out.append("  ends in: " + ", ".join(_label(index, f) for f in ends))
+        for fid in members if lines else ():
             focus, info = focuses[fid], texts.get(fid)
             line = focus_info.line(focus, _name(index, fid), info)
             if fid in done:
@@ -128,5 +135,5 @@ def _render(index, tag, focuses, texts, done, roots, owner, children, gist_chars
                 reward = info.reward if info is not None else (
                     focus_info.script(focus.reward) if focus.reward else "")
                 line += ": " + (focus_info.gist(reward, gist_chars) or "(no reward)")
-            lines.append("  " + line)
-    return "\n".join(lines)
+            out.append("  " + line)
+    return "\n".join(out)
