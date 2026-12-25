@@ -508,10 +508,14 @@ def _child(tmp_path, layout):
 
 def _find_guard_write(proc, cell, layout):
     """The channel's own calls on a real process: find the node by name, guard it, write it."""
-    assert (cell & ~0xFFF, 0) <= max((b, 0) for b, s in proc.regions() if b <= cell < b + s)
+    assert any(base <= cell < base + size for base, size in proc.regions())
     found = varnodes.find_nodes(proc, ["llmb_mb_op", "llmb_mb_seq"])
-    assert [n.addr for n in found["llmb_mb_op"]] == [cell] and found["llmb_mb_seq"] == []
-    assert found["llmb_mb_op"][0].raw == 4200000
+    # libc++'s string has no self-pointer, so the child's own copy of the bytes it wrote (a
+    # Python bytes object) can match too: the node asked for must be among the hits
+    hits = {n.addr: n.raw for n in found["llmb_mb_op"]}
+    assert hits.get(cell) == 4200000 and found["llmb_mb_seq"] == []
+    if layout.ptr_at is not None:
+        assert list(hits) == [cell]
     assert varnodes.guard(proc, cell, "llmb_mb_op") == 4200000
     assert varnodes.guard(proc, cell, "llmb_mb_ack") is None
     proc.write(cell, struct.pack("<q", 123456789))
@@ -541,6 +545,60 @@ def test_470_real_linux_a_childs_memory_is_found_by_name_and_written(tmp_path, l
             proc.close()
     finally:
         child.kill()
+
+
+SIBLING = textwrap.dedent("""
+    import struct, sys
+    sys.path.insert(0, sys.argv[1])
+    from hoi4_harness import memchannel, varnodes
+    from hoi4_harness.plat import memory
+    pid, cell = int(sys.argv[2]), int(sys.argv[3])
+    try:
+        proc = memory.LinuxProcess.open(pid)
+    except memchannel.ChannelError as exc:
+        print("REFUSED", exc, flush=True)
+        sys.exit(0)
+    found = varnodes.find_nodes(proc, ["llmb_mb_op"])
+    assert [n.addr for n in found["llmb_mb_op"]] == [cell], found
+    assert varnodes.guard(proc, cell, "llmb_mb_op") == 4200000
+    proc.write(cell, struct.pack("<q", 987654321))
+    print("WROTE", flush=True)
+""")
+
+
+@real_linux
+@pytest.mark.parametrize("through_shim", [True, False], ids=["shim", "no-shim"])
+def test_470_real_linux_a_sibling_reads_and_writes_only_through_the_shim(tmp_path, monkeypatch, through_shim):
+    """The live channel's real shape: the reader is not the game's parent but another child of
+    play-ai. Under ptrace_scope = 1 it gets in when the game was started through the launch
+    shim naming play-ai (this test process), and is refused, with the setting named, when not."""
+    scope = memory.yama_scope()
+    if scope != 1 and not through_shim:
+        pytest.skip(f"ptrace_scope is {scope}: nothing refuses a sibling here")
+    if scope in (2, 3):
+        pytest.skip(f"ptrace_scope is {scope}: nobody without privilege may read")
+    monkeypatch.setenv("HOI4_NODE_LAYOUT", "libstdcxx")
+    child_py, sibling_py = tmp_path / "child.py", tmp_path / "sibling.py"
+    child_py.write_text(CHILD, encoding="utf-8")
+    sibling_py.write_text(SIBLING, encoding="utf-8")
+    game = subprocess.Popen([sys.executable, str(process.SHIM), str(os.getpid() if through_shim else 0),
+                             sys.executable, str(child_py), SRC, "libstdcxx"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        cell = int(game.stdout.readline())
+        done = subprocess.run([sys.executable, str(sibling_py), SRC, str(game.pid), str(cell)],
+                              capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        game.stdin.write("\n")
+        game.stdin.flush()
+        seen = int(game.stdout.readline())
+        if through_shim:
+            assert done.stdout.strip() == "WROTE" and seen == 987654321
+        else:
+            assert done.stdout.startswith("REFUSED") and "ptrace_scope is 1" in done.stdout
+            assert "let play-ai start" in done.stdout and seen == 4200000      # untouched
+    finally:
+        game.kill()
 
 
 @real_macos
