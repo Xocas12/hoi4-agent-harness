@@ -119,7 +119,9 @@ leader rules move from `not_checked` to the refusals.
    above). It goes live (#440): the reply says "live", and `deliver.jsonl` has the post with op
    `peace.aims` and ack ok=1.
 2. Save at once (a manual save is a player's action) and read the save: the wanted state's block
-   holds `llmb_pa_<TAG>=1`, the left one's `llmb_pa_<TAG>=2`, and no other state has the variable.
+   holds `llmb_pa_<tag>=1`, the left one's `llmb_pa_<tag>=2`, and no other state has the variable.
+   The save writes variable names in lower case (`llmb_pa_ger`, not `llmb_pa_GER`; flags keep
+   their case): read it with `peace.saved_aims(text, "<TAG>")`, or search without case.
 3. Play until the war ends.
 4. Read `game.log` for the conference lines and the weekly counts, `error.log` for any line naming
    `llmb_<TAG>_peace` (either file), and the next autosave for who owns the two states.
@@ -129,8 +131,9 @@ leader rules move from `not_checked` to the refusals.
 country and the loser; a weekly `LLMB|v5|pcn|tag=<TAG>|before=N|started=N|ended=N` line after it
 with N at least 1, and N rising later for a conference with no harness country in it (any AI-only
 war that ends). The AI took the wanted state if the conference offered it and it had the score,
-and did not take the left state. **Fail.** No variable in the save (the op's leaf, the decoder
-or `ROOT.llmb_pa_v` from a state scope does not work: try `PREV.` next); an `error.log` line for
+and did not take the left state. **Fail.** No variable in the save, searched without case (the op's leaf
+or the decoder does not work; `ROOT.llmb_pa_v` from a state scope does: rehearsal 8); an
+`error.log` line for
 the peace files (a scope or keyword the game rejects in `ai_peace`: `check_variable` inside
 `FROM.FROM.FROM`); no kind 39/34/35 line for the harness's own conference (the hooks or the
 filter are wrong); counts that never rise for AI-only conferences (the hooks do not fire for
@@ -168,7 +171,13 @@ switches scope to a state and a country from inside the decoder, and reads `ROOT
 4. Order `peace_aims` with `clear: true`. Save.
 5. Order `peace_aims` with eight aims (e.g. eight states to take).
 
-**Pass.** Every order's reply says live and its post acks ok=1. In the saves: after 1, state A
+Rehearsal 8 (phaseb, 1942) ran one post by hand: `take_states: [219]`, `leave_states: [64]`,
+ack ok=1, and the next autosave had `llmb_pa_ger=1` on state 219 and `llmb_pa_ger=2` on 64. So
+the engine reads the cells, switches to a state scope inside the decoder and reads
+`ROOT.llmb_pa_v` there. Steps 2-5 and the country aims are still to run.
+
+**Pass.** Every order's reply says live and its post acks ok=1. In the saves (names in lower
+case, `peace.saved_aims`): after 1, state A
 `llmb_pa_<TAG>=1`, B `=2`, country X `llmb_pa_<TAG>_puppet=1`; after 2, A still 1 (aims add up),
 B 1 (the newest aim wins), C `100 + n` with n the ally's place in the sorted tags of
 `llmb_mb_tables_<TAG>.json`; after 3, X has no `_puppet` variable and the country has
