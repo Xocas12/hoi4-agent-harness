@@ -63,6 +63,211 @@ llm_bridge_add_faction_goal_contain_japanese_expansion_asia = {
 	if = { limit = { is_faction_leader = yes llm_bridge_faction_long_term_slot_free = yes NOT = { has_faction_goal = faction_goal_contain_japanese_expansion_asia } ROOT = { original_tag = USA has_country_flag = USA_unlock_contain_japanese_goal } date > 1940.1.1 collection_size = { input = { input = collection:country_and_all_subjects_controlled_non_core_states name = COLLECTION_OCCUPIED_STATES_BY_JAPAN_OR_FACTION_MEMBERS } value > 29 } } add_faction_goal = faction_goal_contain_japanese_expansion_asia set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|eef6f189677" }
 }
 
+llm_bridge_add_faction_goal_control_attu_island = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_attu_island } ROOT = { NOT = { original_tag = USA is_in_faction_with = USA } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 650 value < 2000 } } } add_faction_goal = faction_goal_control_attu_island set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|edf8b46a5d6" }
+}
+
+llm_bridge_add_faction_goal_control_azores = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_azores } ROOT = { NOT = { original_tag = POR is_in_faction_with = POR } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 698 value < 2000 } } } add_faction_goal = faction_goal_control_azores set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e6fadad77df" }
+}
+
+llm_bridge_add_faction_goal_control_bahamas_bases = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_bahamas_bases } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 693 value < 2000 } } } add_faction_goal = faction_goal_control_bahamas_bases set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ed064fbcd0a" }
+}
+
+llm_bridge_add_faction_goal_control_baku_oil_fields = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_baku_oil_fields } ROOT = { NOT = { original_tag = SOV is_in_faction_with = SOV } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 229 value < 2000 } } } add_faction_goal = faction_goal_control_baku_oil_fields set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e1f03cc0b1c" }
+}
+
+llm_bridge_add_faction_goal_control_bermuda = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_bermuda } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 696 value < 2000 } } } add_faction_goal = faction_goal_control_bermuda set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|eb873485360" }
+}
+
+llm_bridge_add_faction_goal_control_bosporus = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_bosporus } ROOT = { NOT = { original_tag = TUR is_in_faction_with = TUR } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 797 value < 2000 } } } add_faction_goal = faction_goal_control_bosporus set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ecf3d0ce4bc" }
+}
+
+llm_bridge_add_faction_goal_control_brittany_bases = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_brittany_bases } ROOT = { NOT = { original_tag = FRA is_in_faction_with = FRA } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 14 value < 2000 } } } add_faction_goal = faction_goal_control_brittany_bases set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e35a2bb72d8" }
+}
+
+llm_bridge_add_faction_goal_control_caroline_islands = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_caroline_islands } ROOT = { NOT = { original_tag = JAP is_in_faction_with = JAP original_tag = FSM is_in_faction_with = FSM } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 684 value < 2000 } } } add_faction_goal = faction_goal_control_caroline_islands set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e5c3e7abd5a" }
+}
+
+llm_bridge_add_faction_goal_control_ceylon = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_ceylon } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 422 value < 2000 } } } add_faction_goal = faction_goal_control_ceylon set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ea8c867063c" }
+}
+
+llm_bridge_add_faction_goal_control_chinese_metals = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_chinese_metals } ROOT = { NOT = { OR = { original_tag = CHI original_tag = PRC original_tag = GXC original_tag = YUN original_tag = SHX original_tag = XSM original_tag = GDC original_tag = SND original_tag = SIC original_tag = NXM original_tag = GSM original_tag = XIC original_tag = KHM original_tag = KUM original_tag = RNG original_tag = HBC } is_subject = no } } all_allied_country = { NOT = { OR = { original_tag = CHI original_tag = PRC original_tag = GXC original_tag = YUN original_tag = SHX original_tag = XSM original_tag = GDC original_tag = SND original_tag = SIC original_tag = NXM original_tag = GSM original_tag = XIC original_tag = KHM original_tag = KUM original_tag = RNG original_tag = HBC } is_subject = no } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 599 value < 2000 } } } add_faction_goal = faction_goal_control_chinese_metals set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ef451e146e4" }
+}
+
+llm_bridge_add_faction_goal_control_crete = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_crete } ROOT = { NOT = { original_tag = GRE is_in_faction_with = GRE } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 182 value < 2000 } } } add_faction_goal = faction_goal_control_crete set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e271cfcb303" }
+}
+
+llm_bridge_add_faction_goal_control_curacao_oil = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_curacao_oil } ROOT = { NOT = { original_tag = HOL is_in_faction_with = HOL } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 695 value < 2000 } } } add_faction_goal = faction_goal_control_curacao_oil set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ee3cde721b0" }
+}
+
+llm_bridge_add_faction_goal_control_cyprus = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_cyprus } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 183 value < 2000 } } } add_faction_goal = faction_goal_control_cyprus set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|eda61a83eca" }
+}
+
+llm_bridge_add_faction_goal_control_danish_belts = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_danish_belts } ROOT = { NOT = { original_tag = DEN is_in_faction_with = DEN } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 37 value < 2000 } } } add_faction_goal = faction_goal_control_danish_belts set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e9fb22825b6" }
+}
+
+llm_bridge_add_faction_goal_control_dardanelles = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_dardanelles } ROOT = { NOT = { original_tag = TUR is_in_faction_with = TUR } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 340 value < 2000 } } } add_faction_goal = faction_goal_control_dardanelles set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|eea03ca6ed8" }
+}
+
+llm_bridge_add_faction_goal_control_faroe_islands = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_faroe_islands } ROOT = { NOT = { original_tag = DEN is_in_faction_with = DEN } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 337 value < 2000 } } } add_faction_goal = faction_goal_control_faroe_islands set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|eee8eb419d8" }
+}
+
+llm_bridge_add_faction_goal_control_gibraltar = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_gibraltar } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 118 value < 2000 } } } add_faction_goal = faction_goal_control_gibraltar set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ebef6ae1f36" }
+}
+
+llm_bridge_add_faction_goal_control_guadalcanal = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_guadalcanal } ROOT = { NOT = { original_tag = AST is_in_faction_with = AST original_tag = SOL is_in_faction_with = SOL } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 634 value < 2000 } } } add_faction_goal = faction_goal_control_guadalcanal set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ec795b70651" }
+}
+
+llm_bridge_add_faction_goal_control_gulf_of_aden_bases = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_gulf_of_aden_bases } ROOT = { NOT = { original_tag = RAJ is_in_faction_with = RAJ } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 992 value < 2000 } } } add_faction_goal = faction_goal_control_gulf_of_aden_bases set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e7e5fcce927" }
+}
+
+llm_bridge_add_faction_goal_control_guyanan_bauxite = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_guyanan_bauxite } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 687 value < 2000 } } } add_faction_goal = faction_goal_control_guyanan_bauxite set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e254b3a2708" }
+}
+
+llm_bridge_add_faction_goal_control_hawaii = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_hawaii } ROOT = { NOT = { original_tag = USA is_in_faction_with = USA } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 629 value < 2000 } } } add_faction_goal = faction_goal_control_hawaii set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e77c2097bc1" }
+}
+
+llm_bridge_add_faction_goal_control_iceland = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_iceland } ROOT = { NOT = { original_tag = DEN is_in_faction_with = DEN original_tag = ICE is_in_faction_with = ICE } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 100 value < 2000 } } } add_faction_goal = faction_goal_control_iceland set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ec72c55ba0c" }
+}
+
+llm_bridge_add_faction_goal_control_indonesian_riches = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_indonesian_riches } ROOT = { NOT = { original_tag = INS is_in_faction_with = INS } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 672 value < 2000 } } } add_faction_goal = faction_goal_control_indonesian_riches set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e17e0c8e5e7" }
+}
+
+llm_bridge_add_faction_goal_control_iraqi_oil = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_iraqi_oil } ROOT = { NOT = { original_tag = IRQ is_in_faction_with = IRQ } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 291 value < 2000 } } } add_faction_goal = faction_goal_control_iraqi_oil set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ee561a61a45" }
+}
+
+llm_bridge_add_faction_goal_control_iwo_jima = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_iwo_jima } ROOT = { NOT = { original_tag = JAP is_in_faction_with = JAP } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 645 value < 2000 } } } add_faction_goal = faction_goal_control_iwo_jima set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e2a696e96b8" }
+}
+
+llm_bridge_add_faction_goal_control_lappland_metals = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_lappland_metals } ROOT = { NOT = { original_tag = SWE is_in_faction_with = SWE } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 918 value < 2000 } } } add_faction_goal = faction_goal_control_lappland_metals set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e024f231f45" }
+}
+
+llm_bridge_add_faction_goal_control_malayan_riches = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_malayan_riches } ROOT = { NOT = { original_tag = MAL is_in_faction_with = MAL } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 336 value < 2000 } } } add_faction_goal = faction_goal_control_malayan_riches set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|eb017bb2203" }
+}
+
+llm_bridge_add_faction_goal_control_malta = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_malta } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 116 value < 2000 } } } add_faction_goal = faction_goal_control_malta set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ed1958ce1d0" }
+}
+
+llm_bridge_add_faction_goal_control_manila = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_manila } ROOT = { NOT = { original_tag = PHI is_in_faction_with = PHI } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 327 value < 2000 } } } add_faction_goal = faction_goal_control_manila set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e0bccc832bc" }
+}
+
+llm_bridge_add_faction_goal_control_mexican_oil = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_mexican_oil } ROOT = { NOT = { original_tag = MEX is_in_faction_with = MEX } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 479 value < 2000 } } } add_faction_goal = faction_goal_control_mexican_oil set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e00577a412a" }
+}
+
+llm_bridge_add_faction_goal_control_midway_island = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_midway_island } ROOT = { NOT = { original_tag = USA is_in_faction_with = USA } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 631 value < 2000 } } } add_faction_goal = faction_goal_control_midway_island set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e143f1e133c" }
+}
+
+llm_bridge_add_faction_goal_control_narvik = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_narvik } ROOT = { NOT = { original_tag = NOR is_in_faction_with = NOR } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 144 value < 2000 } } } add_faction_goal = faction_goal_control_narvik set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e6079b33557" }
+}
+
+llm_bridge_add_faction_goal_control_newfoundland_bases = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_newfoundland_bases } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 331 value < 2000 } } } add_faction_goal = faction_goal_control_newfoundland_bases set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e3b827116ab" }
+}
+
+llm_bridge_add_faction_goal_control_okinawa = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_okinawa } ROOT = { NOT = { original_tag = JAP is_in_faction_with = JAP } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 526 value < 2000 } } } add_faction_goal = faction_goal_control_okinawa set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e5641c5832b" }
+}
+
+llm_bridge_add_faction_goal_control_panama_canal = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_panama_canal } ROOT = { NOT = { original_tag = USA is_in_faction_with = USA } } OR = { any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 685 value < 2000 } } AND = { 685 = { is_controlled_by = USA } has_war_with = USA any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 685 value < 6000 } } } } } add_faction_goal = faction_goal_control_panama_canal set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ebc4c00a973" }
+}
+
+llm_bridge_add_faction_goal_control_persian_oil = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_persian_oil } ROOT = { NOT = { original_tag = PER is_in_faction_with = PER } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 413 value < 2000 } } } add_faction_goal = faction_goal_control_persian_oil set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e2e54908013" }
+}
+
+llm_bridge_add_faction_goal_control_ploiesti_oil_fields = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_ploiesti_oil_fields } ROOT = { NOT = { is_in_faction_with = ROM original_tag = ROM } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 46 value < 2000 } } } add_faction_goal = faction_goal_control_ploiesti_oil_fields set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e7a8d7e6a1d" }
+}
+
+llm_bridge_add_faction_goal_control_singapore = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_singapore } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 1021 value < 2000 } } } add_faction_goal = faction_goal_control_singapore set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ea44629fc9c" }
+}
+
+llm_bridge_add_faction_goal_control_strait_of_hormuz = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_strait_of_hormuz } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 1013 value < 2000 } } } add_faction_goal = faction_goal_control_strait_of_hormuz set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e97ba4806aa" }
+}
+
+llm_bridge_add_faction_goal_control_suez_canal = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_suez_canal } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG original_tag = EGY is_in_faction_with = EGY } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 446 value < 2000 } } } add_faction_goal = faction_goal_control_suez_canal set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e2c6e2e2795" }
+}
+
+llm_bridge_add_faction_goal_control_suriname_bauxite = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_suriname_bauxite } ROOT = { NOT = { original_tag = HOL is_in_faction_with = HOL } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 309 value < 2000 } } } add_faction_goal = faction_goal_control_suriname_bauxite set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e7b47297a7f" }
+}
+
 llm_bridge_add_faction_goal_control_the_chinese_capitals = {
 	set_variable = { llmb_mb_ok = 2 }
 	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_the_chinese_capitals } ROOT = { original_tag = JAP } } add_faction_goal = faction_goal_control_the_chinese_capitals set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e878327ce8c" }
@@ -71,6 +276,21 @@ llm_bridge_add_faction_goal_control_the_chinese_capitals = {
 llm_bridge_add_faction_goal_control_the_chinese_coast = {
 	set_variable = { llmb_mb_ok = 2 }
 	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_the_chinese_coast } ROOT = { AND = { OR = { original_tag = CHI original_tag = PRC original_tag = GXC original_tag = YUN original_tag = SHX original_tag = XSM original_tag = SIK original_tag = GDC original_tag = SND original_tag = SIC original_tag = NXM original_tag = GSM original_tag = XIC original_tag = KHM original_tag = KUM original_tag = RNG original_tag = HBC } } has_war = yes OR = { has_faction_template = faction_template_chinese_united_front has_faction_template = faction_template_wang_front } } } add_faction_goal = faction_goal_control_the_chinese_coast set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e96a5ebb6d6" }
+}
+
+llm_bridge_add_faction_goal_control_trinidad = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_trinidad } ROOT = { NOT = { original_tag = ENG is_in_faction_with = ENG } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 691 value < 2000 } } } add_faction_goal = faction_goal_control_trinidad set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e0c833f1d91" }
+}
+
+llm_bridge_add_faction_goal_control_venezuelan_oil = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_venezuelan_oil } ROOT = { NOT = { original_tag = VEN is_in_faction_with = VEN } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 307 value < 2000 } } } add_faction_goal = faction_goal_control_venezuelan_oil set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|eaac19abda0" }
+}
+
+llm_bridge_add_faction_goal_control_wake_island = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_medium_term_slot_free = yes NOT = { has_faction_goal = faction_goal_control_wake_island } ROOT = { NOT = { original_tag = USA is_in_faction_with = USA } } any_collection_element = { collection = { input = game:scope operators = { faction_members controlled_states } name = FACTION_CONTROLLED_STATES } distance_to = { target = 632 value < 2000 } } } add_faction_goal = faction_goal_control_wake_island set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ef929becef7" }
 }
 
 llm_bridge_add_faction_goal_convoy_escort_force = {
@@ -171,6 +391,11 @@ llm_bridge_add_faction_goal_develop_suriname_bauxite = {
 llm_bridge_add_faction_goal_develop_venezuelan_oil = {
 	set_variable = { llmb_mb_ok = 2 }
 	if = { limit = { is_faction_leader = yes llm_bridge_faction_short_term_slot_free = yes NOT = { has_faction_goal = faction_goal_develop_venezuelan_oil } OR = { 489 = { AND = { custom_trigger_tooltip = { tooltip = is_controlled_by_ROOT_or_ally CONTROLLER = { OR = { tag = ROOT is_subject_of = ROOT is_in_faction_with = ROOT } } } } } 307 = { AND = { custom_trigger_tooltip = { tooltip = is_controlled_by_ROOT_or_ally CONTROLLER = { OR = { tag = ROOT is_subject_of = ROOT is_in_faction_with = ROOT } } } } } } ROOT = { has_tech = excavation1 has_tech = excavation2 } 489 = { AND = { custom_trigger_tooltip = { tooltip = is_controlled_by_ROOT_or_ally CONTROLLER = { OR = { tag = ROOT is_subject_of = ROOT is_in_faction_with = ROOT } } } } } 307 = { AND = { custom_trigger_tooltip = { tooltip = is_controlled_by_ROOT_or_ally CONTROLLER = { OR = { tag = ROOT is_subject_of = ROOT is_in_faction_with = ROOT } } } } } } add_faction_goal = faction_goal_develop_venezuelan_oil set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|e1ae7d3dfe5" }
+}
+
+llm_bridge_add_faction_goal_disarm_aggression_central_powers = {
+	set_variable = { llmb_mb_ok = 2 }
+	if = { limit = { is_faction_leader = yes llm_bridge_faction_long_term_slot_free = yes NOT = { has_faction_goal = faction_goal_disarm_aggression_central_powers } ROOT = { OR = { original_tag = FRA original_tag = CZE } has_government = democratic } OR = { any_country_with_original_tag = { original_tag_to_check = GER NOT = { has_government = democratic } } any_country_with_original_tag = { original_tag_to_check = HUN NOT = { has_government = democratic } } any_country_with_original_tag = { original_tag_to_check = AUS NOT = { has_government = democratic } } any_country_with_original_tag = { original_tag_to_check = BUL NOT = { has_government = democratic } } } } add_faction_goal = faction_goal_disarm_aggression_central_powers set_variable = { llmb_mb_ok = 1 } log = "LLMB|v5|click|ef901982a85" }
 }
 
 llm_bridge_add_faction_goal_eastern_european_security = {
@@ -3854,50 +4079,3 @@ llm_bridge_rule_clear_war_declaration_threat_75 = {
 	set_variable = { llmb_mb_ok = 2 }
 	if = { limit = { always = yes } set_variable = { llmb_mb_ok = 1 } }
 }
-
-# Left out (not live; the plan order adds them behind the leader check only):
-# - faction_goal_control_attu_island: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_azores: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_bahamas_bases: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_baku_oil_fields: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_bermuda: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_bosporus: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_brittany_bases: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_caroline_islands: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_ceylon: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_chinese_metals: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_crete: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_curacao_oil: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_cyprus: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_danish_belts: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_dardanelles: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_faroe_islands: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_gibraltar: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_guadalcanal: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_gulf_of_aden_bases: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_guyanan_bauxite: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_hawaii: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_iceland: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_indonesian_riches: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_iraqi_oil: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_iwo_jima: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_lappland_metals: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_malayan_riches: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_malta: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_manila: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_mexican_oil: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_midway_island: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_narvik: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_newfoundland_bases: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_okinawa: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_panama_canal: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_persian_oil: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_ploiesti_oil_fields: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_singapore: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_strait_of_hormuz: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_suez_canal: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_suriname_bauxite: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_trinidad: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_venezuelan_oil: its conditions use collection, which the game's documentation does not list
-# - faction_goal_control_wake_island: its conditions use collection, which the game's documentation does not list
-# - faction_goal_disarm_aggression_central_powers: its conditions use original_tag_to_check, which the game's documentation does not list

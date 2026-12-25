@@ -237,6 +237,40 @@ def doctrine_guard(ident: str, known: dict[str, dict], folders: dict[str, str] |
     return " ".join(parts)
 
 
+def doctrine_effect(ident: str, known: dict[str, dict]) -> str:
+    """The effect that takes ``ident`` (no cost: the caller charges it).
+
+    A grand doctrine: ``set_grand_doctrine``. A subdoctrine: ``set_sub_doctrine``, whose simple
+    form "is assigned to the first matching track that the system can find"
+    (effects_documentation.md:7781-7784), filled or not. Where a held grand doctrine opens more
+    than one track the subdoctrine fits (1.20: the special forces subdoctrines, ``track = {
+    special_forces_first special_forces_second }``), that could replace the subdoctrine in the
+    first track while the second is empty; the officer corps screen puts it in the empty slot the
+    player picks. So the extended form names the first matching track with no subdoctrine
+    (has_subdoctrine_in_track, triggers_documentation.md:4879; ``track`` is the index among all
+    the grand doctrine's tracks, ``folder`` its folder); only when every one is filled does the
+    simple form replace one, as the screen allows (#459, from the #424 review)."""
+    d = known[ident]
+    if d["kind"] == "grand":
+        return f"set_grand_doctrine = {ident}"
+    simple = f"set_sub_doctrine = {ident}"
+    mine = set(d.get("tracks") or ())
+    branches = []
+    for grand in sorted(g for g, v in known.items() if v["kind"] == "grand"):
+        g = known[grand]
+        slots = [(i, track) for i, track in enumerate(g.get("tracks") or ()) if track in mine]
+        if len(slots) < 2 or not g.get("folder") or not all(_ID.match(t) for _i, t in slots):
+            continue
+        for i, track in slots:
+            branches.append(f"limit = {{ has_doctrine = {grand} NOT = {{ has_subdoctrine_in_track = "
+                            f"{track} }} }} set_sub_doctrine = {{ sub_doctrine = {ident} "
+                            f"folder = {g['folder']} track = {i} }}")
+    if not branches:
+        return simple
+    chain = [f"{'if' if n == 0 else 'else_if'} = {{ {b} }}" for n, b in enumerate(branches)]
+    return " ".join(chain + [f"else = {{ {simple} }}"])
+
+
 def faction_goals(index) -> set[str]:
     goals: set[str] = set()
     for path in _files(index, "common/factions/goals"):
@@ -306,12 +340,11 @@ def compile_order(name: str, args: dict, tag: str, index=None) -> list[str]:
         if ident not in known:
             raise OrderError(f"there is no doctrine {ident!r} (ids in the reference sheet)")
         d = known[ident]
-        effect = "set_grand_doctrine" if d["kind"] == "grand" else "set_sub_doctrine"
         cost = d["cost"]
         # set_grand_doctrine / set_sub_doctrine / <xp>_experience: effects_documentation.md;
         # has_doctrine / has_<xp>_experience: triggers_documentation.md
         limit = doctrine_guard(ident, known, doctrine_folders(index))
-        return guarded(limit, f"{effect} = {ident} {d['xp']}_experience = -{cost:g}")
+        return guarded(limit, f"{doctrine_effect(ident, known)} {d['xp']}_experience = -{cost:g}")
     if name == "add_faction_goal":
         goal = str(args.get("goal") or "")
         known = faction_goals(index) if index is not None else set()

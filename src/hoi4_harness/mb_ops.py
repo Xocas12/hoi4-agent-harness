@@ -612,6 +612,11 @@ def collect_domain_ops(modules: Sequence[str] | None = None) -> list[LiveOp]:
             next_op += 1
             continue
         routes = getattr(item, "routes", None)
+        # The tables the op brings itself (LiveOp.tables: an op whose schema is a tuple of Args
+        # names them), after those its enum schema makes; a name in both takes the op's (#459).
+        brought = tuple((str(n), (v,) if isinstance(v, str) else tuple(v))
+                        for n, v in (getattr(item, "tables", None) or ()))
+        own_tables = tuple(t for t in own_tables if t[0] not in {n for n, _v in brought}) + brought
         out.append(LiveOp(name, schema, item.effect_body, next_op,
                           getattr(item, "repeat", None), getattr(item, "order", ""),
                           getattr(item, "cost", None), own_tables,

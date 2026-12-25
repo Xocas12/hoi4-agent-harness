@@ -355,6 +355,8 @@ class ScriptVM:
             country.xp[key.split("_")[0]] += float(value)
             return
         if key in ("set_grand_doctrine", "set_sub_doctrine"):
+            if isinstance(value, list):             # the extended form (#459): sub_doctrine = id
+                value = next((v for k, _o, v in value if k == "sub_doctrine"), "")
             country.doctrines.add(str(value))
             return
         if key == "activate_advisor":                 # the role's idea token

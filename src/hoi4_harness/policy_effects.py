@@ -206,13 +206,16 @@ CHARACTER_TRIGGERS = {"has_character_flag", "is_hired_as_advisor", "not_already_
 #: ``character_slot`` lines), for a playset whose idea_tags cannot be read.
 DEFAULT_SLOTS = {"political_advisor": 3, "theorist": 1, "army_chief": 1, "navy_chief": 1,
                  "air_chief": 1, "high_command": 3}
-_CHARACTER_SLOT = re.compile(r"^\s*character_slot\s*=\s*([A-Za-z0-9_]+)", re.M)
 
 
 def slot_capacity(index) -> dict[str, int]:
     """Slot -> how many advisors of it a country can hire: the ``character_slot`` lines of the
-    playset's common/idea_tags (the politics screen's and officer corps' slots)."""
-    found: dict[str, int] = {}
+    playset's common/idea_tags (the politics screen's and officer corps' slots), summed over the
+    idea categories. A category is counted once (#459): a mod that defines ``government`` again
+    in a file of its own replaces it, it does not add three more political advisor places; the
+    definition read last in load order (playset.layered's file order) is the one kept. Which of
+    two the engine keeps is not documented; the last is the override a mod means."""
+    categories: dict[str, list[str]] = {}
     try:
         files = index.playset.layered("common/idea_tags")
     except Exception:  # noqa: BLE001 - no playset: the vanilla slots
@@ -222,7 +225,16 @@ def slot_capacity(index) -> dict[str, int]:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             continue
-        for slot in _CHARACTER_SLOT.findall(text):
+        for key, _op, body in S.parse(text):
+            if key != "idea_categories" or not isinstance(body, list):
+                continue
+            for category, _o, spec in body:
+                if category and isinstance(spec, list):
+                    categories[category] = [str(v) for k, _x, v in spec
+                                            if k == "character_slot" and isinstance(v, str)]
+    found: dict[str, int] = {}
+    for slots in categories.values():
+        for slot in slots:
             found[slot] = found.get(slot, 0) + 1
     return found or dict(DEFAULT_SLOTS)
 
