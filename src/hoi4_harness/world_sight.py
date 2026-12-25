@@ -27,6 +27,7 @@ country's divisions, factories and manpower. docs/live-sight.md has the limits.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -43,6 +44,11 @@ POST_TIMEOUT_S = 3.0
 #: How long a look keeps retrying a post the channel turned down for a moment (another op
 #: pending: an order of the plan job going out).
 BUSY_WAIT_S = 4.0
+#: Under a clock hold's peek (#545): the game has just been let run (clock.PEEK_SPEED). The
+#: channel takes a post once it has seen the clock move (one hour), and the mod runs it on the
+#: next.
+PEEK_WAIT_S = 2.5
+PEEK_POST_TIMEOUT_S = 2.0
 #: Lines of a map answer the look shows (the full sweep is ~1,081 states).
 MAP_ROWS = 60
 
@@ -318,16 +324,65 @@ class LiveSight:
         self.intel = intel or (lambda: {})
         self.clock, self.sleep, self.monotonic = clock, sleep, monotonic
         self.asked = 0
+        #: clock.ClockPeek (#545), or None: lets a game the harness holds paused run for the
+        #: hours a look needs. Only looks that ask for it (``peek=True``) use it: a chat turn's
+        #: looks and the model's own ``look view=now``, never the watch list's cadence.
+        self.peek = None
+        self.peeks = 0
+        #: Per thread: the ``peeking()`` context a turn's looks run in, if any.
+        self._batch = threading.local()
 
     # -- asking ---------------------------------------------------------------------------------
 
-    def ask(self, short: str, args: dict) -> Answer:
-        why = self.why_not()
-        if why is not None:
-            return Answer(None, why)
-        deadline = self.monotonic() + BUSY_WAIT_S
+    def peeking(self, why: str = ""):
+        """A context for several looks in a row under one peek (a chat turn's looks): the game
+        is let run once for all of them. When that peek is shut by its watchdog before the looks
+        are through, the rest are not live: a turn never opens a second one."""
+        return _Peeking(self, why)
+
+    def ask(self, short: str, args: dict, peek: bool = False) -> Answer:
+        batch = getattr(self._batch, "now", None)
+        if peek and batch is not None:
+            # inside a turn's one peek: live while it is open, and no new one after it
+            if batch.opened and self.peek.is_open():
+                return self._ask(short, args, wait_s=PEEK_WAIT_S, timeout_s=PEEK_POST_TIMEOUT_S,
+                                 keep=self.peek.keep)
+            answer = self._ask(short, args)
+            if answer.block is None and batch.opened:
+                answer.why = f"{answer.why}; the turn's looks had used the game time one peek may"
+            elif answer.block is None and self.peek.refused:
+                answer.why = f"{answer.why}; {self.peek.refused}"
+            return answer
+        opened = bool(peek and self.peek is not None and self.peek.open(f"look {short}"))
+        if not opened:
+            answer = self._ask(short, args)
+            refused = getattr(self.peek, "refused", "") if peek and self.peek is not None else ""
+            if answer.block is None and refused:
+                answer.why = f"{answer.why}; {refused}"
+            return answer
+        self.peeks += 1
+        session = getattr(self.peek, "session", None)
+        try:
+            return self._ask(short, args, wait_s=PEEK_WAIT_S, timeout_s=PEEK_POST_TIMEOUT_S,
+                             keep=self.peek.keep)
+        finally:
+            self.peek.shut(session)
+
+    def _ask(self, short: str, args: dict, wait_s: float = BUSY_WAIT_S,
+             timeout_s: float = POST_TIMEOUT_S, keep: Callable[[], None] | None = None) -> Answer:
+        deadline = self.monotonic() + wait_s
         while True:
-            got = self.post(op_name(short), args, POST_TIMEOUT_S)
+            why = self.why_not()
+            if why is not None:
+                # Under a peek the channel still says "game paused" until it sees the clock move.
+                # Any other reason (a write breaker, a channel still locating) is not the
+                # pause's: the look fails now and no game time is spent waiting.
+                if keep is None or "game paused" not in why or self.monotonic() >= deadline:
+                    return Answer(None, why)
+                self.sleep(0.1)
+                keep()
+                continue
+            got = self.post(op_name(short), args, timeout_s)
             name = type(got).__name__
             if name == "Ack":
                 if getattr(got, "ok", 0) != 1:
@@ -340,7 +395,12 @@ class LiveSight:
                 return Answer(parse(block["lines"]), None, self.clock())
             if name == "NotReady" and getattr(got, "transient", False) and self.monotonic() < deadline:
                 self.sleep(0.1)
+                if keep is not None:
+                    keep()
                 continue
+            if (name == "Timeout" and getattr(got, "retracted", False) and keep is not None
+                    and self.monotonic() < deadline):
+                continue                    # taken back before the game ran it: ask again
             return Answer(None, getattr(got, "reason", None) or name)
 
     # -- what the model asked for ---------------------------------------------------------------
@@ -411,8 +471,12 @@ class LiveSight:
     # -- the answer -----------------------------------------------------------------------------
 
     def look(self, ident, fallback: Callable[[str, str | None], dict] | None = None,
-             facets=None) -> dict:
-        """The answer to ``look view=now id=<ident>``: always with ``as_of`` and ``source``."""
+             facets=None, peek: bool = False) -> dict:
+        """The answer to ``look view=now id=<ident>``: always with ``as_of`` and ``source``.
+
+        ``peek``: when the harness holds the game paused, let it run for this look (#545). When
+        the look still cannot be answered live, the answer is the newest save's, for every state
+        asked, and says so with that save's date: never nothing."""
         if isinstance(ident, str) and ":" in ident and facets is None:
             ident, _, tail = ident.partition(":")
             facets = [f.strip() for f in tail.split(",") if f.strip()]
@@ -431,15 +495,15 @@ class LiveSight:
             rows, date, wall = [], None, None
             for i in range(0, len(target), STATES_PER_POST):
                 chunk = target[i:i + STATES_PER_POST]
-                answer = self.ask("states", dict(zip(_ARG_NAMES, chunk, strict=False)))
+                answer = self.ask("states", dict(zip(_ARG_NAMES, chunk, strict=False)), peek)
                 if answer.block is None:
                     return self._not_live(answer.why, "state", chunk[0], fallback, partial=rows,
-                                          date=date, wall=wall)
+                                          date=date, wall=wall, idents=target[i:])
                 rows += [pick(self._state_row(r), facets, _STATE_FACET) for r in answer.block["states"]]
                 date, wall = answer.block["date"] or date, answer.wall
             return self._stamped({"view": "now", "id": str(ident), "states": rows}, date, wall)
         if kind == "country":
-            answer = self.ask("country", {"of": target})
+            answer = self.ask("country", {"of": target}, peek)
             if answer.block is None:
                 return self._not_live(answer.why, "country", target, fallback)
             block = answer.block
@@ -454,7 +518,7 @@ class LiveSight:
                                                   "the top bar's daily state line (look view=economy)")
             return self._stamped(body, block["date"], answer.wall)
         short = "front" if kind == "front" else "map"
-        answer = self.ask(short, {})
+        answer = self.ask(short, {}, peek)
         if answer.block is None:
             return self._not_live(answer.why, "fronts" if kind == "front" else "map", None, fallback)
         block = answer.block
@@ -482,7 +546,9 @@ class LiveSight:
         return {"as_of": f"{when} (live: asked the game {ago:.1f} s ago)" if ago is not None else when,
                 "source": "live query: the game as it is now, not a save", **body}
 
-    def _not_live(self, why, view, ident, fallback, partial=(), date=None, wall=None) -> dict:
+    def _not_live(self, why, view, ident, fallback, partial=(), date=None, wall=None,
+                  idents=()) -> dict:
+        """``idents``: every state the look still owed an answer for (``ident`` is the first)."""
         out: dict = {"view": "now", "live": False,
                      "why": f"the live query could not run: {why}",
                      "note": "below is the newest screen with its own as-of date; ask again in a "
@@ -491,12 +557,24 @@ class LiveSight:
             out["states_live"] = list(partial)
             if date:
                 out["states_live_as_of"] = f"game hour {date}"
-        if fallback is not None:
+
+        def screen_of(one):
             try:
-                screen = fallback(view, None if ident is None else str(ident))
+                return fallback(view, None if one is None else str(one))
             except Exception as exc:  # noqa: BLE001 - the fallback is a help, never a crash
-                screen = {"error": f"{type(exc).__name__}: {exc}"}
-            out["screen"] = screen
+                return {"error": f"{type(exc).__name__}: {exc}"}
+
+        if fallback is not None:
+            out["screen"] = screen_of(ident)
+            if len(idents) > 1:
+                out["screens"] = [out["screen"]] + [screen_of(one) for one in idents[1:]]
+            saved = out["screen"].get("save_date") if isinstance(out["screen"], dict) else None
+            # Never without an as-of (#545): the reader must be able to say how old this is.
+            out["as_of"] = (f"the save of {saved} (not live)" if saved else
+                            "the newest save (not live; its date is not known)")
+            out["source"] = "the newest save, not the game as it is now"
+        else:
+            out["as_of"] = "nothing: no live answer and no save to fall back on"
         return out
 
     def _state_row(self, f: dict) -> dict:
@@ -611,6 +689,30 @@ class LiveSight:
                 "occupied_elsewhere": rest[:MAP_ROWS],
                 "note": "controller differs from owner = occupied; one state's detail: look now "
                         "id=<state>"}
+
+
+class _Peeking:
+    """``with sight.peeking():`` one peek for the looks inside (nothing when there is none)."""
+
+    def __init__(self, sight, why: str):
+        self.sight, self.peek, self.why, self.opened = sight, sight.peek, why, False
+        self.session = None
+
+    def __enter__(self) -> bool:
+        if self.peek is None or getattr(self.sight._batch, "now", None) is not None:
+            return False                               # no peek, or already inside a turn's
+        self.opened = bool(self.peek.open(self.why))
+        if self.opened:
+            self.sight.peeks += 1
+            self.session = getattr(self.peek, "session", None)
+        self.sight._batch.now = self
+        return self.opened
+
+    def __exit__(self, *exc) -> None:
+        if getattr(self.sight._batch, "now", None) is self:
+            self.sight._batch.now = None
+            if self.opened:
+                self.peek.shut(self.session)
 
 
 def for_responder(tag: str, delivery, index=None) -> LiveSight:
