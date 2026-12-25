@@ -3,12 +3,15 @@
     python scripts/cmdpost.py --pid N --pids <pids.json> --save <text save> --dll <dir>/llmb_cmd.dll inject
     python scripts/cmdpost.py ... layout CRemoveProductionLineCommand line_type=56 line_id=141
     python scripts/cmdpost.py ... burst 200 CPauseGame
+    python scripts/cmdpost.py ... clock status | pause | resume | speed 3 | save
 
 ``inject`` loads the DLL (once per game) and prints its verdict. ``layout`` posts one command from
 ``cmd_layouts.json`` (``--allow-static`` for a layout the rig has not confirmed) and prints its ack.
 ``burst`` posts N, each after the last one's ack, and prints the ack count and the latency
-percentiles. Every run goes through the memchannel gate (a live ``game`` row of the pids file,
-a text non-ironman save).
+percentiles. ``clock`` reads or sets the clock of a rig game nobody is playing (#481): the state,
+pause, resume, speed 1 to 5, and ``save`` (an autosave now, also while paused); it loads the DLL if
+the game does not have it yet. Every run goes through the memchannel gate (a live ``game`` row of
+the pids file, a text non-ironman save).
 Rig only: never the person's game.
 """
 
@@ -42,10 +45,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--save", type=Path, required=True)
     ap.add_argument("--dll", type=Path, required=True)
     ap.add_argument("--allow-static", action="store_true")
-    ap.add_argument("what", choices=("inject", "layout", "burst"))
+    ap.add_argument("what", choices=("inject", "layout", "burst", "clock"))
     ap.add_argument("rest", nargs="*")
     a = ap.parse_args(argv)
     dll = a.dll.resolve()
+    if a.what == "clock":
+        return clock_command(a, dll)
     t = cmdchannel.WindowsTransport(a.pid, pid_files=[a.pids], save=a.save, log_dir=dll.parent)
     if a.what == "inject":
         t.inject(dll)
@@ -78,6 +83,37 @@ def main(argv: list[str]) -> int:
                       "refused": sum(1 for x in lines if x and "guard=1" in x),
                       "p50_ms": round(lat[n // 2] * 1000, 1),
                       "p99_ms": round(lat[min(n - 1, int(n * 0.99))] * 1000, 1)}))
+    return 0
+
+
+def clock_command(a, dll: Path) -> int:
+    """The rig game's clock. The rig is a game nobody plays, so the clock is the harness's here."""
+    from hoi4_harness import clock
+
+    try:
+        channel = cmdchannel.connect(a.pid, pid_files=[a.pids], save=a.save, dll=dll)
+    except cmdchannel.NotReady as exc:
+        print(exc)
+        return 1
+    game = clock.Clock(channel, clock.HARNESS)
+    verb = a.rest[0] if a.rest else "status"
+    try:
+        if verb == "pause":
+            print("paused" if game.pause() else "was already paused")
+        elif verb == "resume":
+            print("resumed" if game.resume() else "was already running")
+        elif verb == "speed":
+            game.set_speed(int(a.rest[1]))
+        elif verb == "save":
+            ack = channel.post_wait(cmdchannel.recipe_for("CAutosave"))
+            print(ack.line if ack else "no ack")
+        elif verb != "status":
+            print("clock takes status, pause, resume, speed N or save")
+            return 2
+        print(game.state().text())
+    except clock.ClockRefused as exc:
+        print(f"refused: {exc}")
+        return 1
     return 0
 
 

@@ -576,6 +576,21 @@ WATCH = ToolSpec(
      "required": ["action"], "additionalProperties": False})
 
 
+GAME_CLOCK = ToolSpec(
+    "game_clock",
+    "The game's clock (#481), yours in this session because no person owns it: action=status "
+    "(paused or running, and the speed), action=pause seconds=<1-600> (the game runs again by "
+    "itself after that, or on resume), action=resume, action=set_speed speed=<1 slowest .. 5>. It "
+    "acts at once, not through a rule. The harness already pauses the game while you decide and "
+    "runs it again when your orders are in; use this for the pace of the game itself (slower in "
+    "a battle you want to follow, faster in a quiet year).",
+    {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["status", "pause", "resume", "set_speed"]},
+        "speed": {"type": "integer", "minimum": 1, "maximum": 5},
+        "seconds": {"type": "integer", "minimum": 1, "maximum": 600}},
+     "required": ["action"], "additionalProperties": False})
+
+
 CHECK_ORDER = ToolSpec(
     "check_order",
     "Check one order without staging it: {name, arguments}. Returns accepted (with its political "
@@ -584,14 +599,16 @@ CHECK_ORDER = ToolSpec(
      "required": ["name"], "additionalProperties": False})
 
 
-def order_specs(tag: str, live: bool = False) -> list[ToolSpec]:
+def order_specs(tag: str, live: bool = False, clock: bool = False) -> list[ToolSpec]:
     """The planner's tools: add_rule, drop_rule, plan, look, say, check_order, the goal reviews
     (goal_review, #510), and one per order kind (which checks and compiles the order; it does not
     stage it). ``live``: the live channel is configured, so the kinds with no live route are left
-    out (live_routes)."""
+    out (live_routes). ``clock``: the harness owns the game clock and the command DLL is
+    configured, so game_clock is offered (never when a person owns the clock, #481)."""
     from . import goal_review, live_routes, surface_ops
 
-    specs = _meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS] + ([WATCH] if live else [])
+    specs = (_meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS] + ([WATCH] if live else [])
+             + ([GAME_CLOCK] if clock else []))
     for kind in kinds():
         if live and not live_routes.is_live(kind):
             continue
@@ -602,11 +619,12 @@ def order_specs(tag: str, live: bool = False) -> list[ToolSpec]:
     return specs
 
 
-def chat_specs(tag: str, live: bool = False) -> list[ToolSpec]:
+def chat_specs(tag: str, live: bool = False, clock: bool = False) -> list[ToolSpec]:
     """The chat's tools: few, so the tool block stays small and the reply fast."""
     from . import goal_review
 
-    return _meta_specs(tag, live)[:3] + [CHECK_ORDER, *goal_review.SPECS]
+    return (_meta_specs(tag, live)[:3] + [CHECK_ORDER, *goal_review.SPECS]
+            + ([GAME_CLOCK] if clock else []))
 
 
 def to_mcp(specs: Iterable[ToolSpec]) -> list[dict]:
@@ -679,6 +697,9 @@ class ToolHost:
         #: ``controls_fn(state) -> True / False / None``: whether the country holds the state now
         #: (False: it held it and lost it; None: unknown). Flags orders aimed at a lost state (#516).
         self.controls_fn: Callable[[int], bool | None] | None = None
+        #: ``clock_fn(args) -> (ok, text)``: the game_clock tool (clock.ClockTool.call, #481). Set
+        #: only when the harness owns the clock; None means the tool is neither offered nor run.
+        self.clock_fn: Callable[[dict], tuple[bool, str]] | None = None
         self.look_chars = look_chars
         self._log = log or (lambda message: None)
         self._lock = threading.Lock()
@@ -729,6 +750,16 @@ class ToolHost:
                 return Outcome(f"{name} refused: " + "; ".join(errors)
                                + f". Expected: {name} {shape(meta[name].parameters)}", True)
             return handlers[name](args)
+        if name == GAME_CLOCK.name:
+            if self.clock_fn is None:
+                return Outcome("game_clock is not available: a person owns the game clock, or the "
+                               "command DLL is not part of this session", True)
+            errors = check(args, GAME_CLOCK.parameters)
+            if errors:
+                return Outcome("game_clock refused: " + "; ".join(errors)
+                               + f". Expected: game_clock {shape(GAME_CLOCK.parameters)}", True)
+            ok, text = self.clock_fn(args)
+            return Outcome(text if ok else f"game_clock refused: {text}", not ok)
         from . import goal_review
 
         if name in goal_review.NAMES:
@@ -1104,9 +1135,9 @@ class ToolServer:
                 str(request.get("token") or ""), self.token):
             return {"text": "bad token", "is_error": True}
         if request.get("list"):
-            on = self.host.channel_on
-            specs = (order_specs(self.host.tag, on) if self.toolset == "plan"
-                     else chat_specs(self.host.tag, on))
+            on, clock = self.host.channel_on, self.host.clock_fn is not None
+            specs = (order_specs(self.host.tag, on, clock) if self.toolset == "plan"
+                     else chat_specs(self.host.tag, on, clock))
             return {"tools": to_mcp(specs)}
         outcome = self.host.call(str(request.get("name") or ""), request.get("arguments"))
         return {"text": outcome.text, "is_error": outcome.is_error}
@@ -1212,8 +1243,9 @@ def _domain_cannot_do() -> list[str]:
 #: where there is one (#465). The test reads the roadmap table, so a new row there fails it until
 #: it is added here. Steerable kinds (diplo_live.STEER_ACTIONS) do not belong on this list.
 NOT_FAITHFUL: tuple[tuple[str, str], ...] = (
-    ("Game speed", "a UI or console control; the console is ruled out, and when a person plays, "
-                   "the clock is theirs."),
+    ("Game speed", "the clock is the person's when a person plays, and you cannot touch it. Only "
+                   "in a session with nobody at the clock and the command DLL loaded is "
+                   "game_clock among your tools; if it is not there, you cannot."),
     ("Move or order one division or army; create armies; paradrop targets; exercises",
      "no effect orders a unit except cheats; the game's AI draws the fronts. Steer it with "
      "set_front_order and steer_army."),

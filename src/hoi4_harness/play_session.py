@@ -352,7 +352,9 @@ class Session:
                  sleep: Callable[[float], None] = time.sleep, find_games=None, job=None,
                  free_bytes: Callable[[Path], int] | None = None,
                  debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None,
-                 vanilla: bool = False, decide: dict | None = None):
+                 vanilla: bool = False, decide: dict | None = None,
+                 clock_owner: str | None = None, command_dll: Path | None = None,
+                 clock_hold: str = "pause"):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: play-ai --vanilla: the game runs vanilla plus llm_bridge (#332), not the person's mods.
         self.vanilla = vanilla
@@ -360,6 +362,14 @@ class Session:
         from . import decisions
 
         self.decide = dict(decide) if decide is not None else decisions.default()
+        #: Who owns the game clock (clock.owner_for, #481): the person when one plays, unless
+        #: play-ai was started with --clock harness. Only the harness's clock is ever held.
+        from . import clock as game_clock
+
+        self.clock_owner = game_clock.owner_for(me or None, clock_owner)
+        #: A built llmb_cmd.dll (play-ai --command-dll), or None: no command route, no clock hold.
+        self.command_dll = Path(command_dll) if command_dll else None
+        self.clock_hold = clock_hold
         #: The mod folders the game will load, in order (llm_bridge not among them), and the hash
         #: of that playset (playset_files.playset_hash); set by prepare_playset.
         self.mod_folders: list[Path] = []
@@ -704,7 +714,9 @@ class Session:
                        "--pid-file", str(self.game_pids.path)]
                     + (["--live-channel"] if self.live_channel else [])
                     + (["--talk", self.talk] if self.talk != "normal" else [])
-                    + ["--decide", decisions_text(self.decide)])
+                    + ["--decide", decisions_text(self.decide)]
+                    + ["--clock", self.clock_owner, "--clock-hold", self.clock_hold]
+                    + (["--command-dll", str(self.command_dll)] if self.command_dll else []))
             child = self._spawn_responder(tag, argv, env, flags)
             self.watch.add(tag, child, functools.partial(self._spawn_responder, tag, argv, env, flags),
                            run_dir / STOP_FILE, tail=functools.partial(self._tail, tag),

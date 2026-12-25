@@ -161,7 +161,8 @@ def test_479_layouts_file_is_well_formed():
     lay = cmdchannel.load_layouts()
     for name, cmd in lay["commands"].items():
         assert cmd["status"] in ("confirmed", "static"), name
-        assert int(cmd["ctor_rva"], 16) > 0 and cmd["size"] >= 0x28, name
+        made_by = "factory_rva" if cmd.get("mode") == "factory" else "ctor_rva"     # #481
+        assert int(cmd[made_by], 16) > 0 and cmd["size"] >= 0x28, name
         if cmd["status"] == "confirmed":
             assert cmd["evidence"], name
 

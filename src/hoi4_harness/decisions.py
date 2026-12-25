@@ -395,6 +395,9 @@ class Desk:
         self.tag = tag.upper()
         self.settings = {k: settings.get(k, LLM) for k in KINDS}
         self.ask_fn, self.deliver_fn = ask, deliver
+        #: clock.ClockHold (#481): the game clock waits while a question is answered, when the
+        #: harness owns the clock and the command DLL is attached. None: never touched.
+        self.clock_hold = None
         self.routes = {k: deliver for k in KINDS}
         self.routes.update(routes or {})
         self.index, self.look_fn = index, look
@@ -928,6 +931,16 @@ class Desk:
                 context = ""
         prompt = (f"Game date {self.date or 'unknown'}.\n" + (context + "\n\n" if context else "")
                   + q.prompt)
+        hold = self.clock_hold
+        if hold is None:
+            return self._answer(q, prompt)
+        hold.begin(f"decision: {q.kind}")     # the game clock waits for the answer (#481)
+        try:
+            return self._answer(q, prompt)
+        finally:
+            hold.end()
+
+    def _answer(self, q: Question, prompt: str) -> bool:
         began = self.clock()
         error = ""
         try:
@@ -959,6 +972,8 @@ class Desk:
                 lines = []
             if lines:
                 self.feed(lines)
+        if self.clock_hold is not None and orders:
+            self.clock_hold.applying()        # the mod reads orders on the hourly tick
         for kind, order, note, value in orders:
             got = self._deliver(kind, order, note)
             if got is None or getattr(got, "channel", "") == "plan":
@@ -1035,3 +1050,8 @@ class Desk:
 
     def stop(self) -> None:
         self._stop.set()
+        if self.clock_hold is not None:
+            try:
+                self.clock_hold.close()
+            except Exception:  # noqa: BLE001
+                pass

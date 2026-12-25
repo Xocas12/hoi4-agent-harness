@@ -495,8 +495,15 @@ class Responder:
                  plan_deadline_s: float = PLAN_DEADLINE_S, debounce_s: float = DEBOUNCE_SECONDS,
                  speak_deadline_s: float = SPEAK_DEADLINE_S, initiative: Initiative | None = None,
                  threaded: bool = True, live: bool = False, log: Callable[[str], None] | None = None,
-                 clock: Callable[[], float] = time.time, perception=None, talk: str | None = None):
+                 clock: Callable[[], float] = time.time, perception=None, talk: str | None = None,
+                 clock_hold=None, clock_tool=None):
         self.tag = tag.upper()
+        #: clock.ClockHold (#481): the game clock is held while a plan job decides, when the
+        #: harness owns the clock and the command DLL is attached. None: the clock is never touched.
+        self.clock_hold = clock_hold
+        #: clock.ClockTool: the model's game_clock tool, under the same rule.
+        self.clock_tool = clock_tool
+        self._hold_swept = 0.0
         self.person = person.upper() if person else None
         self.llm_tags = [t.upper() for t in llm_tags if t and t.upper() != self.tag]
         self.chat, self.policy = chat, policy
@@ -673,6 +680,8 @@ class Responder:
                                         channel_on=live, rule_check=check,
                                         review_fn=self._review_tool, watch=self.watch)
         self.chat_host.controls_fn = self.plan_host.controls_fn = self._controls     # #516
+        if self.clock_tool is not None:                                              # #481
+            self.chat_host.clock_fn = self.plan_host.clock_fn = self.clock_tool.call
         self.servers: list = []
         configs: dict[str, Path | None] = {"chat": None, "plan": None}
         if mcp:
@@ -2805,6 +2814,20 @@ class Responder:
             thread.join(timeout)
 
     def plan_job(self, job: Job) -> TurnResult:
+        """One planning turn. The game clock is held from here until its orders are applied
+        (#481), when this session may hold it (``clock_hold``)."""
+        hold = self.clock_hold
+        if hold is None:
+            return self._plan_job(job)
+        if hold.mark_fn is None:
+            hold.mark_fn = self.mark
+        hold.begin("; ".join(job.reasons[:2])[:160])
+        try:
+            return self._plan_job(job)
+        finally:
+            hold.end()
+
+    def _plan_job(self, job: Job) -> TurnResult:
         result = TurnResult()
         with self._wake_lock:
             held, self.held_back = list(self.held_back), []
@@ -2868,6 +2891,9 @@ class Responder:
         self.plan_host.stage(answer)
         calls = [f"{name}: {'refused' if out.is_error else 'ok'}" for name, _a, out in self.plan_host.calls
                  if name not in ("plan", "look")]
+        if self.clock_hold is not None:
+            # the mod reads its orders on the game's hourly tick: they need the clock to run
+            self.clock_hold.applying()
         result.applied = self.apply(self.plan_host, "plan job")
         self.mark("applied", applied=[str(a)[:160] for a in (result.applied or [])][:12])
         if answer.get("summary"):
@@ -3346,6 +3372,14 @@ class Responder:
         """One pass: the log tail (tree, detectors, wakes), the chat, the turn to speak first."""
         out: dict = {"chat": None, "woke": [], "speak": None}
         self.kick.clear()
+        if self.clock_hold is not None and time.monotonic() - self._hold_swept >= 30.0:
+            # a pause whose holder died (a responder killed mid-decision) is lifted here (#481)
+            self._hold_swept = time.monotonic()
+            try:
+                if self.clock_hold.sweep():
+                    self._log(f"responder {self.tag}: lifted a clock hold its process left behind")
+            except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
+                self._log(f"responder {self.tag}: clock sweep: {type(exc).__name__}: {exc}")
         if getattr(self, "live_rules", None) is not None:
             try:
                 self.live_rules.tick()
@@ -3609,6 +3643,12 @@ class Responder:
     def close(self) -> None:
         self._stopping.set()
         self._chat_kick.set()
+        for clock_part in (self.clock_hold, self.clock_tool):
+            try:
+                if clock_part is not None:
+                    clock_part.close()       # a game this process paused is not left paused
+            except Exception:  # noqa: BLE001
+                pass
         if self.perception is not None:
             self.perception.stop()
         try:

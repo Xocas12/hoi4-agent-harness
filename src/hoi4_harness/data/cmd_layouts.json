@@ -1,5 +1,5 @@
 {
-  "about": "Argument layouts of hoi4.exe command constructors for llmb_cmd.dll (#479, #502). status 'confirmed' = posted in the rig and the effect read back from a later save; 'static' = read from the disassembly (and at most checked by the command's own validity check), effect not read back. cmdchannel.recipe_for() builds a Recipe from a confirmed entry and refuses the rest unless asked. An object id in memory is {type, id} (the type first), the reverse of the save's id={ id=N type=M }.",
+  "about": "Argument layouts of hoi4.exe command constructors for llmb_cmd.dll (#479, #502). status 'confirmed' = posted in the rig and the effect read back from a later save; 'static' = read from the disassembly (and at most checked by the command's own validity check), effect not read back. A layout with \"mode\": \"factory\" is built by the command's zero-argument factory and its fields are written into the object. cmdchannel.recipe_for() builds a Recipe from a confirmed entry and refuses the rest unless asked. An object id in memory is {type, id} (the type first), the reverse of the save's id={ id=N type=M }.",
   "image": {
     "version": "1.20.2.1",
     "pe_timestamp": 1797266916
@@ -14,19 +14,54 @@
           "kind": "user"
         },
         {
-          "name": "unused_a",
+          "name": "auto",
           "kind": "imm",
-          "default": 0
+          "default": 0,
+          "note": "dl -> +0x48, handed to the pause function; the UI passes 0"
         },
         {
-          "name": "unused_b",
+          "name": "pause_only",
           "kind": "imm",
-          "default": 0
+          "default": 0,
+          "note": "r9b -> +0x49: when 1, Execute does nothing if the game is already paused"
         }
       ],
-      "effect": "toggles pause, as the UI's pause button does (the UI passes 0, 0)",
+      "effect": "toggles pause, as the UI's pause button does (the UI passes 0, 0); with pause_only=1 it only ever pauses",
       "status": "confirmed",
-      "evidence": "rig 2026-12-25 pid 38732: clock paused 02:00 1 Sep 1944 -> running after one post (dll/p2_before_clock.png, p2_after_clock.png); 200 posts acked in order, p99 219 ms; again on pid 30764"
+      "evidence": "rig 2026-12-25 pid 38732: clock paused 02:00 1 Sep 1944 -> running after one post (dll/p2_before_clock.png, p2_after_clock.png); 200 posts acked in order, p99 219 ms; again on pid 30764; pause_only: rig 2026-12-25 pid 38748 (dll/c1/session1-llmb_cmd.log): (USER,0,1) on a paused game left it paused, on a running game paused it (date 1944.12.03.02 unchanged over 4 s); (USER,0,0) posted only-if-paused resumed it (12.01.02 -> 12.02.08 in 4 s) and was skipped on a running game; pause takes effect 139-154 ms after the post, resume 30-49 ms"
+    },
+    "CSetGameSpeedCommand": {
+      "mode": "factory",
+      "factory_rva": "0xf89bd0",
+      "size": 48,
+      "fields": [
+        {
+          "name": "speed",
+          "offset": "0x28",
+          "width": 4,
+          "note": "0 (slowest) to 4; the validity check refuses more"
+        }
+      ],
+      "effect": "sets the game speed (the UI's speed buttons count 1 to 5)",
+      "status": "confirmed",
+      "evidence": "rig 2026-12-25 pid 38748: speeds 0..4 ran the clock at 0.50, 1.62, 3.24, 5.37 and 8.98 game hours per second (8 s windows), the DLL's state read (game state +0x4bc) matched each, back to 2 gave 3.24 again; speed 9 refused by the command's own check (posted=0, guard=1). Static: factory 0x30 bytes, +0x28 zeroed; validity (vtable +0x48, 0xf8b290): cmp dword [rcx+0x28], 4 / setbe; Execute (0xf8aea0) jumps to the game state's setter 0x204310, which clamps to 0..4 and stores at +0x4bc"
+    },
+    "CAutosave": {
+      "mode": "factory",
+      "factory_rva": "0xe58c00",
+      "size": 48,
+      "fields": [
+        {
+          "name": "flag",
+          "offset": "0x28",
+          "width": 1,
+          "default": 1,
+          "note": "1 asks for the save; 0 clears a pending request (Execute stores the byte at the in-game idler's +0x690)"
+        }
+      ],
+      "effect": "writes autosave.hoi4 now, also while the game is paused",
+      "status": "confirmed",
+      "evidence": "rig 2026-12-25 pid 38748: flag=1 wrote save games/autosave.hoi4 within 2 s each time, also on a paused game (date 1944.12.12.20 in five saves in a row; the production edits posted between them were in each); flag=0 wrote nothing. Static: factory 0x30 bytes, +0x28 byte zeroed; Execute (0xe59780) calls the in-game idler's vtable +0x2e0 with that byte; no constructor call site (the game posts it itself)"
     },
     "CSetProductionLineAmountToProduceCommand": {
       "ctor_rva": "0x11d79d0",

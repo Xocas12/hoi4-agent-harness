@@ -27,6 +27,13 @@
  * blob holds up to eight field writes (uint16 offset, uint8 width 1/2/4, pad, uint32 value) - the
  * same fields a received command would carry. This reaches commands whose constructor takes more
  * than four arguments or live objects (CSelectEventOptionCommand, CPassPeaceConferenceCommand).
+ *
+ * The clock (#481). Every ack ends with `paused=0/1|speed=0..4`: the game's own "is it paused"
+ * getter (the one CPauseGame's Execute asks) and the speed the game state keeps, both of which the
+ * person's screen shows. Flags bit 2 / bit 3 post a command only if the game is paused / is
+ * running, decided on the render thread at the moment of the post, so "unpause" (CPauseGame is a
+ * toggle) cannot pause a game somebody else just resumed. Flags bit 4 posts nothing and only
+ * reports the state. -1 means the image's clock shapes were not found at build time.
  */
 #include <windows.h>
 #include <d3d11.h>
@@ -77,6 +84,11 @@ static int signatures_match(void) {
         if (memcmp(s->Name, ".text", 6) == 0) {
             g_text_lo = s->VirtualAddress; g_text_hi = s->VirtualAddress + s->Misc.VirtualSize;
         }
+#ifdef LLMB_HAVE_CLOCK
+    if (!sig_ok(LLMB_PAUSE_EXEC_RVA, LLMB_PAUSE_EXEC_SIG, sizeof LLMB_PAUSE_EXEC_SIG, "pause_exec")
+        || !sig_ok(LLMB_SET_SPEED_RVA, LLMB_SET_SPEED_SIG, sizeof LLMB_SET_SPEED_SIG, "set_speed"))
+        return 0;
+#endif
     return sig_ok(LLMB_SESSION_POST_RVA, LLMB_SESSION_POST_SIG, sizeof LLMB_SESSION_POST_SIG,
                   "session_post")
         && sig_ok(LLMB_OPERATOR_NEW_RVA, LLMB_OPERATOR_NEW_SIG, sizeof LLMB_OPERATOR_NEW_SIG,
@@ -87,7 +99,7 @@ static int signatures_match(void) {
 
 /* --- the recipe the pipe carries (cmdchannel._RECIPE, 128 bytes) -------------------------------- */
 enum { ARG_IMM = 0, ARG_USER = 1, ARG_BLOB = 2 };
-enum { FLAG_FORCED = 1, FLAG_FACTORY = 2 };
+enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 8, FLAG_STATE = 16 };
 #define RECIPE_MAGIC 0x324d4c4cu   /* "LLM2" */
 typedef struct {
     uint32_t magic, seq, ctor_rva, size, argc, flags;
@@ -114,6 +126,31 @@ static void *command_sink(void) {
     return (*(get_sink_t **)singleton)[LLMB_SINK_VTABLE_OFFSET / 8](singleton);
 }
 
+/* The clock, as the screen shows it: 1 paused, 0 running, -1 unknown (no game, or no shapes). */
+static int clock_paused(void) {
+#ifdef LLMB_HAVE_CLOCK
+    typedef uint8_t (*paused_t)(void *);
+    if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) return -1;
+    void *idler = *(void **)RVA(LLMB_CLOCK_SINGLETON_RVA);
+    if (!idler) return -1;
+    return (*(paused_t **)idler)[LLMB_PAUSED_VTABLE_OFFSET / 8](idler) ? 1 : 0;
+#else
+    return -1;
+#endif
+}
+
+/* The game speed, 0 (slowest) to 4, or -1. */
+static int clock_speed(void) {
+#ifdef LLMB_HAVE_CLOCK
+    const char *state = *(const char **)RVA(LLMB_SPEED_GLOBAL_RVA);
+    if (!state) return -1;
+    int speed; memcpy(&speed, state + LLMB_SPEED_OFFSET, sizeof speed);
+    return speed >= 0 && speed <= 4 ? speed : -1;
+#else
+    return -1;
+#endif
+}
+
 /* Apply factory-mode field writes; 0 when one is out of bounds. */
 static int apply_fields(void *obj, const recipe_t *r) {
     for (int i = 0; i < 8; i++) {
@@ -132,6 +169,20 @@ static int apply_fields(void *obj, const recipe_t *r) {
  * smaller value lets the constructor or a field write run past the allocation. */
 static void post_command(recipe_t *r) {
     LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
+    int paused = clock_paused(), speed = clock_speed();
+    if (r->magic == RECIPE_MAGIC && (r->flags & FLAG_STATE)) {
+        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=%d|speed=%d",
+             r->seq, paused, speed);
+        return;
+    }
+    if (r->magic == RECIPE_MAGIC && (r->flags & (FLAG_IF_PAUSED | FLAG_IF_RUNNING))
+        && (paused < 0 || ((r->flags & FLAG_IF_PAUSED) && !paused)
+            || ((r->flags & FLAG_IF_RUNNING) && paused))) {
+        /* Not the state the caller named: nothing is built, nothing is posted. */
+        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=0|skip=1|us=0|paused=%d|speed=%d",
+             r->seq, r->ctor_rva, paused, speed);
+        return;
+    }
     if (r->magic != RECIPE_MAGIC || r->argc > 4 || r->size < 0x28 || r->size > 0x1000
         || r->ctor_rva < g_text_lo || r->ctor_rva >= g_text_hi) {
         logf("LLMB|v5|dll|refused|seq=%u|malformed recipe (magic 0x%x ctor 0x%x size %u argc %u)",
@@ -174,15 +225,17 @@ static void post_command(recipe_t *r) {
     if (!valid(obj, 0)) {
         (*(dtor_t **)obj)[0](obj, 1);
         QueryPerformanceCounter(&t1);
-        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|us=%lld", r->seq, r->ctor_rva,
-             (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart));
+        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|us=%lld|paused=%d|speed=%d", r->seq,
+             r->ctor_rva, (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused,
+             speed);
         return;
     }
     /* The session owns the command from here: it frees a dropped one itself. */
     uint8_t ok = ((session_post_t)RVA(LLMB_SESSION_POST_RVA))(sink, obj, (uint8_t)(r->flags & FLAG_FORCED));
     QueryPerformanceCounter(&t1);
-    logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=%u|guard=0|us=%lld", r->seq, r->ctor_rva, ok,
-         (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart));
+    logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=%u|guard=0|us=%lld|paused=%d|speed=%d", r->seq,
+         r->ctor_rva, ok, (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused,
+         speed);
 }
 
 /* --- the pipe, drained on the render thread via a vtable hook of IDXGISwapChain::Present -------- */

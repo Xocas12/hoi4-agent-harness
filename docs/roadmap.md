@@ -111,7 +111,7 @@ reasons are from the audit's "Stays (d)" list and Appendix B, and the docs named
 
 | Action | Why |
 |---|---|
-| Game speed | A UI or console control (`gamespeed`, [headless.md](headless.md)); the console is ruled out, and with a person playing the clock is theirs (`--player-clock`). |
+| Game speed | With a person playing the clock is theirs (`--player-clock`, play-ai's default with `--me`), and nothing touches it. Only where no person owns it and the command DLL is attached (`play-ai --command-dll`, #481) does the harness hold the clock while the model decides and offer it `game_clock`; the console (`gamespeed`, [headless.md](headless.md)) stays ruled out. |
 | Move or order one division or army; create armies; paradrop targets; exercises | No effect orders a unit except cheats (`teleport_armies`); the AI draws fronts ([unit-orders.md](unit-orders.md), `front_orders.cannot_do_text`). |
 | Garrison templates | UI-only command; no effect sets one. |
 | Edit, reorder or cancel production lines and queued construction | No effect; the AI does these ([features/production.md](features/production.md)). Steer targets are the substitute. |

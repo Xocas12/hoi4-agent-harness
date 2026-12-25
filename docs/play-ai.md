@@ -83,6 +83,33 @@ factions, neighbours) comes from the start save. The briefing agent ([briefing.m
 is a separate, campaign-mode tool that writes an orientation with a model; `--brief` is a file you
 write.
 
+## The game clock
+
+When you play, the clock is yours: you set the speed and you pause, and the harness never does
+either. Nothing needs to be set for that; it is what `--me` means.
+
+A session with nobody at the clock is different. In rehearsal 8 the game ran on while a country
+thought, and a plan arrived 30 to 247 game days after what it was about. There the harness can hold
+the clock (#481):
+
+```
+hoi4-harness play-ai --no-person --ai GER,SOV --command-dll     # only LLM countries
+hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehearsal: HAI is nobody
+```
+
+- `--command-dll [PATH]` loads `llmb_cmd.dll` into the game this session starts (a built one, or
+  with no value one built for your game under the sessions folder; that needs clang). Without it
+  nothing here happens.
+- `--clock harness` says nobody is at the clock although `--me` names a country. It is the
+  default with `--no-person`, and `--clock player` turns the hold off there.
+- `--clock-hold pause` (the default) pauses the game while a country decides and runs it at
+  speed 1 while its orders are delivered; `slow` keeps it at speed 1 throughout; `off` holds
+  nothing, and only leaves the countries their `game_clock` tool.
+
+The game goes back to the speed it had when the last country is done. A pause the game made
+itself (at load, in a menu) is left alone, so an unattended game still has to be started once.
+Each country's `timeline.jsonl` has a `clock_hold` row for every begin, apply and end.
+
 ## What the AI does not control
 
 Battle plans and moving single divisions stay with the game's own AI: without typing into the
