@@ -28,9 +28,11 @@ waits for a later hour. Every post, deferral, refusal and skipped tick is a
 row in ``<run_dir>/micro_decisions.jsonl`` (``controller: "tactical"``), the file the other micro
 controllers write.
 
-Nothing here has moved a division in the game yet: the layouts are read off the executable
-(``status: static`` in data/cmd_layouts.json) and ``command_route`` refuses a static layout unless
-told otherwise, so in a session the intent goes by the mod route until the rig confirms them.
+Both commands are ``confirmed`` in data/cmd_layouts.json since the rig session of 2026-12-25
+(docs/unit-commands.md): posted, taken, and read back from a save. The same session showed that a
+division of a country the game's AI runs keeps such an order only until the allocator's next
+pass, so the unit orders go beside the mod-route steering, not in its place. ``command_route``
+still refuses a layout the rig has not confirmed unless told otherwise.
 """
 
 from __future__ import annotations

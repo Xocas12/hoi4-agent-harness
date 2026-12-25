@@ -187,7 +187,7 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
         raise ValueError(f"no layout for {name}")
     if cmd["status"] == "unsafe":                # it crashed the game in the rig: never, whoever asks
         raise ValueError(f"{name}'s layout is unsafe: posting it crashed the game in the rig")
-    if cmd["status"] != "confirmed" and not allow_static:
+    if cmd["status"] != "confirmed" and not (allow_static and cmd["status"] == "static"):
         raise ValueError(f"{name}'s layout is {cmd['status']}, not confirmed in the rig")
     if cmd.get("mode") == "factory":
         return _factory_recipe(name, cmd, values, flags)

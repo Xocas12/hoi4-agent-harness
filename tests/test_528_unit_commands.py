@@ -139,9 +139,13 @@ def test_528_a_layout_that_crashed_the_game_is_refused_whoever_asks():
     assert not cmdchannel.confirmed("COrderGroupCommand")
     # negative: the same values build once the entry is static again, so it is the status that refuses
     assert _group_recipe(**values).wire == 3
-    for name, cmd in cmdchannel.load_layouts()["commands"].items():
-        if cmd["status"] != "static":
-            assert "rig" in cmd["evidence"].lower(), name
+    for name in RIG:                             # the rig's word carries the session it came from
+        evidence = cmdchannel.load_layouts()["commands"][name]["evidence"]
+        assert "2026-12-25" in evidence and "pid 25476" in evidence, name
+    typo = copy.deepcopy(STATIC)                 # a status nobody defined opens for no flag either
+    typo["commands"]["COrderGroupCommand"]["status"] = "Unsafe"
+    with pytest.raises(ValueError, match="not confirmed"):
+        cmdchannel.recipe_for("COrderGroupCommand", layouts=typo, allow_static=True, **values)
 
 
 def test_528_a_unit_is_a_blob_with_its_type_and_id_at_0x18():

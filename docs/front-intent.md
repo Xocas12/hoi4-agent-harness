@@ -84,8 +84,10 @@ observer game:
   1945.03.01.02 with one deferral row, then 5 in the next hour.
 - A refusal by the game (no land route out of Gibraltar) came back `guard=1` and was recorded as
   the game's, not retried that hour.
-- The orders were taken (paths set, `move_priority=player_order`) but did not last: after 16 game
-  days 1 of the 15 had arrived, 3 were on the way and 11 were back at the source. The probe posted
+- The orders were taken (each acked `posted=1`; three posted separately had their path and
+  `move_priority=player_order` in a save 1.5 game days later) but did not last: after 16 game
+  days 1 of the 15 was at the destination, 3 were elsewhere on the AI's own orders and 11 were in
+  the source state, sent back or never left. The probe posted
   no mod-route orders, so nothing told the game's allocator to want fewer divisions at the source.
   Whether `thin` plus `reinforce` beside the unit orders keeps them there is not measured yet, and
   neither is the controller against the plain AI (#304).

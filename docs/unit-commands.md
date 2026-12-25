@@ -90,8 +90,8 @@ keeps the handle of each one that passes the unit's own check (0x18e8b00), so th
 holds handles only. The class has three more constructors (0x18d1040, 0x18d1400, 0x18d16b0;
 the last sets mode 1) that were not read; the layout is the form of the one call site at
 0x10f611a, mode 0 with no parent. The factory recipe writes those handles directly; the checks the constructor
-ran are then the engine's to make when it executes the command. Whether it makes them is one of
-the things the rig has to show before the layout is used.
+ran are then the engine's to make when it executes the command. The rig's answer was a crash inside
+the command's validity check (below, #537), so the layout is `unsafe` and is not built.
 
 The plan commands need the plan's handle, which is the open point above. The army commands do
 not: an army's `{type, id}` is in the save.
@@ -133,10 +133,12 @@ process started. Every post went through the idle gate and the command's own che
 
 1. `CStrategicRedeploymentCommand`: **works.** HAI's division `{51, 3482}` (in province 4641) to
    province 1594 was acked `posted=1`, and the save 16 game days later has it in 1594. A division
-   of a country the game's AI runs (ENG `{4713, 17237}`) was taken the same way.
+   of a country the game's AI runs (ENG `{4713, 17237}` to 6103) was acked `posted=1` too, but
+   that save has it in 9458 on a front order: the ack is all there is for it.
 2. `CMoveCommand` (recipe v3): **works.** Three ENG divisions (`{51, 276}`, `{51, 285}`,
    `{4713, 182787}`) to province 9989 were acked `posted=1`; the save 1.5 game days later has all
-   three with a `path` ending in 9989 and `move_priority=player_order`.
+   three with a `path` ending in 9989 and `move_priority=player_order`. One more (ENG
+   `{4713, 45434}` to 3353) was acked `posted=1` with no save read for it.
 3. A handle that does not exist: **refused, no crash.** Both commands acked `posted=0|guard=1`. So
    did a redeployment with no land route (Gibraltar, state 118, to state 126).
 4. `COrderGroupCommand`: **crashed the game.** Group `{53, 15318}` with unit `{51, 276}` gave an
@@ -148,13 +150,18 @@ process started. Every post went through the idle gate and the command's own che
    `{53, 15318}` resolved to is not what the check expects at +0x48. Candidates, none tested: the
    army's handle type is not the save's 53 here, the handle wants the theatre or army group
    rather than the army, or the fields the factory leaves at zero (+0x50, +0x58) are read. The
-   entry is `unsafe` and stays unposted until one of them is shown offline (#537).
+   entry is `unsafe` and stays unposted until one of them is shown offline (#537). Two of the
+   candidates are about the group handle, which `CSetOrderGroupExecutionTypeCommand` carries
+   too, and the other army and plan layouts are as unproven: post none of them with
+   `--allow-static` before #537 has an answer.
 5. The plan's handle (`COrderExecuteCommand`): **not run**, the session ended at the crash.
 
 What the save showed beyond the layouts: **an order to a division of an AI-run country holds
 only until the allocator's next pass.** Fifteen ENG divisions moved from state 452 to 447 by the
-controller (ten in one game hour, five in the next) all got their orders; 16 game days later 1
-had arrived, 3 were on the way and 11 were back at the source. Three moved from state 126 to 130:
-0 arrived, 2 on the way, 1 back. A unit order has to come with the mod-route steering for the
+controller (ten in one game hour, five in the next) were all acked `posted=1`; there is no save
+between, so the acks are the evidence that they were taken. 16 game days later 1 was in state
+447, 3 were elsewhere (two on a path to province 7244, one standing in 9947, none with a player
+order) and 11 were in state 452, sent back or never left: the save cannot tell which. Three moved
+from state 126 to 130: 0 there, 2 elsewhere on other paths, 1 at the source. A unit order has to come with the mod-route steering for the
 same front (`thin` at the source, `reinforce` at the destination), which that probe did not
 deliver, and that pairing is still to be measured.
