@@ -20,7 +20,38 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev,maps]"
       - run: ruff check src tests
+      # Xvfb and openbox for the platform layer's X11 tests (#471: their fixture starts its own
+      # server and window manager, so it needs the packages), and xvfb-run so the Tk window
+      # tests have a display. The real-kernel tests of the layer (/proc, the launch shim,
+      # another process's memory) need nothing installed.
+      - name: display for the X11 tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb openbox
+      - run: xvfb-run -a pytest -q
+
+  # The suite on macOS (#472): one Python version, no matrix. The runner has no game, so the
+  # install-gated tests skip, as they do on Linux.
+  test-macos:
+    name: tests (macOS, py3.12)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,maps]"
+      - run: ruff check src tests
       - run: pytest -q
+      # The tests that call macOS itself (named real_macos: the Mach task port of #470, and
+      # the window list once #471 is in), again with their output shown: what this macOS
+      # answered is the evidence, since nobody has run them on a Mac. Then the task port as
+      # root, where it must be granted: that is the only run of the read and write calls.
+      - name: what macOS answered
+        run: pytest -q -s -p no:cacheprovider -k real_macos
+      - name: the task port as root
+        run: sudo HOI4_REQUIRE_TASK_PORT=1 "$(which python)" -m pytest -q -s -p no:cacheprovider -k real_macos_the_task_port tests/test_470_platform_memory.py
 
   agent-smoke:
     name: agent smoke run
