@@ -28,21 +28,23 @@ def _block(text: str, hook: str) -> str:
     return text.split(f"\t{hook} = {{")[1].split("\n\t}")[0]
 
 
-def _holds(limit: str, scopes: dict[str, str]) -> bool:
+def _holds(limit: str, scopes: dict[str, str], at_war: bool) -> bool:
     """The limit's clauses, each ``SCOPE = { llm_bridge_is_harness = yes }`` or the same under
-    ``NOT``; every clause must hold."""
+    ``NOT``, and ``has_war_with = ROOT`` (``at_war``: the owner and the lander are at war)."""
     clauses = re.findall(r"(\w+) = \{ (NOT = \{ )?llm_bridge_is_harness = yes", limit)
     assert clauses, limit
+    if "has_war_with = ROOT" in limit and not at_war:
+        return False
     return all((scopes[scope] in HARNESS) != bool(negated) for scope, negated in clauses)
 
 
-def logged(hook: str, root: str, owner: str, controller: str, name: str) -> list[str]:
+def logged(hook: str, root: str, owner: str, controller: str, name: str, at_war: bool = True) -> list[str]:
     """The lines ``hook`` logs when ROOT lands in a state of ``owner`` held by ``controller``:
     the first branch (if / else_if) whose limit holds."""
     block = _block(ON_ACTIONS.read_text(encoding="utf-8"), hook)
     scopes = {"ROOT": root, "OWNER": owner, "CONTROLLER": controller}
     for limit, line in re.findall(r"limit = \{ (.*?) \}\s*\n\s*log = \"(.*?)\"", block):
-        if _holds(limit, scopes):
+        if _holds(limit, scopes, at_war):
             return [line.replace("[ROOT.GetTag]", root).replace("[THIS.Owner.GetTag]", owner)
                     .replace("[THIS.Controller.GetTag]", controller).replace("[THIS.GetName]", name)]
     return []
@@ -75,6 +77,8 @@ def test_515_landings_on_owned_states_and_own_landings_still_log():
         "other=GER|kind=30|detail=Kent")
     # a state GER owns that someone else holds: still GER's landing to hear of
     assert "kind=30" in logged("on_naval_invasion", "ENG", "GER", "SOV", "X")[0]
+    # an ally landing to take back a state GER owns and an enemy holds: not an enemy landing
+    assert logged("on_naval_invasion", "ITA", "GER", "SOV", "X", at_war=False) == []
     # GER landing in Norway stays kind=31 (it fired 11 times in rehearsal 8)
     assert "kind=31" in logged("on_naval_invasion", "GER", "NOR", "NOR", "Telemark")[0]
     # two other countries: nothing
@@ -161,8 +165,8 @@ def test_515_the_plan_vocabulary_has_the_front_conditions_and_compiles_them():
     guard = {"all": [{"at_war_with": "ENG"},
                      {"own_divisions_in_state_under": {"state": 977, "n": 2}}]}
     assert "divisions_in_state = { state = 977 size < 2 }" in baked.trigger(guard)
-    assert "from the next launch" in baked.CONDITIONS["state_lost"]
-    assert "from the next launch" not in baked.CONDITIONS["enemy_in_state"]
+    assert "launch plan only" in baked.CONDITIONS["state_lost"]
+    assert "launch plan only" not in baked.CONDITIONS["enemy_in_state"]
 
 
 def test_515_a_live_rule_on_enemy_in_state_fires_from_the_front_picture(tmp_path):
@@ -183,3 +187,19 @@ def test_515_a_live_rule_on_enemy_in_state_fires_from_the_front_picture(tmp_path
     p.feed([div("1943.08.31", 200, "GER", 10, 0), div("1943.08.31", 977, "GER", 0, 2),
             end("1943.08.31", 2)])
     assert sorted(rules.tick()) == ["anywhere", "coast"]
+
+
+def test_515_a_country_that_flickers_on_the_line_is_not_a_new_front_but_one_back_after_months_is():
+    p = Perception(None, "GER")
+    p.feed([div("1940.03.01", 200, "GER", 10, 0), end("1940.03.01", 1)])
+    first = p.feed([div("1940.03.17", 200, "GER", 10, 0), div("1940.03.17", 301, "NOR", 0, 1),
+                    end("1940.03.17", 2)])
+    assert [a.kind for a in first] == ["front_opened"]
+    p.feed([div("1940.04.20", 200, "GER", 10, 0), end("1940.04.20", 1)])        # NOR's state empty
+    again = p.feed([div("1940.06.03", 200, "GER", 10, 0), div("1940.06.03", 301, "NOR", 0, 1),
+                    end("1940.06.03", 2)])
+    assert [a.kind for a in again] == []
+    p.feed([div("1940.07.01", 200, "GER", 10, 0), end("1940.07.01", 1)])
+    back = p.feed([div("1940.12.01", 200, "GER", 10, 0), div("1940.12.01", 301, "NOR", 0, 1),
+                   end("1940.12.01", 2)])
+    assert [a.kind for a in back] == ["front_opened"] and "last 90 days" in back[0].text

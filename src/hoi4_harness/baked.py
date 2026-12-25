@@ -138,9 +138,9 @@ CONDITIONS = {
     # Front and coast guards (#515): reflex_conditions' vocabulary, the mod's own triggers. Fog:
     # own states, own divisions, enemy divisions inside land this country holds. The two the live
     # judge reads from the front picture work in a rule added while the game runs; the others
-    # take effect from the next launch.
+    # only in the plan the game reads at launch.
     **{key: text + ("" if key in reflex_conditions.LIVE_JUDGED else
-                    " (a rule added while the game runs: from the next launch)")
+                    " (launch plan only: refused while the game runs)")
        for key, text in reflex_conditions.CONDITIONS.items()},
     "all": "[conditions]: every one holds",
     "any": "[conditions]: at least one holds",

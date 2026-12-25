@@ -267,7 +267,8 @@ on_actions = {
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Controller.GetTag]|kind=30|detail=[THIS.GetName]"
 			}
 			else_if = {
-				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
+				# a state we own that someone else holds: only an enemy's landing (an ally retaking it is not one)
+				limit = { OWNER = { llm_bridge_is_harness = yes has_war_with = ROOT } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=30|detail=[THIS.GetName]"
 			}
 			else_if = {
@@ -283,7 +284,8 @@ on_actions = {
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Controller.GetTag]|kind=32|detail=[THIS.GetName]"
 			}
 			else_if = {
-				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
+				# a state we own that someone else holds: only an enemy's landing (an ally retaking it is not one)
+				limit = { OWNER = { llm_bridge_is_harness = yes has_war_with = ROOT } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=32|detail=[THIS.GetName]"
 			}
 			else_if = {
