@@ -12,15 +12,17 @@ and the defines say. A desire changes what the AI wants, never what an action co
   the save tallies for each pair (the war screen's participation), the states held by the other
   side, cores and claims, the war goals, the desires that name the country, and the defines.
 * order ``peace_aims``: what the model wants from a peace (states to take or hand to an ally,
-  countries to puppet, liberate or force a government on, states to leave alone, or only these).
-  The order sets a flag of its own, ``llmb_peace_aims_<N>``, N a number naming these aims; the
-  plan's mod file ``common/peace_conference/ai_peace/llmb_<TAG>_peace.txt`` adds desires gated on
-  ``tag = <TAG>`` and that flag, so no other country's bids change. Aims accumulate (#394): each
-  rule's aims stay in force beside the others' until a ``clear`` order (the scripted effect
-  ``llmb_<TAG>_peace_clear`` in ``common/scripted_effects/llmb_<TAG>_peace_clear.txt``) clears
-  every aims flag of the plan. Until #394 one flag value was replaced by the next order, so only
-  the last rule's aims counted. The game loads every file of that folder (vanilla has 16, each its
-  own ``peace_ai_desires``), so no game file is overridden.
+  countries to puppet, liberate or force a government on, states to leave alone, aims to drop, or
+  only these). Each aim is a variable (parity 2d): on the state, ``llmb_pa_<TAG>`` (take, leave
+  alone, or give to country n); on the target country, ``llmb_pa_<TAG>_puppet`` / ``_liberate`` /
+  ``_govt``; on the country itself ``llmb_pa_<TAG>_only``. The desires in
+  ``common/peace_conference/ai_peace/llmb_<TAG>_peace.txt`` read them and are the same for every
+  plan, so the order works while the game runs: the live op ``peace.aims`` (:data:`LIVE_OPS`)
+  sets the variables within a second or two, and a plan rule sets the same ones. Aims
+  accumulate; a state or country named again takes its newest aim; ``clear`` (the scripted effect
+  ``llmb_<TAG>_peace_clear``) drops them all. Every desire is gated on ``tag = <TAG>``, so no
+  other country's bids change, and the game loads every file of that folder (vanilla has 16,
+  each its own ``peace_ai_desires``), so no game file is overridden.
 
 Aims apply only when a whole war ends. A capitulation is not a peace: the country that
 capitulates stays at war beside its allies (rehearsal 5: eight countries capitulated to GER and
@@ -36,8 +38,6 @@ demilitarised zones, resource rights and dismantling industry have no ``peace_ac
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,14 +46,21 @@ from . import hooks, surrender
 from .event_steer import _Doc, _flat
 from .spirits import _children
 
-#: The aims flag's prefix: each set of aims sets ``llmb_peace_aims_<N>``. Before #394 this was one
-#: flag whose value named the aims in force; the clear effect still clears that old flag.
-FLAG = "llmb_peace_aims"
 ORDER = "peace_aims"
-#: Where the clear effect is defined, and its name ({tag}).
+#: Every aim variable starts with this (``llmb_pa_<TAG>`` on a state, ``llmb_pa_<TAG>_<what>``
+#: on a country).
+VAR = "llmb_pa"
+#: The state variable's values: take it, leave it alone, or GIVE + n (give it to the n-th
+#: country of :func:`tag_numbers`).
+TAKE, LEAVE, GIVE = 1, 2, 100
+#: The clear effect's name ({tag}) and the files (one pair per country a model plays).
 CLEAR_EFFECT = "llmb_{tag}_peace_clear"
-CLEAR_FILE = "common/scripted_effects/llmb_{tag}_peace_clear.txt"
+LIVE_EFFECT = "llmb_{tag}_peace_live"
+EFFECTS_FILE = "common/scripted_effects/llmb_{tag}_peace.txt"
+#: Where the clear effect was defined before 2d (removed at install: one definition only).
+OLD_CLEAR_FILE = "common/scripted_effects/llmb_{tag}_peace_clear.txt"
 FOLDER = "common/peace_conference/ai_peace"
+DESIRES_FILE = FOLDER + "/llmb_{tag}_peace.txt"
 WANT = 5000
 AVOID = -10000
 #: The four peace action types ai_peace knows (ai_peace/_documentation.md, 1.20).
@@ -69,6 +76,8 @@ DEFINES = ("PEACE_SCORE_SCALE_FACTOR", "PEACE_SCORE_DISTRIBUTION",
            "PEACE_AI_GROUP_PEACE_ACTIONS", "PEACE_AI_EVALUATE_FOR_ALLIES",
            "PEACE_AI_EVALUATE_FOR_NON_ALLIES")
 MAX_ITEMS = 60
+#: A live cell is kind * CELL + id: state ids and country numbers stay below it.
+CELL = 100_000
 
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 _WORD_TAG = re.compile(r"(?<![A-Za-z0-9_.@])([A-Z][A-Z0-9]{2})(?![A-Za-z0-9_])")
@@ -359,6 +368,8 @@ def _states(value, what: str, index) -> list[str]:
             raise hooks.OrderError(f"{what}: {item!r} is not a state id (a number)")
         if known and text not in known:
             raise hooks.OrderError(f"{what}: there is no state {text} in this game")
+        if int(text) >= CELL:
+            raise hooks.OrderError(f"{what}: state ids stop below {CELL}")
         if text not in out:
             out.append(text)
     if len(out) > 200:
@@ -379,21 +390,26 @@ def _tags(value, what: str, index, me: str) -> list[str]:
             raise hooks.OrderError(f"{what}: {item!r} is not a country tag")
         if known and tag not in known:
             raise hooks.OrderError(f"{what}: there is no country {tag} in this game")
-        if tag == me:
+        if me and tag == me:
             raise hooks.OrderError(f"{what}: {tag} is your own country")
         if tag not in out:
             out.append(tag)
     return out
 
 
-KEYS = ("take_states", "give_states", "puppet", "liberate", "force_government", "leave_states", "only",
-        "clear")
-AIM_KEYS = ("take_states", "give_states", "puppet", "liberate", "force_government", "leave_states")
+KEYS = ("take_states", "give_states", "puppet", "liberate", "force_government", "leave_states",
+        "drop_states", "drop_countries", "only", "clear")
+#: The keys that set or drop an aim (``only`` and ``clear`` are switches).
+AIM_KEYS = ("take_states", "give_states", "puppet", "liberate", "force_government", "leave_states",
+            "drop_states", "drop_countries")
+#: The country aims: order key -> the suffix of the variable set on the target country.
+COUNTRY_AIMS = {"puppet": "puppet", "liberate": "liberate", "force_government": "govt"}
 
 
 def aims(args: dict, tag: str, index) -> dict:
-    """The order's arguments checked and in one form (the same aims always read the same)."""
-    me = tag.upper()
+    """The order's arguments checked and in one form (the same aims always read the same).
+    ``tag`` empty: the posting country is not known (the live route checks it in the game)."""
+    me = (tag or "").upper()
     if not isinstance(args, dict):
         raise hooks.OrderError("peace_aims takes an object of aims")
     for key in args:
@@ -410,26 +426,49 @@ def aims(args: dict, tag: str, index) -> dict:
     out["give_states"] = {}
     for who, states in sorted(give.items()):
         target = _tags([who], "give_states", index, me)[0]
-        out["give_states"][target] = _states(states, f"give_states {target}", index)
-    for key in ("puppet", "liberate", "force_government"):
+        found = _states(states, f"give_states {target}", index)
+        if found:
+            out["give_states"][target] = found
+    for key in COUNTRY_AIMS:
         out[key] = _tags(args.get(key), key, index, me)
     out["leave_states"] = _states(args.get("leave_states"), "leave_states", index)
-    clash = set(out["leave_states"]) & (set(out["take_states"])
-                                        | {s for v in out["give_states"].values() for s in v})
+    out["drop_states"] = _states(args.get("drop_states"), "drop_states", index)
+    out["drop_countries"] = _tags(args.get("drop_countries"), "drop_countries", index, me)
+    wanted = set(out["take_states"])
+    given: set[str] = set()
+    for states in out["give_states"].values():
+        twice = given & set(states)
+        if twice:
+            raise hooks.OrderError(f"give_states: state {sorted(twice)[0]} given to two countries")
+        given |= set(states)
+    if wanted & given:
+        raise hooks.OrderError(f"state {sorted(wanted & given)[0]} both taken and given away")
+    clash = set(out["leave_states"]) & (wanted | given)
     if clash:
         raise hooks.OrderError(f"states both wanted and left alone: {', '.join(sorted(clash))}")
-    out["only"] = bool(args.get("only"))
+    seen: dict[str, str] = {}
+    for key in COUNTRY_AIMS:
+        for t in out[key]:
+            if t in seen:
+                raise hooks.OrderError(f"{t} under both {seen[t]} and {key}: a country holds one aim")
+            seen[t] = key
+    dropped = set(out["drop_states"]) & (wanted | given | set(out["leave_states"]))
+    dropped |= set(out["drop_countries"]) & {t for k in COUNTRY_AIMS for t in out[k]}
+    if dropped:
+        raise hooks.OrderError(f"both dropped and set in one order: {', '.join(sorted(dropped))}")
+    only = args.get("only")
+    if only is not None and not isinstance(only, bool):
+        raise hooks.OrderError("only is true or false: true bids on nothing outside the aims in "
+                               "force, false lifts that")
+    out["only"] = only
     clear = args.get("clear", False)
     if not isinstance(clear, bool):
         raise hooks.OrderError("clear is true or false: true drops every peace aim set so far")
-    if not any(out[k] for k in AIM_KEYS):
-        if clear and not out["only"]:
-            return {"clear": True}
-        raise hooks.OrderError("no aim given: name states to take, countries to puppet, liberate "
-                               "or force a government on, or states to leave alone (or clear: true "
-                               "to drop every aim set so far)")
-    if clear:
-        out["clear"] = True
+    out["clear"] = clear
+    if not has_aims(out) and not clear and only is None:
+        raise hooks.OrderError("no aim given: name states to take, give or leave alone, countries "
+                               "to puppet, liberate or force a government on, aims to drop, "
+                               "only: true/false, or clear: true to drop every aim set so far")
     return out
 
 
@@ -437,17 +476,35 @@ def has_aims(aim: dict) -> bool:
     return any(aim.get(k) for k in AIM_KEYS)
 
 
-def flag(aim: dict) -> str:
-    """The flag that puts these aims in force: ``llmb_peace_aims_<N>``."""
-    return f"{FLAG}_{number(aim)}"
+def tag_numbers(index) -> list[str]:
+    """The countries ``give_states`` and the live op number, 1-based: every tag of the playset,
+    sorted (the order of mb_ops' ``tags`` table). The installed files and the live posts read
+    the same list, from the same playset."""
+    return sorted({str(t).upper() for t in (getattr(index, "tags", None) or ())})
 
 
-def number(aim: dict) -> int:
-    """The number naming these aims, the same on every compile (1 to 2**20). ``clear`` is not part
-    of the aims: the same aims with and without it are one set."""
-    aim = {k: v for k, v in aim.items() if k != "clear"}
-    text = json.dumps(aim, sort_keys=True, separators=(",", ":"))
-    return int(hashlib.sha1(text.encode("utf-8")).hexdigest()[:5], 16) + 1
+def _number(numbers: list[str], who: str) -> int:
+    try:
+        return numbers.index(who) + 1
+    except ValueError:
+        raise hooks.OrderError(f"give_states: {who} is not in this playset's country list, which "
+                               "numbers the countries states are given to") from None
+
+
+def state_var(tag: str) -> str:
+    """The state variable of ``tag``'s aims: :data:`TAKE`, :data:`LEAVE` or ``GIVE + n``."""
+    return f"{VAR}_{tag.upper()}"
+
+
+def country_var(tag: str, key: str) -> str:
+    """The variable on a target country: ``tag`` wants it puppeted, liberated or its government
+    forced (``key`` an order key of :data:`COUNTRY_AIMS`)."""
+    return f"{VAR}_{tag.upper()}_{COUNTRY_AIMS[key]}"
+
+
+def only_var(tag: str) -> str:
+    """On ``tag`` itself: 1 while ``only`` is on."""
+    return f"{VAR}_{tag.upper()}_only"
 
 
 @hooks.order(
@@ -455,15 +512,17 @@ def number(aim: dict) -> int:
     "What you want from a peace conference; the game's AI bids for you there and pays each "
     "demand from your conference score as the game charges. take_states: [state ids] for you; "
     "give_states: {TAG: [state ids]} for an ally or subject; puppet / liberate / force_government: "
-    "[tags]; leave_states: [state ids] never to bid on; only: true to bid on nothing else (nothing "
-    "outside all the aims in force). Navies, reparations, demilitarised zones, "
-    "resource rights and dismantling are not steerable (the AI decides them). Aims add up: each "
-    "peace_aims order's aims stay in force beside the earlier ones; clear: true drops every aim "
-    "set so far (with aims in the same order: these replace them). A state one order leaves "
-    "alone stays left alone while that order is in force, whatever a later order wants: to take "
-    "it, clear: true with the new aims. Aims count only when a whole "
-    "war ends in a peace conference: a country that capitulates is out of the fighting but its "
-    "war goes on while its allies fight, and no conference is held for it until then.",
+    "[tags]; leave_states: [state ids] never to bid on; drop_states / drop_countries: forget the "
+    "aims set on these; only: true to bid on nothing outside the aims in force (false lifts it). "
+    "Navies, reparations, demilitarised zones, resource rights and dismantling are not steerable "
+    "(the AI decides them). Works while the game runs: aims add up, each order's aims stay in "
+    "force beside the earlier ones, and a state or country named again takes its newest aim "
+    "(a state left alone and then wanted is wanted); clear: true drops every aim set so far "
+    "(with aims in the same order: these replace them). While the game runs one order carries "
+    "at most 7 aims (a country you give states to takes one more); send more as several "
+    "orders. Aims count only when a whole war ends in a peace conference: a country that "
+    "capitulates is out of the fighting but its war goes on while its allies fight, and no "
+    "conference is held for it until then.",
     {"type": "object", "properties": {
         "take_states": {"type": "array", "items": {"type": ["integer", "string"]}},
         "give_states": {"type": "object"},
@@ -471,165 +530,273 @@ def number(aim: dict) -> int:
         "liberate": {"type": "array", "items": {"type": "string"}},
         "force_government": {"type": "array", "items": {"type": "string"}},
         "leave_states": {"type": "array", "items": {"type": ["integer", "string"]}},
+        "drop_states": {"type": "array", "items": {"type": ["integer", "string"]}},
+        "drop_countries": {"type": "array", "items": {"type": "string"}},
         "only": {"type": "boolean"},
         "clear": {"type": "boolean"}},
      # No one aim is required, but at least one is (aims() refuses an empty order).
      "required": [], "minProperties": 1})
 def peace_aims(args: dict, tag: str, index) -> list[str]:
-    aim = aims(args, tag, index)
-    out = [f"{CLEAR_EFFECT.format(tag=tag.upper())} = yes"] if aim.get("clear") else []
-    if has_aims(aim):
-        out.append(f"set_country_flag = {flag(aim)}")
-    return out
-
-
-def _or(conditions: list[str]) -> str:
-    return conditions[0] if len(conditions) == 1 else "OR = { " + " ".join(conditions) + " }"
-
-
-def _state_set(states: list[str]) -> str:
-    return "FROM.FROM.FROM = { " + _or([f"state = {s}" for s in states]) + " }"
-
-
-def _takes(me: str, aim: dict) -> list[tuple[str, list[str]]]:
-    return [(me, aim["take_states"])] + sorted(aim["give_states"].items())
-
-
-def _wanted(me: str, aim: dict, key: str) -> list[str]:
-    """The conditions naming what ``aim`` wants for one action type (``take_states`` or a tag list)."""
-    if key == "take_states":
-        return [f"AND = {{ FROM = {{ tag = {who} }} {_state_set(states)} }}"
-                for who, states in _takes(me, aim) if states]
-    return [f"FROM = {{ tag = {t} }}" for t in aim[key]]
-
-
-def desires(tag: str, aim: dict, others: list[dict] | None = None) -> list[str]:
-    """The ``peace_ai_desires`` entries for one set of aims, each gated on the country and the
-    aims' flag. ``others``: the plan's other sets of aims; ``only`` spares what any of them in
-    force wants (aims add up, #394)."""
-    me, n = tag.upper(), number(aim)
-    gate = f"tag = {me} has_country_flag = {flag(aim)}"
-    out: list[tuple[str, str, str, int]] = []
-    takes = _takes(me, aim)
-    for who, states in takes:
-        if states:
-            out.append((f"take_{who}", "take_states",
-                        f"FROM = {{ tag = {who} }} {_state_set(states)}", WANT))
-    for key in ("puppet", "liberate"):
-        if aim[key]:
-            out.append((key, key, "FROM = { " + _or([f"tag = {t}" for t in aim[key]]) + " }", WANT))
-    # force_government: FROM is the country the government is forced on, as vanilla reads it
-    # (ai_peace/00_misc.txt democracy_force_government_on_austria `ROOT.FROM = { tag = AUS }`,
-    # cost_modifiers/00_generic_peace.txt democracy_force_government_on_evil_* `ROOT.FROM`); FROM.FROM
-    # is the state's owner before, which is another country when the target was annexed.
-    if aim["force_government"]:
-        out.append(("force_government", "force_government",
-                    "FROM = { " + _or([f"tag = {t}" for t in aim["force_government"]]) + " }", WANT))
-    if aim["leave_states"]:
-        out.append(("leave", "{ take_states puppet liberate force_government }",
-                    _state_set(aim["leave_states"]), AVOID))
-    if aim["only"]:
-        others = [o for o in (others or []) if has_aims(o) and number(o) != n]
-        for key in ("take_states", "puppet", "liberate", "force_government"):
-            wanted = _wanted(me, aim, key)
-            # What another set of aims wants is spared while that set is in force.
-            for other in others:
-                theirs = _wanted(me, other, key)
-                if theirs:
-                    wanted.append(f"AND = {{ has_country_flag = {flag(other)} {_or(theirs)} }}")
-            cond = f"NOT = {{ {_or(wanted)} }}" if wanted else "always = yes"
-            out.append(("only_take" if key == "take_states" else f"only_{key}", key, cond, AVOID))
-    lines = []
-    for name, types, cond, desire in out:
-        lines += [f"\tllmb_{me}_{n}_{name} = {{",
-                  f"\t\tpeace_action_type = {types}",
-                  f"\t\tenable = {{ {gate} {cond} }}",
-                  f"\t\tai_desire = {desire}",
-                  "\t}"]
-    return lines
-
-
-def _distinct(aims_list: list[dict]) -> list[dict]:
-    out, seen = [], set()
-    for aim in aims_list:
-        n = number(aim)
-        if has_aims(aim) and n not in seen:
-            seen.add(n)
-            out.append(aim)
-    return out
-
-
-def mod_file(tag: str, aims_list: list[dict]) -> str:
+    """The plan's effect: the same variables the live op sets (:func:`live_cells`), in the same
+    order: clear, drops, the aims, then ``only``."""
     me = tag.upper()
-    found = _distinct(aims_list)
-    body = []
-    for aim in found:
-        body += desires(me, aim, found)
-    return (f"# WRITTEN by hoi4-harness (peace.py): {me}'s peace aims from its plan. The game reads it "
-            "at launch.\n# Each desire is gated on the country's tag and the flag of its set of "
-            f"aims ({FLAG}_<N>), which the plan's peace_aims order sets.\n"
-            "# Aims add up: every set whose flag is set is in force; a clear order clears them all.\n"
+    aim = aims(args, me, index)
+    var = state_var(me)
+    out = [f"{CLEAR_EFFECT.format(tag=me)} = yes"] if aim["clear"] else []
+    out += [f"{s} = {{ clear_variable = {var} }}" for s in aim["drop_states"]]
+    out += [f"{t} = {{ " + " ".join(f"clear_variable = {country_var(me, k)}" for k in COUNTRY_AIMS)
+            + " }" for t in aim["drop_countries"]]
+    out += [f"{s} = {{ set_variable = {{ {var} = {TAKE} }} }}" for s in aim["take_states"]]
+    out += [f"{s} = {{ set_variable = {{ {var} = {LEAVE} }} }}" for s in aim["leave_states"]]
+    if aim["give_states"]:
+        numbers = tag_numbers(index)
+        for who, states in aim["give_states"].items():
+            n = GIVE + _number(numbers, who)
+            out += [f"{s} = {{ set_variable = {{ {var} = {n} }} }}" for s in states]
+    for key in COUNTRY_AIMS:
+        # one aim per country, the newest: the other two are cleared, as the live decoder does
+        out += [f"{t} = {{ " + " ".join(f"clear_variable = {country_var(me, k)}" for k in COUNTRY_AIMS
+                                         if k != key)
+                + f" set_variable = {{ {country_var(me, key)} = 1 }} }}" for t in aim[key]]
+    if aim["only"] is not None:
+        out.append(f"set_variable = {{ {only_var(me)} = {int(aim['only'])} }}")
+    return out
+
+
+# --- the live op ------------------------------------------------------------------------------
+#
+# One post carries a whole order: a0 (``head``) the switches, a1..a7 (``c1``..``c7``) one aim
+# each as ``kind * CELL + id`` (a state id, or a country's number in :func:`tag_numbers`). Every
+# argument is carried, not branched on, so the op is one leaf in the country's op file, a call
+# of ``llmb_<TAG>_peace_live``; the trees over states and countries are in the country's own
+# scripted effects file (:func:`effects_file`), written at every live install.
+
+#: The cell kinds, in the order :func:`live_cells` writes them.
+K_TAKE, K_LEAVE, K_GIVE, K_DROP_STATE, K_TO, K_PUPPET, K_LIBERATE, K_GOVT, K_DROP_COUNTRY = range(1, 10)
+#: ``head``: clear first, then only on or off.
+H_CLEAR, H_ONLY_ON, H_ONLY_OFF = 1, 2, 4
+#: Aims one post carries (a1..a7).
+CELLS = 7
+_COUNTRY_KINDS = {"puppet": K_PUPPET, "liberate": K_LIBERATE, "force_government": K_GOVT}
+OP = "peace.aims"
+
+
+def live_cells(aim: dict, index) -> tuple[int, list[int]]:
+    """``(head, cells)`` for checked aims (:func:`aims`). Drops go first, then the states (a
+    give is a ``K_TO`` cell naming the country, then its states), then the countries."""
+    head = (H_CLEAR if aim.get("clear") else 0) + {True: H_ONLY_ON, False: H_ONLY_OFF}.get(
+        aim.get("only"), 0)
+    numbers = tag_numbers(index)
+    cells = [K_DROP_STATE * CELL + int(s) for s in aim["drop_states"]]
+    cells += [K_DROP_COUNTRY * CELL + _number(numbers, t) for t in aim["drop_countries"]]
+    cells += [K_TAKE * CELL + int(s) for s in aim["take_states"]]
+    cells += [K_LEAVE * CELL + int(s) for s in aim["leave_states"]]
+    for who, states in aim["give_states"].items():
+        cells.append(K_TO * CELL + _number(numbers, who))
+        cells += [K_GIVE * CELL + int(s) for s in states]
+    for key, kind in _COUNTRY_KINDS.items():
+        cells += [kind * CELL + _number(numbers, t) for t in aim[key]]
+    return head, cells
+
+
+def live_args(args: dict, index) -> dict:
+    """A ``peace_aims`` order's arguments as the op's (``head``, ``c1``..``c7``), for
+    ``mb_ops.normalise_order``. Already-translated arguments pass through. ``mb_ops.OpError``
+    names what is wrong: the order's own refusal, or more aims than one post carries."""
+    from .mb_ops import NOT_LIVE_ITEM, OpError
+
+    names = {"head", *(f"c{i}" for i in range(1, CELLS + 1))}
+    if isinstance(args, dict) and set(args) == names:
+        return dict(args)
+    try:
+        head, cells = live_cells(aims(args, "", index), index)
+    except hooks.OrderError as exc:
+        # marked not live, so Delivery reports it refused (ok false), not "goes into the plan"
+        raise OpError(f"{ORDER} as given is {NOT_LIVE_ITEM}: {exc}") from None
+    if len(cells) > CELLS:
+        raise OpError(f"{ORDER} with {len(cells)} aims is {NOT_LIVE_ITEM}: one post carries at "
+                      f"most {CELLS} (a country you give states to takes one more); send "
+                      "them as several peace_aims orders, which add up")
+    cells += [0] * (CELLS - len(cells))
+    return {"head": head, **{f"c{i}": c for i, c in enumerate(cells, 1)}}
+
+
+def _live_body(tag: str, args: dict) -> str:
+    return f"{LIVE_EFFECT.format(tag=tag.upper())} = yes"
+
+
+def _live_ops():
+    from .mb_ops import VALUE_TABLE, Arg, LiveOp
+
+    top = 10 * CELL - 1
+    return [LiveOp("aims", (Arg("head", VALUE_TABLE, H_CLEAR + H_ONLY_ON + H_ONLY_OFF),
+                            *(Arg(f"c{i}", VALUE_TABLE, top) for i in range(1, CELLS + 1))),
+                   _live_body, order=ORDER)]
+
+
+LIVE_OPS = _live_ops()
+
+
+# --- the files --------------------------------------------------------------------------------
+
+
+def _desire(name: str, types: str, enable: str, value: int) -> list[str]:
+    return [f"\t{name} = {{", f"\t\tpeace_action_type = {types}", f"\t\tenable = {{ {enable} }}",
+            f"\t\tai_desire = {value}", "\t}"]
+
+
+def desires_file(tag: str, index) -> str:
+    """``common/peace_conference/ai_peace/llmb_<TAG>_peace.txt``: the desires that read the aim
+    variables. The same for every plan, so aims set while the game runs count at the next
+    conference. Every entry starts with ``tag = <TAG>``: no other country's bids change."""
+    me = tag.upper()
+    var, gate = state_var(me), f"tag = {me}"
+    body = _desire(f"llmb_{me}_take", "take_states",
+                   f"{gate} FROM = {{ tag = {me} }} FROM.FROM.FROM = {{ check_variable = {{ {var} = "
+                   f"{TAKE} }} }}", WANT)
+    body += _desire(f"llmb_{me}_leave", "{ take_states puppet liberate force_government }",
+                    f"{gate} FROM.FROM.FROM = {{ check_variable = {{ {var} = {LEAVE} }} }}", AVOID)
+    # GIVE + n of the country itself too: a live post cannot refuse the poster's own tag, and a
+    # state "given" to itself is wanted as a take
+    for n, who in enumerate(tag_numbers(index), 1):
+        body += _desire(f"llmb_{me}_give_{who}", "take_states",
+                        f"{gate} FROM = {{ tag = {who} }} FROM.FROM.FROM = {{ check_variable = "
+                        f"{{ {var} = {GIVE + n} }} }}", WANT)
+    for key in COUNTRY_AIMS:
+        body += _desire(f"llmb_{me}_{key}", key,
+                        f"{gate} FROM = {{ check_variable = {{ {country_var(me, key)} = 1 }} }}", WANT)
+    only = f"{gate} check_variable = {{ {only_var(me)} = 1 }}"
+    # A state given to an ally is spared for any taker of the side but this country: the
+    # desire to give it names the ally, but one entry per ally here would repeat them all.
+    body += _desire(f"llmb_{me}_only_take", "take_states",
+                    f"{only} NOT = {{ OR = {{ AND = {{ FROM = {{ tag = {me} }} FROM.FROM.FROM = {{ "
+                    f"check_variable = {{ {var} = {TAKE} }} }} }} AND = {{ NOT = {{ FROM = {{ tag = "
+                    f"{me} }} }} FROM.FROM.FROM = {{ check_variable = {{ {var} > {GIVE} }} }} }} }} }}",
+                    AVOID)
+    for key in COUNTRY_AIMS:
+        body += _desire(f"llmb_{me}_only_{key}", key,
+                        f"{only} NOT = {{ FROM = {{ check_variable = {{ {country_var(me, key)} = 1 }} "
+                        "} }", AVOID)
+    return (f"# WRITTEN by hoi4-harness (peace.py): {me}'s peace aims. The game reads it at launch.\n"
+            f"# Each desire reads a variable the peace_aims order sets, in the plan or live: on a\n"
+            f"# state {var} ({TAKE} take, {LEAVE} leave alone, {GIVE}+n give to country n of the\n"
+            f"# playset's sorted tags), on a country {VAR}_{me}_puppet/_liberate/_govt = 1, and on\n"
+            f"# {me} {only_var(me)} = 1. Unset, no desire is active.\n"
             "peace_ai_desires = {\n" + "\n".join(body) + "\n}\n")
 
 
-def clear_file(tag: str, aims_list: list[dict]) -> str:
-    """The scripted effect a ``clear`` order runs: clears the flag of every set of aims in the
-    plan, and the one flag of before #394 (clr_country_flag: effects_documentation.md)."""
+def effects_file(tag: str, index) -> str:
+    """``common/scripted_effects/llmb_<TAG>_peace.txt``: the clear effect, and the live op's
+    decoder (the head, one cell, and the trees over states and countries)."""
+    from .mb_ops import tree
+
     me = tag.upper()
-    lines = [f"\tclr_country_flag = {flag(a)}" for a in _distinct(aims_list)]
-    lines.append(f"\tclr_country_flag = {FLAG}")
-    return (f"# WRITTEN by hoi4-harness (peace.py): clears {me}'s peace aims (a peace_aims order "
-            "with clear: true).\n"
-            f"{CLEAR_EFFECT.format(tag=me)} = {{\n" + "\n".join(lines) + "\n}\n")
+    var, only = state_var(me), only_var(me)
+    country = [country_var(me, k) for k in COUNTRY_AIMS]
+    names = {k: f"llmb_{me}_peace_{k}" for k in ("head", "cell", "state", "country", "country_set")}
+    clear = CLEAR_EFFECT.format(tag=me)
+    out = [f"# WRITTEN by hoi4-harness (peace.py): {me}'s peace aims, cleared and set live (the",
+           "# op peace.aims: a0 head, a1-a7 one aim each as kind * 100000 + id; docs/features/peace.md).",
+           "# set_variable/subtract_from_variable/clear_variable: effects_documentation.md;",
+           "# check_variable: triggers_documentation.md:2136; ROOT.var as a value: vanilla",
+           "# events/TOA_Generic_Events.txt (ROOT.monroe_defender).",
+           f"{clear} = {{",
+           f"\tevery_state = {{ limit = {{ check_variable = {{ {var} > 0 }} }} clear_variable = {var} }}",
+           "\tevery_possible_country = { limit = { OR = { "
+           + " ".join(f"check_variable = {{ {v} > 0 }}" for v in country) + " } } "
+           + " ".join(f"clear_variable = {v}" for v in country) + " }",
+           f"\tset_variable = {{ {only} = 0 }}",
+           "}",
+           f"{LIVE_EFFECT.format(tag=me)} = {{",
+           "\tset_variable = { llmb_pa_to = 0 }",
+           "\tset_variable = { llmb_pa_c = llmb_mb_a0 }",
+           f"\t{names['head']} = yes"]
+    for i in range(1, CELLS + 1):
+        out += [f"\tset_variable = {{ llmb_pa_c = llmb_mb_a{i} }}", f"\t{names['cell']} = yes"]
+    out += ["}",
+            f"{names['head']} = {{",
+            "\tset_variable = { llmb_pa_on = 0 }",
+            "\tset_variable = { llmb_pa_off = 0 }",
+            *(f"\tif = {{ limit = {{ check_variable = {{ llmb_pa_c > {bit - 1} }} }} set_variable = "
+              f"{{ {flag} = 1 }} subtract_from_variable = {{ llmb_pa_c = {bit} }} }}"
+              for bit, flag in ((H_ONLY_OFF, "llmb_pa_off"), (H_ONLY_ON, "llmb_pa_on"))),
+            f"\tif = {{ limit = {{ check_variable = {{ llmb_pa_c > 0 }} }} {clear} = yes }}",
+            *(f"\tif = {{ limit = {{ check_variable = {{ {flag} > 0 }} }} set_variable = "
+              f"{{ {only} = {value} }} }}" for flag, value in (("llmb_pa_on", 1), ("llmb_pa_off", 0))),
+            "}",
+            f"{names['cell']} = {{",
+            # K_TO: the country the next K_GIVE cells give to, kept as GIVE + n
+            f"\tif = {{ limit = {{ check_variable = {{ llmb_pa_c > {K_TO * CELL - 1} }} "
+            f"check_variable = {{ llmb_pa_c < {(K_TO + 1) * CELL} }} }}",
+            "\t\tset_variable = { llmb_pa_to = llmb_pa_c }",
+            f"\t\tsubtract_from_variable = {{ llmb_pa_to = {K_TO * CELL - GIVE} }}",
+            "\t}",
+            f"\telse_if = {{ limit = {{ check_variable = {{ llmb_pa_c > {CELL - 1} }} "
+            f"check_variable = {{ llmb_pa_c < {(K_DROP_STATE + 1) * CELL} }} }}",
+            "\t\tset_variable = { llmb_pa_id = llmb_pa_c }"]
+    states = ((K_TAKE, str(TAKE)), (K_LEAVE, str(LEAVE)), (K_GIVE, "llmb_pa_to"), (K_DROP_STATE, "0"))
+    for i, (kind, value) in enumerate(states):
+        word = "if" if i == 0 else "else_if"
+        out.append(f"\t\t{word} = {{ limit = {{ check_variable = {{ llmb_pa_c < {(kind + 1) * CELL} }} }} "
+                   f"set_variable = {{ llmb_pa_v = {value} }} "
+                   f"subtract_from_variable = {{ llmb_pa_id = {kind * CELL} }} }}")
+    out += [f"\t\t{names['state']} = yes",
+            "\t}",
+            f"\telse_if = {{ limit = {{ check_variable = {{ llmb_pa_c > {K_PUPPET * CELL - 1} }} "
+            f"check_variable = {{ llmb_pa_c < {(K_DROP_COUNTRY + 1) * CELL} }} }}",
+            "\t\tset_variable = { llmb_pa_id = llmb_pa_c }"]
+    for i, kind in enumerate((K_PUPPET, K_LIBERATE, K_GOVT, K_DROP_COUNTRY)):
+        word = "if" if i == 0 else "else_if"
+        out.append(f"\t\t{word} = {{ limit = {{ check_variable = {{ llmb_pa_c < {(kind + 1) * CELL} }} }} "
+                   f"set_variable = {{ llmb_pa_k = {kind} }} "
+                   f"subtract_from_variable = {{ llmb_pa_id = {kind * CELL} }} }}")
+    out += [f"\t\t{names['country']} = yes", "\t}", "}"]
+    ids = sorted(int(s) for s in (getattr(index, "states", None) or {}) if str(s).isdigit())
+    out += [f"{names['state']} = {{",
+            *tree("llmb_pa_id", [(s, f"{s} = {{ set_variable = {{ {var} = ROOT.llmb_pa_v }} }}")
+                                 for s in ids if s < CELL], "\t"),
+            "}",
+            f"{names['country']} = {{",
+            *tree("llmb_pa_id", [(n, f"{t} = {{ {names['country_set']} = yes }}")
+                                 for n, t in enumerate(tag_numbers(index), 1) if t != me], "\t"),
+            "}",
+            f"{names['country_set']} = {{"]
+    for i, (key, kind) in enumerate(_COUNTRY_KINDS.items()):
+        word = "if" if i == 0 else "else_if"
+        others = " ".join(f"clear_variable = {country_var(me, k)}" for k in COUNTRY_AIMS if k != key)
+        out.append(f"\t{word} = {{ limit = {{ ROOT = {{ check_variable = {{ llmb_pa_k = {kind} }} }} }} "
+                   f"{others} set_variable = {{ {country_var(me, key)} = 1 }} }}")
+    out += ["\telse = { " + " ".join(f"clear_variable = {v}" for v in country) + " }", "}", ""]
+    return "\n".join(out)
 
 
-def plan_aims(plan: dict, tag: str, index) -> list[dict]:
-    out = []
-    for rule in (plan or {}).get("rules") or []:
-        for action in (rule or {}).get("do") or []:
-            if isinstance(action, dict) and action.get("name") == ORDER:
-                args = action.get("arguments") or {}
-                if not isinstance(args, dict):
-                    continue      # refused by the compiler; must not cost the other rules' aims
-                try:
-                    out.append(aims(dict(args), tag, index))
-                except hooks.OrderError:
-                    continue      # the compiler already refused it and said why
-    return out
+def files(index, tag: str) -> dict[str, str]:
+    """Both files for ``tag``: the desires and the effects."""
+    me = tag.upper()
+    return {DESIRES_FILE.format(tag=me): desires_file(me, index),
+            EFFECTS_FILE.format(tag=me): effects_file(me, index)}
 
 
-def clashes(aims_list: list[dict]) -> list[str]:
-    """States one set of aims leaves alone and another wants: while both are in force the leave
-    (AVOID) outweighs the want (WANT), so the want does nothing. aims() refuses such a clash inside
-    one order; this finds it between orders (#394)."""
-    found = _distinct(aims_list)
-    out = []
-    for leave in found:
-        for want in found:
-            if want is leave or want.get("clear"):
-                continue          # a want given with clear: true drops the leave when it runs
-            wanted = set(want["take_states"]) | {s for v in want["give_states"].values() for s in v}
-            both = sorted(set(leave["leave_states"]) & wanted, key=lambda x: (len(x), x))
-            if both:
-                out.append(f"{ORDER}: state{'s' if len(both) > 1 else ''} {', '.join(both)} wanted by "
-                           f"one order and left alone by another; while both are in force the leave "
-                           f"({AVOID}) outweighs the want ({WANT}) and the AI never bids for "
-                           f"{'them' if len(both) > 1 else 'it'}. To take "
-                           f"{'them' if len(both) > 1 else 'it'}, give the new aims with clear: true")
-    return out
+def install_live(mod_dir: Path, index, tag: str) -> list[Path]:
+    """Write :func:`files` into ``mod_dir`` (baked.install_live_for, with the op files: the op's
+    leaf calls ``llmb_<TAG>_peace_live``) and remove the clear effect of before 2d, which
+    defined ``llmb_<TAG>_peace_clear`` too."""
+    written = []
+    for rel, text in files(index, tag).items():
+        path = Path(mod_dir) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        written.append(path)
+    old = Path(mod_dir) / OLD_CLEAR_FILE.format(tag=tag.upper())
+    if old.exists():
+        old.unlink()
+    return written
 
 
 @hooks.mod_files
 def peace_files(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
-    found = plan_aims(plan, tag, index)
-    if not found:
-        return {}
-    refused.extend(clashes(found))
-    me = tag.upper()
-    out = {CLEAR_FILE.format(tag=me): clear_file(me, found)}
-    if any(has_aims(a) for a in found):
-        out[f"{FOLDER}/llmb_{me}_peace.txt"] = mod_file(me, found)
-    return out
+    """Every plan install writes both files, aims or none: aims can be set while the game runs."""
+    return files(index, tag)
 
 
 # --- the view ---------------------------------------------------------------------------------

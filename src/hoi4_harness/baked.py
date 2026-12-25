@@ -816,6 +816,13 @@ def _write_live_files(mod_dir: Path, tag: str, index, plan: dict | None) -> list
         files.update(projects_raids.live_mod_files(index, tag))
     except Exception:  # noqa: BLE001 - without them those two ops refuse in the game
         files = {}
+    try:
+        from . import peace
+
+        # the peace op's leaf calls llmb_<TAG>_peace_live: written with every op file (wave 2d)
+        written += peace.install_live(mod_dir, index, tag)
+    except Exception as exc:  # noqa: BLE001 - the peace aims then work only from the plan
+        _logger.warning("peace files for %s not written: %s: %s", tag, type(exc).__name__, exc)
     for rel, text in files.items():
         path = mod_dir / rel
         if path.exists():
