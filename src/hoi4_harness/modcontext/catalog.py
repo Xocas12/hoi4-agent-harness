@@ -627,6 +627,9 @@ class SurfaceCatalog:
     def _raw_loc(self, keys: set[str]) -> dict[str, str]:
         from .surface import english
 
+        if "loc_all_raw" in self.ctx._cache:
+            raw = self.ctx._cache["loc_all_raw"]
+            return {k: raw[k] for k in keys if k in raw}
         have: dict[str, str] = self.ctx._cache.setdefault("catalog:raw_loc", {})
         missed: set[str] = self.ctx._cache.setdefault("catalog:raw_loc_missed", set())
         missing = keys - have.keys() - missed

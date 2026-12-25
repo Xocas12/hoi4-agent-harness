@@ -204,6 +204,7 @@ class Atlas:
         files (KaiserreduX took over 15 minutes window by window)."""
         from .catalog import _IDENT
 
+        self.ctx.all_english()      # one pass; names and the raw strings read from it after
         guis = [g for g in self.ctx.guis().values() if self._keep(g.source)]
         inlays = [w for w in self.cat.inlays().values() if self._keep(w.source)]
         decisions = [d for d in self.ctx.decisions().values() if self._keep(d.source)]
