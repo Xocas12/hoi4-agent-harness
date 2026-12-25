@@ -224,15 +224,20 @@ def test_419_the_tables_come_from_the_bound_playset(bound):
     assert tables["projects_raids.prefer_special_project.project"] == (
         "sp_test_done", "sp_test_rocket", "sp_test_tank")
     options = dict(ops["prefer_prototype_option"].tables)["projects_raids.prefer_prototype_option.option"]
-    # the choices only: a reward with one option is not a choice
-    assert options == ("sp_generic_choice_fire", "sp_generic_choice_keep",
+    # the choices only: a reward with one option is not a choice; each option bare and as
+    # reward:option (#554: two rewards can share an option token)
+    assert options == ("sp_generic_choice:sp_generic_choice_fire", "sp_generic_choice:sp_generic_choice_keep",
+                       "sp_generic_choice_fire", "sp_generic_choice_keep",
+                       "sp_test_tank_choice:sp_test_tank_choice_fast",
+                       "sp_test_tank_choice:sp_test_tank_choice_heavy",
                        "sp_test_tank_choice_fast", "sp_test_tank_choice_heavy")
     assert projects_raids.option_choices(bound)["sp_test_tank_choice_fast"] == \
         ("sp_test_tank_choice", "sp_test_tank")
     # the pick file is written from the same lists, so its rows are the tables'
     picks = projects_raids.live_mod_files(bound, "GER")[projects_raids.PICK_FILE]
     assert "set_country_flag = llmb_sp_sp_test_tank " in _pick(picks, projects_raids.PICK_PREFER, 3)
-    assert _pick(picks, projects_raids.PICK_OPTION, 4) == "set_variable = { llmb_po_sp_test_tank_choice = 2 }"
+    assert _pick(picks, projects_raids.PICK_OPTION, 8) == "set_variable = { llmb_po_sp_test_tank_choice = 2 }"
+    assert _pick(picks, projects_raids.PICK_OPTION, 6) == "set_variable = { llmb_po_sp_test_tank_choice = 2 }"
 
 
 def test_419_unbound_tables_are_the_1_20_lists():

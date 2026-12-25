@@ -4,7 +4,8 @@ screens come down to: ``raid_priority`` (which country the AI's raids go at),
 ``prefer_special_project`` (which project the next free facility starts) and
 ``prefer_prototype_option`` (which option a prototype reward choice takes). The first two are
 steered (mechanism (c)): the game's AI still picks the moment, the facility, the scientist and the
-units, and pays every cost. The third is exact once the reward rolls (#554): the game still rolls
+units, and pays every cost. The third is meant to be exact once the reward rolls, not yet seen
+in a game (#554): the game still rolls
 the reward when and as often as it would, and the copy of it that carries only the picked option
 is the one that can roll (``reward_split``). Each also goes live through the mailbox
 (``LIVE_OPS``: per-playset tables of the targets, projects and options, built when the live
@@ -74,8 +75,9 @@ REFUSED = {
         "once, skipping the prototype time); prefer_special_project makes the AI start it in "
         "the next free facility of its kind"),
     "choose_prototype_reward": (
-        "complete_prototype_reward_option grants an option whether or not its reward was rolled "
-        "(#554), a reward a player does not get. prefer_prototype_option picks the option a "
+        "complete_prototype_reward_option grants an option and, by its documentation, checks "
+        "only the reward's fire_only_once and allowed, not that the reward rolled (#554): a "
+        "reward a player does not get. prefer_prototype_option picks the option a "
         "reward carries when the game rolls it"),
 }
 
@@ -110,7 +112,7 @@ def _options(doc, a: int, b: int) -> list[tuple[str, int, int]]:
     out = []
     for oa, ob in doc.blocks(a + 1, b, "option"):
         token = doc.value(oa + 1, ob, "token")
-        if token and _ID.match(token):
+        if token and _TOKEN.match(token):
             out.append((token, oa, ob))
     return out
 
@@ -173,17 +175,31 @@ def ordered_choices(index) -> dict[str, list[str]]:
 
 
 def option_choices(index) -> dict[str, tuple[str, str]]:
-    """Every option a prototype reward choice offers in this playset: ``{option: (reward,
-    project or "")}`` (generic rewards have no project)."""
-    out: dict[str, tuple[str, str]] = {}
+    """Every option a prototype reward choice offers in this playset, by its key (``option_keys``):
+    ``{key: (reward, project or "")}`` (generic rewards have no project)."""
+    found: list[tuple[str, str, str]] = []
     for pid, d in sorted((S.cached(index, "special_projects", _project_defs) or {}).items()):
         for reward, options in d.get("choices", {}).items():
-            for option in options:
-                out.setdefault(option, (reward, pid))
+            found += [(reward, option, pid) for option in options]
     for reward, options in sorted(S.cached(index, "generic_prototype_choices", _generic_choices).items()):
-        for option in options:
-            out.setdefault(option, (reward, ""))
+        found += [(reward, option, "") for option in options]
+    keys = option_keys([(r, o) for r, o, _p in found])
+    out: dict[str, tuple[str, str]] = {}
+    for r, o, p in found:
+        for key in keys[(r, o)]:
+            out.setdefault(key, (r, p))
     return out
+
+
+def option_keys(pairs) -> dict[tuple[str, str], list[str]]:
+    """``{(reward, option): [its keys]}``: ``<reward>:<option>`` always, and the bare option too
+    when no other reward offers it (#554 review: 1.20's stronghold collapse_02 repeats
+    collapse_01's tokens, and a bare pick of one went to the other)."""
+    pairs = list(dict.fromkeys(pairs))
+    count: dict[str, int] = {}
+    for _r, option in pairs:
+        count[option] = count.get(option, 0) + 1
+    return {(r, o): [f"{r}:{o}"] + ([o] if count[o] == 1 else []) for r, o in pairs}
 
 
 def _raid_defs(index) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -425,9 +441,10 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
 PROJECT_ORDERS = {
     "prefer_special_project": "steered: the AI starts this project in the next free facility of "
                               "its kind, with the scientist it picks, paying what the game charges",
-    "prefer_prototype_option": "exact once the reward rolls (#554): when the game rolls this "
-                               "reward in a project it comes with this option, and the game still "
-                               "decides when and whether it rolls (prototype_choices lists them)",
+    "prefer_prototype_option": "exact once the reward rolls, not yet verified in a game (#554): "
+                               "when the game rolls this reward in a project it can only come "
+                               "with this option; the game still decides when and whether it "
+                               "rolls (prototype_choices lists them)",
 }
 
 
@@ -833,6 +850,12 @@ _VARIANT_RE = re.compile(r"__llmb\d+$")
 #: The country inside a project's ai_will_do (#547: not FROM, which is the project there).
 PROJECT_SCOPE = "ROOT"
 _ID = re.compile(r"^[A-Za-z0-9_]{1,80}$")
+#: A reward or option token (1.20 has option tokens of 85 characters, #554 review).
+_TOKEN = re.compile(r"^[A-Za-z0-9_]{1,128}$")
+#: An option as the order and the live table name it: the bare token when one reward offers it,
+#: or ``<reward>:<option>`` (always valid; the only form for a token two rewards share, as 1.20's
+#: stronghold collapse_01 and collapse_02 do).
+_OPTION_KEY = re.compile(r"^[A-Za-z0-9_]{1,128}(:[A-Za-z0-9_]{1,128})?$")
 
 
 def option_variable(reward: str) -> str:
@@ -891,13 +914,13 @@ def reward_split(doc, ident: str, a: int, b: int) -> tuple[list[tuple[int, str]]
     text = doc.text
     reward = doc.value(a + 1, b, "token") if ident == "prototype_reward" else ident
     options = _choice_options(doc, a, b)
-    if not reward or not _ID.match(reward) or VARIANT in reward or not options:
+    if not reward or not _TOKEN.match(reward) or VARIANT in reward or not options:
         return [], {}
     once = doc.value(a + 1, b, "fire_only_once") == "yes"
     var = option_variable(reward)
     guard = [f"modifier = {{ factor = 0 has_project_flag = {FIRED_FLAG}{reward} }}"] if once else []
-    edits = _weight_edits(doc, a, b, [f"modifier = {{ factor = 0 FROM = {{ check_variable = "
-                                      f"{{ {var} > 0 }} }} }}", *guard])
+    edits = _weight_edits(doc, a, b, [f"modifier = {{ factor = 0 FROM = {{ check_variable = {{ "
+                                      f"var = {var} value = 0 compare = greater_than }} }} }}", *guard])
     if once:
         for _t, oa, ob in options:
             edits += _fired_edits(doc, oa, ob, reward)
@@ -906,8 +929,8 @@ def reward_split(doc, ident: str, a: int, b: int) -> tuple[list[tuple[int, str]]
         # (start, end, insert) in the file's positions: the other options cut, the rest inserts
         ops = [(_key_start(text, oa), ob + 1, "") for _t, oa, ob in options if oa != keep_a]
         ops += [(pos, pos, ins) for pos, ins in _weight_edits(
-            doc, a, b, [f"modifier = {{ factor = 0 NOT = {{ FROM = {{ check_variable = "
-                        f"{{ {var} = {k} }} }} }} }}", *guard])]
+            doc, a, b, [f"modifier = {{ factor = 0 NOT = {{ FROM = {{ check_variable = {{ "
+                        f"var = {var} value = {k} compare = equals }} }} }} }}", *guard])]
         if once:
             ops += [(pos, pos, ins) for pos, ins in _fired_edits(doc, keep_a, keep_b, reward)]
         if not doc.blocks(a + 1, b, "narrative"):
@@ -917,8 +940,8 @@ def reward_split(doc, ident: str, a: int, b: int) -> tuple[list[tuple[int, str]]
         for start, end, insert in sorted(ops, key=lambda o: (-o[0], -o[1])):
             body = body[:start - a] + insert + body[end - a:]
         if ident == "prototype_reward":
-            body = re.sub(r"(\btoken\s*=\s*)\"?" + re.escape(reward) + r"\"?", rf"\g<1>{name}",
-                          body, count=1)
+            body = re.sub(r"(\btoken\s*=\s*)\"?" + re.escape(reward) + r"\"?(?![A-Za-z0-9_])",
+                          rf"\g<1>{name}", body, count=1)
             copies.append(f"prototype_reward = {body}")
         else:
             copies.append(f"{name} = {body}")
@@ -1018,16 +1041,20 @@ def prefer_special_project(args: dict, tag: str, index) -> list[str]:
 
 @hooks.order("prefer_prototype_option",
              "Pick the option a prototype reward choice takes (the special_projects view lists "
-             "each project's prototype_choices and their option ids). The game still rolls the "
-             "reward at the end of a prototype iteration, when and as often as it would; when it "
-             "rolls this reward, it comes with this option, as if you clicked it. A reward that "
-             "already rolled is not changed. A later pick of another option of the same reward "
-             "replaces it.",
-             {"type": "object", "properties": {"option": {"type": "string"}},
+             "each project's prototype_choices and their option ids; give reward too, or "
+             "option as <reward>:<option>, when two rewards offer the same option). The game "
+             "still rolls the reward at the end of a prototype iteration, when and as often as "
+             "it would; when it rolls this reward it can only come with this option. Not yet "
+             "verified in a game. A reward that already rolled is not changed. A later pick of "
+             "another option of the same reward replaces it.",
+             {"type": "object", "properties": {"option": {"type": "string"},
+                                               "reward": {"type": "string"}},
               "required": ["option"]})
 def prefer_prototype_option(args: dict, tag: str, index) -> list[str]:
     option = str(args.get("option") or "")
-    if not _ID.match(option):
+    if args.get("reward") and ":" not in option:
+        option = f"{args['reward']}:{option}"
+    if not _OPTION_KEY.match(option):
         raise hooks.OrderError(f"option {option!r} is not a prototype option id")
     if args.get("clear") not in (None, False, "", "no"):
         raise hooks.OrderError("there is no clear: pick another option of the same reward, which "
@@ -1037,10 +1064,14 @@ def prefer_prototype_option(args: dict, tag: str, index) -> list[str]:
         raise hooks.OrderError("no playset to find the option's reward in")
     known = option_choices(index)
     if option not in known:
+        shared = sorted(k.split(":")[0] for k in known if k.endswith(f":{option}"))
+        if len(shared) > 1:
+            raise hooks.OrderError(f"{len(shared)} rewards offer option {option} "
+                                   f"({', '.join(shared)}): give reward too")
         raise hooks.OrderError(f"no prototype reward choice in this playset has an option "
                                f"{option} (a reward with one option is not a choice)")
     reward = known[option][0]
-    position = _reward_options(index)[reward].index(option) + 1
+    position = _reward_options(index)[reward].index(option.split(":")[-1]) + 1
     return [f"set_variable = {{ {option_variable(reward)} = {position} }}"]
 
 
@@ -1140,13 +1171,11 @@ def _live_lists(index=None) -> tuple[tuple[str, ...], dict[str, list[str]]]:
 
 
 def _option_rows(choices: dict[str, list[str]]) -> dict[str, tuple[str, int]]:
-    """``{option: (reward, position)}``, the first reward that offers an option winning (as
+    """``{key: (reward, position)}`` for every option's keys (``option_keys``, as
     option_choices)."""
-    out: dict[str, tuple[str, int]] = {}
-    for reward, options in choices.items():
-        for k, option in enumerate(options, 1):
-            out.setdefault(option, (reward, k))
-    return out
+    keys = option_keys([(r, o) for r, options in choices.items() for o in options])
+    return {key: (reward, k) for reward, options in choices.items()
+            for k, option in enumerate(options, 1) for key in keys[(reward, option)]}
 
 
 # The project, the option and the raid target travel in the op's cell (mb_ops.CARRIED or a
@@ -1361,6 +1390,23 @@ VANILLA_CHOICES: dict[str, tuple[str, ...]] = {
         "sp_land_reward_option_land_cruiser_ammunition_current",
         "sp_land_reward_option_land_cruiser_ammunition_simplified",
         "sp_land_reward_option_land_cruiser_ammunition_new",
+    ),
+    "sp_land_reward_self_propelled_super_heavy_howitzer_focus_preference": (
+        "sp_land_reward_option_self_propelled_super_heavy_howitzer_focus_preference_balance",
+        "sp_land_reward_option_self_propelled_super_heavy_howitzer_focus_preference_firepower",
+        "sp_land_reward_option_self_propelled_super_heavy_howitzer_focus_preference_production",
+    ),
+    "sp_land_reward_stronghold_network_communication_system_overhaul": (
+        "sp_land_reward_option_stronghold_network_communication_system_overhaul_standardize",
+        "sp_land_reward_option_stronghold_network_communication_system_overhaul_further_study",
+    ),
+    "sp_land_reward_stronghold_network_breakthrough_in_concrete_reinforcement_01": (
+        "sp_land_reward_option_stronghold_network_breakthrough_in_concrete_reinforcement_01_apply_and_document_discovery",
+        "sp_land_reward_option_stronghold_network_breakthrough_in_concrete_reinforcement_01_use_in_current_project",
+    ),
+    "sp_land_reward_stronghold_network_breakthrough_in_concrete_reinforcement_02": (
+        "sp_land_reward_option_stronghold_network_breakthrough_in_concrete_reinforcement_01_apply_and_document_discovery",
+        "sp_land_reward_option_stronghold_network_breakthrough_in_concrete_reinforcement_01_use_in_current_project",
     ),
     "sp_land_reward_option_stronghold_network_collapse_01": (
         "sp_land_reward_option_stronghold_network_collapse_01_prioritize_scientist",

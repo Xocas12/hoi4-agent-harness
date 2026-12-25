@@ -1046,9 +1046,10 @@ class Desk:
         listed = "\n".join(f"- reward {reward}: options {', '.join(options)}"
                            for reward, options in pending.items())
         prompt = ("DECISION: prototype rewards. When one of your special projects rolls one of "
-                  "these rewards at the end of a prototype iteration, it comes with the option you "
-                  "pick here, as if you clicked it. The game still decides when and whether the "
-                  "reward rolls; a reward that already rolled is not changed.\n" + listed
+                  "these rewards at the end of a prototype iteration, it can only come with the "
+                  "option you pick here (not yet verified in a game). The game still decides when "
+                  "and whether the reward rolls; a reward that already rolled is not changed.\n"
+                  + listed
                   + "\nYour special projects:\n" + _cut(json.dumps(view, default=str), VIEW_CHARS)
                   + "\n\nAnswer with the JSON object {\"options\": {\"<reward>\": \"<option>\"}, "
                     "\"why\": \"...\"}.")
@@ -1060,8 +1061,9 @@ class Desk:
             orders = []
             for reward, option in table.items():
                 if reward in pending and str(option) in pending[reward]:
+                    # reward:option: two rewards can offer the same option token (#554)
                     orders.append(("prototypes", {"name": "prefer_prototype_option",
-                                                  "arguments": {"option": str(option)}},
+                                                  "arguments": {"option": f"{reward}:{option}"}},
                                    f"{reward}: {option}", str(reward)))
             return orders
 

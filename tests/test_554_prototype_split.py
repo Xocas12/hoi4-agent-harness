@@ -103,15 +103,12 @@ def bound(tmp_path):
 def _holds(trigger: str, variables: dict[str, int], flags: set[str], strict: bool = True) -> bool:
     """The triggers of one modifier, for the forms the patch and the fixtures use."""
     trigger = " ".join(trigger.split())
-    m = re.fullmatch(r"FROM = \{ check_variable = \{ (\w+) > 0 \} \}", trigger)
-    if m:
-        return variables.get(m.group(1), 0) > 0
-    m = re.fullmatch(r"NOT = \{ FROM = \{ check_variable = \{ (\w+) = (\d+) \} \} \}", trigger)
-    if m:
-        return variables.get(m.group(1), 0) != int(m.group(2))
-    m = re.fullmatch(r"FROM = \{ check_variable = \{ (\w+) = (\d+) \} \}", trigger)
-    if m:
-        return variables.get(m.group(1), 0) == int(m.group(2))
+    m = re.fullmatch(r"(NOT = \{ )?FROM = \{ check_variable = \{ var = (\w+) value = (\d+) "
+                     r"compare = (equals|greater_than) \} \}( \})?", trigger)
+    if m and bool(m.group(1)) == bool(m.group(5)):
+        value, want = variables.get(m.group(2), 0), int(m.group(3))
+        held = value == want if m.group(4) == "equals" else value > want
+        return not held if m.group(1) else held
     m = re.fullmatch(r"has_project_flag = (\w+)", trigger)
     if m:
         return m.group(1) in flags
@@ -225,14 +222,62 @@ def test_554_a_fire_once_family_stops_after_any_of_it_fired():
     assert can_roll(unguarded, HULL, {var: 2}, fired) == {f"{HULL}__llmb2": ["sp_test_ship_hull_b"]}
 
 
-def test_554_a_broken_gate_is_caught():
-    # negative control for the reading itself: a copy gated without its NOT rolls for every pick
-    # but its own, which the first test would report
+def test_554_a_broken_gate_is_read_as_broken():
+    # negative control for the reading itself: copies gated without their NOT roll for every pick
+    # but their own, and the reading says so (it is a form it parses, not an unread trigger)
     patched = projects_raids.project_patch(PROJECTS)
-    broken = patched.replace("NOT = { FROM = { check_variable", "AND = { FROM = { check_variable")
-    with pytest.raises(AssertionError):
-        assert can_roll(broken, HULL, {projects_raids.option_variable(HULL): 2}) == {
-            f"{HULL}__llmb2": ["sp_test_ship_hull_b"]}
+    var = projects_raids.option_variable(HULL)
+    broken = re.sub(r"NOT = \{ (FROM = \{ check_variable = \{ var = \w+ value = \d+ compare = equals "
+                    r"\} \}) \}", r"\1", patched)
+    assert broken != patched
+    assert can_roll(broken, HULL, {var: 2}) == {f"{HULL}__llmb1": ["sp_test_ship_hull_a"],
+                                                f"{HULL}__llmb3": ["sp_test_ship_hull_c"]}
+    # and a gate on ">=" instead of "equals" lets every copy up to the pick roll
+    loose = patched.replace("compare = equals", "compare = greater_than")
+    assert len(can_roll(loose, HULL, {var: 3})) > 1
+
+
+def test_554_a_copy_rolls_at_its_rewards_own_weight():
+    # the odds: the member that can roll weighs what R weighs in the game, every other member 0
+    for text, reward, picks in ((PROJECTS, HULL, 3), (GENERIC, "sp_generic_choice", 2)):
+        patched = (projects_raids.project_patch(text) if text is PROJECTS
+                   else projects_raids.reward_patch(text)[0])
+        var = projects_raids.option_variable(reward)
+        own = _weight(_rewards(text)[reward][2], {}, set())
+        for k in range(1, picks + 1):
+            weights = {t: _weight(body, {var: k}, set()) for t, (_a, _o, body) in _rewards(patched).items()
+                       if projects_raids.base_reward(t) == reward}
+            assert weights == {**{t: 0.0 for t in weights}, f"{reward}__llmb{k}": own}
+    # negative control: a copy given the default weight instead of R's would not pass
+    assert _weight("r = { option = { token = a } }", {}, set()) != _weight(_rewards(PROJECTS)[HULL][2],
+                                                                            {}, set())
+
+
+def test_554_two_rewards_sharing_option_tokens_are_picked_apart(tmp_path):
+    # 1.20's stronghold collapse_02 repeats collapse_01's option tokens ("#Intentional 01"); a bare
+    # option went to the first reward, so an answer for 02 overwrote the pick for 01
+    shared = PROJECTS.replace("\t\tsp_test_ship_single = {", "\t\tsp_test_ship_hull_again = {\n"
+                              "\t\t\toption = { token = sp_test_ship_hull_c }\n"
+                              "\t\t\toption = { token = sp_test_ship_hull_a }\n\t\t}\n"
+                              "\t\tsp_test_ship_single = {")
+    root = tmp_path / "game"
+    path = root / "common/special_projects/projects/test_projects.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(shared, encoding="utf-8")
+    index = SimpleNamespace(playset=Playset.from_paths(root), tags={"GER"}, states={})
+    order = projects_raids.prefer_prototype_option
+    with pytest.raises(hooks.OrderError, match="2 rewards offer option sp_test_ship_hull_a"):
+        order({"option": "sp_test_ship_hull_a"}, "GER", index)
+    again = projects_raids.option_variable("sp_test_ship_hull_again")
+    assert order({"option": "sp_test_ship_hull_again:sp_test_ship_hull_a"}, "GER", index) == [
+        f"set_variable = {{ {again} = 2 }}"]
+    assert order({"option": "sp_test_ship_hull_a", "reward": HULL}, "GER", index) == [
+        f"set_variable = {{ {projects_raids.option_variable(HULL)} = 1 }}"]
+    assert order({"option": "sp_test_ship_hull_b"}, "GER", index) == [      # not shared: bare works
+        f"set_variable = {{ {projects_raids.option_variable(HULL)} = 2 }}"]
+    rows = projects_raids._option_rows(projects_raids.ordered_choices(index))
+    assert rows["sp_test_ship_hull_again:sp_test_ship_hull_a"] == ("sp_test_ship_hull_again", 2)
+    assert "sp_test_ship_hull_a" not in rows and rows["sp_test_ship_hull_b"] == (HULL, 2)
 
 
 def test_554_forced_single_and_unreadable_rewards_are_not_split():
@@ -241,8 +286,9 @@ def test_554_forced_single_and_unreadable_rewards_are_not_split():
     doc = _Doc(PROJECTS, strict=True)
     (_ident, a, b), = _children(doc, -1, len(PROJECTS))
     assert set(projects_raids._choices(doc, a, b)) == {HULL}
-    long_token = "x" * 81
-    text = PROJECTS.replace("sp_test_ship_hull_c", long_token)
+    # 1.20 has option tokens of 85 characters: split; one past the cap is not
+    assert f"{HULL}__llmb3" in projects_raids.project_patch(PROJECTS.replace("sp_test_ship_hull_c", "x" * 85))
+    text = PROJECTS.replace("sp_test_ship_hull_c", "x" * 129)
     assert f"{HULL}__llmb" not in projects_raids.project_patch(text)
 
 
@@ -273,13 +319,13 @@ def test_554_the_order_sets_the_position_the_copy_is_gated_on(bound):
     for text in files.values():
         members.update({token: options for token, (_a, options, _b) in _rewards(text).items()})
     seen = 0
-    for option, (reward, _project) in projects_raids.option_choices(bound).items():
-        line = projects_raids.prefer_prototype_option({"option": option}, "GER", bound)
+    for key, (reward, _project) in projects_raids.option_choices(bound).items():
+        line = projects_raids.prefer_prototype_option({"option": key}, "GER", bound)
         k = int(re.fullmatch(rf"set_variable = \{{ {projects_raids.option_variable(reward)} = (\d+) \}}",
                              line[0]).group(1))
-        assert members[f"{reward}__llmb{k}"] == [option]
+        assert members[f"{reward}__llmb{k}"] == [key.split(":")[-1]]
         seen += 1
-    assert seen == 7                                     # 3 hull + 2 generic + 2 second form
+    assert seen == 14                    # 3 hull + 2 generic + 2 second form, bare and reward:option
     # and the live pick file gives the same positions
     pick = projects_raids.pick_text(*projects_raids._live_lists(bound))
     assert f"set_variable = {{ {projects_raids.option_variable(HULL)} = 3 }}" in pick
@@ -300,9 +346,12 @@ def test_554_the_view_reads_a_copy_as_its_reward():
 def test_554_the_desk_and_the_tool_say_what_happens():
     source = inspect.getsource(decisions.Desk._ask_prototypes)
     assert "recorded, not enforced" not in source
-    assert "as if you clicked it" in source and "already rolled is not changed" in source
+    assert "can only come with the" in source and "already rolled is not changed" in source
+    assert "not yet verified in a game" in source
     description = hooks.ORDERS["prefer_prototype_option"].description
-    assert "NOT STEERED" not in description and "as if you clicked it" in description
+    assert "NOT STEERED" not in description and "can only come with this option" in description
+    assert "Not yet verified in a game" in description
+    assert "not yet verified" in projects_raids.PROJECT_ORDERS["prefer_prototype_option"]
     assert "complete_prototype_reward_option grants" in projects_raids.REFUSED["choose_prototype_reward"]
     generator = inspect.getsource(projects_raids)
     assert "the split (#554)" in generator and "prototype_reward_option" in generator

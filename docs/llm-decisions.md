@@ -102,7 +102,7 @@ event nothing announced (a random or triggered event) falls to the game's AI: no
 before the AI answers it, and holding a window open would need every option at 0, whose outcome
 the game does not document.
 
-## Diplomacy, production: steered; prototypes: exact once rolled
+## Diplomacy, production: steered; prototypes: exact once rolled (unverified)
 
 Diplomacy and production have no effect that makes the choice itself, so the desk asks the LLM
 and posts the strongest steering the game has. Prototypes are below.
@@ -139,8 +139,17 @@ and posts the strongest steering the game has. Prototypes are below.
   nothing left for the AI to choose. A fire-once reward's options all set the project flag
   `llmb_pf_R`, which zeroes the whole family, so R cannot come once as R and again as a copy. A
   reward with `force_reward_if_available` is not split (the game takes a lone forced reward
-  whatever its weight) and stays the game's AI's; so is one with an option token the harness
-  cannot carry.
+  whatever its weight) and stays the game's AI's. The gates use `check_variable` with `compare =
+  equals` / `greater_than`, not the short form, whose `=` the documentation does not define.
+  Two rewards can share option tokens (1.20's stronghold `collapse_02` repeats `collapse_01`'s),
+  so the order and the live table also take `<reward>:<option>`, and the desk always sends that
+  form; a bare token two rewards share is refused.
+
+  Limit: the fire-once guard exists only for a reward that fired with the patch in place. In a
+  campaign begun without it (a save resumed from before #554), a reward that already fired has no
+  `llmb_pf_` flag, and a pick for it would let a copy fire it again. The desk never asks about a
+  reward the save shows as taken (the view drops it), but a plan rule or a tool call could still
+  pick it.
 
   Not taken: `complete_prototype_reward_option` (scope SPECIAL_PROJECT, reachable as
   `sp:<project> = { ... }`; the key is `prototype_reward_option` in hoi4.exe, the documentation's
