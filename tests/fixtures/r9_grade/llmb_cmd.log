@@ -1,0 +1,24 @@
+LLMB|v5|dll|present|first frame
+llmb_cmd recipe v3 (pid 820)
+llmb_cmd ready: signatures matched, pipe \\.\pipe\llmb-cmd-820
+LLMB|v5|dll|ack|seq=1910497282|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=0|speed=4
+LLMB|v5|dll|ack|seq=1910497283|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=0|speed=4
+LLMB|v5|dll|ack|seq=1910497284|ctor=0xe57930|posted=1|guard=0|us=33|paused=0|speed=4
+LLMB|v5|dll|ack|seq=1910497285|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=1|speed=4
+LLMB|v5|dll|ack|seq=1910497286|ctor=0xf89bd0|posted=1|guard=0|us=31|paused=1|speed=4
+LLMB|v5|dll|ack|seq=1910497287|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=1|speed=0
+LLMB|v5|dll|ack|seq=1910497288|ctor=0xe57930|posted=1|guard=0|us=43|paused=1|speed=0
+LLMB|v5|dll|ack|seq=1910497289|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=0|speed=0
+LLMB|v5|dll|ack|seq=1910497290|ctor=0xf89bd0|posted=1|guard=0|us=69|paused=0|speed=0
+LLMB|v5|dll|ack|seq=1910497291|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=0|speed=4
+LLMB|v5|dll|ack|seq=1910497292|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=0|speed=4
+LLMB|v5|dll|ack|seq=1910497293|ctor=0xe58c00|posted=1|guard=0|us=35|paused=0|speed=4
+LLMB|v5|dll|ack|seq=1910497294|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=0|speed=4
+LLMB|v5|dll|ack|seq=1910497295|ctor=0xe57930|posted=1|guard=0|us=44|paused=0|speed=4
+LLMB|v5|dll|ack|seq=1910497296|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=1|speed=4
+LLMB|v5|dll|ack|seq=1910497297|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=1|speed=4
+LLMB|v5|dll|ack|seq=1910497298|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=1|speed=4
+LLMB|v5|dll|ack|seq=1910497299|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=1|speed=4
+LLMB|v5|dll|ack|seq=1910497300|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=1|speed=4
+LLMB|v5|dll|ack|seq=1910497301|ctor=0xf89bd0|posted=1|guard=0|us=73|paused=1|speed=4
+LLMB|v5|dll|ack|seq=1910497302|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=1|speed=0
