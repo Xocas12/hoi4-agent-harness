@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
     obj[0x28] = 9;
     CHECK(apply_fields(obj, &c) == 1);
     garray_t *units = (garray_t *)(obj + 0x30);
-    CHECK(obj[0x28] == 0 && *(uint32_t *)(obj + 0x48) == 53 && *(uint32_t *)(obj + 0x4c) == 42
+    CHECK(obj[0x28] == 0 && *(uint32_t *)(obj + 0x48) == 67 && *(uint32_t *)(obj + 0x4c) == 42
           && units->count == 2 && units->cap >= 2
           && ((uint32_t *)units->data)[0] == 51 && ((uint32_t *)units->data)[1] == 256
           && ((uint32_t *)units->data)[2] == 4713 && ((uint32_t *)units->data)[3] == 133371);

@@ -692,11 +692,22 @@ def cmd_review_run(args: argparse.Namespace) -> int:
 
     client = None
     if not args.digest_only:
+        from . import role_models as RM
         from .agent.llm import build_llm
         from .config import LLMConfig
+        from .usage_ledger import Recorder, client_hook
 
-        client = build_llm(LLMConfig(provider=args.provider, model=args.model,
+        try:
+            model = RM.gather(getattr(args, "role_model", None),
+                              getattr(args, "models_config", None)).get("judge", args.model)
+        except (RM.RoleModelError, OSError, ValueError) as exc:
+            print(f"review-run: {exc}", file=sys.stderr)
+            return 1
+        client = build_llm(LLMConfig(provider=args.provider, model=model,
                                      max_tokens=args.max_tokens))
+        if hasattr(client, "on_usage"):     # the claude CLI: its turns go in the run's ledger
+            run_dir = Path(args.run_dir)
+            client.on_usage = client_hook(Recorder(run_dir, run_dir.name), "judge", model)
     try:
         paths = review_run(Path(args.run_dir), client, digest_only=args.digest_only,
                            budget=args.budget or DEFAULT_BUDGET)
@@ -843,7 +854,21 @@ def cmd_baked(args: argparse.Namespace) -> int:
     mod_folders = _playset_mods(user)
     channel = (baked.offline_channel(Path(args.game_dir), tag, mod_folders) if mod_folders
                else baked.offline_channel(Path(args.game_dir), tag))
-    client = ClaudeCliClient(model=args.model, timeout_seconds=600)
+    from . import role_models as RM
+
+    try:
+        writer = RM.gather(getattr(args, "role_model", None),
+                           getattr(args, "models_config", None)).get("planner", args.model)
+    except (RM.RoleModelError, OSError, ValueError) as exc:
+        print(f"models: {exc}; the plan is written by {args.model}", flush=True)
+        writer = args.model
+    client = ClaudeCliClient(model=writer, timeout_seconds=600)
+    from .usage_ledger import Recorder, client_hook
+
+    try:
+        client.on_usage = client_hook(Recorder(run_dir, tag), "planner", writer)
+    except AttributeError:          # a stand-in client (tests) takes no hook
+        pass
     instructions = None
     note = run_dir / "instructions.txt"
     if args.instructions:
@@ -929,6 +954,32 @@ def say_line(line: str, stream=None) -> None:
         stream.write(f"{line}\n")
         stream.flush()
 
+def _role_setup(args, tag, run_dir, say):
+    """The per-role models (role_models.py) and the usage ledger (usage_ledger.py) of one
+    responder: ``(overrides, recorder, split_roles)``. A bad ``--role-model`` is said once and the
+    defaults stand. Kept on ``args`` for the decision desk."""
+    from . import role_models as RM
+    from .usage_ledger import Recorder
+
+    try:
+        overrides = RM.gather(getattr(args, "role_model", None), getattr(args, "models_config", None))
+    except (RM.RoleModelError, OSError, ValueError) as exc:
+        say(f"models: {exc}; every role keeps its default model")
+        overrides = {}
+    plan_model = getattr(args, "plan_model", None) or "sonnet"
+    chat_model = getattr(args, "chat_model", None) or "haiku"
+    split = []
+    if RM.resolve("goal_review", plan_model, chat_model, overrides) != RM.resolve(
+            "planner", plan_model, chat_model, overrides):
+        split.append("goal_review")
+    if RM.resolve("fact_guard", plan_model, chat_model, overrides) != chat_model:
+        split.append("fact_guard")
+    say(f"models: {RM.describe(plan_model, chat_model, overrides)}")
+    usage = Recorder(run_dir, tag)
+    args._role_overrides, args._usage = overrides, usage
+    return overrides, usage, tuple(split)
+
+
 def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tree_dir, game_log,
                      llm_tags, person, say, user=None):
     """The decision desk (decisions.py, #477): the five kinds set to llm are asked of the LLM at
@@ -953,7 +1004,9 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
         return None                       # every kind is the game's: nothing here runs
     from .responder import _parse_answer, default_session_factory
 
-    session = default_session_factory(args.chat_model, args.plan_model, say, tag=tag)(
+    session = default_session_factory(args.chat_model, args.plan_model, say, tag=tag,
+                                      role_models=getattr(args, "_role_overrides", None),
+                                      usage=getattr(args, "_usage", None))(
         "decide", responder._write_system("plan"), tree_dir, {}, None)
 
     def ask(prompt: str):
@@ -1068,11 +1121,14 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
     held = _clock_setup(args, tag, person, run_dir, user, say)
     front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
+    overrides, usage, split = _role_setup(args, tag, run_dir, say)
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
                           session_factory=default_session_factory(args.chat_model, args.plan_model, say,
-                                                                  tag=tag),
+                                                                  tag=tag, role_models=overrides,
+                                                                  usage=usage),
+                          split_roles=split,
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
                           clock_hold=held.plan, clock_tool=held.tool, clock_peek=held.peek,
@@ -1418,6 +1474,13 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
               "decides, and the LLM countries may set the speed.")
     elif command_dll is not None:
         print("The game clock is yours: the harness does not pause the game or change its speed.")
+    from . import role_models as RM
+
+    try:
+        role_models = RM.gather(getattr(args, "role_model", None), getattr(args, "models_config", None))
+    except (RM.RoleModelError, OSError, ValueError) as exc:
+        print(f"Cannot start: {exc}", file=sys.stderr)
+        return 1
     session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
                                    run_root=runs, model=args.model, instructions=told, briefs=briefs,
                                    new=args.new, spectate=args.spectate,
@@ -1430,6 +1493,7 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    clock_hold=args.clock_hold,
                                    command_route=getattr(args, "command_route", None),
                                    continue_save=getattr(args, "continue_save", None),
+                                   role_models=role_models,
                                    arm=getattr(args, "arm", None) or "llm")
     code = session.run()
     if args.pause_at_end:
@@ -1478,8 +1542,37 @@ def cmd_debrief(args: argparse.Namespace) -> int:
     if not (run / "session.json").exists() and not any(run.glob("*/baked_plan.json")):
         print(f"debrief: {run} is not a play-ai session folder (no session.json)", file=sys.stderr)
         return 1
-    path = debrief.run(run, model=args.model, cap_s=args.cap)
+    from . import role_models as RM
+
+    try:
+        model = RM.gather(getattr(args, "role_model", None),
+                          getattr(args, "models_config", None)).get("debrief", args.model)
+    except (RM.RoleModelError, OSError, ValueError) as exc:
+        print(f"debrief: {exc}", file=sys.stderr)
+        return 1
+    path = debrief.run(run, model=model, cap_s=args.cap)
     return 0 if path else 1
+
+
+def cmd_cost(args: argparse.Namespace) -> int:
+    """``cost <run>``: tokens and API-equivalent cost per role and per country (usage_ledger.py)."""
+    from . import usage_ledger
+
+    run = Path(args.run)
+    if not run.exists():
+        print(f"cost: {run} does not exist", file=sys.stderr)
+        return 1
+    rep = usage_ledger.report(run)
+    if args.json:
+        print(json.dumps({"run": str(run), "estimated": rep.estimated,
+                          "api_equivalent_usd": round(rep.usd(), 4),
+                          "lines": [{**{k: getattr(x, k) for k in (
+                              "tag", "role", "model", "turns", "input", "cache_read", "cache_write",
+                              "output", "estimated")}, "api_equivalent_usd": x.usd}
+                                    for x in rep.lines]}, indent=2))
+    else:
+        print(usage_ledger.text(rep, markdown=args.markdown))
+    return 0 if rep.lines else 1
 
 
 def cmd_production_ledger(args: argparse.Namespace) -> int:
@@ -2863,6 +2956,18 @@ def _run_options(p: argparse.ArgumentParser) -> None:
                        help=f"one country's {what} (repeatable)")
 
 
+def _role_model_args(parser) -> None:
+    """``--role-model ROLE=MODEL`` and ``--models-config FILE`` (role_models.py)."""
+    parser.add_argument("--role-model", dest="role_model", action="append", default=None,
+                        metavar="ROLE=MODEL",
+                        help="the model of one role: planner, goal_review, chat, quick, speak, "
+                             "decide, fact_guard, judge, debrief = haiku, sonnet, opus or a "
+                             "claude-... id; repeat it or separate with commas (default: "
+                             "--plan-model / --chat-model as before; HOI4_ROLE_MODELS)")
+    parser.add_argument("--models-config", dest="models_config", metavar="FILE",
+                        help="a JSON file of role: model ({\"role_models\": {...}}); --role-model wins")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hoi4-harness", description=__doc__)
     parser.add_argument("--version", action="version", version=__version__)
@@ -3188,6 +3293,7 @@ def build_parser() -> argparse.ArgumentParser:
                          help="only LLM countries play (--ai names them all)")
     play_ai.add_argument("--spectate", action="store_true",
                          help="also see what the LLM countries say to each other (Overheard)")
+    _role_model_args(play_ai)
     play_ai.add_argument("--chat-model", dest="chat_model", default="haiku",
                          help="the chat sessions' model (haiku)")
     play_ai.add_argument("--talk", choices=("quiet", "normal", "chatty"), default="normal",
@@ -3279,7 +3385,16 @@ def build_parser() -> argparse.ArgumentParser:
                            help="the session folder, e.g. runs/play-pol-vs-ger")
     debrief_p.add_argument("--model", default="sonnet", help="the plan model (sonnet)")
     debrief_p.add_argument("--cap", type=float, default=90.0, help="seconds to wait at most (90)")
+    _role_model_args(debrief_p)
     debrief_p.set_defaults(func=cmd_debrief)
+    cost_p = sub.add_parser(
+        "cost", help="tokens and API-equivalent cost per role and per country of a run (a play-ai "
+                     "session folder, one country's folder or a rehearsal folder); runs from "
+                     "before the usage ledger are estimated from their logs and marked so")
+    cost_p.add_argument("run", help="the run folder")
+    cost_p.add_argument("--markdown", action="store_true", help="a Markdown table (as in the debrief)")
+    cost_p.add_argument("--json", action="store_true", help="the figures as JSON")
+    cost_p.set_defaults(func=cmd_cost)
 
     ledger_p = sub.add_parser(
         "production-ledger", help="after a game: each production order, whether the lines took it, "
@@ -3327,6 +3442,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="how much the country says on its own (normal; play-ai --talk)")
     baked.add_argument("--plan-model", dest="plan_model", default="sonnet",
                        help="the background plan job's model (sonnet)")
+    _role_model_args(baked)
     baked.add_argument("--live-channel", dest="live_channel", action="store_true",
                        help="deliver always-rules through the live memory channel once the game "
                             "runs (Track 5); otherwise every order waits for the next launch")
@@ -3441,6 +3557,7 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("--max-tokens", dest="max_tokens", type=int, default=6000)
     rev.add_argument("--budget", type=int, default=0,
                      help="digest size in characters (default 60000, about 15k tokens)")
+    _role_model_args(rev)
     rev.set_defaults(func=cmd_review_run)
     rc = sub.add_parser(
         "run-check", help="after a run: find by script the patterns that lost earlier runs "

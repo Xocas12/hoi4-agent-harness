@@ -1,0 +1,12 @@
+{"id": 6, "ts": 1798191690.3957705, "date": "1939-09-22", "from": "person", "to": "GER", "text": "who holds minsk and how many divisions are there?"}
+{"id": 7, "ts": 1798191734.511011, "date": "1939-09-23", "from": "GER", "to": "person", "text": "I don't have a live reading of Minsk. The state data for it isn't in my view right now, so I can't say who holds it or how many divisions are there. I'd have to", "reply_to": 6}
+{"id": 9, "ts": 1798192422.1815045, "date": "1940-02-14", "from": "person", "to": "GER", "text": "who holds minsk and how many divisions are there?"}
+{"id": 10, "ts": 1798192425.9300504, "date": "1940-02-14", "from": "GER", "to": "person", "text": "I still can't give you a live answer on Minsk. The game isn't returning data for the states near it, so I don't know who holds it or how many divisions are ther", "reply_to": 9}
+{"id": 11, "ts": 1798193490.269159, "date": "1940-06-11", "from": "person", "to": "GER", "text": "is hessen lost?"}
+{"id": 12, "ts": 1798193492.4974902, "date": "1940-06-11", "from": "GER", "to": "person", "text": "I don't know. My view has no live reading on Hessen, so I can't say whether it has been lost or who holds it. I won't guess at it. What I can confirm: Germany d", "reply_to": 11}
+{"id": 22, "ts": 1798196393.5009012, "date": "1940-12-16", "from": "person", "to": "GER", "text": "who holds minsk and how many divisions are there?"}
+{"id": 23, "ts": 1798196399.5104744, "date": "1940-12-21", "from": "GER", "to": "person", "text": "Minsk is held by the Soviet Union (SOV), per the live reading as of 17 December 1940. I can't give you a division count: I have no units of my own or allied uni", "reply_to": 22}
+{"id": 24, "ts": 1798196682.954012, "date": "1941-01-07", "from": "person", "to": "GER", "text": "is hessen lost?"}
+{"id": 25, "ts": 1798196720.6237378, "date": "1941-01-07", "from": "GER", "to": "person", "text": "No, Hessen is not lost. My live reading shows it controlled by Germany (GER), with no enemy divisions in it. I have no divisions of my own there at the moment, ", "reply_to": 24}
+{"id": 30, "ts": 1798198340.8101556, "date": "1941-06-11", "from": "person", "to": "GER", "text": "who holds minsk and how many divisions are there?"}
+{"id": 31, "ts": 1798198349.1565468, "date": "1941-06-12", "from": "GER", "to": "person", "text": "Minsk is held by the Soviet Union (SOV), per the live reading as of 11 June 1941. I have no divisions there of my own or from allies, and I have no eyes on that", "reply_to": 30}
