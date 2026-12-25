@@ -1388,6 +1388,13 @@ def _alerts_of(c: Sources) -> list[str]:
         if gaps:
             out.append("equipment short in the field: "
                        + ", ".join(t for _, t in sorted(gaps, reverse=True)[:4]))
+    try:
+        # Event windows open now and events the tooltips announced (parity 2c, event_steer).
+        from . import event_steer
+
+        out += event_steer.alert_lines(c)
+    except Exception as exc:  # noqa: BLE001 - the event lines must never cost the strip
+        c.notes.append(f"event alerts: {type(exc).__name__}: {exc}")
     research = c.view("research") or {}
     if research.get("idle_slots"):
         out.append(f"{research['idle_slots']} research slot(s) idle")
@@ -2711,6 +2718,10 @@ class WorldFile:
                 stamp = f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
                 self.log_date_any = max(self.log_date_any, stamp)
         del self._log_lines[:-LOG_KEPT]
+        if seen:
+            from . import event_steer
+
+            event_steer.windows(self.me).feed(lines, self.index)     # the alerts' event windows
         return self.refresh() if seen else None
 
     def _draw_maps(self) -> None:

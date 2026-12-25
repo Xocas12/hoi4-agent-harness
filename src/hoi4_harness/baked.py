@@ -432,6 +432,9 @@ class Delivery:
         if isinstance(found, live_routes.Hidden):
             why = f"{name} has no live route: {found.reason}"
             return self._done(order, self._plan(name, why), why)
+        args = (order or {}).get("arguments") or {}
+        if name == EVENT_ORDER and isinstance(args.get("events"), dict):
+            return self._deliver_events(order, rule)
         if self.queue is not None:
             return self._enqueue(order, rule)
         why = self.why_not_live()
@@ -445,6 +448,42 @@ class Delivery:
             result = memchannel.NotReady(f"{type(exc).__name__}: {exc}")
         out, why, _final = self._outcome(name, result, order)
         return self._done(order, out, why)
+
+    def _deliver_events(self, order: dict, rule: str | None) -> Delivered:
+        """``answer_events`` live (parity 2c): one ``steer_patch.want`` post per option of each
+        event answered (event_steer.live_orders), each through the normal path (queue, ack,
+        fallback). An answer that cannot go live (the weights are not installed, a hidden event,
+        an option without a weight) stays a plan order, with the reason."""
+        from . import event_steer
+
+        name = EVENT_ORDER
+        try:
+            posts, notes = event_steer.live_orders(order, self.index, self.tag)
+        except event_steer.LiveRefused as exc:
+            return self._done(order, self._plan(name, str(exc)), str(exc))
+        start = len(self.history)
+        results = [self.deliver(post, rule) for post in posts]
+        if any(r.channel == "plan" for r in results):
+            why = next((row.get("why") for row in self.history[start:]
+                        if row.get("channel") == "plan" and row.get("why")), "it was not delivered")
+            if any(r.channel != "plan" for r in results):
+                why += (" (its other option weights were set live or are queued: repeat the order, "
+                        "or answer 0 to clear them)")
+            return self._done(order, self._plan(name, why), why)
+        note = f" ({'; '.join(notes)})" if notes else ""
+        queued = [r for r in results if r.channel == "queued"]
+        if queued:
+            out = Delivered("queued", True, text=f"{name} queued: goes live when the channel is ready "
+                                                 f"({len(posts)} option weights){note}",
+                            item=queued[-1].item)
+        else:
+            pending = any(r.pending for r in results)
+            out = Delivered("live", all(r.ok for r in results), pending=pending,
+                            text=f"{name} delivered live: the game's AI will take the option you "
+                                 f"chose when the window opens ({len(posts)} option weights set; "
+                                 f"spent when the event is answered){note}")
+        event_steer.record_answer(self.tag, order, self.index)
+        return self._done(order, out, "")
 
     # --- the queue (#349) ----------------------------------------------------------------------
 
@@ -1133,6 +1172,8 @@ def _event_order(action: dict, events: dict, answers: dict[str, int]) -> list[st
         event = events.get(str(ident))
         if event is None:
             raise PlanError(f"{EVENT_ORDER}: there is no country or news event {ident!r}")
+        if str(choice).strip().lower() in event_steer.CLEAR_WORDS:
+            continue                    # the game's AI answers it (a live answer withdrawn)
         n = event_steer.resolve(event, choice)
         if n is None:
             raise PlanError(f"{EVENT_ORDER}: {ident} has no option {choice!r} (it has "
