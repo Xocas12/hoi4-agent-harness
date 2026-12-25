@@ -1144,6 +1144,10 @@ NOT_FAITHFUL: tuple[tuple[str, str], ...] = (
     ("Declaring war without a justified goal", "a player needs the goal first: diplomacy_act "
      "action=justify_war_goal, then set_ai_directive prepare_war or declare_war."),
     ("Reading stability's breakdown", "no variable or trigger in 1.20 gives it."),
+    ("Army motorization button", "a UI-only order-group setting; no effect sets it. A command "
+     "route is designed (docs/llm-control-design.md) but not built."),
+    ("Supply-node motorization priority", "a UI-only per-hub setting; no effect sets it. A command "
+     "route is designed (docs/llm-control-design.md) but not built."),
 )
 
 
