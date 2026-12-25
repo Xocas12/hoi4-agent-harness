@@ -168,3 +168,11 @@ def test_511_the_live_op_and_the_levers_no_longer_offer_propaganda(tmp_path):
     spec = espionage.hooks.ORDERS["spy_mission"]
     described = re.search(r"on a mission \(([^)]*)\)", spec.description).group(1)
     assert "propaganda" not in described
+
+
+def test_511_the_game_dirs_enum_is_read_not_assumed(tmp_path):
+    # a game dir whose enum differs from 1.20's: the harness must follow the file
+    index = _playset(tmp_path, "build_intel_network\n\tpropaganda")
+    assert espionage.catalog(index).strategy_missions == ("build_intel_network", "propaganda")
+    with pytest.raises(baked.PlanError, match="script_enum_operative_mission_type"):
+        _order(index, {"mission": "counter_intelligence"}, "SOV")
