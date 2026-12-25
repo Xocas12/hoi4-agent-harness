@@ -36,16 +36,17 @@ hoi4-harness play-ai --me GER --ai SOV --start 1936
 It backs up your game settings, adds the mod to your playset after your own mods, lets SOV
 write its plan (a few minutes) and starts the game with the chat panel. Pick the 1936
 bookmark and Germany, and leave Ironman off. When you quit the game, your settings are
-restored. Run the same command again and click Continue in the game to continue
-the session, or add `--new` for a fresh game.
+restored. To continue, run the same command again and click Continue in
+the game; add `--new` for a fresh game.
 
 `hoi4-harness play --turns 20` runs the agent loop against a mock game with a scripted
 model. It needs no game and no account.
 
 ## Status
 
-The live path, including the memory channel and the steered weights, passes its tests but has
-mostly not yet been verified in a real game. See [docs/roadmap.md](docs/roadmap.md).
+The memory channel has carried orders into a real game (rehearsal 5, #349). Most order kinds
+added since, and the steered weights, pass their tests but have not yet been checked in one.
+See [docs/roadmap.md](docs/roadmap.md).
 
 ## Docs
 
