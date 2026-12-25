@@ -307,7 +307,8 @@ def test_413_the_static_tables_are_the_installs(install):
     cat = espionage.catalog(install)
     assert espionage.LIVE_OPERATIONS == tuple(sorted(cat.operations))
     assert espionage.LIVE_UPGRADES == tuple(sorted(cat.upgrades))
-    assert espionage.LIVE_MISSIONS == tuple(sorted(m for m, k in cat.missions.items() if k))
+    assert espionage.LIVE_MISSIONS == tuple(sorted(m for m, k in cat.missions.items()
+                                                   if k and m in cat.strategy_missions))
     assert {u: cat.upgrades[u].branch for u in espionage.LIVE_UPGRADES} == espionage._UPGRADE_BRANCH
 
 
