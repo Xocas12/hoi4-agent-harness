@@ -12,8 +12,10 @@ Two things keep that from happening again, and this module is where both are ask
   a save of the country (:func:`placement`): the theatre is one of the country's ``theatre``
   blocks with ``type=67``, and each division is a ``member={ unit=... }`` of an ``orders_group``
   nested in that theatre. A division of another theatre is refused here, because for a country
-  no human plays the engine's check skips that test (0x749210) and would execute the post. No
-  handle of another class can be named: there is no argument that takes one.
+  no human plays the engine's check skips that test (0x749210) and would execute the post.
+  There is no argument that takes an army where the theatre goes, and a member whose handle
+  has the theatre's type or its own army's is refused; that a member's type is a division's
+  is otherwise the save's word.
 * **The engine's class tests are on.** :func:`post` asks the DLL first
   (``CommandChannel.class_tests_on``: a state read acked ``check=wrapper``) and posts nothing
   otherwise. The recipe carries ``FLAG_CLASS_TESTS``, so the DLL refuses it by name if the check
@@ -21,7 +23,7 @@ Two things keep that from happening again, and this module is where both are ask
   ``check=wrapper``.
 
 The layout is ``static``: :func:`post` builds it only when the caller passes ``unproven=True``.
-Rehearsal 10 is where it is posted for the first time (#537's rig steps).
+Rehearsal 10 (#571) is where it is to be posted for the first time (#537's rig steps).
 """
 
 from __future__ import annotations
@@ -80,7 +82,9 @@ def theatres(text: str, tag: str) -> list[Theatre]:
     if not text.startswith("HOI4txt"):
         raise OrderGroupError("the save is not a text save")
     countries = re.search(r"(?m)^countries=\{", text)
-    own = save.find(text, tag.upper(), 1, countries.end()) if countries else None
+    # inside the countries block only: the same tag is a key elsewhere in a save
+    end = save.close(text, countries.end() - 1) if countries else 0
+    own = save.find(text, tag.upper(), 1, countries.end(), end) if countries else None
     if own is None:
         raise OrderGroupError(f"the save has no country {tag.upper()}")
     span = save.find(text, "theatres", 2, own[0], own[1])
@@ -112,6 +116,8 @@ def placement(text: str, tag: str, theatre: int, divisions: list[int]) -> dict:
     division is named twice, or there are none or too many for one post."""
     if not divisions:
         raise OrderGroupError("no division named")
+    if not all(type(d) is int for d in (theatre, *divisions)):
+        raise OrderGroupError("the theatre and the divisions are named by their ids, as whole numbers")
     if len(set(divisions)) != len(divisions):
         raise OrderGroupError("a division is named twice")
     if len(divisions) > MAX_DIVISIONS:
@@ -132,7 +138,14 @@ def placement(text: str, tag: str, theatre: int, divisions: list[int]) -> dict:
             raise OrderGroupError(
                 f"division {division} is in theatre {other}, not {theatre}" if other is not None
                 else f"division {division} is in no army of {tag.upper()} in the save")
-        units.append(next(u for u in army.divisions if u[1] == division))
+        if sum(1 for t in found if t.army_of(division) is not None) != 1 or sum(
+                1 for a in here[0].armies for u in a.divisions if u[1] == division) != 1:
+            raise OrderGroupError(f"division {division} is in the save more than once")
+        unit = next(u for u in army.divisions if u[1] == division)
+        if unit[0] in (THEATRE_TYPE, army.type):
+            raise OrderGroupError(f"division {division} has type {unit[0]} in the save, which is "
+                                  "a theatre's or an army's")
+        units.append(unit)
     return {"theatre_type": here[0].type, "theatre_id": here[0].id,
             "unit_type": [u[0] for u in units], "unit_id": [u[1] for u in units]}
 
@@ -142,9 +155,9 @@ def post(channel, text: str, tag: str, theatre: int, divisions: list[int], *,
     """Post the command for what :func:`placement` reads from the save, and return its ack.
     OrderGroupError, with nothing posted, when the save does not carry it, the layout is not
     confirmed and ``unproven`` was not passed, or the DLL does not answer that its validity check
-    goes through the engine's wrapper. An ack that was not checked through the wrapper (a DLL
-    that does not know the flag) raises too: the post was made, and the caller must know it was
-    not guarded."""
+    goes through the engine's wrapper. An ack that names another check than the wrapper raises
+    too: the post was made, and the caller must know it was not guarded. A DLL that does not
+    take recipe v4 is ``cmdchannel.NotReady`` from the channel, with nothing sent."""
     values = placement(text, tag, theatre, divisions)
     if not cmdchannel.confirmed(COMMAND, layouts=layouts) and not unproven:
         raise OrderGroupError(f"{COMMAND}'s layout is not confirmed in the rig (#537)")

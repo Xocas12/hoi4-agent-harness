@@ -91,6 +91,9 @@ int main(int argc, char **argv) {
     t_main = 1;
     t_send_as(RECIPE3_MAGIC, 6, need, 1);
     CHECK(g_made == 3 && g_posts == 2);
+    /* 7: a flag bit this build does not know is malformed too, under v4's magic: never ignored */
+    t_send_as(RECIPE4_MAGIC, 7, FLAG_FACTORY | 0x4000, 1);
+    CHECK(g_made == 3 && g_posts == 2);
     fclose(g_log);
     printf("ok %d\n", g_checks);
     return 0;

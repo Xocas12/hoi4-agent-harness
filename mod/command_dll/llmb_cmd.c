@@ -143,6 +143,9 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
  * way, so a DLL built before those flags refuses it as malformed instead of ignoring them. */
 #define RECIPE4_MAGIC 0x344d4c4cu   /* "LLM4" */
 #define V4_FLAGS (~0x1fu)
+/* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
+ * ignored, whatever the magic. */
+#define KNOWN_FLAGS 0x3fu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -369,7 +372,8 @@ static void post_command(cmd_t *c) {
              r->seq, r->ctor_rva, paused, speed);
         return;
     }
-    if (c->wire == 0 || ((r->flags & V4_FLAGS) && c->wire != 4) || r->argc > c->max_args
+    if (c->wire == 0 || ((r->flags & V4_FLAGS) && c->wire != 4) || (r->flags & ~KNOWN_FLAGS)
+        || r->argc > c->max_args
         || r->size < 0x28 || r->size > 0x1000
         || r->ctor_rva < g_text_lo || r->ctor_rva >= g_text_hi) {
         logf("LLMB|v5|dll|refused|seq=%u|malformed recipe (magic 0x%x ctor 0x%x size %u argc %u)",

@@ -72,6 +72,18 @@ def test_537_a_theatre_of_another_type_or_a_save_that_cannot_be_read_is_refused(
         ordergroup.placement("HOI4bin" + _save()[7:], "HAI", 1, [276])
     with pytest.raises(ordergroup.OrderGroupError, match="no country GER"):
         ordergroup.placement(_save(), "GER", 1, [276])
+    # the tag as a key outside the countries block is not the country
+    stray = _save().replace("\tHAI={", "\tXXX={", 1) + "other={\n\tHAI={\n\t\ttheatres={\n" \
+        "\t\t\ttheatre={\n\t\t\t\tid={ id=1 type=67 }\n\t\t\t}\n\t\t}\n\t}\n}\n"
+    with pytest.raises(ordergroup.OrderGroupError, match="no country HAI"):
+        ordergroup.placement(stray, "HAI", 1, [276])
+    # a member with an army's or a theatre's handle type, a division listed twice, an id as text
+    with pytest.raises(ordergroup.OrderGroupError, match="division 277 has type 53"):
+        ordergroup.placement(_save().replace("id=277 type=51", "id=277 type=53"), "HAI", 1, [277])
+    with pytest.raises(ordergroup.OrderGroupError, match="division 300 is in the save more than once"):
+        ordergroup.placement(_save().replace("id=277 type=51", "id=300 type=51"), "HAI", 1, [300])
+    with pytest.raises(ordergroup.OrderGroupError, match="whole numbers"):
+        ordergroup.placement(_save(), "HAI", 1, ["276"])
     with pytest.raises(ordergroup.OrderGroupError, match="no theatres"):
         ordergroup.placement(_save().replace("\t\ttheatres={", "\t\tfronts={", 1), "HAI", 1, [276])
 
@@ -251,7 +263,7 @@ def test_537_the_dll_does_not_build_a_flagged_command_off_the_wrapper_path(tmp_p
     assert made.returncode == 0, made.stderr
     run = subprocess.run([str(exe), str(tmp_path / "acks.log")], capture_output=True, text=True,
                          timeout=60)
-    assert run.returncode == 0 and run.stdout.strip() == "ok 6", run.stdout + run.stderr
+    assert run.returncode == 0 and run.stdout.strip() == "ok 7", run.stdout + run.stderr
     acks = [cmdchannel.parse_ack(line) for line in (tmp_path / "acks.log").read_text().splitlines()]
     assert [(a.seq, a.posted, a.guard, a.check, a.refused) for a in acks[:5]] == [
         (1, False, True, "wrapper", ""),
@@ -259,4 +271,5 @@ def test_537_the_dll_does_not_build_a_flagged_command_off_the_wrapper_path(tmp_p
         (3, False, False, "", "class tests are off on this thread"),
         (4, False, False, "", "class tests are off on this thread"),
         (5, True, False, "raw", "")]
-    assert "refused|seq=6|malformed recipe" in (tmp_path / "acks.log").read_text().splitlines()[5]
+    tail = (tmp_path / "acks.log").read_text().splitlines()[5:]
+    assert "refused|seq=6|malformed recipe" in tail[0] and "refused|seq=7|malformed recipe" in tail[1]

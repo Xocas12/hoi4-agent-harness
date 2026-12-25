@@ -310,12 +310,13 @@ and three things stand between it and a post. None of them has been run against 
    `theatre` blocks with `type=67`; each division is a `member={ unit=... }` of an
    `orders_group` nested in that theatre. A division of another theatre is refused there,
    because the engine does not test it for a country no human plays (0x749210, above). There is
-   no argument that could name an army where the theatre goes.
+   no argument that could name an army where the theatre goes; a member whose handle has the
+   theatre's type or its army's is refused, and beyond that a member's type is the save's word.
 
 `ordergroup.post(channel, save_text, tag, theatre, divisions, unproven=True)` is the whole
-interface; without `unproven=True` it refuses a layout that is not `confirmed`. Rehearsal 10 has
-the rig steps of #537 in the order the guard needs (first a state read and a valid post acked
-`check=wrapper`, then the handles that resolve to nothing, then the real post).
+interface; without `unproven=True` it refuses a layout that is not `confirmed`. The rig steps
+of #537 are to go into rehearsal 10 (#571) in the order the guard needs: first a state read and
+a valid post acked `check=wrapper`, then the handles that resolve to nothing, then the real post.
 
 ## The DLL's guard (#542)
 
