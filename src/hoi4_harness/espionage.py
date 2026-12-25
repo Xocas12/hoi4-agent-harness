@@ -132,6 +132,10 @@ class Catalog:
     upgrades: dict[str, Upgrade] = field(default_factory=dict)
     #: mission -> the target kinds its AI scorer names (empty: the AI ignores the mission).
     missions: dict[str, list[str]] = field(default_factory=dict)
+    #: The ids an ``operative_mission`` ai_strategy takes: the playset's
+    #: ``script_enum_operative_mission_type`` (common/script_enums.txt), or 1.20's when it could
+    #: not be read (#511).
+    strategy_missions: tuple[str, ...] = field(default_factory=lambda: STRATEGY_MISSIONS)
 
 
 def _int(value: str | None) -> int | None:
@@ -160,12 +164,41 @@ def _docs(index, folder: str):
             continue
 
 
+#: 1.20's ``script_enum_operative_mission_type`` (common/script_enums.txt lines 1-7): the only ids
+#: the ``mission`` of an ``operative_mission`` ai_strategy takes. propaganda, boost_ideology and
+#: diplomatic_pressure have AI scorers but are not in it, and the game logs "propaganda not in
+#: script_enum_operative_mission_type" for every block that names one (rehearsal 8, #511).
+STRATEGY_MISSIONS = ("build_intel_network", "counter_intelligence", "quiet_network",
+                     "root_out_resistance", "control_trade")
+_MISSION_ENUM = re.compile(r"\bscript_enum_operative_mission_type\s*=\s*\{([^{}]*)\}")
+
+
+def strategy_missions(index) -> tuple[str, ...]:
+    """The playset's ``script_enum_operative_mission_type``, in its order; 1.20's when the
+    playset's common/script_enums.txt cannot be read or does not define it."""
+    found: tuple[str, ...] = ()
+    if index is not None and hasattr(index, "playset"):
+        playset = index.playset
+        roots = [getattr(playset, "game_dir", None)] + [getattr(m, "path", None)
+                                                         for m in getattr(playset, "mods", ())]
+        # the file a later mod gives replaces the earlier one, as the game loads it
+        for path in [Path(r) / "common" / "script_enums.txt" for r in roots if r]:
+            try:
+                text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                continue
+            m = _MISSION_ENUM.search(re.sub(r"#[^\n]*", "", text))
+            if m:
+                found = tuple(re.findall(r"[A-Za-z0-9_]+", m.group(1)))
+    return found or STRATEGY_MISSIONS
+
+
 def catalog(index) -> Catalog:
     """Operations, agency upgrades and the AI's mission scorers of the playset (cached on the index)."""
     cached = getattr(index, "_espionage_catalog", None)
     if cached is not None:
         return cached
-    out = Catalog()
+    out = Catalog(strategy_missions=strategy_missions(index))
     for text, doc in _docs(index, "common/operations"):
         for ident, a, b in _children(doc, -1, len(text)):
             out.operations[ident] = Operation(
@@ -264,7 +297,8 @@ def _mission(args: dict, tag: str, index) -> Steer:
     mission = str(args.get("mission") or "")
     if not _ID.match(mission):
         raise hooks.OrderError(f"{mission!r} is not a mission id")
-    known = catalog(index).missions
+    cat = catalog(index)
+    known = cat.missions
     if known and mission not in known:
         raise hooks.OrderError(f"{mission!r} is not an operative mission of this playset; one of "
                                + ", ".join(sorted(known)))
@@ -274,6 +308,8 @@ def _mission(args: dict, tag: str, index) -> Steer:
             f"operative_mission_{mission}_scorer) names no target, and 'a scorer has to yield a target "
             "or the mission will be ignored'. Operatives you have may still run it if the game's AI "
             "picks it; no order can make it")
+    if mission not in cat.strategy_missions:
+        raise hooks.OrderError(_not_steerable(mission, cat))
     self_only = bool(known.get(mission)) and set(known[mission]) <= {"this"}
     if self_only:
         if str(args.get("target") or tag).upper() != tag:
@@ -289,6 +325,13 @@ def _mission(args: dict, tag: str, index) -> Steer:
     strategy = (f"type = operative_mission mission = {mission} value = {value} "
                 f"mission_target = {target}{_places('state', states)}")
     return Steer("mission", _key("mission", {**args, "target": target}, tag), level, [strategy])
+
+
+def _not_steerable(mission: str, cat: Catalog) -> str:
+    return (f"no order can make the game's AI run {mission}: an operative_mission ai_strategy only "
+            "takes the ids of script_enum_operative_mission_type (common/script_enums.txt: "
+            + ", ".join(cat.strategy_missions) + f"), and the game rejects {mission}. Operatives "
+            "may still run it if the game's AI picks it on its own")
 
 
 def _operation(args: dict, tag: str, index) -> Steer:
@@ -399,11 +442,12 @@ def _register(name: str, description: str, parameters: dict) -> None:
 
 
 _register("spy_mission",
-          "Send operatives on a mission (build_intel_network, counter_intelligence, propaganda, "
-          "root_out_resistance...) against a country, optionally in given states (not while the game runs). "
+          "Send operatives on a mission (build_intel_network, counter_intelligence, "
+          "root_out_resistance) against a country, optionally in given states (not while the game runs). "
           "Your agency's AI "
           "assigns its free operatives by the game's rules; the mission costs what it costs a player "
-          "(an operative's time, and the risk). Missions the game's AI never runs are refused. The AI "
+          "(an operative's time, and the risk). Missions the game's AI never runs, and missions no "
+          "ai_strategy can name (propaganda, boost_ideology, diplomatic_pressure), are refused. The AI "
           "only weighs the targets the mission's scorer names (intelligence_agency id=missions), "
           "so a target outside them is ignored.",
           {"type": "object", "properties": {"mission": {"type": "string"}, "target": _TARGET,
@@ -518,10 +562,12 @@ def _live_branch(tag: str, args: dict) -> str:
 # rows of LIVE_MISSIONS, LIVE_OPERATIONS and LIVE_UPGRADES; target is the 1-based row of the
 # install's live target table ``ai.targets`` (live_targets).
 
-#: The missions the game's AI runs in 1.20: their scorers (common/scorers/country) name targets.
-#: quiet_network, boost_ideology, control_trade and diplomatic_pressure name none, and "a scorer
-#: has to yield a target or the mission will be ignored", so no order can make them (_mission).
-LIVE_MISSIONS = ("build_intel_network", "counter_intelligence", "propaganda", "root_out_resistance")
+#: The missions an order can steer in 1.20: their scorers (common/scorers/country) name targets
+#: AND an operative_mission ai_strategy may name them (STRATEGY_MISSIONS). quiet_network,
+#: boost_ideology, control_trade and diplomatic_pressure name no target, and "a scorer has to yield
+#: a target or the mission will be ignored"; propaganda names targets but is not in
+#: script_enum_operative_mission_type, so the game rejects the block (#511). No order makes them.
+LIVE_MISSIONS = ("build_intel_network", "counter_intelligence", "root_out_resistance")
 #: Missions whose scorer names only the country itself (target "this").
 SELF_MISSIONS = ("root_out_resistance",)
 #: Missions that also target the country itself (counter_intelligence: faction members, subjects,
@@ -686,6 +732,8 @@ def live_strategy_file(index, tag: str) -> str:
     for level in LEVELS:
         for m_row, mission in enumerate(LIVE_MISSIONS, 1):
             if cat.missions and not cat.missions.get(mission):
+                continue
+            if mission not in cat.strategy_missions:
                 continue
             value = VALUES["mission"][level]
             for t_row, target in [(0, tag)] + list(enumerate(targets, 1)):
@@ -1166,10 +1214,17 @@ def _upgrades(index, pic: Picture | None) -> dict:
 
 def _missions(index) -> dict:
     cat = catalog(index)
+
+    def why(mission: str, kinds: list[str]) -> str:
+        if not kinds:
+            return "the game's AI never runs it (its scorer names no target)"
+        if mission not in cat.strategy_missions:
+            return ("no order can steer it: spy_mission refuses it (not in "
+                    "script_enum_operative_mission_type, so no ai_strategy can name it)")
+        return "the AI considers: " + ", ".join(kinds)
+
     return {"view": "intelligence_agency",
-            "missions": {m: ("the AI considers: " + ", ".join(k) if k else
-                             "the game's AI never runs it (its scorer names no target)")
-                         for m, k in sorted(cat.missions.items())}}
+            "missions": {m: why(m, k) for m, k in sorted(cat.missions.items())}}
 
 
 @hooks.view("intelligence_agency",
