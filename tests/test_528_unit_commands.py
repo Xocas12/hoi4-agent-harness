@@ -38,6 +38,25 @@ BUILDS = {
 
 #: The ones that need the v3 DLL; the rest fit v2 and the DLL already in the rig.
 V3 = {"CMoveCommand", "COrderGroupCommand", "COrderAssignCommand", "CMassMoveCommand"}
+#: What the rig said of each (2026-12-25): posted and read back, crashed the game, or not posted.
+RIG = {"CStrategicRedeploymentCommand": "confirmed", "CMoveCommand": "confirmed",
+       "COrderGroupCommand": "unsafe"}
+
+
+def _as_read():
+    """The layouts as the disassembly gave them, before the rig: every #528 entry ``static``. The
+    marshalling tests build from these, so the bytes stay pinned whatever the rig says later."""
+    lay = copy.deepcopy(cmdchannel.load_layouts())
+    for name in BUILDS:
+        lay["commands"][name]["status"] = "static"
+    return lay
+
+
+STATIC = _as_read()
+
+
+def _group_recipe(**values):
+    return cmdchannel.recipe_for("COrderGroupCommand", layouts=STATIC, allow_static=True, **values)
 
 
 class _Transport:
@@ -97,11 +116,32 @@ def _entries(message: bytes) -> list[tuple[int, int, int]]:
 def test_528_every_new_layout_builds_a_recipe_from_save_handles():
     lay = cmdchannel.load_layouts()
     for name, values in BUILDS.items():
-        assert lay["commands"][name]["status"] == "static", name     # none is rig-proven yet
-        r = cmdchannel.recipe_for(name, allow_static=True, **values)
+        assert lay["commands"][name]["status"] == RIG.get(name, "static"), name
+        r = cmdchannel.recipe_for(name, layouts=STATIC, allow_static=True, **values)
         assert r.wire == (3 if name in V3 else 2) and len(r.pack(1)) == (256 if name in V3 else 128), name
         with pytest.raises(ValueError, match="not confirmed"):       # negative: static is refused
-            cmdchannel.recipe_for(name, **values)
+            cmdchannel.recipe_for(name, layouts=STATIC, **values)
+        if RIG.get(name) == "confirmed":                             # the rig's word: no flag needed
+            assert cmdchannel.recipe_for(name, **values).pack(1) == r.pack(1), name
+        elif name not in RIG:
+            with pytest.raises(ValueError, match="not confirmed"):
+                cmdchannel.recipe_for(name, **values)
+
+
+def test_528_a_layout_that_crashed_the_game_is_refused_whoever_asks():
+    """COrderGroupCommand took the rig's game down (access violation inside its own validity
+    check): no flag builds it until the cause is found and the entry goes back to static."""
+    values = BUILDS["COrderGroupCommand"]
+    assert cmdchannel.load_layouts()["commands"]["COrderGroupCommand"]["status"] == "unsafe"
+    for allow in (False, True):
+        with pytest.raises(ValueError, match="unsafe: posting it crashed the game"):
+            cmdchannel.recipe_for("COrderGroupCommand", allow_static=allow, **values)
+    assert not cmdchannel.confirmed("COrderGroupCommand")
+    # negative: the same values build once the entry is static again, so it is the status that refuses
+    assert _group_recipe(**values).wire == 3
+    for name, cmd in cmdchannel.load_layouts()["commands"].items():
+        if cmd["status"] != "static":
+            assert "rig" in cmd["evidence"].lower(), name
 
 
 def test_528_a_unit_is_a_blob_with_its_type_and_id_at_0x18():
@@ -116,7 +156,7 @@ def test_528_a_recipe_that_fits_v2_is_still_sent_as_v2():
     """The DLL in the rig was built before v3: everything it could take must reach it unchanged."""
     lay = cmdchannel.load_layouts()
     for name, cmd in lay["commands"].items():
-        if cmd["status"] != "confirmed":
+        if cmd["status"] != "confirmed" or name in V3:
             continue
         values = {f: 1 for a in cmd["args"] if a["kind"] == "blob" for f in a["fields"]}
         values |= {a["name"]: 1 for a in cmd["args"] if a["kind"] == "imm"}
@@ -155,11 +195,11 @@ def test_528_negative_a_missing_value_names_itself():
     with pytest.raises(ValueError, match="unit_type"):
         cmdchannel.recipe_for("CMoveCommand", allow_static=True, unit_id=1, province=1)
     with pytest.raises(ValueError, match="group_id"):
-        cmdchannel.recipe_for("COrderGroupCommand", allow_static=True, group_type=53, **UNIT)
+        _group_recipe(group_type=53, **UNIT)
 
 
 def test_528_factory_appends_carry_handles_and_provinces():
-    r = cmdchannel.recipe_for("COrderGroupCommand", allow_static=True, **BUILDS["COrderGroupCommand"])
+    r = _group_recipe(**BUILDS["COrderGroupCommand"])
     assert r.wire == 3 and r.flags == cmdchannel.FLAG_FACTORY and r.ctor_rva == 0x18D8430
     assert _entries(r.pack(1)) == [
         (0x28, 1, 0), (0x48, 4, 53), (0x4C, 4, 42),
@@ -180,7 +220,7 @@ def test_528_negative_appends_are_bounded():
     with pytest.raises(ValueError, match="at most"):               # eight handles are 16 entries
         Recipe.from_factory(1, 0x60, {}, appends=tuple((0x30, 8, i) for i in range(8)))
     with pytest.raises(ValueError, match="same number"):
-        cmdchannel.recipe_for("COrderGroupCommand", allow_static=True, group_type=53, group_id=42,
+        _group_recipe(group_type=53, group_id=42,
                               unit_type=[51, 51], unit_id=[1])
 
 
@@ -239,7 +279,7 @@ def test_528_the_dll_decodes_both_recipes_and_appends_through_the_arrays_allocat
         "#define LLMB_SINK_VTABLE_OFFSET 0x88u\n#define LLMB_VALID_VTABLE_OFFSET 0x48u\n", encoding="utf-8")
     v2 = cmdchannel.recipe_for("CStrategicRedeploymentCommand", allow_static=True, **UNIT, province=2493)
     v3 = cmdchannel.recipe_for("CMoveCommand", allow_static=True, **UNIT, province=2493)
-    fac = cmdchannel.recipe_for("COrderGroupCommand", allow_static=True, **BUILDS["COrderGroupCommand"])
+    fac = _group_recipe(**BUILDS["COrderGroupCommand"])
     path = Recipe.from_factory(0x2000, 0x60, {0x58: (4, 3)},
                                appends=tuple((0x28, 4, 100 + i) for i in range(9)))
     old = Recipe.from_factory(0x2000, 0x60, {0x58: (4, 3)})        # v2 factory: writes only

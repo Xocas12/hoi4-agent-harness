@@ -290,6 +290,7 @@ def from_order(order: dict) -> UnitOrder:
 
 
 def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
+                  layouts: dict | None = None,
                   sleep: Callable[[float], None] = time.sleep,
                   clock: Callable[[], float] = time.monotonic) -> Callable[[dict], object]:
     """The command route of the ``fronts`` kind: ``route(order) -> baked.Delivered`` over a
@@ -315,10 +316,10 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
         note = ""
         try:
             unit = from_order(order)
-            built = recipe(unit, allow_static=allow_static)
+            built = recipe(unit, allow_static=allow_static, layouts=layouts)
             if built.wire > cmdchannel.recipe_version(channel.transport) and unit.kind == MOVE:
                 built = recipe(UnitOrder(unit.division, unit.province, REDEPLOY),
-                               allow_static=allow_static)
+                               allow_static=allow_static, layouts=layouts)
                 note = " (as a strategic redeployment: the injected DLL takes recipe v2)"
             seq = channel.post(built)
         except (ValueError, cmdchannel.NotReady) as exc:
