@@ -14,6 +14,16 @@ from hoi4_harness import mb_ops, modgen
 from hoi4_harness.fakememgame import MOD, Country, FakeMemory, ScriptVM
 from hoi4_harness.modcontext.script import parse
 
+
+@pytest.fixture(scope="module", autouse=True)
+def _per_id_tree():
+    """This file walks the per-state tree; the scope form (on by default, #456) has its own walk
+    in test_456_scope_args.py."""
+    mp = pytest.MonkeyPatch()
+    mp.setenv(mb_ops.SCOPE_ARGS_ENV, "0")
+    yield
+    mp.undo()
+
 INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
 PLAN = {"rules": [{"id": "opening", "do": [
     {"name": "production_target", "arguments": {"equipment": "infantry_equipment_1", "factories": 45}}]}]}
