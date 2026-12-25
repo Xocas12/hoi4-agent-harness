@@ -3049,15 +3049,17 @@ class Responder:
         """One planning turn. The game clock is held from here until its orders are applied
         (#481), when this session may hold it (``clock_hold``)."""
         hold = self.clock_hold
-        if hold is None:
-            return self._plan_job(job)
-        if hold.mark_fn is None:
-            hold.mark_fn = self.mark
-        hold.begin("; ".join(job.reasons[:2])[:160])
-        try:
-            return self._plan_job(job)
-        finally:
-            hold.end()
+        # the model slot (#576) first: a country queued behind others waits with the game running
+        with self._slot("plan"):
+            if hold is None:
+                return self._plan_job(job)
+            if hold.mark_fn is None:
+                hold.mark_fn = self.mark
+            hold.begin("; ".join(job.reasons[:2])[:160])
+            try:
+                return self._plan_job(job)
+            finally:
+                hold.end()
 
     def _plan_job(self, job: Job) -> TurnResult:
         result = TurnResult()
@@ -3102,8 +3104,7 @@ class Responder:
                              if self.person and "person" not in job.reply_to else
                              "; a line to the person only answers what they asked for this turn."
                              if self.person else "."))
-                with self._slot("plan"):
-                    reply = self.plan_session.ask(prompt, images, deadline_s=self.plan_deadline_s)
+                reply = self.plan_session.ask(prompt, images, deadline_s=self.plan_deadline_s)
         except BaseException:
             self._tier_after("plan", None, failed=True)
             raise

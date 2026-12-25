@@ -13,10 +13,13 @@ here:
   processes in ``cmd-rate.json``. A post over the limit waits up to ``wait_s``; then it is held
   back (cmdchannel.NotReady), so the caller stays on the route it had (the mod's).
 * **Model concurrency** (:class:`ModelSlots`): the background model turns of every LLM country
-  (plan jobs, goal reviews, speak turns, the decision desk, the start-of-game planning) take one
-  of the session's slots, lock files next to the session's pid file. A chat reply to the person
-  never waits for one (``GATED_ROLES``). ``HOI4_MODEL_SLOTS`` sets the number; the default
-  grows with the countries and is capped by the CPU count.
+  (plan jobs, goal reviews, which ride on plan jobs, speak turns and the decision desk) take one
+  of the session's slots, lock files in the session folder; play-ai's start-of-game planning
+  runs at most that many plans at once. A chat reply to the person never waits for one
+  (``GATED_ROLES``). A plan job takes its slot before it holds the game clock, so a queued
+  country never pauses the game while it waits. With one LLM country there are no slots and no
+  rate limit. ``HOI4_MODEL_SLOTS`` sets the number; the default grows with the countries and is
+  capped by the CPU count.
 * **The mod** (:func:`op_budget`): every country's op files sit in the one llm_bridge mod; each
   country's must stay within the 12 MB budget test_349 measures one country at a time.
 * **The clock**: one owner for the session. play-ai gives every responder the same
@@ -55,6 +58,8 @@ SLOT_STALE_S = 1200.0
 #: How long a turn waits for a slot before it runs anyway (and says so): a stuck slot must not
 #: stop a country for good.
 SLOT_WAIT_S = 600.0
+#: a slot file younger than this is never taken over: its holder may be between open and write
+SLOT_FRESH_S = 5.0
 
 #: Command posts per second, per country and for the whole session (every country together).
 PER_COUNTRY_PER_S = 4
@@ -135,15 +140,29 @@ class ModelSlots:
         #: (role, seconds waited) of every gated turn: the overhead measure reads it.
         self.waits: list[tuple[str, float]] = []
 
-    def _stale(self, path: Path) -> bool:
+    def _stale(self, path: Path) -> str | None:
+        """The stamp of a slot that may be taken over, else None. A file younger than
+        ``SLOT_FRESH_S`` is never stale: its holder may not have written its stamp yet."""
         try:
-            pid = int(path.read_text(encoding="utf-8").split()[0])
             age = self._clock() - path.stat().st_mtime
+            text = path.read_text(encoding="utf-8")
         except OSError:
-            return False
+            return None
+        if age < SLOT_FRESH_S:
+            return None
+        try:
+            pid = int(text.split()[0])
         except (ValueError, IndexError):
-            return True
-        return age > self.stale_s or not self._alive(pid)
+            return text  # empty or garbled, and not new: its writer died between open and write
+        return text if age > self.stale_s or not self._alive(pid) else None
+
+    def _take_over(self, path: Path, stamp: str) -> None:
+        """Remove a stale slot, only if it still carries the stamp judged stale."""
+        try:
+            if path.read_text(encoding="utf-8") == stamp:
+                path.unlink()
+        except OSError:
+            pass
 
     def _try(self) -> Path | None:
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -154,15 +173,16 @@ class ModelSlots:
                 try:
                     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 except (FileExistsError, PermissionError):
-                    if self._stale(path):
-                        with contextlib.suppress(OSError):
-                            path.unlink()
+                    old = self._stale(path)
+                    if old is not None:
+                        self._take_over(path, old)
                         continue
                     break
                 try:
                     os.write(fd, stamp.encode())
                 finally:
                     os.close(fd)
+                self._mine.stamp = stamp
                 return path
         return None
 
@@ -186,18 +206,22 @@ class ModelSlots:
             self._log(f"model slots: all {self.slots} busy for {waited:.0f} s; the {role} turn runs anyway")
         elif waited >= 1.0:
             self._log(f"model slots: the {role} turn waited {waited:.0f} s for a slot")
+        stamp = getattr(self._mine, "stamp", None)
         try:
             yield path
         finally:
-            if path is not None:
-                with contextlib.suppress(OSError):
-                    path.unlink()
+            if path is not None and stamp is not None:
+                # only our own slot: one taken over after SLOT_STALE_S is another turn's now
+                self._take_over(path, stamp)
 
 
 def session_slots(run_dir: Path, countries: int, log=None, environ=None) -> ModelSlots:
-    """The slots of the session ``run_dir`` belongs to (the session folder holds the country
-    folders; a hand-started responder's folder is its own session)."""
-    folder = Path(run_dir).resolve().parent / SLOT_FOLDER
+    """The slots of the session ``run_dir`` belongs to: a play-ai session folder (it holds
+    session.json and the country folders) shares one; a hand-started responder's folder is its
+    own session."""
+    run_dir = Path(run_dir).resolve()
+    session = run_dir.parent if (run_dir.parent / "session.json").exists() else run_dir
+    folder = session / SLOT_FOLDER
     return ModelSlots(folder, slots_from_env(countries, environ), log=log)
 
 
@@ -253,7 +277,13 @@ class CommandGate:
         """Wait for room under both limits; the seconds waited. ``RateLimited`` past ``wait_s``."""
         start = self._clock()
         while True:
-            why = self._admit()
+            try:
+                why = self._admit()
+            except (OSError, TimeoutError) as exc:
+                # the rate file's lock or write failed (a dead holder, a busy disk): the post is
+                # held back like one over the limit, so the caller sees NotReady, not a crash
+                raise RateLimited(f"rate limit: {type(exc).__name__}: {exc}; "
+                                  f"{name or 'the command'} is held back") from exc
             if why is None:
                 return self._clock() - start
             if self._clock() - start >= self.wait_s:

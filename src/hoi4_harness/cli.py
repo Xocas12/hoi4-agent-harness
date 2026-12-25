@@ -946,10 +946,14 @@ def say_line(line: str, stream=None) -> None:
 
 def _session_slots(args, run_dir, llm_tags, tag, say):
     """The session's model slots (multi_llm.ModelSlots, #576), counted for every LLM country of
-    the session; kept on ``args`` for the decision desk."""
+    the session; kept on ``args`` for the decision desk. None for a single LLM country."""
     from . import multi_llm
 
     countries = len({*(t.upper() for t in llm_tags or ()), tag.upper()})
+    if countries < 2:
+        # one LLM country: its turns run as they always did, with no slot to wait for
+        args._slots = None
+        return None
     slots = multi_llm.session_slots(run_dir, countries, log=say)
     say(f"model slots: {slots.slots} for {countries} LLM "
         f"countr{'y' if countries == 1 else 'ies'} (plan jobs, goal reviews, speak turns, the "
@@ -1249,7 +1253,9 @@ def _command_link(args, run_dir: Path, user: Path | None, say):
 
     gate = None
     tag = getattr(args, "tag", None)
-    if tag:
+    countries = {t.strip().upper() for t in (getattr(args, "llm_tags", None) or "").split(",")
+                 if t.strip()} | ({str(tag).upper()} if tag else set())
+    if tag and len(countries) > 1:
         from .multi_llm import CommandGate
 
         # one DLL and pipe per game: every responder's posts are tagged and rate limited together,

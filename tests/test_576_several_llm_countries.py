@@ -83,9 +83,94 @@ def test_576_a_slot_left_by_a_dead_process_is_taken_over(tmp_path):
     folder = tmp_path / "slots"
     folder.mkdir()
     (folder / "slot-0.lock").write_text("999999 deadbeef")
+    old = time.time() - 60
+    os.utime(folder / "slot-0.lock", (old, old))
     slots = multi_llm.ModelSlots(folder, 1, wait_s=0.5, alive=lambda pid: False)
     with slots.hold("plan") as path:
         assert path is not None and path.read_text().split()[0] == str(os.getpid())
+
+
+def test_576_a_slot_still_being_written_is_not_taken_over(tmp_path):
+    folder = tmp_path / "slots"
+    folder.mkdir()
+    (folder / "slot-0.lock").write_text("")       # another process between open and write
+    slots = multi_llm.ModelSlots(folder, 1, wait_s=0.3, alive=lambda pid: False)
+    with slots.hold("plan") as path:
+        assert path is None                       # it waited and ran without a slot
+    assert (folder / "slot-0.lock").read_text() == ""
+
+
+def test_576_a_turn_does_not_release_a_slot_taken_over_from_it(tmp_path):
+    folder = tmp_path / "slots"
+    slots = multi_llm.ModelSlots(folder, 1, wait_s=0.3)
+    with slots.hold("plan") as path:
+        path.unlink()                              # judged stale and taken by another turn
+        path.write_text("4242 another")
+    assert path.read_text() == "4242 another"
+
+
+def test_576_a_plan_job_takes_its_slot_before_it_holds_the_clock(tmp_path, monkeypatch):
+    from hoi4_harness import responder as R
+
+    seen = []
+
+    class Slots:
+        def hold(self, role):
+            import contextlib
+
+            @contextlib.contextmanager
+            def held():
+                seen.append(f"slot {role}")
+                yield None
+                seen.append("slot out")
+            return held()
+
+    hold = SimpleNamespace(mark_fn=None, begin=lambda why: seen.append("clock held"),
+                           end=lambda: seen.append("clock free"))
+    r = R.Responder.__new__(R.Responder)
+    r.slots, r.clock_hold, r.mark = Slots(), hold, lambda *a, **k: None
+    monkeypatch.setattr(R.Responder, "_plan_job", lambda self, job: seen.append("turn"))
+    r.plan_job(SimpleNamespace(reasons=["why"]))
+    assert seen == ["slot plan", "clock held", "turn", "clock free", "slot out"]
+
+
+def test_576_one_llm_country_has_no_slots_and_no_rate_gate(tmp_path, monkeypatch):
+    from hoi4_harness import cli
+
+    args = SimpleNamespace()
+    assert cli._session_slots(args, tmp_path / "ger", [], "GER", print) is None
+    assert args._slots is None
+    assert cli._session_slots(args, tmp_path / "ger", ["SOV"], "GER", print) is not None
+    dll = tmp_path / "cmd.dll"
+    dll.write_bytes(b"x")
+    made = []
+    monkeypatch.setattr(cmdchannel, "Link", lambda *a, gate=None, **k: made.append(gate) or object())
+    for tags in ("", "GER,SOV"):
+        a = SimpleNamespace(command_dll=str(dll), pid_files=[str(tmp_path / "pids.json")], tag="GER",
+                            llm_tags=tags, live_save=None)
+        cli._command_link(a, tmp_path, None, print)
+    assert made[0] is None and isinstance(made[1], multi_llm.CommandGate)
+
+
+def test_576_a_rate_file_that_cannot_be_locked_holds_the_post_back(tmp_path, monkeypatch):
+    gate = multi_llm.CommandGate(tmp_path, "GER")
+
+    def stuck():
+        raise TimeoutError("cmd-rate.json.lock is held")
+
+    monkeypatch.setattr(gate, "_admit", stuck)
+    with pytest.raises(multi_llm.RateLimited):
+        gate.take("CStartConstructionCommand")
+
+
+def test_576_slots_are_the_play_ai_sessions_or_the_responders_own(tmp_path):
+    session = tmp_path / "play-hai"
+    (session / "ger").mkdir(parents=True)
+    (session / "session.json").write_text("{}")
+    assert multi_llm.session_slots(session / "ger", 2).folder == (session / multi_llm.SLOT_FOLDER).resolve()
+    alone = tmp_path / "runs" / "baked-ger"
+    alone.mkdir(parents=True)
+    assert multi_llm.session_slots(alone, 2).folder == (alone / multi_llm.SLOT_FOLDER).resolve()
 
 
 def test_576_the_responder_takes_a_slot_for_plan_jobs_not_for_chat(tmp_path, monkeypatch):
