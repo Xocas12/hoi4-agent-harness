@@ -1,4 +1,4 @@
-# Live sight: the game as it is now, on demand (#496)
+# Live sight: the game as it is now, on demand (#496, #574)
 
 A person at the screen sees the whole map, any state's controller and the divisions on it, any
 country's public numbers and every screen of their own country, live. Before #496 the model saw
@@ -17,7 +17,9 @@ Three routes reach the model:
    controller anywhere (seconds), the owner sweep after a peace or an annexation, the `state`,
    `div` and `war` lines every telemetry tick (one game day by default), weekly `intelb`, `tension`,
    `res`, `equip`, `garrison` lines. `live_front.py` keeps the map and the front from them.
-3. **Direct reads of engine state from memory** (designed below, not built).
+3. **Direct reads of engine state from memory** (#574, built; `src/hoi4_harness/memsight.py`). A field
+   is read only once the calibration has confirmed its offset on the running build against a save;
+   as committed none is, so these looks still come from the save, and say so.
 
 ## Look first, every turn
 
@@ -60,7 +62,8 @@ logged it and the wall seconds since) and `source`.
 | a country | `SOV`, `country SOV`, `me` / `top` (yours) | politics, army, industry, territory, war | `world_sight.country`: one leaf per tag |
 | the fronts | `front` (also `divisions`, `units`) | | `world_sight.front`: the div lines, now |
 | the map | `map` | | `world_sight.map`: the owner sweep, now (~1,081 lines) |
-| any other screen | `battles`, `supply`, `operations`, `production`, ... | | not reached by the query yet: the save screen with its date, the feed named, and the planned route |
+| battles, supply, operations, missions, projects | `battles`, `supply`, `operations`, `missions`, `projects` | | the memory route where its offsets are confirmed for the build (your own country only); otherwise the save screen with its date and why memory was not read |
+| any other screen | `production`, `research`, ... | | not reached by the query yet: the save screen with its date and the feed named |
 
 A state answer: controller, owner, your core, contested; divisions yours (with weak: strength under
 0.5, and low organisation: under 0.3), allied, enemy (with weak in contact), neutral; buildings
@@ -111,32 +114,34 @@ was 0.10 MB a country.
 ## Coverage: every screen, its route, freshness and status
 
 Generated from `world_sight.SCREENS` (`world_sight.coverage_markdown()`; a test keeps this table in
-step). Most looked-at first. "planned" on the memory route means designed below, not built.
+step). Most looked-at first. On the memory route, "built" means the code is there and reads a field
+once the calibration has confirmed it for the build (the section "Direct reads of engine state");
+"planned" means not built.
 
 | Area | Screen | Route now | Freshness | Status |
 |---|---|---|---|---|
-| 1 | top bar and alerts | query op | seconds (asked on demand) | live: stability, war_support, manpower, divisions, factories, states, war; memory read: political power and fuel exact: planned |
+| 1 | top bar and alerts | query op | seconds (asked on demand) | live: stability, war_support, manpower, divisions, factories, states, war; memory read: exact political power, fuel, convoys, command power: built, read once the calibration confirms the offsets for the build |
 | 2 | map and map modes | query op | seconds (asked on demand) | live: controller, owner, occupied |
 | 3 | units on the map, outliner | query op | seconds (asked on demand) | live: controller, owner, core, contested, divisions, buildings, population, occupation; memory read: unit positions: planned |
 | 16 | fronts, armies, battle plans | query op | seconds (asked on demand) | live: front_states, divisions; memory read: army/plan objects: planned |
-| 3 | battles in progress | save | the newest save (minutes to a game month) | save only; memory read: CCombat objects (attacker, defender, odds, width): planned |
+| 3 | battles in progress | save | the newest save (minutes to a game month) | save only; memory read: land battles (province, sides, hours; the balance has no save value to confirm it): built, read once the calibration confirms the offsets for the build |
 | 9 | production | rolling feed + save | equip line weekly | feed; query planned |
 | 10 | construction | save | the newest save (minutes to a game month) | save only |
 | 8 | research, doctrines | rolling feed + save | probe line daily | feed; query planned |
-| 13 | logistics, supply, fuel | rolling feed + save | fuel in the state line (1 game day); no supply trigger exists in 1.20 script | feed; query planned; memory read: supply per province: planned (only route) |
+| 13 | logistics, supply, fuel | rolling feed + save | fuel in the state line (1 game day); no supply trigger exists in 1.20 script | feed; query planned; memory read: division supply: built, read once the calibration confirms the offsets for the build; supply per state or province: not reached (the save has no value to confirm an offset with) |
 | 22 | diplomacy, opinions | query op | seconds (asked on demand) | live: war, enemies, in_your_faction, surrender_progress |
 | 4 | politics, laws, advisors | query op | seconds (asked on demand) | live: stability, war_support |
 | 17 | naval warfare | save | the newest save (minutes to a game month) | save only; memory read: fleet objects: planned |
 | 18 | air warfare | save | the newest save (minutes to a game month) | save only; memory read: air wing objects: planned |
-| 19 | intelligence, operatives, operations | rolling feed + save | intelb line weekly; spy lines per capture | feed; query planned; memory read: operation progress: planned (only route) |
+| 19 | intelligence, operatives, operations | rolling feed + save | intelb line weekly; spy lines per capture | feed; query planned; memory read: running operations (days, target): built, read once the calibration confirms the offsets for the build |
 | 5 | national focus | rolling feed + save | focus line per completion | feed; query planned |
-| 6 | decisions and missions | save | the newest save (minutes to a game month) | save only; memory read: mission timers: planned |
+| 6 | decisions and missions | save | the newest save (minutes to a game month) | save only; memory read: mission and timed-decision days left: built, read once the calibration confirms the offsets for the build |
 | 11 | trade and resources | rolling feed + save | res line weekly | feed; query planned |
 | 23 | factions | query op | seconds (asked on demand) | live: in_your_faction |
 | 26 | occupation, resistance | query op | seconds (asked on demand) | live: occupation |
 | 7 | events and news | rolling feed + save | evt lines per event | feed; query planned |
 | 15 | designers and MIOs | save | the newest save (minutes to a game month) | save only |
-| 21 | special projects, scientists | save | the newest save (minutes to a game month) | save only; memory read: project progress: planned |
+| 21 | special projects, scientists | save | the newest save (minutes to a game month) | save only; memory read: project progress: built, read once the calibration confirms the offsets for the build |
 | 24 | war goals, tension | rolling feed + save | tension line weekly | feed; query planned |
 | 25 | peace conference | rolling feed + save | peace line open/close | feed; query planned |
 | 12 | international market | save | the newest save (minutes to a game month) | save only |
@@ -150,10 +155,12 @@ step). Most looked-at first. "planned" on the memory route means designed below,
 ### Gaps, by how often a player looks
 
 1. **Battles in progress and the combat window** (area 3): attacker, defender, odds, width, phase.
-   Script cannot see a battle at all; memory is the route (CCombat objects, below).
+   Script cannot see a battle at all; memory is the route (built, #574: province, sides and hours
+   once confirmed; the balance has no save value to confirm an offset with).
 2. **Production and construction** (9, 10): lines, efficiency, queue progress. In the save; a
    query facet can count factories per state now (done), but the lines need memory or the save.
-3. **Supply and logistics** (13): no script trigger. Memory only.
+3. **Supply and logistics** (13): no script trigger. Memory only: division supply is built (#574);
+   supply per state or province is not reached.
 4. **Research** (8): the probe line says what is researched daily; progress is in the save.
 5. **Politics, advisors, laws** (4): stability and war support are live; political power live is the daily
    state line, exact political power needs memory.
@@ -189,37 +196,149 @@ when the live channel is configured:
   (estimate per post: a state about 3 lines plus 1 per state, a country 8, the front 60, the map
   1,085). At most 16 entries.
 
-## Direct reads of engine state (designed, not built)
+## Direct reads of engine state (#574)
 
-The harness already reads hoi4.exe's memory read-only (`varnodes.py`, `memchannel.py`: a handle
-with `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION`, never written outside the mailbox cells), and
-`cmdmap.py` parses the executable's MSVC run-time type information. Together they give a route to
-any engine object, read-only:
+The harness already reads hoi4.exe's memory (`varnodes.py`, `memchannel.py`), and `cmdmap.py`
+parses the executable's MSVC run-time type information. `memsight.py` uses both to read engine
+objects, never to write: the route goes through `memsight.ReadOnly`, which offers `read`, `regions`
+and the list of loaded images (a query that reads nothing) and has no write method, and
+`scripts/memcal.py` opens the process without write access.
 
-1. **Find the classes.** From the RTTI (`.?AVCCombat@@`, the operation, supply-area, army and
-   fleet classes, the country's political-power and fuel holders) take each class's vtable RVA, as
-   cmdmap does for CCommand.
-2. **Find the instances.** The module base (`EnumProcessModules`) plus the RVA is the vtable
-   address; every live object of the class starts with it. One pass over private read-write
-   memory at 8-byte alignment finds them (the same pass as the mailbox locate: about 20 s idle,
-   2-4 minutes on the loaded PC, so it runs once per game and caches the containers, not per look).
-3. **Learn each class's fields**, once per game version, with differential reads on a running game:
-   values that must match what the screen and the save say (a battle's province id, the two
-   sides' tags as country pointers, an operation's progress against the save's `progress`). This
-   is the expensive step and needs a running game.
-4. **Read on demand.** From the cached container (the combat manager's list, a country's operation
-   list), a look reads a few hundred bytes: well under a millisecond, any game speed, nothing logged.
+**Finding objects.** Two ways, both in the table `src/hoi4_harness/data/mem_offsets.json`:
 
-Read-only by construction: the reader opens no write access, follows pointers only inside committed
-private memory, guards each read like the mailbox's (`varnodes.guard`), and drops an object whose
-vtable no longer matches. A game update changes field offsets; the self-check (known values from
-the save) turns the route off and the look falls back to the save, saying so.
+1. *From a root.* The executable keeps the game state in one global (image + `0x33ee030`: the
+   pointer `CCountryTag::GetCountry` loads, as 6,254 other functions do). Its country table is
+   indexed by tag index (the save's country order), and a country's operations, timed decisions
+   and special projects hang off the country. Nothing is scanned for these: a look follows three
+   or four pointers and reads a few hundred bytes.
+2. *By class.* Every live object of a class starts with its vtable's address: the image's load
+   address plus the RVA from the RTTI. `memsight.scan_instances` passes once over private
+   read-write memory at 8-byte alignment (about 20 s idle, minutes on a loaded PC). Battles and
+   divisions are found this way. The scan runs in its own thread, only when a confirmed class
+   needs it, and again when a look finds its list older than 60 s; a list older than 300 s is not
+   shown (the look falls back and says a scan has started). A freed object can keep its vtable
+   pointer, so a scanned list is used only when the calibration saw no object the save lacks in
+   two rounds between which at least one object went away; where it finds the list that holds the
+   objects (the combat manager's), that list is read fresh on every look instead. What two clean
+   rounds cannot rule out is a freed object that keeps its bytes at some other time: the scanned
+   route (divisions) is the weaker of the two, and the answer gives the scan's age.
 
-Why it is not built here: steps 3 and 4 need a running game to learn and verify the offsets, and
-this work was not to launch HOI4 or touch the person's game. Targets in order: battles (CCombat),
-operation progress, supply per province, exact political power and fuel, mission and decision timers, project
-progress. The first probe belongs in the rehearsal rig, after the vtable census (steps 1-2), which
-needs only the executable and a read-only scan.
+**Reading fields.** Each field is an offset path and an encoding: the engine's fixed point (int32
+at 1000, int64 at 100000: the three and five decimals the save prints), integers, a country by tag
+index or pointer, a string, a list of object pointers. A pointer is followed only when it is a
+user-space address and the read comes back whole. A list whose entry does not start with its
+class's vtable is dropped whole; a scanned object is checked for its vtable again at read time.
+
+**Only confirmed fields are answers.** Every field has a status:
+
+- `unknown`: no offset;
+- `unconfirmed`: derived from the executable, never checked on a running game;
+- `candidate`: agreed with one calibration round, not enough evidence yet;
+- `confirmed`: agreed with a save of the same paused moment on every paired object, with at
+  least three distinct non-zero values (counted once each over the rounds: a value that stood
+  still between two rounds is one value). A list field is confirmed by its length: as long as the
+  save's for every country, three (country, length) cases with entries. The root and the country
+  table are confirmed by a country field that agreed through them in the same round;
+- `refuted`: the derived offset disagreed with the save.
+
+`look view=now` reads `confirmed` fields and nothing else. A screen whose needed fields are not all
+confirmed (a battle without its province or sides, a mission without its days) is not answered from
+memory at all: the look is the save screen with its as-of, and `memory` says why. Where some fields
+are confirmed and others not, the answer names the others under `not_confirmed` and adds the save
+screen with its own as-of. The table is for one build: a running image with another PE timestamp
+turns the route off and the look says so. `HOI4_MEMSIGHT=0` turns it off by hand;
+`HOI4_MEM_OFFSETS` names another table.
+
+As committed, **nothing is confirmed**: no process is scanned and every such look is the save
+fallback. Rehearsal 10 runs the calibration.
+
+**What a memory look answers**, about the model's own country only (what its own screens show).
+A division or project whose country cannot be read, or an object that changes under the read,
+fails the whole answer (the look falls back) instead of being left out:
+
+| look | rows | needs confirmed |
+|---|---|---|
+| `me` / `top` (inside the country answer, as `exact`) | political power, command power, fuel, fuel capacity, convoys | any of them |
+| `battles` | land battles where it leads a side (one it only joins under another country's lead is not listed, and the answer says so): id, province, hours, attacker, defender | province, attacker, defender, and how battles are listed |
+| `operations` | its running operations: id, days, target | the country's operation list |
+| `missions` | its timed decisions and missions: name, days left | days left and the list |
+| `projects` | its special projects: id, progress, phase progress | progress and the list |
+| `supply` | its divisions: id, province, supply ratio, organisation | supply ratio, owner, and how divisions are listed |
+
+**The offsets.** Generated from the data file (`memsight.status_markdown()`; a test keeps this table
+in step). "high" means the instruction that reads the field was found in a function whose purpose is
+known from its class (a trigger's value getter); "medium" that part of the path is an assumption
+named in the row; "low" that the meaning is a guess. "not derived" fields are searched for by the
+calibration.
+
+| Object | Field | Offset | Status | Derived |
+|---|---|---|---|---|
+| root game_state | - | image+0x33ee030 | unconfirmed | high: CCountryTag::GetCountry (rva 0xc0b990) ends: mov rdi,[rip+..] (-> rva 0x33ee030, .data); mov rax,[rdi+0x310]; mov rax,[rax+index*8]. 6,254 functions load the same global. |
+| game_state (CGameState) | countries | 0x310 (array) | unconfirmed | medium: CCountryTag::GetCountry reads [game_state+0x310] as the table of CCountry* by tag index (high). That the count sits at +0x31c (the engine's array: data, capacity, count at +0xc) is assumed from the same layout in the operation and decision lists. |
+| country (CCountry) | tag_text | - | unknown | not derived: the calibration looks for the three letters in the object |
+| country (CCountry) | political_power | 0xf90 -> 0xe0 (fixed64) | unconfirmed | high: CHasPoliticalPowerTrigger value getter (vtable slot 23, rva 0x40c5e0): call 0x7189b0 (mov rax,[rcx+0xf90]: the politics object); mov rcx,[rax+0xe0]; signed divide by 100000. |
+| country (CCountry) | command_power | 0x1f0 (fixed64) | unconfirmed | high: CCommandPowerTrigger value getter (slot 23, rva 0x409980): mov rax,[country+0x1f0]; returned as the fixed-point value. |
+| country (CCountry) | fuel | 0x1580 -> 0x8 (fixed64) | unconfirmed | high: CHasFuelTrigger value getter (slot 23, rva 0x40c0f0): mov rcx,[country+0x1580] (the fuel status); mov rax,[rcx+8]. |
+| country (CCountry) | fuel_capacity | 0x1580 -> 0x10 (fixed64) | unconfirmed | medium: CHasFuelRatioTrigger (slot 23, rva 0x40c0a0) calls 0x1180940 on the fuel status: ([s+8] << 15) / [s+0x10]. The divisor is taken to be the capacity. |
+| country (CCountry) | convoys | - | unknown | not derived (CConvoys has a vtable next to CCountry's, so it is likely a member; no reader of the count was found) |
+| country (CCountry) | operations | 0x15a8 -> 0x10 (array) | unconfirmed | medium: CIsRunningOperation (slot 22, rva 0x3fae40): call 0x247ef0 (returns [country+0x15a8]: the operation manager); mov rcx,[m+0x10]; movsxd rax,[m+0x1c]; loop over rcx..rcx+rax*8 testing [op+0x80]. The list may also hold operations in preparation. |
+| country (CCountry) | missions | 0xfa0 -> 0xa0 (array) | unconfirmed | high: CAddDaysMissionTimeoutEffect (slot 13, rva 0x363110): call 0x7185f0 (mov rax,[country+0xfa0]: the decision status); call 0x6f48c0 (lea rax,[rcx+0xa0]); loop over [a]..[a]+[a+0xc]*8. |
+| country (CCountry) | program_status | 0xfa8 (ptr) | unconfirmed | medium: CHasBreakthroughPointsTrigger (slot 22, rva 0x4c04e0): mov rcx,[country+0xfa8]; call 0xeed1d0 (a tree at +0x58 keyed by specialization, value int32/10000). No save value pairs with a pointer: it stays unconfirmed and no view reads it. |
+| country (CCountry) | projects | - | unknown | The program status is [country+0xfa8] (see program_status). Where its project list sits is not derived. |
+| operation (COperationInstance) | id | - | unknown | not derived |
+| operation (COperationInstance) | duration_days | - | unknown | not derived |
+| operation (COperationInstance) | target | - | unknown | not derived |
+| operation (COperationInstance) | state | 0x80 (i32) | unconfirmed | low: CIsRunningOperation tests cmp dword [op+0x80],0 (non-zero = running). The save has no number to pair it with, so the calibration cannot confirm it. |
+| timed_decision (CTimedDecision) | days_left | 0x18 (i32) | unconfirmed | high: CAddDaysMissionTimeoutEffect calls 0x76f6e0 on the list entry: add dword [rcx+0x18],edx. |
+| timed_decision (CTimedDecision) | state | 0x1c (i32) | unconfirmed | medium: CHasActiveTimedDecisionTrigger (slot 22, rva 0x3f1730) calls 0x77b920: finds the entry, then cmp dword [rax+0x1c],0; sete al. |
+| timed_decision (CTimedDecision) | name | - | unknown | not derived: the entry's first virtual call returns its decision; the calibration looks for a pointer to a CDecision and the name inside it |
+| land_combat (CLandCombat) | id | - | unknown | not derived |
+| land_combat (CLandCombat) | province | - | unknown | not derived |
+| land_combat (CLandCombat) | duration_hours | - | unknown | not derived |
+| land_combat (CLandCombat) | attacker | - | unknown | not derived |
+| land_combat (CLandCombat) | defender | - | unknown | not derived |
+| land_combat (CLandCombat) | phase | 0xd0 (i32) | unconfirmed | low: CCombatPhaseTrigger (slot 22, rva 0x493590): cmp [combat+0xd0],[trigger+0x58] on the combat of the scoped unit, after a virtual call that returns 1 for the kind it accepts. No save value: not confirmable by the calibration. |
+| land_combat (CLandCombat) | progress | - | unknown | not derived, and a land battle's balance is not in the save: it needs a reading of the screen to learn |
+| unit (CUnit) | id | - | unknown | not derived |
+| unit (CUnit) | owner | - | unknown | not derived |
+| unit (CUnit) | province | - | unknown | not derived |
+| unit (CUnit) | supply_ratio | - | unknown | not derived |
+| unit (CUnit) | organisation | - | unknown | not derived |
+| project (NProject::CProject) | id | - | unknown | not derived |
+| project (NProject::CProject) | progress | - | unknown | not derived |
+| project (NProject::CProject) | phase_progress | - | unknown | not derived |
+
+**Not reached.** Supply per state or province: the save writes no supply value per state or
+province, so the calibration has nothing to check a candidate against; `CSupplySystem` and
+`CCountrySupplySystem` are the classes to learn from the supply map mode in a later rehearsal. A land
+battle's balance (the bubble's number) is not in the save either. An operation's `state` and a
+battle's `phase` have derived offsets and no save value, so they stay unconfirmed and no look shows
+them. Naval and air battles, fleets and wings are not in the table yet.
+
+**The calibration** (`scripts/memcal.py`, `memcal.py`) is what confirms. With the game paused and a
+text save written at that paused moment:
+
+1. it pairs objects with the save's records: countries by tag index in the root's table (trying
+   whether the save's first country has index 1 or 0), operations, battles, divisions and projects
+   by id (the id's own offset is the one where every id of the save turns up in exactly one object),
+   timed decisions by their place in the list;
+2. for each field it checks the derived offset on every paired object; where there is none, or it
+   disagrees, it searches the object (and one pointer further where the table says through which
+   class) for an offset and encoding at which all agree;
+3. it looks for the list that holds a scanned class's objects in the holder objects the table
+   names, and counts scanned objects the save does not have;
+4. it writes each status with its evidence. A field with fewer than three distinct values, or with
+   several fitting offsets, stays a candidate and keeps its candidates; a second round at another
+   paused moment (another save date: the same save is refused) narrows them. Several offsets that
+   still fit are settled only by a round that brings three values the earlier rounds did not have;
+   repeating a round on a game that has not moved adds nothing. Evidence belongs to one offset: a
+   field that moves to another offset, or was refuted, starts again from this round. A stray object
+   in any round keeps a scanned list out.
+
+It refuses to run on a game that is not paused (political power read twice, 1.5 s apart, must not
+move) and on a table for another build; `--rebase` moves the table to an updated executable (new
+vtable RVAs from the RTTI, every offset back to unconfirmed, then re-checked or searched).
+`--census` only counts objects per class. The steps for the rig are in docs/rehearsal10.md.
 
 ## Under a clock hold
 
