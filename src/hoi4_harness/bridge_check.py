@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .adapters.logtail import COUNTERS, EVENT_CODES, FIELDS, PREFIX, engine_date, parse_date, parse_line
+from .mod_docs import PROBED_ON_ACTIONS
 
 MOD_DIR = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
 
@@ -81,6 +82,8 @@ class TokenReport:
     on_actions_found: list[str] = field(default_factory=list)
     #: Hooked on_actions no vanilla file defines but common/on_actions/_documentation.md lists.
     on_actions_documented: list[str] = field(default_factory=list)
+    #: Hooked on_actions in neither, hooked as a probe (mod_docs.PROBED_ON_ACTIONS): not an error.
+    on_actions_probed: list[str] = field(default_factory=list)
     strategy_types_unseen: list[str] = field(default_factory=list)
     strategy_types_seen: list[str] = field(default_factory=list)
     triggers_unseen: list[str] = field(default_factory=list)
@@ -97,6 +100,9 @@ class TokenReport:
         if self.on_actions_documented:
             lines.append(f"  on_actions documented only (no vanilla file defines them): "
                          f"{', '.join(self.on_actions_documented)}")
+        if self.on_actions_probed:
+            lines.append(f"  on_actions probed (engine strings, undocumented): "
+                         f"{', '.join(self.on_actions_probed)}")
         if self.on_actions_missing:
             lines.append(f"  on_actions MISSING:   {', '.join(self.on_actions_missing)}"
                          "  <- these never fire")
@@ -133,7 +139,8 @@ def check_tokens(game_dir: Path, mod_dir: Path = MOD_DIR) -> TokenReport:
                                     doc.read_text(encoding="utf-8-sig", errors="replace")))
     report.on_actions_found = sorted(used & defined)
     report.on_actions_documented = sorted((used - defined) & documented)
-    report.on_actions_missing = sorted(used - defined - documented)
+    report.on_actions_probed = sorted((used - defined - documented) & set(PROBED_ON_ACTIONS))
+    report.on_actions_missing = sorted(used - defined - documented - set(PROBED_ON_ACTIONS))
     report.completion_candidates = sorted(
         name for name in defined if any(hint in name for hint in COMPLETION_HINTS)
     )
