@@ -256,7 +256,8 @@ class FakeArmy:
 
     def front_rows(self) -> list[dict]:
         """The ``div`` lines the mod would log now: states the enemy controls, and
-        the player's own states that touch one, that hold a division of either side."""
+        the player's own states that touch one or hold an enemy division (#515), that hold a
+        division of either side."""
         layer = self.layer
         enemy_held = {s for s, c in self.control.items() if self.hostile(c)}
         touching = {}
@@ -270,13 +271,14 @@ class FakeArmy:
             touching[sid] = near
         rows = []
         for sid in sorted(layer.states):
-            listed = sid in enemy_held or (
-                self.control.get(sid) == self.country and touching[sid] & enemy_held)
-            if not listed:
-                continue
             here = self.in_state(sid)
             own = [d for d in here if d.owner == self.country]
             foe = [d for d in here if self.hostile(d.owner)]
+            # #515: an own state with an enemy division in it is listed too (a landing).
+            listed = sid in enemy_held or (
+                self.control.get(sid) == self.country and (touching[sid] & enemy_held or foe))
+            if not listed:
+                continue
             if not own and not foe:
                 continue
             rows.append({"state": sid, "ctl": self.control.get(sid, "---"), "own": len(own),
