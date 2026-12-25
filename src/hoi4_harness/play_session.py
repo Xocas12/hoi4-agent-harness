@@ -719,7 +719,9 @@ class Session:
             from .plat import windowing
 
             mode, why = windowing.overlay_plan()
-            if mode != windowing.OVERLAY:
+            if windowing.session_kind() == windowing.NO_DISPLAY:
+                self.out(f"No chat window can open: {why}. Use `hoi4-harness chat` in a terminal.")
+            elif mode != windowing.OVERLAY:
                 self.out(f"The chat opens as a separate window, not as a panel on the game: {why}.")
         # The overlay ends with this session (#374): it exits once play-ai is gone, follows only
         # this session's game (pids.json), and sits in the kill-on-close job with the responders.

@@ -731,8 +731,18 @@ class Overlay:  # pragma: no cover - needs a display
                 self.win.attach(self._outer(), game)
                 if not getattr(self.win, "keeps_topmost", False):
                     self.root.attributes("-topmost", False)   # owned: above the game, not above all
+                elif not getattr(self, "_click_bound", False):
+                    # An unmanaged window gets no keyboard from a click by itself: ask for it.
+                    self.entry.bind("<Button-1>", lambda e: self.open_for_typing(), add="+")
+                    self._click_bound = True
                 self.owner = game
             front = self.win.foreground()
+            if (self.typing and getattr(self.win, "keeps_topmost", False) and front != game
+                    and front not in self.win.own(self.root)):
+                # X11, macOS: the panel is above everything, not owned by the game. Typing
+                # ends when another program comes in front, or the panel would stay over it.
+                self.typing = False
+                self._show_hint()
             show = game is not None and not self.win.iconic(game) and (
                 should_show(front, game, self.win.own(self.root)) or self.typing)
             if show and not self.visible:
@@ -782,13 +792,18 @@ def run(tag: str | None = None, chat_path: Path | None = None,
         if mode == windowing.OVERLAY:
             try:
                 win = windowing.backend()
-            except windowing.BackendError as exc:
-                why = str(exc)
+            except (windowing.BackendError, OSError, AttributeError) as exc:
+                # no display, a library that is not there, or one without a call this needs
+                why = f"the panel's window backend could not start ({type(exc).__name__}: {exc})"
         if win is None:
+            if windowing.session_kind() == windowing.NO_DISPLAY:
+                print(f"chat-overlay: no chat window can open: {why}. Use `hoi4-harness chat` in "
+                      "a terminal.", file=sys.stderr)
+                return 1
             print(f"chat-overlay: the chat opens as a separate window, not on the game: {why}",
                   file=sys.stderr)
             return run_window(chat_path, spectate=spectate, parent_pid=parent_pid, me=me, ais=ais,
-                              alive=windowing.Alive())
+                              alive=windowing.Alive(), channel=start_channel(tag))
     model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais)
     parent_alive = None
     if parent_pid:
@@ -804,20 +819,29 @@ def run(tag: str | None = None, chat_path: Path | None = None,
 def run_window(chat_path: Path | None = None, *, spectate: bool | None = None,
                parent_pid: int | None = None, me: str | None = None, ais=None,
                alive: Callable[[int], bool] | None = None, window=None,
-               poll_ms: int = 1000) -> int:  # pragma: no cover - display
+               poll_ms: int = 1000, channel: str = GLOBAL) -> int:  # pragma: no cover - display
     """The fallback where no panel can follow the game: the ordinary chat window (chat_gui), for
-    this session's countries, closing once the session (``parent_pid``) is gone."""
-    import tkinter
+    this session's countries, opened on ``channel``, closing once the session (``parent_pid``)
+    is gone."""
+    if window is None:
+        try:
+            import tkinter
+        except ImportError as exc:
+            print(f"chat-overlay: this Python has no tkinter ({exc}); install it (Debian and "
+                  "Ubuntu: python3-tk) or use `hoi4-harness chat` in a terminal.", file=sys.stderr)
+            return 1
+        from .chat_gui import ChatWindow, default_model
 
-    from .chat_gui import ChatWindow, default_model
-
-    try:
-        window = window or ChatWindow(default_model(chat_path, spectate=spectate,
-                                                    seen_name="overlay_seen.json", me=me, ais=ais))
-    except tkinter.TclError as exc:
-        print(f"chat-overlay: no display to open a window on ({exc}). Use `hoi4-harness chat` "
-              "in a terminal.", file=sys.stderr)
-        return 1
+        try:
+            window = ChatWindow(default_model(chat_path, spectate=spectate,
+                                              seen_name="overlay_seen.json", me=me, ais=ais))
+        except tkinter.TclError as exc:
+            print(f"chat-overlay: no display to open a window on ({exc}). Use `hoi4-harness chat` "
+                  "in a terminal.", file=sys.stderr)
+            return 1
+    if channel != GLOBAL:
+        window.current = channel                  # refresh keeps it only if it is a channel
+        window.refresh()
     if parent_pid and alive is not None:
         alive(parent_pid)                         # remembered now, while it surely runs
 

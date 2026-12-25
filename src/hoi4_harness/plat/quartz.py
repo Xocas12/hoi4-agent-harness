@@ -1,6 +1,6 @@
 """The chat overlay's window calls on macOS, through CoreGraphics and ctypes (#471). No pyobjc.
 
-**None of this has run against the game, and the panel is off by default on macOS**
+**None of this has ever run on a Mac, and the panel is off by default on macOS**
 (plat/windowing.py: the chat opens as a separate window; ``HOI4_CHAT_OVERLAY=overlay`` tries
 this). What is here:
 
@@ -35,6 +35,7 @@ UTF8 = 0x08000100
 SINT64 = 4                                   # kCFNumberSInt64Type
 KEY_CONTROL, KEY_RIGHT_CONTROL, KEY_RETURN, KEY_KEYPAD_ENTER = 59, 62, 36, 76
 ACTIVATE_IGNORING_OTHER_APPS = 2
+SNAPSHOT_S = 0.1
 FRAMEWORKS = "/System/Library/Frameworks"
 
 _ptr, _long, _u32 = ctypes.c_void_p, ctypes.c_long, ctypes.c_uint32
@@ -70,7 +71,7 @@ class CoreGraphics:  # pragma: no cover - needs macOS
         cf.CFRelease.restype, cf.CFRelease.argtypes = None, [_ptr]
         self.keys = {name: cf.CFStringCreateWithCString(None, name.encode(), UTF8)
                      for name in ("kCGWindowNumber", "kCGWindowOwnerPID", "kCGWindowLayer",
-                                  "kCGWindowBounds", "kCGWindowOwnerName")}
+                                  "kCGWindowBounds")}
 
     def _number(self, row, key: str) -> int | None:
         value = self.cf.CFDictionaryGetValue(row, self.keys[key])
@@ -79,15 +80,8 @@ class CoreGraphics:  # pragma: no cover - needs macOS
             return None
         return int(out.value)
 
-    def _text(self, row, key: str) -> str:
-        value = self.cf.CFDictionaryGetValue(row, self.keys[key])
-        buf = ctypes.create_string_buffer(1024)
-        if not value or not self.cf.CFStringGetCString(value, buf, 1024, UTF8):
-            return ""
-        return buf.value.decode("utf-8", "replace")
-
     def windows(self) -> list[dict]:
-        """The on-screen windows, front to back: number, pid, layer, owner, bounds."""
+        """The on-screen windows, front to back: number, pid, layer, bounds."""
         listed = self.cg.CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0)
         if not listed:
             return []
@@ -104,7 +98,6 @@ class CoreGraphics:  # pragma: no cover - needs macOS
                 if not made:
                     rect = None
                 out.append({"number": number, "pid": pid, "layer": self._number(row, "kCGWindowLayer") or 0,
-                            "owner": self._text(row, "kCGWindowOwnerName"),
                             "bounds": None if rect is None else (rect.x, rect.y, rect.w, rect.h)})
         finally:
             self.cf.CFRelease(listed)
@@ -158,11 +151,19 @@ class Quartz:
         self._pids: set[int] = set()
         self._pids_at: float | None = None
         self._owner: dict[int, int] = {}
+        self._rows: list[dict] = []
+        self._rows_at: float | None = None
+
+    def _windows(self) -> list[dict]:
+        """One reading of the window list per tick: the overlay asks five questions a tick."""
+        now = self._clock()
+        if self._rows_at is None or not 0 <= now - self._rows_at < SNAPSHOT_S:
+            self._rows, self._rows_at = self.api.windows(), now
+            self._owner = {row["number"]: row["pid"] for row in self._rows}
+        return self._rows
 
     def _normal(self) -> list[dict]:
-        rows = self.api.windows()
-        self._owner.update({row["number"]: row["pid"] for row in rows})
-        return [row for row in rows if row["layer"] == 0]
+        return [row for row in self._windows() if row["layer"] == 0]
 
     def find_games(self) -> list[tuple[int, int]]:
         now = self._clock()
@@ -176,7 +177,7 @@ class Quartz:
     def rect(self, window: int):
         from ..chat_overlay import Rect
 
-        for row in self.api.windows():
+        for row in self._windows():
             if row["number"] == window and row["bounds"]:
                 x, y, w, h = (int(round(v)) for v in row["bounds"])
                 return Rect(x, y, x + w, y + h)
@@ -187,7 +188,7 @@ class Quartz:
         return rows[0]["number"] if rows else None
 
     def iconic(self, window: int) -> bool:
-        return all(row["number"] != window for row in self.api.windows())
+        return all(row["number"] != window for row in self._windows())
 
     def activate(self, window: int) -> None:
         self.api.activate(self._owner.get(window, self._own_pid))
@@ -203,4 +204,4 @@ class Quartz:
         return int(widget.winfo_id())
 
     def own(self, widget) -> set[int]:
-        return {row["number"] for row in self.api.windows() if row["pid"] == self._own_pid}
+        return {row["number"] for row in self._windows() if row["pid"] == self._own_pid}

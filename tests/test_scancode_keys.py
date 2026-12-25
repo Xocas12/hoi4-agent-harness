@@ -81,7 +81,7 @@ def test_the_default_sender_says_so_off_windows(monkeypatch, real_sendinput):
     monkeypatch.setattr(keysend, "_sender", None)
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
         monkeypatch.delenv(name, raising=False)
-    with pytest.raises(UnsupportedPlatform, match="Windows"):
+    with pytest.raises(UnsupportedPlatform, match="there is no display"):
         ScanCodeKeys(sleep=lambda s: None).chord("space")
 
 

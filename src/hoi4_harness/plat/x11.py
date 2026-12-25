@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import time
 from collections.abc import Callable
 
 from .windowing import BackendError
@@ -142,6 +143,8 @@ class X11:
         self._alive = alive or Alive()
         self._games: set[int] = set()
         self._seen = 0
+        self._pids: list[int] = []
+        self._pids_at: float | None = None
         self._game_pids = game_pids
         self._codes = [int(self.x.XKeysymToKeycode(self.d, sym)) for sym in KEYSYMS.values()]
 
@@ -241,8 +244,10 @@ class X11:
                     return []
 
             self._game_pids = listed
-        pids = self._game_pids()
-        return pids[0] if len(pids) == 1 else 0
+        now = time.monotonic()
+        if self._pids_at is None or not 0 <= now - self._pids_at < 2.0:    # a /proc scan: not per tick
+            self._pids, self._pids_at = list(self._game_pids()), now
+        return self._pids[0] if len(self._pids) == 1 else 0
 
     def process_alive(self, pid: int) -> bool:
         return self._alive(pid)

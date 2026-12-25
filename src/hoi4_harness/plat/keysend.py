@@ -42,6 +42,10 @@ def _unsupported(text: str) -> Exception:
 
 
 def x_keycode(scan: int) -> int:
+    """Set-1 scan codes and the kernel's key numbers agree up to 0x58 (F12); a raw code above
+    that (keys.scan_code takes any) would be another key, so it is refused."""
+    if not 0 < int(scan) <= 0x58:
+        raise _unsupported(f"scan code {int(scan):#04x} has no X keycode in this mapping (0x01-0x58)")
     return int(scan) + X_KEYCODE_OFFSET
 
 

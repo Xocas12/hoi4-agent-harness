@@ -55,7 +55,7 @@ def overlay_plan(environ: Mapping[str, str] | None = None, osname: str | None = 
     if kind == WINDOWS:
         return OVERLAY, "Windows"
     if kind == NO_DISPLAY:
-        return WINDOW, "there is no display (DISPLAY is not set)"
+        return WINDOW, "there is no display (DISPLAY is not set), so no chat window either"
     if asked == WINDOW:
         return WINDOW, f"{OVERLAY_ENV}=window"
     if asked == OVERLAY:
@@ -137,6 +137,7 @@ class Alive:
         self.exists, self.clock = exists, clock
         self.first: dict[int, int | None] = {}
         self.asked: dict[int, float] = {}
+        self.missed: dict[int, int] = {}
 
     def __call__(self, pid: int) -> bool:
         pid = int(pid)
@@ -147,6 +148,12 @@ class Alive:
             return True
         self.asked[pid] = now
         seen = self.identity(pid)
+        if seen is None and self.every_s:
+            # an identity that is asked by running a program (macOS: ps) can fail once for no
+            # reason: only two misses in a row count, while the pid still exists
+            self.missed[pid] = self.missed.get(pid, 0) + 1
+            return self.missed[pid] < 2
+        self.missed.pop(pid, None)
         if pid not in self.first:
             self.first[pid] = seen
         return seen is not None and seen == self.first[pid]

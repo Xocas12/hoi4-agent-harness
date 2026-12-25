@@ -143,6 +143,7 @@ def test_471_off_windows_run_opens_the_separate_window_and_says_why(monkeypatch,
     monkeypatch.setattr(chat_overlay, "run_window", fake_window)
     assert chat_overlay.run("SOV", parent_pid=4242, me="GER", ais=["SOV"]) == 0
     assert seen["parent_pid"] == 4242 and seen["me"] == "GER" and seen["ais"] == ["SOV"]
+    assert seen["channel"] == "SOV"                # the country play-ai named, not Everyone
     err = capsys.readouterr().err
     assert "separate window" in err and "Wayland" in err
 
@@ -160,6 +161,45 @@ def test_471_a_backend_that_cannot_start_also_falls_back_with_its_reason(monkeyp
     monkeypatch.setattr(chat_overlay, "run_window", lambda chat_path, **kw: 0)
     assert chat_overlay.run(None) == 0
     assert "the X display :77 could not be opened" in capsys.readouterr().err
+
+
+def test_471_with_no_display_nothing_is_promised(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "linux")
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "HOI4_CHAT_OVERLAY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(chat_overlay, "run_window", lambda *a, **k: pytest.fail("no window, no display"))
+    assert chat_overlay.run("SOV") == 1
+    err = capsys.readouterr().err
+    assert "no chat window can open" in err and "hoi4-harness chat" in err and "separate window" not in err
+
+
+def test_471_a_backend_with_a_missing_call_falls_back_too(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setenv("HOI4_CHAT_OVERLAY", "overlay")
+
+    def missing(*a, **k):
+        raise AttributeError("function 'CGWindowListCopyWindowInfo' not found")
+
+    monkeypatch.setattr(windowing, "backend", missing)
+    monkeypatch.setattr(chat_overlay, "run_window", lambda chat_path, **kw: 0)
+    assert chat_overlay.run(None) == 0
+    assert "could not start (AttributeError" in capsys.readouterr().err
+
+
+def test_471_the_suite_cannot_reach_the_real_display(monkeypatch):
+    """The conftest guard: with a display in the environment, the platform layer's sender and
+    backend refuse to be built from it inside a test."""
+    import conftest
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
+    monkeypatch.setattr(keysend, "_sender", None)
+    with pytest.raises(conftest.RealInputInTest):
+        keysend.send(0x39, False)
+    with pytest.raises(conftest.RealInputInTest):
+        windowing.backend()
 
 
 def test_471_the_separate_window_closes_when_the_session_is_gone(capsys):
@@ -185,6 +225,15 @@ def test_471_alive_is_the_same_process_not_just_the_same_pid():
     assert not alive(7) and not alive(8)
     zombie = windowing.Alive(identity=lambda pid: None, exists=lambda pid: True, osname="linux")
     assert not zombie(5)
+    # macOS asks by running ps, which can fail once: one miss is not "gone", two are
+    answers = iter([100, None, 100, None, None])
+    flaky = windowing.Alive(identity=lambda pid: next(answers), exists=lambda pid: True, every_s=1.0,
+                            clock=lambda: clock["t"], osname="macos")
+    seen = []
+    for _ in range(5):
+        clock["t"] += 2.0
+        seen.append(flaky(9))
+    assert seen == [True, True, True, True, False]
 
 
 # --- macOS: a fake window list -------------------------------------------------------------------
@@ -214,17 +263,32 @@ class FakeQuartz:
 
 def test_471_macos_backend_reads_the_window_list():
     api = FakeQuartz()
-    q = quartz.Quartz(api, game_pids=lambda: {900}, alive=lambda pid: True, own_pid=500)
+    now = {"t": 0.0}
+
+    def later():                                   # the next tick: the window list is read again
+        now["t"] += 1.0
+
+    q = quartz.Quartz(api, game_pids=lambda: {900}, alive=lambda pid: True, own_pid=500,
+                      clock=lambda: now["t"])
+    reads = []
+    real = api.windows
+    api.windows = lambda: reads.append(1) or real()
     assert q.keeps_topmost
     assert q.find_games() == [(12, 900)]
     assert q.rect(12) == chat_overlay.Rect(0, 25, 1920, 1080) and q.rect(99) is None
     assert q.foreground() == 12 and not q.iconic(12)
     assert chat_overlay.should_show(q.foreground(), 12, q.own(None))
+    assert len(reads) == 1                         # one reading serves a whole tick
     api.rows.insert(2, api.rows.pop(3))            # the terminal comes in front
+    later()
     assert q.foreground() == 13 and not chat_overlay.should_show(q.foreground(), 12, q.own(None))
     assert q.own(None) == {31}
     api.rows = [row for row in api.rows if row["number"] != 12]     # minimised: not on screen
+    later()
     assert q.iconic(12) and q.find_games() == []
+    api.rows.append({"number": 12, "pid": 900, "layer": 0, "bounds": (0, 0, 10, 10)})
+    later()
+    q.find_games()
     q.activate(12)
     q.activate(31)
     q.activate(424242)                             # unknown: our own application
@@ -262,6 +326,8 @@ def test_471_every_named_key_has_an_x_keycode_and_a_macos_keycode():
     assert codes["a"] == 0 and codes["enter"] == 36 and codes["space"] == 49 and codes["grave"] == 50
     with pytest.raises(UnsupportedPlatform, match="no macOS keycode"):
         keysend.mac_keycode(0x57)                             # F11: not in the table
+    with pytest.raises(UnsupportedPlatform, match="no X keycode"):
+        keysend.x_keycode(0x70)                               # a raw code past the shared range
 
 
 def test_471_keys_are_refused_in_words_where_no_route_exists():
@@ -413,6 +479,7 @@ def test_471_real_x11_a_game_window_without_a_pid_gets_the_one_running_games(xse
     try:
         assert _wait(backend.find_games) == [(backend.find_games()[0][0], pid)]
         running.append(pid + 1)                    # two games: which one is not known
+        backend._pids_at = None                    # the list is read again after two seconds
         assert backend.find_games()[0][1] == 0
     finally:
         backend.close()
@@ -487,8 +554,21 @@ sender(SCAN_CODES["ctrl"], True)
 assert overlay.typing and not overlay.folded
 assert wait(lambda: overlay.root.update() or overlay.root.focus_get() is not None), "no keyboard focus"
 print("ctrl+enter opened the panel for typing")
+sender(SCAN_CODES["h"], False)              # a key typed now must land in the panel's entry
+sender(SCAN_CODES["h"], True)
+assert wait(lambda: overlay.root.update() or "h" in overlay.entry.get()), (
+    "the typed key did not reach the panel: " + repr(overlay.entry.get()))
+print("a typed key reached the panel")
 overlay.back_to_game()                      # sending a line gives the keyboard back
 assert wait(lambda: backend.foreground() == window) and not overlay.typing
+
+overlay.open_for_typing()                   # typing, and the person switches to another program
+ticks(1)
+assert overlay.typing and overlay.visible
+backend.activate(elsewhere)
+assert wait(lambda: backend.foreground() == elsewhere)
+ticks()
+assert not overlay.typing and not overlay.visible, "the panel stayed over another program"
 print("OK")
 """
 

@@ -19,7 +19,7 @@ thing is added there: Steam libraries other than the default are searched too.
 | Process list, launch, helpers, settings backup | measured | written; the process list, the shim's permission (a sibling reads a stand-in process only through it), the group kill and the parent-death signal are tested on a real kernel; no game | written, unverified | #469 |
 | Test mode (`--hook-docs`) | measured (Frida hook) | written, unverified (`XDG_DATA_HOME`, checked after the start) | refused | #469 |
 | Live channel (the AI acts while you play) | measured | written; reading and writing another process by `/proc/<pid>/mem` is tested on a real kernel; the game's node layout is assumed, not measured | written against a fake; needs root or a debugger entitlement, and may be refused even then: expect the plan path | #470 |
-| Chat panel on the game window | measured | X11: written; finding the window, following it, hiding and Ctrl+Enter are tested on a real X server (Xvfb, with and without a window manager) against a stand-in window; no game. Wayland: not possible, a separate chat window opens | off by default, a separate chat window opens; the panel is written against a fake and untested | #471 |
+| Chat panel on the game window | measured | X11: written; finding the window, placing the panel on it, hiding behind another program, and Ctrl+Enter with a typed key reaching the panel are tested on a real X server (Xvfb, with and without a window manager) against a stand-in window; following a moved window is not tested; no game. Wayland: not possible, a separate chat window opens | off by default, a separate chat window opens; the panel is written against a fake and untested | #471 |
 | Key input (`adapters/keys.py`; no play-ai path uses it) | measured | X11: XTest, tested on a real X server; Wayland: refused | CGEvent, needs the Accessibility permission; untested | #471 |
 | Plan path (the AI's plan is baked in at launch) | measured | files only: follows from the rows above | files only: follows from the rows above | #468, #469 |
 
@@ -336,6 +336,9 @@ window manager keeps one program's window above another's. Not known until someo
 whether a full-screen game lets it show (windowed or borderless should), and whether the game
 gives up the keyboard when the panel asks for it. A game window that carries no `_NET_WM_PID`
 is followed when exactly one game is running.
+With Flatpak Steam the pid a window carries is the one inside the sandbox, which is not the pid
+play-ai recorded: the panel then never binds. Untested; `HOI4_CHAT_OVERLAY=window` is the way
+round it.
 
 ### Key input
 
