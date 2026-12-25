@@ -370,7 +370,7 @@ static int in_text(uint64_t rva) { return rva >= g_text_lo && rva < g_text_hi; }
 static void *build_event(const cmd_t *c, const char **why) {
     const recipe3_t *r = &c->r;
     typedef void *(*lookup_t)(void *game, int32_t id);
-    if (c->wire != 3 || r->argc != 8) { *why = "an event recipe has eight arguments"; return NULL; }
+    if (c->wire != 4 || r->argc != 8) { *why = "an event recipe has eight arguments"; return NULL; }
     for (int i = 0; i < 8; i++)
         if (r->kind[i] != ARG_IMM) { *why = "an event recipe has plain arguments"; return NULL; }
     if (!in_text(r->arg[3]) || r->arg[4] > 0x100 || r->arg[5] > 0x100 || r->arg[6] > 0x100
@@ -407,7 +407,7 @@ static void *build_event(const cmd_t *c, const char **why) {
  * NULL with *why set. */
 static void *build_action(const cmd_t *c, const char **why) {
     const recipe3_t *r = &c->r;
-    if (c->wire != 3 || r->argc != 7) { *why = "an action recipe has seven arguments"; return NULL; }
+    if (c->wire != 4 || r->argc != 7) { *why = "an action recipe has seven arguments"; return NULL; }
     for (int i = 0; i < 7; i++)
         if (r->kind[i] != ARG_IMM) { *why = "an action recipe has plain arguments"; return NULL; }
     if (!in_text(r->arg[0]) || r->arg[1] < 0x28 || r->arg[1] > 0x1000 || r->arg[2] == 0

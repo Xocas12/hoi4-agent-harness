@@ -620,11 +620,124 @@ def _factory_size(img: Image, rva: int, opnew: int) -> int | None:
     return None
 
 
+#: ``mov edx, [reg+0x28]; mov rcx, [rip+game]; call lookup``: how the event command's validity
+#: check asks the game for the pending record of the id it carries (#502).
+_PENDING_ASK = re.compile(rb"\x8b[\x50-\x57]\x28\x48\x8b\x0d(....)\xe8(....)", re.S)
+#: The lookup itself: ``mov rax, [rcx+array]; movsxd rcx, [rcx+count]; imul r8, rcx, stride``,
+#: then (after the bounds) ``cmp [rax], edx``: the id is the record's first dword.
+_PENDING_LOOKUP = re.compile(rb"\x48\x8b\x81(....)\x48\x63\x89(....)\x4c\x6b\xc1(.)", re.S)
+#: How far into a validity check the lookup is searched for.
+_CHECK_BYTES = 0x400
+_LEA_ANY = re.compile(rb"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](....)", re.S)
+
+
+def pending_event(data: bytes, vtable: int, valid_offset: int = 0x48) -> dict | None:
+    """How the event command (its ``vtable``) finds the pending record of its id, read off its
+    validity check: ``{"lookup_rva", "game_global_rva", "array_offset", "count_offset",
+    "stride"}``. None when the check does not ask that way or the lookup is another shape."""
+    img = read_image(data)
+    slots = _slots(img, vtable)
+    if valid_offset // 8 >= len(slots):
+        return None
+    start = slots[valid_offset // 8]
+    tva, tvs, tro, trs = img.sections[".text"]
+    text = img.data[tro:tro + min(tvs, trs)]
+    found = set()
+    # the check is several unwind chunks long: a fixed window from its start, not one chunk
+    for m in _PENDING_ASK.finditer(text, start - tva, start - tva + _CHECK_BYTES):
+        at = tva + m.start()
+        game = at + 10 + struct.unpack("<i", m.group(1))[0]
+        lookup = at + 15 + struct.unpack("<i", m.group(2))[0]
+        found.add((lookup, game))
+    if len(found) != 1:
+        return None
+    lookup, game = next(iter(found))
+    o = img.off(lookup)
+    head = img.data[o:o + 64] if o is not None else b""
+    m = _PENDING_LOOKUP.match(head)
+    if m is None or b"\x39\x10" not in head[m.end():]:
+        return None
+    return {"lookup_rva": lookup, "game_global_rva": game,
+            "array_offset": struct.unpack("<I", m.group(1))[0],
+            "count_offset": struct.unpack("<I", m.group(2))[0], "stride": m.group(3)[0]}
+
+
+def _check_event(img: Image, data: bytes, name: str, lay: dict, cls: dict) -> list[str]:
+    got = pending_event(data, cls["vtable"])
+    if got is None:
+        return [f"{name}: its validity check does not look a pending record up as the layout says"]
+    out = []
+    if got["lookup_rva"] != int(lay["lookup_rva"], 16):
+        out.append(f"{name}: lookup_rva {lay['lookup_rva']} is not the lookup its check calls "
+                   f"({got['lookup_rva']:#x})")
+    if got["stride"] != int(lay["record"]["stride"], 16):
+        out.append(f"{name}: a pending record is {got['stride']:#x} bytes, not "
+                   f"{lay['record']['stride']}")
+    return out
+
+
+def _check_actions(img: Image, data: bytes, name: str, lay: dict, opnew: int | None) -> list[str]:
+    """Each action of an ``action`` layout: its constructor writes that class's vtable, a call
+    site allocates the layout's size for it, and that site passes the layout's ``when`` pointers
+    and reads the date where the layout says."""
+    tva, tvs, tro, trs = img.sections[".text"]
+    text = img.data[tro:tro + min(tvs, trs)]
+    tds = _type_descriptors(img)
+    vts = _vtables(img, _locators(img, tds))
+    by_name = {n: vts[td] for td, n in tds.items() if td in vts}
+    when = [int(v, 16) for v in lay.get("when") or ()]
+    date = struct.pack("<I", int(lay.get("date_offset", "0x0"), 16))
+    out = []
+    for action, made in sorted((lay.get("actions") or {}).items()):
+        what = f"{name}: action {action}"
+        vtable = by_name.get(f".?AV{made['class']}@@")
+        ctor = int(made["ctor_rva"], 16)
+        fn = img.func_of(ctor)
+        if vtable is None:
+            out.append(f"{what}: no class {made['class']} in the image")
+            continue
+        if fn is None or fn[0] != ctor:
+            out.append(f"{what}: ctor_rva {ctor:#x} is not a function")
+            continue
+        leas = {tva + m.start() + 7 + struct.unpack("<i", m.group(1))[0]
+                for m in _LEA_ANY.finditer(text, fn[0] - tva, fn[1] - tva)}
+        if vtable not in leas:
+            out.append(f"{what}: ctor_rva {ctor:#x} does not build a {made['class']}")
+            continue
+        sizes, passed = set(), False
+        for m in re.finditer(rb"\xe8", text):
+            i = m.start()
+            if i + 5 > len(text) or tva + i + 5 + struct.unpack_from("<i", text, i + 1)[0] != ctor:
+                continue
+            site = img.func_of(tva + i)
+            lo = max(site[0], tva + i - 160) if site else tva + i - 160
+            window = text[lo - tva:i]
+            for k in range(len(window) - 10, -1, -1):
+                if window[k] == _MOV_ECX_IMM and window[k + 5] == 0xE8 and opnew is not None \
+                        and lo + k + 10 + struct.unpack_from("<i", window, k + 6)[0] == opnew:
+                    sizes.add(struct.unpack_from("<I", window, k + 1)[0])
+                    break
+            # the two ``when`` pointers may be loaded into registers earlier in the function
+            body = text[site[0] - tva:i] if site else window
+            seen = {site[0] + n.start() + 7 + struct.unpack("<i", n.group(1))[0]
+                    for n in _LEA_ANY.finditer(body)} if site else set()
+            passed = passed or (set(when) <= seen and date in window)
+        if int(made["size"]) not in sizes:
+            out.append(f"{what}: size {made['size']} is not what a call site allocates "
+                       f"({', '.join(str(n) for n in sorted(sizes)) or 'none found'})")
+        if not passed:
+            out.append(f"{what}: no call site passes the layout's when pointers and date offset")
+    return out
+
+
 def check_layouts(data: bytes, layouts: dict) -> list[str]:
     """What in ``layouts`` (``cmd_layouts.json``) no longer matches the image ``data``, in words;
     empty when all of it does. Per command: the class exists, ``ctor_rva`` and ``factory_rva`` are
-    functions that build that class, and ``size`` is what the class's factory allocates. Read-only,
-    and it says nothing about the argument layouts, which only a post in the rig can confirm."""
+    functions that build that class, and ``size`` is what the class's factory allocates. A
+    ``pending_event`` layout's lookup is the one the class's validity check calls, with the
+    record size it steps by; an ``action`` layout's actions are built by their constructors at
+    the sizes given, with the ``when`` the layout passes (#502). Read-only, and it says nothing
+    about the argument layouts, which only a post in the rig can confirm."""
     img = read_image(data)
     out: list[str] = []
     want = (layouts.get("image") or {}).get("pe_timestamp")
@@ -655,6 +768,10 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
         if factories and int(lay.get("size", -1)) not in set(factories.values()):
             out.append(f"{name}: size {lay.get('size')} is not what its factory allocates "
                        f"({', '.join(str(n) for n in sorted(set(factories.values())))})")
+        if lay.get("mode") == "pending_event":
+            out += _check_event(img, data, name, lay, cls)
+        elif lay.get("mode") == "action":
+            out += _check_actions(img, data, name, lay, opnew)
     return out
 
 

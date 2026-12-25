@@ -45,6 +45,12 @@ FLAG_IF_PAUSED, FLAG_IF_RUNNING, FLAG_STATE = 4, 8, 16
 #: tests on (#542); refused by name otherwise. Carried by every recipe of a layout that
 #: ``"needs": "class_tests"`` (#537): its own check reads through a handle of the wrong class.
 FLAG_CLASS_TESTS = 32
+#: The two commands a plain recipe cannot build (#502), each made by the DLL in its own way: the
+#: answer to an event that is pending in the game, from the game's record of it
+#: (``"mode": "pending_event"``), and a diplomatic action, built in two stages
+#: (``"mode": "action"``). The arguments are plain numbers; see ``_event_recipe`` and
+#: ``_action_recipe``.
+FLAG_EVENT, FLAG_ACTION = 64, 128
 #: Recipe v4: v3's bytes under another magic. A recipe with a flag past FLAG_STATE goes this way,
 #: so a DLL built before the flag refuses it (malformed) instead of ignoring the flag.
 RECIPE4_MAGIC = 0x344D4C4C         # "LLM4"
@@ -215,6 +221,10 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
         flags |= FLAG_CLASS_TESTS
     if cmd.get("mode") == "factory":
         return _factory_recipe(name, cmd, values, flags)
+    if cmd.get("mode") == "pending_event":
+        return _event_recipe(name, cmd, values, flags)
+    if cmd.get("mode") == "action":
+        return _action_recipe(name, cmd, values, flags)
     bad = [a["kind"] for a in cmd["args"] if a["kind"] not in ("user", "imm", "blob")]
     if bad:
         raise ValueError(f"{name}: argument kind {bad[0]!r} cannot be carried by a recipe")
@@ -237,6 +247,57 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
             blob += struct.pack(a["struct"], *fields)
             blob += b"\0" * (-len(blob) % 8)            # each struct starts on an 8-byte boundary
     return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), tuple(args), blob, flags)
+
+
+def _whole(name: str, values: dict, key: str, low: int = 0) -> int:
+    if key not in values:
+        raise ValueError(f"{name} needs {key}")
+    try:
+        n = int(values[key])
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}: {key} is not a number: {values[key]!r}") from None
+    if not low <= n <= 0x7FFFFFFF:
+        raise ValueError(f"{name}: {key} {n} is out of range")
+    return n
+
+
+def _event_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
+    """``"mode": "pending_event"``: the answer to an event the game holds as pending. ``values``:
+    ``pending_id`` (the save's ``pending_id``, never 0: the empty id is the path the command's
+    own check reads through), ``country`` (the tag index of the country the answer is for; the
+    DLL refuses a record whose scope is another country's) and ``option`` (0-based). The DLL
+    looks the record up with the engine's own function and hands the command's constructor the
+    record's event and scope, as the event window's button does."""
+    record = cmd["record"]
+    args = (_whole(name, values, "pending_id", 1), _whole(name, values, "country", 1),
+            _whole(name, values, "option"), int(cmd["lookup_rva"], 16),
+            int(record["event"], 16), int(record["scope"], 16), int(cmd["scope_country"], 16),
+            int(cmd["event_handle"], 16))
+    return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), args, b"", flags | FLAG_EVENT)
+
+
+def actions(name: str = "CDiplomaticActionCommand", *, layouts: dict | None = None) -> tuple[str, ...]:
+    """The diplomatic actions ``name``'s layout can build, by the names diplo_live uses."""
+    lay = layouts if layouts is not None else load_layouts()
+    return tuple((lay["commands"].get(name) or {}).get("actions") or ())
+
+
+def _action_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
+    """``"mode": "action"``: a diplomatic action from one country to another, built in two
+    stages as the diplomacy screen does (the action by its own constructor, then the command
+    that owns it). ``values``: ``action`` (a key of the layout's ``actions``), ``actor`` and
+    ``target`` (tag indexes, different)."""
+    made = (cmd.get("actions") or {}).get(str(values.get("action")))
+    if made is None:
+        raise ValueError(f"{name}: no layout for the action {values.get('action')!r} "
+                         f"(known: {', '.join(cmd.get('actions') or ()) or 'none'})")
+    actor, target = _whole(name, values, "actor", 1), _whole(name, values, "target", 1)
+    if actor == target:
+        raise ValueError(f"{name}: a country does not send an action to itself")
+    first, second = (int(v, 16) for v in cmd["when"])
+    args = (int(made["ctor_rva"], 16), int(made["size"]), actor, target, first, second,
+            int(cmd["date_offset"], 16))
+    return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), args, b"", flags | FLAG_ACTION)
 
 
 #: Report the clock and post nothing (the DLL answers before it looks at the constructor).

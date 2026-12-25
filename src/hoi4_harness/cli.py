@@ -1300,21 +1300,34 @@ def _front_no_route(args) -> str | None:
 def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path | None, say) -> dict:
     """The decision desk's routes (decisions.routes_for): the command route for the kinds
     ``--command-route`` names, when this session has the command DLL; the mod route otherwise.
-    Production is the one decision kind built (#502): prodcmd.ProductionRoute, which itself stays
-    on the mod route whenever the DLL is not in the game or a layout is not confirmed. The
-    ``fronts`` words are the front desk's (``_front_command``), not a decision kind's."""
-    from . import decisions, prodcmd
+    Three decision kinds are built (#502): production (prodcmd.ProductionRoute), events and
+    diplomacy (deskcmd.EventRoute, DiplomacyRoute). Each delivers the mod's order as well and
+    stays on it alone, with the reason logged, whenever the DLL is not in the game or a layout
+    is not confirmed. The event and diplomacy layouts are read from the executable and not yet
+    posted, so ``events`` and ``diplomacy`` post nothing until they are confirmed;
+    ``events-unproven`` and ``diplomacy-unproven`` post them as read (the rehearsal's words).
+    The ``fronts`` words are the front desk's (``_front_command``), not a decision kind's."""
+    from . import decisions, deskcmd, prodcmd
 
     asked = [k for k in _asked_routes(args) if k not in FRONT_ROUTES]
     if not asked:
         return decisions.routes_for(delivery.deliver)
-    built = [k for k in asked if k == "production"]
-    for kind in sorted(set(asked) - set(built)):
-        say(f"--command-route: {kind} has no command route; it stays on the mod route")
+    #: word -> (kind, post a layout that is only read from the executable)
+    words = {"production": ("production", False), "events": ("events", False),
+             "events-unproven": ("events", True), "diplomacy": ("diplomacy", False),
+             "diplomacy-unproven": ("diplomacy", True)}
+    for word in sorted(set(asked) - set(words)):
+        say(f"--command-route: {word} has no command route; it stays on the mod route")
+    unproven: dict[str, bool] = {}
+    for word in asked:
+        if word in words:
+            kind, flag = words[word]
+            unproven[kind] = unproven.get(kind, False) or flag
+    built = [k for k in ("production", "events", "diplomacy") if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
-        say("--command-route: no command DLL in this session (--command-dll); production stays "
-            "on the mod route")
+        say(f"--command-route: no command DLL in this session (--command-dll); {', '.join(built)} "
+            f"stay{'s' if len(built) == 1 else ''} on the mod route")
         return decisions.routes_for(delivery.deliver)
     if not built:
         return decisions.routes_for(delivery.deliver)
@@ -1331,12 +1344,28 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             raise prodcmd.NotNow(f"the playset could not be read ({type(exc).__name__}: {exc})") from exc
         return prodcmd.tag_indexes(game_dir, mods)
 
-    route = prodcmd.ProductionRoute(
-        tag, delivery.deliver, link.channel, Path(user) / "save games" / "autosave.hoi4", index,
-        indexes, log=say)
-    say("decisions: production goes through the command route (the lines are edited; the mod's "
-        "minimum is set as well)")
-    return decisions.routes_for(delivery.deliver, route, built)
+    autosave = Path(user) / "save games" / "autosave.hoi4"
+    routes: dict = {}
+    if "production" in built:
+        routes["production"] = prodcmd.ProductionRoute(
+            tag, delivery.deliver, link.channel, autosave, index, indexes, log=say)
+        say("decisions: production goes through the command route (the lines are edited; the "
+            "mod's minimum is set as well)")
+    if "events" in built:
+        routes["events"] = deskcmd.EventRoute(tag, delivery.deliver, link.channel, autosave, indexes,
+                                              unproven=unproven["events"], log=say)
+        say("decisions: events go through the command route as well as the mod (an event pending "
+            f"for {tag} is answered by the game's own command"
+            + ("" if unproven["events"] else "; its layout is not confirmed, so nothing is posted "
+               "until it is, or until --command-route names events-unproven") + ")")
+    if "diplomacy" in built:
+        routes["diplomacy"] = deskcmd.DiplomacyRoute(tag, delivery.deliver, link.channel, indexes,
+                                                     unproven=unproven["diplomacy"], log=say)
+        say("decisions: diplomacy goes through the command route as well as the mod (a send is "
+            "posted as the diplomacy screen's command"
+            + ("" if unproven["diplomacy"] else "; its layout is not confirmed, so nothing is "
+               "posted until it is, or until --command-route names diplomacy-unproven") + ")")
+    return decisions.routes_for(delivery.deliver, routes, built)
 
 
 def cmd_play_ai(args: argparse.Namespace) -> int:
@@ -3235,7 +3264,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "$HOI4_COMMAND_DLL, else off")
     play_ai.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
                      help="the kinds carried out through the command DLL as well as the mod, "
-                          "comma separated: production (#502, docs/llm-decisions.md), fronts "
+                          "comma separated: production, events, diplomacy (#502, "
+                          "docs/llm-decisions.md; events-unproven and diplomacy-unproven post "
+                          "the two layouts that are not yet confirmed), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")
@@ -3363,7 +3394,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "$HOI4_COMMAND_DLL, else off")
     baked.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
                      help="the kinds carried out through the command DLL as well as the mod, "
-                          "comma separated: production (#502, docs/llm-decisions.md), fronts "
+                          "comma separated: production, events, diplomacy (#502, "
+                          "docs/llm-decisions.md; events-unproven and diplomacy-unproven post "
+                          "the two layouts that are not yet confirmed), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")
