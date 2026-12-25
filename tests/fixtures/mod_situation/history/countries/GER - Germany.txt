@@ -1,0 +1,17 @@
+capital = 64
+set_politics = { ruling_party = democratic }
+set_popularities = { democratic = 100 }
+1950.1.1 = {
+	set_politics = { ruling_party = national_socialism }
+	set_popularities = { national_socialism = 80 democratic = 20 }
+	add_ideas = { ger_old_guard }
+}
+1962.1.1 = {
+	add_ideas = { ger_succession_crisis }
+	country_event = ftc_intro.3
+	set_power_balance = { id = GER_succession_bop left_side = GER_bop_party right_side = GER_bop_army }
+}
+1970.1.1 = {
+	add_ideas = { ger_too_late }
+	country_event = ftc_intro.9
+}
