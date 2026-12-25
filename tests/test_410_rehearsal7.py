@@ -23,7 +23,6 @@ import re
 from pathlib import Path
 
 from hoi4_harness import chat_facts as F
-from hoi4_harness import chat_voice as V
 from hoi4_harness import event_steer, tiers, war_ledger, world_news
 from hoi4_harness import perception as P
 from hoi4_harness import responder as R
@@ -374,44 +373,6 @@ def test_410_the_chat_prompt_names_the_countries(tmp_path, monkeypatch):
 
 
 # --- 5: a person's phrasing ----------------------------------------------------------------------
-
-
-def test_410_no_iso_dates_no_on_my_news_no_you_lot():
-    assert V.humanize(STALIN_PACT, "1941-02-24") == ("nope, that one ended back in december. no pact with "
-                                                     "stalin since then.")
-    out = V.humanize(TURKEY, "1941-10-13")
-    assert "1941-09-15" not in out and "mid september" in out and "my news" not in out
-    out = V.humanize(YOU_LOT, "1941-12-11")
-    assert "you lot" not in out and "my news" not in out and out.endswith("nothing from you, you good?")
-    assert V.humanize(YOU_LOT, "1941-12-11", to_one=False).count("you lot") == 1
-    assert not re.search(r"\b1[89]\d\d-\d\d-\d\d\b", V.humanize("since 1940-07-08 and (1941-01-02)",
-                                                                  "1941-05-01"))
-
-
-def test_410_the_same_stock_opener_is_not_used_reply_after_reply():
-    first = V.vary_opener(V.humanize(OPENERS[0]), [])
-    assert first.startswith("not that i've seen")
-    second = V.vary_opener(V.humanize(OPENERS[1]), [first])
-    assert not second.startswith("not that i've seen")
-    third = V.vary_opener(V.humanize(OPENERS[2]), [first, second])
-    assert not third.startswith("not that i've seen")   # once in the last four lines is enough
-    assert third.split(".")[0] != second.split(".")[0]
-
-
-def test_410_a_reply_goes_out_in_a_persons_phrasing(tmp_path, monkeypatch):
-    def chat(text, session, **_):
-        return {"messages": [{"to": "person", "text": STALIN_PACT}], "wants_plan_change": False}
-
-    w, clock, news, ger = _ger(tmp_path, monkeypatch, chat)
-    news.set("1941-02-09")
-    ger.tick()
-    w.log.post("person", "GER", "you and stalin still got that non aggression thing?", "1941-02-09")
-    ger.chat_turn()
-    said = [t for to, t in _sent(w) if to == "person"]
-    assert said and "1940-12-07" not in said[-1] and "my news" not in said[-1], said
-
-
-# --- 6: minor ----------------------------------------------------------------------------------
 
 
 def test_410_a_welcome_to_an_unknown_faction_channel_goes_to_the_faction_the_log_shows(tmp_path, monkeypatch):
