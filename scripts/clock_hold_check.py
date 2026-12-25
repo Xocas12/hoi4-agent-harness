@@ -6,8 +6,10 @@ Reads one country's timeline.jsonl against game.log and prints, for the rehearsa
 
 * landing: game hours from a trigger to the hour the game stood at for the decision. The trigger
   hour is the game.log stamp of the line that woke the plan job where the wake names it (a state
-  changing hands, ``ctl|FROM|TO|state``), else the log's newest stamp when the wake was seen (the
-  ``hour`` of the wake row). The hold hour is the ``hour`` of plan_start (decided's where the
+  changing hands, ``ctl|FROM|TO|state``), else the log's newest stamp when the wake was seen,
+  before the pause was posted (the ``hour`` of the wake row; the log trails the game by up to a
+  tenth of a second, so this one can read an hour or two short at speed 5). The hold hour is
+  the ``hour`` of plan_start (decided's where the
   rows carry none: a run from before the rows did, read off game.log by wall time);
 * stamps: cycles whose plan_start and decided carry the same hour, or differ by no more than the
   game hours the live looks made under that hold let run (a peek: #545), one hour of slack a peek
@@ -15,6 +17,8 @@ Reads one country's timeline.jsonl against game.log and prints, for the rehearsa
 * begin rows: ``pre_ms`` (begin to just before the pause is posted), ``post_ms`` (to the pause's
   ack) and ``held_ms`` (to the game saying it stands). For an early hold, begin is where the
   trigger was first seen;
+* refused: holds that could not be taken (``step: refused``), with the reason; an early one
+  counts in the timings with the time it took to fail;
 * looks: every ``looks`` row, whether a hold was on, how many were live, and each peek's cost.
 
 Exit code 1 when a limit is given (``--max-lag``, ``--max-post-ms``, ``--min-live``) and any
@@ -49,14 +53,21 @@ def hours(stamp: str | None) -> int | None:
 
 
 def read_log(path: Path):
-    """``(walls, rows, ctl)``: wall second of day and (hours, stamp) per stamped line, and the
-    control changes by (from, to, state)."""
+    """``(walls, rows, ctl)``: wall seconds since the midnight before the first line and (hours,
+    stamp) per stamped line, and the control changes by (from, to, state). The log's wall clock
+    has no date: a line whose time of day is more than an hour before the line above it is
+    taken as the next day."""
     walls, rows, ctl = [], [], {}
+    days, last = 0, None
     for line in path.open(encoding="utf-8", errors="replace"):
         m = _STAMP.match(line)
         if not m:
             continue
-        wall = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
+        of_day = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
+        if last is not None and of_day < last - 3600:
+            days += 1
+        last = of_day
+        wall = days * 86400 + of_day
         stamp = f"{m[4]}.{m[5]}.{m[6]}.{m[7]}"
         walls.append(wall)
         rows.append((hours(stamp), stamp))
@@ -66,9 +77,9 @@ def read_log(path: Path):
     return walls, rows, ctl
 
 
-def second_of_day(ts: float) -> float:
+def midnight_before(ts: float) -> float:
     lt = time.localtime(ts)
-    return lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec + ts % 1
+    return ts - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec + ts % 1)
 
 
 def quantile(values, q):
@@ -88,12 +99,20 @@ def analyse(timeline: Path, game_log: Path) -> dict:
     for row in rows:
         row["ts"] = float(row["ts"])
     walls, log_rows, ctl = read_log(game_log)
+    # The timeline's seconds on the log's scale. The log begins before the timeline does: when
+    # its first line is later in the day than the first row, it began the day before.
+    zero = midnight_before(rows[0]["ts"]) if rows else 0.0
+    if rows and walls and walls[0] > rows[0]["ts"] - zero + 3600:
+        zero -= 86400
+
+    def on_log(ts: float) -> float:
+        return ts - zero
 
     def log_hour_at(ts: float) -> int | None:
-        i = bisect.bisect_right(walls, int(second_of_day(ts))) - 1
+        i = bisect.bisect_right(walls, int(on_log(ts))) - 1
         return log_rows[i][0] if i >= 0 else None
 
-    cycles, begins, looks, peeks = [], [], [], []
+    cycles, begins, looks, peeks, refused = [], [], [], [], []
     wake = start = start_wake = None
     cycle_peeks: list[dict] = []
     held: list[tuple[float, float]] = []
@@ -102,16 +121,22 @@ def analyse(timeline: Path, game_log: Path) -> dict:
     carried = False
     for k, row in enumerate(rows):
         kind, step = row["kind"], row.get("step")
+        # Which hold a row is of: the plan job's and the decision desk's write to one timeline.
+        # Rows from before they carried a name are all taken as one hold.
+        name = str(row.get("hold") or "hold")
         if kind == "wake":
             wake = row
         elif kind == "clock_hold" and step == "begin":
             begins.append(row)
-            open_at.setdefault("hold", row["ts"])
+            open_at.setdefault(name, row["ts"])
+        elif kind == "clock_hold" and step == "refused":
+            refused.append(row)
         elif kind == "clock_hold" and step == "carry":
-            carried = True
+            if not name.endswith("-desk"):             # a plan cycle follows the plan job's hold
+                carried = True
         elif kind == "clock_hold" and step == "end":
-            if "hold" in open_at:
-                held.append((open_at.pop("hold"), row["ts"]))
+            if name in open_at:
+                held.append((open_at.pop(name), row["ts"]))
         elif kind == "clock_hold" and step == "peek":
             peek_at = row
         elif kind == "clock_hold" and step == "peek_end" and peek_at is not None:
@@ -138,12 +163,15 @@ def analyse(timeline: Path, game_log: Path) -> dict:
                 same = start.get("date") == row.get("date")        # all such a run can compare
             woke = start_wake
             trigger, exact = (hours(woke.get("hour")) if woke else None), False
+            lines = []
             for ident in (woke or {}).get("idents") or []:
                 parts = str(ident).split("|")
                 if parts[0] == "ctl" and tuple(parts[1:4]) in ctl:
-                    seen = [c for c in ctl[tuple(parts[1:4])] if c[0] <= second_of_day(woke["ts"]) + 1]
+                    seen = [c for c in ctl[tuple(parts[1:4])] if c[0] <= on_log(woke["ts"]) + 1]
                     if seen:
-                        trigger, exact = seen[-1][1], True
+                        lines.append(seen[-1][1])
+            if lines:
+                trigger, exact = min(lines), True       # the first of the lines that woke it
             cycles.append({"start": start.get("hour") or start.get("date"), "decided": row.get("hour"),
                            "same": same, "peek_hours": peek_hours,
                            "lag": None if None in (trigger, hold_hour) else hold_hour - trigger,
@@ -155,18 +183,21 @@ def analyse(timeline: Path, game_log: Path) -> dict:
                 looks.append({"role": row.get("role"), "held": on, "live": bool(look.get("live")),
                               "s": look.get("s"), "as_of": look.get("as_of"), "what": look.get("what")})
     span = (rows[-1]["ts"] - rows[0]["ts"]) if rows else 0.0
-    return {"cycles": cycles, "begins": begins, "looks": looks, "peeks": peeks,
+    return {"cycles": cycles, "begins": begins, "looks": looks, "peeks": peeks, "refused": refused,
             "held_share": round(sum(b - a for a, b in held) / span, 3) if span else None}
 
 
 def report(out: dict) -> dict:
     cycles, begins, looks, peeks = out["cycles"], out["begins"], out["looks"], out["peeks"]
+    refused = out.get("refused") or []
     fresh = [c["lag"] for c in cycles if c["lag"] is not None and not c["carried"]]
     exact = [c["lag"] for c in cycles if c["lag"] is not None and c["exact"] and not c["carried"]]
     kept = [c["lag"] for c in cycles if c["lag"] is not None and c["carried"]]
     early = [b["held_ms"] for b in begins if b.get("early") and b.get("held_ms") is not None]
     posted = [b["post_ms"] for b in begins if b.get("early") and b.get("post_ms") is not None]
+    posted += [r["ms"] for r in refused if r.get("early") and r.get("ms") is not None]   # never held
     summary = {
+        "refused": len(refused),
         "post_ms_p90": quantile(posted, .9), "post_ms_median": statistics.median(posted) if posted else None,
         "held_ms_p90": quantile(early, .9), "held_ms_median": statistics.median(early) if early else None,
         "cycles": len(cycles), "same_hour": sum(1 for c in cycles if c["same"]),
@@ -184,7 +215,10 @@ def report(out: dict) -> dict:
           f"within 1 h: {summary['lag_within_1h']} of {len(fresh)}")
     print(f"  of those, trigger line's own hour known (a state changing hands): {spread(exact, ' h')}")
     print(f"  holds kept from the decision before (trigger seen while orders went out): {spread(kept, ' h')}")
-    print(f"begin rows: {len(begins)}; early {sum(1 for b in begins if b.get('early'))}")
+    print(f"begin rows: {len(begins)}; early {sum(1 for b in begins if b.get('early'))}; "
+          f"holds that were refused: {len(refused)}")
+    for row in refused:
+        print(f"  refused after {row.get('ms')} ms: {row.get('why')}")
     for key in ("pre_ms", "post_ms", "held_ms"):
         print(f"  {key} {spread([b[key] for b in begins if b.get(key) is not None], ' ms')}")
     print(f"  trigger seen -> pause acknowledged (post_ms of the early holds): {spread(posted, ' ms')}")
@@ -217,6 +251,13 @@ def main(argv=None) -> int:
     if args.json:
         args.json.write_text(json.dumps({"summary": summary, **out}, default=str, indent=1), encoding="utf-8")
     bad = []
+    # a limit with nothing to hold against it is not met: the session did not show what it asks
+    if args.max_lag is not None and summary["lag_max"] is None:
+        bad.append("--max-lag: no fresh hold with a known trigger hour in this session")
+    if args.max_post_ms is not None and summary["post_ms_p90"] is None:
+        bad.append("--max-post-ms: no early hold with its timings in this session")
+    if args.min_live is not None and not summary["looks_held"]:
+        bad.append("--min-live: no look was made under a hold in this session")
     if args.max_lag is not None and summary["lag_max"] is not None and summary["lag_max"] > args.max_lag:
         bad.append(f"a hold landed {summary['lag_max']} game hours after its trigger (limit {args.max_lag})")
     if args.max_post_ms is not None and (summary["post_ms_p90"] or 0) > args.max_post_ms:

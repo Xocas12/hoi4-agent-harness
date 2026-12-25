@@ -321,6 +321,8 @@ class CommandChannel:
     _seen: dict[int, Ack] = field(default_factory=dict)
     #: One process posts from several threads (the plan job, the decision desk, a tool call).
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    #: Sequence numbers whose ack did not come within the wait and is still wanted (``late``).
+    _late: set[int] = field(default_factory=set)
 
     def adopt(self) -> None:
         """The DLL is already in this game (another process loaded it): post without injecting."""
@@ -368,14 +370,16 @@ class CommandChannel:
                     self._seen[ack.seq] = ack
             del self._acks[:-ACKS_KEPT]
             for seq in list(self._seen)[:-ACKS_KEPT]:      # other processes' acks, never asked for
-                del self._seen[seq]
+                if seq not in self._late:
+                    del self._seen[seq]
         return fresh
 
     def post_wait(self, recipe: Recipe, timeout: float = 5.0, *, sleep=time.sleep,
-                  clock=time.monotonic) -> Ack | None:
+                  clock=time.monotonic, lost: list | None = None) -> Ack | None:
         """Post one command and wait for its own ack line. None when none came within ``timeout``
         (the game is in a menu or on a loading screen: the DLL drains its queue only while frames
-        are drawn). Raises NotReady as ``post`` does."""
+        are drawn). Raises NotReady as ``post`` does. ``lost``: a list that gets the sequence
+        number of a command whose ack did not come; ``late(seq)`` has the ack once it is in."""
         seq = self.post(recipe)
         deadline = clock() + timeout
         while True:
@@ -384,8 +388,28 @@ class CommandChannel:
             if ack is not None:
                 return ack
             if clock() >= deadline:
+                if lost is not None:
+                    with self._lock:
+                        self._late.add(seq)
+                    lost.append(seq)
                 return None
             sleep(0.005)
+
+    def late(self, seq: int) -> Ack | None:
+        """The ack of a command ``post_wait`` gave up on, once the DLL has logged it. The DLL
+        takes its messages in order: a later command acknowledged while this one is not means
+        this one was never taken."""
+        self.deliver()
+        with self._lock:
+            ack = self._seen.pop(seq, None)
+            if ack is not None:
+                self._late.discard(seq)
+        return ack
+
+    def forget(self, seq: int) -> None:
+        with self._lock:
+            self._late.discard(seq)
+            self._seen.pop(seq, None)
 
     def state(self, timeout: float = 5.0, **kw) -> Ack | None:
         """The clock as the DLL reads it now (``paused``, ``speed``); nothing is posted."""

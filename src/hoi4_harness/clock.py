@@ -66,6 +66,9 @@ MAX_HOLD_S = 900.0
 EARLY_S = 60.0
 #: How long a "the clock can be used" answer stands for the one post that follows it.
 CHECK_GOOD_S = 0.1
+#: How long a pause whose ack was late is waited for before the game is asked whether it ever
+#: took it (``ClockHold._settled``).
+PENDING_S = 10.0
 #: The interpreter's thread switch interval in a process that holds the clock by pausing. With
 #: the default (5 ms) a thread that comes back from a file read waits behind every thread that
 #: computes: one read took 140 to 250 ms next to two busy threads, 1 to 3 ms at this interval
@@ -99,7 +102,12 @@ def owner_for(person: str | None, asked: str | None = None, env=None) -> str:
 
 
 class ClockRefused(RuntimeError):
-    """The clock was not touched: a person owns it, or the command channel is not there."""
+    """The clock was not touched: a person owns it, or the command channel is not there.
+
+    ``seq``: set when a command did go out and its ack did not come in time, so whether the
+    clock was touched is not known yet (``Clock.late(seq)`` knows once the ack is in)."""
+
+    seq: int | None = None
 
 
 @dataclass(frozen=True)
@@ -190,12 +198,15 @@ class Clock:
         channel = self._ready()
         recipe = cmdchannel.recipe_for(name, layouts=self.layouts, allow_static=self.allow_static,
                                        flags=flags, **values)
+        lost: list[int] = []
         try:
-            ack = channel.post_wait(recipe, self.timeout)
+            ack = channel.post_wait(recipe, self.timeout, lost=lost)
         except (cmdchannel.NotReady, OSError) as exc:
             raise ClockRefused(f"the command was not sent ({type(exc).__name__}: {exc})") from exc
         if ack is None:
-            raise ClockRefused("the game did not acknowledge the command (no frame drawn?)")
+            refused = ClockRefused("the game did not acknowledge the command (no frame drawn?)")
+            refused.seq = lost[0] if lost else None
+            raise refused
         if ack.refused:
             raise ClockRefused(f"the DLL refused the command: {ack.refused}")
         return ack
@@ -213,6 +224,24 @@ class Clock:
         self.reports, self._reports_game = True, self.game_id()
         return ClockState(ack.paused, None if ack.speed is None else ack.speed + 1)
 
+    def knows(self) -> bool:
+        """Whether this game's DLL has reported the clock: ``pause_now`` then needs no read."""
+        return bool(self.reports and self._reports_game == self.game_id())
+
+    def late(self, seq: int) -> tuple[ClockState, bool] | None:
+        """What a pause whose ack was late did, once the ack is in: ``(the clock as it was,
+        whether the post paused it)``. None while it is not."""
+        channel = self.channel()
+        ack = channel.late(seq) if channel is not None else None
+        if ack is None or ack.paused is None:
+            return None
+        return ClockState(ack.paused, None if ack.speed is None else ack.speed + 1), bool(ack.posted)
+
+    def forget(self, seq: int) -> None:
+        channel = self.channel()
+        if channel is not None:
+            channel.forget(seq)
+
     def pause_now(self) -> tuple[ClockState, bool]:
         """Pause with one post and no read before it: ``(the clock as it was, whether this post
         paused it)``. The command is the game's "only pause" one, posted only-if-running, so on a
@@ -221,7 +250,7 @@ class Clock:
 
         Only through a DLL that has reported the clock in this game (``reports``): the first
         pause of a game goes the long way, state first, as every pause did before."""
-        if not self.reports or self._reports_game != self.game_id():
+        if not self.knows():
             self.reports = False
             before = self.state()
             return before, self._switch(True, before)
@@ -244,6 +273,10 @@ class Clock:
                 raise ClockRefused(f"the game did not {'pause' if paused else 'resume'} within "
                                    f"{self.settle_s:.1f} s of the command")
             self._sleep(0.02)
+
+    def pause_from(self, before: ClockState) -> bool:
+        """Pause a game just read as ``before``. True when this call paused it."""
+        return self._switch(True, before)
 
     def pause(self) -> bool:
         """Pause the game. True when this call paused it, False when it was paused already.
@@ -401,7 +434,7 @@ class ClockHold:
     def _mark(self, kind: str, **fields) -> None:
         if self.mark_fn is not None:
             try:
-                self.mark_fn(kind, **fields)
+                self.mark_fn(kind, hold=self.name, **fields)
             except Exception:  # noqa: BLE001 - a mark is a note, never a reason to keep the clock
                 pass
 
@@ -418,7 +451,49 @@ class ClockHold:
             return {}
         if not isinstance(shared, dict) or shared.get("game") != self.clock.game_id():
             return {}
-        return shared
+        return self._settled(shared) if "pending" in shared else shared
+
+    def _mine(self, shared: dict) -> bool:
+        return shared.get("pid") == os.getpid() and shared.get("chan") == id(self.clock.channel())
+
+    def _settled(self, shared: dict) -> dict:
+        """A record of a pause whose ack was late (``pending``: its sequence number, or None
+        while the post is under way): nobody knows yet whether that post stopped a running game
+        or found one paused by itself or by a person. Only the process that posted can tell,
+        from the ack once it is in: it then makes the record a plain one (the post paused the
+        game: ours, with the speed it had) or removes it (it did not). Until then the record
+        carries no ``ours``: nobody resumes on it, and no new hold begins over it. A record
+        whose poster died is taken as a pause of ours, so that the game is not left standing."""
+        plain = {"ours": True, "speed": None, "mode": shared.get("mode", self.mode),
+                 "game": shared.get("game")}
+        if not self._mine(shared):
+            pid = shared.get("pid")
+            if isinstance(pid, int) and pid != os.getpid() and not self._alive(pid):
+                self._save_shared(plain)
+                return plain
+            return shared
+        seq = shared.get("pending")                    # None: the post is (or was) under way
+        did = self.clock.late(seq) if seq is not None else None
+        if did is None:
+            if self._now() - float(shared.get("t") or 0.0) < PENDING_S:
+                return shared
+            try:
+                self.clock.state()                     # a later command is acknowledged ...
+            except ClockRefused:
+                return shared
+            did = self.clock.late(seq) if seq is not None else None
+            if did is None:                            # ... and this one is not: never taken
+                if seq is not None:
+                    self.clock.forget(seq)
+                self._save_shared({})
+                return {}
+        before, paused_it = did
+        if not paused_it:
+            self._save_shared({})
+            return {}
+        plain["speed"] = before.speed
+        self._save_shared(plain)
+        return plain
 
     def _save_shared(self, shared: dict) -> None:
         path = self.folder / "state.json"
@@ -426,6 +501,10 @@ class ClockHold:
             _write_whole(path, shared)
         else:
             path.unlink(missing_ok=True)
+
+    def _pending(self, seq: int | None) -> dict:
+        return {"pending": seq, "pid": os.getpid(), "chan": id(self.clock.channel()),
+                "t": self._now(), "mode": self.mode, "game": self.clock.game_id()}
 
     def _others(self) -> list[dict]:
         """The live holds of other names."""
@@ -466,24 +545,43 @@ class ClockHold:
             if self.clock.why_not():
                 return False
             pre_ms = post_ms = None
+            provisional, prior = False, {}
             try:
                 with self._locked():
                     others = self._others()
                     shared = self._shared()
+                    prior = dict(shared)
                     self._began = self._now()
                     self._write("think")
-                    if self.mode == PAUSE:
+                    if "pending" in shared:
+                        raise ClockRefused("an earlier pause has not been acknowledged yet")
+                    if self.mode == PAUSE and self.clock.knows():
                         # The pause before anything else that takes a frame (rehearsal 9: the
-                        # reads before it cost 10 game hours at the median). The record first,
-                        # the command second: a command that went out without its ack coming
-                        # back is then still undone, by this hold's end or by the sweep. The
-                        # speed is not known until the ack; the record is completed below.
-                        if not shared.get("ours"):
-                            self._save_shared({"ours": True, "speed": None, "mode": self.mode,
-                                               "game": self.clock.game_id()})
+                        # reads before it cost 10 game hours at the median). Whether it stops a
+                        # running game is known only from its ack, so the record written before
+                        # it says just that a post is under way (``_settled``).
+                        provisional = not shared.get("ours")
+                        if provisional:
+                            self._save_shared(self._pending(None))
                         pre_ms = round((self._mono() - entered) * 1000)
                         state, _ = self.clock.pause_now()
                         post_ms = round((self._mono() - entered) * 1000)
+                        provisional = False
+                    elif self.mode == PAUSE:
+                        # The first pause of a game: the clock is read first (a DLL that cannot
+                        # report it also ignores the only-if flag). The record first, the
+                        # command second: one that went out without its ack coming back is then
+                        # still undone, by this hold's end or by the sweep.
+                        state = self.clock.state()
+                        if not state.paused:
+                            if not shared.get("ours"):
+                                shared = {"ours": True, "speed": state.speed, "mode": self.mode,
+                                          "game": self.clock.game_id()}
+                                self._save_shared(shared)
+                            pre_ms = round((self._mono() - entered) * 1000)
+                            self.clock.pause_from(state)
+                            post_ms = round((self._mono() - entered) * 1000)
+                            state = ClockState(False, state.speed)
                     else:
                         state = self.clock.state()
                     if not others and not (shared.get("ours") and state.paused):
@@ -495,6 +593,9 @@ class ClockHold:
                         # the first hold on a running game: remember the speed to put back
                         shared = {"ours": True, "speed": state.speed, "mode": self.mode,
                                   "game": self.clock.game_id()}
+                    elif shared.get("ours") and shared.get("speed") is None \
+                            and not shared.get("slowed") and state.speed is not None:
+                        shared["speed"] = state.speed  # a pause inherited from a poster that died
                     self._save_shared(shared)
                     if shared.get("ours"):
                         if self.mode == PAUSE:
@@ -504,7 +605,17 @@ class ClockHold:
                             self.clock.set_speed(1)
             except ClockRefused as exc:
                 self._file().unlink(missing_ok=True)
+                if provisional:
+                    # The post under way: with its ack late, the record waits for it; a post
+                    # that never went out leaves what was there before.
+                    try:
+                        with self._locked():
+                            self._save_shared(self._pending(exc.seq) if exc.seq is not None else prior)
+                    except ClockRefused:
+                        pass
                 self._log(f"clock hold {self.name}: not held ({exc})")
+                self._mark("clock_hold", step="refused", why=str(exc)[:160], early=bool(early),
+                           ms=round((self._mono() - entered) * 1000))
                 return False
             self.holding, self._depth = True, 1
             self._early, self._carry = bool(early), ""
@@ -609,7 +720,7 @@ class ClockHold:
         others = self._others()
         shared = self._shared()
         if not shared.get("ours"):
-            if not others:
+            if not others and "pending" not in shared:
                 self._save_shared({})
             return
         if others:

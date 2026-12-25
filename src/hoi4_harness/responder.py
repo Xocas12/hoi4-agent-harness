@@ -1447,18 +1447,22 @@ class Responder:
                 hour, still = now, time.monotonic()
         return hour
 
-    def _hold_early(self, why: str) -> None:
+    def _hold_early(self, why: str) -> str | None:
         """The reason for a plan job was just seen: hold the clock now (#481), not when the job's
-        thread gets to it. The job's own begin takes this hold over."""
+        thread gets to it. The job's own begin takes this hold over. Returns game.log's newest
+        hour as it was before the pause was posted: the wake row's ``hour``, which a row written
+        after the game stood would give the hold's hour instead of the trigger's."""
         hold = self.clock_hold
+        seen = self._log_hour()
         if hold is None:
-            return
+            return seen
         if hold.mark_fn is None:
             hold.mark_fn = self.mark
         try:
             hold.begin(why[:160], early=True)
         except Exception as exc:  # noqa: BLE001 - the wake goes on without the hold
             self._log(f"responder {self.tag}: early clock hold: {type(exc).__name__}: {exc}")
+        return seen
 
     def mark(self, kind: str, **fields) -> None:
         """One wall-clock mark in ``<run_dir>/timeline.jsonl`` (never raises)."""
@@ -3498,16 +3502,18 @@ class Responder:
             # An urgent alert or a key event (#323) asks the tick for a turn to speak first.
             urgent = [a for a in woke if a.severity >= alerts_mod.URGENT or a.kind in KEY_ALERT_KINDS]
             self._urgent += urgent
+        seen_hour = None
         if woke:
             # The pause is posted here, where the trigger is first seen, before a mark is
             # written or the job's thread starts (#481).
-            self._hold_early("something happened in the game: " + "; ".join(a.text for a in woke[:2]))
+            seen_hour = self._hold_early("something happened in the game: "
+                                         + "; ".join(a.text for a in woke[:2]))
         if alerts:
             self.mark("alerts", idents=[a.ident for a in alerts][:20], fast=True)
         for a in notes:
             self._push(f"{self.tag}: {a.text}", a.kind, "info", "spectate")
         if woke:
-            self.mark("wake", idents=[a.ident for a in woke][:20], fast=True)
+            self.mark("wake", idents=[a.ident for a in woke][:20], fast=True, hour=seen_hour)
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,
                            "urgent" if a.severity >= alerts_mod.URGENT else "warn", "spectate")
@@ -3663,12 +3669,14 @@ class Responder:
                              and not any(a is w for w in woke)])
             fast_urgent, self._urgent = self._urgent, []
         out["woke"] = woke
+        seen_hour = None
         if woke:
-            self._hold_early("something happened in the game: " + "; ".join(a.text for a in woke[:2]))
+            seen_hour = self._hold_early("something happened in the game: "
+                                         + "; ".join(a.text for a in woke[:2]))
         if found:
             self.mark("alerts", idents=[a.ident for a in found][:20])
         if woke:
-            self.mark("wake", idents=[a.ident for a in woke][:20])
+            self.mark("wake", idents=[a.ident for a in woke][:20], hour=seen_hour)
         self.probe_ops()
         try:
             self.front_probe()

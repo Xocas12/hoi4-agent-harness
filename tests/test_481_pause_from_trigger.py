@@ -103,25 +103,135 @@ def test_481_a_pause_into_a_paused_game_does_nothing_and_says_so(tmp_path):
     assert game.paused                                             # and it is left paused
 
 
-def test_481_a_pause_whose_ack_is_lost_is_still_undone_on_the_short_way(tmp_path):
-    class LostAck(FakeGame):
-        lose = False
+class LateAck(FakeGame):
+    """``late = True``: the acks of the next command come only after ``arrive()`` (frames
+    stalled longer than the clock waits). ``never = True``: that command is not taken at all."""
+    late = never = False
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.kept, self.out = [], []
+
+    def send(self, message):
+        if self.never:
+            self.never = False
+            return
+        super().send(message)
+
+    def acks(self):
+        got = super().acks()
+        if self.late and got:
+            self.late = False
+            self.kept += got
+            return []
+        out, self.out = self.out + got, []
+        return out
+
+    def arrive(self):
+        self.out, self.kept = self.kept, []
+
+
+def record(tmp_path):
+    path = tmp_path / "clock" / "state.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def short_way(game, tmp_path, name="ger-plan", **kw):
+    c = Clock(channel(game), clock.HARNESS, timeout=0.05, sleep=lambda s: None)
+    c.state()
+    return ClockHold(c, name, tmp_path / "clock", timer=Timer, **kw)
+
+
+def test_481_a_pause_whose_ack_is_late_is_undone_once_the_ack_says_it_paused(tmp_path):
+    game = LateAck(speed=4)
+    h = short_way(game, tmp_path)
+    game.late = True
+    assert h.begin("wake") is False and game.paused                # the pause went out; its ack did not
+    assert "ours" not in record(tmp_path) and record(tmp_path)["pending"] is not None
+    assert h.sweep() is False and game.paused                      # nobody knows yet what it did
+    assert h.begin("again") is False                               # and nothing is posted over it
+    game.arrive()
+    assert h.begin("the job's own begin")                          # it paused a running game: ours
+    assert record(tmp_path)["ours"] is True and record(tmp_path)["speed"] == 5
+    h.applying()
+    assert not game.paused and game.speed == 0                     # the orders go out at speed 1
+    h.end()
+    assert not game.paused and game.speed == 4 and record(tmp_path) is None
+
+
+def test_481_negative_a_late_ack_on_a_game_paused_by_itself_lifts_nothing(tmp_path):
+    """Review of the first version: the record written before the post said "ours" whatever the
+    post did, and the sweep then resumed a game that a person or its own load had paused."""
+    game = LateAck(paused=True)
+    h = short_way(game, tmp_path)
+    game.late = True
+    assert h.begin("wake") is False
+    assert h.sweep() is False and game.paused
+    game.arrive()
+    assert h.sweep() is False and game.paused and record(tmp_path) is None   # the post did nothing
+    assert h.begin() and h.stopped is False
+    h.applying()
+    h.end()
+    assert game.paused                                             # left as it was found
+
+
+def test_481_a_late_ack_in_one_process_does_not_let_another_lift_a_persons_pause(tmp_path):
+    game = LateAck(paused=True)
+    a = short_way(game, tmp_path, "ger-plan")
+    b = short_way(game, tmp_path, "sov-plan")
+    assert a.begin("a") and a.stopped is False
+    game.late = True
+    assert b.begin("b") is False
+    a.end()
+    assert game.paused                                             # b's record is not a's to act on
+    game.arrive()
+    assert b.sweep() is False and game.paused and record(tmp_path) is None
+
+
+def test_481_a_pause_that_was_never_taken_leaves_no_record(tmp_path):
+    now = [100.0]
+    game = LateAck(speed=3)
+    h = short_way(game, tmp_path, now=lambda: now[0])
+    game.never = True
+    assert h.begin("wake") is False and not game.paused
+    assert h.begin("again") is False and record(tmp_path)["pending"] is not None
+    now[0] += clock.PENDING_S + 1                                  # the game answers, that post never will
+    assert h.begin("the next wake") and game.paused and record(tmp_path)["speed"] == 4
+    h.end()
+    assert not game.paused
+
+
+def test_481_a_first_hold_that_cannot_read_the_clock_leaves_no_record(tmp_path):
+    class Blind(FakeGame):
+        blind = True
 
         def acks(self):
             out = super().acks()
-            if self.lose and any("posted=1" in line for line in out):
-                self.lose = False
-                return [line for line in out if "posted=1" not in line]
-            return out
+            return [line.split("|paused=")[0] for line in out] if self.blind else out
 
-    game = LostAck(speed=3)
-    c = Clock(channel(game), clock.HARNESS, timeout=0.05)
-    c.state()
-    game.lose = True
+    game = Blind(paused=True)                                      # the load pause, no game on screen
+    c = Clock(channel(game), clock.HARNESS, timeout=0.05, sleep=lambda s: None)
     h = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer)
-    assert h.begin() is False and game.paused                      # the pause went out; its ack did not
-    assert json.loads((tmp_path / "clock" / "state.json").read_text())["ours"] is True
-    assert h.sweep() is True and not game.paused
+    assert h.begin("wake") is False and record(tmp_path) is None
+    game.blind = False
+    assert h.begin("wake")
+    h.applying()
+    h.end()
+    assert game.paused                                             # the game's own pause, left
+
+
+def test_481_a_pending_record_of_a_dead_process_is_taken_as_a_pause_of_ours(tmp_path):
+    game = LateAck(speed=4)
+    h = short_way(game, tmp_path, alive=lambda pid: False)
+    game.late = True
+    assert h.begin("wake") is False and game.paused
+    row = record(tmp_path)
+    (tmp_path / "clock" / "state.json").write_text(json.dumps({**row, "pid": 1}))   # its poster died
+    assert h.begin("the next wake") and record(tmp_path)["speed"] == 5   # read off the ack, not None
+    h.applying()
+    assert game.speed == 0
+    h.end()
+    assert not game.paused and game.speed == 4
 
 
 def test_481_a_dll_that_stops_reporting_is_not_trusted_again(tmp_path):
@@ -269,6 +379,41 @@ def test_481_the_fast_path_holds_the_clock_before_it_marks_or_queues(tmp_path, m
     order.clear()
     sov.run_pending_job()
     assert order[0] == "begin" and order[-1] == "end"              # the job's own begin takes it over
+
+
+def test_481_the_tick_path_holds_the_clock_before_it_marks_too(tmp_path, monkeypatch):
+    from test_baked_chat import World
+
+    order: list[str] = []
+    w = World(tmp_path, monkeypatch)
+    sov = w.responder("SOV", clock_hold=Order(order))
+    real_mark = sov.mark
+    monkeypatch.setattr(sov, "mark",
+                        lambda kind, **f: (order.append(f"mark:{kind}"), real_mark(kind, **f))[1])
+    monkeypatch.setattr(sov.debounce, "wake", lambda found, level: [_alert()])
+    assert sov.tick()["woke"]
+    assert "early" in order and order.index("early") < order.index("mark:wake")
+
+
+def test_481_the_wake_row_carries_the_hour_before_the_pause_not_the_holds(tmp_path, monkeypatch):
+    """Review: the wake row was written after the game stood, so its hour was the hold's and a
+    late landing read as none. The hour is read before the pause is posted."""
+    from hoi4_harness.responder import TIMELINE_FILE
+    from test_baked_chat import World
+
+    log = _game_log(tmp_path / "logs" / "game.log", "1939.09.09.18")
+    news = SimpleNamespace(path=log, date="1939-09-09", month=None, lines=[], read=lambda: [])
+
+    class Slow(Order):
+        def begin(self, why="", *, early=False):                   # the game ran two hours on
+            _game_log(log, "1939.09.09.18", "1939.09.09.20")
+            return super().begin(why, early=early)
+
+    w = World(tmp_path, monkeypatch)
+    sov = w.responder("SOV", news=news, clock_hold=Slow([]))
+    sov.fast_wake([_alert()])
+    rows = [json.loads(line) for line in (sov.run_dir / TIMELINE_FILE).read_text().splitlines()]
+    assert next(r for r in rows if r["kind"] == "wake")["hour"] == "1939.09.09.18"
 
 
 def test_481_negative_an_alert_that_wakes_nobody_holds_nothing(tmp_path, monkeypatch):
@@ -511,3 +656,67 @@ def test_481_the_begin_row_says_what_came_before_the_post(tmp_path):
     assert h.begin("took Katowice")
     assert 0 <= marks[0]["pre_ms"] <= marks[0]["post_ms"] <= marks[0]["held_ms"]
     h.end()
+
+
+# --- gaps the review's mutants found --------------------------------------------------------------
+
+def test_481_a_kept_hold_whose_decision_never_comes_is_let_go_and_not_kept_again(tmp_path):
+    Timer.made.clear()
+    game = FakeGame(speed=4)
+    h = primed(game, tmp_path)
+    h.begin("first")
+    h.applying()
+    h.begin("second trigger", early=True)
+    h.end()                                                        # kept for the queued decision
+    assert game.paused and h.holding
+    assert Timer.made[-1].seconds == clock.EARLY_S and not Timer.made[-1].cancelled
+    h.begin("a third trigger", early=True)                         # early over early: no carry
+    Timer.made[-1].fn()                                            # nobody took it over
+    assert not h.holding and not game.paused and game.speed == 4
+
+
+def test_481_a_hold_closed_while_another_decision_waits_lets_the_clock_go(tmp_path):
+    game = FakeGame(speed=4)
+    h = primed(game, tmp_path)
+    h.begin("first")
+    h.begin("second trigger", early=True)                          # noted as queued
+    h.close()                                                      # the process is ending
+    assert not h.holding and not game.paused
+
+
+def test_481_negative_the_watchdog_of_a_decision_with_one_queued_does_not_keep_the_clock(tmp_path):
+    Timer.made.clear()
+    game = FakeGame(speed=4)
+    h = primed(game, tmp_path)
+    h.begin("first")
+    h.begin("second trigger", early=True)
+    Timer.made[-1].fn()                                            # the decision ran MAX_HOLD_S
+    assert not h.holding and not game.paused                       # let go, not carried over
+
+
+def test_481_the_dll_log_starts_over_when_it_is_another_log(tmp_path):
+    from hoi4_harness.cmdchannel import DllLog
+
+    path = tmp_path / "llmb_cmd.log"
+    path.write_text("", encoding="utf-8")
+    log = DllLog(path, pid=7)
+    path.write_text("ready: signatures matched; pipe llmb-cmd-7\n" + "x" * 200 + "\n", encoding="utf-8")
+    assert log.signatures_matched() is True
+    path.write_text("signatures did not match; doing nothing (pid 7)\n", encoding="utf-8")   # shorter
+    assert log.signatures_matched() is False
+    path.write_text("ready: signatures matched; pipe llmb-cmd-7\n", encoding="utf-8")
+    assert log.signatures_matched() is True
+    log.start = log.pos = path.stat().st_size                      # WindowsTransport.fresh()
+    assert log.signatures_matched() is None                        # only what comes from now on
+
+
+def test_481_a_responder_that_pauses_sets_the_switch_interval(tmp_path, monkeypatch):
+    from hoi4_harness import cli
+    from test_481_clock_hold import _baked_args
+
+    called = []
+    monkeypatch.setattr(clock, "quick_threads", lambda: called.append(1))
+    cli._clock_setup(_baked_args(tmp_path, clock_hold="pause"), "GER", None, tmp_path, tmp_path, print)
+    assert called == [1]
+    cli._clock_setup(_baked_args(tmp_path, clock_hold="slow"), "GER", None, tmp_path, tmp_path, print)
+    assert called == [1]                                           # only where the hold is a pause
