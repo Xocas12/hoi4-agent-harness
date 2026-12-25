@@ -204,7 +204,7 @@ def test_417_a_patched_sample_is_the_original_plus_the_documented_gates(kind):
     documented gate (and on a focus the documented pick gate) and added blocks gives the original
     back. The install test went red when the pick gate lost its factor in #498 and DOC_PICK kept it."""
     patched, count = sp.patch_text(kind, SAMPLE[kind])
-    assert count > 0
+    assert count > 0 and len(re.findall(DOC_GATE, patched)) == count     # one block per sample entry
     assert strip(f"{sp.HEADER}\n{patched}") == SAMPLE[kind]
     if kind in sp.PICK_KINDS:
         assert re.search(DOC_PICK, patched)

@@ -234,12 +234,12 @@ def _gate_text(var: str, scope: str) -> str:
 
 # --- the pick gate (#477): the LLM's one choice, and nothing else ------------------------------
 #
-# A kind in PICK_KINDS gets three more modifiers after the gate, on two country variables:
+# A kind in PICK_KINDS gets two more modifiers after the gate, on two country variables:
 # ``llmb_x_<kind>`` holds the row the LLM picked and ``llmb_xh_<kind>`` (1) holds every other
 # entry of the kind at 0. With the hold on, the game's AI can start only the picked entry, at the
 # game's own price and only when its prerequisites and ``available`` hold, as a click would; with
 # no pick it starts nothing (the slot waits for the LLM, as it waits for a person). With both
-# variables unset (the game-AI setting) the three modifiers are off and the weight is the game's.
+# variables unset (the game-AI setting) the two modifiers are off and the weight is the game's.
 
 #: The kinds the pick gate is written for.
 PICK_KINDS: tuple[str, ...] = ("focus",)
