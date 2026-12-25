@@ -44,6 +44,10 @@ def main(argv=None) -> int:
     ap.add_argument("--mod-folder", type=Path, action="append", default=[])
     ap.add_argument("--run-posts", action="store_true", help="post: run the mailbox posts")
     ap.add_argument("--saves", nargs="*", type=Path, default=[], help="check: saves to read")
+    ap.add_argument("--game-log", type=Path, help="check: default <rig>/user/logs/game.log")
+    ap.add_argument("--error-log", type=Path, help="check: default <rig>/user/logs/error.log")
+    ap.add_argument("--dll-log", type=Path, help="check: default llmb_cmd.log beside the scenario's DLL")
+    ap.add_argument("--dlc-load", type=Path, help="check: default <rig>/user/dlc_load.json")
     args = ap.parse_args(argv)
     if args.name == "list":
         for sc in SC.SCENARIOS.values():
@@ -79,15 +83,33 @@ def main(argv=None) -> int:
             print("no game pid in pids.json yet: start the session first", file=sys.stderr)
             return 2
         rc = 0
-        for cmd in SC.post_commands(state["orders"], session=session, rig=args.rig, tag=state["llm"]):
+        journal = session / state["llm"].lower() / RG.POSTS_LOG
+        cmds = SC.post_commands(state["orders"], session=session, rig=args.rig, tag=state["llm"])
+        for order, cmd in zip(state["orders"], cmds, strict=True):
             cmd = [str(pid) if c.startswith("<game pid") else c for c in cmd]
             cmd[0] = sys.executable
-            print(" ".join(cmd))
+            print(SC._cmd(cmd))
             if args.run_posts:
-                rc |= subprocess.call(cmd)
+                proc = subprocess.run(cmd, capture_output=True, text=True)
+                print(proc.stdout.strip(), proc.stderr.strip(), sep="\n" if proc.stderr.strip() else "")
+                try:
+                    report = json.loads(proc.stdout.strip().splitlines()[-1])
+                except (IndexError, ValueError):
+                    report = {"passed": False, "reason": (proc.stderr or proc.stdout)[-300:]}
+                SC.journal_post(journal, tag=state["llm"], order=order, rc=proc.returncode, report=report)
+                rc |= proc.returncode
         return rc
     sc = SC.SCENARIOS[args.name]
-    run = RG.Run(session, saves=args.saves)
+    user = args.rig / "user"
+    dll_log = args.dll_log or (Path(state["dll"]).parent / "llmb_cmd.log" if state.get("dll") else None)
+    run = RG.Run(session, saves=args.saves,
+                 game_log=args.game_log or RG._first(user / "logs" / "game.log"),
+                 error_log=args.error_log or RG._first(user / "logs" / "error.log"),
+                 dll_log=args.dll_log or (RG._first(dll_log) if dll_log else None),
+                 dlc_load=args.dlc_load or RG._first(user / "dlc_load.json"))
+    if run.missing():
+        print("r10_scenario: not a file: " + ", ".join(run.missing()), file=sys.stderr)
+        return 2
     results = RG.grade(run, sc.clauses)
     print(RG.render_text(results))
     extra = SC.scenario_check(state, args.saves)
@@ -95,6 +117,8 @@ def main(argv=None) -> int:
         print(line)
     (out / args.name / "grade.md").write_text(RG.render_md(results, f"Scenario {args.name}")
                                               + "\n".join(f"- {x}" for x in extra) + "\n", encoding="utf-8")
+    print(f"(game.log {run.game_log}, error.log {run.error_log}, dll log {run.dll_log}, "
+          f"dlc_load {run.dlc_load})")
     failed = any(r.verdict == RG.FAIL for r in results) or any(x.startswith("FAIL") for x in extra)
     return 1 if failed else 0
 

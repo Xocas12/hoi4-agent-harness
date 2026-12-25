@@ -54,6 +54,8 @@ def set_historical(text: str, on: bool) -> str:
     if not m:
         raise SaveRefused("the save has no gameplaysettings block")
     end = text.find("\n}", m.end())
+    if end < 0:
+        raise SaveRefused("the save's gameplaysettings block has no closing brace")
     block = text[m.end():end]
     if re.search(r"(?m)^\thistorical=\d", block):
         block = re.sub(r"(?m)^\thistorical=\d", f"\thistorical={1 if on else 0}", block, count=1)

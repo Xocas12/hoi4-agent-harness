@@ -76,6 +76,13 @@ def _lines(path: Path | None) -> list[str]:
     return Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
 
 
+def _ts(row: dict) -> float:
+    try:
+        return float(row.get("ts") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _first(*paths: Path) -> Path | None:
     return next((p for p in paths if p is not None and Path(p).is_file()), None)
 
@@ -107,6 +114,30 @@ def save_date(path: Path) -> str | None:
     return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}" if m else None
 
 
+#: A scenario's own mailbox posts, beside the country's deliver.jsonl (scripts/r10_scenario.py)
+POSTS_LOG = "r10-posts/posts.jsonl"
+
+
+def _named(row: dict) -> str | None:
+    order = row.get("order")
+    if isinstance(order, str):
+        try:
+            order = json.loads(order)
+        except ValueError:
+            return None
+    return order.get("name") if isinstance(order, dict) else None
+
+
+def _args(row: dict):
+    order = row.get("order")
+    if isinstance(order, str):
+        try:
+            order = json.loads(order)
+        except ValueError:
+            return None
+    return order.get("arguments") if isinstance(order, dict) else None
+
+
 @dataclass
 class Run:
     """One rehearsal session's artifacts. Paths not given are looked for next to the session
@@ -129,7 +160,11 @@ class Run:
     def __post_init__(self) -> None:
         self.folder = Path(self.folder)
         session = self.session()
-        logs = Path(session["user_dir"]) / "logs" if session.get("user_dir") else None
+        # A live session folder is <user dir>/harness-runs/play-<me>-vs-<ais>; a rehearsal copy
+        # keeps the logs beside run/. session.json may also name the user dir and the DLL.
+        user = Path(session["user_dir"]) if session.get("user_dir") else (
+            self.folder.parent.parent if self.folder.parent.name == "harness-runs" else None)
+        logs = user / "logs" if user else None
         up = self.folder.parent
         self.game_log = self.game_log or _first(up / "game.log", self.folder / "game.log",
                                                 logs / "game.log" if logs else None)
@@ -137,8 +172,19 @@ class Run:
                                                   logs / "error.log" if logs else None)
         if self.dll_log is None:
             found = sorted(up.glob("llmb_cmd*.log")) + sorted(self.folder.glob("llmb_cmd*.log"))
-            self.dll_log = found[0] if found else None
+            if session.get("command_dll"):
+                found.append(Path(session["command_dll"]).parent / "llmb_cmd.log")
+            self.dll_log = _first(*found)
+        if self.dlc_load is None and user is not None:
+            self.dlc_load = _first(user / "dlc_load.json")
         self.saves = [Path(p) for p in self.saves]
+
+    def missing(self) -> list[str]:
+        """Paths given on the command line that are not files: a typo must not read as a clean
+        log (an absent error.log would pass every error.log clause)."""
+        given = [self.game_log, self.error_log, self.dll_log, self.start_save, self.dlc_load,
+                 *self.saves, *self.probe_pytest, *self.probe_results]
+        return [str(p) for p in given if p is not None and not Path(p).is_file()]
 
     # -- session files
 
@@ -166,6 +212,15 @@ class Run:
         if key not in self._cache:
             self._cache[key] = read_jsonl(self.tag_dir(tag) / name)
         return self._cache[key]
+
+    def orders(self, tag: str) -> list[dict]:
+        """One row per order outcome: deliver.jsonl's live/plan rows (the queue's queued,
+        dequeued and probe steps are the same orders again) plus the posts a scenario sent
+        through the mailbox by hand (``<tag>/r10-posts/posts.jsonl``, written by
+        ``scripts/r10_scenario.py post --run-posts``)."""
+        rows = [d for d in self.rows(tag, "deliver.jsonl")
+                if d.get("channel") in ("live", "plan") and "pending" in d]
+        return rows + self.rows(tag, POSTS_LOG)
 
     def chat(self) -> list[dict]:
         if "chat" not in self._cache:
@@ -313,8 +368,9 @@ def _cap(lines: Iterable[str], n: int = 4, width: int = 220) -> list[str]:
 
 
 def _error_check(r: Run, ident: str, title: str, match: Callable[[str], bool]) -> Result:
-    if r.error_log is None:
-        return Result(ident, title, NOT_EXERCISED, ["no error.log given or found"])
+    if r.error_log is None or not Path(r.error_log).is_file():
+        why = f" ({r.error_log} is not a file)" if r.error_log else ""
+        return Result(ident, title, NOT_EXERCISED, [f"no error.log given or found{why}"])
     hits = [line for line in r.error_lines() if match(line)]
     if hits:
         return Result(ident, title, FAIL, [f"{len(hits)} line(s) in {r.error_log.name}:"] + _cap(hits))
@@ -511,27 +567,45 @@ def _holds_of(r: Run, tag: str) -> list[dict]:
     return out
 
 
-@clause("#564", f"an apply phase of {APPLY_MIN_ORDERS}+ orders takes under {APPLY_MAX_S:.0f} s of wall time")
+@clause("#564", f"an apply phase of {APPLY_MIN_ORDERS}+ orders takes under {APPLY_MAX_S:.0f} s, all acked, "
+                "game hours no more than at speed 1")
 def _apply(r: Run, ident: str, title: str) -> Result:
-    big, slow = [], []
+    big, slow, unacked = [], [], []
+    at = r.hour_at() if r.game_log is not None else None
     for tag in r.tags():
-        deliveries = sorted(d.get("ts", 0) for d in r.rows(tag, "deliver.jsonl"))
+        # One row per order outcome: Delivery._done writes channel live or plan (with 'pending');
+        # queued, dequeued and probe rows are queue steps of the same order, not more orders.
+        done = sorted(((_ts(d), d) for d in r.rows(tag, "deliver.jsonl")
+                       if d.get("channel") in ("live", "plan") and "pending" in d), key=lambda x: x[0])
+        stamps = [t for t, _d in done]
         for h in _holds_of(r, tag):
             if "apply" not in h or "end" not in h:
                 continue
-            lo = bisect.bisect_left(deliveries, h["apply"])
-            hi = bisect.bisect_right(deliveries, h["end"])
+            lo = bisect.bisect_left(stamps, h["apply"])
+            hi = bisect.bisect_right(stamps, h["end"])
             if hi - lo >= APPLY_MIN_ORDERS:
                 wall = h["end"] - h["apply"]
-                big.append(f"{tag} {h['date']}: {hi - lo} orders in {wall:.1f} s")
-                if wall >= APPLY_MAX_S:
+                rows = [d for _t, d in done[lo:hi]]
+                bad = [d for d in rows if d.get("channel") != "live" or d.get("pending") in (True, "True")
+                       or d.get("ok") in (False, "False")]
+                a, b = (at(h["apply"]), at(h["end"])) if at else (None, None)
+                hours = b - a if a is not None and b is not None else None
+                big.append(f"{tag} {h['date']}: {hi - lo} orders in {wall:.1f} s, {len(bad)} not acked live"
+                           + (f", {hours} game hours" if hours is not None else ""))
+                # Speed 1 with one mailbox op per game hour: one game hour per order (+2 slack).
+                if wall >= APPLY_MAX_S or (hours is not None and hours > hi - lo + 2):
                     slow.append(big[-1])
+                if bad:
+                    unacked.append(big[-1])
     if not big:
         return Result(ident, title, NOT_EXERCISED,
                       [f"no hold applied {APPLY_MIN_ORDERS} or more orders between its apply and end"])
-    return Result(ident, title, FAIL if slow else PASS,
-                  [f"{len(big)} big apply phases, {len(slow)} over {APPLY_MAX_S:.0f} s"]
-                  + _cap(slow or big, 4))
+    worst = slow + [u for u in unacked if u not in slow]
+    return Result(ident, title, FAIL if worst else PASS,
+                  [f"{len(big)} big apply phases, {len(slow)} over {APPLY_MAX_S:.0f} s, "
+                   f"{len(unacked)} with an order not acked live",
+                   "game hours from apply to end must be at most the order count (speed 1) + 2"]
+                  + _cap(worst or big, 4))
 
 
 @clause("clock", "how much of the wall time the harness held the clock")
@@ -584,17 +658,18 @@ def _reply_to(r: Run, ident: str, title: str) -> Result:
                   + _cap(missing, 4))
 
 
-@clause("#482b", "no honest fallback, timeout, STALE page or responder exit in the chat log")
+@clause("#482b", "no honest fallback, timeout or STALE page in the chat log")
 def _fallbacks(r: Run, ident: str, title: str) -> Result:
     if not any(r.chat_out(t) for t in r.tags()):
         return Result(ident, title, NOT_EXERCISED, ["no chat.out"])
+    # A responder exit is printed by play-ai's own output (responder_watch), not into chat.out,
+    # so it is read there by the person; chat.out carries the fallbacks, timeouts and STALE pages.
     pats = {"honest fallback": "answered honestly", "turn timed out": "timed out",
-            "STALE page": "STALE", "tree build error": "tree build failed",
-            "responder exit": "responder exited"}
+            "STALE page": "STALE"}
     found = {k: [s for t in r.tags() for s in r.chat_out(t) if v in s] for k, v in pats.items()}
     ev = [", ".join(f"{len(v)} {k}" for k, v in found.items())]
     honest = found.pop("honest fallback")
-    bad = [s for v in found.values() for s in v if "STALE" in s or "exited" in s or "build failed" in s]
+    bad = found["STALE page"]
     if bad:
         return Result(ident, title, FAIL, ev + _cap(bad, 4))
     if honest or found["turn timed out"]:
@@ -638,9 +713,14 @@ def _hold_looks(r: Run, ident: str, title: str) -> Result:
     if not looks:
         return Result(ident, title, NOT_EXERCISED, ["no chat looks line in chat.out"])
     paused = [s for _t, _i, s in looks if "game paused" in s and "not live" in s]
-    ev = [f"{len(looks)} chat looks lines, {len(paused)} refused with 'game paused'"]
-    if paused:
-        return Result(ident, title, FAIL, ev + _cap(paused, 3))
+    # chat.out lines carry no time, so a look is not tied to a hold here: any look with a part
+    # left unanswered ("missed: ... could not run") fails, whatever the reason given.
+    missed = [s for _t, _i, s in looks if "missed:" in s and s not in paused]
+    ev = [f"{len(looks)} chat looks lines, {len(paused)} refused with 'game paused', "
+          f"{len(missed)} with another part missed",
+          "chat.out has no times: holds and looks are matched by a person from timeline.jsonl"]
+    if paused or missed:
+        return Result(ident, title, FAIL, ev + _cap(paused + missed, 3))
     return Result(ident, title, PASS, ev)
 
 
@@ -653,7 +733,12 @@ def _paris(r: Run, ident: str, title: str) -> Result:
     replies = {m.get("reply_to"): m for m in r.chat() if m.get("from") != "person"}
     named = [replies[a["id"]].get("text", "")[:120] for a in asks if a.get("id") in replies]
     ev = [f"{len(asks)} Paris question(s); {len(looked)} chat look(s) including state 16"] + _cap(named, 2)
-    return Result(ident, title, PASS if looked and named else FAIL, ev)
+    if not (looked and named):
+        return Result(ident, title, FAIL, ev)
+    # The reply's controller is read against the game by the person: the run's files do not say
+    # who held Paris at that minute.
+    return Result(ident, title, MANUAL, ev + ["the look and a reply are there; check the reply names "
+                                              "state 16's controller at that date"])
 
 
 # --- decisions and the plan -----------------------------------------------------------------------------
@@ -672,10 +757,16 @@ def _done_focus(r: Run, ident: str, title: str) -> Result:
     bad, ev = [], []
     for tag in r.tags():
         got = save_focus(r.start_save, tag)
-        done = set(got[0]) if got else set()
+        if not got:
+            return Result(ident, title, NOT_EXERCISED,
+                          [f"{tag}: no focus block read from {Path(r.start_save).name} (binary save, "
+                           "or no such country)"])
+        done = set(got[0])
         ev.append(f"{tag}: {len(done)} focuses completed in {Path(r.start_save).name}")
         bad += [f"{tag} {d.get('date')}: {d.get('focus')} ({d.get('why', '')[:80]})"
                 for t, d in rows if t == tag and d.get("focus") in done]
+    if not rows:
+        return Result(ident, title, NOT_EXERCISED, ev + ["no 'pick not started' row to check"])
     return Result(ident, title, FAIL if bad else PASS, ev + _cap(bad, 3))
 
 
@@ -789,7 +880,7 @@ def _new_front(r: Run, ident: str, title: str) -> Result:
     return Result(ident, title, PASS, [f"{len(hits)} planning turns woken by a new front"] + _cap(hits, 2))
 
 
-@clause("#440f", "a conference the LLM country wins logs kinds 39, 34, 35 and the pcn counts rise")
+@clause("#440f", "a conference the LLM country wins logs kinds 34 and 35 (39 when it fires)")
 def _conference(r: Run, ident: str, title: str) -> Result:
     if r.game_log is None:
         return Result(ident, title, NOT_EXERCISED, ["no game.log"])
@@ -803,7 +894,19 @@ def _conference(r: Run, ident: str, title: str) -> Result:
         if started and started[-1] > started[0]:
             ev.append("conferences without an LLM country did happen (pcn rose)")
         return Result(ident, title, NOT_EXERCISED, ev + ["no conference with an LLM country as winner"])
-    ok = bool(own[39]) and bool(own[35]) and bool(started) and started[-1] >= 1
+    # Kind 39 fires for some conferences only (the mod's on_actions note: never read its absence
+    # as an error), so 34 and 35 decide. pcn's counts are the world's (AI-only conferences move
+    # them too), so their rise around the LLM country's conference is shown, not graded.
+    first34 = min(d for d, _f in own[34])
+    counts = [(d, int(f["started"])) for d, f in pcn if str(f.get("started", "")).isdigit()]
+    before = max([c for d, c in counts if d < first34], default=0)
+    after = [c for d, c in counts if d >= first34]
+    ok = bool(own[35])
+    if not own[39]:
+        ev.append("no kind 39 (normal for some conferences)")
+    if not own[35]:
+        ev.append("a kind 34 with no kind 35: the conference did not end in the run")
+    ev.append(f"pcn started {before} before {first34}, {max(after) if after else '-'} after (world count)")
     return Result(ident, title, PASS if ok else FAIL,
                   ev + _cap([f"{d} kind={f.get('kind')} {f.get('tag')}->{f.get('other')}"
                              for k in (39, 34, 35) for d, f in own[k]], 3))
@@ -811,10 +914,10 @@ def _conference(r: Run, ident: str, title: str) -> Result:
 
 @clause("#440g", "the peace aims posted reach the save, and the conference honours them")
 def _aims(r: Run, ident: str, title: str) -> Result:
-    posts = [(t, d) for t in r.tags() for d in r.rows(t, "deliver.jsonl")
-             if (d.get("order") or {}).get("name") == "peace_aims"]
+    posts = [(t, d) for t in r.tags() for d in r.orders(t) if _named(d) == "peace_aims"]
     if not posts:
-        return Result(ident, title, NOT_EXERCISED, ["no peace_aims order in deliver.jsonl"])
+        return Result(ident, title, NOT_EXERCISED,
+                      [f"no peace_aims order in deliver.jsonl or {POSTS_LOG}"])
     live = [(t, d) for t, d in posts if d.get("channel") == "live" and d.get("ok")]
     ev = [f"{len(posts)} peace_aims orders, {len(live)} live and acked"]
     if not r.saves:
@@ -882,18 +985,25 @@ def _mods(r: Run, ident: str, title: str) -> Result:
     except (OSError, ValueError) as exc:
         return Result(ident, title, FAIL, ev + [f"dlc_load.json unreadable: {exc}"])
     last = str(order[-1]) if order else ""
-    ok = len(order) > 1 and "llm_bridge" in last.lower()
-    return Result(ident, title, PASS if ok else FAIL,
-                  ev + [f"dlc_load.json enabled_mods: {order}"[:220],
-                        "the live order naming a mod-only item: read its ack in deliver.jsonl"])
+    ev.append(f"dlc_load.json enabled_mods: {order}"[:220])
+    if not (len(order) > 1 and "llm_bridge" in last.lower()):
+        return Result(ident, title, FAIL, ev + ["llm_bridge is not last after the person's mods"])
+    # The mods scenario presses a decision only the mod defines: its ack shows the mod's content
+    # reached the game's mailbox guard (ok=1 taken, ok=2 refused by its guard).
+    press = [d for t in r.tags() for d in r.rows(t, POSTS_LOG) if _named(d) == "press"]
+    if not press:
+        return Result(ident, title, PASS, ev + [f"no press order in {POSTS_LOG}: the load order alone"])
+    acked = [d for d in press if d.get("ok")]
+    return Result(ident, title, PASS if acked else FAIL,
+                  ev + [f"{len(press)} press post(s) of a mod-only decision, {len(acked)} acked"]
+                  + _cap([str(d.get("result"))[:120] for d in press], 2))
 
 
 # --- orders whose effect a save shows (the grader lists them; a person reads the saves) -------------
 
 
 def _deliveries(r: Run, names: tuple[str, ...]) -> list[tuple[str, dict]]:
-    return [(t, d) for t in r.tags() for d in r.rows(t, "deliver.jsonl")
-            if (d.get("order") or {}).get("name") in names]
+    return [(t, d) for t in r.tags() for d in r.orders(t) if _named(d) in names]
 
 
 def _order_clause(ident: str, title: str, order: str, effect: str) -> None:
@@ -902,9 +1012,10 @@ def _order_clause(ident: str, title: str, order: str, effect: str) -> None:
     def check(r: Run, ident: str, title: str) -> Result:
         rows = _deliveries(r, names)
         if not rows:
-            return Result(ident, title, NOT_EXERCISED, [f"no {' or '.join(names)} order in deliver.jsonl"])
+            return Result(ident, title, NOT_EXERCISED,
+                          [f"no {' or '.join(names)} order in deliver.jsonl or {POSTS_LOG}"])
         live = [d for _t, d in rows if d.get("channel") == "live" and d.get("ok")]
-        args = [json.dumps((d.get("order") or {}).get("arguments"))[:90] for _t, d in rows if d.get("ok")]
+        args = [json.dumps(_args(d))[:90] for _t, d in rows if d.get("ok")]
         return Result(ident, title, MANUAL,
                       [f"{len(rows)} {' / '.join(names)} orders, {len(live)} live and acked; "
                        f"effect to read: {effect}"] + _cap(args, 3))

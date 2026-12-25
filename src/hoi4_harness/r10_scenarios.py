@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -236,6 +237,7 @@ def prepare(name: str, *, save: Path, rig: Path, out: Path, dll: str = DLL_DEFAU
         lines += ["", "Mod-only decisions found: " + ", ".join(ctx["mod_decisions"])]
     (folder / "plan.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     state = {"name": name, "me": me, "llm": sc.llm, "save": str(target), "session": str(session),
+             "dll": str(dll),
              "orders": orders, "leave_state": ctx.get("leave_state"), "launch": launch, "env": sc.env}
     (folder / "scenario.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
     return state
@@ -250,24 +252,51 @@ def mark_stopped(session: Path, tag: str) -> Path:
     return path
 
 
+def journal_post(journal: Path, *, tag: str, order: dict, rc: int, report: dict) -> None:
+    """One row per mailbox post in the shape the grader reads beside deliver.jsonl
+    (rehearsal_grade.POSTS_LOG): the order, live, and ok when the order stage passed."""
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    row = {"ts": time.time(), "tag": tag, "order": order, "channel": "live",
+           "ok": bool(report.get("passed")), "pending": False, "rc": rc,
+           "result": report.get("result") or report.get("reason"), "source": "r10_scenario post"}
+    with journal.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")
+
+
 def game_pid(session: Path) -> int | None:
     try:
         rows = json.loads((Path(session) / "pids.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     rows = rows if isinstance(rows, list) else rows.get("games") or []
-    pids = [r.get("pid") for r in rows if isinstance(r, dict) and isinstance(r.get("pid"), int)]
-    return pids[-1] if pids else None
+    rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("pid"), int)]
+    alive = [r for r in rows if str(r.get("status", "")).lower() not in ("gone", "exited", "dead")]
+    return (alive or rows)[-1]["pid"] if rows else None
 
 
 def scenario_check(state: dict, saves: list[Path]) -> list[str]:
-    """The scenario's own reading of the saves: the owner of the left-alone state in each save."""
-    out = []
+    """The scenario's own reading of the saves. Peace: in each save, the left-alone state's owner
+    and whether the aims reached it (``llmb_pa_<tag>=2`` on that state). FAIL when the LLM country
+    owns the state it was told to leave; ``not-exercised`` lines when there is nothing to read."""
     leave = state.get("leave_state")
-    if leave:
-        for save in saves:
-            owners = state_owners(Path(save).read_text(encoding="utf-8", errors="replace"))
-            owner = owners.get(str(leave))
-            mark = "FAIL" if owner == state["llm"] else "ok"
-            out.append(f"{mark}: {Path(save).name} ({save_date(save)}): state {leave} owned by {owner}")
+    if not leave:
+        return []
+    if not saves:
+        return [f"not-exercised: no --saves given to read state {leave}"]
+    from .peace import saved_aims
+
+    out = []
+    tag = state["llm"]
+    for save in saves:
+        text = Path(save).read_text(encoding="utf-8", errors="replace")
+        owner = state_owners(text).get(str(leave))
+        aim = saved_aims(text, tag)["states"].get(str(leave))
+        where = f"{Path(save).name} ({save_date(save)})"
+        if owner is None:
+            out.append(f"not-exercised: {where}: state {leave} not found in the save")
+        elif owner == tag:
+            out.append(f"FAIL: {where}: state {leave}, left alone in the aims, is owned by {tag}")
+        else:
+            got = "is leave (2)" if str(aim) == "2" else f"= {aim} (the post has not reached this save)"
+            out.append(f"ok: {where}: state {leave} owned by {owner}; {tag}'s aim on it {got}")
     return out

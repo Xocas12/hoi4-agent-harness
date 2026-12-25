@@ -128,3 +128,65 @@ def test_571_scenario_check_reads_the_left_state_owner(tmp_path):
                                                               '843={\n\t\towner="ITA"'), encoding="utf-8")
     lines = SC.scenario_check(state, [kept, taken])
     assert lines[0].startswith("ok:") and lines[1].startswith("FAIL:")
+
+
+def test_571_scenario_check_says_when_there_is_nothing_to_read(tmp_path):
+    state = {"llm": "ITA", "leave_state": "999"}
+    assert SC.scenario_check(state, [])[0].startswith("not-exercised")
+    assert SC.scenario_check(state, [make_save(tmp_path / "a.hoi4")])[0].startswith("not-exercised")
+
+
+def test_571_game_pid_skips_a_game_that_is_gone(tmp_path):
+    (tmp_path / "pids.json").write_text(json.dumps([{"pid": 1, "status": "running"},
+                                                    {"pid": 2, "status": "gone"}]), encoding="utf-8")
+    assert SC.game_pid(tmp_path) == 1
+
+
+def _peace_rig(tmp_path: Path, *, error_line: str = "", kinds=(34, 35)) -> tuple[Path, Path, dict]:
+    rig, out = tmp_path / "rig", tmp_path / "out"
+    state = SC.prepare("peace", save=make_save(tmp_path / "s.hoi4"), rig=rig, out=out)
+    session = Path(state["session"])
+    (session / "ita").mkdir(parents=True)
+    (session / "session.json").write_text(json.dumps({"me": "GER", "ais": ["ITA"], "vanilla": True}),
+                                          encoding="utf-8")
+    logs = rig / "user" / "logs"
+    logs.mkdir(parents=True)
+    (logs / "error.log").write_text("[10:00:00][no_game_date]: Info: loaded\n" + error_line, encoding="utf-8")
+    (logs / "game.log").write_text("".join(
+        f"[10:0{i}:00][1936.5.{i + 1}.12]: LLMB|v5|evt|tag=ITA|other=ETH|kind={k}|detail=x\n"
+        for i, k in enumerate(kinds)), encoding="utf-8")
+    return rig, out, state
+
+
+def _check(rig: Path, out: Path) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(ROOT / "scripts" / "r10_scenario.py"), "peace", "check",
+                           "--rig", str(rig), "--out", str(out)], capture_output=True, text=True)
+
+
+def test_571_peace_check_grades_the_rigs_own_logs(tmp_path):
+    rig, out, _state = _peace_rig(tmp_path)
+    proc = _check(rig, out)
+    grade = (out / "peace" / "grade.md").read_text(encoding="utf-8")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "| #440f | pass |" in grade and "| #440e | pass |" in grade and "| errlog | pass |" in grade
+
+
+def test_571_peace_check_fails_on_a_peace_file_error_in_the_rig(tmp_path):
+    rig, out, _state = _peace_rig(
+        tmp_path, error_line='[10:00:01][no_game_date]: Error: "x" in file: "common/llmb_ITA_peace.txt"\n')
+    proc = _check(rig, out)
+    assert proc.returncode == 1
+    assert "| #440e | fail |" in (out / "peace" / "grade.md").read_text(encoding="utf-8")
+
+
+def test_571_a_journalled_post_is_what_440g_reads(tmp_path):
+    from hoi4_harness import rehearsal_grade as RG
+
+    rig, out, state = _peace_rig(tmp_path)
+    session = Path(state["session"])
+    run = RG.Run(session)
+    assert {r.verdict for r in RG.grade(run, ["#440g"])} == {RG.NOT_EXERCISED}
+    SC.journal_post(session / "ita" / RG.POSTS_LOG, tag="ITA", order=state["orders"][0], rc=0,
+                    report={"passed": True, "result": "Ack(ok=1)"})
+    got = RG.grade(RG.Run(session), ["#440g"])[0]
+    assert got.verdict == RG.MANUAL and "1 peace_aims orders, 1 live and acked" in got.evidence[0]

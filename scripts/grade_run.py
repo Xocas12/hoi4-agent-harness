@@ -46,9 +46,13 @@ def main(argv=None) -> int:
     run = RG.Run(args.run, game_log=args.game_log, error_log=args.error_log, dll_log=args.dll_log,
                  start_save=args.start_save, saves=args.saves, dlc_load=args.dlc_load,
                  probe_pytest=args.probe_pytest, probe_results=args.probe_results)
+    if run.missing():
+        print("grade_run: not a file (a typo would read as a clean log): " + ", ".join(run.missing()),
+              file=sys.stderr)
+        return 2
     results = RG.grade(run, args.only.split(",") if args.only else None)
     print(f"session {run.folder}\n  game.log {run.game_log}\n  error.log {run.error_log}\n"
-          f"  dll log {run.dll_log}\n  start save {run.start_save}\n")
+          f"  dll log {run.dll_log}\n  dlc_load {run.dlc_load}\n  start save {run.start_save}\n")
     print(RG.render_text(results))
     if args.md:
         args.md.write_text(RG.render_md(results, args.heading), encoding="utf-8")

@@ -113,13 +113,13 @@ C:/dev/hoi4-rehearse/user/harness-runs/play-hai-vs-ger` then `clock resume` if t
 | the DLL writes CAutosave under a hold | #544 | `dll` lists `CAutosave` posts while the clock is held | yes |
 | holds keep the game still through a planning turn | #481 | `#481a` pass: no turn with more than 24 game hours | yes |
 | plan_start stamped on the hold's date | #481, #567 | `#481b` pass | yes |
-| apply phase of 20+ orders under 15 s | #564 | `#564` pass; `clock` shows the held share | yes |
-| chat during a hold answers with an as-of, not "I don't know" | #545, #533 | `#545` pass; the Minsk reply names SOV with a date | yes |
+| apply phase of 20+ orders under 15 s, every order acked live, game hours at most one per order | #564 | `#564` pass (orders counted from deliver.jsonl's live/plan rows, not queue steps); `clock` shows the held share | yes |
+| chat during a hold answers with an as-of, not "I don't know" | #545, #533 | `#545` pass (no look with a missed part); the Minsk reply names SOV with a date, read by the person | partly |
 | a paused look costs no game time | #563 | game.log's newest hour stamp the same before and after the look under a hold | manual |
-| "who holds Paris" looks at state 16 | #565 | `#565` pass | yes |
+| "who holds Paris" looks at state 16 | #565 | `#565` manual: the look and a reply found; the person checks the reply names the controller | partly |
 | quiet holds for the minutes asked | #482 (Confirmed), #388 (5), #397 (m) | `#482c` pass | yes |
 | every person line answered with its reply_to | #482 | `#482a` pass | yes |
-| no fallback, STALE page or responder exit | #482 | `#482b` pass | yes |
+| no fallback or STALE page; no responder exit in play-ai's output | #482 | `#482b` pass; the exit by reading play-ai's terminal | partly |
 | no "pick not started" for a completed focus | #546 | `#546` pass (`--start-save` the R10_S1 copy) | yes |
 | first world tree build on the start save's day | #558 | `#558` pass | yes |
 | the LLM's focus picks start | #477 | `#477a` pass | yes |
@@ -237,8 +237,8 @@ It refuses when the mod adds no decision of its own, and writes
 
 | clause | evidence that closes it | graded |
 |---|---|---|
-| #435: the mod loads, llm_bridge after it | `#435` pass with `--dlc-load C:/dev/hoi4-rehearse/user/dlc_load.json`: llm_bridge last | yes |
-| #435: a live order naming a mod-only item is acknowledged | the `press` post's ack (ok=1, or ok=2 from its guard) in `ger/r10-posts/memchannel-order.json` | manual |
+| #435: the mod loads, llm_bridge after it | `#435` pass: `<rig>/user/dlc_load.json` (found by `check`) has llm_bridge last | yes |
+| #435: a live order naming a mod-only item is acknowledged | `#435` reads the `press` post's row in `<tag>/r10-posts/posts.jsonl` (written by `post --run-posts`): ok when the order stage passed | yes |
 | #435: tables carry the running playset's hash | `session.json` `playset_hash` equals the tables' | manual |
 
 **Grade.** `python scripts/r10_scenario.py mods check --rig C:/dev/hoi4-rehearse`.
@@ -270,7 +270,7 @@ the autosave as `aims.hoi4`. Run to `kind=35` for ITA, take a save, then
 
 | clause | evidence | graded |
 |---|---|---|
-| #440 F / #394 F: kinds 39, 34, 35 for ITA and the pcn counts | `#440f` pass: `LLMB\|v5\|evt\|tag=ITA\|other=ETH\|kind=39`, `34`, `35`, a `pcn` line with started at least 1 | yes |
+| #440 F / #394 F: kinds 34 and 35 for ITA (39 when it fires; its absence is normal) | `#440f` pass: `LLMB\|v5\|evt\|tag=ITA\|other=ETH\|kind=34`, `35`; the `pcn` counts around it are shown, not graded (they are the world's) | yes |
 | #440 F: the aims reach the save | `#440g`: `llmb_pa_ita=2` on the left state in `aims.hoi4` | yes |
 | #440 F: the conference honours them | `peace check`: the left state is not ITA's after kind 35 | yes |
 | #440 F: error.log names neither peace file | `#440e` pass | yes |
@@ -368,7 +368,16 @@ TEST_FAIL 1939-08-15 save>"` gives the verdicts rehearsal 9's comments gave for 
 checks, with one addition: rehearsal 9's comment on #481 checked 19 planning turns (10:31 to
 11:14) and found no game hours passing; over the whole run (233 turns) three turns let the game
 run unheld for 56, 455 and 526 game hours (1940-07-17, 1941-03-03, 1941-09-21). The test
-`tests/test_571_grade_run.py` pins those verdicts on a fixture cut from the run.
+`tests/test_571_grade_run.py` pins those verdicts on a fixture cut from the run. `#564` is
+not exercised by rehearsal 9: counted as orders (one live or plan row each, not the queue's
+queued/dequeued/probe steps), no apply phase reached 20; the issue's figures come from r9fix-b.
+
+`scripts/r10_scenario.py <name> check` reads the rig's own logs (`<rig>/user/logs/game.log`,
+`error.log`, `<rig>/user/dlc_load.json`, `llmb_cmd.log` beside the scenario's DLL) unless given
+`--game-log`, `--error-log`, `--dll-log`, `--dlc-load`; a path given that is not a file is
+refused, so a typo cannot read as a clean log. `post --run-posts` journals each post to
+`<session>/<tag>/r10-posts/posts.jsonl`, which the grader reads beside `deliver.jsonl` (#440g,
+#435's press ack).
 
 ## Sections added by other work
 

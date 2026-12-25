@@ -53,7 +53,7 @@ R9 = {
     "#544d": RG.FAIL,           # "no line command was ever posted"
     "dll": RG.PASS,             # "attached after the 60 s gate, acks posted=1, no crash"
     "#481b": RG.FAIL,           # "plan_start date differs from the decided date in 12 of 19"
-    "#564": RG.FAIL,            # #564 was filed from rehearsal 9's apply phases
+    "#564": RG.NOT_EXERCISED,   # no rehearsal 9 apply phase reached 20 orders (#564 came from r9fix-b)
     "#482a": RG.PASS,           # "all six person lines got replies marked as replies"
     "#482b": RG.PASS,           # "0 timeouts, 0 honest fallbacks, 0 STALE pages"
     "#482c": RG.NOT_EXERCISED,  # "Quiet requests ... were not exercised"
@@ -188,7 +188,8 @@ def test_571_paris_question_needs_a_look_at_state_16(r9):
     assert verdicts(r9)["#565"] == RG.FAIL
     with open(r9 / "run" / "ger" / "chat.out", "a", encoding="utf-8") as fh:
         fh.write("responder GER: chat looks (1.0 s): states 16, 17 (live, 0.9 s)\n")
-    assert verdicts(r9)["#565"] == RG.PASS
+    # the look and a reply are there; whether the reply names Paris's controller is read by a person
+    assert verdicts(r9)["#565"] == RG.MANUAL
 
 
 def test_571_a_start_save_without_the_focus_passes_546(r9):
@@ -235,7 +236,7 @@ def test_571_a_won_conference_passes_440f_and_a_world_peace_line_fails_396g(r9):
 
 def test_571_peace_aims_left_alone_state_taken_fails(r9, tmp_path):
     with open(r9 / "run" / "ger" / "deliver.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"ts": 1.0, "tag": "GER", "channel": "live", "ok": True,
+        fh.write(json.dumps({"ts": 1.0, "tag": "GER", "channel": "live", "ok": True, "pending": False,
                              "order": {"name": "peace_aims", "arguments": {"leave_states": ["64"]}}}) + "\n")
     save = tmp_path / "after.hoi4"
     save.write_text('HOI4txt\ndate="1941.10.3.1"\nstates={\n\t64={\n\t\towner="GER"\n\t\tvariables={\n'
@@ -286,3 +287,104 @@ def test_571_the_script_exits_1_on_a_failure_and_writes_markdown(r9, tmp_path):
                            "--only", "#483,#544", "--md", str(out)], capture_output=True, text=True)
     assert proc.returncode == 1, proc.stderr
     assert "| #544d | fail |" in out.read_text(encoding="utf-8")
+
+
+def test_571_a_scenario_post_counts_for_440g(r9, tmp_path):
+    save = tmp_path / "after.hoi4"
+    save.write_text('HOI4txt\ndate="1941.10.3.1"\nstates={\n\t64={\n\t\towner="GER"\n\t\tvariables={\n'
+                    '\t\t\tllmb_pa_ger=2\n\t\t}\n\t}\n}\ncountries={\n\tGER={\n\t}\n}\n', encoding="utf-8")
+    assert verdicts(r9, saves=[save])["#440g"] == RG.NOT_EXERCISED
+    posts = r9 / "run" / "ger" / "r10-posts"
+    posts.mkdir(parents=True)
+    (posts / "posts.jsonl").write_text(json.dumps(
+        {"ts": 2.0, "tag": "GER", "channel": "live", "ok": True, "source": "r10_scenario post",
+         "order": {"name": "peace_aims", "arguments": {"leave_states": ["64"]}}}) + "\n", encoding="utf-8")
+    assert verdicts(r9, saves=[save])["#440g"] == RG.FAIL
+
+
+def test_571_a_conference_without_kind_39_passes_but_one_without_35_fails(r9):
+    with open(r9 / "game.log", "a", encoding="utf-8") as fh:
+        fh.write("[13:10:00][1941.10.02.01]: LLMB|v5|evt|tag=GER|other=YUG|kind=34|detail=started\n")
+    assert verdicts(r9)["#440f"] == RG.FAIL        # began, never ended
+    with open(r9 / "game.log", "a", encoding="utf-8") as fh:
+        fh.write("[13:11:00][1941.10.03.01]: LLMB|v5|evt|tag=GER|other=YUG|kind=35|detail=ended\n")
+    assert verdicts(r9)["#440f"] == RG.PASS        # no kind 39: normal (llm_bridge_on_actions.txt)
+
+
+def _apply_phase(r9, n: int, wall: float, *, acked: bool = True) -> None:
+    t0 = 1798300000.0
+    with open(r9 / "run" / "ger" / "timeline.jsonl", "a", encoding="utf-8") as fh:
+        for step, ts in (("begin", t0 - 5), ("apply", t0), ("end", t0 + wall)):
+            fh.write(json.dumps({"ts": ts, "tag": "GER", "kind": "clock_hold", "step": step,
+                                 "date": "1942-01-01"}) + "\n")
+    with open(r9 / "run" / "ger" / "deliver.jsonl", "a", encoding="utf-8") as fh:
+        for i in range(n):
+            ts = t0 + (i + 1) * wall / (n + 1)
+            fh.write(json.dumps({"ts": ts, "tag": "GER", "channel": "queued", "ok": True,
+                                 "order": {"name": "pick_focus"}, "why": "waiting for the ack"}) + "\n")
+            fh.write(json.dumps({"ts": ts, "tag": "GER", "channel": "live" if acked or i else "plan",
+                                 "ok": True, "pending": False, "order": {"name": "pick_focus"}}) + "\n")
+
+
+def test_571_apply_phase_counts_orders_not_queue_steps(r9):
+    _apply_phase(r9, 12, 30.0)                     # 24 rows, 12 orders: under the 20-order bar
+    assert verdicts(r9)["#564"] == RG.NOT_EXERCISED
+
+
+def test_571_a_fast_acked_apply_passes_564_and_a_slow_one_fails(r9, tmp_path):
+    fast = tmp_path / "fast"
+    shutil.copytree(r9, fast)
+    _apply_phase(fast, 24, 8.0)
+    assert verdicts(fast, game_log=None)["#564"] == RG.PASS
+    _apply_phase(r9, 24, 52.0)
+    assert verdicts(r9)["#564"] == RG.FAIL
+
+
+def test_571_a_fast_apply_with_an_order_not_acked_fails_564(r9):
+    _apply_phase(r9, 24, 8.0, acked=False)
+    got = grade(r9)["#564"]
+    assert got.verdict == RG.FAIL and "1 with an order not acked live" in got.evidence[0]
+
+
+def test_571_a_look_missed_for_another_reason_fails_545(r9):
+    out = r9 / "run" / "ger" / "chat.out"
+    keep = [s for s in out.read_text(encoding="utf-8").splitlines() if "chat looks (" not in s]
+    out.write_text("\n".join(keep + ["responder GER: chat looks (1.0 s): states 16 (live, 0.9 s)"]) + "\n",
+                   encoding="utf-8")
+    assert verdicts(r9)["#545"] == RG.PASS
+    with open(out, "a", encoding="utf-8") as fh:
+        fh.write("responder GER: chat looks (1.0 s): FRA (not live, 0.0 s); missed: FRA: the live query "
+                 "could not run: timeout\n")
+    assert verdicts(r9)["#545"] == RG.FAIL
+
+
+def test_571_an_unreadable_start_save_does_not_pass_546(r9, tmp_path):
+    binary = tmp_path / "bin.hoi4"
+    binary.write_bytes(b"HOI4bin" + bytes(64))
+    assert verdicts(r9, start_save=binary)["#546"] == RG.NOT_EXERCISED
+
+
+def test_571_a_live_session_finds_the_user_dirs_logs(tmp_path):
+    user = tmp_path / "user"
+    session = user / "harness-runs" / "play-hai-vs-ger"
+    shutil.copytree(FIX / "run", session)
+    (user / "logs").mkdir()
+    shutil.copy(FIX / "game.log", user / "logs" / "game.log")
+    shutil.copy(FIX / "error.log", user / "logs" / "error.log")
+    (user / "dlc_load.json").write_text('{"enabled_mods": ["mod/a.mod", "mod/llm_bridge.mod"]}',
+                                        encoding="utf-8")
+    run = RG.Run(session, localtime=rig_time)
+    assert run.game_log == user / "logs" / "game.log"
+    assert run.error_log == user / "logs" / "error.log"
+    assert run.dlc_load == user / "dlc_load.json"
+    got = {r.clause: r.verdict for r in RG.grade(run)}
+    assert got["#547a"] == RG.FAIL and got["#483"] == RG.PASS
+
+
+def test_571_a_missing_log_path_is_refused_not_graded_clean(r9, tmp_path):
+    proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "grade_run.py"), str(r9 / "run"),
+                           "--error-log", str(tmp_path / "typo.log")], capture_output=True, text=True)
+    assert proc.returncode == 2 and "typo.log" in proc.stderr
+    run = RG.Run(r9 / "run", error_log=tmp_path / "typo.log")
+    got = {r.clause: r.verdict for r in RG.grade(run, ["errlog", "#483"])}
+    assert set(got.values()) == {RG.NOT_EXERCISED}
