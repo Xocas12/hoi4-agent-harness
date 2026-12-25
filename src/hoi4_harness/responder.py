@@ -491,10 +491,6 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
     return make
 
 
-#: Where the plan in force goes in a plan prompt's head; filled once the process is known (#595).
-_RULES_MARK = "\x00rules\x00"
-
-
 def _turn_measures(reply, prompt: str, rules_text: str, starts, session) -> dict:
     """What a plan turn's ``decided`` mark records besides its seconds (#595): round trips, tool
     calls by name, time to the first event, context tokens, whether a process was started for
@@ -1914,11 +1910,10 @@ class Responder:
         failed = bool(getattr(reply, "timed_out", False) or getattr(reply, "is_error", False))
         self._rules_diff.after(role, used, now, failed)
 
-    def _late_refused_text(self) -> str:
-        """What the background write of the launch files left out since the last plan prompt
-        (#595); '' for nothing."""
-        committer = getattr(self, "_committer", None)
-        refused = committer.take_refused() if committer is not None else []
+    @staticmethod
+    def _late_refused_text(refused) -> str:
+        """What the background write of the launch files left out and no finished plan turn has
+        shown yet (#595); '' for nothing."""
         if not refused:
             return ""
         return ("\nLeft out of the plan files for the next launch (written after your last turn): "
@@ -3260,6 +3255,8 @@ class Responder:
         if job.more:
             job.reasons.append(f"and {job.more} more wakes while this turn was queued (see the situation)")
         rules = plan_readback.prompt_rules(self.plan.get("rules") or [])
+        committer = getattr(self, "_committer", None)
+        late = committer.refused() if committer is not None else []
         # The newest chat line this prompt shows: a person's line after it was not seen (#363).
         known = self.chat.log.messages()
         shown_id = known[-1].id if known else 0
@@ -3274,10 +3271,11 @@ class Responder:
             + (("\n\nAlerts (most severe first):\n- " + "\n- ".join(a.line() for a in job.alerts[:20]))
                if job.alerts else "")
             + "\n\nThe chat (newest last):\n" + ("\n".join(self._history()) or "(empty)")
-            + "\n\n" + _RULES_MARK + f"\nSummary: {self.plan.get('summary', '')}"
+            + "\n\n")
+        head_rest = (f"\nSummary: {self.plan.get('summary', '')}"
             + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
             + self._plan_done_line(self._now_date())
-            + self._late_refused_text())
+            + self._late_refused_text(late))
         images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
                   alerts=[getattr(a, "ident", "") for a in job.alerts[:12]], hour=hold_hour)
@@ -3289,7 +3287,7 @@ class Responder:
                 rules_sid = self._session_id(role)
                 rules_text = self._rules_diff.push(role, rules, rules_sid)
                 starts = getattr(self._session_for(role), "starts", None)
-                prompt = (head.replace(_RULES_MARK, rules_text, 1) + ("\n\n" + tree if tree else "")
+                prompt = (head + rules_text + head_rest + ("\n\n" + tree if tree else "")
                           + ("\n\n" + self._review_text(job.reviews) if job.reviews else "")
                           + "\n\nRead what you need, check and stage your rules, and reply with the "
                             "JSON object. " + baked.REPLAN_TEXT + "Put in messages whatever you want "
@@ -3319,6 +3317,8 @@ class Responder:
             self._report(job, ["the planning turn did not finish; nothing changed"])
             self._review_unanswered(job, result.error)
             return result
+        if late and committer is not None:
+            committer.shown(late)            # a turn that finished saw them (#595)
         answer = _parse_answer(reply) or {"rules": [], "summary": ""}
         self.plan_host.stage(answer)
         calls = [f"{name}: {'refused' if out.is_error else 'ok'}" for name, _a, out in self.plan_host.calls
@@ -3574,9 +3574,15 @@ class Responder:
             # saved before they changed, or not at all when no rule changed).
             with self._plan_lock:
                 self.plan = {**self.plan, "goals": goals}
+                committer = getattr(self, "_committer", None)
                 try:
-                    baked.save(self.run_dir, self.plan,
-                               baked.compile_plan(self.plan, self.tag, self.channel, self._watch()))
+                    if self.live and committer is not None:
+                        # after the rules' write this turn submitted: the newest plan wins (#595)
+                        committer.submit(json.loads(json.dumps(self.plan)))
+                    else:
+                        baked.save(self.run_dir, self.plan,
+                                   baked.compile_plan(self.plan, self.tag, self.channel,
+                                                      self._watch()))
                 except Exception as exc:  # noqa: BLE001 - the goals stay in memory either way
                     self._log(f"responder {self.tag}: new goals not saved: {type(exc).__name__}: {exc}")
         if not job.reviews and not changed:

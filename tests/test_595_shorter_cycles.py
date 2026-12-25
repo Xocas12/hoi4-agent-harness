@@ -252,3 +252,61 @@ def test_595_the_plan_system_prompt_names_game_clock_when_it_is_offered(tmp_path
     assert "game_clock" not in without.plan_session.system
     with_clock.close()
     without.close()
+
+
+# --- the review of PR #600 ------------------------------------------------------------------------
+
+def test_595_new_goals_while_live_are_the_plan_written_last(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch)
+
+    def plan(text, session, **_):
+        session.host.call("add_rule", {"id": "guard_fin", "do": [DIRECTIVE]})
+        return {"rules": [], "summary": "x", "messages": [],
+                "goals": [{"id": "hold_fin", "text": "Keep Finland."}]}
+
+    sov = w.responder("SOV", plan=plan, live=AlwaysLive())
+    sov.live = True
+    sov.plan_job(Job(reasons=["war declared"]))
+    assert sov._committer.flush(30)
+    saved = json.loads((sov.run_dir / baked.PLAN_FILE).read_text(encoding="utf-8"))["plan"]
+    assert saved.get("goals") == sov.plan.get("goals") and saved["goals"]
+    assert [r["id"] for r in saved["rules"]] == ["guard_fin"]
+    sov.close()
+
+
+def test_595_a_plan_submitted_after_close_is_still_written():
+    from hoi4_harness.plan_commit import Committer
+
+    written: list = []
+    c = Committer(lambda plan: written.append(plan["n"]) or [])
+    c.submit({"n": 1})
+    assert c.close(10)
+    c.submit({"n": 2})                       # e.g. a delivery result after close
+    assert written[-1] == 2 and not c.pending()
+
+
+def test_595_a_failing_write_does_not_wedge_the_writer():
+    from hoi4_harness.plan_commit import Committer
+
+    logs: list[str] = []
+    c = Committer(lambda plan: (_ for _ in ()).throw(OSError("disk full")), log=logs.append)
+    c.submit({"n": 1})
+    assert c.flush(10) and not c.pending()
+    assert any("disk full" in line for line in logs)
+
+
+def test_595_a_refusal_shown_to_a_turn_that_failed_is_shown_again(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch)
+    turn = {"n": 0}
+
+    def plan(text, session, **_):
+        turn["n"] += 1
+        return Reply(timed_out=True) if turn["n"] == 1 else {"rules": [], "summary": "x", "messages": []}
+
+    sov = w.responder("SOV", plan=plan, live=AlwaysLive())
+    sov._committer._refused.append("rule bad_one: refused for the test")
+    for reason in ("one", "two", "three"):
+        sov.plan_job(Job(reasons=[reason]))
+    first, second, third = sov.plan_session.prompts
+    assert "bad_one" in first and "bad_one" in second and "bad_one" not in third
+    sov.close()

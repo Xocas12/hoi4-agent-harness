@@ -42,11 +42,13 @@ class Committer:
 
     def submit(self, plan: dict) -> None:
         with self._cond:
+            if self._closed:
+                # after close nothing runs in the background: written here, as before #595
+                self._write_inline(plan)
+                return
             if self._pending is not None:
                 self.replaced += 1
             self._pending = plan
-            if self._closed:
-                return
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._run, daemon=True, name=self._name)
                 self._thread.start()
@@ -66,35 +68,46 @@ class Committer:
                 plan, self._pending = self._pending, None
                 self._busy = True
             started = time.monotonic()
+            refused: list[str] = []
             try:
-                refused = list(self._work(plan) or [])
-            except Exception as exc:  # noqa: BLE001 - a failed write is told, the next one retries
-                refused = []
-                self._log(f"plan files not written: {type(exc).__name__}: {exc}")
-            spent = time.monotonic() - started
-            with self._cond:
-                self._busy = False
-                self.last_s = spent
-                self.written += 1
-                self._refused += [r for r in refused if r not in self._refused]
-                self._cond.notify_all()
+                refused = self._call(plan)
+            finally:
+                with self._cond:
+                    self._busy = False
+                    self.last_s = time.monotonic() - started
+                    self.written += 1
+                    self._refused += [r for r in refused if r not in self._refused]
+                    self._cond.notify_all()
+
+    def _call(self, plan: dict) -> list[str]:
+        try:
+            return list(self._work(plan) or [])
+        except Exception as exc:  # noqa: BLE001 - a failed write is told, the next one retries
+            self._log(f"plan files not written: {type(exc).__name__}: {exc}")
+            return []
+
+    def _write_inline(self, plan: dict) -> None:
+        """Write ``plan`` in the calling thread; the condition is held on entry and on return."""
+        self._busy = True
+        self._cond.release()
+        try:
+            refused = self._call(plan)
+        finally:
+            self._cond.acquire()
+            self._busy = False
+            self.written += 1
+            self._cond.notify_all()
+        self._refused += [r for r in refused if r not in self._refused]
 
     def flush(self, timeout: float | None = None) -> bool:
         """Wait until every submitted plan is written; False when ``timeout`` ran out first."""
         deadline = None if timeout is None else time.monotonic() + timeout
         with self._cond:
             while self._pending is not None or self._busy:
-                if self._thread is None or not self._thread.is_alive():
-                    if self._pending is None:
-                        break
+                if self._pending is not None and (self._thread is None or not self._thread.is_alive()):
                     # nothing runs it (closed, or the thread died): write it here
                     plan, self._pending = self._pending, None
-                    self._cond.release()
-                    try:
-                        refused = list(self._work(plan) or [])
-                    finally:
-                        self._cond.acquire()
-                    self._refused += [r for r in refused if r not in self._refused]
+                    self._write_inline(plan)
                     continue
                 left = None if deadline is None else deadline - time.monotonic()
                 if left is not None and left <= 0:
@@ -108,7 +121,12 @@ class Committer:
             self._closed = True
         return ok
 
-    def take_refused(self) -> list[str]:
+    def refused(self) -> list[str]:
+        """What compiles left out and no turn has been shown yet (see :meth:`shown`)."""
         with self._cond:
-            out, self._refused = self._refused, []
-        return out
+            return list(self._refused)
+
+    def shown(self, refused) -> None:
+        """A turn that finished showed ``refused``: they are not shown again."""
+        with self._cond:
+            self._refused = [r for r in self._refused if r not in set(refused)]

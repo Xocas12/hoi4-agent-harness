@@ -119,7 +119,7 @@ script, no computer-use tool, no person at the menus for this check (docs/no-inp
 Offline baseline (rehearsal 9, `python -m hoi4_harness.cycle_report
 C:/dev/hoi4-rehearse/rehearsal9/scored/run/ger/timeline.jsonl --chat-out .../chat.out`): 233 cycles;
 model median 17.7 s (71% of cycle time); apply median 16.8 s on the 124 turns that changed the plan;
-34.8 new model processes per 100 cycles (median 33.0 s on a new process, 10.7 s warm).
+35.2 new model processes per 100 cycles (median 33.3 s on a new process, 10.3 s warm).
 
 1. **The report runs on this run.** After the session:
    `python -m hoi4_harness.cycle_report <session>/ger/timeline.jsonl`.
@@ -130,7 +130,7 @@ model median 17.7 s (71% of cycle time); apply median 16.8 s on the 124 turns th
    2 s (rehearsal 9: 16.8 s). Fail: 2 s or more. Then check the next-launch files were still
    written: `<session>/ger/baked_plan.json` has every rule id that `plan` shows at the end, and
    the session log has no `plan files not written` line and no `still being written at close`.
-3. **Fewer new processes.** Same report. Pass: `new processes per 100 cycles` under 34.8, and
+3. **Fewer new processes.** Same report. Pass: `new processes per 100 cycles` under 35.2, and
    `prompt characters` median lower than the first planning prompt's. Record both numbers on #595
    whatever they are: this is the measured effect of sending the plan in force as a diff.
 4. **The diff reaches the model as meant.** In chat.out or the session transcript, find two plan

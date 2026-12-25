@@ -62,7 +62,7 @@ def chat_out_jobs(text: str, tag: str) -> list[tuple[bool, int]]:
             cold = True
         elif line.startswith("tool "):
             tools += 1
-        elif line.startswith(f"responder {tag}: plan job"):
+        elif line.startswith(f"responder {tag}: plan job: "):     # not "plan job line ..."
             jobs.append((cold, tools))
             cold, tools = False, 0
     return jobs
