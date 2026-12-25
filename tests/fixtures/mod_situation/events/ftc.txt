@@ -1,0 +1,13 @@
+add_namespace = ftc_intro
+add_namespace = ftc_news
+add_namespace = ftc_fin
+add_namespace = ftc_rule
+country_event = { id = ftc_intro.1 title = ftc_intro.1.t desc = ftc_intro.1.d is_triggered_only = yes option = { name = ftc_intro.1.a } }
+country_event = { id = ftc_intro.2 title = ftc_intro.2.t desc = ftc_intro.2.d is_triggered_only = yes option = { name = ftc_intro.2.a } }
+country_event = { id = ftc_intro.3 title = ftc_intro.3.t desc = ftc_intro.3.d is_triggered_only = yes option = { name = ftc_intro.3.a } }
+country_event = { id = ftc_intro.4 title = ftc_intro.4.t desc = ftc_intro.4.d is_triggered_only = yes option = { name = ftc_intro.4.a } }
+country_event = { id = ftc_intro.9 title = ftc_intro.9.t desc = ftc_intro.9.d is_triggered_only = yes option = { name = ftc_intro.9.a } }
+country_event = { id = ftc_fin.1 title = ftc_fin.1.t desc = ftc_fin.1.d is_triggered_only = yes option = { name = ftc_fin.1.a } }
+country_event = { id = ftc_fin.2 title = ftc_fin.2.t desc = ftc_fin.2.d is_triggered_only = yes option = { name = ftc_fin.2.a } }
+country_event = { id = ftc_rule.1 title = ftc_rule.1.t desc = ftc_rule.1.d is_triggered_only = yes option = { name = ftc_rule.1.a } }
+news_event = { id = ftc_news.1 title = ftc_news.1.t desc = ftc_news.1.d is_triggered_only = yes major = yes option = { name = ftc_news.1.a } }
