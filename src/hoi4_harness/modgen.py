@@ -713,6 +713,8 @@ HOURLY_PATH = "common/scripted_effects/llm_bridge_hourly.txt"
 HOURLY_PLAN_PATH = "common/scripted_effects/llm_bridge_hourly_plan.txt"
 HOUR_EVENTS_PATH = "events/llm_bridge_hour_events.txt"
 MAILBOX_PATH = "common/scripted_effects/llm_bridge_mailbox.txt"
+#: ``llmb_r1`` / ``llmb_r2``: the scripted effects that set ``llmb_mb_ok`` to 1 / 2 (mb_ops leaves).
+OK_SET_EFFECT = "llmb_r"
 MAILBOX_CONFIG_PATH = "common/scripted_effects/llm_bridge_mb_config.txt"
 MAILBOX_DISPATCH_TAGS_PATH = "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt"
 PC_PATH = "common/scripted_effects/llm_bridge_pc.txt"
@@ -884,6 +886,18 @@ def mailbox_config(enabled: bool = False) -> str:
     ])
 
 
+def ok_set_effects() -> list[str]:
+    """``llmb_r1`` / ``llmb_r2``: set the op's answer (the ack's ok=) to 1 / 2 (#438). Every leaf
+    of the generated op tables calls one (13 bytes where the set_variable was 33, at ~40k
+    leaves). Written in the tag dispatch file, which every install rewrites together with the op
+    files (mb_ops.install) and the stub carries too, so an installed mod never has op files that
+    call them without them. Same variable the mailbox zeroes and the ack line prints."""
+    out = []
+    for ok in (1, 2):
+        out += [f"{OK_SET_EFFECT}{ok} = {{", f"\tset_variable = {{ llmb_mb_ok = {ok} }}", "}", ""]
+    return out
+
+
 def mailbox_dispatch_stub() -> str:
     """The empty tag dispatch: the generated ops (mb_ops.install) replace it at install."""
     return "\n".join([
@@ -892,6 +906,7 @@ def mailbox_dispatch_stub() -> str:
         "llm_bridge_mb_dispatch_tags = {",
         "}",
         "",
+        *ok_set_effects(),
     ])
 
 

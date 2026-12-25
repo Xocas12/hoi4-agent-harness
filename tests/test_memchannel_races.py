@@ -142,7 +142,7 @@ def test_an_order_its_own_guard_refuses_acks_ok_2_not_ok_1(tmp_path):
                 'log = "LLMB|v5|click|e0123456789"\n}')
     ops = [mb_ops.LiveOp("law", (mb_ops.Arg("law", "laws"),), op=10, effect_body=body)]
     text = mb_ops.dispatch_text("SOV", ops, tables)
-    assert text.count("llmb_mb_ok = 1 } log = \"LLMB|v5|click|") == 2
+    assert text.count("llmb_r1 = yes log = \"LLMB|v5|click|") == 2
     extra = [text, mb_ops.dispatch_tags_text(["SOV"])]
     game = FakeGame(("SOV",), seed=97, extra_texts=extra, rate=2.0)
     game.vm.countries["SOV"].flags.add("llmb_allowed")
