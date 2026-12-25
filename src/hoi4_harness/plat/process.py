@@ -27,6 +27,7 @@ from pathlib import Path
 from . import LINUX, MACOS, WINDOWS, current, game_image, gamepaths
 
 SHIM = Path(__file__).with_name("launch_shim.py")
+PTRACE_ANY_ENV = "HOI4_PTRACE_ANY"
 #: Extra words put before the game's command line off Windows, e.g. the Steam runtime's
 #: ``run.sh``. Unset by default: the game is started directly.
 LAUNCH_PREFIX_ENV = "HOI4_LAUNCH_PREFIX"
@@ -42,7 +43,7 @@ class ProcessListError(RuntimeError):
 
 
 def _linux_boot_time(proc: Path) -> float:
-    for line in (proc / "stat").read_text(encoding="ascii", errors="replace").splitlines():
+    for line in _read(proc / "stat").splitlines():
         if line.startswith("btime "):
             return float(line.split()[1])
     raise ProcessListError(f"{proc / 'stat'} has no btime line")
@@ -63,7 +64,7 @@ def _linux_names(folder: Path) -> set[str]:
     except OSError:
         pass
     try:
-        names.add((folder / "comm").read_text(encoding="utf-8", errors="replace").strip())
+        names.add(_read(folder / "comm").strip())
     except OSError:
         pass
     return names
@@ -86,7 +87,7 @@ def linux_games(image: str = "hoi4", proc: Path = Path("/proc"),
         if not (_linux_names(folder) & wanted):
             continue
         try:
-            stat = (folder / "stat").read_text(encoding="utf-8", errors="replace")
+            stat = _read(folder / "stat")
             # The name (field 2) is in brackets and may hold spaces: count from the last ")".
             fields = stat[stat.rindex(")") + 2:].split()
             if fields[0] == "Z":
@@ -170,6 +171,14 @@ def kill_game(pid: int) -> None:
         pass
 
 
+def _read(path: Path) -> str:
+    """A /proc file's text. Through ``open``, not ``Path.read_text``: the process list is also
+    polled from a background thread (session_pids), and a test that counts ``Path.read_text``
+    calls must not see /proc reads among them (#512)."""
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
 # --- starting the game ---------------------------------------------------------------------------
 
 
@@ -191,7 +200,9 @@ def launch_command(game_dir: Path, args: Sequence[str], *, tracer_pid: int | Non
     command = [str(exe), *args]
     env = os.environ if environ is None else environ
     prefix = shlex.split(env.get(LAUNCH_PREFIX_ENV, "") or "")
-    tracer = os.getpid() if tracer_pid is None else int(tracer_pid)
+    tracer: int | str = os.getpid() if tracer_pid is None else int(tracer_pid)
+    if osname == LINUX and (env.get(PTRACE_ANY_ENV) or "").strip() == "1":
+        tracer = "any"                    # the person asked: the probe from another terminal
     return [python or sys.executable, str(SHIM), str(tracer), *prefix, *command]
 
 
