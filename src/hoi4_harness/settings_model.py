@@ -218,7 +218,8 @@ HELP_FALLBACK: dict[str, str] = {
     "campaign_review_war_days": "Days between scheduled reviews while at war.",
     "campaign_review_min_days": "The shortest the model may set the next review.",
     "campaign_review_max_days": "The longest the model may set the next review.",
-    "campaign_on_memory": "Past the memory limit: stop (resumable), warn, or restart (relaunch and reload).",
+    "campaign_on_memory": ("Past the memory limit: stop (resumable) or warn. restart was removed "
+                           "(#568, #586): it fails the campaign check and stops as stop does."),
     "rival_shares": "Each rival's weight for splitting the spend cap, as {\"FRA\": 2}. Default equal.",
     "fake_human_script": "A JSON script of what the fake game's person does and when.",
     "handover_idle_seconds": "Idle mode: seconds without keyboard or mouse before the model acts.",

@@ -463,8 +463,9 @@ def test_568_the_cli_has_the_clock_and_the_continue_save_flag(tmp_path, capsys):
     assert isinstance(args, argparse.Namespace) and args.func(args) == 1
     assert "not a play-ai session" in capsys.readouterr().err
     for flag in ("--new-game", "--lobby-rule", "--lobby-scan"):
-        with pytest.raises(SystemExit, match="continue-save"):  # #586: refused as it is parsed
+        with pytest.raises(SystemExit):                          # #586: refused as it is parsed
             parser.parse_args(["play", flag])
+        assert "continue-save" in capsys.readouterr().err
 
 
 # --- the tests' own guard ----------------------------------------------------------------------------

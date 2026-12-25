@@ -159,10 +159,9 @@ class _RetiredFlag(argparse.Action):
         self.why = why
 
     def __call__(self, parser, namespace, values, option_string=None):
-        raise SystemExit(
-            f"{option_string} was removed in #586: {self.why}, because an agent does not click "
-            "(#568). Set the lobby yourself, or load a save with no input: "
-            "`play-ai --continue-save [SAVE]`. See docs/no-input.md")
+        parser.exit(2, f"{option_string} was removed in #586: {self.why}, because an agent does "
+                       "not click (#568). Set the lobby yourself, or load a save with no input: "
+                       "`play-ai --continue-save [SAVE]`. See docs/no-input.md\n")
 
 
 def _retired_flags(parser: argparse.ArgumentParser, flags: dict[str, str]) -> None:
@@ -3347,7 +3346,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     bn = sub.add_parser(
         "bench", help="the benchmark: fixed saves played by the model and by the game's AI alone, "
-                      "scored on the outcome (bench.py)")
+                      "scored on the outcome (bench.py). Report-only since #586: each scenario "
+                      "was loaded by a menu walk; only --report runs")
     bn.add_argument("--scenarios", default="bench/scenarios.json", metavar="PATH")
     bn.add_argument("--profile", default="bench/profile.json", metavar="PATH",
                     help="the base campaign profile (the model arm as it is)")

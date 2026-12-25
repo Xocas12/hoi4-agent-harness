@@ -63,9 +63,10 @@ def test_586_the_config_has_none_of_the_removed_fields():
 def test_586_a_removed_flag_says_what_replaced_it(flag, capsys):
     with pytest.raises(SystemExit) as stop:
         build_parser().parse_args(["play", flag])
-    text = str(stop.value.code)
-    assert "--continue-save" in text and "docs/no-input.md" in text and flag in text
-    assert "unrecognized arguments" not in capsys.readouterr().err
+    assert stop.value.code == 2                      # a usage error, as argparse's own are
+    err = capsys.readouterr().err
+    assert "--continue-save" in err and "docs/no-input.md" in err and flag in err
+    assert "unrecognized arguments" not in err
 
 
 @pytest.mark.parametrize("flag", GONE_FLAGS)
@@ -106,3 +107,35 @@ def test_586_every_shipped_profile_still_loads():
         if not isinstance(data, dict):
             continue
         assert not set(data) & set(GONE_KEYS), path.name
+
+
+def test_586_the_settings_window_shows_the_sentence_for_a_removed_key(tmp_path):
+    from hoi4_harness.settings_model import SettingsModel
+
+    profile = tmp_path / "p.json"
+    profile.write_text(json.dumps({"campaign_take_focus": True}), encoding="utf-8")
+    with pytest.raises(KeyError, match="continue-save"):
+        SettingsModel().load(profile)
+
+
+def test_586_bench_and_night_say_the_load_walk_is_gone(tmp_path, capsys, monkeypatch):
+    assert main(["bench", "--runs", str(tmp_path / "runs")]) == 2
+    out = capsys.readouterr().out
+    assert "no longer relaunched and loaded by click" in out and "--continue-save" in out
+
+
+def test_586_a_kept_path_choice_on_a_fresh_start_says_which_rule_to_set(tmp_path):
+    from hoi4_harness.campaign.runner import CampaignLog, _choose_path, save_state
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    save_state(run_dir, path_choice={"country": "SWE", "rule": "SWE_ai_behavior",
+                                     "option": "FASCIST", "reason": "r", "source": "model"})
+    config = HarnessConfig(country="SWE", campaign_choose_path=True)
+    lines: list[str] = []
+    log = CampaignLog(None, lines.append)
+    _choose_path(config, None, None, run_dir, log)
+    assert any("set SWE_ai_behavior=FASCIST" in line for line in lines)
+    lines.clear()
+    _choose_path(config, None, None, run_dir, log, resume=True)
+    assert not any("the rule is not set for you" in line for line in lines)

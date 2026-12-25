@@ -136,7 +136,7 @@ def path_rule_lines(choice: dict, found: str | None) -> list[str]:
 
 
 def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, log: CampaignLog,
-                 briefing: str | None = None) -> None:
+                 briefing: str | None = None, resume: bool = False) -> None:
     """#160: before the start, show the model its country's paths, record its choice and add it
     to the guidance. Asked once per run: a resumed run keeps the recorded choice. The rule is
     set in the lobby by the person: the harness does not click (#568, #586; docs/no-input.md)."""
@@ -150,6 +150,12 @@ def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, lo
     if recorded:
         choice = pathchoice.PathChoice(**recorded)
         log.line(f"path already chosen by an earlier run, kept: {choice.option} ({choice.reason})")
+        if choice.rule is not None and not resume:
+            # A fresh start on a kept choice (the first start failed before the game ran): the
+            # person still sets the rule, so say which again.
+            log.line(f"the rule is not set for you (the harness does not click): set "
+                     f"{choice.rule}={choice.option} and Historical AI Focuses off in the lobby "
+                     "before the game starts")
     else:
         tag = (config.country or "").upper()
         if env.index is None or not tag:
@@ -1216,7 +1222,8 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
              f"cap {cap}, model {config.planner.model}")
     brief_run, first = _start_briefing(config, planner, briefer, env, run_dir, log, resume,
                                        briefing_opener)
-    _choose_path(config, planner, env, run_dir, log, briefing=first[0] if first else None)
+    _choose_path(config, planner, env, run_dir, log, briefing=first[0] if first else None,
+                 resume=resume)
     try:
         begin(env, config, log, sleep=sleep, run_dir=run_dir)
     except (CampaignStartError, GameLost) as exc:

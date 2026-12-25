@@ -323,13 +323,9 @@ def check_focus_policy(config: HarnessConfig) -> list[Check]:
         out.append(Check(FAIL, "window guard", "enforce_window_focus is off: a campaign refuses to run so"))
     out.append(Check(PASS, "focus", "the harness waits for the game window and never takes the focus"))
     if config.campaign_on_memory == "restart":
-        if config.game_dir is None or not (Path(config.game_dir) / "hoi4.exe").is_file():
-            out.append(Check(FAIL, "restart", "campaign_on_memory is restart but game_dir does not "
-                             "hold hoi4.exe, so the game cannot be relaunched"))
-        else:
-            out.append(Check(FAIL, "restart", "campaign_on_memory is restart, which clicked through "
-                             "the menus after a relaunch: the harness no longer sends input (an agent "
-                             "does not click). Use stop, and bring the game back yourself"))
+        out.append(Check(FAIL, "restart", "campaign_on_memory is restart, which clicked through "
+                         "the menus after a relaunch: the harness no longer sends input (an agent "
+                         "does not click; removed in #586). Use stop, and bring the game back yourself"))
     return out
 
 
