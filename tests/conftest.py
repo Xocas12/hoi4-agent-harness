@@ -47,7 +47,8 @@ def _harness_thread(thread: threading.Thread) -> bool:
 
 def threads_left(before: set, grace_s: float = THREAD_GRACE_S) -> list:
     """The threads started since ``before`` that are still running once ``grace_s`` has passed."""
-    left = [t for t in threading.enumerate() if t not in before and t.is_alive()]
+    left = [t for t in threading.enumerate() if t not in before and t.is_alive()
+            and not isinstance(t, threading._DummyThread)]       # a foreign thread; cannot be joined
     deadline = time.monotonic() + grace_s
     for thread in left:
         thread.join(max(0.0, deadline - time.monotonic()))
@@ -55,11 +56,12 @@ def threads_left(before: set, grace_s: float = THREAD_GRACE_S) -> list:
 
 
 @pytest.fixture(autouse=True)
-def _no_thread_left_running(request):
+def _a_no_thread_left_running(request):
     """A thread a test starts ends with the test (#604). One that outlives it runs on into the
     next tests: test_512 patches Path.read_text process-wide and counted a play session's
     game-pids poll reading pids.json, left running by test_327/test_329 (and test_481 the same
-    way with builtins.open, #588). Defined first, so it is torn down after every other fixture.
+    way with builtins.open, #588). pytest orders autouse fixtures by name, so the ``_a_`` sorts it
+    first and it is torn down after every other fixture.
     A non-daemon thread fails the test (it would also hold the process open at exit); a daemon
     thread running harness code is a ThreadLeftRunning warning naming the test and the thread."""
     before = set(threading.enumerate())
@@ -79,7 +81,7 @@ def _no_thread_left_running(request):
     if harness:
         warnings.warn(ThreadLeftRunning(f"{request.node.nodeid} left harness threads running: "
                                         f"{names(harness)}; stop them in the test's teardown"),
-                      stacklevel=2)
+                      stacklevel=1)
 
 
 @pytest.fixture(autouse=True)
