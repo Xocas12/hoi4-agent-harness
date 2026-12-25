@@ -1,0 +1,29 @@
+"""#512: the Linux process list reads /proc without Path.read_text, so a test that counts
+Path.read_text calls (test_localisation_cache) never sees a background poll's reads."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from hoi4_harness.plat import process
+
+
+def test_512_the_linux_process_list_does_not_call_path_read_text(tmp_path, monkeypatch):
+    proc = tmp_path / "proc"
+    (proc / "77").mkdir(parents=True)
+    (proc / "stat").write_text("cpu 1 2 3\nbtime 1700000000\n", encoding="utf-8")
+    (proc / "77" / "comm").write_text("hoi4\n", encoding="utf-8")
+    (proc / "77" / "cmdline").write_bytes(b"/games/hoi4\0-gdpr-compliant\0")
+    (proc / "77" / "stat").write_text("77 (hoi4) S 1 " + " ".join(["0"] * 17) + " 500 0 0\n",
+                                      encoding="utf-8")
+    reads = []
+    real = Path.read_text
+
+    def counting(self, *args, **kwargs):
+        reads.append(self.name)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting)
+    rows = process.linux_games("hoi4", proc=proc, ticks=100)
+    assert [row[0] for row in rows] == [77]            # the list still finds the game
+    assert reads == []

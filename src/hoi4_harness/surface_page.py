@@ -70,11 +70,11 @@ def _cost_text(item) -> str:
     cost = item.cost
     parts = []
     if cost.political_power:
-        parts.append(f"{cost.political_power:g} PP")
+        parts.append(f"{cost.political_power:g} political power")
     if cost.command_power:
         parts.append(f"{cost.command_power:g} CP")
     if cost.daily_political_power:
-        parts.append(f"{cost.daily_political_power:g} PP a day")
+        parts.append(f"{cost.daily_political_power:g} political power a day")
     if cost.raw:
         parts.append(f"cost {cost.raw}")
     if cost.paid_by_effect:

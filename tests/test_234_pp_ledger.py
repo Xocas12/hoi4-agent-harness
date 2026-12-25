@@ -26,7 +26,8 @@ def test_234_the_briefs_name_the_purchases():
     state = GameState(date="1937-05-08", country="GER",
                       pp_spends=[("1937-05-05", 147), ("1937-05-08", 28)])
     text = pp_spend_text(state)
-    assert text.startswith("PP spent in one go (newest last): 147 on 1937-05-05, 28 on 1937-05-08.")
+    assert text.startswith("Political power spent in one go (newest last): 147 on 1937-05-05, "
+                           "28 on 1937-05-08.")
     assert "steer_spending" in text
     assert text in render_full(state)
     before = GameState(date="1937-05-01", country="GER")

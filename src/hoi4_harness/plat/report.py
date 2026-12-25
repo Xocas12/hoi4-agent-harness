@@ -20,6 +20,20 @@ from . import current, experimental, gamepaths
 SECTIONS: dict[str, Callable[[dict], dict]] = {}
 
 
+def _memory_section(found: dict) -> dict:
+    from . import memory
+
+    exe = (found.get("executable") or {}).get("path")
+    layout = memory.default_layout(found["os"], Path(exe) if exe else None).name
+    return {"lines": [*memory.access_report(found["os"]),
+                      f"node layout      {layout}"
+                      + ("" if found["os"] == "windows" else "  (assumed from the platform's C++ "
+                         "library; hoi4-harness mem-probe checks it on a running game)")]}
+
+
+SECTIONS["memory"] = _memory_section
+
+
 def describe(game_dir: Path | None = None, user_dir: Path | None = None, osname: str | None = None,
              home: Path | None = None, environ: Mapping[str, str] | None = None) -> dict:
     osname = osname or current()

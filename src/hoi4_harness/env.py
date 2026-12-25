@@ -640,9 +640,9 @@ class HOI4Env:
         if found.get("truce_until"):
             extra += (f" A TRUCE with {tag} runs until {found['truce_until']}: no war goal and no "
                       "declaration before then.")
-        extra += (" Without a war goal the AI first justifies one: about 0.2 PP a day (x1.5 for each "
-                  "war or justification already running) for at least 10 days, and it raises world "
-                  "tension; a democracy can only justify once world tension is high enough.")
+        extra += (" Without a war goal the AI first justifies one: about 0.2 political power a day "
+                  "(x1.5 for each war or justification already running) for at least 10 days, and it "
+                  "raises world tension; a democracy can only justify once world tension is high enough.")
         if not joiners:
             return (f"Before it starts: {tag} has no guarantor and no faction in the newest save."
                     + extra)

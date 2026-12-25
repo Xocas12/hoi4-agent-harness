@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 from .adapters import savegame as sg
+from .loctext import strip_codes
 
 _COUNTRY = re.compile(r"\n\t([A-Za-z0-9_]{3})=\{")
 
@@ -211,7 +212,7 @@ def loc(index, keys) -> dict[str, str]:
 
 def clean(text: str) -> str:
     """Localisation markup out: colour codes, ``[Scope.GetName]``, ``$VAR$``, ``@TAG`` flags."""
-    text = re.sub(r"§.", "", (text or "").replace("§!", ""))
+    text = strip_codes(text)
     text = re.sub(r"\[[^\]]*\]|\$[^$]*\$", "...", text).replace("\\n", " ")
     text = re.sub(r"@[A-Z0-9]{3}\s*", "", text)
     return " ".join(text.split())

@@ -544,10 +544,16 @@ def economy_section(c: Sources) -> Section:
         return _missing("you/economy.md", "Economy and production", what, "save+log", NO_SAVE)
     data = dict(c.view("economy") or {})
     routes = data.pop("trade_routes", None) or []
-    lines = [f"factories (save): {_inline(c.pic.industry)}", "production lines (save, factories each):"]
+    from .world import SAVE_FACTORIES, _gap_text
+
+    gap = _gap_text(c.pic)
+    lines = [f"factories ({getattr(c.pic, 'industry_source', '') or SAVE_FACTORIES}): "
+             f"{_inline(c.pic.industry)}", "production lines (save, factories each):"]
     lines += [f"- {line.equipment} x{line.factories if line.factories is not None else '?'}"
               + ("" if line.kind == "military" else f" ({line.kind})")
               for line in sorted(c.pic.production, key=lambda x: -(x.factories or 0))] or ["- none"]
+    if gap:
+        lines.append(f"factories against the lines (save): {gap}")
     lines += render(data)
     if routes:
         count: dict[tuple[str, str, str], int] = {}
@@ -995,6 +1001,14 @@ def _few(tags: list[str], most: int = 5) -> str:
     return ", ".join(tags[:most]) + (f" +{len(tags) - most} more" if len(tags) > most else "")
 
 
+def _own_factories_note(c: Sources) -> str:
+    """Where the country's own factory counts in a table come from (#489)."""
+    from .world import SAVE_FACTORIES
+
+    source = getattr(c.pic, "industry_source", "") if c.pic is not None else ""
+    return f"Your own factories: {source or SAVE_FACTORIES}."
+
+
 def countries_section(c: Sources, about: dict[str, dict]) -> Section:
     what = "every country in one table: ideology, faction, wars, army and factories as your intel shows them"
     if c.public is None:
@@ -1003,7 +1017,8 @@ def countries_section(c: Sources, about: dict[str, dict]) -> Section:
              "subject of | at war with | divisions | factories civ/mil/dock | states owned "
              "(controlled, when different) | current focus.",
              "Divisions, factories and focus of others are what your intel ledger shows: a "
-             "range, or ??? (you/intel.md has the ledger). Yours are exact. Page: countries/<TAG>.md.", ""]
+             "range, or ??? (you/intel.md has the ledger). Yours are exact. Page: countries/<TAG>.md.",
+             _own_factories_note(c), ""]
     sec = Section("world/countries.md", "Every country", what, "save", c.save_date, lines)
     watched = set(c.watched())
     for tag, info in about.items():
@@ -1042,7 +1057,8 @@ def strength_section(c: Sources, about: dict[str, dict]) -> Section:
     if c.pic is None:
         return _missing("world/strength.md", "Strength", what, "save", NO_SAVE)
     lines = ["Columns: country | divisions | factories civ/mil/dock | ships | air wings | manpower | "
-             "fuel. Others are what your intel ledger shows (a range or ???); yours are exact.", ""]
+             "fuel. Others are what your intel ledger shows (a range or ???); yours are exact.",
+             _own_factories_note(c), ""]
     sec = Section("world/strength.md", "Strength", what, "save", c.save_date, lines)
     for tag in [c.me] + [t for t in c.watched() if t in about][:24]:
         if tag == c.me:

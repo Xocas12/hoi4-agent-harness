@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass
 
 from .event_steer import _Doc, _flat
+from .loctext import strip_codes
 
 #: Blocks of an idea that hold its effects (``allowed``/``visible``/``available`` only say who
 #: may have it, ``on_add``/``on_remove`` run once).
@@ -193,6 +194,6 @@ class Spirits:
 
 
 def _clean(text: str) -> str:
-    text = re.sub(r"§.", "", text.replace("§!", ""))
+    text = strip_codes(text)
     text = re.sub(r"\[[^\]]*\]|\$[^$]*\$", "...", text).replace("\\n", " ")
     return " ".join(text.split())

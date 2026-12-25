@@ -811,7 +811,18 @@ class Session:
             command = process.launch_command(self.game_dir, GAME_ARGS,
                                              tracer_pid=None if self.live_channel else 0)
             game = self.spawn(command, cwd=str(self.game_dir))
-            if self.live_channel and command[1:2] == [str(process.SHIM)] and sys.platform.startswith("linux"):
+            if self.live_channel and command[1:2] == [str(process.SHIM)] and sys.platform == "darwin" \
+                    and getattr(os, "geteuid", lambda: 1)() != 0:
+                self.out("macOS: the live channel needs the game's task port, which macOS gives to "
+                         "root or a debugger-entitled program only. play-ai asks for neither, so "
+                         "expect it to be refused: the AI then plays from its plan, and a plan "
+                         "revised in chat applies from the next launch (docs/platforms.md).")
+            if command[1:3] == [str(process.SHIM), "any"]:
+                self.out(f"Linux: {process.PTRACE_ANY_ENV}=1 is set, so for this run ANY program of "
+                         "yours may read and write this game process (for hoi4-harness mem-probe "
+                         "from another terminal). Unset it for ordinary play.")
+            elif (self.live_channel and command[1:2] == [str(process.SHIM)]
+                  and sys.platform.startswith("linux")):
                 self.out("Linux: the game is started so that play-ai and the processes it starts (the "
                          "AI responders and their tools) may read and write its memory, which the "
                          "live channel needs; normally only a program's parent may. Nothing else on "
