@@ -439,23 +439,6 @@ def test_157_kill_is_one_pid_only(monkeypatch):
     assert seen == [["taskkill", "/PID", "4242", "/F"]]
 
 
-def test_157_take_focus_runs_in_a_fresh_process():
-    from hoi4_harness.adapters import window
-
-    seen = {}
-
-    def run(cmd, **_kw):
-        seen["cmd"] = cmd
-        return subprocess.CompletedProcess(cmd, 0)
-
-    assert window.take_focus_fresh("Hearts of Iron IV", run=run) is True
-    assert seen["cmd"][0] == sys.executable and seen["cmd"][1] == "-c"
-    assert seen["cmd"][-1] == "Hearts of Iron IV" and "take_focus" in seen["cmd"][2]
-    failing = lambda cmd, **_k: subprocess.CompletedProcess(cmd, 1)  # noqa: E731
-    assert window.take_focus_fresh("Hearts of Iron IV", run=failing) is False
-    assert window.take_focus_fresh("  ", run=run) is False
-
-
 def test_157_process_pids_parse(monkeypatch):
     from hoi4_harness.campaign import watch
 
@@ -474,7 +457,9 @@ def test_157_restart_is_a_choice_and_preflight_checks_game_dir(tmp_path):
     config = HarnessConfig(campaign_on_memory="restart", game_dir=tmp_path)
     assert any(c.status == FAIL and c.name == "restart" for c in check_focus_policy(config))
     (tmp_path / "hoi4.exe").write_bytes(b"")
-    assert not any(c.status == FAIL and c.name == "restart" for c in check_focus_policy(config))
+    # #568: the restart clicked through the menus; it fails the check wherever the game is
+    assert any(c.status == FAIL and c.name == "restart" and "does not click" in c.detail
+               for c in check_focus_policy(config))
 
 
 def test_157_the_restarter_finds_the_driver_on_the_router():

@@ -620,8 +620,9 @@ def order_specs(tag: str, live: bool = False, clock: bool = False) -> list[ToolS
     out (live_routes). ``clock``: the harness owns the game clock and the command DLL is
     configured, so game_clock is offered (never when a person owns the clock, #481)."""
     from . import goal_review, live_routes, surface_ops
+    from .prod_ledger import WATCH_TOOL as PRODUCTION_WATCH
 
-    specs = (_meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS]
+    specs = (_meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS, PRODUCTION_WATCH]
              + ([WATCH, FRONT_INTENT] if live else []) + ([GAME_CLOCK] if clock else []))
     for kind in kinds():
         if live and not live_routes.is_live(kind):
@@ -710,6 +711,9 @@ class ToolHost:
         self.rule_check = rule_check
         #: ``review_fn(tool, args) -> (ok, text)``: the goal review tools (goal_review, #510).
         self.review_fn = review_fn
+        #: ``production_fn(args) -> (ok, text)``: production_watch, the model's own production
+        #: alerts (prod_ledger.Ledger.tool, #570). None: not in this session.
+        self.production_fn = None
         #: ``controls_fn(state) -> True / False / None``: whether the country holds the state now
         #: (False: it held it and lost it; None: unknown). Flags orders aimed at a lost state (#516).
         self.controls_fn: Callable[[int], bool | None] | None = None
@@ -777,7 +781,17 @@ class ToolHost:
             ok, text = self.clock_fn(args)
             return Outcome(text if ok else f"game_clock refused: {text}", not ok)
         from . import goal_review
+        from .prod_ledger import WATCH_TOOL as PRODUCTION_WATCH
 
+        if name == PRODUCTION_WATCH.name:
+            errors = check(args, PRODUCTION_WATCH.parameters)
+            if errors:
+                return Outcome(f"{name} refused: " + "; ".join(errors)
+                               + f". Expected: {name} {shape(PRODUCTION_WATCH.parameters)}", True)
+            if self.production_fn is None:
+                return Outcome(f"{name} is not available in this session", True)
+            ok, text = self.production_fn(args)
+            return Outcome(text if ok else f"{name} refused: {text}", not ok)
         if name in goal_review.NAMES:
             spec = {s.name: s for s in goal_review.SPECS}[name]
             errors = check(args, spec.parameters)

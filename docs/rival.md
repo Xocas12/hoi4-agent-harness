@@ -1,5 +1,10 @@
 # Rival mode: the model steers one country in your single-player game
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 You start a single-player game as country A. The model is the grand strategist of country B,
 an AI country in the same game. B's own AI runs its units, research, production and focuses;
 the model only sets the standing orders above that (who to invade, whom to protect, how hard

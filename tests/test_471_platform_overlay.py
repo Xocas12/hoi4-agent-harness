@@ -18,9 +18,7 @@ from pathlib import Path
 import pytest
 
 from hoi4_harness import chat_overlay
-from hoi4_harness.adapters import keys as keys_module
-from hoi4_harness.adapters.keys import SCAN_CODES, UnsupportedPlatform
-from hoi4_harness.plat import keysend, quartz, windowing
+from hoi4_harness.plat import quartz, windowing
 
 # --- which session, and what the chat does there -------------------------------------------------
 
@@ -190,15 +188,12 @@ def test_471_a_backend_with_a_missing_call_falls_back_too(monkeypatch, capsys):
 
 
 def test_471_the_suite_cannot_reach_the_real_display(monkeypatch):
-    """The conftest guard: with a display in the environment, the platform layer's sender and
-    backend refuse to be built from it inside a test."""
+    """The conftest guard: with a display in the environment, the platform layer's window
+    backend refuses to be built from it inside a test. (It had a key sender too until #568.)"""
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
-    monkeypatch.setattr(keysend, "_sender", None)
-    with pytest.raises(AssertionError, match="reached for the real display"):
-        keysend.send(0x39, False)
     with pytest.raises(AssertionError, match="reached for the real display"):
         windowing.backend()
 
@@ -312,39 +307,6 @@ def test_471_macos_game_pids_are_read_at_most_every_two_seconds():
     clock["t"] = 2.5
     q.find_games()
     assert len(calls) == 2
-
-
-# --- keys ----------------------------------------------------------------------------------------
-
-
-def test_471_every_named_key_has_an_x_keycode_and_a_macos_keycode():
-    # set-1 scan codes are the kernel's key numbers for these keys; X adds 8
-    assert keysend.x_keycode(SCAN_CODES["enter"]) == 36 and keysend.x_keycode(SCAN_CODES["a"]) == 38
-    assert keysend.x_keycode(SCAN_CODES["ctrl"]) == 37 and keysend.x_keycode(SCAN_CODES["space"]) == 65
-    assert keysend.x_keycode(SCAN_CODES["grave"]) == 49 and keysend.x_keycode(SCAN_CODES["kp_plus"]) == 86
-    codes = {name: keysend.mac_keycode(code) for name, code in SCAN_CODES.items()}
-    assert len(set(codes.values())) == len(codes)             # no two keys share one
-    assert codes["a"] == 0 and codes["enter"] == 36 and codes["space"] == 49 and codes["grave"] == 50
-    with pytest.raises(UnsupportedPlatform, match="no macOS keycode"):
-        keysend.mac_keycode(0x57)                             # F11: not in the table
-    with pytest.raises(UnsupportedPlatform, match="no X keycode"):
-        keysend.x_keycode(0x70)                               # a raw code past the shared range
-
-
-def test_471_keys_are_refused_in_words_where_no_route_exists():
-    with pytest.raises(UnsupportedPlatform, match="Wayland does not let one program send keys"):
-        keysend.make({"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, "linux")
-    with pytest.raises(UnsupportedPlatform, match="no display"):
-        keysend.make({}, "linux")
-
-
-def test_471_the_default_sender_goes_to_the_platform_layer_off_windows(monkeypatch, real_sendinput):
-    sent = []
-    monkeypatch.setattr(keys_module.sys, "platform", "linux")
-    monkeypatch.setattr(keys_module, "_sendinput", real_sendinput)
-    monkeypatch.setattr(keysend, "_sender", lambda scan, up: sent.append((scan, up)))
-    keys_module.ScanCodeKeys(sleep=lambda s: None).chord("ctrl+enter")
-    assert sent == [(0x1D, False), (0x1C, False), (0x1C, True), (0x1D, True)]
 
 
 # --- a real X server -----------------------------------------------------------------------------
@@ -491,10 +453,9 @@ PANEL = """
 import sys, time
 from pathlib import Path
 from hoi4_harness import chat_overlay
-from hoi4_harness.adapters.keys import SCAN_CODES
 from hoi4_harness.chat import ChatLog
 from hoi4_harness.chat_gui import ChatModel
-from hoi4_harness.plat import keysend, x11
+from hoi4_harness.plat import x11
 from hoi4_harness.players import PlayersRegistry
 
 display, folder = sys.argv[1], Path(sys.argv[2])
@@ -510,7 +471,6 @@ def wait(check, seconds=10.0):
 
 
 backend = x11.X11(display)
-sender = keysend.make({"DISPLAY": display}, "linux")
 model = ChatModel(ChatLog(folder / "chat.jsonl"),
                   PlayersRegistry(folder / "players.json", alive=lambda p: True),
                   ("GER",), {"SOV": "Soviet Union"})
@@ -546,20 +506,16 @@ backend.activate(window)
 assert wait(lambda: backend.foreground() == window)
 ticks()
 assert overlay.visible and not overlay.typing
-sender(SCAN_CODES["ctrl"], False)
-sender(SCAN_CODES["enter"], False)
-assert wait(backend.chat_key)
+# The person's Ctrl+Enter. No key is sent, even to this test server (#568: nothing in the
+# repository can send one): the backend's reading of the keyboard is stood in for.
+read_keys = backend.chat_key
+backend.chat_key = lambda: True
 ticks(1)
-sender(SCAN_CODES["enter"], True)
-sender(SCAN_CODES["ctrl"], True)
+backend.chat_key = read_keys
+assert not backend.chat_key()               # and the real keyboard of the test server is idle
 assert overlay.typing and not overlay.folded
 assert wait(lambda: overlay.root.update() or overlay.root.focus_get() is not None), "no keyboard focus"
 print("ctrl+enter opened the panel for typing")
-sender(SCAN_CODES["h"], False)              # a key typed now must land in the panel's entry
-sender(SCAN_CODES["h"], True)
-assert wait(lambda: overlay.root.update() or "h" in overlay.entry.get()), (
-    "the typed key did not reach the panel: " + repr(overlay.entry.get()))
-print("a typed key reached the panel")
 overlay.back_to_game()                      # sending a line gives the keyboard back
 assert wait(lambda: backend.foreground() == window) and not overlay.typing
 
@@ -577,7 +533,8 @@ print("OK")
 def test_471_real_x11_the_panel_follows_the_game_hides_and_opens_on_ctrl_enter(xserver, tmp_path):
     """The overlay itself, unchanged, over the X11 backend on a real X server: it binds to the
     game window, sits inside its lower left, hides when another program is in front, and
-    Ctrl+Enter (sent through XTest) opens it for typing with the keyboard on the panel. Run in a
+    Ctrl+Enter (the backend's chat key, stood in for: no key is sent) opens it for typing with
+    the keyboard focus on the panel. Run in a
     process of its own: a Tk that has lost its X server ends the process it is in."""
     game, _, _ = _client(xserver, tmp_path, "Hearts of Iron IV (OpenGL)", "1000x700+40+30")
     other, _, _ = _client(xserver, tmp_path, "Some Other Program", "200x100+1050+10")
@@ -593,27 +550,6 @@ def test_471_real_x11_the_panel_follows_the_game_hides_and_opens_on_ctrl_enter(x
     finally:
         for child in (game, other):
             child.kill()
-
-
-def test_471_real_x11_keys_arrive_as_held_keys_and_ctrl_enter_is_the_chat_key(xserver):
-    """XTest in, XQueryKeymap out: the sender's Control and Enter are the keys the overlay
-    watches for, and they are released again."""
-    from hoi4_harness.plat import x11
-
-    backend = x11.X11(xserver)
-    sender = keysend.make({"DISPLAY": xserver}, "linux")
-    try:
-        assert not backend.chat_key()
-        sender(SCAN_CODES["ctrl"], False)
-        assert _wait(lambda: keysend.x_keycode(SCAN_CODES["ctrl"]) in backend.keys_down())
-        assert not backend.chat_key()
-        sender(SCAN_CODES["enter"], False)
-        assert _wait(backend.chat_key)
-        sender(SCAN_CODES["enter"], True)
-        sender(SCAN_CODES["ctrl"], True)
-        assert _wait(lambda: not backend.keys_down())
-    finally:
-        backend.close()
 
 
 def test_471_real_x11_a_display_that_is_not_there_is_an_error_in_words():

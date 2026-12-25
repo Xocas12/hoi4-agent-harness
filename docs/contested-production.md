@@ -1,5 +1,10 @@
 # Contested production (issue #161, step 1)
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 With `human_ai` on, the game's AI runs the country and the harness used to refuse production,
 designs and research as contested. `campaign_contested_production` opens exactly three of them to
 the model, to measure what the AI does about it:

@@ -22,7 +22,9 @@ with ``RestartFailed``, whose message says what state the game is left in and ho
 hand; the run ends resumably.
 
 Everything that touches the machine is a seam on ``Seams``, so the sequence is tested on a fake
-game. ``live_seams`` builds the real ones. Off by default.
+game. **There are no real seams any more** (no_input.py, the owner's rule of 2026-12-25: the
+harness does not click): ``build_for_run`` returns None for a live game, and a memory guard set
+to ``restart`` stops the run instead.
 """
 
 from __future__ import annotations
@@ -495,79 +497,10 @@ def run_driver(adapter):
     return getattr(router, "driver", None)
 
 
-def live_seams(config, adapter, log_path: Path | None) -> Seams:  # pragma: no cover - live only
-    """The seams on the real machine, from the run's own driver (its click path, its input
-    guard, its focus check)."""
-    from ..adapters.headless import idle_gated
-    from ..adapters.window import check_focus, client_rect, take_focus_fresh, window_visible
-    from ..rival.safety import system_input_watch
-    from .watch import process_pids
-
-    driver = run_driver(adapter)
-    title = config.window_title
-    take = idle_gated(take_focus_fresh, system_input_watch().idle_seconds,
-                      config.campaign_take_focus_idle_seconds)
-    guard = getattr(driver, "input_guard", None)
-    if guard is not None:
-        take = guard.gate_take(take)
-
-    def click(point, label):
-        gui = driver._gui()
-        if guard is None:
-            gui.moveTo(point[0], point[1], duration=driver.config.move_duration)
-            gui.click()
-            return
-        with guard.sequence("click", f"restart: {label}"):
-            guard.checkpoint()
-            gui.moveTo(point[0], point[1], duration=driver.config.move_duration)
-            guard.checkpoint()
-            gui.click()
-            guard.sent()
-
-    def walker(save, clicker, log):
-        from ..adapters.ocr import WindowsOcr
-        from .load_walk import LoadWalker
-
-        return LoadWalker(WindowsOcr(), clicker, client_rect, log, save=save.name).run()
-
-    def signature():
-        try:
-            stat = Path(log_path).stat() if log_path else None
-        except OSError:
-            return None
-        return (stat.st_size, stat.st_mtime_ns) if stat else None
-
-    return Seams(
-        find_pids=process_pids, kill=kill_pid, launch=wmi_launch,
-        window_exists=lambda: window_visible(title),
-        in_front=lambda: check_focus(title).focused,
-        take_focus=lambda: take(title),
-        click=click, client_rect=client_rect, log_signature=signature, walker=walker)
-
-
 def build_for_run(config, adapter, log, load_state, save_state, save_dir) -> GameRestarter | None:
-    """The restarter a live campaign uses, or None where it cannot be built (a fake game, no
-    driver). Timings come from the ``campaign_restart_*`` config fields."""
-    if getattr(adapter, "fake_game", None) is not None or run_driver(adapter) is None:
-        return None
-    timings = Timings(
-        save_wait=config.campaign_restart_save_wait_seconds,
-        window_wait=config.campaign_restart_window_wait_seconds,
-        menu_settle=config.campaign_restart_menu_settle_seconds,
-        load_wait=config.campaign_restart_load_wait_seconds,
-        focus_wait=config.campaign_restart_focus_wait_seconds)
-    log_path = config.log_path
-    if not log_path:
-        # Live 11-29 the benchmark built a restarter before any reader had resolved game.log:
-        # "no game.log to watch", a blind 90 s wait, and the save and Load clicks landed while
-        # the lobby was still building. The menu walk needs the log; find it here.
-        try:
-            from ..adapters.logtail import find_log
-
-            log_path = find_log(None)
-        except Exception:  # noqa: BLE001 - no log found: the walk falls back to waiting
-            log_path = None
-    return GameRestarter(
-        seams=live_seams(config, adapter, log_path), save_dir=save_dir,
-        game_dir=config.game_dir, process_name=config.campaign_game_process or "hoi4.exe",
-        timings=timings, log=log, load_state=load_state, save_state=save_state)
+    """None, always: there are no live seams any more. The restart walked the menus by click
+    after pulling the game window to the front, and the harness sends no input (no_input.py).
+    The sequence above stays for the fake game's tests, which build their own ``Seams``. A
+    memory guard set to ``restart`` therefore stops the run as ``stop`` does; the person (or a
+    launch with ``-continuelastsave``) brings the game back."""
+    return None

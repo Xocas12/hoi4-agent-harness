@@ -62,25 +62,25 @@ class Calibration:
     coordinates: dict[str, tuple[int, int]]
 
 
-def _gui():
-    """The pyautogui module, imported on first use (see InputDriverAdapter._gui)."""
-    try:
-        import pyautogui
-    except ImportError as exc:
-        raise RuntimeError("pip install 'hoi4-agent-harness[input]' for calibration") from exc
-    return pyautogui
+def _read(what: str, value):
+    if value is None:
+        raise RuntimeError(f"{what} can only be read on Windows; pass --screen and record the "
+                           "points by hand elsewhere")
+    return value
 
 
 def screen_size() -> tuple[int, int]:
     """The current screen resolution, in pixels."""
-    size = _gui().size()
-    return int(size.width), int(size.height)
+    from .adapters.window import desktop_size
+
+    return _read("the screen size", desktop_size())
 
 
 def mouse_position() -> tuple[int, int]:
-    """Where the operator's mouse is right now, in pixels."""
-    point = _gui().position()
-    return int(point.x), int(point.y)
+    """Where the operator's mouse is right now, in pixels. Read, never moved."""
+    from .adapters.window import pointer_position
+
+    return _read("the pointer's position", pointer_position())
 
 
 def capture_calibration(
@@ -94,7 +94,7 @@ def capture_calibration(
 
     The pause-for-the-operator step is ``input_fn`` (``input`` by default) and
     the screen is read through ``screen_size_fn``/``mouse_position_fn``, so a
-    test can drive the whole walk with fakes and no keyboard, mouse, or pyautogui.
+    test can drive the whole walk with fakes and no keyboard or mouse.
     """
     print(
         "Calibration records where your mouse is when you press Enter, so have the game "
