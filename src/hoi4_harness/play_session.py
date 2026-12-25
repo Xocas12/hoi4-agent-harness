@@ -45,6 +45,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .responder_watch import MAX_RESTARTS
+
 REPO = Path(__file__).resolve().parents[2]
 GAME_EXE = "hoi4.exe"
 #: How long the game waits for the responders to install their plans and open the chat (#328).
@@ -686,8 +688,9 @@ class Session:
         out = self.dir / tag.lower() / "chat.out"
         # chat.out is appended across sessions: readiness reads only what this one writes.
         offset = out.stat().st_size if out.exists() else 0
-        log = out.open("a", encoding="utf-8")
-        child = self.spawn(argv, stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags)
+        # The child has its own handle once spawned: the parent's is closed, not kept per restart.
+        with out.open("a", encoding="utf-8") as log:
+            child = self.spawn(argv, stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags)
         self.children.append(child)
         self.job.add(child)
         self.responders[tag] = (child, out, offset)
@@ -730,7 +733,10 @@ class Session:
             tail = "\n".join(self._written(tag).strip().splitlines()[-8:]) or "(no output)"
             why = ("stopped before its chat opened" if tag in gone
                    else f"was not ready after {cap:.0f} s")
-            self.out(f"{tag}'s chat {why}: you can play, but {tag} will not answer the chat. "
+            after = (f"play-ai starts it again once the game runs (up to {MAX_RESTARTS} times); until "
+                     f"then {tag} will not answer the chat" if tag in gone and self.launch_game
+                     else f"you can play, but {tag} will not answer the chat")
+            self.out(f"{tag}'s chat {why}: {after}. "
                      f"Its last lines ({self.responders[tag][1]}):\n{tail}")
         return late
 

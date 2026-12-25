@@ -217,3 +217,16 @@ def test_473_a_long_healthy_run_resets_the_restart_count(tmp_path):
     clock.now += 100
     watch.check()
     assert item.restarts == 0
+
+
+def test_473_a_responder_that_dies_before_ready_is_said_to_be_restarted_once_the_game_runs(tmp_path):
+    session, t = _session(tmp_path)
+    try:
+        session.launch_game = True
+        session.start_helpers()
+        _until_exited(t.procs[-1])
+        assert session.wait_ready(cap=60, sleep=lambda s: None) == ["GER"]
+        text = "\n".join(t.said)
+        assert "play-ai starts it again once the game runs" in text and "you can play, but" not in text
+    finally:
+        _cleanup(t)

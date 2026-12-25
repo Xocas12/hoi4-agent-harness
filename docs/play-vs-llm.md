@@ -81,8 +81,9 @@ In the console window:
 2. `The AI countries are planning (a few minutes the first time)...`, then
    `GER wrote its plan: N rules. <summary>`. Two to five minutes.
 3. A short wait while the LLM's chat process opens (about 30 s). If it fails you get
-   `GER's chat stopped before its chat opened: you can play, but GER will not answer the chat`
-   with its last lines; the plan still runs in the game.
+   `GER's chat stopped before its chat opened: play-ai starts it again once the game runs (up to 3
+   times)` with its last lines; the plan still runs in the game. The watchdog runs only while
+   play-ai waits on the game, so with `--no-launch` nothing restarts it.
 4. `Hearts of Iron IV is starting.` with what to click, and the terminal command for the chat. The
    game starts directly, without the launcher.
 
@@ -189,7 +190,7 @@ console stops the LLM and tidies up, so use it only after the game is closed.
 | `Your game settings were NOT put back: ...` | close the game, then run the restore command it prints |
 | `Cannot start: Hearts of Iron IV is running` | close the game and the launcher |
 | `Cannot start: Claude Code was not found` | install Claude Code and sign in once |
-| `GER's chat stopped before its chat opened` | play on (the plan runs); read `runs/play-pol-vs-ger/ger/chat.out`, fix, restart later |
+| `GER's chat stopped before its chat opened` | play on (the plan runs); play-ai restarts it once the game runs. If it keeps failing, read `runs/play-pol-vs-ger/ger/chat.out`, fix, restart later |
 | `GER's chat responder exited (exit code N). Restarting it in 5 s` | nothing: play-ai starts it again with the same command, after 5, 30 and 120 s. Its last lines are printed with the message |
 | `... it is not restarted again, and GER will not answer the chat` | the responder crashed four times in a row; the panel's alert strip says so too. Read `ger/chat.out`, fix, restart later |
 | No chat panel | borderless or windowed mode; then `runs/play-pol-vs-ger/overlay.err`; the terminal chat above works without the panel |
