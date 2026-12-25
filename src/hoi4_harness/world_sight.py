@@ -154,9 +154,10 @@ class Screen:
 
     ``words``: what the model may name to ask about it (``look view=now id=<word> ...``).
     ``live``: the facets the sight query answers now (seconds old), or empty. ``feed``: what the
-    rolling telemetry keeps (and how old it gets). ``memory``: the direct-read route (planned:
-    docs/live-sight.md). ``screen``: the save-backed look view it falls back to. ``rank``: how
-    often a player looks at it (1 = all the time)."""
+    rolling telemetry keeps (and how old it gets). ``memory``: the direct-read route
+    (docs/live-sight.md). ``screen``: the save-backed look view it falls back to. ``rank``: how
+    often a player looks at it (1 = all the time). ``mem_view``: the memory view that answers it
+    (memsight.VIEWS) once its offsets are confirmed for the running build (#574)."""
     area: int
     name: str
     words: tuple[str, ...]
@@ -165,7 +166,11 @@ class Screen:
     memory: str
     screen: str | None
     rank: int
+    mem_view: str | None = None
 
+
+#: The memory route's standing (#574): the code is there, a field is read once it is confirmed.
+_BUILT = "built, read once the calibration confirms the offsets for the build"
 
 #: Every area of the checklist. The query answers the ``live`` facets now; anything else comes from
 #: the rolling feed or the save with its as-of date, and the answer says which.
@@ -181,9 +186,10 @@ SCREENS: tuple[Screen, ...] = (
     Screen(1, "top bar and alerts", ("top", "topbar", "me", "self"),
            ("stability", "war_support", "manpower", "divisions", "factories", "states", "war"),
            "state line every telemetry tick (political power, fuel, convoys, command power: 1 game day)",
-           "political power and fuel exact: planned", "economy", 1),
+           "exact political power, fuel, convoys, command power: " + _BUILT, "economy", 1, "top"),
     Screen(3, "battles in progress", ("battle", "battles", "combat"), (),
-           "-", "CCombat objects (attacker, defender, odds, width): planned", "battles", 2),
+           "-", "land battles (province, sides, hours; the balance has no save value to confirm it): "
+           + _BUILT, "battles", 2, "battles"),
     Screen(9, "production", ("production", "factories_lines"), (), "equip line weekly", "-",
            "economy", 2),
     Screen(10, "construction", ("construction", "build"), (), "-", "-", "economy", 2),
@@ -191,7 +197,8 @@ SCREENS: tuple[Screen, ...] = (
            "research", 3),
     Screen(13, "logistics, supply, fuel", ("supply", "logistics", "fuel"), (),
            "fuel in the state line (1 game day); no supply trigger exists in 1.20 script",
-           "supply per province: planned (only route)", "supply", 3),
+           "division supply: " + _BUILT + "; supply per state or province: not reached (the save has "
+           "no value to confirm an offset with)", "supply", 3, "supply"),
     Screen(22, "diplomacy, opinions", ("diplomacy", "opinion", "country"),
            ("war", "enemies", "in_your_faction", "surrender_progress"),
            "diplo line per change (guarantee, pact, access, lend-lease)", "-", "diplomacy", 3),
@@ -201,19 +208,19 @@ SCREENS: tuple[Screen, ...] = (
     Screen(18, "air warfare", ("air", "wings", "planes"), (), "-", "air wing objects: planned", "air", 4),
     Screen(19, "intelligence, operatives, operations", ("intel", "operation", "operations", "agent",
                                                          "operatives", "spy"), (),
-           "intelb line weekly; spy lines per capture", "operation progress: planned (only route)",
-           "intel", 4),
+           "intelb line weekly; spy lines per capture", "running operations (days, target): " + _BUILT,
+           "intel", 4, "operations"),
     Screen(26, "occupation, resistance", ("occupation", "resistance"), ("occupation",),
            "garrison line weekly", "-", "occupation", 5),
     Screen(11, "trade and resources", ("trade", "resources"), (), "res line weekly", "-", "economy", 5),
     Screen(23, "factions", ("faction",), ("in_your_faction",), "diplo faction lines per change", "-",
            "faction", 5),
     Screen(6, "decisions and missions", ("decision", "decisions", "mission", "missions"), (),
-           "-", "mission timers: planned", "politics", 5),
+           "-", "mission and timed-decision days left: " + _BUILT, "politics", 5, "missions"),
     Screen(5, "national focus", ("focus",), (), "focus line per completion", "-", "focus", 5),
     Screen(15, "designers and MIOs", ("mio", "mios", "design", "designs"), (), "-", "-", "projects", 6),
     Screen(21, "special projects, scientists", ("project", "projects", "scientist"), (), "-",
-           "project progress: planned", "projects", 6),
+           "project progress: " + _BUILT, "projects", 6, "projects"),
     Screen(25, "peace conference", ("peace",), (), "peace line open/close", "-", "public", 6),
     Screen(24, "war goals, tension", ("wargoal", "tension"), (), "tension line weekly", "-", "public", 6),
     Screen(7, "events and news", ("events", "news"), (), "evt lines per event", "-", "news", 6),
@@ -305,14 +312,19 @@ class LiveSight:
     returns memchannel's Ack, Timeout or NotReady. ``block(seq)``: the sight block whose header
     carried ``seq`` (MemChannel.sight). ``why_not``: None when the channel can take a post now,
     else why not. ``index``: the playset index (names, provinces). ``intel()``: the ledger,
-    ``{tag: {"civilian", "army", "navy", "air"}}`` (fog.intel_for)."""
+    ``{tag: {"civilian", "army", "navy", "air"}}`` (fog.intel_for). ``memory()``: the game's
+    memory route (memsight.MemSight) or None; it answers a screen only with fields the calibration
+    confirmed for the running build, and says which it could not."""
 
     def __init__(self, tag: str, post: Callable, block: Callable[[int], dict | None], *,
                  why_not: Callable[[], str | None] = lambda: None, index=None,
                  intel: Callable[[], dict] | None = None, clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], None] = time.sleep,
-                 monotonic: Callable[[], float] = time.monotonic):
+                 monotonic: Callable[[], float] = time.monotonic,
+                 memory: Callable[[], object] | None = None):
         self.tag = tag.upper()
+        #: The memory route (#574): ``memory()`` gives a memsight.MemSight, or None.
+        self.memory = memory
         self.post, self.block, self.why_not = post, block, why_not
         self.index = index
         self.intel = intel or (lambda: {})
@@ -450,8 +462,17 @@ class LiveSight:
                 row = self._country_row(block["countries"][0], block["wars"], block["date"])
                 body = {"view": "now", "id": target, "country": pick(row, facets, _COUNTRY_FACET)}
                 if target == self.tag:
-                    body["not_in_this_answer"] = ("political power, fuel, convoys and command power: "
-                                                  "the top bar's daily state line (look view=economy)")
+                    exact = self._memory("top")
+                    if exact.get("ok") and exact["rows"]:
+                        body["exact"] = {**exact["rows"][0], "source": self._memory_source(exact)}
+                    rest = exact.get("not_confirmed") if exact.get("ok") else None
+                    if rest is None or rest:
+                        names = ", ".join(n.replace("_", " ") for n in rest) if rest else \
+                            "political power, fuel, convoys and command power"
+                        body["not_in_this_answer"] = (f"{names}: the top bar's daily state line "
+                                                      "(look view=economy)")
+                        if not exact.get("ok") and exact.get("why"):
+                            body["memory"] = f"not read: {exact['why']}"
             return self._stamped(body, block["date"], answer.wall)
         short = "front" if kind == "front" else "map"
         answer = self.ask(short, {})
@@ -461,20 +482,62 @@ class LiveSight:
         body = self._front(block) if kind == "front" else self._map(block)
         return self._stamped({"view": "now", "id": kind, **body}, block["date"], answer.wall)
 
+    def _memory(self, key: str | None) -> dict:
+        """The memory view ``key`` for this country: ``{"ok": True, "rows", ...}`` or why not."""
+        if not key or self.memory is None:
+            return {"ok": False, "why": None}
+        try:
+            sight = self.memory()
+            if sight is None:
+                return {"ok": False, "why": None}
+            return sight.view(key, self.tag)
+        except Exception as exc:  # noqa: BLE001 - the memory route is a help, never a crash
+            return {"ok": False, "why": f"{type(exc).__name__}: {exc}"}
+
+    def _memory_source(self, got: dict) -> str:
+        ago = max(0.0, self.clock() - got["read_at"])
+        text = (f"memory read: the engine's own values, read {ago:.1f} s ago; offsets confirmed against "
+                "a save for this build")
+        if got.get("listed_at") is not None:
+            listed = max(0.0, self.clock() - got["listed_at"])
+            text += f"; the list of objects is from a scan {listed:.0f} s ago"
+        return text
+
     def _screen(self, screen: Screen, fallback) -> dict:
-        out: dict = {"view": "now", "id": screen.name, "live": False,
-                     "why": (f"the live query does not reach {screen.name} yet (planned: "
-                             f"{screen.memory if screen.memory != '-' else 'a query facet'})"),
+        got = self._memory(screen.mem_view)
+        if got.get("ok"):
+            out: dict = {"view": "now", "id": screen.name, "live": True,
+                         "as_of": "now (" + self._memory_source(got).partition(": ")[2] + ")",
+                         "source": "memory read: the game as it is now, not a save",
+                         "about": f"{self.tag} only (what its own screens show)",
+                         "fields": got["fields"], "rows": got["rows"]}
+            if got["not_confirmed"]:
+                out["not_confirmed"] = (", ".join(got["not_confirmed"]) + ": not read from memory (offsets "
+                                        "not confirmed); see the save screen below, with its own as-of")
+            if fallback is not None and screen.screen and got["not_confirmed"]:
+                out["save_screen"], out["save_screen_as_of"] = self._fallback(screen, fallback)
+            return out
+        out = {"view": "now", "id": screen.name, "live": False,
+                     "why": (f"the live query does not reach {screen.name} yet ("
+                             + (f"memory route: {screen.memory}" if screen.memory != "-"
+                                else "planned: a query facet") + ")"),
                      "source": (f"rolling feed: {screen.feed}; " if screen.feed != "-" else "")
                      + f"the {screen.screen} screen from the newest save, with its own as-of date"}
+        if got.get("why"):
+            out["memory"] = f"not read: {got['why']}"
         if fallback is not None and screen.screen:
-            try:
-                out["screen"] = fallback(screen.screen, None)
-            except Exception as exc:  # noqa: BLE001 - the fallback is a help, never a crash
-                out["screen"] = {"error": f"{type(exc).__name__}: {exc}"}
-            saved = out["screen"].get("save_date") if isinstance(out["screen"], dict) else None
-            out["as_of"] = f"save of {saved}" if saved else "the newest save (date in the screen)"
+            out["screen"], out["as_of"] = self._fallback(screen, fallback)
         return out
+
+    @staticmethod
+    def _fallback(screen: Screen, fallback) -> tuple[dict, str]:
+        """The save-backed screen and its as-of (the save's date when the screen gives one)."""
+        try:
+            got = fallback(screen.screen, None)
+        except Exception as exc:  # noqa: BLE001 - the fallback is a help, never a crash
+            got = {"error": f"{type(exc).__name__}: {exc}"}
+        saved = got.get("save_date") if isinstance(got, dict) else None
+        return got, f"save of {saved}" if saved else "the newest save (date in the screen)"
 
     def _stamped(self, body: dict, date, wall) -> dict:
         ago = max(0.0, self.clock() - wall) if wall else None
@@ -628,5 +691,10 @@ def for_responder(tag: str, delivery, index=None) -> LiveSight:
         with session.lock:                  # the poll thread's _feed appends to the same deque
             return channel.sight(seq)
 
+    def memory():
+        from . import memsight
+
+        return memsight.for_session(delivery.session, tags=getattr(index, "tags", None))
+
     return LiveSight(tag, post, block, why_not=delivery.why_not_live, index=index,
-                     intel=lambda: fog.intel_for(tag))
+                     intel=lambda: fog.intel_for(tag), memory=memory)
