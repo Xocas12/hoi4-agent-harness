@@ -61,7 +61,9 @@ def test_initialize_list_call_in_process():
 def test_chat_toolset_is_small():
     server = hoi4_mcp.local(host(), "chat")
     names = {t["name"] for t in rpc(server, "tools/list", {})["result"]["tools"]}
-    assert names == {"add_rule", "drop_rule", "plan", "check_order"}
+    # #510: the goal review tools too, so a review can be started or scheduled on any turn
+    assert names == {"add_rule", "drop_rule", "plan", "check_order", "schedule_goal_review",
+                     "drop_goal_review"}
 
 
 def test_serve_over_streams():

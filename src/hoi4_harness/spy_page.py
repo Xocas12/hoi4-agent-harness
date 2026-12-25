@@ -178,8 +178,9 @@ def render(ctx) -> str:
 
 
 LEVERS = [
-    "- spy_mission (build_intel_network, counter_intelligence, root_out_resistance, propaganda: "
-    "the missions the game's AI runs): steers the agency's AI, which assigns free operatives.",
+    "- spy_mission (build_intel_network, counter_intelligence, root_out_resistance: the missions "
+    "the game's AI runs that an ai_strategy can name; propaganda is refused): steers the agency's "
+    "AI, which assigns free operatives.",
     "- spy_operation: an operation against a country; the AI builds the network it needs and pays "
     "the game's costs. While the game runs: no states, regions or times.",
     "- agency_upgrade: the next upgrade's branch; 30 days and its factories, as a player pays.",

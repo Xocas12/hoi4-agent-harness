@@ -114,6 +114,11 @@ Refused, with the reason in the error:
   which upgrade of the branch comes first; a sibling upgrade may come before the one named. The
   values are a starting point from the game's own files, not measured in a live game.
 - Founding the agency and recruiting cannot be hurried by any order.
+- An `operative_mission` ai_strategy only takes the ids of `script_enum_operative_mission_type`
+  (`common/script_enums.txt`; 1.20: `build_intel_network`, `counter_intelligence`,
+  `quiet_network`, `root_out_resistance`, `control_trade`). `propaganda`, `boost_ideology` and
+  `diplomatic_pressure` have scorers but no ai_strategy can name them, so `spy_mission` refuses
+  them and the live table has no block for them (#511).
 - The AI only weighs the targets a scorer names: `build_intel_network` and `propaganda` look at
   enemies, enemies of allies, neighbours and majors; `counter_intelligence` at faction members,
   subjects, the overlord and itself; `ai_decryption_target_scorer` at the same set as
