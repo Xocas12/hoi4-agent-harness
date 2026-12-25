@@ -3508,9 +3508,12 @@ def save(run_dir: Path, plan: dict, compiled: Compiled, start: str | None = None
     path = run_dir / PLAN_FILE
     if start is None:
         start = saved_start(run_dir)
-    path.write_text(json.dumps({"plan": plan, "rules": compiled.rules,
-                                "refused": compiled.refused, "start": str(start or "1936")},
-                               indent=2), encoding="utf-8")
+    # whole or not at all (#595: the background plan write and a goals save may overlap)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps({"plan": plan, "rules": compiled.rules,
+                               "refused": compiled.refused, "start": str(start or "1936")},
+                              indent=2), encoding="utf-8")
+    os.replace(tmp, path)
     return path
 
 

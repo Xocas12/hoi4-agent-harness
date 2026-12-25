@@ -106,6 +106,7 @@ def test_349_the_responder_marks_a_queued_order_delivered_live_when_it_lands(tmp
     (planned,) = r.plan["rules"]
     assert planned["delivered"] == "live" and "queued" not in planned
     assert any("delivered live" in f for f in facts)
+    r._committer.flush(30)                  # the launch files are written off the turn (#595)
     saved = baked.load(r.run_dir)
     assert saved["rules"][0]["delivered"] == "live"
 
