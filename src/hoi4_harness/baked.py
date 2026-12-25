@@ -3177,7 +3177,7 @@ LOOK_VIEWS = (
     "public (no id: how many wars, pacts, guarantees... and the majors' wars, factions and "
     "treaties; id=TAG: every war, pact, guarantee, subject, embargo, volunteer force and faction of "
     "that country), divisions, battles, fronts, odds, pockets, borders, "
-    "templates, state (id=state id), country (id=TAG: what your intel knows of its army, "
+    "templates, railway_guns, state (id=state id), country (id=TAG: what your intel knows of its army, "
     "factories and production), faction, diplomacy, politics, economy, research, intel, navy, "
     "air, projects, occupation, supply, commanders (id=TAG where it applies), focus (no id: one "
     "line per focus you can start now; id=focus id: what it gives, its days, what it closes and "
