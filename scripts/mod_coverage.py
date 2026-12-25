@@ -230,7 +230,7 @@ def main(argv=None) -> int:
     ap.add_argument("--resume", action="store_true", help="skip mods whose JSON is already written")
     args = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # mod names: KaiserreduX ⇾ ...
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # mod names are not all ASCII
     args.json_dir.mkdir(parents=True, exist_ok=True)
     if not args.doc_only:
         mods = candidates(args.workshop)
