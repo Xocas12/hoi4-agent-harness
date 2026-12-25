@@ -73,7 +73,7 @@ from . import (
     war_ledger,
     world_news,
 )
-from .chat import FACTION, AlertFeed, Factions, Typing, log_date
+from .chat import FACTION, AlertFeed, Factions, Typing, log_date, log_hour
 from .chat_voice import (
     PLAYER_MAX_CHARS,
     REPEAT_LINES,
@@ -212,6 +212,12 @@ MAX_REASONS = 12
 #: ``<run_dir>/timeline.jsonl``: wall-clock marks of the reaction loop (alerts, wake, plan turn
 #: start, decision, applied, probe acks), read by scripts/live_check.py's speed test.
 TIMELINE_FILE = "timeline.jsonl"
+#: The timeline rows that also carry ``hour``, game.log's newest stamp when the row is written
+#: (#481). ``date`` is the last tick's, which at speed 5 is days behind: in rehearsal 9 it made
+#: plan_start and decided differ in 12 of 19 cycles of a game that stood still between them.
+HOUR_MARKS = frozenset({"wake", "clock_hold", "plan_start", "decided", "applied"})
+#: How long a held plan job waits for game.log to stand still before it reads the hold's hour.
+HOLD_HOUR_WAIT_S, HOLD_HOUR_STILL_S = 0.6, 0.15
 #: ``<run_dir>/probe-ops.jsonl``: harmless ops (``echo``) the rig asks this responder to post
 #: through its live channel, one JSON object per line with an ``id``; answered in the timeline.
 PROBE_OPS_FILE = "probe-ops.jsonl"
@@ -675,6 +681,14 @@ class Responder:
             from . import watch as watch_mod
 
             self.watch = watch_mod.WatchList(self.run_dir, resolve=self.live_sight.resolve)
+        #: The production ledger (#570): each production order, whether the lines took it, stock
+        #: and fill by month; views/production.md and the model's own production_watch alerts.
+        from . import prod_ledger
+
+        self.production = prod_ledger.Ledger(
+            self.tag, self.run_dir, tree_dir=self.tree_dir, log=self._log,
+            save_fn=lambda: prod_ledger.newest_save(self.sight, self._date()))
+        self.production.launch(self.plan)
         #: The front intents (#530): the model's hold / attack / pull back / reserve / move, kept
         #: in <run_dir>/front_intents.json. ``front_command`` is the command route of the
         #: ``fronts`` kind (micro/tactical.command_route); without it the intents steer the
@@ -712,6 +726,7 @@ class Responder:
                                         channel_on=live, rule_check=check,
                                         review_fn=self._review_tool, watch=self.watch)
         self.chat_host.controls_fn = self.plan_host.controls_fn = self._controls     # #516
+        self.plan_host.production_fn = self.production.tool                         # #570
         if self.clock_tool is not None:                                              # #481
             self.chat_host.clock_fn = self.plan_host.clock_fn = self.clock_tool.call
         self.plan_host.fronts = self.fronts
@@ -1420,9 +1435,53 @@ class Responder:
         except (AttributeError, OSError):
             return False
 
+    def _log_hour(self) -> str | None:
+        """game.log's newest hour stamp now ("1939.09.09.19"); None without a log."""
+        try:
+            path = self._game_log()
+            return log_hour(path) if path else None
+        except Exception:  # noqa: BLE001 - a stamp is a note
+            return None
+
+    def _hold_hour(self) -> str | None:
+        """The game hour a held plan job decides on. The game stands, but its log trails it by
+        some hundred milliseconds: wait (at most HOLD_HOUR_WAIT_S) until the newest stamp has
+        not moved for HOLD_HOUR_STILL_S. Without a hold in force: the newest stamp as it is."""
+        hold = self.clock_hold
+        hour = self._log_hour()
+        if hold is None or not getattr(hold, "holding", False) or getattr(hold, "mode", "") != "pause":
+            return hour
+        deadline = time.monotonic() + HOLD_HOUR_WAIT_S
+        still = time.monotonic()
+        while time.monotonic() < deadline and time.monotonic() - still < HOLD_HOUR_STILL_S:
+            time.sleep(0.03)
+            now = self._log_hour()
+            if now != hour:
+                hour, still = now, time.monotonic()
+        return hour
+
+    def _hold_early(self, why: str) -> str | None:
+        """The reason for a plan job was just seen: hold the clock now (#481), not when the job's
+        thread gets to it. The job's own begin takes this hold over. Returns game.log's newest
+        hour as it was before the pause was posted: the wake row's ``hour``, which a row written
+        after the game stood would give the hold's hour instead of the trigger's."""
+        hold = self.clock_hold
+        seen = self._log_hour()
+        if hold is None:
+            return seen
+        if hold.mark_fn is None:
+            hold.mark_fn = self.mark
+        try:
+            hold.begin(why[:160], early=True)
+        except Exception as exc:  # noqa: BLE001 - the wake goes on without the hold
+            self._log(f"responder {self.tag}: early clock hold: {type(exc).__name__}: {exc}")
+        return seen
+
     def mark(self, kind: str, **fields) -> None:
         """One wall-clock mark in ``<run_dir>/timeline.jsonl`` (never raises)."""
         row = {"ts": round(time.time(), 3), "tag": self.tag, "kind": kind, "date": self._date(), **fields}
+        if kind in HOUR_MARKS and "hour" not in row:
+            row["hour"] = self._log_hour()
         try:
             with self._probe_lock, (self.run_dir / TIMELINE_FILE).open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(row, default=str) + "\n")
@@ -3065,9 +3124,11 @@ class Responder:
         shown_id = known[-1].id if known else 0
         # The game date the prompt is written on: its lines go out after apply(), which took 200
         # to 470 s in rehearsal 6 (12-19), four to nine game months at that speed.
+        # The hour the game stands at under the hold (#481); the tick's date is days behind it.
+        hold_hour = self._hold_hour()
         job_date = self._now_date()
         head = (
-            f"Planning turn for {self.tag} ({self._date() or 'date unknown'}). Why now:\n- "
+            f"Planning turn for {self.tag} ({job_date or self._date() or 'date unknown'}). Why now:\n- "
             + "\n- ".join(job.reasons)
             + (("\n\nAlerts (most severe first):\n- " + "\n- ".join(a.line() for a in job.alerts[:20]))
                if job.alerts else "")
@@ -3077,7 +3138,7 @@ class Responder:
             + self._plan_done_line(self._now_date()))
         images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
-                  alerts=[getattr(a, "ident", "") for a in job.alerts[:12]])
+                  alerts=[getattr(a, "ident", "") for a in job.alerts[:12]], hour=hold_hour)
         try:
             # Tier A is cut for the process that answers: a month change between building it and
             # ask would otherwise start a fresh process and hand it only the diff.
@@ -3406,6 +3467,9 @@ class Responder:
             out += dlc_page.detect_lines(lines, self.tag)
         except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
             self._log(f"responder {self.tag}: line detectors: {exc}")
+        ledger = getattr(self, "production", None)
+        if ledger is not None:
+            out += ledger.tick(lines)                   # never raises (#570)
         from . import say_rules
 
         interest = self.interest()
@@ -3486,10 +3550,6 @@ class Responder:
         """Alerts from the fast path's lanes: debounce, tell the spectators, queue the plan job
         now; an urgent one also asks the tick for a speak-first turn (``kick``)."""
         notes = [a for a in alerts if a.severity < alerts_mod.WAKE]
-        if alerts:
-            self.mark("alerts", idents=[a.ident for a in alerts][:20], fast=True)
-        for a in notes:
-            self._push(f"{self.tag}: {a.text}", a.kind, "info", "spectate")
         with self._wake_lock:
             woke = self.debounce.wake(alerts, alerts_mod.WAKE)
             self._hold_back([a for a in alerts if a.severity >= alerts_mod.WAKE
@@ -3497,8 +3557,18 @@ class Responder:
             # An urgent alert or a key event (#323) asks the tick for a turn to speak first.
             urgent = [a for a in woke if a.severity >= alerts_mod.URGENT or a.kind in KEY_ALERT_KINDS]
             self._urgent += urgent
+        seen_hour = None
         if woke:
-            self.mark("wake", idents=[a.ident for a in woke][:20], fast=True)
+            # The pause is posted here, where the trigger is first seen, before a mark is
+            # written or the job's thread starts (#481).
+            seen_hour = self._hold_early("something happened in the game: "
+                                         + "; ".join(a.text for a in woke[:2]))
+        if alerts:
+            self.mark("alerts", idents=[a.ident for a in alerts][:20], fast=True)
+        for a in notes:
+            self._push(f"{self.tag}: {a.text}", a.kind, "info", "spectate")
+        if woke:
+            self.mark("wake", idents=[a.ident for a in woke][:20], fast=True, hour=seen_hour)
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,
                            "urgent" if a.severity >= alerts_mod.URGENT else "warn", "spectate")
@@ -3654,10 +3724,14 @@ class Responder:
                              and not any(a is w for w in woke)])
             fast_urgent, self._urgent = self._urgent, []
         out["woke"] = woke
+        seen_hour = None
+        if woke:
+            seen_hour = self._hold_early("something happened in the game: "
+                                         + "; ".join(a.text for a in woke[:2]))
         if found:
             self.mark("alerts", idents=[a.ident for a in found][:20])
         if woke:
-            self.mark("wake", idents=[a.ident for a in woke][:20])
+            self.mark("wake", idents=[a.ident for a in woke][:20], hour=seen_hour)
         self.probe_ops()
         try:
             self.front_probe()

@@ -1,5 +1,10 @@
 # Armies by click (#8, the armies part of #137)
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 Built and tested against the fake game and fixture saves only. **Nothing here has run in the real
 game.** This page says what is built, what each step assumes, and the live steps that settle it.
 

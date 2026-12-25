@@ -26,6 +26,18 @@ it ends. Several LLM countries each run their own process, so the hold is counte
 processes in a small folder next to the session's pid file: the game resumes when the last
 decision ends, and a game that was already paused when a hold began (the game's own pause, at
 load or in a menu) is left paused.
+
+Where the pause lands (rehearsal 9, 12-25). The game ran 12 to 22 game hours a second at speed 5
+there, and a hold began with four round trips to the DLL (two state reads, the post, the read that
+confirms it), each of which waits for a frame: from the trigger being seen to the game standing
+took 714 ms at the median and 2.6 s at the 90th percentile, 10 and 40 game hours. So the pause is
+now the first thing a hold does, one post whose ack carries the clock as it was
+(``Clock.pause_now``), and it is posted from the trigger itself: ``begin(why, early=True)`` is
+called by whatever first sees the reason for a decision (the fast path's wake, the desk's
+question), and the decision's own ``begin`` then takes that hold over. A trigger seen while an
+earlier decision's orders are still going out cannot stop the clock there, because those orders
+need it; the hold is then carried: ``end`` pauses again instead of letting the game run at its
+old speed until the queued decision starts.
 """
 
 from __future__ import annotations
@@ -33,6 +45,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -49,13 +62,32 @@ PAUSE, SLOW = "pause", "slow"
 MODES = (PAUSE, SLOW)
 #: A hold longer than this is let go by its own watchdog: a stuck call must not freeze the game.
 MAX_HOLD_S = 900.0
-PAUSE_COMMAND, SPEED_COMMAND = "CPauseGame", "CSetGameSpeedCommand"
+#: An early hold (``begin(early=True)``) that no decision took over within this is let go.
+EARLY_S = 60.0
+#: How long a "the clock can be used" answer stands for the one post that follows it.
+CHECK_GOOD_S = 0.1
+#: How long a pause whose ack was late is waited for before the game is asked whether it ever
+#: took it (``ClockHold._settled``).
+PENDING_S = 10.0
+#: The interpreter's thread switch interval in a process that holds the clock by pausing. With
+#: the default (5 ms) a thread that comes back from a file read waits behind every thread that
+#: computes: one read took 140 to 250 ms next to two busy threads, 1 to 3 ms at this interval
+#: (measured; #481). A hold's begin makes about fifteen such reads and writes before its post.
+SWITCH_S = 0.0005
+PAUSE_COMMAND, SPEED_COMMAND, SAVE_COMMAND = "CPauseGame", "CSetGameSpeedCommand", "CAutosave"
 NOT_OURS = "a person owns the game clock: the harness does not pause it or change its speed"
 
 
 #: The older switch for "the clock is mine" (config.clock_owner): ``player`` here wins over the
 #: session's default, never over an explicit ``--clock``.
 OWNER_ENV = "HOI4_CLOCK_OWNER"
+
+
+def quick_threads() -> float:
+    """Shorten the thread switch interval to SWITCH_S (never lengthen it); the interval in force."""
+    if sys.getswitchinterval() > SWITCH_S:
+        sys.setswitchinterval(SWITCH_S)
+    return sys.getswitchinterval()
 
 
 def owner_for(person: str | None, asked: str | None = None, env=None) -> str:
@@ -70,7 +102,12 @@ def owner_for(person: str | None, asked: str | None = None, env=None) -> str:
 
 
 class ClockRefused(RuntimeError):
-    """The clock was not touched: a person owns it, or the command channel is not there."""
+    """The clock was not touched: a person owns it, or the command channel is not there.
+
+    ``seq``: set when a command did go out and its ack did not come in time, so whether the
+    clock was touched is not known yet (``Clock.late(seq)`` knows once the ack is in)."""
+
+    seq: int | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +142,11 @@ class Clock:
         self.layouts = layouts
         self.timeout = timeout
         self.allow_static = allow_static
+        #: True once this game's DLL has said whether the game is paused. One built before #481
+        #: cannot, and ignores the only-if flags too: nothing is posted through it unread.
+        self.reports = False
+        self._reports_game = None
+        self._checked = None
 
     # --- whether ------------------------------------------------------------------------------
 
@@ -119,6 +161,7 @@ class Clock:
 
     def why_not(self) -> str | None:
         """Why the clock cannot be used now; None when it can."""
+        self._checked = None
         if self.owner != HARNESS:
             return NOT_OURS
         channel = self.channel()
@@ -129,14 +172,24 @@ class Clock:
                 return "the command DLL is not ready in the game"
         except Exception as exc:  # noqa: BLE001
             return f"the command DLL is not ready ({type(exc).__name__}: {exc})"
-        lay = self.layouts if self.layouts is not None else cmdchannel.load_layouts()
+        if self.layouts is None:
+            self.layouts = cmdchannel.load_layouts()       # read once: a hold's first act is a post
+        lay = self.layouts
         for name in (PAUSE_COMMAND, SPEED_COMMAND):
             if not self.allow_static and not cmdchannel.confirmed(name, layouts=lay):
                 return f"{name}'s layout is not confirmed for this game build"
+        self._checked = (channel, time.monotonic())
         return None
 
     def _ready(self):
+        # A hold asks why_not() and then posts: the post takes that answer when it is not
+        # CHECK_GOOD_S old, once, instead of reading the pid file and the DLL's log again
+        # (each read is a wait for the interpreter while another thread computes: #481).
+        checked, self._checked = self._checked, None
+        if checked is not None and time.monotonic() - checked[1] <= CHECK_GOOD_S:
+            return checked[0]
         why = self.why_not()
+        self._checked = None
         if why:
             raise ClockRefused(why)
         return self.channel()
@@ -145,12 +198,15 @@ class Clock:
         channel = self._ready()
         recipe = cmdchannel.recipe_for(name, layouts=self.layouts, allow_static=self.allow_static,
                                        flags=flags, **values)
+        lost: list[int] = []
         try:
-            ack = channel.post_wait(recipe, self.timeout)
+            ack = channel.post_wait(recipe, self.timeout, lost=lost)
         except (cmdchannel.NotReady, OSError) as exc:
             raise ClockRefused(f"the command was not sent ({type(exc).__name__}: {exc})") from exc
         if ack is None:
-            raise ClockRefused("the game did not acknowledge the command (no frame drawn?)")
+            refused = ClockRefused("the game did not acknowledge the command (no frame drawn?)")
+            refused.seq = lost[0] if lost else None
+            raise refused
         if ack.refused:
             raise ClockRefused(f"the DLL refused the command: {ack.refused}")
         return ack
@@ -165,7 +221,62 @@ class Clock:
             raise ClockRefused(f"the clock was not read ({type(exc).__name__}: {exc})") from exc
         if ack is None or ack.paused is None:
             raise ClockRefused("the game did not say whether it is paused (no game on screen?)")
+        self.reports, self._reports_game = True, self.game_id()
         return ClockState(ack.paused, None if ack.speed is None else ack.speed + 1)
+
+    def knows(self) -> bool:
+        """Whether this game's DLL has reported the clock: ``pause_now`` then needs no read."""
+        return bool(self.reports and self._reports_game == self.game_id())
+
+    def late(self, seq: int) -> tuple[ClockState, bool] | None:
+        """What a pause whose ack was late did, once the ack is in: ``(the clock as it was,
+        whether the post paused it)``. None while it is not."""
+        channel = self.channel()
+        ack = channel.late(seq) if channel is not None else None
+        if ack is None or ack.paused is None:
+            return None
+        return ClockState(ack.paused, None if ack.speed is None else ack.speed + 1), bool(ack.posted)
+
+    def forget(self, seq: int) -> None:
+        channel = self.channel()
+        if channel is not None:
+            channel.forget(seq)
+
+    def pause_now(self) -> tuple[ClockState, bool]:
+        """Pause with one post and no read before it: ``(the clock as it was, whether this post
+        paused it)``. The command is the game's "only pause" one, posted only-if-running, so on a
+        paused game it does nothing; its ack says what the clock was. Returns as soon as the ack
+        is in: ``settle`` waits for the game to say it stands.
+
+        Only through a DLL that has reported the clock in this game (``reports``): the first
+        pause of a game goes the long way, state first, as every pause did before."""
+        if not self.knows():
+            self.reports = False
+            before = self.state()
+            return before, self._switch(True, before)
+        ack = self._post(PAUSE_COMMAND, pause_only=1, flags=cmdchannel.FLAG_IF_RUNNING)
+        if ack.paused is None:
+            self.reports = False
+            raise ClockRefused("the game did not say whether it is paused (no game on screen?)")
+        if not ack.posted and not ack.skip:
+            raise ClockRefused("the game refused the pause command")
+        return ClockState(ack.paused, None if ack.speed is None else ack.speed + 1), bool(ack.posted)
+
+    def settle(self, paused: bool) -> None:
+        """Wait until the game itself says it is paused (or runs): the session runs a command a
+        few frames after it takes it."""
+        deadline = self._clock() + self.settle_s
+        while True:
+            if self.state().paused == paused:
+                return
+            if self._clock() >= deadline:
+                raise ClockRefused(f"the game did not {'pause' if paused else 'resume'} within "
+                                   f"{self.settle_s:.1f} s of the command")
+            self._sleep(0.02)
+
+    def pause_from(self, before: ClockState) -> bool:
+        """Pause a game just read as ``before``. True when this call paused it."""
+        return self._switch(True, before)
 
     def pause(self) -> bool:
         """Pause the game. True when this call paused it, False when it was paused already.
@@ -177,10 +288,10 @@ class Clock:
         Returns once the game itself says it runs."""
         return self._switch(False)
 
-    def _switch(self, paused: bool) -> bool:
+    def _switch(self, paused: bool, before: ClockState | None = None) -> bool:
         # The state is read first: a DLL that cannot report the clock (one built before #481)
         # also ignores the only-if flags, and the bare command is a toggle. state() raises then.
-        if self.state().paused == paused:
+        if (before or self.state()).paused == paused:
             return False
         ack = self._post(PAUSE_COMMAND, pause_only=int(paused),
                          flags=cmdchannel.FLAG_IF_RUNNING if paused else cmdchannel.FLAG_IF_PAUSED)
@@ -191,14 +302,15 @@ class Clock:
         # The session runs the command a few frames after it takes it (rig: a pause shows 139 to
         # 154 ms after the post, a resume 30 to 49 ms). Until the game says so, the next read
         # would see the old state and the next only-if post would be skipped.
-        deadline = self._clock() + self.settle_s
-        while True:
-            if self.state().paused == paused:
-                return True
-            if self._clock() >= deadline:
-                raise ClockRefused(f"the game did not {'pause' if paused else 'resume'} within "
-                                   f"{self.settle_s:.1f} s of the command")
-            self._sleep(0.02)
+        self.settle(paused)
+        return True
+
+    def save(self) -> None:
+        """Ask the game for an autosave now (``CAutosave``; it writes ``autosave.hoi4`` within
+        about 2 s, also while paused). The one way the harness saves: no key, no menu."""
+        ack = self._post(SAVE_COMMAND, flag=1)
+        if not ack.posted:
+            raise ClockRefused("the game did not take the save request")
 
     def set_speed(self, speed: int) -> None:
         """Set the speed, 1 (slowest) to 5."""
@@ -302,7 +414,8 @@ class ClockHold:
     def __init__(self, clock: Clock, name: str, folder: Path, *, mode: str = PAUSE,
                  max_s: float = MAX_HOLD_S, log: Callable[[str], None] | None = None,
                  mark: Callable[..., None] | None = None, now: Callable[[], float] = time.time,
-                 alive: Callable[[int], bool] = _pid_alive, timer=threading.Timer):
+                 alive: Callable[[int], bool] = _pid_alive, timer=threading.Timer,
+                 mono: Callable[[], float] = time.monotonic):
         if mode not in MODES:
             raise ValueError(f"a clock hold's mode is {' or '.join(MODES)}, not {mode!r}")
         self.clock, self.name, self.folder, self.mode = clock, name, Path(folder), mode
@@ -310,7 +423,10 @@ class ClockHold:
         self._log = log or (lambda message: None)
         #: ``mark_fn(kind, **fields)``: the session's timeline (Responder.mark); None: no marks.
         self.mark_fn = mark
-        self._now, self._alive, self._timer_cls = now, alive, timer
+        self._now, self._alive, self._timer_cls, self._mono = now, alive, timer, mono
+        #: An early hold that no decision has taken over yet; and why another decision is queued
+        #: behind the one that holds now ("" when none is).
+        self._early, self._carry = False, ""
         self._lock = threading.RLock()
         self._depth = 0
         self._generation = 0
@@ -325,7 +441,7 @@ class ClockHold:
     def _mark(self, kind: str, **fields) -> None:
         if self.mark_fn is not None:
             try:
-                self.mark_fn(kind, **fields)
+                self.mark_fn(kind, hold=self.name, **fields)
             except Exception:  # noqa: BLE001 - a mark is a note, never a reason to keep the clock
                 pass
 
@@ -342,7 +458,49 @@ class ClockHold:
             return {}
         if not isinstance(shared, dict) or shared.get("game") != self.clock.game_id():
             return {}
-        return shared
+        return self._settled(shared) if "pending" in shared else shared
+
+    def _mine(self, shared: dict) -> bool:
+        return shared.get("pid") == os.getpid() and shared.get("chan") == id(self.clock.channel())
+
+    def _settled(self, shared: dict) -> dict:
+        """A record of a pause whose ack was late (``pending``: its sequence number, or None
+        while the post is under way): nobody knows yet whether that post stopped a running game
+        or found one paused by itself or by a person. Only the process that posted can tell,
+        from the ack once it is in: it then makes the record a plain one (the post paused the
+        game: ours, with the speed it had) or removes it (it did not). Until then the record
+        carries no ``ours``: nobody resumes on it, and no new hold begins over it. A record
+        whose poster died is taken as a pause of ours, so that the game is not left standing."""
+        plain = {"ours": True, "speed": None, "mode": shared.get("mode", self.mode),
+                 "game": shared.get("game")}
+        if not self._mine(shared):
+            pid = shared.get("pid")
+            if isinstance(pid, int) and pid != os.getpid() and not self._alive(pid):
+                self._save_shared(plain)
+                return plain
+            return shared
+        seq = shared.get("pending")                    # None: the post is (or was) under way
+        did = self.clock.late(seq) if seq is not None else None
+        if did is None:
+            if self._now() - float(shared.get("t") or 0.0) < PENDING_S:
+                return shared
+            try:
+                self.clock.state()                     # a later command is acknowledged ...
+            except ClockRefused:
+                return shared
+            did = self.clock.late(seq) if seq is not None else None
+            if did is None:                            # ... and this one is not: never taken
+                if seq is not None:
+                    self.clock.forget(seq)
+                self._save_shared({})
+                return {}
+        before, paused_it = did
+        if not paused_it:
+            self._save_shared({})
+            return {}
+        plain["speed"] = before.speed
+        self._save_shared(plain)
+        return plain
 
     def _save_shared(self, shared: dict) -> None:
         path = self.folder / "state.json"
@@ -350,6 +508,10 @@ class ClockHold:
             _write_whole(path, shared)
         else:
             path.unlink(missing_ok=True)
+
+    def _pending(self, seq: int | None) -> dict:
+        return {"pending": seq, "pid": os.getpid(), "chan": id(self.clock.channel()),
+                "t": self._now(), "mode": self.mode, "game": self.clock.game_id()}
 
     def _others(self) -> list[dict]:
         """The live holds of other names."""
@@ -365,54 +527,124 @@ class ClockHold:
 
     # --- the three steps ----------------------------------------------------------------------
 
-    def begin(self, why: str = "") -> bool:
-        """Hold the clock. False (and nothing done) when it cannot be held."""
+    def begin(self, why: str = "", *, early: bool = False) -> bool:
+        """Hold the clock. False (and nothing done) when it cannot be held.
+
+        ``early``: called by whatever first saw the reason for a decision, before the decision
+        itself starts (its own ``begin`` then takes this hold over, and its ``end`` ends it). One
+        that no decision takes over within EARLY_S is let go. While a decision of this hold is
+        already running, an early call only notes that another is queued: ``end`` then keeps
+        the clock for it."""
+        entered = self._mono()
         with self._lock:
             if self.holding:
+                if early:
+                    if not self._early:
+                        self._carry = why or "another decision is queued"
+                    return True
+                if self._early:
+                    self._early = False                # the decision the early hold was for
+                    self._start_timer(self.max_s)
+                    self._mark("clock_hold", step="adopt", why=why[:160])
+                    return True
                 self._depth += 1
                 return True
             if self.clock.why_not():
                 return False
+            pre_ms = post_ms = None
+            provisional, prior = False, {}
             try:
                 with self._locked():
-                    state = self.clock.state()
                     others = self._others()
                     shared = self._shared()
+                    prior = dict(shared)
+                    self._began = self._now()
+                    self._write("think")
+                    if "pending" in shared:
+                        raise ClockRefused("an earlier pause has not been acknowledged yet")
+                    if self.mode == PAUSE and self.clock.knows():
+                        # The pause before anything else that takes a frame (rehearsal 9: the
+                        # reads before it cost 10 game hours at the median). Whether it stops a
+                        # running game is known only from its ack, so the record written before
+                        # it says just that a post is under way (``_settled``).
+                        provisional = not shared.get("ours")
+                        if provisional:
+                            self._save_shared(self._pending(None))
+                        pre_ms = round((self._mono() - entered) * 1000)
+                        state, _ = self.clock.pause_now()
+                        post_ms = round((self._mono() - entered) * 1000)
+                        provisional = False
+                    elif self.mode == PAUSE:
+                        # The first pause of a game: the clock is read first (a DLL that cannot
+                        # report it also ignores the only-if flag). The record first, the
+                        # command second: one that went out without its ack coming back is then
+                        # still undone, by this hold's end or by the sweep.
+                        state = self.clock.state()
+                        if not state.paused:
+                            if not shared.get("ours"):
+                                shared = {"ours": True, "speed": state.speed, "mode": self.mode,
+                                          "game": self.clock.game_id()}
+                                self._save_shared(shared)
+                            pre_ms = round((self._mono() - entered) * 1000)
+                            self.clock.pause_from(state)
+                            post_ms = round((self._mono() - entered) * 1000)
+                            state = ClockState(False, state.speed)
+                    else:
+                        state = self.clock.state()
                     if not others and not (shared.get("ours") and state.paused):
                         # Nobody holds. What is left in the folder is a finished session's, except
                         # a pause whose holder died before it could resume: that one is inherited,
                         # so this hold's end resumes the game (nobody else would).
                         shared = {}
-                    self._began = self._now()
-                    self._write("think")
                     if not state.paused and not shared.get("ours"):
                         # the first hold on a running game: remember the speed to put back
                         shared = {"ours": True, "speed": state.speed, "mode": self.mode,
                                   "game": self.clock.game_id()}
-                    # The record first, the command second: a command that went out without its
-                    # ack coming back is then still undone, by this hold's end or by the sweep.
+                    elif shared.get("ours") and shared.get("speed") is None \
+                            and not shared.get("slowed") and state.speed is not None:
+                        shared["speed"] = state.speed  # a pause inherited from a poster that died
                     self._save_shared(shared)
                     if shared.get("ours"):
                         if self.mode == PAUSE:
-                            self.clock.pause()
+                            if not state.paused:
+                                self.clock.settle(True)    # back only once the game says it stands
                         elif not state.paused and state.speed != 1:
                             self.clock.set_speed(1)
             except ClockRefused as exc:
                 self._file().unlink(missing_ok=True)
+                if provisional:
+                    # The post under way: with its ack late, the record waits for it; a post
+                    # that never went out leaves what was there before.
+                    try:
+                        with self._locked():
+                            self._save_shared(self._pending(exc.seq) if exc.seq is not None else prior)
+                    except ClockRefused:
+                        pass
                 self._log(f"clock hold {self.name}: not held ({exc})")
+                self._mark("clock_hold", step="refused", why=str(exc)[:160], early=bool(early),
+                           ms=round((self._mono() - entered) * 1000))
                 return False
             self.holding, self._depth = True, 1
-            self._generation += 1
-            self._timer = self._timer_cls(self.max_s, functools.partial(self._overdue, self._generation))
-            self._timer.daemon = True
-            self._timer.start()
+            self._early, self._carry = bool(early), ""
+            self._start_timer(min(self.max_s, EARLY_S) if early else self.max_s)
             ours, self.stopped = bool(shared.get("ours")), not state.paused
             self._log(f"clock hold {self.name}: "
                       + (f"{'paused' if self.mode == PAUSE else 'slowed'} the game" if ours else
                          "the game was already paused; left as it is")
                       + (f" ({why})" if why else ""))
-            self._mark("clock_hold", step="begin", ours=ours, mode=self.mode, was=state.text(), why=why[:160])
+            timing = {} if post_ms is None else {
+                "pre_ms": pre_ms, "post_ms": post_ms, "held_ms": round((self._mono() - entered) * 1000)}
+            self._mark("clock_hold", step="begin", ours=ours, mode=self.mode, was=state.text(),
+                       why=why[:160], early=bool(early), **timing)
             return True
+
+    def _start_timer(self, seconds: float) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+        self._generation += 1
+        self._timer = self._timer_cls(seconds, functools.partial(self._overdue, self._generation))
+        self._timer.daemon = True
+        self._timer.start()
 
     def applying(self) -> None:
         """The decision is made and its orders go out: the game runs at the slowest speed unless
@@ -442,7 +674,10 @@ class ClockHold:
             self._depth -= 1
             if self._depth > 0:
                 return
+            if self._carry and self._carry_over():
+                return
             self.holding = False
+            self._early, self._carry = False, ""
             if self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
@@ -456,12 +691,43 @@ class ClockHold:
                 return
             self._mark("clock_hold", step="end")
 
+    def drop_early(self) -> None:
+        """Let an early hold go that no decision will take over (its question was dropped)."""
+        with self._lock:
+            if self.holding and self._early:
+                self._depth, self._carry = 1, ""
+                self.end()
+
+    def _carry_over(self) -> bool:
+        """A decision ended with another one queued behind it (``begin(early=True)`` while it
+        ran): the clock is not let go in between. In rehearsal 9 the game ran at its old speed
+        from one decision's end to the next one's begin, 413 ms at the median. The game stands
+        again here (it ran for the orders), and the queued decision's ``begin`` takes the hold
+        over. False when the clock could not be kept: the hold then ends as any other."""
+        why, self._carry = self._carry, ""
+        try:
+            with self._locked():
+                self._began = self._now()
+                self._write("think")
+                if self._shared().get("ours") and self.mode == PAUSE:
+                    state, _ = self.clock.pause_now()
+                    if not state.paused:
+                        self.clock.settle(True)
+        except ClockRefused as exc:
+            self._log(f"clock hold {self.name}: not kept for the queued decision ({exc})")
+            return False
+        self._depth, self._early = 1, True
+        self._start_timer(min(self.max_s, EARLY_S))
+        self._log(f"clock hold {self.name}: kept for the next decision ({why})")
+        self._mark("clock_hold", step="carry", why=str(why)[:160])
+        return True
+
     def _release(self) -> None:
         """With the folder's lock held: if no hold is left, put the clock back as it was found."""
         others = self._others()
         shared = self._shared()
         if not shared.get("ours"):
-            if not others:
+            if not others and "pending" not in shared:
                 self._save_shared({})
             return
         if others:
@@ -484,15 +750,17 @@ class ClockHold:
         with self._lock:
             if not self.holding or (generation is not None and generation != self._generation):
                 return                     # that hold ended; this timer is not the new one's
-            self._log(f"clock hold {self.name}: held for {self.max_s:.0f} s; letting the clock go")
-            self._depth = 1
+            self._log(f"clock hold {self.name}: "
+                      + ("no decision took it over" if self._early else f"held for {self.max_s:.0f} s")
+                      + "; letting the clock go")
+            self._depth, self._carry = 1, ""
             self.end()
 
     def close(self) -> None:
         """Let go now, whatever the depth (the process is ending)."""
         with self._lock:
             if self.holding:
-                self._depth = 1
+                self._depth, self._carry = 1, ""
         self.end()
 
     def sweep(self) -> bool:
@@ -624,3 +892,39 @@ class ClockTool:
             if self._hold is not None and self._hold.holding:
                 self._hold.end()
             self._hold = None
+
+
+# --- from a terminal: the clock of a play-ai session, with no key and no click --------------------
+
+
+def for_session(run: Path, *, dll: Path | None = None, user_dir: Path | None = None,
+                log: Callable[[str], None] | None = None, link_fn=None) -> Clock:
+    """The clock of the play-ai session in folder ``run`` (``hoi4-harness clock``): the session's
+    own ``session.json`` says whose clock it is, which command DLL it uses and where its saves
+    are; ``dll`` and ``user_dir`` override the last two. ClockRefused when the folder is not a
+    session, when it has no command DLL, or (through every method) when a person owns the clock.
+
+    This is how a rehearsal pauses, resumes, sets the speed and saves: a key sent to the game's
+    window is not (no_input.py)."""
+    run = Path(run)
+    try:
+        session = json.loads((run / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ClockRefused(f"{run} is not a play-ai session folder (session.json: "
+                           f"{type(exc).__name__})") from exc
+    dll = Path(dll) if dll else (Path(session["command_dll"]) if session.get("command_dll") else None)
+    if dll is None or not dll.is_file():
+        raise ClockRefused("this session has no command DLL (play-ai --command-dll): the clock "
+                           "is the person's to set, in the game")
+    user = Path(user_dir) if user_dir else (Path(session["user_dir"]) if session.get("user_dir")
+                                             else None)
+
+    def save() -> Path | None:
+        if user is None:
+            return None
+        saves = sorted((user / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
+        return saves[-1] if saves else None
+
+    link = (link_fn or cmdchannel.Link)([run / "pids.json"], save, dll, log=log)
+    owner = session.get("clock_owner") or owner_for(session.get("me"))
+    return Clock(link.channel, owner, game=lambda: link.pid)
