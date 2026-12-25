@@ -117,31 +117,40 @@ def test_558_before_the_log_has_a_line_of_this_session_no_old_save_fits(tmp_path
 
 
 def test_558_after_a_load_the_start_save_of_the_left_timeline_no_longer_fits(r9):
-    # the game ran on, then the person loaded another save at 1940-01-05: the 1939-08-15 start
-    # save is the left timeline's, whatever the slack
+    # the game ran on, then the person loaded another save: the slack is for the load the session
+    # started from only, so the 1939-08-15 start save is the left timeline's, even one day off
     with r9["log"].open("a", encoding="utf-8") as fh:
-        fh.write(r9_line("1939-11-30"))
-        fh.write(r9_line("1940-01-05"))
-        fh.write(r9_line("1939-08-17"))           # a load whose first line is 2 days on: still fits
-    assert r9["campaign"].loaded() == "1939-08-17"
-    assert W.newest_save(r9["saves"], "1939-08-17") == r9["start"]
+        fh.write(r9_line("1939-09-10"))
+        fh.write(r9_line("1939-08-17"))
+    assert r9["campaign"].loaded() == "1939-08-17" and r9["campaign"].start_slack() == 0
+    assert not W.fits("1939-08-15", r9["start"].stat().st_mtime, "1939-08-17", r9["campaign"])
+    assert W.newest_save(r9["saves"], "1939-08-17") is None
     with r9["log"].open("a", encoding="utf-8") as fh:
         fh.write(r9_line("1939-09-20"))
-        fh.write(r9_line("1939-08-18"))           # three days on: not the save it was loaded from
-    assert r9["campaign"].loaded() == "1939-08-18"
-    assert not W.fits("1939-08-15", r9["start"].stat().st_mtime, "1939-08-18", r9["campaign"])
-    assert W.newest_save(r9["saves"], "1939-08-18") is None
+        fh.write(r9_line("1940-01-05"))
+        fh.write(r9_line("1939-08-15"))           # loaded on its own day: the exact-day rule
+    assert W.newest_save(r9["saves"], "1939-08-15") == r9["start"]
+
+
+def test_558_a_load_of_a_save_the_readers_cannot_see_does_not_bring_back_the_start_save(r9):
+    # the save loaded later is binary (no reader takes it) and dated 08-16; the start save of the
+    # timeline that was left (08-15, text) must not stand in for it
+    binary = r9["saves"] / "other.hoi4"
+    binary.write_bytes(b"HOI4bin\x00\x01")
+    age(binary, 2 * 86400)
+    with r9["log"].open("a", encoding="utf-8") as fh:
+        fh.write(r9_line("1939-09-10"))
+        fh.write(r9_line("1939-08-17"))
+    assert W.newest_save(r9["saves"], "1939-08-17") is None
+    assert P.newest_save(r9["saves"], "1939-08-17") is None
 
 
 def test_558_of_two_old_saves_in_the_window_the_one_dated_the_nearest_the_load_is_taken(r9):
     # an older timeline's save two days before the load, written after the real start save:
-    # the start save (one day before) is the one taken, by the world reader and the focus desk
+    # the start save (one day before) is the one the world readers take
     other = write_save(r9["saves"] / "autosave.hoi4", "1939.8.14", days_ago=1)
     assert other.stat().st_mtime > r9["start"].stat().st_mtime
     assert W.newest_save(r9["saves"], "1939-08-16") == r9["start"]
-    state = decisions.GameFocus("GER", None, r9["saves"], r9["campaign"].loaded)
-    got = state()
-    assert got is not None and RHINE in got[0] and r9["start"].name in state.source
 
 
 def test_558_a_save_this_session_wrote_comes_before_the_start_save(r9):

@@ -420,9 +420,9 @@ class GameFocus:
     newest save of this game (``watch() -> (completed, current) | None``, None until the watch
     has read one), and until then from the save the game was started from: the text save in
     ``save_dir`` that world.started_from the day the log shows the game was loaded at (``loaded()
-    -> "YYYY-MM-DD" | None``), the rule the world watch reads saves by (world.fits, #558); of
-    several, the one dated nearest that day. A new 1936 game with no such save has completed
-    nothing. None while neither is known: the desk then waits before it asks."""
+    -> "YYYY-MM-DD" | None``), by the start-save rule the world readers use (#558); of several,
+    the one written last. A new 1936 game with no such save has completed nothing. None while
+    neither is known: the desk then waits before it asks."""
 
     def __init__(self, tag: str, watch, save_dir: Path | None, loaded, log=None):
         self.tag = tag.upper()
@@ -469,14 +469,12 @@ class GameFocus:
             files = save_files(self.save_dir) if self.save_dir and self.save_dir.is_dir() else []
         except OSError:
             files = []
-        found = []
-        for order, (path, _mtime) in enumerate(files):
+        for path, _mtime in files:
             head = W._head(path)
             m = re.search(r'\bdate="?([\d.]+)', head) if head and head.startswith("HOI4txt") else None
             saved = save_date(m.group(1)) if m else None
-            if W.started_from(saved, day):
-                found.append((days_between(saved, day), order, path))
-        for _gap, _order, path in sorted(found):    # nearest the load day, then written last
+            if not W.started_from(saved, day):
+                continue
             got = save_focus(path, self.tag)
             if got is not None:
                 self.source = f"{path.name}, the save the game was started from"
