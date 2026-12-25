@@ -354,3 +354,59 @@ def test_482_a_child_that_cannot_open_the_game_hands_the_locate_back(tmp_path, m
                         lambda *a, **k: SimpleNamespace(stdout=json.dumps(answer), returncode=2))
     status, cells = loc.want(memchannel.modgen.mb_slot("SOV"))
     assert status == "ok" and cells.addrs == game.cells("SOV")
+
+
+def test_482_the_childs_cells_count_even_when_it_could_not_write_the_cache(tmp_path, monkeypatch):
+    game = FakeGame(("SOV", "GER"), seed=7, rate=2.0)
+    game.advance(3)
+    loc = memchannel.Locator(game.mem, cache_dir=tmp_path, threaded=False, isolated=True)
+
+    def fake_run(cmd, **kw):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            memlocate.main(cmd[3:], opener=lambda pid: game.mem)
+        return SimpleNamespace(stdout=out.getvalue(), returncode=0)
+
+    def no_save(self, *a, **k):
+        raise PermissionError("[WinError 5] the cache is open elsewhere")
+
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(memchannel.CellCache, "save", no_save)
+    status, cells = loc.want(memchannel.modgen.mb_slot("GER"))
+    assert status == "ok" and cells.addrs == game.cells("GER") and cells.source == "scan"
+
+
+def test_482_quiet_days_and_real_minutes_together_hold_whichever_ends_later(tmp_path, monkeypatch):
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _answers("ok, later", quiet_days=3),
+                               start=1_798_167_564.0)
+    news.set("1941-04-18")
+    ger.tick()
+    w.log.post("person", "GER", "leave me alone for 3 days, back in 10 minutes", "1941-04-18")
+    ger.chat_turn()
+    assert ger.initiative.quiet_left("1941-04-18") == 3
+    assert 590 <= ger.initiative.quiet_wall_left() <= 600
+
+
+def test_482_an_owed_line_is_answered_on_the_last_try_whoever_failed_before(tmp_path, monkeypatch):
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _timeouts, start=1_798_166_482.0)
+    _real_time(monkeypatch, clock)
+    news.set("1939-10-17")
+    ger.tick()
+    ger._chat_fails = 1                                        # another sender's turn failed first
+    q = w.log.post("person", "GER", SOVIETS_Q, "1939-10-17")
+    for _ in range(R.REPLY_TRIES):
+        ger.chat_turn()
+        clock.t += 5                                           # fast failures: patience left
+        ger._chat_retry_at = float("-inf")
+    answered = [m for m in w.log.messages() if m.frm == "GER" and m.reply_to == q.id]
+    assert len(answered) == 1
+
+
+def test_482_a_war_facts_line_asked_twice_still_goes_out(tmp_path, monkeypatch):
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _timeouts, start=1_798_169_414.0)
+    _with_war(ger)
+    a = w.log.post("person", "GER", "how's russia going?", "1943-01-06")
+    b = w.log.post("person", "GER", "and russia now?", "1943-01-07")
+    sent = ger._send_honest([a, b])
+    assert [s.message.reply_to for s in sent] == [a.id, b.id]

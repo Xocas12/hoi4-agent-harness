@@ -794,11 +794,18 @@ class Locator:
             return False
         now = self.clock()
         cached = self.cache.load()
+        given = {}
+        for slot, row in (answer.get("cells") or {}).items():
+            try:
+                given[int(slot)] = Cells.from_json(row)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                pass
         with self._mutex:
             for slot in answer.get("found") or []:
-                cells = cached.get(int(slot))
+                cells = given.get(int(slot)) or cached.get(int(slot))
                 if cells is not None:
                     cells.t = now
+                    cells.source = "scan" if answer.get("ran") else "cache"
                     self.found[int(slot)] = cells
             for slot, why in (answer.get("rejected") or {}).items():
                 self.found.pop(int(slot), None)
@@ -811,6 +818,10 @@ class Locator:
             for report in answer.get("reports") or []:
                 self.reports = (self.reports + [report])[-5:]
             self.done_t = now
+        for row in answer.get("notes") or []:
+            if isinstance(row, dict) and row.get("kind"):
+                self.note(str(row["kind"]), **{k: v for k, v in row.items() if k != "kind"},
+                          isolated=True)
         for report in answer.get("reports") or []:
             self.note("locate", near=hex(near) if near else None, isolated=True,
                       wall_s=round(now - t0, 3), **report)

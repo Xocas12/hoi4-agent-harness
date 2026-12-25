@@ -7,7 +7,7 @@ responder it shared the GIL with the save reader, the world tree and the fast pa
 CLI found both in 27 s. Here it has a GIL of its own. It opens the game read only, runs the
 same :class:`memchannel.Locator` synchronously (normal priority: it is its own process), writes
 what it found to the shared CellCache, and prints one JSON line for the parent:
-``{"ran", "found", "rejected", "error", "reports"}``.
+``{"opened", "ran", "found", "cells", "rejected", "error", "reports", "notes"}``.
 """
 
 from __future__ import annotations
@@ -48,11 +48,17 @@ def main(argv: Sequence[str] | None = None, opener=None) -> int:
         print(json.dumps(out))
         return 2
     out["opened"] = True
+    notes: list[dict] = []
     loc = Locator(mem, cache_dir=args.cache_dir, threaded=False, isolated=False,
-                  lock_wait_s=args.lock_wait, move_wait_s=args.move_wait)
+                  lock_wait_s=args.lock_wait, move_wait_s=args.move_wait,
+                  note=lambda kind, **fields: notes.append({"kind": kind, **fields}))
     loc._run_here(_ints(args.slots), args.near, args.floor, args.asking, _ints(args.stop_for))
     out["ran"] = bool(loc.locates)
     out["found"] = sorted(loc.found)
+    # The cells themselves, not only the slots: the cache may not have been written (another
+    # process held its lock past lock_wait_s, or had the file open), PR #483 review.
+    out["cells"] = {str(s): c.to_json() for s, c in sorted(loc.found.items())}
+    out["notes"] = [n for n in notes if n.get("kind") != "locate"]
     out["rejected"] = {str(s): why for s, (_t, why) in loc.rejected.items()}
     out["error"] = loc.error
     out["reports"] = loc.reports

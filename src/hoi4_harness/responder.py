@@ -154,9 +154,14 @@ HONEST_AFTER = 2
 HONEST = ("honestly not sure what's going on with {what} right now",
           "no idea about {what} at the moment, haven't been watching",
           "can't really tell you about {what} right now")
+#: The honest answer to a line whose facts the previous honest line already gave (#482).
+HONEST_SAME = "nothing new on that since my last line"
 HONEST_PLAIN = ("honestly not sure on that one right now", "no idea on that one at the moment")
 #: A line that asks about the war or the front without naming a country (#423).
 _WAR_ASK = re.compile(r"\b(?:war|front|fighting|offensive|push|line|campaign|how'?s it going)\b", re.I)
+#: Names for the war facts line when neither the person's words nor the game's names give one.
+_WAR_NAMES = {"SOV": "the soviets", "ENG": "britain", "USA": "the us", "FRA": "france", "ITA": "italy",
+              "JAP": "japan", "GER": "germany", "CHI": "china", "POL": "poland"}
 #: The least time a late line to the person gives the quick session (#361): a little past the
 #: bound beats no answer.
 QUICK_MIN_S = 10.0
@@ -1675,9 +1680,15 @@ class Responder:
         if not hit:
             return ""
         names = {t: w for w, ts in chat_facts.mentions(text) for t in ts}
+        try:
+            game_names = self._tag_names() if callable(getattr(self, "_tag_names", None)) else {}
+            game_names = game_names if isinstance(game_names, dict) else {}
+        except Exception:  # noqa: BLE001 - the names are a help
+            game_names = {}
         parts = []
         for w in hit[:2]:
-            name = (names.get(w.against) or chat_facts.NAMES.get(w.against, (w.against,))[0]).lower()
+            name = (names.get(w.against) or game_names.get(w.against)
+                    or _WAR_NAMES.get(w.against) or w.against).lower()
             bits = [f"at war with {name}" + (f" since {w.since[:7]}" if w.since else "")]
             if w.enemy_divisions:
                 bits.append(f"about {w.enemy_divisions} of their divisions by my intel")
@@ -2207,7 +2218,7 @@ class Responder:
 
         def patience() -> float:
             # PATIENT_CAP_S from the person's oldest line (#423): what a late quick turn may take
-            waited = self._waited(waking)
+            waited = self._waited([m for m in waking or () if m.frm == "person"])
             return PATIENT_CAP_S - 2.0 - (waited if waited is not None else time.monotonic() - began)
 
         late = "person" in senders and left() < self.quick_deadline_s + 5.0
@@ -2298,7 +2309,8 @@ class Responder:
         owed_id = min((m.id for m in waking or () if m.frm == "person"), default=None)
         tries = self._person_tries.get(owed_id, 0) + 1 if owed_id is not None else 0
         if ((answer is None and not result.sent) or refused_person) and owed_id is not None \
-                and tries >= HONEST_AFTER and (patience() <= 0 or tries >= REPLY_TRIES):
+                and tries >= HONEST_AFTER and (patience() <= 0 or tries >= REPLY_TRIES
+                                               or self._chat_fails + 1 >= REPLY_TRIES):
             # Rehearsal 7 (12-24): two questions were never answered after a chat and a quick
             # timeout each. The second try that gets nothing answers each owed line honestly.
             result.sent += self._send_honest(self._questions(
@@ -2363,9 +2375,18 @@ class Responder:
         del reply_ids
         out = []
         for i, m in enumerate(lines or ()):
-            msgs = [{"to": "person", "text": self._honest(m, i)}]
-            sent, _refused = self._send_own(msgs, ["person"], final=True,
+            text = self._honest(m, i)
+            sent, _refused = self._send_own([{"to": "person", "text": text}], ["person"], final=True,
                                             reply_ids={"person": m.id})
+            if not sent:
+                # The repeat filter can empty a line the harness wrote (the same war facts asked
+                # twice): the owed line still gets one, as is (PR #483 review).
+                sent, _refused = self._send([{"to": "person", "text": text}], self._now_date(),
+                                            {"person": m.id})
+            if not sent:
+                # nearly the same as the line just sent (chat_policy's repeat check): say so
+                sent, _refused = self._send([{"to": "person", "text": HONEST_SAME}],
+                                            self._now_date(), {"person": m.id})
             for item in sent:
                 self._log(f"responder {self.tag}: answered honestly (no model answer in time): "
                           f"{item.message.text}")
@@ -2384,13 +2405,13 @@ class Responder:
         waited = self._waited([m for m in self.chat.log.messages() if m.id == owed_id])
         if waited is None or waited < REPLY_BOUND_S:
             return
-        told.add(owed_id)
         try:
             sent, _refused = self._send([{"to": "person", "text": THINKING_LINE}], self._now_date())
         except Exception as exc:  # noqa: BLE001 - a notice must never cost the retry
             self._log(f"responder {self.tag}: could not say it is thinking: {exc}")
             return
         if sent:
+            told.add(owed_id)
             self._log(f"responder {self.tag}: told the person the answer is coming "
                       f"(waited {waited:.0f} s)")
 
@@ -2441,6 +2462,13 @@ class Responder:
         line = self._person_line()
         asked = asked_quiet(line, said)
         wall = asked_wall_s(line) if asked or (isinstance(days, int) and days > 0) else None
+        if wall and isinstance(days, int) and days > 0:
+            # game days and real minutes both asked for: whichever ends later
+            until = self.initiative.set_quiet(self._now_date(), days, wall_s=wall)
+            self.mark("quiet", days=days, until=until, source=source, wall_s=round(wall))
+            self._log(f"responder {self.tag}: quiet for {days} game days "
+                      f"(and at least {wall / 60:.0f} real minutes, asked for)")
+            return
         if wall:
             # Real minutes asked for hold for those minutes (#423): "hold off messaging me for 5
             # minutes" came back as quiet_days 0, which lifted the quiet instead of setting it.

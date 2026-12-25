@@ -130,7 +130,7 @@ QUIET_ASK = re.compile(
     r"writ(?:e|ing) to)\w* me\b|"
     r"no more (?:pings?|messages?|dms?|texts?|spam)\b(?!\s+(?:about|on|of)\b)|"
     rf"stop (?:talking|messaging|pinging|writing){_NOT_ABOUT}(?=\s*(?:$|[.!?,;]|for a|to me|pls|please))|"
-    r"hold off (?:on )?(?:ping|messag|message|dm|text|writ|talk)\w*|"
+    r"hold off (?:on )?(?:ping|messag|message|dm|text|writ|talk)\w*|hold off (?:for|a (?:bit|sec|while))\b|"
     r"radio silence|leave me alone|shut up for a (?:bit|while)|"
     r"(?:gonna|going to|need to) focus for a (?:bit|while)|going afk|afk for)", re.I)
 #: The person lifting a quiet or telling us to talk: never an ask ("no need to keep it quiet
@@ -164,10 +164,11 @@ _NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "fi
                  "a couple": 2, "a couple of": 2, "couple": 2, "couple of": 2, "few": 3}
 #: "for 5 minutes", "the next 15 mins", "a couple of hours", "half an hour", "10m".
 QUIET_SPAN = re.compile(
-    r"\b(?P<half>half an? hour)\b|"
-    r"\b(?:(?P<d>\d+(?:\.\d+)?)\s*(?P<du>minutes?|mins?|m|hours?|hrs?|h)\b|"
+    r"\b(?P<half>half an? hour)\b(?!\s+ago)|"
+    r"\b(?:(?P<d>\d+(?:\.\d+)?)\s*(?:more\s+)?(?P<du>minutes?|mins?|hours?|hrs?)\b|"
     r"(?P<w>a couple(?: of)?|a few|couple(?: of)?|few|forty-five|an?|one|two|three|four|five|six|"
-    r"seven|eight|nine|ten|fifteen|twenty|thirty|forty|sixty)\s+(?P<wu>minutes?|mins?|hours?|hrs?)\b)",
+    r"seven|eight|nine|ten|fifteen|twenty|thirty|forty|sixty)\s+(?:more\s+)?"
+    r"(?P<wu>minutes?|mins?|hours?|hrs?)\b)(?!\s+ago)",
     re.I)
 
 

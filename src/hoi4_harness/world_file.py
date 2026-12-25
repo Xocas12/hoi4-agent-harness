@@ -2470,8 +2470,10 @@ class WorldFile:
             # rehearsal 8's dlc/mio-2.md stayed as of 1941-09 and you/brief-2.md as of 1941-07
             # (#423). A part of a page this build wrote, that this build did not write, goes.
             for gone in _orphan_parts(self.out, texts):
-                (self.out / gone).unlink(missing_ok=True)
-                state.get("hashes", {}).pop(gone, None)
+                try:
+                    (self.out / gone).unlink(missing_ok=True)
+                except OSError:           # open elsewhere: the next build tries again
+                    pass
             state["hashes"] = hashes
             state["date"] = src.date
             # Each source's own date, so a rewind is told from a log that has no line yet.
