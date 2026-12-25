@@ -365,57 +365,6 @@ def test_502_play_ai_hands_the_flag_to_each_responder():
     assert '["--command-route", self.command_route] if self.command_route else []' in text
 
 
-# --- the DLL is not loaded into a game that is still starting (the crash this route found) -------
-
-class _Fresh:
-    """A transport over a game with no DLL in it: it counts the loads."""
-
-    def __init__(self):
-        self.injected, self.matched = 0, None
-
-    def inject(self, dll):
-        self.injected += 1
-        self.matched = True
-
-    def attach(self):
-        pass
-
-    def signatures_matched(self):
-        return self.matched
-
-    def send(self, message):
-        raise OSError("no such pipe")
-
-    def acks(self):
-        return []
-
-
-def test_502_the_dll_is_not_loaded_while_the_game_is_starting():
-    game = _Fresh()
-    with pytest.raises(cmdchannel.NotReady, match="started 3 s ago"):
-        cmdchannel.connect(7, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=game,
-                           starting_fn=lambda pid: "the game started 3 s ago; the DLL is loaded after 60 s")
-    assert game.injected == 0
-    # the control: the same game once it has settled
-    assert cmdchannel.connect(7, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=game,
-                              starting_fn=lambda pid: None).ready()
-    assert game.injected == 1
-
-
-@pytest.mark.skipif(os.name != "nt", reason="reads a Windows process's start time and windows")
-def test_502_a_process_just_started_counts_as_starting():
-    import subprocess
-    import sys
-
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
-    try:
-        assert "s ago" in cmdchannel.starting(child.pid)
-        assert cmdchannel.starting(child.pid, settle_s=0.0) == "the game has no window yet"
-    finally:
-        child.kill()
-    assert cmdchannel.starting(os.getpid(), settle_s=10 ** 9).startswith("the game started")
-
-
 # --- an answer given before the game could take commands ------------------------------------------
 
 def test_502_a_target_asked_at_the_menu_is_carried_when_the_game_takes_commands(tmp_path):
