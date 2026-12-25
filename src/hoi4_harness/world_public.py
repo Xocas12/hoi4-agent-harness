@@ -102,6 +102,18 @@ class PublicWorld:
     #: state id -> owner tag, and controller tag where the save gives one (occupied states).
     owners: dict[int, str] = field(default_factory=dict)
     controllers: dict[int, str] = field(default_factory=dict)
+    #: (holder, target) -> the holder's opinion of the target as its diplomacy screen totals it
+    #: (``countries/<holder>/diplomacy/active_relations/<target>/cached_sum``; world.opinions_of).
+    opinions: dict[tuple[str, str], int] = field(default_factory=dict)
+    #: (holder, target) -> the opinion modifiers behind that total, in save order:
+    #: (modifier, value, date, permanent). ``date`` is the save's own: after the save's date it is
+    #: when a timed modifier runs out (``months = 36`` from the day it was given, checked 12-25).
+    opinion_modifiers: dict[tuple[str, str], list[tuple[str, float, str, bool]]] = field(
+        default_factory=dict)
+    #: strategic region id -> {"weather": [kinds], "temperature": float}, from ``weather/regions``.
+    weather_regions: dict[int, dict] = field(default_factory=dict)
+    #: province id -> (temperature, mud, snow cover), from ``weather/provinces``.
+    ground: dict[int, tuple[float, bool, float]] = field(default_factory=dict)
 
     def alive(self, tag: str) -> bool:
         """A country exists while it owns land; a save without states falls back on divisions."""
@@ -146,12 +158,33 @@ def _collects(path: list[str]) -> bool:
             or (depth == 2 and path[0] == "threat" and path[1] == "threat"))
 
 
+#: The weather a strategic region can have (``weather/regions/<id>/<kind>=yes``, read on 1.20
+#: saves of 1940-12 and 1942-09; clear weather writes no key).
+WEATHER_KINDS = ("rain_light", "rain_heavy", "snow", "blizzard", "sandstorm", "arctic_water")
+
+
+def _relation_path(path: list[str]) -> bool:
+    """``countries/<A>/diplomacy/active_relations/<B>``: A's relation with B."""
+    return (len(path) >= 5 and path[0] == "countries" and path[2] == "diplomacy"
+            and path[3] == "active_relations")
+
+
+def _float(value: bytes) -> float | None:
+    try:
+        return float(_text(value))
+    except ValueError:
+        return None
+
+
 class _Reader:
     def __init__(self) -> None:
         self.world = PublicWorld()
         self.block: dict = {}
         self._timed: str | None = None
         self._dynamic: str | None = None
+        #: the opinion modifier or weather entry being read
+        self._opinion: dict | None = None
+        self._weather: dict | None = None
 
     def country(self, tag: str) -> Country:
         if tag not in self.world.countries:
@@ -164,14 +197,71 @@ class _Reader:
                 self.country(path[1]).divisions += 1
             elif path[2] == "volunteers_sent":
                 self.country(path[1]).volunteers_sent += 1
+        if len(path) == 6 and path[5] == "opinion" and _relation_path(path):
+            self._opinion = {}
+        elif len(path) == 3 and path[0] == "weather" and path[1] in ("regions", "provinces"):
+            self._weather = {}
         if _collects(path):
             self.block = {}
+
+    def _read_extra(self, path: list[str], key: str | None, value: bytes) -> bool:
+        """Opinions and weather (parity 4e): True when the value was one of theirs."""
+        depth = len(path)
+        if path[0] == "weather":
+            if depth == 3 and self._weather is not None and key is not None:
+                self._weather[key] = _text(value)
+            return True
+        if depth == 6 and path[5] == "opinion" and self._opinion is not None and _relation_path(path):
+            if key is not None:
+                self._opinion[key] = _text(value)
+            return True
+        if depth == 5 and key == "cached_sum" and _relation_path(path):
+            found = _float(value)
+            if found is not None:
+                self.world.opinions[(path[1], path[4])] = round(found)
+            return True
+        return False
+
+    def _close_extra(self, path: list[str]) -> None:
+        depth = len(path)
+        if depth == 6 and path[5] == "opinion" and self._opinion is not None and _relation_path(path):
+            got, self._opinion = self._opinion, None
+            try:
+                amount = float(got.get("value", "0"))
+            except ValueError:
+                amount = 0.0
+            if got.get("modifier"):
+                self.world.opinion_modifiers.setdefault((path[1], path[4]), []).append(
+                    (got["modifier"], amount, got.get("date", ""), got.get("do_not_expire") == "yes"))
+        elif depth == 3 and path[0] == "weather" and self._weather is not None:
+            got, self._weather = self._weather, None
+            try:
+                temperature = round(float(got.get("temperature", "0")), 1)
+            except ValueError:
+                temperature = 0.0
+            if path[1] == "regions":
+                try:
+                    region = int(got.get("region") or path[2])
+                except ValueError:
+                    return
+                self.world.weather_regions[region] = {
+                    "weather": [k for k in WEATHER_KINDS if got.get(k) == "yes"],
+                    "temperature": temperature}
+            else:
+                try:
+                    province = int(got.get("province") or path[2])
+                    snow = float(got.get("snow", "0"))
+                except ValueError:
+                    return
+                self.world.ground[province] = (temperature, got.get("mud") == "yes", round(snow, 1))
 
     def value(self, path: list[str], key: str | None, value: bytes) -> None:
         depth = len(path)
         if depth == 0:
             if key == "date":
                 self.world.date = _text(value)
+            return
+        if self._read_extra(path, key, value):
             return
         if depth == 2 and path[0] == "states" and key in ("owner", "controller"):
             try:
@@ -240,6 +330,8 @@ class _Reader:
             self.country(tag).volunteer_theatres.add(_text(value))
 
     def closed(self, path: list[str]) -> None:
+        if self._opinion is not None or self._weather is not None:
+            self._close_extra(path)
         if not _collects(path):
             return
         block, self.block, world = self.block, {}, self.world
@@ -1349,3 +1441,242 @@ class WorldWatch:
             except Exception as exc:  # noqa: BLE001 - the watch must never take the chat down
                 self.error = f"{type(exc).__name__}: {exc}"
             self._stop.wait(self.poll)
+
+
+# --- parity 4e: opinions with their reasons, the tension rules, the weather ---------------------------
+#
+# Read-only views over the public world (the ``opinions``, ``tension`` and ``weather`` views and
+# their world-tree pages, world_extras_view.py). What each shows is what the person playing sees:
+# the diplomacy screen's opinion tooltip between them and one other country (never between two
+# others), the action tooltips' tension thresholds, and the weather map mode.
+
+
+def world_tension(world: PublicWorld) -> float:
+    """World tension in percent as tension_lines reads it: the save's log summed, 0..100."""
+    log = world.threat_log or [(t, label, v, "") for t, label, v in world.tension]
+    return min(max(sum(e[2] for e in log), 0.0), 100.0)
+
+
+def _modifiers(world: PublicWorld, holder: str, target: str, label=None) -> list[dict]:
+    out = []
+    for modifier, value, when, permanent in world.opinion_modifiers.get((holder, target), []):
+        row: dict = {"modifier": label(modifier) if label else modifier, "value": round(value, 1)}
+        if permanent:
+            row["permanent"] = True
+        elif when and _date_key(when) > _date_key(world.date):
+            row["expires"] = _day(when)
+        out.append(row)
+    return out
+
+
+def opinion_rows(world: PublicWorld, me: str, other: str, label=None) -> dict:
+    """``other``'s opinion of ``me`` and ``me``'s of ``other``, each with its modifiers."""
+    row: dict = {}
+    if (other, me) in world.opinions:
+        row["their_opinion_of_you"] = world.opinions[(other, me)]
+    why = _modifiers(world, other, me, label)
+    if why:
+        row["why_theirs"] = why
+    if (me, other) in world.opinions:
+        row["your_opinion_of_them"] = world.opinions[(me, other)]
+    why = _modifiers(world, me, other, label)
+    if why:
+        row["why_yours"] = why
+    return row
+
+
+def opinions_view(world: PublicWorld, me: str, ident: str | None, label=None, limit: int = 40) -> dict:
+    """Opinions between ``me`` and others, with the modifiers behind them (D5). ``ident``: one
+    country. Never two other countries' opinions of each other: no screen shows those."""
+    me = me.upper()
+    if ident:
+        other = ident.upper()
+        if other == me:
+            return {"error": "id is another country's tag: your own opinion of yourself is not a thing"}
+        if other not in world.countries and not any(other in pair for pair in world.opinions):
+            return {"error": f"no country {ident!r} in the last save"}
+        return {"view": "opinions", "country": other, **(opinion_rows(world, me, other, label)
+                                                         or {"note": "no opinion either way in the save"})}
+    others = {b for a, b in world.opinions if a == me} | {a for a, b in world.opinions if b == me}
+    others |= {b for a, b in world.opinion_modifiers if a == me}
+    others |= {a for a, b in world.opinion_modifiers if b == me}
+    others.discard(me)
+
+    def weight(tag: str) -> tuple:
+        mods = (len(world.opinion_modifiers.get((tag, me), []))
+                + len(world.opinion_modifiers.get((me, tag), [])))
+        return (-mods, -abs(world.opinions.get((tag, me), 0)), tag)
+
+    # Countries with a reason first (a modifier either way), then the strongest feelings.
+    chosen = [t for t in sorted(others, key=weight) if world.alive(t) or not world.owners][:limit]
+    rows = {t: opinion_rows(world, me, t, label) for t in chosen}
+    rows = {t: r for t, r in rows.items() if r.get("why_theirs") or r.get("why_yours")
+            or abs(r.get("their_opinion_of_you", 0)) >= 25 or abs(r.get("your_opinion_of_them", 0)) >= 25}
+    return {"view": "opinions", "country": me, "countries": rows,
+            "note": "their_opinion_of_you and your_opinion_of_them are the totals the diplomacy screen "
+                    "shows; why_* are the opinion modifiers the save holds (the total also has parts "
+                    "the save does not list, such as ideology and being at war). Countries with no "
+                    "modifier either way and less than 25 either way are left out; id=TAG shows one."}
+
+
+#: The tension a country's ideology needs for an action (``common/ideologies`` modifiers; read on
+#: the 1.20 install 12-25: democratic guarantee_tension = 0.25, join_faction_tension = 0.80 ...).
+TENSION_ACTIONS = {"generate_wargoal_tension": "justify a war goal",
+                   "join_faction_tension": "join a faction",
+                   "lend_lease_tension": "send lend-lease",
+                   "send_volunteers_tension": "send volunteers",
+                   "guarantee_tension": "guarantee independence"}
+_TENSION_LINE = re.compile(r"\b(" + "|".join(TENSION_ACTIONS) + r")\s*=\s*(-?[0-9.]+)")
+
+
+def ideology_tension(index) -> dict[str, dict[str, float]]:
+    """ideology -> action modifier -> the world tension (0..1) its ideology needs, from every
+    ``modifiers`` block of ``common/ideologies`` (a ``hidden_modifier`` in it counts too: the game
+    applies it). An ideology without a line needs none."""
+    from .event_steer import _Doc
+    from .spirits import _children
+
+    out: dict[str, dict[str, float]] = {}
+    if index is None:
+        return out
+    try:
+        paths = index.playset.layered("common/ideologies")
+    except (AttributeError, OSError):
+        return out
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            doc = _Doc(text, strict=False)
+        except (OSError, ValueError):
+            continue
+        for a, b in doc.blocks(0, len(text), "ideologies"):
+            for ideology, ia, ib in _children(doc, a, b):
+                found: dict[str, float] = {}
+                for x, y in doc.blocks(ia + 1, ib, "modifiers"):
+                    body = re.sub(r"#[^\n]*", "", text[x + 1:y])
+                    for key, value in _TENSION_LINE.findall(body):
+                        found[key] = found.get(key, 0.0) + float(value)
+                out[ideology] = found
+    return out
+
+
+def idea_tension(index, ideas: list[str]) -> dict[str, list[tuple[str, float]]]:
+    """action modifier -> [(idea, amount)] for the ``*_tension`` lines of ``ideas``' effects."""
+    from .spirits import _ideas
+
+    out: dict[str, list[tuple[str, float]]] = {}
+    if index is None or not ideas:
+        return out
+    try:
+        known = _ideas(index)
+    except (AttributeError, OSError):
+        return out
+    for token in ideas:
+        idea = known.get(token)
+        for key, value in _TENSION_LINE.findall(idea.effects if idea else ""):
+            out.setdefault(key, []).append((token, float(value)))
+    return out
+
+
+def tension_view(world: PublicWorld, me: str, by_ideology: dict[str, dict[str, float]],
+                 own_ideas: dict[str, list[tuple[str, float]]] | None = None,
+                 ident: str | None = None) -> dict:
+    """World tension against what each ideology needs for each action (D10). Your own line adds
+    your spirits' and laws' ``*_tension`` modifiers (``own_ideas``, idea_tension)."""
+    now = world_tension(world)
+    me = me.upper()
+    mine = world.countries.get(me)
+    ruling = mine.ruling_party if mine else ""
+    table = {ideology: {TENSION_ACTIONS[k]: f"{round(max(v, 0.0) * 100)}%" for k, v in sorted(found.items())}
+             for ideology, found in sorted(by_ideology.items())}
+    out: dict = {"view": "tension", "world_tension_percent": round(now, 1)}
+    if ident:
+        key = ident.lower()
+        if key not in by_ideology:
+            return {"error": f"no ideology {ident!r} in common/ideologies (ideologies: "
+                             + ", ".join(sorted(by_ideology)) + ")"}
+        out["ideology"], out["needs"] = key, table[key] or "no tension needed for any of these actions"
+        return out
+    own: dict = {}
+    base = by_ideology.get(ruling, {})
+    for key, action in TENSION_ACTIONS.items():
+        extra = (own_ideas or {}).get(key, [])
+        need = max(base.get(key, 0.0) + sum(v for _t, v in extra), 0.0)
+        row = {"needs": f"{round(need * 100)}%", "open_now": now >= need * 100 - 1e-9}
+        if extra:
+            row["from_spirits_and_laws"] = {t: f"{v * 100:+.0f}%" for t, v in extra}
+        own[action] = row
+    out["you"] = {"ruling_ideology": ruling or "unknown", "actions": own}
+    out["by_ideology"] = table
+    out["note"] = ("World tension is the save's log summed (world/tension.md). An ideology needs at "
+                   "least its percent before its countries may take the action; an ideology with no "
+                   "line needs none. Your own line adds your spirits' and laws' modifiers; focus and "
+                   "leader effects are not added, and the game waives some of these in its own "
+                   "cases (a country already at war with the target, for one), as its tooltip says.")
+    return out
+
+
+#: Weather kinds as the weather map mode names them.
+WEATHER_NAMES = {"rain_light": "light rain", "rain_heavy": "heavy rain", "snow": "snow",
+                 "blizzard": "blizzard", "sandstorm": "sandstorm", "arctic_water": "arctic water"}
+
+
+def weather_view(world: PublicWorld, regions: dict | None, ident: str | None, limit: int = 60) -> dict:
+    """The weather map mode (W12): each strategic region's weather and temperature, and how many
+    of its provinces lie under mud or snow. ``regions``: id -> regions.Region (named, with its
+    provinces), or None. ``ident``: a region id or name, or ``p<province>``."""
+    if not world.weather_regions and not world.ground:
+        return {"error": "the last save has no weather block"}
+    regions = regions or {}
+
+    def name(rid: int) -> str:
+        found = regions.get(rid)
+        return (getattr(found, "name", "") or f"region {rid}") if found else f"region {rid}"
+
+    def ground(rid: int) -> dict:
+        found = regions.get(rid)
+        provinces = getattr(found, "provinces", []) if found else []
+        mud = sum(1 for p in provinces if world.ground.get(p, (0, False, 0))[1])
+        snow = sum(1 for p in provinces if world.ground.get(p, (0, False, 0))[2] > 0)
+        return {k: v for k, v in (("provinces_in_mud", mud), ("provinces_under_snow", snow)) if v}
+
+    def row(rid: int) -> dict:
+        got = world.weather_regions.get(rid, {})
+        return {"region": rid, "name": name(rid),
+                "weather": [WEATHER_NAMES[k] for k in got.get("weather", [])] or ["clear"],
+                "temperature_c": got.get("temperature"), **ground(rid)}
+
+    if ident:
+        text = ident.strip().lower()
+        if text.startswith("p") and text[1:].isdigit():
+            province = int(text[1:])
+            if province not in world.ground:
+                return {"error": f"no province {province} in the save's weather"}
+            temperature, mud, snow = world.ground[province]
+            rid = next((r for r, reg in regions.items() if province in getattr(reg, "provinces", [])), None)
+            out = {"view": "weather", "province": province, "temperature_c": temperature,
+                   "mud": mud, "snow_cover": snow}
+            if rid is not None:
+                out["region"] = row(rid)
+            return out
+        rid = int(text) if text.isdigit() else next(
+            (r for r in regions if name(r).lower() == text), None)
+        if rid is None:
+            rid = next((r for r in regions if text in name(r).lower()), None)
+        if rid is None or rid not in world.weather_regions:
+            return {"error": f"no strategic region {ident!r} (a region id, a region name or p<province>)"}
+        return {"view": "weather", **row(rid)}
+    bad = [rid for rid in sorted(world.weather_regions) if world.weather_regions[rid].get("weather")
+           or ground(rid)]
+    counts: dict[str, int] = {}
+    for rid in world.weather_regions:
+        for kind in world.weather_regions[rid].get("weather", []) or ["clear"]:
+            label = WEATHER_NAMES.get(kind, kind)
+            counts[label] = counts.get(label, 0) + 1
+    return {"view": "weather", "date": world.date, "regions_by_weather": counts,
+            "provinces_in_mud": sum(1 for g in world.ground.values() if g[1]),
+            "provinces_under_snow": sum(1 for g in world.ground.values() if g[2] > 0),
+            "regions_not_clear": [row(r) for r in bad[:limit]],
+            **({"more": len(bad) - limit} if len(bad) > limit else {}),
+            "note": "weather as the weather map mode shows it on the save's date; id=<region id or "
+                    "name> for one region, id=p<province> for one province's temperature, mud and snow"}
