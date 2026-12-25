@@ -131,7 +131,7 @@ hoi4-harness play-ai --me HAI --ai GER,SOV,ENG --new --start 1939 --clock player
   --vanilla --user-dir C:/dev/hoi4-rehearse/user --hook-docs --runs C:/dev/hoi4-rehearse/rehearsal10/S5/runs
 ```
 
-`HOI4_MODEL_SLOTS` unset (the default for three countries is 2 on a 16-CPU PC). Let it run to
+`HOI4_MODEL_SLOTS` unset (the default for three countries is 3 on a 16-CPU PC). Let it run to
 1940-01 at speed 3. Watch Task Manager once at the start and once at the end (see live 5).
 
 **By hand (the person).** Two chat lines, nothing in the game: in the first in-game week, to all:
@@ -143,10 +143,10 @@ hoi4-harness play-ai --me HAI --ai GER,SOV,ENG --new --start 1939 --clock player
 
 | clause | evidence that closes it |
 |---|---|
-| #576 live 1: three responders start and plan, one install at a time | the launcher reports all three responders ready (none listed as never ready) within the ready cap (`ready_cap(3)` = the one-country cap + 300 s); each country's `chat.out` has `model slots: 2 for 3 LLM countries` and one `live op files in the mod, MB:` line per country, each at most 12 MB with no `over budget`; `.llmb_install.lock` gone after start |
+| #576 live 1: three responders start and plan, one install at a time | the launcher reports all three responders ready (none listed as never ready) within the ready cap (`ready_cap(3)` = the one-country cap + 300 s); each country's `chat.out` has `model slots: 3 for 3 LLM countries` and one `live op files in the mod, MB:` line per country, each at most 12 MB with no `over budget`; `.llmb_install.lock` gone after start |
 | #576 live 2: one DLL, every post tagged, the clock never limited | `cmd-posts.jsonl` next to the session's pids.json has lines from all three tags and one `cmd-connect.lock` taken once; no `rate limit:` line in any `chat.out` during normal play (a burst may show one; it must be followed by the order going out by the mod route, not lost); no `CPauseGame` or `CSetGameSpeedCommand` ever held back |
 | #576 live 3: one clock owner | the session's clock-hold folder shows holds from all three countries; the game paused while any decision was running and ran again once the last one ended; the person's own pause is never undone (no resume line in any `chat.out` while the person had it paused) |
-| #576 live 4: model concurrency | `model-slots/` in the session folder never holds more than 2 `slot-*.lock` at once (`model slots: the plan turn waited` lines show queuing); no `slot` line appears for a chat reply; a plan turn waiting for a slot does so with the game running (its `waited` line in `chat.out` comes before its clock-hold line) |
+| #576 live 4: model concurrency | `model-slots/` in the session folder never holds more than 3 `slot-*.lock` at once (`model slots: the plan turn waited` lines show queuing); no `slot` line appears for a chat reply; a plan turn waiting for a slot does so with the game running (its `waited` line in `chat.out` comes before its clock-hold line) |
 | #576 live 5: CPU and memory | Task Manager: the three responders plus their `claude` processes; note RSS per country (offline floor 35 MB per responder) and whether the game's speed 3 kept pace; a slowdown is recorded, not a failure |
 | #576 live 6: they talk, and see only their own | each LLM answers the person's first line in public chat; SOV's answer to the private line shows in SOV's and the person's chat only (`chat.jsonl` recipients), not to GER or ENG (their `chat.out` never quotes it); a line one LLM writes to another (any, if one happens) goes by the normal route; diplomacy between them (a guarantee, a faction invite, a war) goes through the mod's or the DLL's diplomacy routes, never a console command |
 | #576 live 7: fog | in GER's `world_sight` tool calls, SOV's and ENG's divisions and stockpiles carry the intel-fogged values, not the exact ones (compare one look to the 1939-10 autosave) |
