@@ -1928,8 +1928,9 @@ class Session:
 
             return deliver_live(self, tag, order, timeout_s=timeout_s)
         try:
-            order = normalise_order(order, getattr(self, "index", None))
-            op_name, args = order_to_op(order, self.tables_for(tag)[1])
+            tables, op_table_ = self.tables_for(tag)
+            order = normalise_order(order, getattr(self, "index", None), tables)
+            op_name, args = order_to_op(order, op_table_)
         except OpError as exc:
             return NotReady(str(exc), transient=False)
         return self.post(tag, op_name, args, timeout_s=timeout_s)

@@ -253,6 +253,39 @@ def read_save(text: str) -> SaveFacts:
     return facts
 
 
+def saved_aims(text: str, tag: str) -> dict:
+    """The aim variables a text save holds for ``tag``'s peace aims: ``{"states": {state id:
+    value}, "countries": {TAG: {"puppet"|"liberate"|"force_government": value}}, "only": value
+    or None}``. 1.20 writes every variable name in lower case: ``llmb_pa_GER`` is saved as
+    ``llmb_pa_ger`` (rehearsal 8's autosaves, where a search for ``llmb_pa_GER`` found nothing and
+    the post looked lost), so names are matched without case. Flags keep their case."""
+    var = state_var(tag).lower()
+    suffixes = {COUNTRY_AIMS[k]: k for k in COUNTRY_AIMS}
+    out: dict = {"states": {}, "countries": {}, "only": None}
+    line = re.compile(rf"\n\t(?:(\d+)=\{{|\t\t{re.escape(var)}=(-?[\d.]+)[ \t\r]*(?=\r?\n))", re.I)
+    state = None
+    for m in line.finditer(_section(text, "states")):
+        if m.group(1):
+            state = m.group(1)
+        elif state:
+            out["states"][state] = float(m.group(2))
+    start = re.search(r"(?m)^countries=\{", text)
+    country = re.compile(rf"\n\t(?:([A-Z][A-Z0-9]{{2}})=\{{|\t\t{re.escape(var)}_([a-z]+)=(-?[\d.]+)"
+                         r"[ \t\r]*(?=\r?\n))", re.I)
+    owner = None
+    end = re.compile(r"(?m)^[a-z_]+=").search(text, start.end()) if start else None
+    for m in country.finditer(text, start.end() if start else 0, end.start() if end else len(text)):
+        if m.group(1):
+            owner = m.group(1).upper()
+        elif owner:
+            what, value = m.group(2).lower(), float(m.group(3))
+            if what == "only" and owner == tag.upper():
+                out["only"] = value
+            elif what in suffixes:
+                out["countries"].setdefault(owner, {})[suffixes[what]] = value
+    return out
+
+
 def save_facts(ctx) -> SaveFacts | None:
     path = ctx.save_path
     if path is None:
