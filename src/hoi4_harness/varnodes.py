@@ -58,6 +58,105 @@ class Readable(Protocol):
     def read(self, address: int, size: int) -> bytes: ...
 
 
+# --- node layouts (#470) -------------------------------------------------------------------------
+#
+# The node measured on hoi4.exe is ``pair<const std::string, int64>`` with MSVC's std::string.
+# The Linux binary is built against libstdc++ and the macOS one against libc++, whose strings
+# are laid out differently, so where the name, its length and the value sit is data: one
+# :class:`NodeLayout` per C++ library. Only ``msvc`` was measured on a running game. The others
+# are what those libraries' headers define for a short (inline) string; that the game keeps its
+# variables in the same pair on those platforms is an assumption, and ``hoi4-harness mem-probe``
+# is what checks it on a running game (docs/platforms.md).
+#
+# A process object names its layout in a ``layout`` attribute. One without it (WinProcess, the
+# fakes) is MSVC, and takes the code path it always took, byte for byte.
+
+
+@dataclass(frozen=True)
+class NodeLayout:
+    """Where a short string's parts and the value sit, counted from the string's first byte.
+
+    ``header``: the string's size, which is also the value's offset. ``name_at``: the inline
+    characters (NUL-terminated). ``size_at`` and ``size_kind``: the length field (``u64``, a
+    byte ``u8``, or a byte holding twice the length ``u8x2``). ``cap_at``/``cap``: a capacity
+    field that must hold ``cap``, or None. ``ptr_at``: a pointer that must point at the inline
+    characters (libstdc++), or None. ``room``: the longest inline name."""
+    name: str
+    header: int
+    name_at: int
+    size_at: int
+    size_kind: str
+    room: int
+    cap_at: int | None = None
+    cap: int = 0
+    ptr_at: int | None = None
+
+    @property
+    def span(self) -> int:
+        """The header and the 8-byte value: what one read of a node covers."""
+        return self.header + 8
+
+    def header_bytes(self, name: str, at: int) -> bytes:
+        """The string object for ``name`` when it sits at address ``at`` (for the fakes and the
+        tests; unspecified bytes are zero)."""
+        raw = name.encode("ascii")
+        assert len(raw) <= self.room, name
+        out = bytearray(self.header)
+        out[self.name_at:self.name_at + len(raw)] = raw
+        if self.size_kind == "u64":
+            struct.pack_into("<Q", out, self.size_at, len(raw))
+        else:
+            out[self.size_at] = len(raw) * 2 if self.size_kind == "u8x2" else len(raw)
+        if self.cap_at is not None:
+            struct.pack_into("<Q", out, self.cap_at, self.cap)
+        if self.ptr_at is not None:
+            struct.pack_into("<Q", out, self.ptr_at, at + self.name_at)
+        return bytes(out)
+
+    def matches(self, data: bytes, i: int, addr: int, raw: bytes) -> bool:
+        """``data[i:i + header]`` is the string ``raw`` when it sits at address ``addr``."""
+        n = len(raw)
+        a = i + self.name_at
+        if data[a:a + n] != raw or data[a + n:a + n + 1] != b"\0":
+            return False
+        if self.size_kind == "u64":
+            if struct.unpack_from("<Q", data, i + self.size_at)[0] != n:
+                return False
+        elif data[i + self.size_at] != (n * 2 if self.size_kind == "u8x2" else n):
+            return False
+        if self.cap_at is not None and struct.unpack_from("<Q", data, i + self.cap_at)[0] != self.cap:
+            return False
+        if self.ptr_at is None:
+            return True
+        return struct.unpack_from("<Q", data, i + self.ptr_at)[0] == addr + self.name_at
+
+    def to_json(self) -> dict:
+        return dict(vars(self))
+
+    @classmethod
+    def from_json(cls, row: dict) -> NodeLayout:
+        return cls(str(row["name"]), int(row["header"]), int(row["name_at"]), int(row["size_at"]),
+                   str(row["size_kind"]), int(row["room"]),
+                   None if row.get("cap_at") is None else int(row["cap_at"]), int(row.get("cap") or 0),
+                   None if row.get("ptr_at") is None else int(row["ptr_at"]))
+
+
+#: MSVC: 16 inline bytes, size, capacity 15. Measured on hoi4.exe 1.20 (12-18).
+MSVC = NodeLayout("msvc", 32, 0, 16, "u64", 15, cap_at=24, cap=15)
+#: libstdc++ (GCC 5+ ABI): a pointer to the inline buffer, size, 16 inline bytes. Not measured.
+LIBSTDCXX = NodeLayout("libstdcxx", 32, 16, 8, "u64", 15, ptr_at=0)
+#: libc++, the usual layout (x86-64): a byte holding twice the length, 22 inline bytes. Not measured.
+LIBCXX = NodeLayout("libcxx", 24, 1, 0, "u8x2", 22)
+#: libc++, the alternate layout (Apple arm64): 23 inline bytes, the length in the last byte. Not measured.
+LIBCXX_ALT = NodeLayout("libcxx-alt", 24, 0, 23, "u8", 22)
+LAYOUTS = {layout.name: layout for layout in (MSVC, LIBSTDCXX, LIBCXX, LIBCXX_ALT)}
+
+
+def layout_of(proc) -> NodeLayout:
+    """The layout ``proc`` names; MSVC for a process that names none."""
+    return getattr(proc, "layout", None) or MSVC
+
+
 def node_pattern(name: str) -> bytes:
     """The 32 bytes before a variable's value: the name NUL-padded to 16, size u64, cap u64 = 15."""
     assert len(name) <= NODE_CAP, name
@@ -128,6 +227,25 @@ def _scan(data: bytes, base: int, prefix: bytes, wanted: dict[bytes, str], limit
         i = data.find(prefix, i + 1)
 
 
+def _scan_layout(data: bytes, base: int, key: bytes, raws: dict[str, bytes], limit: int,
+                 layout: NodeLayout, out: dict[str, list[Node]]) -> None:
+    """As :func:`_scan`, for a layout other than MSVC: every 8-aligned string object of one of
+    ``raws`` (name -> its bytes) that starts before ``limit``. ``key`` is the bytes every wanted
+    name starts with; a hit is checked against each name by the layout."""
+    i = data.find(key)
+    while i != -1:
+        start = i - layout.name_at
+        if start >= limit:
+            break
+        if start >= 0 and (base + start) % 8 == 0 and start + layout.span <= len(data):
+            for name, raw in raws.items():
+                if layout.matches(data, start, base + start, raw):
+                    value = struct.unpack_from("<q", data, start + layout.header)[0]
+                    out[name].append(Node(base + start + layout.header, value))
+                    break
+        i = data.find(key, i + 1)
+
+
 def _prefix(patterns: Sequence[bytes]) -> bytes:
     if len(patterns) == 1:
         return patterns[0]
@@ -160,8 +278,15 @@ def find_nodes(proc: Readable, names: Iterable[str], regions: Iterable[tuple[int
     that found a node; True ends the pass there."""
     chunk = chunk or CHUNK                           # read at call time (tests shrink it)
     names = list(dict.fromkeys(names))
-    wanted = {node_pattern(n): n for n in names}
-    prefix = _prefix(list(wanted))
+    layout = layout_of(proc)
+    msvc = layout is MSVC                            # the measured layout keeps its own code
+    header = layout.header
+    if msvc:
+        wanted = {node_pattern(n): n for n in names}
+        prefix = _prefix(list(wanted))
+    else:
+        raws = {n: n.encode("ascii") for n in names}
+        key = _prefix([raw + b"\0" for raw in raws.values()])
     out: dict[str, list[Node]] = {n: [] for n in names}
     stats = stats if stats is not None else ReadStats()
     regions = list(proc.regions() if regions is None else regions)
@@ -175,13 +300,16 @@ def find_nodes(proc: Readable, names: Iterable[str], regions: Iterable[tuple[int
         offset = 0
         while offset < size:
             n = min(chunk, size - offset)
-            extra = min(OVERLAP, size - offset - n)
+            extra = min(OVERLAP if msvc else max(OVERLAP, layout.span), size - offset - n)
             before = stats.bytes_read
             had = sum(len(v) for v in out.values())
             for addr, data in read_robust(proc, base + offset, n + extra, stats):
                 # a header starting in the overlap belongs to the next chunk
                 limit = base + offset + n - addr
-                _scan(data, addr, prefix, wanted, limit, out)
+                if msvc:
+                    _scan(data, addr, prefix, wanted, limit, out)
+                else:
+                    _scan_layout(data, addr, key, raws, limit, layout, out)
             if extra:
                 stats.bytes_read -= extra            # counted once, by the next chunk
             offset += n
@@ -189,7 +317,7 @@ def find_nodes(proc: Readable, names: Iterable[str], regions: Iterable[tuple[int
                 if where is not None:
                     for name, nodes in out.items():
                         for node in nodes:
-                            if base + offset - n <= node.addr - VALUE_OFFSET < base + offset:
+                            if base + offset - n <= node.addr - header < base + offset:
                                 where.append({"name": name, "addr": hex(node.addr), "raw": node.raw,
                                               "scanned_before": before, "region": index,
                                               "region_base": hex(base), "region_size": size})
@@ -205,6 +333,13 @@ def guard(proc: Readable, addr: int, name: str) -> int | None:
     """The cell's int64 when the 40 bytes at ``addr - 32`` are still ``name``'s node, else None.
     Cheap (one 40-byte read): run before every write, so a node freed or reused after a load is
     never written."""
+    layout = layout_of(proc)
+    if layout is not MSVC:
+        start = addr - layout.header
+        data = proc.read(start, layout.span)
+        if len(data) != layout.span or not layout.matches(data, 0, start, name.encode("ascii")):
+            return None
+        return struct.unpack_from("<q", data, layout.header)[0]
     data = proc.read(addr - VALUE_OFFSET, OVERLAP)
     if len(data) != OVERLAP or data[:VALUE_OFFSET] != node_pattern(name):
         return None

@@ -231,9 +231,17 @@ def open_game(pid: int, *, pid_files: Iterable[Path], save: Path | None,
     if save is None or save_is_ironman(Path(save)):
         raise Refused("refusing: the save is ironman, binary or unknown (mailbox writes need a "
                       "text, non-ironman throwaway save)")
-    process = (opener or WinProcess.open)(int(pid))
+    from . import plat
+
+    if opener is None:
+        # Windows: WinProcess.open, as always. Linux: /proc/<pid>/mem. macOS: the task port.
+        # A refusal there is a ChannelError that says which privilege is missing (#470).
+        from .plat import memory
+
+        opener = WinProcess.open if plat.is_windows() else memory.opener()
+    process = opener(int(pid))
     image = getattr(process, "image", GAME_IMAGE)
-    if str(image).lower().rsplit("\\", 1)[-1] != GAME_IMAGE:
+    if str(image).lower().replace("\\", "/").rsplit("/", 1)[-1] not in plat.game_images():
         close_process(process)               # a reused PID: never keep a handle to someone else
         raise Refused(f"PID {pid} is {image}, not {GAME_IMAGE}")
     return process

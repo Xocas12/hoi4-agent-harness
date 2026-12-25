@@ -27,6 +27,7 @@ from pathlib import Path
 from . import LINUX, MACOS, WINDOWS, current, game_image, gamepaths
 
 SHIM = Path(__file__).with_name("launch_shim.py")
+PTRACE_ANY_ENV = "HOI4_PTRACE_ANY"
 #: Extra words put before the game's command line off Windows, e.g. the Steam runtime's
 #: ``run.sh``. Unset by default: the game is started directly.
 LAUNCH_PREFIX_ENV = "HOI4_LAUNCH_PREFIX"
@@ -191,7 +192,9 @@ def launch_command(game_dir: Path, args: Sequence[str], *, tracer_pid: int | Non
     command = [str(exe), *args]
     env = os.environ if environ is None else environ
     prefix = shlex.split(env.get(LAUNCH_PREFIX_ENV, "") or "")
-    tracer = os.getpid() if tracer_pid is None else int(tracer_pid)
+    tracer: int | str = os.getpid() if tracer_pid is None else int(tracer_pid)
+    if tracer and osname == LINUX and (env.get(PTRACE_ANY_ENV) or "").strip() == "1":
+        tracer = "any"                    # the person asked: the probe from another terminal
     return [python or sys.executable, str(SHIM), str(tracer), *prefix, *command]
 
 
