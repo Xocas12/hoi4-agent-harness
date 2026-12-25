@@ -652,6 +652,8 @@ def test_470_real_macos_the_task_port_is_granted_or_refused_with_the_reason(tmp_
             proc = memory.MacProcess.open(child.pid)
         except memchannel.ChannelError as exc:
             print(f"task_for_pid as uid {os.geteuid()}: REFUSED: {exc}")
+            if os.environ.get("HOI4_REQUIRE_TASK_PORT") == "1":       # the root step of the CI job
+                pytest.fail(f"the task port was required and refused: {exc}")
             assert "task_for_pid returned" in str(exc) and "plan path" in str(exc)
             return
         print(f"task_for_pid as uid {os.geteuid()}: GRANTED")

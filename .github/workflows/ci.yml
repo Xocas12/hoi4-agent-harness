@@ -20,9 +20,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev,maps]"
       - run: ruff check src tests
-      # A display, so the platform layer's X11 tests run against a real server (#471), and a
-      # window manager for the calls that need one. The other real-kernel tests of the layer
-      # (/proc, the launch shim, another process's memory) need nothing installed.
+      # Xvfb and openbox for the platform layer's X11 tests (#471: their fixture starts its own
+      # server and window manager, so it needs the packages), and xvfb-run so the Tk window
+      # tests have a display. The real-kernel tests of the layer (/proc, the launch shim,
+      # another process's memory) need nothing installed.
       - name: display for the X11 tests
         run: |
           sudo apt-get update -qq
@@ -43,14 +44,14 @@ jobs:
       - run: pip install -e ".[dev,maps]"
       - run: ruff check src tests
       - run: pytest -q
-      # The two tests that call macOS itself (the Mach task port of #470, the window list of
-      # #471), again with their output shown: what this macOS answered is the evidence, since
-      # nobody has run them on a Mac. Then the task port once more as root, which is the only
-      # way the read and write calls get exercised at all.
+      # The tests that call macOS itself (named real_macos: the Mach task port of #470, and
+      # the window list once #471 is in), again with their output shown: what this macOS
+      # answered is the evidence, since nobody has run them on a Mac. Then the task port as
+      # root, where it must be granted: that is the only run of the read and write calls.
       - name: what macOS answered
         run: pytest -q -s -p no:cacheprovider -k real_macos
       - name: the task port as root
-        run: sudo "$(which python)" -m pytest -q -s -p no:cacheprovider -k real_macos_the_task_port tests/test_470_platform_memory.py
+        run: sudo HOI4_REQUIRE_TASK_PORT=1 "$(which python)" -m pytest -q -s -p no:cacheprovider -k real_macos_the_task_port tests/test_470_platform_memory.py
 
   agent-smoke:
     name: agent smoke run

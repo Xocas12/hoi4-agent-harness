@@ -29,10 +29,11 @@ SECONDS = 4.0
 
 #: The two wall-clock budgets below measure the machine as much as the code. GitHub's macOS
 #: runner measured p90 102 ms against the 62.5 ms budget on the first macOS run (#472), with
-#: nothing dropped: a slow shared runner, not a regression. They are skipped there and only
-#: there; the ubuntu jobs, and any Mac that is not a CI runner, still hold the budget.
+#: nothing dropped, which reads as a slow shared runner (one run; no other Mac has been
+#: measured). They are skipped under GitHub Actions on macOS and only there; the ubuntu jobs
+#: still enforce the budget, and so does a run on any other Mac.
 shared_mac_runner = pytest.mark.skipif(
-    sys.platform == "darwin" and bool(os.environ.get("CI")),
+    sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS") == "true",
     reason="a wall-clock budget on GitHub's shared macOS runner measures the runner (#472)")
 
 
