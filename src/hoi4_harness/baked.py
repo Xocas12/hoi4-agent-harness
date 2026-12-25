@@ -1588,8 +1588,9 @@ refuses that hour (a law short of war support, a decision not yet available) is 
 while the condition holds; once every order has run, the rule is done. A rule with
 "every_weeks": N runs again every N weeks while its condition holds. Orders that cost political
 power wait until {tag} can pay. The game's AI carries out what you steer and runs what you leave
-alone (battle plans, division moves). What a plan can steer: focus path, research, production
-(production_target), templates, construction, laws, advisors, diplomacy, fronts.
+alone (battle plans, division moves).
+What a plan can steer: focus path, research, production (production_target), templates,
+construction, laws, advisors, diplomacy, fronts.
 A revised plan reaches the running game only when the harness says so (the live channel);
 otherwise it runs from the next launch. You may change any part of the plan, your focus path and
 your goals included, whenever you like.
