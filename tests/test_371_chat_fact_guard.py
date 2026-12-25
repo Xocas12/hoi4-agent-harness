@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 from hoi4_harness import chat_facts as F
 from hoi4_harness import perception as P
+from hoi4_harness import responder as R
 from hoi4_harness import war_ledger as WL
 from test_371_war_ledger import _lines
 
@@ -46,10 +47,21 @@ def test_371_claims_the_prompt_backs_pass():
 
 
 def test_371_questions_hedges_negations_and_predictions_are_not_claims():
-    for line in ("has romania joined?", "i heard the soviets annexed the baltics",
+    for line in ("has romania joined?",
                  "britain hasn't jumped in", "romania will have joined by spring",
                  "if italy joined i'd be laughing"):
         assert F.unsupported(line, FACTS, "GER") == [], line
+
+
+def test_371_a_hedge_in_our_own_line_is_still_the_claim():
+    # the owner's rule: false information never goes out, not as a rumour either
+    for line in ("i heard the soviets annexed the baltics",
+                 "not sure but i heard soviets grabbed the baltics",
+                 "soviets probably grabbed the baltics", "looks like the soviets grabbed the baltics"):
+        assert F.unsupported(line, FACTS, "GER") != [], line
+        assert F.drop_unsupported(line, FACTS, "GER") == "", line
+    # what another player hedges still backs nothing, and their hedged question carries no premise
+    assert F.asserted("i heard the soviets annexed latvia") == ""
 
 
 def test_371_only_the_sentence_with_the_claim_is_dropped():
@@ -65,7 +77,7 @@ def test_371_a_lately_elsewhere_line_backs_a_third_party_claim():
     assert F.unsupported("soviets have been grabbing the baltic states", facts, "GER") == []
 
 
-# --- (1) the check in the responder: one send-back, then cut or hedged ------------------------------
+# --- (1) the check in the responder: one send-back, then cut or dropped -----------------------------
 
 
 def _world(tmp_path, monkeypatch, chat, person="HAI"):
@@ -105,13 +117,17 @@ def test_371_a_second_unbacked_answer_is_cut_not_sent_back_again(tmp_path, monke
     w.log.post("person", "GER", "what are the soviets up to?")
     result = r.chat_turn()
     assert len(r.chat_session.prompts) == 2              # one send-back, no loop
-    # Since #550 a cut drops the whole sentence: a one-sentence line has nothing left and goes
-    # out hedged (the clause cut used to send "anyway you're next").
-    assert [s.message.text for s in result.sent] == [
-        "not sure but i heard soviets grabbed the baltics, anyway you're next"]
+    # Since #550 a cut drops the whole sentence; since the owner's ruling a line left with
+    # nothing true is dropped, not hedged ("not sure but i heard ..." still passed it on).
+    texts = [s.message.text for s in result.sent]
+    assert not any("baltic" in t or "heard" in t for t in texts), texts
+    assert len(texts) == 1 and texts[0].startswith(R.HONEST_UNSURE[:-1]), texts
 
 
-def test_371_a_line_left_with_nothing_is_hedged_not_blocked(tmp_path, monkeypatch):
+def test_371_a_line_left_with_nothing_is_dropped_and_the_harness_says_it_is_not_sure(tmp_path, monkeypatch):
+    # The owner does not want false information passed on, hedged or not: the one-sentence line
+    # whose only claim nothing backs is dropped, and the question it leaves owed gets the
+    # harness's status line, which never repeats the claim.
     def chat(text, session, **_):
         return {"messages": [{"to": "person", "text": "soviets grabbed the baltics"}],
                 "wants_plan_change": False}
@@ -119,7 +135,79 @@ def test_371_a_line_left_with_nothing_is_hedged_not_blocked(tmp_path, monkeypatc
     w, r, _p = _world(tmp_path, monkeypatch, chat)
     w.log.post("person", "GER", "what are the soviets up to?")
     result = r.chat_turn()
-    assert [s.message.text for s in result.sent] == ["not sure but i heard soviets grabbed the baltics"]
+    texts = [s.message.text for s in result.sent]
+    assert len(texts) == 1 and texts[0].startswith("[harness status] not sure right now"), texts
+    assert "baltic" not in texts[0] and "heard" not in texts[0]
+    assert not any("baltic" in m.text for m in w.log.messages())      # nothing in the chat log either
+    # it answers the person's line, and the turn is done: nothing left unread
+    assert result.sent[0].message.to == "person"
+
+
+def test_371_a_dropped_line_with_a_true_one_beside_it_sends_only_the_true_one(tmp_path, monkeypatch):
+    # nothing owed is left unanswered, so no harness line: only the true line goes out
+    def chat(text, session, **_):
+        return {"messages": [{"to": "person", "text": "soviets grabbed the baltics"},
+                             {"to": "person", "text": "poland capitulated weeks ago"}],
+                "wants_plan_change": False}
+
+    w, r, _p = _world(tmp_path, monkeypatch, chat)
+    w.log.post("person", "GER", "what's new?")
+    result = r.chat_turn()
+    assert [s.message.text for s in result.sent] == ["poland capitulated weeks ago"]
+
+
+def test_371_a_hedge_the_model_writes_goes_back_once_then_is_dropped(tmp_path, monkeypatch):
+    def chat(text, session, **_):
+        return {"messages": [{"to": "person", "text": "i heard the soviets grabbed the baltics"}],
+                "wants_plan_change": False}
+
+    w, r, _p = _world(tmp_path, monkeypatch, chat)
+    w.log.post("person", "GER", "what are the soviets up to?")
+    result = r.chat_turn()
+    assert len(r.chat_session.prompts) == 2                   # sent back, not let through
+    texts = [s.message.text for s in result.sent]
+    assert len(texts) == 1 and texts[0].startswith("[harness status] not sure right now"), texts
+    assert not any("baltic" in m.text for m in w.log.messages())
+
+
+def test_371_two_questions_one_answer_dropped_the_other_still_gets_a_line(tmp_path, monkeypatch):
+    def chat(text, session, **_):
+        return {"messages": [{"to": "person", "text": "poland capitulated weeks ago"},
+                             {"to": "person", "text": "soviets grabbed the baltics"}],
+                "wants_plan_change": False}
+
+    w, r, _p = _world(tmp_path, monkeypatch, chat)
+    w.log.post("person", "GER", "how's poland?")
+    w.log.post("person", "GER", "what are the soviets up to?")
+    result = r.chat_turn()
+    texts = [s.message.text for s in result.sent]
+    assert texts[0] == "poland capitulated weeks ago"
+    assert len(texts) == 2 and texts[1].startswith("[harness status] not sure right now about"), texts
+    assert "soviet" in texts[1] and "baltic" not in texts[1]
+    assert getattr(r._turn_looks, "dropped", None) is None     # nothing carried to the next turn
+
+
+def test_371_a_true_answer_from_the_quick_turn_needs_no_harness_line(tmp_path, monkeypatch):
+    def chat(text, session, **_):
+        if session is not None and "quick" in str(getattr(session, "name", "")):
+            return {"messages": [{"to": "person", "text": "poland capitulated weeks ago"}],
+                    "wants_plan_change": False}
+        return {"messages": [{"to": "person", "text": "soviets grabbed the baltics"}],
+                "wants_plan_change": False}
+
+    w, r, _p = _world(tmp_path, monkeypatch, chat)
+    r.quick_session.name = "quick"
+    w.log.post("person", "GER", "anything new?")
+    result = r.chat_turn()
+    texts = [s.message.text for s in result.sent]
+    assert len(r.quick_session.prompts) >= 1                  # the quick turn answered in its place
+    assert texts == ["poland capitulated weeks ago"], texts
+
+
+def test_371_the_send_back_never_asks_for_a_hedge():
+    note = F.note([("the baltics", "annex")])
+    assert "drop it" in note and "hedge" not in note
+    assert not hasattr(F, "hedge")
 
 
 def test_371_a_backed_claim_goes_out_first_time(tmp_path, monkeypatch):
