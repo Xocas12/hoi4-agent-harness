@@ -39,7 +39,7 @@ def test_537_the_handle_at_0x48_is_the_theatres_and_the_layout_is_not_confirmed(
     static = copy.deepcopy(lay)
     r = cmdchannel.recipe_for("COrderGroupCommand", layouts=static, allow_static=True,
                               class_tests=True, **VALUES)
-    assert r.flags == cmdchannel.FLAG_FACTORY | cmdchannel.FLAG_CLASS_TESTS
+    assert r.flags == cmdchannel.FLAG_FACTORY | cmdchannel.FLAG_CLASS_TESTS and r.wire == 4
     assert r.ctor_rva == 0x18D8430
     assert _entries(r.pack(1)) == [
         (0x28, 1, 0), (0x48, 4, 67), (0x4C, 4, 1),

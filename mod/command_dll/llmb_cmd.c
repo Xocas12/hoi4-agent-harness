@@ -142,6 +142,10 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
+/* v4 is v3's bytes under another magic: a recipe whose flags go past FLAG_STATE is sent this
+ * way, so a DLL built before those flags refuses it as malformed instead of ignoring them. */
+#define RECIPE4_MAGIC 0x344d4c4cu   /* "LLM4" */
+#define V4_FLAGS (~0x1fu)
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -164,7 +168,7 @@ _Static_assert(sizeof(recipe3_t) == 256, "recipe3_t must match cmdchannel._RECIP
 typedef struct {
     recipe3_t r;
     uint32_t max_args, blob_len;    /* 4 and 64 for a v2 message, 12 and 120 for v3 */
-    uint32_t wire;                  /* 2 or 3; 0: a message of neither size */
+    uint32_t wire;                  /* 2, 3 or 4; 0: a message of no known form */
 } cmd_t;
 
 /* A pipe message as a cmd_t. A length or magic that is neither form gives wire 0, which
@@ -179,9 +183,11 @@ static void decode(const uint8_t *buf, DWORD got, cmd_t *c) {
         memcpy(c->r.arg, v2->arg, sizeof v2->arg);
         memcpy(c->r.blob, v2->blob, sizeof v2->blob);
         c->max_args = 4; c->blob_len = sizeof v2->blob; c->wire = 2;
-    } else if (got == sizeof(recipe3_t) && ((const recipe3_t *)buf)->magic == RECIPE3_MAGIC) {
+    } else if (got == sizeof(recipe3_t) && (((const recipe3_t *)buf)->magic == RECIPE3_MAGIC
+                                            || ((const recipe3_t *)buf)->magic == RECIPE4_MAGIC)) {
         memcpy(&c->r, buf, sizeof c->r);
-        c->max_args = MAX_ARGS; c->blob_len = MAX_BLOB; c->wire = 3;
+        c->max_args = MAX_ARGS; c->blob_len = MAX_BLOB;
+        c->wire = c->r.magic == RECIPE4_MAGIC ? 4 : 3;
     } else if (got >= 8) {
         memcpy(&c->r, buf, 8);      /* magic and seq, for the refusal line */
     }
@@ -277,7 +283,7 @@ static int apply_fields(void *obj, const cmd_t *c) {
         if (w == 0) continue;
         if (w == OP_APPEND4 || w == OP_APPEND8) {
             uint64_t elem = v;
-            if (c->wire != 3 || off < 0x28 || off + sizeof(garray_t) > r->size) return 0;
+            if (c->wire < 3 || off < 0x28 || off + sizeof(garray_t) > r->size) return 0;
             if (w == OP_APPEND8) {      /* the high half is the next entry */
                 const uint8_t *h = e + 8; uint32_t hi;
                 if (++i >= n || h[2] != OP_HIGH || (uint16_t)(h[0] | h[1] << 8) != off) return 0;
@@ -447,7 +453,8 @@ static void post_command(cmd_t *c) {
              r->seq, r->ctor_rva, paused, speed);
         return;
     }
-    if (c->wire == 0 || r->argc > c->max_args || r->size < 0x28 || r->size > 0x1000
+    if (c->wire == 0 || ((r->flags & V4_FLAGS) && c->wire != 4) || r->argc > c->max_args
+        || r->size < 0x28 || r->size > 0x1000
         || r->ctor_rva < g_text_lo || r->ctor_rva >= g_text_hi) {
         logf("LLMB|v5|dll|refused|seq=%u|malformed recipe (magic 0x%x ctor 0x%x size %u argc %u)",
              r->seq, r->magic, r->ctor_rva, r->size, r->argc);
@@ -485,7 +492,7 @@ static void post_command(cmd_t *c) {
                 const void *name = local_user_name();
                 if (!name) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
                 a[i] = (uint64_t)(uintptr_t)name;
-            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= c->blob_len - (c->wire == 3 ? 32 : 16)) {
+            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= c->blob_len - (c->wire >= 3 ? 32 : 16)) {
                 /* v3: the largest struct a constructor reads is a unit, 32 bytes */
                 a[i] = (uint64_t)(uintptr_t)(r->blob + r->arg[i]);
             } else { logf("LLMB|v5|dll|refused|seq=%u|bad arg %u", r->seq, i); return; }
@@ -613,6 +620,7 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     CreateThread(NULL, 0, pipe_thread, NULL, 0, NULL);
     /* Before the ready line, so a reader that waits for ready has seen it (cmdchannel.DllLog). */
     logf("llmb_cmd recipe v3 (pid %lu)", GetCurrentProcessId());
+    logf("llmb_cmd recipe v4 (pid %lu)", GetCurrentProcessId());
 #ifdef LLMB_HAVE_WRAPPER
     /* The wrapper is compiled in. Whether a post takes it is decided per post, by the thread:
      * each ack, and a state read, names the path. */
