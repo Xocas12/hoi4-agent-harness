@@ -1192,11 +1192,12 @@ def _command_link(args, run_dir: Path, user: Path | None, say):
     routes share it), or None when this session has no command DLL."""
     from . import cmdchannel
 
-    if getattr(args, "_command_link", None) is not None:
-        return args._command_link
     dll = getattr(args, "command_dll", None) or os.environ.get(cmdchannel.ENV)
     if not dll or dll == "build" or not Path(dll).is_file():
         return None
+    made = getattr(args, "_command_link", None)
+    if made is not None and made.dll == Path(dll):
+        return made
     pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
     live_save = getattr(args, "live_save", None)
 

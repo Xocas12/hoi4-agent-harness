@@ -1,6 +1,7 @@
 """#479: the command channel marshals a recipe and gates every post on the DLL reporting that its
 signatures matched the running image; a stale DLL posts nothing."""
 
+import copy
 import struct
 from pathlib import Path
 
@@ -148,8 +149,12 @@ def test_479_negative_recipe_for_refuses_what_the_rig_has_not_confirmed():
     """A layout read only from disassembly, one for another game build, and one whose arguments
     recipe v2 cannot carry are all refused, so nothing unproven reaches the game by default."""
     with pytest.raises(ValueError, match="not confirmed"):
-        cmdchannel.recipe_for("CChangeProductionLinePriorityCommand", line_id=1, line_type=56,
-                              priority=0)
+        cmdchannel.recipe_for("CCancelMovementCommand", unit_type=51, unit_id=256)   # static (#528)
+    lay = copy.deepcopy(cmdchannel.load_layouts())       # and a confirmed one, once it is not
+    lay["commands"]["CChangeProductionLinePriorityCommand"]["status"] = "static"
+    with pytest.raises(ValueError, match="not confirmed"):
+        cmdchannel.recipe_for("CChangeProductionLinePriorityCommand", layouts=lay, line_id=1,
+                              line_type=56, priority=0)
     with pytest.raises(ValueError, match="needs line_type"):
         cmdchannel.recipe_for("CRemoveProductionLineCommand", line_id=141)
     with pytest.raises(ValueError, match="PE timestamp"):
