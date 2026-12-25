@@ -74,7 +74,7 @@ PENDING_S = 10.0
 #: computes: one read took 140 to 250 ms next to two busy threads, 1 to 3 ms at this interval
 #: (measured; #481). A hold's begin makes about fifteen such reads and writes before its post.
 SWITCH_S = 0.0005
-PAUSE_COMMAND, SPEED_COMMAND = "CPauseGame", "CSetGameSpeedCommand"
+PAUSE_COMMAND, SPEED_COMMAND, SAVE_COMMAND = "CPauseGame", "CSetGameSpeedCommand", "CAutosave"
 NOT_OURS = "a person owns the game clock: the harness does not pause it or change its speed"
 
 
@@ -305,6 +305,13 @@ class Clock:
         self.settle(paused)
         return True
 
+    def save(self) -> None:
+        """Ask the game for an autosave now (``CAutosave``; it writes ``autosave.hoi4`` within
+        about 2 s, also while paused). The one way the harness saves: no key, no menu."""
+        ack = self._post(SAVE_COMMAND, flag=1)
+        if not ack.posted:
+            raise ClockRefused("the game did not take the save request")
+
     def set_speed(self, speed: int) -> None:
         """Set the speed, 1 (slowest) to 5."""
         if not isinstance(speed, int) or isinstance(speed, bool) or speed not in SPEEDS:
@@ -471,6 +478,24 @@ class ClockHold:
             if isinstance(pid, int) and pid != os.getpid() and not self._alive(pid):
                 self._save_shared(plain)
                 return plain
+            if pid == os.getpid():
+                # This process posted it through a channel object it no longer has (the link
+                # made a new one for the same game: a pid file unreadable for a moment). The
+                # ack is not coming to this channel, so after PENDING_S the game is asked: a
+                # game that stands is taken as paused by that post, so that it is not left
+                # standing; one that runs was not paused by it.
+                if self._now() - float(shared.get("t") or 0.0) < PENDING_S:
+                    return shared
+                try:
+                    state = self.clock.state()
+                except ClockRefused:
+                    return shared
+                if state.paused:
+                    plain["speed"] = state.speed
+                    self._save_shared(plain)
+                    return plain
+                self._save_shared({})
+                return {}
             return shared
         seq = shared.get("pending")                    # None: the post is (or was) under way
         did = self.clock.late(seq) if seq is not None else None
@@ -785,6 +810,223 @@ class _Held:
         self.hold.end()
 
 
+# --- a look while the clock is held ----------------------------------------------------------------
+
+#: The longest one peek keeps the game running, and what all peeks of one country's responder
+#: may spend in any PEEK_WINDOW_S (a peek's watchdog is set to what is left of it). A held
+#: decision is made for the hour the game stood at, and every game hour a look costs moves the
+#: world on under it. Rig, 25 December: a chat turn's looks took 0.72 s and 3 game hours at the
+#: median; 8 s at speed 3 is 26 game hours.
+PEEK_MAX_S, PEEK_BUDGET_S, PEEK_WINDOW_S = 3.0, 8.0, 300.0
+#: The speed a peek runs the game at (1 to 5). The mod takes one mailbox op a game hour: at speed
+#: 1 (half a game hour a second) a turn's three looks took 29 s in the rig, at speed 3 (3.24) 0.95 s,
+#: for the same game hours.
+PEEK_SPEED = 3
+#: A hand-back whose command was not acknowledged is tried again this often, this far apart.
+PEEK_RETRIES, PEEK_RETRY_S = 5, 2.0
+
+
+class ClockPeek(ClockHold):
+    """Let a game this session holds paused run just long enough to answer one live look (#545).
+
+    The mod's mailbox runs on the game's hourly pulse, so on a paused game a live look is never
+    answered; in rehearsal 9 the clock was held 86% of the time and nearly every question a
+    person asked found it so. ``open()`` runs the game at ``speed``, ``shut()`` pauses
+    it again; between the two a look gets the hours it needs (one for the channel to see the
+    clock move, one for the mod to run it). ``open()`` is False, and nothing is touched, when
+    the game is not paused by a hold of this session (a person's clock, the game's own pause, a
+    game that runs), or when the peeks of the last PEEK_WINDOW_S have used PEEK_BUDGET_S.
+
+    It is a file in the hold folder like any hold (phase ``peek``), so a hold that ends
+    meanwhile leaves the clock to it, and one whose process died is not waited for."""
+
+    def __init__(self, clock: Clock, name: str, folder: Path, *, speed: int = PEEK_SPEED,
+                 max_s: float = PEEK_MAX_S, budget_s: float = PEEK_BUDGET_S,
+                 window_s: float = PEEK_WINDOW_S, **kw):
+        super().__init__(clock, name, folder, mode=PAUSE, max_s=max_s, **kw)
+        if speed not in SPEEDS:
+            raise ValueError(f"a peek's speed is 1 to 5, not {speed!r}")
+        self.speed, self.budget_s, self.window_s = speed, budget_s, window_s
+        self._open = 0
+        self._opened_at = 0.0
+        #: Counts the peeks opened: what ``shut(session)`` is checked against.
+        self.session = 0
+        self._kept: set = set()
+        self._owed, self._tries = False, 0             # a hand-back that has not succeeded yet
+        self._spent: list[tuple[float, float]] = []
+        #: Why the last ``open()`` was False ("" when it was not a refusal: nothing to peek under).
+        self.refused = ""
+
+    def left_s(self) -> float:
+        now = self._mono()
+        self._spent = [(t, s) for t, s in self._spent if now - t < self.window_s]
+        return self.budget_s - sum(s for _t, s in self._spent)
+
+    def _held_by_us(self) -> bool:
+        """With the folder's lock: is the game paused by a deciding hold of this session?"""
+        shared = self._shared()
+        return bool(shared.get("ours") and shared.get("mode") == PAUSE
+                    and any(o.get("phase") == "think" for o in self._others()))
+
+    def open(self, why: str = "") -> bool:
+        with self._lock:
+            self.refused = ""
+            if self._open:
+                self._open += 1
+                return True
+            if self._owed and not self._hand_back():
+                self.refused = "the clock an earlier look ran has not been handed back yet"
+                return False
+            if self.clock.why_not():
+                return False
+            touched = False
+            try:
+                with self._locked():
+                    if not self._held_by_us():
+                        return False
+                    left = self.left_s()
+                    if left <= 0:
+                        self.refused = (f"the clock is held while a decision is made, and the live looks "
+                                        f"of the last {self.window_s / 60:.0f} minutes have used the "
+                                        f"{self.budget_s:.0f} s of game time they may")
+                        return False
+                    self._began = self._now()
+                    self._write("peek")
+                    shared = self._shared()
+                    # the speed the game is at: 1 once a hold slowed it, else the one recorded.
+                    # A record without a speed has none to put back: the game runs as it is.
+                    at = 1 if shared.get("slowed") else shared.get("speed")
+                    if at is not None and at != self.speed:
+                        if not shared.get("slowed"):
+                            shared["slowed"] = True
+                            self._save_shared(shared)      # before the command, as in begin
+                        touched = True
+                        self.clock.set_speed(self.speed)
+                    touched = True
+                    self.clock.resume()
+            except ClockRefused as exc:
+                self.refused = f"the clock could not be run for the look ({exc})"
+                self._log(f"clock peek {self.name}: {self.refused}")
+                if touched:
+                    # A command went out and may have landed (its ack late): the game may run,
+                    # or stand at the peek's speed. Hand it back as a peek that ends does.
+                    self._owed, self._tries = True, 0
+                    self._hand_back()
+                else:
+                    self._file().unlink(missing_ok=True)
+                return False
+            self._open, self._opened_at = 1, self._mono()
+            self.session += 1
+            self._kept = set()
+            self._start_timer(max(0.05, min(self.max_s, left)))
+            self._mark("clock_hold", step="peek", why=why[:160])
+            return True
+
+    def is_open(self) -> bool:
+        return self._open > 0
+
+    def keep(self) -> None:
+        """Another decision began under the peek and paused the game again: run it on. Only for
+        a hold that began after the peek opened, and once for each: a pause that is not such a
+        hold's (a person's, the game's own menu) is left alone."""
+        with self._lock:
+            if not self._open:
+                return
+            try:
+                with self._locked():
+                    shared = self._shared()
+                    if not (shared.get("ours") and shared.get("mode") == PAUSE):
+                        return
+                    new = {(o.get("name"), o.get("t")) for o in self._others()
+                           if o.get("phase") == "think" and float(o.get("t") or 0.0) >= self._began}
+                    if new - self._kept:
+                        self._kept |= new
+                        self.clock.resume()
+            except ClockRefused:
+                pass
+
+    def shut(self, session: int | None = None) -> None:
+        """End one ``open()``. ``session``: the peek's ``session`` as it was after that open; a
+        shut that comes after the watchdog closed that peek must not end a later one."""
+        with self._lock:
+            if not self._open or (session is not None and session != self.session):
+                return
+            self._open -= 1
+            if self._open > 0:
+                return
+            self._close()
+
+    def _close(self, last: bool = False) -> None:
+        took = self._mono() - self._opened_at
+        self._spent.append((self._mono(), took))
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        # ``last``: the process is ending, so no timer would live to try again
+        self._owed, self._tries = True, (PEEK_RETRIES if last else 0)
+        back = self._hand_back()
+        self._mark("clock_hold", step="peek_end", seconds=round(took, 2), **({} if back else {"back": False}))
+
+    def _hand_back(self) -> bool:
+        """Pause the game again (or, when the last deciding hold ended under the peek, leave it
+        as that hold would have). False when a command was not acknowledged: tried again every
+        PEEK_RETRY_S, PEEK_RETRIES times, and the peek's file stays until then."""
+        try:
+            with self._locked():
+                if self._held_by_us():
+                    state, _ = self.clock.pause_now()
+                    if not state.paused:
+                        self.clock.settle(True)
+                    if self.speed != 1 and self._shared().get("slowed"):
+                        self.clock.set_speed(1)        # what the record's ``slowed`` means
+                else:
+                    shared = self._shared()
+                    applying = any(o.get("phase") == "apply" for o in self._others())
+                    if applying and shared.get("ours") and shared.get("slowed") and self.speed != 1:
+                        self.clock.set_speed(1)        # a hold is delivering its orders: its speed
+                    self._release()                    # nobody left: the game as it was found
+                self._file().unlink(missing_ok=True)
+        except ClockRefused as exc:
+            self._tries += 1
+            if self._tries < PEEK_RETRIES:
+                self._log(f"clock peek {self.name}: could not hand the clock back ({exc}); trying again")
+                self._start_timer(PEEK_RETRY_S)
+            else:
+                self._log(f"clock peek {self.name}: could not hand the clock back ({exc}); given up, "
+                          "the holds and the sweep have it from here")
+                self._owed = False
+                self._file().unlink(missing_ok=True)
+            return False
+        self._owed = False
+        return True
+
+    def _overdue(self, generation: int | None = None) -> None:
+        with self._lock:
+            if generation is not None and generation != self._generation:
+                return
+            if self._open:
+                self._log(f"clock peek {self.name}: open for its {self.max_s:.0f} s; pausing again")
+                self._open = 0
+                self._close()
+            elif self._owed:
+                self._hand_back()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._open:
+                self._open = 0
+                self._close(last=True)
+            elif self._owed:
+                self._tries = PEEK_RETRIES             # the process is ending: one last try
+                self._hand_back()
+
+    def __enter__(self) -> bool:
+        return self.open()
+
+    def __exit__(self, *exc) -> None:
+        self.shut()
+
+
 # --- the model's tool ---------------------------------------------------------------------------
 
 #: A pause the model asks for ends by itself: with nobody at the clock, a game left paused never
@@ -885,3 +1127,39 @@ class ClockTool:
             if self._hold is not None and self._hold.holding:
                 self._hold.end()
             self._hold = None
+
+
+# --- from a terminal: the clock of a play-ai session, with no key and no click --------------------
+
+
+def for_session(run: Path, *, dll: Path | None = None, user_dir: Path | None = None,
+                log: Callable[[str], None] | None = None, link_fn=None) -> Clock:
+    """The clock of the play-ai session in folder ``run`` (``hoi4-harness clock``): the session's
+    own ``session.json`` says whose clock it is, which command DLL it uses and where its saves
+    are; ``dll`` and ``user_dir`` override the last two. ClockRefused when the folder is not a
+    session, when it has no command DLL, or (through every method) when a person owns the clock.
+
+    This is how a rehearsal pauses, resumes, sets the speed and saves: a key sent to the game's
+    window is not (no_input.py)."""
+    run = Path(run)
+    try:
+        session = json.loads((run / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ClockRefused(f"{run} is not a play-ai session folder (session.json: "
+                           f"{type(exc).__name__})") from exc
+    dll = Path(dll) if dll else (Path(session["command_dll"]) if session.get("command_dll") else None)
+    if dll is None or not dll.is_file():
+        raise ClockRefused("this session has no command DLL (play-ai --command-dll): the clock "
+                           "is the person's to set, in the game")
+    user = Path(user_dir) if user_dir else (Path(session["user_dir"]) if session.get("user_dir")
+                                             else None)
+
+    def save() -> Path | None:
+        if user is None:
+            return None
+        saves = sorted((user / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
+        return saves[-1] if saves else None
+
+    link = (link_fn or cmdchannel.Link)([run / "pids.json"], save, dll, log=log)
+    owner = session.get("clock_owner") or owner_for(session.get("me"))
+    return Clock(link.channel, owner, game=lambda: link.pid)

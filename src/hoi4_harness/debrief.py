@@ -427,12 +427,25 @@ def run(run_dir: Path, *, factory=None, model: str = "sonnet", cap_s: float = CA
         status, text = results.get(tag, ("error", "no answer"))
         if status != "ok":
             out(f"No debrief from {tag}: {text}")
-    if not written:
+    # The production ledger's own section (#570): numbers from the game, not the model's voice,
+    # so it is written even when no country's call answered.
+    from .prod_ledger import section_for
+
+    sections = []
+    for tag in session_tags(run_dir):
+        try:
+            sections.append(section_for(run_dir, tag))
+        except Exception as exc:  # noqa: BLE001 - the model's debrief is kept whatever the ledger does
+            out(f"No production section for {tag}: {type(exc).__name__}: {exc}")
+    sections = [s for s in sections if s]
+    if not written and not sections:
         return None
     cost = cost_section(run_dir)
-    body = ["# Debrief" + (f": {person} vs " if person else ": ") + ", ".join(t for t, _ in written), ""]
+    body = ["# Debrief" + (f": {person} vs " if person else ": ")
+            + ", ".join(t for t, _ in written or [(n["tag"], "") for n in notes]), ""]
     for tag, text in written:
         body += [f"## {tag}", "", text, ""]
+    body += sections
     if cost:
         body += [cost, ""]
     path = run_dir / "debrief.md"

@@ -209,9 +209,14 @@ def test_160_an_uncalibrated_step_is_refused_before_the_first_click():
     assert rec.clicks == [] and rec.checks == 0
 
 
-def test_160_the_live_clicker_refuses_without_pyautogui():
-    with pytest.raises(lobby.LobbyError, match="pyautogui"):
-        lobby.LiveClicker("Hearts of Iron IV")
+def test_160_there_is_no_live_clicker():
+    """#568: the lobby is the person's; the runner says so instead of clicking."""
+    from hoi4_harness.campaign import runner
+    from hoi4_harness.config import HarnessConfig
+
+    assert not hasattr(lobby, "LiveClicker")
+    with pytest.raises(lobby.LobbyError, match="does not click"):
+        runner._lobby_clicker(HarnessConfig())
 
 
 def test_160_a_campaign_with_the_lobby_rule_on_runs_the_click_path(tmp_path):

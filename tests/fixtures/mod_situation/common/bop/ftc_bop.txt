@@ -1,0 +1,15 @@
+GER_succession_bop = {
+	initial_value = 0
+	left_side = GER_bop_party
+	right_side = GER_bop_army
+	decision_category = GER_succession_category
+	range = { id = GER_bop_balanced min = -0.1 max = 0.1 }
+	side = { id = GER_bop_party range = { id = GER_bop_party_wins min = -1 max = -0.1 } }
+	side = { id = GER_bop_army range = { id = GER_bop_army_wins min = 0.1 max = 1 } }
+}
+FIN_winter_bop = {
+	initial_value = 0
+	left_side = FIN_bop_a
+	right_side = FIN_bop_b
+	range = { id = FIN_bop_mid min = -1 max = 1 }
+}
