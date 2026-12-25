@@ -254,14 +254,12 @@ def test_no_save_is_an_error(game):
     assert "error" in peace.peace_view(hooks.ViewContext(index, "GER", "SOV", None), None)
 
 
-def test_the_order_sets_one_flag_per_set_of_aims(game):
+def test_the_order_sets_one_variable_per_aim(game):
     index, _save = game
     lines = peace.peace_aims({"take_states": [10, "Warsaw"]}, "GER", index)
     again = peace.peace_aims({"take_states": ["10", "11"]}, "GER", index)
-    other = peace.peace_aims({"take_states": [10]}, "GER", index)
-    assert lines == again and lines != other
-    n = peace.number(peace.aims({"take_states": [10, 11]}, "GER", index))
-    assert lines == [f"set_country_flag = {peace.FLAG}_{n}"]
+    assert lines == again == ["10 = { set_variable = { llmb_pa_GER = 1 } }",
+                              "11 = { set_variable = { llmb_pa_GER = 1 } }"]
 
 
 @pytest.mark.parametrize("args, why", [
@@ -277,7 +275,7 @@ def test_the_order_sets_one_flag_per_set_of_aims(game):
     ({"give_states": [10]}, "give_states is"),
     ({"take_states": [10], "leave_states": [10]}, "both wanted and left alone"),
     ({}, "no aim given"),
-    ({"only": True}, "no aim given"),
+    ({"only": "yes"}, "only is true or false"),
 ])
 def test_the_order_refuses_what_it_cannot_do(game, args, why):
     index, _save = game
@@ -285,33 +283,27 @@ def test_the_order_refuses_what_it_cannot_do(game, args, why):
         peace.peace_aims(args, "GER", index)
 
 
-def test_the_desires_are_gated_on_the_country_and_the_aims(game):
+def test_the_desires_are_gated_on_the_country_and_read_the_variables(game):
     index, _save = game
-    aim = peace.aims({"take_states": [10], "give_states": {"lit": [11]}, "puppet": ["POL"],
-                      "force_government": ["SOV"], "leave_states": [12], "only": True}, "GER", index)
-    n = peace.number(aim)
-    text = peace.mod_file("GER", [aim, aim])
+    text = peace.desires_file("GER", index)
     doc = _Doc(text)                                  # balanced braces, strictly
     top, end = doc.blocks(0, len(text), "peace_ai_desires")[0]
     entries = [name for name, _a, _b in _children(doc, top, end)]
-    assert len(entries) == len(set(entries)) == 9      # the same aims twice are written once
-    gate = f"tag = GER has_country_flag = {peace.FLAG}_{n}"
-    assert text.count(gate) == 9
-    assert (f"FROM = {{ tag = GER }} FROM.FROM.FROM = {{ state = 10 }} }}\n\t\tai_desire = {peace.WANT}"
-            in text)
-    assert "FROM = { tag = LIT } FROM.FROM.FROM = { state = 11 }" in text
-    assert "peace_action_type = puppet\n\t\tenable = { " + gate + " FROM = { tag = POL } }" in text
+    # take, leave, one give per country, three country aims, four only entries
+    others = len(peace.tag_numbers(index))       # every country, itself too (a give to itself)
+    assert len(entries) == len(set(entries)) == 2 + others + 3 + 4
+    assert text.count("enable = { tag = GER ") == len(entries)
+    assert ("FROM = { tag = GER } FROM.FROM.FROM = { check_variable = { llmb_pa_GER = 1 } } }\n"
+            f"\t\tai_desire = {peace.WANT}") in text
+    assert "peace_action_type = puppet\n\t\tenable = { tag = GER FROM = { check_variable = " \
+           "{ llmb_pa_GER_puppet = 1 } } }" in text
     # force_government: FROM is the country forced (vanilla's democracy_force_government_on_austria)
-    assert "peace_action_type = force_government\n\t\tenable = { " + gate + " FROM = { tag = SOV } }" in text
-    assert "FROM.FROM = { tag = SOV }" not in text
-    assert "NOT = { FROM = { tag = SOV } }" in text
+    assert "peace_action_type = force_government\n\t\tenable = { tag = GER FROM = { check_variable = " \
+           "{ llmb_pa_GER_govt = 1 } } }" in text
     assert "peace_action_type = { take_states puppet liberate force_government }" in text
-    assert f"FROM.FROM.FROM = {{ state = 12 }} }}\n\t\tai_desire = {peace.AVOID}" in text
-    assert ("NOT = { OR = { AND = { FROM = { tag = GER } FROM.FROM.FROM = { state = 10 } } "
-            "AND = { FROM = { tag = LIT } FROM.FROM.FROM = { state = 11 } } } }") in text
-    assert f"llmb_GER_{n}_only_liberate" in text and "always = yes" in text
+    assert f"check_variable = {{ llmb_pa_GER = 2 }} }} }}\n\t\tai_desire = {peace.AVOID}" in text
     for key in ("peace_action_type =", "enable =", "ai_desire ="):
-        assert text.count(key) == 9
+        assert text.count(key) == len(entries)
 
 
 @pytest.fixture
@@ -323,7 +315,7 @@ def plugged(monkeypatch):
     return hooks
 
 
-def test_a_plan_compiles_installs_and_drops_its_peace_file(plugged, tmp_path):
+def test_a_plan_compiles_and_installs_its_peace_files(plugged, tmp_path):
     index = SimpleNamespace(tags={"GER", "POL", "SOV"}, states={})
     channel = SimpleNamespace(index=index, config=SimpleNamespace(effect_command="eval_effect"))
     plan = {"rules": [
@@ -331,33 +323,25 @@ def test_a_plan_compiles_installs_and_drops_its_peace_file(plugged, tmp_path):
         {"id": "bad", "do": [{"name": "peace_aims", "arguments": {"reparations": True}}]}]}
     compiled = baked.compile_plan(plan, "GER", channel)
     rel = "common/peace_conference/ai_peace/llmb_GER_peace.txt"
-    assert rel in compiled.files and "state = 10" in compiled.files[rel]
+    assert rel in compiled.files and "llmb_pa_GER = 1" in compiled.files[rel]
     assert any("reparations" in r for r in compiled.refused)
-    n = peace.number(peace.aims({"take_states": [10]}, "GER", index))
-    assert f"set_country_flag = {peace.FLAG}_{n}" in compiled.files[baked.effects_file("GER")]
-    assert f"clr_country_flag = {peace.FLAG}_{n}" in \
-        compiled.files["common/scripted_effects/llmb_GER_peace_clear.txt"]
+    assert "10 = { set_variable = { llmb_pa_GER = 1 } }" in compiled.files[baked.effects_file("GER")]
+    assert "llmb_GER_peace_clear = {" in compiled.files["common/scripted_effects/llmb_GER_peace.txt"]
     mod = tmp_path / "mod"
     baked.install(compiled, mod)
     assert (mod / rel).exists()
-    baked.install(baked.compile_plan({"rules": [{"id": "x", "do": [
-        {"name": "peace_aims", "arguments": {"puppet": ["POL"]}}]}]}, "GER", channel), mod)
-    assert "tag = POL" in (mod / rel).read_text(encoding="utf-8")
+    # a plan without aims keeps the files: aims can be set while the game runs (#440)
     baked.install(baked.compile_plan({"rules": []}, "GER", channel), mod)
-    assert not (mod / rel).exists()
+    assert (mod / rel).exists()
 
 
 def test_a_malformed_order_does_not_cost_the_other_aims(plugged):
     index = SimpleNamespace(tags={"GER", "POL"}, states={})
+    channel = SimpleNamespace(index=index, config=SimpleNamespace(effect_command="eval_effect"))
     plan = {"rules": [{"id": "bad", "do": [{"name": "peace_aims", "arguments": ["POL"]}]},
                       {"id": "ok", "do": [{"name": "peace_aims", "arguments": {"puppet": ["POL"]}}]}]}
-    refused: list = []
-    files = peace.peace_files(index, "GER", plan, refused)
-    assert "tag = POL" in files["common/peace_conference/ai_peace/llmb_GER_peace.txt"]
-
-
-def test_a_plan_without_aims_writes_no_peace_file():
-    assert peace.peace_files(None, "GER", {"rules": [{"id": "a", "do": []}]}, []) == {}
+    compiled = baked.compile_plan(plan, "GER", channel)
+    assert "set_variable = { llmb_pa_GER_puppet = 1 } }" in compiled.files[baked.effects_file("GER")]
 
 
 def test_news_of_a_conference_and_not_as_a_war():

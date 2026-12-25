@@ -143,71 +143,58 @@ def plugged(monkeypatch):
     return SimpleNamespace(index=index, config=SimpleNamespace(effect_command="eval_effect"))
 
 
-def _n(args, index) -> int:
-    return peace.number(peace.aims(args, "GER", index))
-
-
 def test_394_c2_two_rules_aims_are_both_in_force(plugged):
+    # Since #440 each aim is a variable: two rules set different variables, both stay set.
     a, b = {"take_states": [10]}, {"puppet": ["POL"]}
     plan = {"rules": [{"id": "east", "do": [{"name": "peace_aims", "arguments": a}]},
                       {"id": "west", "do": [{"name": "peace_aims", "arguments": b}]}]}
     compiled = baked.compile_plan(plan, "GER", plugged)
-    na, nb = _n(a, plugged.index), _n(b, plugged.index)
     effects = compiled.files[baked.effects_file("GER")]
-    assert f"set_country_flag = {peace.FLAG}_{na}" in effects
-    assert f"set_country_flag = {peace.FLAG}_{nb}" in effects
+    assert "10 = { set_variable = { llmb_pa_GER = 1 } }" in effects
+    assert ("POL = { clear_variable = llmb_pa_GER_liberate clear_variable = llmb_pa_GER_govt "
+            "set_variable = { llmb_pa_GER_puppet = 1 } }") in effects
     desires = compiled.files["common/peace_conference/ai_peace/llmb_GER_peace.txt"]
-    # Each set is gated on its own flag, not on one flag's value: both can hold at once.
-    assert f"tag = GER has_country_flag = {peace.FLAG}_{na} FROM = {{ tag = GER }}" in desires
-    assert f"tag = GER has_country_flag = {peace.FLAG}_{nb} FROM = {{ tag = POL }}" in desires
-    assert "value =" not in desires
+    assert "has_country_flag" not in desires
     _Doc(desires)                                     # balanced braces
 
 
 def test_394_c2_clear_drops_every_aim_and_with_aims_replaces_them(plugged):
-    a, b = {"take_states": [10]}, {"puppet": ["POL"]}
+    b = {"puppet": ["POL"]}
     assert peace.peace_aims({"clear": True}, "GER", plugged.index) == ["llmb_GER_peace_clear = yes"]
     assert peace.peace_aims({"clear": True, **b}, "GER", plugged.index) == [
-        "llmb_GER_peace_clear = yes", f"set_country_flag = {peace.FLAG}_{_n(b, plugged.index)}"]
-    # The same aims with and without clear are one set (one flag, one set of desires).
-    assert _n({"clear": True, **b}, plugged.index) == _n(b, plugged.index)
+        "llmb_GER_peace_clear = yes", "POL = { clear_variable = llmb_pa_GER_liberate clear_variable = "
+        "llmb_pa_GER_govt set_variable = { llmb_pa_GER_puppet = 1 } }"]
     with pytest.raises(hooks.OrderError, match="clear is true or false"):
-        peace.peace_aims({"clear": "yes", **a}, "GER", plugged.index)
-    plan = {"rules": [{"id": "a", "do": [{"name": "peace_aims", "arguments": a}]},
-                      {"id": "b", "do": [{"name": "peace_aims", "arguments": b}]},
-                      {"id": "reset", "do": [{"name": "peace_aims", "arguments": {"clear": True}}]}]}
+        peace.peace_aims({"clear": "yes", "take_states": [10]}, "GER", plugged.index)
+    plan = {"rules": [{"id": "reset", "do": [{"name": "peace_aims", "arguments": {"clear": True}}]}]}
     compiled = baked.compile_plan(plan, "GER", plugged)
-    effect = compiled.files["common/scripted_effects/llmb_GER_peace_clear.txt"]
+    effect = compiled.files["common/scripted_effects/llmb_GER_peace.txt"]
     doc = _Doc(effect)
-    assert [name for name, _a, _b in _children(doc, 0, len(effect))] == ["llmb_GER_peace_clear"]
-    for args in (a, b):
-        assert f"clr_country_flag = {peace.FLAG}_{_n(args, plugged.index)}" in effect
-    assert f"clr_country_flag = {peace.FLAG}\n" in effect      # the one flag of before #394
+    assert "llmb_GER_peace_clear" in [name for name, _a, _b in _children(doc, 0, len(effect))]
+    clear = effect.split("llmb_GER_peace_clear = {", 1)[1].split("\n}", 1)[0]
+    assert "every_state = { limit = { check_variable = { llmb_pa_GER > 0 } } clear_variable = llmb_pa_GER }" \
+        in clear
+    assert "clear_variable = llmb_pa_GER_puppet" in clear and "llmb_pa_GER_only = 0" in clear
     assert "llmb_GER_peace_clear = yes" in compiled.files[baked.effects_file("GER")]
-    # A plan that only clears still defines the effect, and writes no desires.
-    only = baked.compile_plan({"rules": [plan["rules"][2]]}, "GER", plugged)
-    assert "common/scripted_effects/llmb_GER_peace_clear.txt" in only.files
-    assert "common/peace_conference/ai_peace/llmb_GER_peace.txt" not in only.files
 
 
-def test_394_c2_only_spares_what_another_set_in_force_wants(plugged):
-    a = {"take_states": [10], "only": True}
-    b = {"take_states": [11], "puppet": ["POL"]}
-    text = peace.mod_file("GER", [peace.aims(a, "GER", plugged.index),
-                                  peace.aims(b, "GER", plugged.index)])
-    nb = _n(b, plugged.index)
-    assert (f"NOT = {{ OR = {{ AND = {{ FROM = {{ tag = GER }} FROM.FROM.FROM = {{ state = 10 }} }} "
-            f"AND = {{ has_country_flag = {peace.FLAG}_{nb} AND = {{ FROM = {{ tag = GER }} "
-            f"FROM.FROM.FROM = {{ state = 11 }} }} }} }} }}") in text
-    assert (f"NOT = {{ AND = {{ has_country_flag = {peace.FLAG}_{nb} FROM = {{ tag = POL }} }} }}"
-            in text)
+def test_394_c2_only_spares_what_any_aim_in_force_wants(plugged):
+    text = peace.desires_file("GER", plugged.index)
+    only = text.split("llmb_GER_only_take = {", 1)[1].split("\n\t}", 1)[0]
+    assert "check_variable = { llmb_pa_GER_only = 1 }" in only
+    assert ("NOT = { OR = { AND = { FROM = { tag = GER } FROM.FROM.FROM = { check_variable = "
+            "{ llmb_pa_GER = 1 } } }") in only
+    puppet = text.split("llmb_GER_only_puppet = {", 1)[1].split("\n\t}", 1)[0]
+    assert "NOT = { FROM = { check_variable = { llmb_pa_GER_puppet = 1 } } }" in puppet
     _Doc(text)
 
 
 def test_394_c2_the_order_says_capitulation_is_not_peace():
     hooks.load()
     text = hooks.ORDERS[peace.ORDER].description
-    assert "Aims add up" in text and "clear: true drops every aim" in text
+    assert "aims add up" in text and "clear: true drops every aim" in text
+    assert "a state or country named again takes its newest aim" in text
+    assert "Works while the game runs" in text and "at most 7 aims" in text
     assert "a country that capitulates is out of the fighting but its war goes on" in text
     assert "Aims count only when a whole war ends in a peace conference" in text
     assert "clear" in hooks.ORDERS[peace.ORDER].parameters["properties"]
@@ -354,24 +341,14 @@ def test_394_review_the_system_text_says_the_ratio_as_the_game_does():
     assert 'War score in favor for the other side must be at least 50%' in surrender.SYSTEM_TEXT
 
 
-def test_394_review_aims_that_clash_between_orders_are_reported(plugged):
+def test_394_review_a_later_order_overrides_an_earlier_leave(plugged):
+    # Until #440 a leave outweighed a later want while both orders were in force; now each state
+    # holds one aim, the newest, and no clash is left to report.
     left, wanted = {"leave_states": [42]}, {"take_states": [42, 43]}
     plan = {"rules": [{"id": "a", "do": [{"name": "peace_aims", "arguments": left}]},
                       {"id": "b", "do": [{"name": "peace_aims", "arguments": wanted}]}]}
     compiled = baked.compile_plan(plan, "GER", plugged)
-    notes = [r for r in compiled.refused if "left alone by another" in r]
-    assert len(notes) == 1
-    assert notes[0].startswith("peace_aims: state 42 wanted by one order and left alone by another")
-    assert "the leave (-10000) outweighs the want (5000)" in notes[0] and "clear: true" in notes[0]
-    # Given with clear: true, the new aims drop the leave when they run: no clash.
-    plan["rules"][1]["do"][0]["arguments"] = {"take_states": [42], "clear": True}
-    assert not [r for r in baked.compile_plan(plan, "GER", plugged).refused if "left alone" in r]
-
-
-def test_394_review_the_order_says_a_leave_outlasts_a_later_want():
-    hooks.load()
-    text = hooks.ORDERS[peace.ORDER].description
-    assert "A state one order leaves alone stays left alone while that order is in force" in text
+    assert not [r for r in compiled.refused if "left alone" in r]
 
 
 def test_394_c3_the_rules_are_the_games_defines():
