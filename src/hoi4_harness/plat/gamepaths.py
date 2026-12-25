@@ -8,8 +8,10 @@ folder is read.
 What is measured and what is not: the Windows paths are the ones the harness has always used.
 The Linux and macOS paths are the ones Steam and the Paradox launcher document; no install on
 either was looked at (docs/platforms.md, "Live probes"). Where the game's own files can say it,
-they are asked: ``launcher-settings.json`` in the game folder names the executable (``exePath``)
-and the user folder (``gameDataPath``), and that wins over the built-in guesses off Windows.
+they are asked: ``launcher-settings.json`` in the game folder names the executable (``exePath``),
+and off Windows that wins over the built-in guesses. It also names the user folder
+(``gameDataPath``): that is reported and compared by ``hoi4-harness platform``, not used
+(paths.py finds the user folder, as it always has).
 """
 
 from __future__ import annotations
@@ -196,7 +198,10 @@ def user_dir_from_launcher(game_dir: Path, osname: str | None = None, home: Path
               "$LINUX_DATA_HOME": str(xdg_data_home(home, env))}
     for token, value in tokens.items():
         text = text.replace(token, value)
-    if "%" in text or "$" in text:
+    if text == "~" or text.startswith("~/"):
+        text = str(home) + text[1:]
+    text = text.replace("\\", "/")
+    if "%" in text or "$" in text or not (text.startswith("/") or re.match(r"^[A-Za-z]:/", text)):
         return None
     return Path(text)
 
@@ -208,7 +213,7 @@ def user_dir_candidates(osname: str | None = None, home: Path | None = None,
     ``platform`` report and the tests."""
     osname, home, env = osname or current(), _home(home), _env(environ)
     if osname == LINUX:
-        roots = [xdg_data_home(home, env), home / ".local" / "share"]
+        roots = [xdg_data_home(home, env), home / ".local" / "share", *sandbox_data_homes(home)]
     elif osname == MACOS:
         roots = [home / "Documents"]
     else:
@@ -219,16 +224,29 @@ def user_dir_candidates(osname: str | None = None, home: Path | None = None,
     return _unique(root / USER_SUBDIR for root in roots)
 
 
+def sandbox_data_homes(home: Path | None = None) -> list[Path]:
+    """The data homes of the Flatpak and Snap Steam packages: a game they run keeps its user
+    folder there, not in the person's own ``~/.local/share`` (not looked at on a real machine)."""
+    home = _home(home)
+    return [home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share",
+            home / ".var" / "app" / "com.valvesoftware.Steam" / "data",
+            home / "snap" / "steam" / "common" / ".local" / "share"]
+
+
 def launcher_data_dirs(osname: str | None = None, home: Path | None = None,
                        environ: Mapping[str, str] | None = None) -> list[Path]:
-    """The Paradox launcher's own folder (its settings and login, not the game's)."""
+    """The Paradox launcher's own folders (not the game's). On Windows its settings
+    (``userSettings.json``) are under Roaming and its browser data and logs under Local (looked
+    at on one PC); the Linux and macOS folders are the documented ones, not looked at."""
     osname, home, env = osname or current(), _home(home), _env(environ)
     if osname == LINUX:
         return [xdg_data_home(home, env) / "Paradox Interactive" / "launcher-v2"]
     if osname == MACOS:
         return [home / "Library" / "Application Support" / "Paradox Interactive" / "launcher-v2"]
-    local = env.get("LOCALAPPDATA")
-    return [(Path(local) if local else home / "AppData" / "Local") / "Paradox Interactive" / "launcher-v2"]
+    roaming, local = env.get("APPDATA"), env.get("LOCALAPPDATA")
+    bases = [Path(roaming) if roaming else home / "AppData" / "Roaming",
+             Path(local) if local else home / "AppData" / "Local"]
+    return [base / "Paradox Interactive" / "launcher-v2" for base in bases]
 
 
 def playset_db(user_dir: Path) -> Path:

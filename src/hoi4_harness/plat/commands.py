@@ -26,9 +26,12 @@ def register(sub) -> None:
 
 
 def cmd_platform(args: argparse.Namespace) -> int:
+    from .. import setup_model
     from . import report
 
-    found = report.describe(game_dir=Path(args.game_dir) if args.game_dir else None,
+    # The game folder as play-ai finds it (--game-dir, HOI4_GAME_DIR, then the Steam libraries).
+    game_dir = setup_model.find_install(args.game_dir) or (Path(args.game_dir) if args.game_dir else None)
+    found = report.describe(game_dir=game_dir,
                             user_dir=Path(args.user_dir) if args.user_dir else None)
     if args.json:
         print(json.dumps(found, indent=2, default=str))

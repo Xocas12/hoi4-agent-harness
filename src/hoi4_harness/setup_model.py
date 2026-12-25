@@ -17,6 +17,7 @@ Each country keeps its own model, instruction and budget through ``HarnessConfig
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -317,8 +318,8 @@ def find_install(explicit: str | Path | None = None, environ=None) -> Path | Non
         candidates.append(Path(env["HOI4_GAME_DIR"]))
     if plat.is_windows():
         candidates.append(DEFAULT_STEAM_DIR)
-    candidates.extend(gamepaths.install_candidates(environ=env))
-    for path in candidates:
+    # Lazily: a folder named outright is returned without reading any Steam library file.
+    for path in itertools.chain(candidates, gamepaths.install_candidates(environ=env)):
         if (path / "common" / "country_tags").is_dir():
             return path
     return None

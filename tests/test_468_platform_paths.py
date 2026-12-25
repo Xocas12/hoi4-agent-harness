@@ -1,9 +1,11 @@
 """#468: the platform layer's paths, with the OS and the home folder faked.
 
-No real folder is read: every test builds a fake home under tmp_path and names the OS, either
-through the functions' arguments or by monkeypatching ``sys.platform`` (what ``plat.current``
-reads). The wiring tests go through the entry points play-ai uses (setup_model.find_install,
-playset_files, play_session.Session.check), so they fail on a tree without the change.
+Every test builds a fake home under tmp_path and names the OS, either through the functions'
+arguments or by monkeypatching ``sys.platform`` (what ``plat.current`` reads). The Linux and
+macOS cases read nothing outside it; the Windows cases also look at the fixed Program Files
+folders, and assert nothing about what is in them. The wiring tests go through the entry points
+play-ai uses (setup_model.find_install, playset_files, play_session.Session.check), so they fail
+on a tree without the change.
 """
 
 import json
@@ -95,18 +97,20 @@ def test_468_old_format_library_file_and_escaped_windows_paths():
 
 def test_468_user_folder_per_platform(fake_home, monkeypatch):
     linux = gamepaths.user_dir_candidates("linux", fake_home, {})
-    assert linux == [fake_home / ".local" / "share" / "Paradox Interactive" / "Hearts of Iron IV"]
+    assert linux[0] == fake_home / ".local" / "share" / "Paradox Interactive" / "Hearts of Iron IV"
+    flatpak = fake_home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share"
+    assert flatpak / "Paradox Interactive" / "Hearts of Iron IV" in linux
     moved = gamepaths.user_dir_candidates("linux", fake_home, {"XDG_DATA_HOME": str(fake_home / "xdg")})
     assert moved[0] == fake_home / "xdg" / "Paradox Interactive" / "Hearts of Iron IV"
     mac = gamepaths.user_dir_candidates("macos", fake_home, {})
     assert mac == [fake_home / "Documents" / "Paradox Interactive" / "Hearts of Iron IV"]
-    # paths.py, which play-ai asks, finds the same folders on a machine of that OS.
+    # paths.py, which play-ai asks, finds the same folders (it never asked which OS it is on),
+    # and a Flatpak Steam's folder when that is the only one.
     from hoi4_harness import paths
 
-    for osname, platform, folder in (("linux", "linux", linux[0]), ("macos", "darwin", mac[0])):
-        monkeypatch.setattr(sys, "platform", platform)
+    for folder in (linux[0], mac[0], flatpak / "Paradox Interactive" / "Hearts of Iron IV"):
         folder.mkdir(parents=True)
-        assert paths.find_game_dir() == folder, osname
+        assert paths.find_game_dir() == folder
         folder.rmdir()
 
 
@@ -120,6 +124,12 @@ def test_468_user_folder_named_by_the_launcher_file(fake_home, tmp_path):
         encoding="utf-8")
     assert gamepaths.user_dir_from_launcher(game, "macos", fake_home, {}) == (
         fake_home / "Documents" / "Paradox Interactive" / "Hearts of Iron IV")
+    (game / "launcher-settings.json").write_text(json.dumps({"gameDataPath": "~/Documents/P"}),
+                                                 encoding="utf-8")
+    assert gamepaths.user_dir_from_launcher(game, "macos", fake_home, {}) == fake_home / "Documents" / "P"
+    (game / "launcher-settings.json").write_text(json.dumps({"gameDataPath": "relative/x"}),
+                                                 encoding="utf-8")
+    assert gamepaths.user_dir_from_launcher(game, "macos", fake_home, {}) is None
     # A token this does not know is not guessed at.
     (game / "launcher-settings.json").write_text(json.dumps({"gameDataPath": "%NEW_TOKEN%/x"}),
                                                  encoding="utf-8")
@@ -135,6 +145,7 @@ def test_468_launcher_database_and_logs(fake_home):
     assert gamepaths.launcher_data_dirs("macos", fake_home, {}) == [
         fake_home / "Library" / "Application Support" / "Paradox Interactive" / "launcher-v2"]
     assert gamepaths.launcher_data_dirs("windows", fake_home, {"LOCALAPPDATA": str(fake_home / "L")}) == [
+        fake_home / "AppData" / "Roaming" / "Paradox Interactive" / "launcher-v2",
         fake_home / "L" / "Paradox Interactive" / "launcher-v2"]
 
 
@@ -160,6 +171,36 @@ def test_468_playset_hash_reads_the_platform_executable(fake_home, monkeypatch, 
     before = playset_files._playset_hash(game, [])
     (game / "hoi4").write_bytes(b"x" * 99)                # a patch changes the executable
     assert playset_files._playset_hash(game, []) != before
+
+
+def test_468_windows_playset_hash_is_the_one_it_always_was(fake_home, monkeypatch, tmp_path):
+    """The hash is stamped into the installed tables: a changed value on Windows would refuse
+    every start. Windows reads hoi4.exe whatever launcher-settings.json names."""
+    import hashlib
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    game = make_install(tmp_path / "g", "hoi4.exe", {"exePath": "other", "rawVersion": "1.20.2.1"})
+    (game / "other").write_bytes(b"y" * 500)
+    legacy = hashlib.sha1(b"playset v1")
+    legacy.update(b"1.20.2.1")
+    legacy.update(b"exe:11")
+    assert playset_files._playset_hash(game, []) == legacy.hexdigest()[:16]
+
+
+def test_468_windows_second_library(fake_home, monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "win32")
+    root = tmp_path / "pf" / "Steam"
+    (root / "steamapps").mkdir(parents=True)
+    second = tmp_path / "lib2"
+    escaped = str(second).replace("\\", "\\\\")
+    (root / "steamapps" / "libraryfolders.vdf").write_text(
+        '"libraryfolders"\n{\n\t"1"\n\t{\n\t\t"path"\t\t"' + escaped + '"\n\t}\n}\n', encoding="utf-8")
+    game = make_install(second / GAME, "hoi4.exe")
+    env = {"ProgramFiles(x86)": str(root.parent)}
+    found = [c for c in gamepaths.install_candidates("windows", fake_home, env)
+             if gamepaths.looks_like_install(c) and c != gamepaths.WINDOWS_DEFAULT
+             and "Program Files" not in str(c)]
+    assert found == [game]
 
 
 def test_468_session_check_finds_the_platform_executable(fake_home, monkeypatch, tmp_path):
@@ -225,6 +266,6 @@ def test_468_platform_command_exit_code(fake_home, monkeypatch, capsys):
 
 def test_468_docs_mark_both_platforms_experimental():
     text = (Path(__file__).resolve().parents[1] / "docs" / "platforms.md").read_text(encoding="utf-8")
-    assert "experimental" in text.lower()
-    for word in ("Linux", "macOS", "hoi4-harness platform"):
-        assert word in text
+    assert "**Both are experimental.**" in text
+    assert "| measured | written, unverified | written, unverified | #468 |" in text
+    assert "hoi4-harness platform" in text

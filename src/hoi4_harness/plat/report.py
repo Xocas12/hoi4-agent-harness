@@ -8,10 +8,11 @@ nothing and writes nothing. Later parts of the port add their own sections throu
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from . import LINUX, current, experimental, gamepaths
+from . import current, experimental, gamepaths
 
 #: ``name -> fn(found) -> dict``: further sections of the report, added by the other modules of
 #: the layer. Each gets the report so far and returns its own rows (``{"lines": [...],
@@ -23,7 +24,12 @@ def describe(game_dir: Path | None = None, user_dir: Path | None = None, osname:
              home: Path | None = None, environ: Mapping[str, str] | None = None) -> dict:
     osname = osname or current()
     roots = gamepaths.steam_roots(osname, home, environ)
-    libraries = [lib for root in roots if root.is_dir() for lib in gamepaths.steam_libraries(root)]
+    libraries, real = [], set()
+    for root in roots:                       # ~/.steam/steam and ~/.steam/root are links to one folder
+        for lib in gamepaths.steam_libraries(root) if root.is_dir() else []:
+            if os.path.realpath(lib) not in real:
+                real.add(os.path.realpath(lib))
+                libraries.append(lib)
     candidates = list(gamepaths.install_candidates(osname, home, environ))
     if game_dir is None:
         game_dir = next((c for c in candidates if gamepaths.looks_like_install(c)), None)
@@ -50,9 +56,9 @@ def describe(game_dir: Path | None = None, user_dir: Path | None = None, osname:
                          "untick 'Force the use of a specific Steam Play compatibility tool'.")
         box = gamepaths.sandboxed_steam(game_dir)
         if box:
-            notes.append(f"this Steam is the {box} package: the game runs in a sandbox, so the "
-                         "live channel cannot read it and the overlay may not see its window. "
-                         "The plan path (--no-live-channel) and the chat window still work.")
+            notes.append(f"this Steam is the {box} package: the game runs in a sandbox. Whether the "
+                         "live channel can read it and the overlay see its window is untested; "
+                         "the plan path (--no-live-channel) and the chat window need only files.")
         settings = gamepaths.launcher_settings(game_dir)
         out["launcher_settings"] = {
             "path": str(Path(game_dir) / gamepaths.LAUNCHER_SETTINGS), "exists": bool(settings),
@@ -134,13 +140,9 @@ def render(found: dict) -> list[str]:
         lines.extend(got.get("lines") or [])
     for note in found["notes"]:
         lines.append(f"note: {note}")
+    lines.append("")
     if found["missing"]:
-        lines.append("")
         lines.extend(f"missing: {item}" for item in found["missing"])
     else:
-        lines.append("")
         lines.append("everything play-ai looks for on this OS was found.")
-    if osname == LINUX and not found["missing"]:
-        lines.append("next: the live probes of docs/platforms.md (the process list, the memory "
-                     "channel, the overlay).")
     return lines
