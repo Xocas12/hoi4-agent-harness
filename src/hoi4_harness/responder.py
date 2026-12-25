@@ -507,7 +507,7 @@ class Responder:
                  clock: Callable[[], float] = time.time, perception=None, talk: str | None = None,
                  clock_hold=None, clock_tool=None,
                  front_command: Callable[[dict], object] | None = None,
-                 front_pair: bool = True):
+                 front_pair: bool = True, front_no_route: str | None = None):
         self.tag = tag.upper()
         #: clock.ClockHold (#481): the game clock is held while a plan job decides, when the
         #: harness owns the clock and the command DLL is attached. None: the clock is never touched.
@@ -685,7 +685,7 @@ class Responder:
                 self.tag, self.run_dir, deliver=self.delivery.deliver, command=front_command,
                 divisions=self._own_divisions, layer=self._map_layer,
                 standing=self._front_standing, now=self._front_now, log=self._log,
-                pair=front_pair)
+                pair=front_pair, no_route=front_no_route)
         if look is not None or self.live_sight is not None:
             screens = look
 
