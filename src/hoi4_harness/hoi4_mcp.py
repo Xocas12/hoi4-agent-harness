@@ -103,7 +103,9 @@ def local(host, toolset: str = "plan") -> Server:
     from . import tools
 
     on = bool(getattr(host, "channel_on", False))
-    specs = tools.order_specs(host.tag, on) if toolset == "plan" else tools.chat_specs(host.tag, on)
+    clock = getattr(host, "clock_fn", None) is not None
+    specs = (tools.order_specs(host.tag, on, clock) if toolset == "plan"
+             else tools.chat_specs(host.tag, on, clock))
 
     def call(name: str, args: dict) -> tuple[str, bool]:
         outcome = host.call(name, args)

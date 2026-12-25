@@ -107,7 +107,8 @@ VALID_OFFSET = 0x48
 def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
           ai_assert: bytes = cmdmap.AI_POST_ASSERT, sizes: dict[str, int] | None = None,
           no_opnew: tuple[str, ...] = (), local_user: str | None = None,
-          local_user_ctor: bool = True, valid_call: bool = True) -> bytes:
+          local_user_ctor: bool = True, valid_call: bool = True,
+          extra_slots: dict | None = None) -> bytes:
     """``commands``: class name -> the paths that post it, of "ai" and "session".
 
     The "ai" path is the real generic-post shape: it loads a command-sink singleton
@@ -117,8 +118,10 @@ def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
     With ``local_user`` (a class name), that class is also built the UI's way: ``mov rcx,[rip+game];
     call local_user; lea rdx,[rax+0x40]; call ctor`` (with ``local_user_ctor=False`` the last call
     goes to a non-constructor). Also built: ``CNotACommand`` (no CCommand base) posted through the
-    session."""
+    session. ``extra_slots``: class name -> ``fn(builder) -> rva``, one more virtual function for
+    that class (its Execute, for the shapes cmdmap.clock_recipe reads, #481)."""
     sizes = sizes or {}
+    extra_slots = extra_slots or {}
     b = Builder()
     s0, s1, s2 = b.func(), b.func(b"\x32\xc0\xc3"), b.func(b"\xb0\x01\xc3")
     log = b.blob(cmdmap.SESSION_POST_LOG + b"\0", 1)
@@ -141,7 +144,8 @@ def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
     plan.append((".?AVCNotACommand@@", [], ("session",)))
     for name, bases, paths in plan:
         own = b.func(b"\x90\xc3")                       # this class's slot 0
-        _td, vtable = b.klass(name, [own, s1, s2], bases)
+        more = [extra_slots[name[4:-2]](b)] if name[4:-2] in extra_slots else []
+        _td, vtable = b.klass(name, [own, s1, s2, *more], bases)
         at = b.here()
         ctor = b.func(b.lea(at, vtable) + b"\xc3")
         short = name[4:-2]

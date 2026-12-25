@@ -14,7 +14,10 @@ does nothing until its signatures match, so a stale build is safe; the channel s
 from __future__ import annotations
 
 import json
+import os
 import struct
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -35,6 +38,9 @@ BLOB3_BYTES = 120
 MAX_ARGS3 = 12
 ARG_IMM, ARG_USER, ARG_BLOB = 0, 1, 2
 FLAG_FORCED, FLAG_FACTORY = 1, 2
+#: Post only if the game is paused / only if it is running, decided by the DLL at the moment of the
+#: post (#481); and "report the clock, post nothing".
+FLAG_IF_PAUSED, FLAG_IF_RUNNING, FLAG_STATE = 4, 8, 16
 _FIELD = struct.Struct("<HBxI")             # factory mode: offset, op, pad, value
 #: Factory ops past the plain widths 1/2/4 (v3 only): append one element to the game array at the
 #: offset. An 8-byte element (a {type, id} handle) takes two entries, the second marked OP_HIGH.
@@ -154,13 +160,20 @@ def load_layouts(path: Path = LAYOUTS) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def confirmed(name: str, *, layouts: dict | None = None) -> bool:
+    """Whether ``name``'s layout was posted in the rig and its effect read back."""
+    lay = layouts if layouts is not None else load_layouts()
+    return (lay["commands"].get(name) or {}).get("status") == "confirmed"
+
+
 def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | None = None,
-               allow_static: bool = False, **values) -> Recipe:
+               allow_static: bool = False, flags: int = 0, **values) -> Recipe:
     """A Recipe for command ``name`` from ``cmd_layouts.json``. Arguments come from ``values`` by
     the layout's names (an ``imm`` may have a default; a ``blob`` takes its ``fields``; ``user`` is
     filled by the DLL). A layout with ``"mode": "factory"`` is built through the command's factory
     instead: its ``fields`` (offset, width, name or default) and ``appends`` (an array offset and
-    the names of an element's values; a value may be a list, one element each). Refused
+    the names of an element's values; a value may be a list, one element each).
+    ``flags`` are the recipe's (FLAG_IF_PAUSED ...). Refused
     (ValueError): a layout for another game build (``pe_timestamp``), one only read from the
     disassembly unless ``allow_static``, and kinds no recipe can carry (``ptr_int``,
     ``ptr_object``, ``owned_object``)."""
@@ -174,7 +187,7 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
     if cmd["status"] != "confirmed" and not allow_static:
         raise ValueError(f"{name}'s layout is {cmd['status']}, not confirmed in the rig")
     if cmd.get("mode") == "factory":
-        return _factory_recipe(name, cmd, values)
+        return _factory_recipe(name, cmd, values, flags)
     bad = [a["kind"] for a in cmd["args"] if a["kind"] not in ("user", "imm", "blob")]
     if bad:
         raise ValueError(f"{name}: argument kind {bad[0]!r} cannot be carried by a recipe")
@@ -196,10 +209,59 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
             args.append(Blob(len(blob)))
             blob += struct.pack(a["struct"], *fields)
             blob += b"\0" * (-len(blob) % 8)            # each struct starts on an 8-byte boundary
-    return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), tuple(args), blob)
+    return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), tuple(args), blob, flags)
 
 
-def _factory_recipe(name: str, cmd: dict, values: dict) -> Recipe:
+#: Report the clock and post nothing (the DLL answers before it looks at the constructor).
+STATE = Recipe(0, 0x28, (), b"", FLAG_STATE)
+
+
+@dataclass(frozen=True)
+class Ack:
+    """One ``LLMB|v5|dll|ack|`` or ``|refused|`` line. ``posted``: the session took the command.
+    ``guard``: the command's own validity check refused it (the engine, not the harness).
+    ``skip``: an only-if-paused / only-if-running post found the other state. ``paused`` and
+    ``speed`` (0 slowest .. 4): the clock just before the post; None when the DLL could not tell."""
+    seq: int
+    posted: bool = False
+    guard: bool = False
+    skip: bool = False
+    refused: str = ""
+    paused: bool | None = None
+    speed: int | None = None
+    line: str = ""
+
+
+def parse_ack(line: str) -> Ack | None:
+    """An Ack from a DLL log line; None for any other line."""
+    parts = line.strip().split("|")
+    if len(parts) < 5 or parts[:3] != ["LLMB", "v5", "dll"] or parts[3] not in ("ack", "refused"):
+        return None
+    kv = dict(p.split("=", 1) for p in parts[4:] if "=" in p)
+    try:
+        seq = int(kv["seq"])
+    except (KeyError, ValueError):
+        return None
+    if parts[3] == "refused":
+        return Ack(seq, refused=parts[-1], line=line.strip())
+
+    def num(key: str) -> int | None:
+        try:
+            return int(kv[key])
+        except (KeyError, ValueError):
+            return None
+
+    paused, speed = num("paused"), num("speed")
+    return Ack(seq, posted=num("posted") == 1, guard=num("guard") == 1, skip=num("skip") == 1,
+               paused=None if paused is None or paused < 0 else bool(paused),
+               speed=None if speed is None or speed < 0 else speed, line=line.strip())
+
+
+#: Ack lines and parsed acks kept: a responder lives for a whole campaign.
+ACKS_KEPT = 512
+
+
+def _factory_recipe(name: str, cmd: dict, values: dict, flags: int = 0) -> Recipe:
     fields: dict[int, tuple[int, int]] = {}
     for f in cmd.get("fields", ()):
         if f.get("name") not in values and "default" not in f:
@@ -220,7 +282,7 @@ def _factory_recipe(name: str, cmd: dict, values: dict) -> Recipe:
             else:                                       # a handle: {type, id}, the type in the low half
                 appends.append((int(a["offset"], 16), 8,
                                 (int(row[0]) & 0xFFFFFFFF) | (int(row[1]) & 0xFFFFFFFF) << 32))
-    return Recipe.from_factory(int(cmd["factory_rva"], 16), int(cmd["size"]), fields,
+    return Recipe.from_factory(int(cmd["factory_rva"], 16), int(cmd["size"]), fields, flags,
                                appends=tuple(appends))
 
 
@@ -249,7 +311,20 @@ class CommandChannel:
     dll: Path
     _injected: bool = False
     _acks: list[str] = field(default_factory=list)
+    #: The last sequence number used. ``connect`` starts it at ``seq_base()``, this process's
+    #: own, so several processes posting into one game (a responder per LLM country) never read
+    #: each other's acks as theirs.
     _seq: int = 0
+    _seen: dict[int, Ack] = field(default_factory=dict)
+    #: One process posts from several threads (the plan job, the decision desk, a tool call).
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    def adopt(self) -> None:
+        """The DLL is already in this game (another process loaded it): post without injecting."""
+        attach = getattr(self.transport, "attach", None)
+        if attach is not None:
+            attach()
+        self._injected = True
 
     def open(self) -> None:
         self.transport.inject(self.dll)
@@ -274,15 +349,44 @@ class CommandChannel:
             # a DLL built before v3 reads 128 bytes: a longer message ends its pipe session
             raise NotReady(f"the injected DLL takes recipe v{recipe_version(self.transport)}, "
                            f"this command needs v{recipe.wire} (rebuild and relaunch)")
-        self._seq += 1
-        self.transport.send(recipe.pack(self._seq))
-        return self._seq
+        with self._lock:
+            seq = self._seq = ((self._seq + 1) & 0xFFFFFFFF) or 1      # a uint32 in the recipe
+            self.transport.send(recipe.pack(seq))
+        return seq
 
     def deliver(self) -> list[str]:
         """New ack lines the DLL has logged since the last call."""
-        fresh = self.transport.acks()
-        self._acks.extend(fresh)
+        with self._lock:
+            fresh = self.transport.acks()
+            self._acks.extend(fresh)
+            for line in fresh:
+                ack = parse_ack(line)
+                if ack is not None:
+                    self._seen[ack.seq] = ack
+            del self._acks[:-ACKS_KEPT]
+            for seq in list(self._seen)[:-ACKS_KEPT]:      # other processes' acks, never asked for
+                del self._seen[seq]
         return fresh
+
+    def post_wait(self, recipe: Recipe, timeout: float = 5.0, *, sleep=time.sleep,
+                  clock=time.monotonic) -> Ack | None:
+        """Post one command and wait for its own ack line. None when none came within ``timeout``
+        (the game is in a menu or on a loading screen: the DLL drains its queue only while frames
+        are drawn). Raises NotReady as ``post`` does."""
+        seq = self.post(recipe)
+        deadline = clock() + timeout
+        while True:
+            self.deliver()
+            ack = self._seen.pop(seq, None)
+            if ack is not None:
+                return ack
+            if clock() >= deadline:
+                return None
+            sleep(0.005)
+
+    def state(self, timeout: float = 5.0, **kw) -> Ack | None:
+        """The clock as the DLL reads it now (``paused``, ``speed``); nothing is posted."""
+        return self.post_wait(STATE, timeout, **kw)
 
 
 # --- the live Windows transport (CreateRemoteThread + named pipe + the DLL log) -------------------
@@ -303,19 +407,15 @@ class DllLog:
         self.start = self.path.stat().st_size if self.path.exists() else 0
         self.pos = self.start
 
-    def _verdict(self, line: str) -> bool | None:
-        if self.pid is not None and not (line.endswith(f"llmb-cmd-{self.pid}")
-                                         or line.endswith(f"(pid {self.pid})")):
-            return None
-        if "signatures did not match" in line or "doing nothing" in line:
-            return False
-        if "ready: signatures matched" in line:
-            return True
-        return None
+    def _mine(self, line: str) -> bool:
+        return self.pid is None or (line.endswith(f"llmb-cmd-{self.pid}")
+                                    or line.endswith(f"(pid {self.pid})"))
 
     def signatures_matched(self) -> bool | None:
-        """True once the DLL wrote its ready line, False if it refused (another image, or another copy
-        already loaded in this game), None before it said anything."""
+        """True once the DLL wrote its ready line, False if it refused (another image), None before
+        it said anything. A second copy standing down ("already loaded") is a refusal on its own,
+        and changes nothing after the first copy's ready line: that copy is still there (#481,
+        two responders attaching to one game)."""
         if not self.path.exists():
             return None
         with open(self.path, "rb") as fh:
@@ -323,9 +423,15 @@ class DllLog:
             text = fh.read().decode("utf-8", errors="replace")
         verdict = None
         for line in text.splitlines():
-            v = self._verdict(line.strip())
-            if v is not None:
-                verdict = v
+            line = line.strip()
+            if not self._mine(line):
+                continue
+            if "already loaded" in line:
+                verdict = verdict is True
+            elif "signatures did not match" in line or "doing nothing" in line:
+                verdict = False
+            elif "ready: signatures matched" in line:
+                verdict = True
         return verdict
 
     def recipe_version(self) -> int:
@@ -361,7 +467,6 @@ class WindowsTransport:
         self.pid = pid
         self.pipe_name = rf"\\.\pipe\llmb-cmd-{pid}"
         self.log = Path(log_dir) / "llmb_cmd.log"   # the DLL writes it beside itself
-        self._pipe = None
         self._log = DllLog(self.log, pid)
 
     def inject(self, dll: Path) -> None:
@@ -412,6 +517,10 @@ class WindowsTransport:
         self._log.start = 0
         self._log.pos = self.log.stat().st_size if self.log.exists() else 0
 
+    def fresh(self) -> None:
+        """Judge readiness only from what the DLL logs from now on."""
+        self._log.start = self._log.pos = self.log.stat().st_size if self.log.exists() else 0
+
     def signatures_matched(self) -> bool | None:
         return self._log.signatures_matched()
 
@@ -419,9 +528,291 @@ class WindowsTransport:
         return self._log.recipe_version()
 
     def send(self, message: bytes) -> None:
-        if self._pipe is None:
-            self._pipe = open(self.pipe_name, "wb", buffering=0)
-        self._pipe.write(message)
+        """One message, the pipe opened and closed around it: the DLL's pipe serves one client at a
+        time, and a responder per LLM country shares it. Busy (another client, or the DLL between
+        two clients) is retried for a second."""
+        deadline = time.monotonic() + 1.0
+        while True:
+            try:
+                with open(self.pipe_name, "wb", buffering=0) as pipe:
+                    pipe.write(message)
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
 
     def acks(self) -> list[str]:
         return self._log.acks()
+
+
+# --- finding, building and attaching the DLL -------------------------------------------------------
+
+#: Set to a built llmb_cmd.dll, or to ``build`` to compile one for the installed game on demand.
+#: Unset (the default): the command route is off and nothing is injected.
+ENV = "HOI4_COMMAND_DLL"
+DLL_SOURCE = Path(__file__).resolve().parents[2] / "mod" / "command_dll"
+
+
+def build_dll(exe: Path, root: Path, *, cc: str | None = None, run=None) -> Path | None:
+    """The DLL for ``exe``, built under ``root`` (never the game install) and reused while the
+    executable and the DLL's source are unchanged. None when it cannot be built here (no source
+    tree, no compiler, or the build failed): the caller stays on the mod route."""
+    import hashlib
+    import subprocess
+    import sys
+
+    exe, script = Path(exe), DLL_SOURCE / "build.py"
+    if not exe.is_file() or not script.is_file():
+        return None
+    stat = exe.stat()
+    key = hashlib.sha256(f"{stat.st_size}:{stat.st_mtime_ns}".encode()
+                         + (DLL_SOURCE / "llmb_cmd.c").read_bytes()
+                         + (DLL_SOURCE / "gen_signatures.py").read_bytes()).hexdigest()[:16]
+    out = Path(root) / "cmd_dll" / key
+    dll = out / "llmb_cmd.dll"
+    if dll.is_file():
+        return dll
+    argv = [sys.executable, str(script), "--exe", str(exe), "--out", str(out)] + (["--cc", cc] if cc else [])
+    try:
+        done = (run or subprocess.run)(argv, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return dll if getattr(done, "returncode", 1) == 0 and dll.is_file() else None
+
+
+def seq_base() -> int:
+    """Where a process's sequence numbers start: 12 bits of its PID (Windows PIDs are multiples
+    of 4), 8 random bits, 12 to count in (a uint32 in the recipe)."""
+    return ((os.getpid() >> 2 & 0xFFF) << 20) | (os.urandom(1)[0] << 12) | 1
+
+
+#: Seconds a game process must have run before the DLL is loaded into it (:func:`starting`).
+SETTLE_S = 60.0
+#: The smallest window that counts as the game's own (the DLL's helper window is 8 by 8).
+_GAME_WINDOW = (640, 480)
+
+
+def starting(pid: int, settle_s: float = SETTLE_S) -> str | None:
+    """Why the DLL must not be loaded into game ``pid`` yet, or None when it may be.
+
+    The DLL takes the swapchain's Present slot. Loaded in the first seconds of the process, before
+    the game has made its own swapchain, it is hooked over by the Steam overlay when that swapchain
+    appears, and the two hooks then call each other until the stack overflows (rig 2026-12-25,
+    crash hoi4_20261225_093220, three seconds after launch). So the game must have run for
+    ``settle_s`` seconds and own a window of its size. This is a proxy: the game makes its
+    swapchain before its loading screen, seconds into the process."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    k, u = ctypes.windll.kernel32, ctypes.windll.user32
+    k.OpenProcess.restype = wintypes.HANDLE
+    handle = k.OpenProcess(0x1000, False, int(pid))            # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return f"PID {pid} cannot be opened"
+    try:
+        made, a, b, c = (wintypes.FILETIME() for _ in range(4))
+        if not k.GetProcessTimes(wintypes.HANDLE(handle), ctypes.byref(made), ctypes.byref(a),
+                                 ctypes.byref(b), ctypes.byref(c)):
+            return f"PID {pid}'s start time cannot be read"
+    finally:
+        k.CloseHandle(wintypes.HANDLE(handle))
+    started = ((made.dwHighDateTime << 32) | made.dwLowDateTime) / 1e7 - 11644473600.0
+    age = max(0.0, time.time() - started)
+    if age < settle_s:
+        return f"the game started {age:.0f} s ago; the DLL is loaded after {settle_s:.0f} s"
+    sized = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _l):
+        owner = wintypes.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and u.IsWindowVisible(hwnd):
+            r = wintypes.RECT()
+            u.GetWindowRect(hwnd, ctypes.byref(r))
+            if r.right - r.left >= _GAME_WINDOW[0] and r.bottom - r.top >= _GAME_WINDOW[1]:
+                sized.append(hwnd)
+        return True
+
+    u.EnumWindows(each, 0)
+    return None if sized else "the game has no window yet"
+
+
+def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, transport=None,
+            sleep=time.sleep, clock=time.monotonic, starting_fn=None) -> CommandChannel:
+    """A ready channel into game ``pid``, through the memchannel gate (a live ``game`` row of the
+    pid files, a text non-ironman save). The DLL is loaded once per game: when its log already says
+    it is ready in this process (another responder loaded it), the channel only attaches. Raises
+    NotReady when the DLL does not report ready within ``wait_s`` (another image, or no frame
+    drawn yet), and when the game is still starting (:func:`starting`): nothing is loaded then."""
+    if starting_fn is None:
+        starting_fn = starting if transport is None else (lambda pid: None)
+    dll = Path(dll).resolve()
+    t = transport or WindowsTransport(pid, pid_files=pid_files, save=save, log_dir=dll.parent)
+    channel = CommandChannel(t, dll, _seq=seq_base())
+    channel.adopt()                                   # judge from the whole log first
+    load = not channel.ready()
+    if not load:
+        # A ready line for this pid may be an earlier process's (pids are reused): the DLL is
+        # here only if its pipe answers.
+        try:
+            ack = channel.state(2.0, sleep=sleep, clock=clock)
+        except OSError:
+            ack = False                               # no pipe: the ready line is an earlier game's
+        if ack:
+            if not ack.refused:
+                return channel
+            # A copy built before #481 answers a state read with "malformed recipe": it knows
+            # neither the clock nor the only-if flags. It cannot be replaced in a running game.
+            raise NotReady(f"the llmb_cmd.dll already in PID {pid} is an older build ({ack.refused}); "
+                           "it is not posted through, and a new one loads only into a new game")
+        if ack is None:
+            # The pipe took the message, so the DLL is in this game; it answers when a frame is
+            # drawn. Never a second load for that (rig: a 2 s hitch at the main menu).
+            raise NotReady(f"llmb_cmd.dll in PID {pid} did not answer within 2 s (no frame drawn?)")
+        fresh = getattr(t, "fresh", None)
+        if fresh is not None:
+            fresh()
+        load = True
+    if load:
+        why = starting_fn(pid)
+        if why:
+            raise NotReady(f"llmb_cmd.dll is not loaded into PID {pid} yet: {why}")
+        channel.open()
+        deadline = clock() + wait_s
+        while t.signatures_matched() is None and clock() < deadline:
+            sleep(0.1)
+    if not channel.ready():
+        why = ("its signatures did not match this game" if t.signatures_matched() is False
+               else "it did not report ready")
+        raise NotReady(f"llmb_cmd.dll is not usable in PID {pid}: {why}")
+    return channel
+
+
+class FileLock:
+    """A lock file made with O_EXCL, for the few things every process of a session must do one at
+    a time (load the DLL, count the clock holds). The file names its owner (pid and a nonce): it
+    is taken over only when older than ``stale_s`` and its process is gone, and released only by
+    the one that wrote it. ``TimeoutError`` when it cannot be had within ``wait_s``."""
+
+    def __init__(self, path: Path, stale_s: float = 30.0, wait_s: float = 10.0, alive=None):
+        self.path, self.stale_s, self.wait_s = Path(path), stale_s, wait_s
+        self._alive = alive
+        self._mine = ""
+
+    def _owner_gone(self) -> bool:
+        try:
+            if time.time() - self.path.stat().st_mtime <= self.stale_s:
+                return False
+            pid = int(self.path.read_text(encoding="utf-8").split()[0])
+        except OSError:
+            return False                    # being removed this instant: look again
+        except (ValueError, IndexError):
+            return True                     # old and never filled in: its maker died in between
+        if self._alive is not None:
+            return not self._alive(pid)
+        from .clock import _pid_alive
+
+        return not _pid_alive(pid)
+
+    def __enter__(self):
+        deadline = time.monotonic() + self.wait_s
+        self._mine = f"{os.getpid()} {os.urandom(8).hex()}"
+        while True:
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                try:
+                    os.write(fd, self._mine.encode())
+                finally:
+                    os.close(fd)
+                return self
+            except (FileExistsError, PermissionError):
+                if self._owner_gone():
+                    try:
+                        self.path.unlink()
+                    except OSError:
+                        pass
+                    continue
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"{self.path.name} is held by another process")
+            time.sleep(0.02)
+
+    def __exit__(self, *exc):
+        try:
+            if self.path.read_text(encoding="utf-8") == self._mine:
+                self.path.unlink()
+        except OSError:
+            pass
+
+
+class Link:
+    """The command channel into a session's game, made when it is first asked for and made again
+    after a relaunch (another PID in the pid files).
+
+    ``channel()`` returns a ready CommandChannel or None, and never raises: None means "not now"
+    (no game yet, the DLL refused this image, the gate refused the save), and the caller stays on
+    the route it had. A failed attempt is not repeated for ``retry_s`` seconds. The DLL is loaded
+    once per game: the processes of a session take ``cmd-connect.lock`` next to the pid file in
+    turn, and the second one finds the first one's DLL ready and only attaches."""
+
+    def __init__(self, pid_files, save, dll: Path, *, log=None, retry_s: float = 15.0,
+                 connect_fn=None, pids_fn=None, clock=time.monotonic):
+        self.pid_files = [Path(p) for p in pid_files]
+        self._save = save if callable(save) else (lambda: save)
+        self.dll = Path(dll)
+        self._log = log or (lambda message: None)
+        self.retry_s = retry_s
+        self._connect = connect_fn or connect
+        self._pids = pids_fn
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._channel: CommandChannel | None = None
+        self._pid: int | None = None
+        self._next_try = 0.0
+        self.error: str | None = None
+
+    @property
+    def pid(self) -> int | None:
+        """The game process the channel is in, or was last tried for."""
+        return self._pid
+
+    def _live_pids(self) -> list[int]:
+        if self._pids is not None:
+            return sorted(self._pids())
+        from . import memchannel
+
+        return sorted(memchannel.allowed_pids(self.pid_files))
+
+    def channel(self) -> CommandChannel | None:
+        with self._lock:
+            try:
+                pids = self._live_pids()
+            except Exception as exc:  # noqa: BLE001
+                self.error = f"{type(exc).__name__}: {exc}"
+                return None
+            if not pids:
+                self._channel, self._pid, self.error = None, None, "no live game in the pid files"
+                return None
+            pid = pids[-1]                                   # the newest, as the live channel picks
+            if self._channel is not None and self._pid == pid:
+                return self._channel
+            if self._pid != pid:
+                self._channel, self._pid, self._next_try = None, pid, 0.0
+            now = self._clock()
+            if now < self._next_try:
+                return None
+            self._next_try = now + self.retry_s
+            folder = self.pid_files[0].parent if self.pid_files else self.dll.parent
+            try:
+                with FileLock(folder / "cmd-connect.lock", stale_s=60.0, wait_s=20.0):
+                    self._channel = self._connect(pid, pid_files=self.pid_files, save=self._save(),
+                                                  dll=self.dll)
+            except Exception as exc:  # noqa: BLE001 - refused, not ready, no pipe: the mod route stays
+                self.error = f"{type(exc).__name__}: {exc}"
+                self._log(f"command channel: not attached to PID {pid}: {self.error}")
+                return None
+            self.error = None
+            self._log(f"command channel: attached to PID {pid} ({self.dll})")
+            return self._channel

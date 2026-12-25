@@ -407,6 +407,105 @@ def post_recipe(data: bytes, commands: tuple[str, ...] = ()) -> dict:
     }
 
 
+#: ``cmp byte [rcx+d8], 0`` in the first bytes of CPauseGame's Execute: the "pause only" field.
+_PAUSE_ONLY = re.compile(rb"\x80\x79(.)\x00", re.S)
+#: ``mov rcx,[rip+d]; mov rax,[rcx]; call [rax+off]``: a virtual call on a global object.
+_GLOBAL_VCALL = re.compile(rb"\x48\x8b\x0d(....)\x48\x8b\x01\xff\x90(....)", re.S)
+#: ``mov edx,[reg+d8]; mov rcx,[rip+d]`` then, within 16 bytes, ``jmp rel32``: CSetGameSpeedCommand's
+#: Execute handing its speed field to the game state's setter.
+_SPEED_TAIL = re.compile(rb"\x8b[\x50-\x53\x55-\x57](.)\x48\x8b\x0d(....).{0,16}?\xe9(....)", re.S)
+#: ``mov [rcx+d32], edx``: the setter storing the (clamped) speed.
+_SPEED_STORE = re.compile(rb"\x89\x91(....)", re.S)
+PAUSE_CLASS, SPEED_CLASS = "CPauseGame", "CSetGameSpeedCommand"
+
+
+#: How many bytes of a vtable function are searched. The unwind table may list one function as
+#: several ranges (the real CSetGameSpeedCommand Execute is two), so its first range is not enough.
+_SLOT_WINDOW = 0x180
+
+
+def _class_funcs(img: Image, cls: dict) -> list[tuple[int, bytes]]:
+    """The (start, first bytes) of each distinct function in a command class's vtable."""
+    out, seen = [], set()
+    tva, tvs, _tro, trs = img.sections[".text"]
+    for rva in _slots(img, cls["vtable"], cls["slots"]):
+        fn = img.func_of(rva)
+        if fn is None or fn[0] in seen:
+            continue
+        seen.add(fn[0])
+        o = img.off(fn[0])
+        n = min(max(fn[1] - fn[0], _SLOT_WINDOW), tva + min(tvs, trs) - fn[0])
+        out.append((fn[0], img.data[o:o + n]))
+    return out
+
+
+def clock_recipe(data: bytes) -> dict:
+    """How the game's clock is read, from the file, read-only (#481). Two facts the DLL bakes so an
+    ack can say whether the game is paused and at which speed, both things the person's screen shows:
+
+    * ``pause``: CPauseGame's Execute tests its own "pause only" byte and then asks a global object
+      whether the game is paused (``mov rcx,[rip+g]; mov rax,[rcx]; call [rax+off]``). Returned: the
+      Execute function, the global's RVA, the getter's vtable offset and the field's offset.
+    * ``speed``: CSetGameSpeedCommand's Execute loads its speed field and the game-state global and
+      jumps to a setter whose first store is ``mov [rcx+off], edx``. Returned: the Execute function,
+      the setter, the global's RVA, the offset the speed is kept at and the command's field offset.
+
+    Each is ``None`` when its shape is not found, so nothing wrong is baked."""
+    img = read_image(data)
+    classes = command_map(data)["classes"]
+    out: dict = {"image": {"timestamp": img.timestamp}, "pause": None, "speed": None}
+
+    def describe(rva: int) -> str:
+        o = img.off(rva)
+        return bytes(img.data[o:o + 24]).hex()
+
+    for start, body in _class_funcs(img, classes[PAUSE_CLASS]) if PAUSE_CLASS in classes else ():
+        only = _PAUSE_ONLY.search(body, 0, 16)
+        call = _GLOBAL_VCALL.search(body, only.end()) if only else None
+        if call is None:
+            continue
+        i = call.start()
+        out["pause"] = {"exec_rva": start, "prologue": describe(start),
+                        "singleton_rva": start + i + 7 + struct.unpack("<i", call.group(1))[0],
+                        "paused_vtable_offset": struct.unpack("<i", call.group(2))[0],
+                        "pause_only_field": only.group(1)[0]}
+        break
+    for start, body in _class_funcs(img, classes[SPEED_CLASS]) if SPEED_CLASS in classes else ():
+        for m in _SPEED_TAIL.finditer(body):
+            setter = start + m.end() + struct.unpack("<i", m.group(3))[0]
+            fn = img.func_of(setter)
+            if fn is None or fn[0] != setter:
+                continue
+            o = img.off(setter)
+            store = _SPEED_STORE.search(img.data[o:o + 0x40])
+            if store is None:
+                continue
+            out["speed"] = {"exec_rva": start, "setter_rva": setter, "prologue": describe(setter),
+                            "global_rva": start + m.start(2) + 4 + struct.unpack("<i", m.group(2))[0],
+                            "speed_offset": struct.unpack("<i", store.group(1))[0],
+                            "field": m.group(1)[0]}
+            break
+        if out["speed"]:
+            break
+    return out
+
+
+#: The object the command sink and the pause state are asked of is "the current idler": the
+#: in-game one while a game is on screen, another class in the menus and on a loading screen.
+INGAME_IDLER = ".?AVCInGameIdler@@"
+
+
+def class_vtable(data: bytes, rtti_name: str) -> int | None:
+    """The RVA of a class's primary vtable (the one an object's first pointer holds), by its RTTI
+    name; None when the image has no such class."""
+    img = read_image(data)
+    tds = _type_descriptors(img)
+    wanted = [td for td, name in tds.items() if name == rtti_name]
+    if len(wanted) != 1:
+        return None
+    return _vtables(img, _locators(img, tds)).get(wanted[0])
+
+
 def _factory_size(img: Image, rva: int, opnew: int) -> int | None:
     """The object size a zero-argument factory allocates: ``mov ecx, <size>; call operator_new``
     in its first bytes. ``None`` when ``rva`` is not such a function (a constructor)."""

@@ -57,6 +57,30 @@ The UI's way, read off the executable and confirmed in the rig (P2, 1.20.2.1):
    the DLL; a malformed recipe is `LLMB|v5|dll|refused|...`. The ack says the session took the
    command; the effect is read back from the next save, as for the mod route.
 
+### The clock in every ack (#481)
+
+Each ack ends `|paused=0/1|speed=0..4`: the clock just before the post, read the way the game does
+(`idler->vtbl[0x2f0]()` and the game state's speed field; `gen_signatures.py` finds both from the
+shape of `CPauseGame`'s and `CSetGameSpeedCommand`'s Execute, and leaves them out, so `-1`, when
+the shape is not there). Three recipe flags use it:
+
+| flag | meaning |
+|---|---|
+| 4 (`FLAG_IF_PAUSED`) | post only if the game is paused; otherwise ack `posted=0|skip=1` |
+| 8 (`FLAG_IF_RUNNING`) | post only if the game is running; otherwise the same |
+| 16 (`FLAG_STATE`) | post nothing; ack `state=1` with the clock |
+
+The check and the post happen in one frame on the render thread. The session runs a command a
+few frames after it takes it (rig: a pause shows 139 to 154 ms after the post, a resume 30 to
+49 ms), and the pause getter changes only then, so `clock.Clock` reads the state back until it
+shows the new value before it lets the next conditional post go.
+
+The sink getter and the pause getter are virtual calls on "the current idler". That object is the
+in-game idler only while a game is on screen (in the menus it is the front-end idler, where the
+same slots are other functions), so the DLL compares its vtable with `CInGameIdler`'s
+(`LLMB_INGAME_IDLER_VTABLE_RVA`) first: no game on screen means `no game yet` for a post and
+`paused=-1|speed=-1` for the clock.
+
 Argument layouts live in `src/hoi4_harness/data/cmd_layouts.json`; `cmdchannel.recipe_for(name,
 ...)` builds a recipe from a layout and refuses one the rig has not confirmed.
 

@@ -2,8 +2,9 @@
 
     python mod/command_dll/gen_signatures.py "<install>/hoi4.exe" > mod/command_dll/signatures.h
 
-Writes the PE timestamp and, for the generic post / session post / operator new / local-user getter,
-the RVA and the first 24 bytes, so the DLL refuses to act on any image it was not built for.
+Writes the PE timestamp and, for the generic post / session post / operator new / local-user getter
+(and the two clock functions, #481), the RVA and the first 24 bytes, so the DLL refuses to act on
+any image it was not built for.
 Reads the file only.
 """
 
@@ -47,6 +48,28 @@ def main(exe: str) -> int:
     print(f"#define LLMB_SINK_SINGLETON_RVA 0x{g['singleton_rva']:x}u")
     print(f"#define LLMB_SINK_VTABLE_OFFSET 0x{g['sink_vtable_offset']:x}u")
     print(f"#define LLMB_VALID_VTABLE_OFFSET 0x{g['valid_vtable_offset']:x}u")
+    # The in-game idler's vtable: the sink getter and the pause getter are virtual calls on "the
+    # current idler", which is another class in the menus. The DLL makes them only on this one.
+    idler = cmdmap.class_vtable(data, cmdmap.INGAME_IDLER)
+    if idler is None:
+        print("could not find the in-game idler's vtable in this image", file=sys.stderr)
+        return 1
+    print(f"#define LLMB_INGAME_IDLER_VTABLE_RVA 0x{idler:x}u")
+    # The clock (#481): whether the game is paused and its speed, for the acks and the
+    # only-if-paused / only-if-running posts. Left out when the shapes are not found: the DLL
+    # then reports paused=-1 and speed=-1 and refuses a conditional post.
+    c = cmdmap.clock_recipe(data)
+    p, sp = c["pause"], c["speed"]
+    if p and sp:
+        print("#define LLMB_HAVE_CLOCK 1")
+        print(f"#define LLMB_PAUSE_EXEC_RVA 0x{p['exec_rva']:x}u")
+        print(f"static const unsigned char LLMB_PAUSE_EXEC_SIG[] = {_sig(data, img, p['exec_rva'])};")
+        print(f"#define LLMB_CLOCK_SINGLETON_RVA 0x{p['singleton_rva']:x}u")
+        print(f"#define LLMB_PAUSED_VTABLE_OFFSET 0x{p['paused_vtable_offset']:x}u")
+        print(f"#define LLMB_SET_SPEED_RVA 0x{sp['setter_rva']:x}u")
+        print(f"static const unsigned char LLMB_SET_SPEED_SIG[] = {_sig(data, img, sp['setter_rva'])};")
+        print(f"#define LLMB_SPEED_GLOBAL_RVA 0x{sp['global_rva']:x}u")
+        print(f"#define LLMB_SPEED_OFFSET 0x{sp['speed_offset']:x}u")
     print("#endif")
     return 0
 

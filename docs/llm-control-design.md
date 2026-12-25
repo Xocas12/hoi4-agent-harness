@@ -204,21 +204,43 @@ Front lines, offensive arrows, fallback lines, naval-invasion and paradrop plans
 - **Verify.** Live (rig): queue a cheap command for a tick 3 days out; confirm the log ack lands on
   that date's tick and not before.
 
-## Game speed — designed (option), unchanged when a person plays
+## Game speed and the clock hold — built (#481), unchanged when a person plays
 
-- **Candidate routes.** Console `gamespeed` — ruled out. `CSetGameSpeedCommand` /
-  `CIncreaseGameSpeedCommand` / `CDecreaseGameSpeedCommand` — command objects. These are UI-posted
-  (the AI does not set speed), so posting them is a player action, not an AI one.
-- **Chosen route.** The command DLL posts `CSetGameSpeedCommand` with the chosen speed (0–4). Offered
-  only when the harness owns the clock (`clock_owner == "harness"`, no person at the keyboard — the
-  headless/campaign case). This is the already-recognised adapter action `set_game_speed` finally
-  given a faithful carrier.
-- **Faithful / invisible.** Setting speed is a player control; posting the command is the same action
-  without the keypress. **When a person is playing** (`--player-clock`), the speed is theirs and this
-  order is **not offered** — hard limit 2 and the roadmap's own reasoning. So game speed leaves the
-  cannot-do table only for runs with no human at the clock; in a play-vs-AI game it stays off.
-- **Verify.** Live (rig, headless): post speed 2, confirm the save/log date advances at that rate;
-  confirm the order is absent from the catalog when `--player-clock` is set (offline test).
+In rehearsal 8 a planning cycle, from its trigger to its orders being applied, took 30 to 247 game
+days: the model thought for 22 to 321 s per turn while the game ran at speed 4 or 5. Every plan was
+for a world one to three months gone.
+
+- **Route.** Three commands through the command DLL, each the object the game's own UI posts
+  (`clock.py`, `cmd_layouts.json`):
+  `CPauseGame(user, 0, 1)` pauses (its third argument is the command's own "only pause" field);
+  `CPauseGame(user, 0, 0)` posted *only if the game is paused* resumes (the command is a toggle, so
+  the DLL checks the pause state on the render thread at the moment it posts);
+  `CSetGameSpeedCommand(speed)`, 0 to 4, sets the speed. Every ack carries `paused=` and `speed=`
+  as they were just before the post, read the way the game reads them (`cmdmap.clock_recipe`).
+- **The hold.** `clock.ClockHold`: the game is paused when a plan job or a decision-desk question
+  starts, runs at speed 1 while its orders are delivered (the mod reads its mailbox on the hourly
+  tick, so the orders need the clock), and gets its speed back when the orders are applied. A
+  responder per country means several processes: each hold is a file in `<session>/clock/`, the
+  game resumes when the last one ends, a hold whose process died is not waited for, and a hold is
+  let go by its own watchdog after 15 minutes. A game already paused when a hold begins (the
+  game's own pause, at load or in a menu) is left paused when it ends. The record of what to put
+  back (`state.json`) is written before the command goes out, so a command whose ack is lost is
+  still undone, by the hold's end or by the responder's sweep every 30 s. `--clock-hold slow` drops to speed 1 instead of pausing;
+  `off` leaves the clock alone.
+- **The tool.** `game_clock` (status, pause for up to 600 s, resume, set_speed 1 to 5), in the plan
+  and chat tools. A pause the model asks for ends by itself: with nobody at the clock, a paused
+  game would never wake the model again.
+- **Who owns the clock.** `clock.owner_for`: **the person, whenever one plays** (`play-ai --me`),
+  and then nothing here exists in the responder process: no hold object, no tool, and `Clock`
+  refuses every call. The harness owns it in a `--no-person` session, or when whoever starts the
+  session says nobody is at the clock (`--clock harness`, a rehearsal). It also needs the DLL
+  (`--command-dll`); without it the game runs while the model decides, as before.
+- **Faithful / invisible.** Pausing and setting the speed are a player's controls; posting the
+  command is the same action without the keypress. In single player a paused game still takes
+  commands (proven with the production commands, posted and read back while paused).
+- **Proven live (rig, 2026-12-25, pid 38748).** Pause effective 139 to 154 ms after the post,
+  resume 30 to 49 ms; the date did not move over 4 s paused; speeds 1 to 5 ran at 0.50, 1.62,
+  3.24, 5.37 and 8.98 game hours per second; speed 9 was refused by the command's own check.
 
 ## The thirteen cannot-do rows
 
@@ -236,7 +258,7 @@ Front lines, offensive arrows, fallback lines, naval-invasion and paradrop plans
 | Requesting lend-lease | `CAmendIncomingLendLeaseActionCommand`, `CRequestExpeditionariesCommand` (ai) | ui / ai | **designed** — `CRequestExpeditionariesCommand` is AI-posted; the lend-lease request path needs the amend command (UI), verify. (Sending lend-lease stays the existing steer.) |
 | Declaring war without a justified goal | — | — | **not possible, by rule.** `CDiplomaticActionCommand` can post the declaration, but a player needs the war goal first; the faithful route is `justify_war_goal` then the declaration, which is what the page already says. Posting a declaration with no goal would be the cheat. Stays. |
 | Reading stability's breakdown | — | — | **not possible.** This is a *read*, not a command; no variable or trigger exposes the breakdown in 1.20 (#453). No command route changes that. Stays. |
-| Game speed | `CSetGameSpeedCommand` | ui | **designed** (option) — above; stays listed for the human-clock case |
+| Game speed | `CSetGameSpeedCommand`, `CPauseGame` | ui | **built** (#481) for a clock the harness owns — above; stays listed for the human-clock case |
 
 Plus the two the owner added beside per-army orders:
 

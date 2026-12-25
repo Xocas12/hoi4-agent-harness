@@ -83,6 +83,42 @@ factions, neighbours) comes from the start save. The briefing agent ([briefing.m
 is a separate, campaign-mode tool that writes an orientation with a model; `--brief` is a file you
 write.
 
+## The game clock
+
+When you play, the clock is yours: you set the speed and you pause, and the harness never does
+either. Nothing needs to be set for that; it is what `--me` means.
+
+A session with nobody at the clock is different. In rehearsal 8 the game ran on while a country
+thought, and a plan arrived 30 to 247 game days after what it was about. There the harness can hold
+the clock (#481):
+
+```
+hoi4-harness play-ai --no-person --ai GER,SOV --command-dll     # only LLM countries
+hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehearsal: HAI is nobody
+```
+
+- `--command-dll [PATH]` loads `llmb_cmd.dll` into the game this session starts (a built one, or
+  with no value one built for your game under the sessions folder; that needs clang). The
+  environment variable `HOI4_COMMAND_DLL` (a path, or `build`) does the same. With neither,
+  nothing here happens.
+- `--clock harness` says nobody is at the clock although `--me` names a country. It is the
+  default with `--no-person`. If you watch a `--no-person` game and want the speed buttons to
+  yourself, say `--clock player` (or set `HOI4_CLOCK_OWNER=player`): then nothing is held and the
+  countries get no clock tool.
+- `--clock-hold pause` (the default) pauses the game while a country decides and runs it at
+  speed 1 while its orders are delivered; `slow` keeps it at speed 1 throughout; `off` holds
+  nothing, and only leaves the countries their `game_clock` tool.
+
+The game goes back to the speed it had when the last country is done. A game that is already
+paused when a hold begins (the pause at load, a menu) is left paused, so an unattended game still
+has to be started once: `python scripts/cmdpost.py ... clock resume`, or a country's `game_clock`.
+Each country's `timeline.jsonl` has a `clock_hold` row for every begin, apply and end.
+
+While the game is paused the live channel answers "game paused": the mod reads its mailbox on the
+game's hourly tick. So during a paused hold a `look view=now` falls back to the newest save, and
+orders go out when the hold lets the clock run again. `--clock-hold slow` keeps live looks
+working, at the price of about half a game hour per second of thinking.
+
 ## What the AI does not control
 
 Battle plans and moving single divisions stay with the game's own AI: without typing into the

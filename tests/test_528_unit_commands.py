@@ -120,6 +120,7 @@ def test_528_a_recipe_that_fits_v2_is_still_sent_as_v2():
             continue
         values = {f: 1 for a in cmd["args"] if a["kind"] == "blob" for f in a["fields"]}
         values |= {a["name"]: 1 for a in cmd["args"] if a["kind"] == "imm"}
+        values |= {f["name"]: 1 for f in cmd.get("fields", ()) if "name" in f}   # factory mode (#481)
         message = cmdchannel.recipe_for(name, **values).pack(9)
         assert len(message) == 128 and message[:4] == b"LLM2", name
     r = Recipe(0x1000, 0x40, (1, 2, 3, 4), bytes(64))

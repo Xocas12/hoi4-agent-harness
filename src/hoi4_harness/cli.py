@@ -1068,17 +1068,24 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
+    held = _clock_setup(args, tag, person, run_dir, user, say)
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
                           session_factory=default_session_factory(args.chat_model, args.plan_model, say,
                                                                   tag=tag),
                           instructions=instructions, send_map=args.send_map,
-                          live=bool(args.live_channel), log=say, perception=perception, talk=talk)
+                          live=bool(args.live_channel), log=say, perception=perception, talk=talk,
+                          clock_hold=held.plan, clock_tool=held.tool)
+    responder.clock_sweep = held.sweep
+    if held.tool is not None:
+        held.tool._mark = responder.mark
     if talk != "normal":
         say(f"talk: {talk}")
     desk = _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tree_dir,
                             game_log, llm_tags, person, say)
+    if desk is not None:
+        desk.clock_hold = held.desk(responder.mark)
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
     responder.start_chat()
@@ -1103,6 +1110,92 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             responder.close()
             if link is not None:
                 link.stop()
+
+
+def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | None:
+    """The llmb_cmd.dll of ``--command-dll [PATH]`` (or $HOI4_COMMAND_DLL): a built one, or with
+    no path (``build``) one compiled for the installed game under the runs folder. None, with a
+    line saying why, when there is none: the session then runs without the command route."""
+    from . import cmdchannel
+
+    asked = asked or os.environ.get(cmdchannel.ENV) or None
+    if not asked:
+        return None
+    if asked != "build":
+        path = Path(asked).resolve()
+        if path.is_file():
+            return path
+        say(f"--command-dll: {path} is not a file; the command route is off for this session")
+        return None
+    dll = cmdchannel.build_dll(Path(game_dir) / "hoi4.exe", Path(runs))
+    if dll is None:
+        say("--command-dll: the DLL could not be built for this game (no clang on PATH or in "
+            "LLMB_CC, or the build failed); the command route is off for this session")
+    return dll
+
+
+def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
+    """What a responder holds the game clock with (#481): ``plan`` (the plan job's ClockHold),
+    ``desk(mark)`` (the decision desk's), ``tool`` (the model's game_clock) and ``sweep`` (lifts a
+    pause a dead holder left). Every one is None unless the harness owns the clock and the session
+    has the command DLL: with a person at the clock, no object that could touch it exists here."""
+    from types import SimpleNamespace
+
+    from . import clock as game_clock
+
+    parts = _clock_parts(args, tag, person, run_dir, user, say)
+    none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None)
+    if parts is None:
+        say("clock: no command DLL in this session; the game runs while the model decides")
+        return none
+    game, folder, _link = parts
+    if game.owner != game_clock.HARNESS:
+        say("clock: a person owns it; the harness never pauses the game or changes its speed")
+        return none
+    mode = getattr(args, "clock_hold", "pause") or "pause"
+    name = tag.lower()
+    if mode == "off":
+        say("clock: the harness's; not held (--clock-hold off)")
+        # no hold, but the tool can pause: its pause is still lifted if this process dies
+        sweeper = game_clock.ClockHold(game, f"{name}-sweep", folder, log=say)
+        return SimpleNamespace(plan=None, tool=game_clock.ClockTool(game, tag, folder, log=say),
+                               sweep=sweeper.sweep, desk=lambda mark=None: None, game=game)
+    say(f"clock: the harness's; held ({mode}) while {tag} decides")
+    plan = game_clock.ClockHold(game, f"{name}-plan", folder, mode=mode, log=say)
+    return SimpleNamespace(
+        plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep, game=game,
+        desk=lambda mark=None: game_clock.ClockHold(game, f"{name}-desk", folder, mode=mode, log=say,
+                                                    mark=mark))
+
+
+def _clock_parts(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
+    """``(clock, folder, link)`` for a responder: the game clock through the command DLL (#481).
+    None when this session has no command DLL. The clock refuses by itself when a person owns it."""
+    from . import clock as game_clock
+    from . import cmdchannel
+
+    dll = getattr(args, "command_dll", None) or os.environ.get(cmdchannel.ENV)
+    if not dll or dll == "build" or not Path(dll).is_file():
+        return None
+    try:
+        owner = game_clock.owner_for(person, getattr(args, "clock", None))
+    except ValueError as exc:
+        say(f"clock: {exc}; the clock is left alone")
+        return None
+    pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
+    live_save = getattr(args, "live_save", None)
+
+    def save() -> Path | None:
+        if live_save:
+            return Path(live_save)
+        if user is None:
+            return None
+        saves = sorted((Path(user) / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
+        return saves[-1] if saves else None
+
+    link = cmdchannel.Link(pid_files, save, Path(dll), log=say)
+    return (game_clock.Clock(link.channel, owner, game=lambda: link.pid),
+            pid_files[0].parent / "clock", link)
 
 
 def cmd_play_ai(args: argparse.Namespace) -> int:
@@ -1183,6 +1276,15 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
             briefs[head.upper()] = rest.strip()
         else:
             briefs["*"] = item.strip()
+    from . import clock as game_clock
+
+    owner = game_clock.owner_for(me or None, getattr(args, "clock", None))
+    command_dll = _command_dll(getattr(args, "command_dll", None), game_dir, runs, print)
+    if owner == game_clock.HARNESS and command_dll is not None and args.clock_hold != "off":
+        print(f"The game clock is the harness's: it is held ({args.clock_hold}) while an LLM country "
+              "decides, and the LLM countries may set the speed.")
+    elif command_dll is not None:
+        print("The game clock is yours: the harness does not pause the game or change its speed.")
     session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
                                    run_root=runs, model=args.model, instructions=told, briefs=briefs,
                                    new=args.new, spectate=args.spectate,
@@ -1191,7 +1293,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    launch_game=not args.no_launch, debrief=args.debrief,
                                    talk=getattr(args, "talk", None) or "normal",
                                    vanilla=bool(getattr(args, "vanilla", False)),
-                                   decide=decide)
+                                   decide=decide, clock_owner=owner, command_dll=command_dll,
+                                   clock_hold=args.clock_hold)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -2917,6 +3020,22 @@ def build_parser() -> argparse.ArgumentParser:
                               "(the default, #360)")
     play_ai.add_argument("--no-live-channel", dest="live_channel", action="store_false",
                          help="no live channel: a revised plan runs from the next launch")
+    play_ai.add_argument("--clock", choices=("harness", "player"), default=None,
+                     help="who owns the game clock (#481). player: the person sets the speed and "
+                          "pauses, and the harness never does (the default when a person plays). "
+                          "harness: nobody is at the clock (the default with --no-person; say it "
+                          "for a rehearsal with --me), so the game is held while an LLM country "
+                          "decides. Needs --command-dll")
+    play_ai.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "off"),
+                     default="pause",
+                     help="how a harness-owned clock is held while a country decides: pause "
+                          "(the default), slow (speed 1) or off")
+    play_ai.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
+                     metavar="PATH",
+                     help="load llmb_cmd.dll into the game this session starts (the command "
+                          "route, docs/llm-control-design.md): PATH to a built one, or no value "
+                          "to build it for the installed game (needs clang). Default: "
+                          "$HOI4_COMMAND_DLL, else off")
     play_ai.add_argument("--decide", default=None, metavar="KIND=WHO,...",
                          help="who makes each choice for the AI countries: focus, events, diplomacy, "
                               "production, prototypes = llm (the default for all five) or game_ai, "
@@ -2994,6 +3113,22 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--live-channel", dest="live_channel", action="store_true",
                        help="deliver always-rules through the live memory channel once the game "
                             "runs (Track 5); otherwise every order waits for the next launch")
+    baked.add_argument("--clock", choices=("harness", "player"), default=None,
+                     help="who owns the game clock (#481). player: the person sets the speed and "
+                          "pauses, and the harness never does (the default when a person plays). "
+                          "harness: nobody is at the clock (the default with --no-person; say it "
+                          "for a rehearsal with --me), so the game is held while an LLM country "
+                          "decides. Needs --command-dll")
+    baked.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "off"),
+                     default="pause",
+                     help="how a harness-owned clock is held while a country decides: pause "
+                          "(the default), slow (speed 1) or off")
+    baked.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
+                     metavar="PATH",
+                     help="load llmb_cmd.dll into the game this session starts (the command "
+                          "route, docs/llm-control-design.md): PATH to a built one, or no value "
+                          "to build it for the installed game (needs clang). Default: "
+                          "$HOI4_COMMAND_DLL, else off")
     baked.add_argument("--pid-file", dest="pid_files", action="append", default=[],
                        help="pids.json naming the game this run started (the live channel attaches "
                             "only to it; repeatable)")
