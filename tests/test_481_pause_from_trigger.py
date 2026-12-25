@@ -395,3 +395,119 @@ def test_481_the_desk_keeps_the_clock_between_two_questions_that_wait(tmp_path):
     assert game.paused and desk.clock_hold.holding                 # kept for the question that waits
     assert desk.step() is True
     assert not game.paused and not desk.clock_hold.holding and game.speed == 4
+
+
+# --- what a hold does before its post (rig session of 25 Dec: 200 ms at the median in the responder,
+# --- 25 to 44 ms from an idle process; a file read next to two busy threads took 140 to 250 ms) ----
+
+class Counted(FakeGame):
+    asked = 0
+
+    def signatures_matched(self):
+        self.asked += 1
+        return super().signatures_matched()
+
+
+def test_481_a_hold_asks_whether_the_dll_is_ready_once_before_its_post(tmp_path):
+    game = Counted()
+    pids = []
+    c = Clock(channel(game), clock.HARNESS, sleep=lambda s: None, game=lambda: pids.append(1) or 7)
+    c.state()
+    h = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer)
+    game.asked, before = 0, None
+
+    real_send = game.send
+
+    def send(message):
+        nonlocal before
+        if before is None:
+            before = game.asked
+        real_send(message)
+
+    game.send = send
+    assert h.begin("took Katowice")
+    # the hold's own check, and the channel's own before it sends: not a second why_not() as well
+    assert before == 2
+    h.end()
+
+
+def test_481_negative_a_stale_ready_answer_is_not_used(tmp_path, monkeypatch):
+    """The answer stands for one post, and only while it is fresh: a DLL gone in between refuses."""
+    game = FakeGame()
+    c = Clock(channel(game), clock.HARNESS, sleep=lambda s: None)
+    c.state()
+    assert c.why_not() is None
+    game.matched = False
+    c._ready()                                                     # the fresh answer, used once
+    with pytest.raises(ClockRefused):
+        c._ready()                                                 # asked again: not ready
+    game.matched = True
+    assert c.why_not() is None
+    monkeypatch.setattr(clock, "CHECK_GOOD_S", -1.0)               # too old
+    game.matched = False
+    with pytest.raises(ClockRefused):
+        c._ready()
+
+
+def test_481_the_dll_log_is_read_from_where_the_last_read_ended(tmp_path):
+    from hoi4_harness.cmdchannel import DllLog
+
+    path = tmp_path / "llmb_cmd.log"
+    path.write_text("an earlier game: ready: signatures matched; pipe llmb-cmd-7\n", encoding="utf-8")
+    log = DllLog(path, pid=7)
+    assert log.signatures_matched() is None and log.recipe_version() == 2      # the old line is not ours
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("llmb_cmd recipe v3 (pid 7)\nready: signatures matched; pipe llmb-cmd-7")   # no newline yet
+    assert log.signatures_matched() is True and log.recipe_version() == 3
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("\n" + "LLMB|v5|dll|ack|seq=1|posted=1\n" * 5000)
+    assert log.signatures_matched() is True
+    size = path.stat().st_size
+    assert log._scanned == size                                    # all of it judged, once
+    reads = []
+    real_open = open
+
+    def counting_open(file, *a, **kw):
+        fh = real_open(file, *a, **kw)
+        real_read = fh.read
+        fh.read = lambda *x: reads.append(len(out := real_read(*x))) or out
+        return fh
+
+    import builtins
+
+    builtins.open = counting_open
+    try:
+        assert log.signatures_matched() is True and log.recipe_version() == 3
+    finally:
+        builtins.open = real_open
+    assert reads == [0, 0]                                         # nothing new: nothing read
+    # the verdicts still follow the log: another copy standing down changes nothing, a refusal does
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("already loaded (pid 7)\n")
+    assert log.signatures_matched() is True
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("signatures did not match; doing nothing (pid 7)\n")
+    assert log.signatures_matched() is False
+    assert DllLog(tmp_path / "none.log", pid=7).signatures_matched() is None
+
+
+def test_481_a_process_that_pauses_switches_threads_quickly():
+    import sys
+
+    was = sys.getswitchinterval()
+    try:
+        sys.setswitchinterval(0.005)
+        assert clock.quick_threads() == pytest.approx(clock.SWITCH_S)
+        sys.setswitchinterval(0.0001)
+        assert clock.quick_threads() == pytest.approx(0.0001)      # never lengthened
+    finally:
+        sys.setswitchinterval(was)
+
+
+def test_481_the_begin_row_says_what_came_before_the_post(tmp_path):
+    marks = []
+    game = FramedGame()
+    h = primed(game, tmp_path, mark=lambda kind, **f: marks.append(f))
+    assert h.begin("took Katowice")
+    assert 0 <= marks[0]["pre_ms"] <= marks[0]["post_ms"] <= marks[0]["held_ms"]
+    h.end()

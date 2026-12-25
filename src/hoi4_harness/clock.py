@@ -45,6 +45,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -63,6 +64,13 @@ MODES = (PAUSE, SLOW)
 MAX_HOLD_S = 900.0
 #: An early hold (``begin(early=True)``) that no decision took over within this is let go.
 EARLY_S = 60.0
+#: How long a "the clock can be used" answer stands for the one post that follows it.
+CHECK_GOOD_S = 0.1
+#: The interpreter's thread switch interval in a process that holds the clock by pausing. With
+#: the default (5 ms) a thread that comes back from a file read waits behind every thread that
+#: computes: one read took 140 to 250 ms next to two busy threads, 1 to 3 ms at this interval
+#: (measured; #481). A hold's begin makes about fifteen such reads and writes before its post.
+SWITCH_S = 0.0005
 PAUSE_COMMAND, SPEED_COMMAND = "CPauseGame", "CSetGameSpeedCommand"
 NOT_OURS = "a person owns the game clock: the harness does not pause it or change its speed"
 
@@ -70,6 +78,13 @@ NOT_OURS = "a person owns the game clock: the harness does not pause it or chang
 #: The older switch for "the clock is mine" (config.clock_owner): ``player`` here wins over the
 #: session's default, never over an explicit ``--clock``.
 OWNER_ENV = "HOI4_CLOCK_OWNER"
+
+
+def quick_threads() -> float:
+    """Shorten the thread switch interval to SWITCH_S (never lengthen it); the interval in force."""
+    if sys.getswitchinterval() > SWITCH_S:
+        sys.setswitchinterval(SWITCH_S)
+    return sys.getswitchinterval()
 
 
 def owner_for(person: str | None, asked: str | None = None, env=None) -> str:
@@ -123,6 +138,7 @@ class Clock:
         #: cannot, and ignores the only-if flags too: nothing is posted through it unread.
         self.reports = False
         self._reports_game = None
+        self._checked = None
 
     # --- whether ------------------------------------------------------------------------------
 
@@ -137,6 +153,7 @@ class Clock:
 
     def why_not(self) -> str | None:
         """Why the clock cannot be used now; None when it can."""
+        self._checked = None
         if self.owner != HARNESS:
             return NOT_OURS
         channel = self.channel()
@@ -153,10 +170,18 @@ class Clock:
         for name in (PAUSE_COMMAND, SPEED_COMMAND):
             if not self.allow_static and not cmdchannel.confirmed(name, layouts=lay):
                 return f"{name}'s layout is not confirmed for this game build"
+        self._checked = (channel, time.monotonic())
         return None
 
     def _ready(self):
+        # A hold asks why_not() and then posts: the post takes that answer when it is not
+        # CHECK_GOOD_S old, once, instead of reading the pid file and the DLL's log again
+        # (each read is a wait for the interpreter while another thread computes: #481).
+        checked, self._checked = self._checked, None
+        if checked is not None and time.monotonic() - checked[1] <= CHECK_GOOD_S:
+            return checked[0]
         why = self.why_not()
+        self._checked = None
         if why:
             raise ClockRefused(why)
         return self.channel()
@@ -440,7 +465,7 @@ class ClockHold:
                 return True
             if self.clock.why_not():
                 return False
-            post_ms = None
+            pre_ms = post_ms = None
             try:
                 with self._locked():
                     others = self._others()
@@ -456,6 +481,7 @@ class ClockHold:
                         if not shared.get("ours"):
                             self._save_shared({"ours": True, "speed": None, "mode": self.mode,
                                                "game": self.clock.game_id()})
+                        pre_ms = round((self._mono() - entered) * 1000)
                         state, _ = self.clock.pause_now()
                         post_ms = round((self._mono() - entered) * 1000)
                     else:
@@ -489,7 +515,7 @@ class ClockHold:
                          "the game was already paused; left as it is")
                       + (f" ({why})" if why else ""))
             timing = {} if post_ms is None else {
-                "post_ms": post_ms, "held_ms": round((self._mono() - entered) * 1000)}
+                "pre_ms": pre_ms, "post_ms": post_ms, "held_ms": round((self._mono() - entered) * 1000)}
             self._mark("clock_hold", step="begin", ours=ours, mode=self.mode, was=state.text(),
                        why=why[:160], early=bool(early), **timing)
             return True
