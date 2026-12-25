@@ -19,6 +19,7 @@ MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
 def nonce(text: str) -> str:
     # ran_body sets ok=1 right before each click marker (inside the order's own guard)
     text = text.replace(f"set_variable = {{ llmb_mb_ok = {mb_ops.OK_RAN} }} log", "log")
+    text = text.replace(f"{mb_ops.ok_call(mb_ops.OK_RAN)} log", "log")      # the op files' form (#438)
     return re.sub(r"\|click\|\w+", "|click|N", text)
 
 
@@ -91,7 +92,7 @@ def test_every_leaf_is_the_compiled_order_body():
         assert text.count(f'"SOV {op.order} ') == combos, op.name
     # the law costs 150 political power: guarded, ok=2 otherwise
     assert "if = { limit = { has_political_power > 150 }" in text
-    assert "set_variable = { llmb_mb_ok = 2 }" in text
+    assert "llmb_r2 = yes" in text                     # set_variable = { llmb_mb_ok = 2 } (#438)
     # construction loops its count instead of a leaf per count
     assert "for_loop_effect = { end = llmb_mb_a2 value = llmb_mb_i" in text
     assert re.search(r'"SOV queue_construction \{"building": "civilian_factory", "count": 1, '
@@ -246,7 +247,7 @@ def test_real_install_leaf_bodies_equal_the_baked_compile():
     # every click marker of the real bodies sits inside the order's own guard, with ok=1 set
     # right before it; the leaf starts at ok=2 (#F4: refused orders acked ok=1 before)
     markers = len(re.findall(r'log = "LLMB\|v5\|click\|', text))
-    assert markers and text.count('llmb_mb_ok = 1 } log = "LLMB|v5|click|') == markers
+    assert markers and text.count('llmb_r1 = yes log = "LLMB|v5|click|') == markers
     checker = mod_docs.check(MOD, extra=[("common/scripted_effects/llm_bridge_mb_ops_SOV.txt", text)],
                              also_defined=mod_docs.playset_defined(INSTALL))
     assert checker.missing == [], checker.missing[:5]

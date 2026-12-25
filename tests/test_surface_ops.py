@@ -90,7 +90,7 @@ def test_428_the_op_leaf_is_one_call_per_country_and_ok_0_until_the_tree_matches
     text = mb_ops.dispatch_text("FIN", [op], mb_ops.Tables(tags=("FIN", "GER", "SWE")))
     assert "llmb_sf_press_FIN = yes" in text and text.count("llmb_sf_press_FIN") == 1
     # ran_body sets 1, the leaf puts back 0 (unknown): the press tree sets 2 or 1 itself
-    assert re.search(r"llmb_mb_ok = 1 \}\s+set_variable = \{ llmb_mb_ok = 0 \}\s+llmb_sf_press_FIN = yes",
+    assert re.search(r"llmb_r1 = yes\s+set_variable = \{ llmb_mb_ok = 0 \}\s+llmb_sf_press_FIN = yes",
                      text)
 
 

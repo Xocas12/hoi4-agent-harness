@@ -110,7 +110,8 @@ class PeaceVM(ScriptVM):
 def _vm(index=None, tag: str = "GER") -> tuple[PeaceVM, mb_ops.Tables]:
     index = index or _index()
     tables = mb_ops.with_op_tables(mb_ops.Tables(), _ops())
-    texts = [mb_ops.dispatch_text(tag, _ops(), tables), peace.effects_file(tag, index)]
+    texts = [mb_ops.dispatch_text(tag, _ops(), tables), peace.effects_file(tag, index),
+             mb_ops.dispatch_tags_text([tag])]          # defines llmb_r1 / llmb_r2 (#438)
     vm = PeaceVM(FakeMemory(seed=3, heap_size=4 << 20, noise_regions=0), texts)
     for t in TAGS:
         vm.countries[t] = Country(t)
