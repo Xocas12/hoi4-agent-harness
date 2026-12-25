@@ -187,7 +187,7 @@ def _mss_pixel(x: int, y: int) -> tuple[int, int, int]:  # pragma: no cover - ne
     try:
         import mss
     except ImportError as exc:
-        raise RuntimeError("pip install 'hoi4-agent-harness[input]' for the event probe") from exc
+        raise RuntimeError("pip install 'hoi4-agent-harness[screen]' for the event probe") from exc
     with mss.mss() as sct:
         shot = sct.grab({"left": x, "top": y, "width": 1, "height": 1})
         return tuple(shot.pixel(0, 0))[:3]

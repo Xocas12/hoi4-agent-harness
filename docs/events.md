@@ -1,5 +1,10 @@
 # Events: reading the window and choosing an option
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 An event pops up for the player and the option chosen changes politics, focus and wars. In an
 independent campaign (`--control llm`, the LLM holds the keyboard and mouse) nothing answered
 events before this, except a blind click on "option 1" (`adapters/event_windows.py`). This page is
