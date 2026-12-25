@@ -24,11 +24,12 @@ def _roadmap_rows() -> list[str]:
 def test_465_every_roadmap_row_is_on_the_page_with_a_reason():
     rows = _roadmap_rows()
     assert len(rows) >= 13
+    assert set(rows) == {action for action, _ in tools.NOT_FAITHFUL}
     text = tools.cannot_do_text()
     for action in rows:
         line = next((ln for ln in text.splitlines() if ln.startswith(f"- {action}: ")), None)
         assert line is not None, f"roadmap row missing from cannot_do.md: {action!r}"
-        assert len(line) - len(action) > 15, f"no reason given for {action!r}"
+        assert len(line) - len(f"- {action}: ") >= 15, f"no reason given for {action!r}"
 
 
 #: The plain words of each STEER_ACTIONS kind, as the page would put them if it listed one.
