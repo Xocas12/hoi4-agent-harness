@@ -205,3 +205,27 @@ def test_578_every_name_the_desk_and_the_schema_offer_encodes_into_prod_families
         op, numbers = mb_ops.encode_installed(name, args, tables, table)
         assert op == mb_ops.OP_PROD_TARGET and numbers[1] == 7, said
         assert tables.value("prod.families", numbers[0]) in families, said
+
+
+def test_578_a_mix_entry_with_an_unreadable_count_is_left_standing(index, tmp_path):
+    delivered: list[dict] = []
+
+    def deliver(order):
+        delivered.append(order)
+        return SimpleNamespace(channel="live", ok=True, text="ok")
+
+    desk, _asked = _desk(tmp_path, index, [{"mix": {"medium_tank": "12 factories",
+                                                    "infantry_equipment": 10}}], deliver)
+    desk.mix = {"medium_tank_chassis": 12}
+    _ask(desk)
+    assert delivered == [{"name": "production_target", "arguments": {
+        "equipment": "infantry_equipment", "factories": 10}}]
+    assert desk.mix == {"medium_tank_chassis": 12, "infantry_equipment": 10}
+
+
+def test_578_the_desk_listens_to_the_delivery_for_queued_orders():
+    import inspect
+
+    from hoi4_harness import cli
+
+    assert "listeners.append(desk.settled)" in inspect.getsource(cli)

@@ -1015,12 +1015,14 @@ class Desk:
 
     def _ask_production(self) -> None:
         screen = self._look("production")
+        with self._lock:
+            standing = dict(self.mix)       # Desk.settled changes it from the queue's thread
         if screen is not None:
             # what the lines are now, against the mix standing: the live test's evidence
-            self.record("production", "screen", mix=dict(self.mix),
+            self.record("production", "screen", mix=standing,
                         lines=_cut(json.dumps((screen or {}).get("lines") if isinstance(screen, dict)
                                               else screen, default=str), 3000))
-        mix = json.dumps(self.mix) if self.mix else "none yet"
+        mix = json.dumps(standing) if standing else "none yet"
         names = self._production_names()
         with self._lock:
             unsent, self.unsent = dict(self.unsent), {}
@@ -1044,26 +1046,29 @@ class Desk:
             if not isinstance(table, dict):
                 raise DecisionError("no mix")
             orders, named = [], set()
+            with self._lock:
+                standing = dict(self.mix)   # Desk.settled changes it from the queue's thread
             for said, factories in table.items():
+                # the family the order sets, or refused here with the names that work (#578)
+                equipment, refused = self._production_family(str(said))
+                if refused is None:
+                    named.add(equipment)    # named with an unreadable count: left standing
                 try:
                     n = int(factories)
                 except (TypeError, ValueError):
                     continue
-                # the family the order sets, or refused here with the names that work (#578)
-                equipment, refused = self._production_family(str(said))
                 if refused is not None:
                     self.record("production", "refused", equipment=str(said), why=refused)
                     with self._lock:
                         self.unsent[str(said)] = f"refused: {refused}"
                     continue
-                named.add(equipment)
-                if n < 0 or self.mix.get(equipment, 0) == n:
+                if n < 0 or standing.get(equipment, 0) == n:
                     continue
                 args = ({"equipment": equipment, "clear": True} if n == 0
                         else {"equipment": equipment, "factories": n})
                 orders.append(("production", {"name": "production_target", "arguments": args},
                                f"{equipment}: {n}", (equipment, n)))
-            for equipment in [e for e in self.mix if e not in named]:
+            for equipment in [e for e in standing if e not in named]:
                 orders.append(("production", {"name": "production_target", "arguments": {
                     "equipment": equipment, "clear": True}}, f"{equipment}: dropped", (equipment, 0)))
             return orders
@@ -1304,10 +1309,11 @@ class Desk:
             self.diplo[(target, action)] = said
         elif kind == "production":
             equipment, n = value
-            if n:
-                self.mix[equipment] = n
-            else:
-                self.mix.pop(equipment, None)
+            with self._lock:
+                if n:
+                    self.mix[equipment] = n
+                else:
+                    self.mix.pop(equipment, None)
         elif kind == "prototypes":
             self.prototype_answered.add(value)
 
