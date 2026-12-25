@@ -74,8 +74,8 @@ def test_402_the_live_entries_come_from_the_ops_not_a_hand_list(fresh_routes):
 def test_402_domain_modules_are_discovered_from_live_ops(tmp_path):
     # The wave-0 modules, plus whatever later waves add (each defines LIVE_OPS; sorted).
     found = mb_ops.domain_modules()
-    assert {"air_navy", "espionage", "faction_detail", "front_orders", "mio", "projects_raids",
-            "diplo_live", "steer_patch", "surface_ops",
+    assert {"air_navy", "espionage", "faction_detail", "front_orders", "mio", "politics_live",
+            "projects_raids", "diplo_live", "steer_patch", "surface_ops",
             "surface_probe"} <= set(found) and list(found) == sorted(found)
     assert mb_ops.DOMAIN_MODULES == mb_ops.domain_modules()
     (tmp_path / "zz_new.py").write_text("X = 1\nLIVE_OPS = []\n", encoding="utf-8")
@@ -96,11 +96,11 @@ def test_402_a_new_module_with_live_ops_makes_its_kind_live_untouched(monkeypatc
     assert live_routes.is_live("zz_new_kind")
     # a kind in the hand list goes live the same way: the derived route wins
     module.LIVE_OPS.append(mb_ops.LiveOp("zz_adv", {"level": {"type": "string", "enum": ["a"]}},
-                                         lambda tag, args: "log = y", order="hire_advisor"))
+                                         lambda tag, args: "log = y", order="design_equipment"))
     live_routes.refresh()
-    assert live_routes.route("hire_advisor") == live_routes.Live(f"{name}.zz_adv")
+    assert live_routes.route("design_equipment") == live_routes.Live(f"{name}.zz_adv")
     # and mb_ops.order_to_op follows it
-    op, _args = mb_ops.order_to_op({"name": "hire_advisor", "arguments": {"level": "a"}})
+    op, _args = mb_ops.order_to_op({"name": "design_equipment", "arguments": {"level": "a"}})
     assert op == f"{name}.zz_adv"
 
 

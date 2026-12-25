@@ -36,14 +36,27 @@ game's own, so installing the copies changes nothing until the model posts a wan
 there because some weights start at or below zero (vanilla abilities use `factor = -1`), which
 a factor alone would never raise.
 
-Missing blocks: an entry without its weight block is listed with `steerable = False` and is not
-gated, for every kind. The game's weight without the block is documented nowhere in the install,
-and the copies serve every country, so adding a block could change the unsteered game for all of
-them. focus_steer and event_steer assume a missing block weighs 1, but they add one only where a
-plan steers. On vanilla 1.20 this refuses 3,645 focuses, 5,450 event options, 1,164 decisions
-and 7 abilities. `KindSpec.add_missing` (off everywhere) turns the added block on for one kind;
-turn it on only after a live test shows the AI's choices in such events and trees are unchanged
-with the block (test 8 below).
+Missing blocks (#451): a focus without `ai_will_do` and an event option without `ai_chance` get
+one, at the end of the entry, that weighs the game's default while no want is set:
+
+```
+ai_will_do = { factor = 1 <the gate> }      # a focus
+ai_chance = { factor = 1 <the gate> }       # an event option
+```
+
+1 is inferred, not documented for focuses or events: the install documents a default of 1 for the
+same two blocks only where special projects use them (`steer_patch.DEFAULT_WEIGHT`, sources
+below). Until live test 8 passes this is the one unverified assumption the unsteered game rests on. With the variable unset every gate modifier is off, so the weight is 1, as it was without
+the block, and the game's own AI chooses as before for every country; a want moves it as on any
+other row (`more` 110, `only` 110000). `KindSpec.add_missing` is on for `focus` and `event` and off
+for the other kinds, where an entry without its block is still listed with `steerable = False`
+and not gated (vanilla 1.20: 1,164 decisions, 7 abilities). The flag is global, so the live
+install (`baked._install_steer`, `event_steer.compose`), the plan copies (`focus_steer.compose`,
+`event_steer.mod_files`) and every mod of the playset number and patch the same rows. Before
+#451 this refused 3,645 focuses (GER: 326 of 438) and 5,450 event options.
+
+A single-value block (`ai_will_do = 5`) is still refused for every kind; vanilla 1.20 has none
+among focuses and event options.
 
 ## Sources checked in the 1.20 install (`documentation/*.md`, `common/**/_documentation.md`)
 
@@ -63,6 +76,14 @@ with the block (test 8 below).
 - Peace AI (2d): common/peace_conference/ai_peace/_documentation.md: `ROOT` is the negotiator;
   "You might have to use e.g. `ROOT.FROM` to access the variable from inside another scope".
   steer_patch does not patch peace desires; 2d writes its own and may read the same variables.
+- The default weight of a missing block. No documentation file covers national focuses or
+  events. The install documents the default where it describes these blocks elsewhere, both 1:
+  common/special_projects/special_projects_documentation.md:322, of an option's `ai_chance`:
+  "OPTIONAL - AI weights - defaults to 1"; common/special_projects/projects/documentation.md:143,
+  of a project's `ai_will_do`: "Default value is 1" (line 145: "For documentation, see examples
+  of ai_will_do throughout the content", the same block as a focus's). common/defines/00_defines.lua
+  has no weight default for focuses or event options. UNVERIFIED in a running game for focuses
+  and events (live test 8).
 - Overrides: the game replaces a file by its path (`Playset.layered`), and two definitions of one
   focus, event or decision id are an error, so a patched file must be a whole copy at the same
   path. `replace_path` in a mod's descriptor is honoured by `industry_files.source_files`.
@@ -84,7 +105,7 @@ class Item:
     parent: str = ""   # tree id / "shared" / "joint" | event id | category | palette | ability type
     name: str = ""     # event option name
     steerable: bool = True
-    why: str = ""      # why not steerable
+    why: str = ""      # why not steerable (focus/event: only a single-value block, since #451)
     variable: str      # property: "llmb_w_<kind>_<row>"
 
 class Catalog:          # build(index) -> Catalog, cached per index
@@ -177,9 +198,9 @@ makes its kind live it adds that kind to the op's `routes` (one line in `_live_o
   the next order clears or re-posts each. `only` for the whole path, not `much_more` for the
   later focuses: an older plan path's flags (+1000) outweighed `much_more` (review of #439). Two
   path focuses open at once are then picked by the game's own weights. A `goal` is expanded
-  after the named focuses, which close what they exclude. A focus with no `ai_will_do`
-  in the game's files has no row (GER: 326 of 438); the reply names it and the game's AI weighs it
-  alone. A path with no weighable focus falls back to the plan (its old wants are cleared first).
+  after the named focuses, which close what they exclude. Every focus has a row since #451
+  (GER: 438 of 438; 112 before); a focus with no row (a single-value `ai_will_do`, an unread file,
+  a playset changed since the launch) is named in the reply and the game's AI weighs it alone. A path with no weighable focus falls back to the plan (its old wants are cleared first).
 - **What it does not do.** The plan's flags (`llmb_focus_*`, set at launch) stay set in the
   game; a live path still wins (`only` is x10000 after the plan's +1000 add and x0.05), but the
   flags are not cleared live.
@@ -192,22 +213,25 @@ save, and GER's next focus is on the path; a second order with another path clea
 variables (0 in the next save) and the AI follows the new one; `avoid` on the focus the AI is
 about to pick moves it to another.
 
-## Size and load time (vanilla 1.20, measured 2026-12-24)
+## Size and load time (vanilla 1.20, measured 2026-12-24; with #451's added blocks 2026-12-25)
 
-| | |
-|---|---|
-| entries | 27,237, of which 16,971 steerable: focuses 11,184 (7,539), event options 11,720 (6,270), decisions 4,297 (3,133), continuous focuses 14 (14), abilities 22 (15), diplomatic actions 0 |
-| scan of the playset (`build`) | 8-28 s, once per process |
-| GER's table | 3,925 rows: 112 focuses (of the 438 in its tree; the rest have no `ai_will_do`), 3,447 options, 337 decisions, 14 continuous, 15 abilities |
-| GER's copies | 122 files (97 event files, 18 decision files, 5 ability files, 1 focus file, the continuous palette): 10.28 MB of originals, 12.82 MB copied (+2.53 MB) |
-| seven majors' copies | 146 files: 13.69 MB of originals, 16.89 MB copied (+3.20 MB) |
-| `llmb_steer_want.txt` | 2.53 MB (every steerable row of the playset; the same file for every country) |
-| GER's op file | unchanged (11.80 MB); the want op is one leaf |
+| | before #451 | with the added blocks (#451) |
+|---|---|---|
+| steerable entries (of 27,237) | 16,971: focuses 7,539 of 11,184, event options 6,270 of 11,720, decisions 3,133 of 4,297, continuous 14 of 14, abilities 15 of 22, diplomatic actions 0 | 26,066: focuses 11,184, event options 11,720; the rest unchanged |
+| scan of the playset (`build`) | 8-28 s, once per process | the same |
+| GER's table | 3,925 rows: 112 focuses (of the 438 in its tree), 3,447 options, 337 decisions, 14 continuous, 15 abilities | 7,421 rows: 438 focuses, 6,617 options, the rest unchanged |
+| GER's copies (`generate_files`) | 122 files: 10.28 MB of originals, 12.82 MB copied (+2.53 MB); the focus file 0.85 to 0.89 MB, 97 event files 7.46 to 9.62 MB | 149 files: 10.98 MB of originals, 15.72 MB copied (+4.74 MB); the focus file 0.85 to 1.01 MB, 124 event files 8.16 to 12.39 MB |
+| event_steer's composed event copies (every event file, GER) | 127 files: 8.17 MB of originals, 13.40 MB copied | 15.98 MB copied (+2.58 MB on before) |
+| seven majors' copies | 146 files: 13.69 MB of originals, 16.89 MB copied (+3.20 MB) | 170 files: 14.73 MB of originals, 20.32 MB copied (+5.59 MB) |
+| `llmb_steer_want.txt` | 2.53 MB (every steerable row of the playset; the same file for every country) | 3.99 MB |
+| GER's op file (`install_live_for`, steer_patch installed) | 11,999,817 bytes; the want op is one leaf (55 bytes) | 11,999,817 bytes: unchanged |
 
-The copies replace the originals, so the game parses about 2.5-3.2 MB more of these files plus
-the 2.5 MB dispatch at load: a few percent of a vanilla load. The event files dominate (generic
-events name no country, so every country's table offers them). Each gated entry costs about
-300 bytes.
+The copies replace the originals, so the game parses about 4.7-5.6 MB more of these files plus
+the 4 MB dispatch at load (was 2.5-3.2 MB plus 2.5 MB). The event files dominate (generic events
+name no country, so every country's table offers them). Each gated entry costs about 300 bytes,
+an added block about 20 more. The per-country op file is not touched: the want op's leaf calls
+the shared dispatch and carries the row unbranched. It is 183 bytes under its 12 MB budget, so
+anything that ever adds to the want leaf must be measured first.
 
 ## What a live test must prove
 
@@ -225,6 +249,7 @@ events name no country, so every country's table offers them). Each gated entry 
 6. An ability gated through `FROM`: error.log has no "Invalid scope" line from
    common/abilities and `only` makes the AI use the ability when its `allowed` holds.
 7. The non-LLM countries play as before (their variables are never set).
-8. Before `add_missing` is turned on for focuses or events: an event with no `ai_chance` on any
+8. With `add_missing` on for focuses and events (#451): an event with no `ai_chance` on any
    option, and a focus tree whose focuses have no `ai_will_do`, are answered and taken the same
-   with and without `ai_chance = { factor = 1 }` / `ai_will_do = { base = 1 }` added.
+   with and without the added `ai_chance = { factor = 1 ... }` / `ai_will_do = { factor = 1 ... }`
+   (the gate unset), and `only` on such a focus or option makes the AI take it.

@@ -144,6 +144,13 @@ class Country:
     wars: set[str] = field(default_factory=set)
     focuses: set[str] = field(default_factory=set)
     controls: set[int] = field(default_factory=set)
+    #: Politics (#416): ideas held (an advisor's idea token while hired), doctrines, experience,
+    #: the advisors hired (their idea tokens) and the default occupation law.
+    ideas: set[str] = field(default_factory=set)
+    doctrines: set[str] = field(default_factory=set)
+    xp: dict[str, float] = field(default_factory=lambda: {"army": 0.0, "navy": 0.0, "air": 0.0})
+    advisors: set[str] = field(default_factory=set)
+    occupation_law: str = ""
 
 
 class ScriptVM:
@@ -342,6 +349,23 @@ class ScriptVM:
         if key == "add_political_power":
             country.pp += float(value)
             return
+        if key in ("army_experience", "navy_experience", "air_experience"):
+            country.xp[key.split("_")[0]] += float(value)
+            return
+        if key in ("set_grand_doctrine", "set_sub_doctrine"):
+            country.doctrines.add(str(value))
+            return
+        if key == "activate_advisor":                 # the role's idea token
+            country.advisors.add(str(value))
+            country.ideas.add(str(value))
+            return
+        if key == "deactivate_advisor":
+            country.advisors.discard(str(value))
+            country.ideas.discard(str(value))
+            return
+        if key == "set_occupation_law" and isinstance(value, str):
+            country.occupation_law = value
+            return
         if op == "=" and value == "yes" and key in self.effects:
             self._call(country, key)
             return
@@ -399,6 +423,18 @@ class ScriptVM:
             return int(value) in country.controls
         if key == "country_exists":
             return str(value) in self.countries
+        if key == "has_idea":
+            return str(value) in country.ideas
+        if key == "has_doctrine":
+            return str(value) in country.doctrines
+        if key in ("has_army_experience", "has_navy_experience", "has_air_experience"):
+            held = country.xp[key.split("_")[1]]
+            return {">": held > float(value), "<": held < float(value)}[op]
+        if key == "original_tag":
+            return country.tag == value
+        if key == "count_triggers":
+            amount = next(int(v) for k, _o, v in value if k == "amount")
+            return sum(self._trigger(country, k, o, v) for k, o, v in value if k != "amount") >= amount
         if key == "llm_bridge_is_harness":
             return (not country.is_ai) or "llmb_harness" in country.flags
         if key in self.triggers and value == "yes":

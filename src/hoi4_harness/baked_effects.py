@@ -139,8 +139,21 @@ def _top_blocks(text: str) -> dict[str, str]:
     return out
 
 
+#: index id -> its doctrines: read once per playset (the live set_doctrine op compiles every
+#: doctrine of a country at install, #416).
+_DOCTRINES: dict[int, tuple[object, dict[str, dict]]] = {}
+
+
 def doctrines(index) -> dict[str, dict]:
-    """Doctrine id -> {kind, cost, xp, available}: grand doctrines and subdoctrines."""
+    """Doctrine id -> {kind, cost, xp, available, visible, folder, tracks, xor}: grand doctrines
+    and subdoctrines. ``tracks``: a grand doctrine's (the tracks it opens) or a subdoctrine's
+    (the tracks it may sit in); ``folder``: a grand doctrine's (a subdoctrine's is its grand
+    doctrines'); ``available``/``visible``: the blocks inline ("" when absent)."""
+    held = _DOCTRINES.get(id(index))
+    if held is not None and held[0] is index:
+        return held[1]
+    from .modcontext import script as S
+
     found: dict[str, dict] = {}
     for kind, folder in (("grand", "common/doctrines/grand_doctrines"),
                          ("sub", "common/doctrines/subdoctrines")):
@@ -151,28 +164,72 @@ def doctrines(index) -> dict[str, dict]:
                 text = path.read_text(encoding="utf-8-sig", errors="replace")
             except OSError:
                 continue
-            for ident, body in _top_blocks(text).items():
-                cost = re.search(r"\bxp_cost\s*=\s*([\d.]+)", body)
-                xp = re.search(r"\bxp_type\s*=\s*(army|navy|air)", body)
-                if not cost or not xp:
+            for ident, _op, body in S.parse(text):
+                if not ident or not isinstance(body, list):
                     continue
-                available = _inner(body, "available")
-                found[ident] = {"kind": kind, "cost": float(cost.group(1)), "xp": xp.group(1),
-                                "available": available}
+                cost, xp = S.number(S.text(body, "xp_cost")), S.text(body, "xp_type")
+                if cost is None or xp not in ("army", "navy", "air"):
+                    continue
+                track = S.get(body, "tracks" if kind == "grand" else "track")
+                tracks = S.bare(track) if isinstance(track, list) else ([track] if track else [])
+                found[ident] = {"kind": kind, "cost": float(cost), "xp": xp,
+                                "available": S.inline(S.block(body, "available") or []),
+                                "visible": S.inline(S.block(body, "visible") or []),
+                                "folder": S.text(body, "folder") or "",
+                                "tracks": tracks, "xor": S.bare(S.block(body, "xor") or [])}
+    _DOCTRINES[id(index)] = (index, found)
     return found
 
 
-def _inner(body: str, key: str) -> str:
-    from .focus_steer import _close
+def doctrine_folders(index) -> dict[str, str]:
+    """Folder id -> its ``allowed`` block inline (common/doctrines/folders)."""
+    from .modcontext import script as S
 
-    match = re.search(rf"\b{key}\s*=\s*\{{", body)
-    if not match:
-        return ""
-    open_at = match.end() - 1
-    try:
-        return " ".join(body[open_at + 1:_close(body, open_at)].split())
-    except (IndexError, ValueError):
-        return ""
+    out: dict[str, str] = {}
+    for path in _files(index, "common/doctrines/folders"):
+        if path.name.startswith("_"):
+            continue
+        try:
+            nodes = S.parse(path.read_text(encoding="utf-8-sig", errors="replace"))
+        except OSError:
+            continue
+        for ident, _op, body in nodes:
+            if ident and isinstance(body, list):
+                out[ident] = S.inline(S.block(body, "allowed") or [])
+    return out
+
+
+def doctrine_guard(ident: str, known: dict[str, dict], folders: dict[str, str] | None = None) -> str:
+    """The officer corps screen's conditions for taking ``ident`` (a ``limit`` body), or
+    OrderError when no screen would offer it: not held already; the experience its ``xp_cost``
+    names (cost reductions are not applied: never cheaper than the screen); its ``visible`` and
+    ``available`` blocks; its folder's ``allowed``; for a subdoctrine, a grand doctrine held that
+    opens one of its tracks, and none of its ``xor`` set held. A held xor doctrine refuses even a
+    replacement on the same track the screen allows: set_sub_doctrine picks the track itself."""
+    d = known[ident]
+    cost = d["cost"]
+    parts = [f"NOT = {{ has_doctrine = {ident} }}", f"has_{d['xp']}_experience > {cost - 0.01:g}"]
+    for key in ("visible", "available"):
+        if d.get(key) and d[key] != "always = yes":
+            parts.append(d[key])
+    folder_names = {d.get("folder")} if d["kind"] == "grand" else set()
+    if d["kind"] == "sub":
+        tracks = set(d.get("tracks") or ())
+        opens = sorted(g for g, v in known.items()
+                       if v["kind"] == "grand" and tracks & set(v.get("tracks") or ()))
+        if tracks and not opens:
+            raise OrderError(f"no grand doctrine opens a track of {ident} ({', '.join(sorted(tracks))})")
+        if opens:
+            parts.append("OR = { " + " ".join(f"has_doctrine = {g}" for g in opens) + " }")
+            folder_names = {known[g].get("folder") for g in opens}
+        for other in d.get("xor") or ():
+            if _ID.match(other):
+                parts.append(f"NOT = {{ has_doctrine = {other} }}")
+    for name in sorted(n for n in folder_names if n):
+        allowed = (folders or {}).get(name)
+        if allowed and allowed != "always = yes" and len(folder_names) == 1:
+            parts.append(allowed)
+    return " ".join(parts)
 
 
 def faction_goals(index) -> set[str]:
@@ -254,8 +311,9 @@ def compile_order(name: str, args: dict, tag: str, index=None) -> list[str]:
         d = known[ident]
         effect = "set_grand_doctrine" if d["kind"] == "grand" else "set_sub_doctrine"
         cost = d["cost"]
-        limit = (f"NOT = {{ has_doctrine = {ident} }} has_{d['xp']}_experience > {cost - 0.01:g}"
-                 + (f" {d['available']}" if d["available"] and d["available"] != "always = yes" else ""))
+        # set_grand_doctrine / set_sub_doctrine / <xp>_experience: effects_documentation.md;
+        # has_doctrine / has_<xp>_experience: triggers_documentation.md
+        limit = doctrine_guard(ident, known, doctrine_folders(index))
         return guarded(limit, f"{effect} = {ident} {d['xp']}_experience = -{cost:g}")
     if name == "add_faction_goal":
         goal = str(args.get("goal") or "")

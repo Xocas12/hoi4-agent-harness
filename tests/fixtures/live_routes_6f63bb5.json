@@ -255,16 +255,16 @@
    "faction_detail.faction_initiative_priority"
   ],
   "fire_advisor": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "politics_live.fire_advisor"
   ],
   "grant_license": [
    "Live",
    "diplo_live.grant_license"
   ],
   "hire_advisor": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "politics_live.hire_advisor"
   ],
   "invasion_sea_control": [
    "Live",
@@ -355,8 +355,8 @@
    "ai_posture"
   ],
   "set_doctrine": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "politics_live.set_doctrine"
   ],
   "set_faction_rule": [
    "Live",
@@ -371,8 +371,8 @@
    "front_order"
   ],
   "set_occupation_law": [
-   "Hidden",
-   "it needs a per-country table that is not built yet"
+   "Live",
+   "politics_live.set_occupation_law"
   ],
   "set_region_order": [
    "Live",
