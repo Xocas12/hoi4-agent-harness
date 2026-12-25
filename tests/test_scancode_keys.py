@@ -76,7 +76,12 @@ def test_an_unknown_key_is_refused():
 def test_the_default_sender_says_so_off_windows(monkeypatch, real_sendinput):
     monkeypatch.setattr(keys_module.sys, "platform", "linux")   # refused before any SendInput
     monkeypatch.setattr(keys_module, "_sendinput", real_sendinput)
-    with pytest.raises(UnsupportedPlatform, match="Windows"):
+    # off Windows the platform layer sends where it can (#471); with no display it cannot
+    from hoi4_harness.plat import keysend
+    monkeypatch.setattr(keysend, "_sender", None)
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(UnsupportedPlatform, match="there is no display"):
         ScanCodeKeys(sleep=lambda s: None).chord("space")
 
 
