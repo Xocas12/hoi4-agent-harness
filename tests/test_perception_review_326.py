@@ -27,7 +27,7 @@ def test_a_change_filed_while_the_turn_runs_is_still_new_next_prompt():
     after = p.situation_text("plan")
     assert "lost 1 state to POL: 11" in after, after
     assert "took 1 state from POL: 64" not in after         # that one it did see
-    assert "manpower 900k -> 850k" in after, after
+    assert "manpower pool 900k -> 850k" in after, after
     assert "nothing changed" not in after
     assert "(+0 game hours" not in after
 

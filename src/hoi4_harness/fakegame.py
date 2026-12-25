@@ -649,7 +649,9 @@ class FakeGame:
             ws=f"{s.war_support * 100:.0f}", civ=s.civilian_factories, mil=s.military_factories,
             doc=s.dockyards, owned=s.civilian_factories + s.military_factories + s.dockyards,
             mp=s.manpower, ai=int(self.human_ai), techs=w.techs, **w.built,
-            rslots=len(s.research))]
+            rslots=len(s.research),
+            # #517: the pool and the top bar's free figure; nothing draws on the fake pool
+            mp_k=f"{s.manpower / 1000:.3f}", mpf_k=f"{s.manpower / 1000:.3f}", mpf_over=0)]
         lines.append(self._llmb("army", tag=tag, divisions=sum(g.count for g in s.divisions),
                                 delegated=0))
         # focus_progress > 0: a focus started today has none yet, as in the game.
