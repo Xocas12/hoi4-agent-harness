@@ -18,7 +18,8 @@
 # the player; "weak" is unit_strength < 0.5. Allied divisions are not counted.
 #
 # Which states: those the enemy controls, and the player's own states that touch
-# an enemy-controlled one. That is the front and the ground behind it, bounded by
+# an enemy-controlled one, and (#515) own states holding an enemy division. That is
+# the front and the ground behind it, bounded by
 # the war, and costs nothing in peace (the has_war guard).
 #
 # VERIFY IN A LIVE GAME (docs/live-session.md): ROOT inside every_state is the
@@ -48,6 +49,14 @@ llm_bridge_emit_front = {
 					AND = {
 						is_controlled_by = ROOT
 						any_neighbor_state = { CONTROLLER = { has_war_with = ROOT } }
+					}
+					# #515: a state of ours with an enemy division in it and no enemy-held
+					# neighbour: a landing or a drop on its first days (rehearsal 8, Antwerp
+					# 1943-08-31, was on no line until it fell). Units in own territory are
+					# always visible. any_state_division: triggers_documentation.md:1689.
+					AND = {
+						is_controlled_by = ROOT
+						any_state_division = { OWNER = { has_war_with = ROOT } }
 					}
 				}
 			}
