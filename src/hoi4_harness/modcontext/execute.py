@@ -8,13 +8,15 @@ screen does, in script, inside one ``if``:
 * the decision's own ``allowed``, ``visible`` and ``available`` blocks, copied
   verbatim into the ``limit`` (the game evaluates them, not the harness);
 * its ``custom_cost_trigger`` where it has one;
-* the political power it costs, tested in the ``limit`` and taken after it;
+* the political power it costs, tested in the ``limit``; ``activate_decision`` charges it
+  (rehearsal 8 saw the surface press, which also took it, charged twice: #428);
 * ``NOT = { has_decision = ID }``, so one that is already running is not
   taken twice.
 
 What no trigger can test is left on ``unchecked`` and reported back: a
 ``fire_only_once`` decision already taken, the cost *modifiers* the screen applies
-(the base cost is charged), a cooldown. A take that cannot be guarded -- a
+(the guard tests the base cost; the game charges whatever the screen shows), a
+cooldown. A take that cannot be guarded -- a
 mission, a cost that is a variable, targets the harness cannot enumerate, a
 condition that reads ``FROM`` -- is not executable; the reason is part of the
 plan, and the action is observe-only for that decision.
@@ -113,9 +115,8 @@ def plan_decision(decision: Decision, country: str, target: str | None = None,
     if cost:
         guard += f" has_political_power > {cost - 0.01:g}"
     guard += f" NOT = {{ has_decision = {decision.id} }}"
+    # activate_decision charges the decision's cost itself (rehearsal 8, #428): no charge here
     body = f"activate_decision = {decision.id}"
-    if cost:
-        body += f" add_political_power = -{cost:g}"
     return _finish(decision, country, f"if = {{ limit = {{ {guard.strip()} }} {body} }}",
                    cost, unchecked, effect_command)
 
@@ -148,8 +149,7 @@ def _plan_targeted(decision, country, target, conditions, cost, unchecked, effec
     guard = " ".join(S.inline(nodes) for nodes in rewritten if nodes)
     if cost:
         guard += f" has_political_power > {cost - 0.01:g}"
-    body = (f"activate_targeted_decision = {{ target = {target} decision = {decision.id} }}"
-            + (f" add_political_power = -{cost:g}" if cost else ""))
+    body = f"activate_targeted_decision = {{ target = {target} decision = {decision.id} }}"
     return _finish(decision, country, f"if = {{ limit = {{ {guard.strip() or 'always = yes'} }} {body} }}",
                    cost, unchecked, effect_command)
 

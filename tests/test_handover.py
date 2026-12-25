@@ -87,7 +87,7 @@ def test_a_failing_action_is_reported_as_failed(tmp_path):
     env.act(ActionCall("hire_advisor", {"advisor_id": "x"}))   # 150 PP, mock starts with 25
     env.handover.grant()
     report = env.run_handover()
-    assert report.failed and "Needs 150.0 PP" in report.failed[0]["reason"]
+    assert report.failed and "Needs 150.0 political power" in report.failed[0]["reason"]
 
 
 def test_stale_reasons_cover_research_and_production():

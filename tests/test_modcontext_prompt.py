@@ -48,7 +48,7 @@ def test_the_section_names_the_country_its_tree_and_its_decisions(vanilla):
     assert text.startswith("## This playset")
     assert "SWE's focus tree: swe_tree, 4 focuses. It opens with: SWE_root (Root Focus)." in text
     assert "Decisions for SWE: 7 in 2 categories: Swedish Affairs (" in text
-    assert "swe_cheap 25pp (Cheap Reform)" in text
+    assert "swe_cheap 25 political power (Cheap Reform)" in text
     assert "swe_mission" not in text and "swe_spacer" not in text      # not takeable: not offered
     assert "list_decisions" in text and "take_decision" in text
     assert "ger_thing" not in text

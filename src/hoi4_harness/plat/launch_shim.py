@@ -1,7 +1,7 @@
 """The launch shim for the native Linux and macOS game: a few lines that run in the process that
 becomes the game, then replace themselves with it (#469).
 
-    python launch_shim.py <tracer pid> <executable> [arguments...]
+    python launch_shim.py <tracer pid | any> <executable> [arguments...]
 
 1. **Linux only: ``prctl(PR_SET_PTRACER, <tracer pid>)``.** Most distributions run the Yama
    security module with ``kernel.yama.ptrace_scope = 1``: a process may read another's memory
@@ -16,7 +16,10 @@ becomes the game, then replace themselves with it (#469).
    grant a capability to a whole interpreter (``setcap cap_sys_ptrace``). The harness does
    neither; docs/platforms.md describes them for the person who wants them.
    The setting belongs to the process, not to its program, so it is still there after ``exec``.
-   A ``0`` tracer pid skips the call (``--no-live-channel``).
+   A ``0`` tracer pid skips the call (``--no-live-channel``). ``any`` names every process of
+   the same user (``PR_SET_PTRACER_ANY``): for this one game process, what ``ptrace_scope = 0``
+   is for all. Only the person asks for it (``HOI4_PTRACE_ANY=1``), for the read-only probe
+   run from another terminal (docs/platforms.md, probe 3); play-ai says so when it is on.
 2. **A session of its own** (``setsid``): the game does not end when the terminal play-ai was
    started in closes, as on Windows.
 3. ``exec`` the game: the pid play-ai got from starting this shim is the game's pid.
@@ -31,18 +34,19 @@ import os
 import sys
 
 PR_SET_PTRACER = 0x59616D61          # "Yama"
+ANY = "any"
 
 
-def allow_tracer(pid: int, libc=None) -> str | None:
+def allow_tracer(pid: int | str, libc=None) -> str | None:
     """Name ``pid`` as allowed to read this process (Linux, Yama). None when it took, else why
     not: a kernel without Yama answers EINVAL, which means no such restriction exists either."""
     try:
-        if libc is None:
-            import ctypes
+        import ctypes
 
+        if libc is None:
             libc = ctypes.CDLL(None, use_errno=True)
-        if libc.prctl(PR_SET_PTRACER, int(pid), 0, 0, 0) != 0:
-            import ctypes
+        who = ctypes.c_ulong(-1) if pid == ANY else int(pid)       # PR_SET_PTRACER_ANY is -1
+        if libc.prctl(PR_SET_PTRACER, who, 0, 0, 0) != 0:
 
             return f"prctl(PR_SET_PTRACER) failed: errno {ctypes.get_errno()}"
     except (OSError, AttributeError) as exc:
@@ -52,9 +56,9 @@ def allow_tracer(pid: int, libc=None) -> str | None:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print("usage: launch_shim.py <tracer pid> <executable> [arguments...]", file=sys.stderr)
+        print("usage: launch_shim.py <tracer pid | any> <executable> [arguments...]", file=sys.stderr)
         return 2
-    tracer, command = int(argv[0]), argv[1:]
+    tracer, command = (ANY if argv[0] == ANY else int(argv[0])), argv[1:]
     if tracer and sys.platform.startswith("linux"):
         why = allow_tracer(tracer)
         if why:

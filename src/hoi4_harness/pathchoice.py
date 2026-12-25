@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, field
 
 from .adapters.savegame import parse_clausewitz
 from .identifiers import IdentifierIndex, _as_list, _uncommented
+from .loctext import strip_codes
 
 AI_GROUP = "RULE_GROUP_AI_BEHAVIOR"
 
@@ -166,7 +167,7 @@ def _localisation(index: IdentifierIndex, wanted: set[str]) -> dict[str, str]:
 
 def _clean(text: str) -> str:
     """Localisation markup out: ``@GER`` flags, ``§Y`` colour codes, ``\\n`` breaks."""
-    text = re.sub(r"§.", "", text.replace("§!", ""))
+    text = strip_codes(text)
     text = re.sub(r"@[A-Z0-9]{3}\s*", "", text).replace("\\n", " ")
     return re.sub(r"\s+", " ", text).strip()
 

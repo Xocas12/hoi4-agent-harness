@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..identifiers import IdentifierIndex, Playset
+from ..loctext import strip_codes
 from . import script as S
 
 #: Folders deliberately not read (none since #136 read the custom GUIs).
@@ -39,7 +40,7 @@ _TARGET_KEYS = {"target_trigger", "targets", "targets_dynamic", "target_array",
 
 
 def _clean(value: str) -> str:
-    value = re.sub(r"§.", "", value).replace("\\n", " ").replace("\\t", " ")
+    value = strip_codes(value).replace("\\n", " ").replace("\\t", " ")
     # Flags, [Scope.GetName] and $KEY$ references are filled in by the game at
     # draw time; the text without them is the readable part.
     value = re.sub(r"\[[^\]]*\]|\$[\w.]+\$|£\w+", "", value)

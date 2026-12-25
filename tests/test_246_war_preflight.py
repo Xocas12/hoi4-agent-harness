@@ -31,4 +31,4 @@ def test_the_preflight_names_the_truce_and_the_justification():
     text = HOI4Env._war_preflight(env, "MAN")
     assert "MAN has no guarantor and no faction" in text
     assert "A TRUCE with MAN runs until 1939-08-01" in text
-    assert "0.2 PP a day" in text and "at least 10 days" in text
+    assert "0.2 political power a day" in text and "at least 10 days" in text

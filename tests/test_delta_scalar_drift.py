@@ -16,4 +16,4 @@ def test_slow_drift_is_eventually_reported():
         assert obs.is_delta
         briefs.append(obs.brief)
     # PP is now 120 vs. the 100 the model was last shown; some delta must say so.
-    assert any("PP" in b for b in briefs), briefs
+    assert any("political power" in b for b in briefs), briefs

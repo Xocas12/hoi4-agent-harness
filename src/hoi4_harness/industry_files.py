@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .event_steer import _Doc
+from .loctext import strip_codes
 from .spirits import _children
 
 _SLOT_FACTOR = re.compile(r"\bglobal_building_slots_factor\s*=\s*(-?[\d.]+)")
@@ -146,7 +147,7 @@ def names(index, keys) -> dict[str, str]:
 
 
 def _clean(text: str) -> str:
-    text = re.sub(r"§.", "", text.replace("§!", ""))
+    text = strip_codes(text)
     return " ".join(text.replace("\\n", " ").split())
 
 

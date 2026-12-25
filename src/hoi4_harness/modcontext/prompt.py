@@ -44,7 +44,7 @@ def _decision_lines(ctx: ModContext, country: str, tools: bool) -> list[tuple[in
     if pick:
         bits = []
         for d in pick:
-            cost = f" {d.cost:g}pp" if d.cost else ""
+            cost = f" {d.cost:g} political power" if d.cost else ""
             bits.append(f"{d.id}{cost}" + (f" ({names[d.id]})" if names.get(d.id) else ""))
         out.append((6, "Decisions to start from (use list_decisions for the rest): "
                     + "; ".join(bits) + "."))
