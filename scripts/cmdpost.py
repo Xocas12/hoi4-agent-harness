@@ -7,7 +7,8 @@
 ``inject`` loads the DLL (once per game) and prints its verdict. ``layout`` posts one command from
 ``cmd_layouts.json`` (``--allow-static`` for a layout the rig has not confirmed) and prints its ack.
 ``burst`` posts N, each after the last one's ack, and prints the ack count and the latency
-percentiles. Every run goes through the memchannel gate (a live ``game`` row of the pids file, a text non-ironman save).
+percentiles. Every run goes through the memchannel gate (a live ``game`` row of the pids file,
+a text non-ironman save).
 Rig only: never the person's game.
 """
 
