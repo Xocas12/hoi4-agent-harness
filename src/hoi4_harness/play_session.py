@@ -205,11 +205,12 @@ def use_user_dir(user_dir: Path, runs: Path, environ=None) -> None:
 
 def kill_pid(pid: int) -> None:
     """End ``pid`` and its children (the hooked game, before its helper)."""
-    if sys.platform != "win32":
-        try:
-            os.kill(int(pid), 9)
-        except OSError:
-            pass
+    from . import plat
+
+    if not plat.is_windows():
+        from .plat import process
+
+        process.kill_game(pid)             # the game's own process group (the shim's session)
         return
     subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True, timeout=30,
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -779,9 +780,10 @@ class Session:
                                              tracer_pid=None if self.live_channel else 0)
             game = self.spawn(command, cwd=str(self.game_dir))
             if self.live_channel and command[1:2] == [str(process.SHIM)] and sys.platform.startswith("linux"):
-                self.out("Linux: the game is started so that this play-ai session, and nothing else, "
-                         "may read its memory for the live channel (docs/platforms.md). No system "
-                         "setting is changed; --no-live-channel skips it.")
+                self.out("Linux: the game is started so that play-ai and the processes it starts (the "
+                         "AI responders and their tools) may read and write its memory, which the "
+                         "live channel needs; normally only a program's parent may. Nothing else on "
+                         "the system is changed (docs/platforms.md); --no-live-channel skips it.")
             if isinstance(getattr(game, "pid", None), int):
                 self.game_pids.record(game.pid)
         # Kept current while the session runs: a game started another way (--no-launch, the
@@ -836,9 +838,10 @@ class Session:
         """The test mode on Linux (#469): the game finds its user folder under ``$XDG_DATA_HOME``,
         so it is started with that set to ``docs`` (whose ``Paradox Interactive/Hearts of Iron
         IV`` is the test folder). Whether it obeyed is then read from its open files: one under
-        the test folder and none under the person's own, within the timeout, or the game is
+        the test folder and, for five seconds more, none under the person's own, or the game is
         stopped and the launch refused. Unlike the Windows hook this is checked after the game
-        has started, so a game that ignored the variable had a moment in the real folder."""
+        has started and sees only files open when it looks: a game that ignored the variable
+        runs for up to 30 seconds before it is stopped, and may have written by then."""
         from .plat import process
 
         env = dict(os.environ, XDG_DATA_HOME=str(docs))
@@ -1014,7 +1017,9 @@ def restore_command(backup: str, user_dir: Path | None = None) -> str:
 
 
 def game_running() -> bool:
-    if sys.platform != "win32":
+    from . import plat
+
+    if not plat.is_windows():
         from .plat import process
 
         return process.game_running()      # /proc on Linux, ps on macOS; unreadable: running

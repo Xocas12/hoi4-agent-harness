@@ -63,9 +63,10 @@ def test_469_linux_unreadable_proc_is_an_error_and_counts_as_running(tmp_path, m
     assert session_pids.list_processes() == []
 
 
-PS = """    1 Thu Dec 24 09:00:00 2026 /sbin/launchd
-  812 Fri Dec 25 10:11:12 2026 /Users/x/Library/Steam/Hearts of Iron IV/hoi4.app/Contents/MacOS/hoi4
-  900 Fri Dec 25 10:12:00 2026 /Applications/hoi4 helper.app/Contents/MacOS/helper
+PS = """    1 Ss   Thu Dec 24 09:00:00 2026 /sbin/launchd
+  812 S    Sat Dec  5 10:11:12 2026 /Users/x/Library/Steam/Hearts of Iron IV/hoi4.app/Contents/MacOS/hoi4
+  813 Z    Sat Dec  5 10:11:13 2026 /Users/x/Library/Steam/Hearts of Iron IV/hoi4.app/Contents/MacOS/hoi4
+  900 S    Sat Dec  5 10:12:00 2026 /Applications/hoi4 helper.app/Contents/MacOS/helper
 garbage line
 """
 
@@ -79,7 +80,7 @@ def test_469_macos_finds_the_game_from_ps(monkeypatch):
 
     games = process.macos_games("hoi4", run)
     assert [pid for pid, _ in games] == [812]
-    assert time.localtime(games[0][1])[:6] == (2026, 12, 25, 10, 11, 12)
+    assert time.localtime(games[0][1])[:6] == (2026, 12, 5, 10, 11, 12)    # a one-digit day; no zombie
     assert seen["argv"][0] == "ps" and seen["env"]["LC_ALL"] == "C"     # dates in English
 
     def broken(argv, **kw):
@@ -156,7 +157,7 @@ def test_469_shim_names_the_tracer_then_becomes_the_game(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(launch_shim, "allow_tracer", lambda pid: done.append(("tracer", pid)))
     monkeypatch.setattr(os, "setsid", lambda: done.append(("setsid",)), raising=False)
-    monkeypatch.setattr(os, "execv", lambda path, argv: done.append(("exec", path, argv)))
+    monkeypatch.setattr(os, "execvp", lambda path, argv: done.append(("exec", path, argv)))
     launch_shim.main(["4321", "/g/hoi4", "-gdpr-compliant"])
     assert done == [("tracer", 4321), ("setsid",), ("exec", "/g/hoi4", ["/g/hoi4", "-gdpr-compliant"])]
     done.clear()
@@ -167,6 +168,12 @@ def test_469_shim_names_the_tracer_then_becomes_the_game(monkeypatch):
     launch_shim.main(["4321", "/g/hoi4"])                    # macOS has no Yama
     assert [d[0] for d in done] == ["setsid", "exec"]
     assert launch_shim.main([]) == 2
+
+    def missing(path, argv):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(os, "execvp", missing)
+    assert launch_shim.main(["0", "/g/gone"]) == 127         # said and exited, not a traceback
 
 
 def test_469_shim_imports_nothing_from_the_harness():
@@ -181,7 +188,13 @@ def test_469_shim_imports_nothing_from_the_harness():
 def test_469_helpers_end_with_play_ai_where_the_os_can(monkeypatch):
     assert process.helper_popen_kwargs("windows") == {}      # the job object does it there
     assert process.helper_popen_kwargs("macos") == {}        # no such call: finish() only
-    assert list(process.helper_popen_kwargs("linux")) == ["preexec_fn"]
+    monkeypatch.setattr(sys, "platform", "linux")
+    calls = []
+    monkeypatch.setattr(process, "_die_with_parent", lambda: (lambda: calls.append("in child")))
+    process.helper_popen_kwargs("linux")["preexec_fn"]()
+    assert calls == ["in child"]
+    monkeypatch.setattr(process, "_die_with_parent", lambda: None)      # a libc without prctl
+    assert process.helper_popen_kwargs("linux") == {}
     assert process.quiet_python("/usr/bin/python3", "linux") == Path("/usr/bin/python3")
 
 
@@ -210,7 +223,7 @@ def test_469_session_launches_the_native_game_through_the_shim(tmp_path, monkeyp
     said = []
     session.out = said.append
     session.launch()
-    assert "may read its memory" in said[0] and "No system setting is changed" in said[0]
+    assert "read and write its memory" in said[0] and "AI responders and their tools" in said[0]
     session.game_pids.stop()
     argv = spawned[0].argv
     assert argv[1] == str(process.SHIM) and argv[2] == str(os.getpid())
@@ -222,13 +235,14 @@ def test_469_session_launches_the_native_game_through_the_shim(tmp_path, monkeyp
     quiet.out = said.append
     del said[:]
     quiet.launch()
-    assert not any("may read its memory" in line for line in said)
+    assert not any("its memory" in line for line in said)
     quiet.game_pids.stop()
     assert spawned[0].argv[2] == "0"
 
 
 def test_469_session_starts_helpers_with_the_platform_arguments(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(process, "_die_with_parent", lambda: (lambda: None))
     spawned = []
     session = _session(tmp_path, monkeypatch, "hoi4", spawned)
     session.start_helpers()
@@ -261,6 +275,12 @@ def test_469_make_shortcut_dispatches_off_windows(tmp_path, monkeypatch):
     assert link.suffix == ".command" and link.is_file()
 
 
+def test_469_game_running_also_sees_the_windows_build(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(process, "linux_games", lambda image: [(9, 1.0)] if image == "hoi4.exe" else [])
+    assert process.game_running() is True                    # Proton's hoi4.exe counts
+
+
 @posix
 def test_469_isolation_verdict_reads_the_open_files(tmp_path):
     test_dir, real = tmp_path / "rig" / "user", tmp_path / "home" / "Paradox Interactive" / "HOI4"
@@ -280,13 +300,18 @@ def test_469_wait_isolated_stops_on_an_answer_or_the_timeout(tmp_path):
     test_dir = tmp_path / "user"
     test_dir.mkdir()
     now = [0.0]
-    looks = iter([[], [], [str(test_dir / "x")]])
-    got = process.wait_isolated(5, test_dir, [], clock=lambda: now[0],
-                                sleep=lambda s: now.__setitem__(0, now[0] + s), files=lambda pid: next(looks))
-    assert got == "test" and now[0] == 1.0
+    step = lambda s: now.__setitem__(0, now[0] + s)  # noqa: E731
+    real = tmp_path / "real"
+    real.mkdir()
+    got = process.wait_isolated(5, test_dir, [real], clock=lambda: now[0], sleep=step,
+                                files=lambda pid: [str(test_dir / "x")] if now[0] >= 1.0 else [])
+    assert got == "test" and now[0] == 6.0                   # seen at 1 s, then five quiet seconds
+    now[0] = 0.0                                             # the real folder shows after the test one
+    got = process.wait_isolated(5, test_dir, [real], clock=lambda: now[0], sleep=step,
+                                files=lambda pid: [str(test_dir / "x"), *([str(real / "y")] * (now[0] >= 2))])
+    assert got == "real" and now[0] == 2.0
     now[0] = 0.0
-    got = process.wait_isolated(5, test_dir, [], clock=lambda: now[0],
-                                sleep=lambda s: now.__setitem__(0, now[0] + s), files=lambda pid: [],
+    got = process.wait_isolated(5, test_dir, [], clock=lambda: now[0], sleep=step, files=lambda pid: [],
                                 timeout_s=3.0)
     assert got == "unknown" and now[0] >= 3.0
 
@@ -401,20 +426,22 @@ def test_469_disk_message_names_the_platform_places(tmp_path, monkeypatch):
 
 @real_linux
 def test_469_real_proc_lists_a_process_named_like_the_game(tmp_path):
-    fake = tmp_path / "hoi4"
+    # Not named hoi4: another test asking "is the game running" must not see this one.
+    fake = tmp_path / "hoi4-t469"
     fake.symlink_to(sys.executable)
-    child = subprocess.Popen([str(fake), "-c", "import time; time.sleep(30)"])
+    out = tmp_path / "stdout.txt"
+    child = subprocess.Popen([str(fake), "-c", "import time; time.sleep(30)"], stdout=out.open("w"))
     try:
         time.sleep(0.3)
-        games = dict(process.linux_games("hoi4"))
+        games = dict(process.linux_games("hoi4-t469"))
         assert child.pid in games
         assert abs(games[child.pid] - time.time()) < 10      # the creation time is the real one
         files = process.open_files(child.pid)
-        assert files and all(isinstance(f, str) for f in files)
+        assert str(out) not in files                         # inherited stdout is not evidence
     finally:
         child.kill()
         child.wait()
-    assert child.pid not in dict(process.linux_games("hoi4"))
+    assert child.pid not in dict(process.linux_games("hoi4-t469"))
 
 
 @real_linux
@@ -425,7 +452,75 @@ def test_469_real_shim_becomes_the_command_with_the_same_pid(tmp_path):
     out, err = child.communicate(timeout=30)
     pid, sid = (int(x) for x in out.split())
     assert pid == child.pid and sid == pid, err             # exec, not a child; its own session
-    assert "failed" not in err
+
+
+def _yama_scope() -> str:
+    try:
+        return Path("/proc/sys/kernel/yama/ptrace_scope").read_text().strip()
+    except OSError:
+        return "absent"
+
+
+READER = """
+import sys
+try:
+    open('/proc/%s/mem' % sys.argv[1], 'r+b').close()
+    print('opened')
+except OSError as exc:
+    print('refused', exc.errno)
+"""
+
+SIBLINGS = """
+import os, subprocess, sys, time
+shim, reader, tracer = sys.argv[1], sys.argv[2], sys.argv[3]
+tracer = str(os.getpid()) if tracer == 'self' else tracer
+game = subprocess.Popen([sys.executable, shim, tracer, sys.executable, '-c', 'import time; time.sleep(30)'])
+time.sleep(0.5)
+got = subprocess.run([sys.executable, reader, str(game.pid)], capture_output=True, text=True)
+game.kill()
+game.wait()
+print(got.stdout.strip() or got.stderr.strip())
+"""
+
+
+@real_linux
+@pytest.mark.skipif(_yama_scope() != "1", reason="needs kernel.yama.ptrace_scope = 1")
+def test_469_real_yama_a_sibling_reads_the_game_only_through_the_shim(tmp_path):
+    """The privilege route itself, on a real kernel with ptrace_scope 1: a sibling of the game
+    (what a responder is) opens its memory for writing when the shim named their parent, and is
+    refused when it named nobody. Nothing on the system is changed."""
+    (tmp_path / "reader.py").write_text(READER, encoding="utf-8")
+    (tmp_path / "siblings.py").write_text(SIBLINGS, encoding="utf-8")
+
+    def run(tracer: str) -> str:
+        argv = [sys.executable, str(tmp_path / "siblings.py"), str(process.SHIM),
+                str(tmp_path / "reader.py"), tracer]
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        return done.stdout.strip() or done.stderr.strip()
+
+    assert run("0").startswith("refused")
+    assert run("self") == "opened"
+
+
+@posix
+def test_469_kill_game_takes_the_whole_group_the_shim_made(tmp_path):
+    code = ("import subprocess, sys, time; "
+            "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+            "print(c.pid, flush=True); time.sleep(60)")
+    game = subprocess.Popen([sys.executable, str(process.SHIM), "0", sys.executable, "-c", code],
+                            stdout=subprocess.PIPE, text=True)
+    child = int(game.stdout.readline())
+    play_session.kill_pid(game.pid)
+    game.wait(timeout=10)
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except OSError:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(child, signal.SIGKILL)
+        pytest.fail("the game's child survived")
 
 
 @real_linux

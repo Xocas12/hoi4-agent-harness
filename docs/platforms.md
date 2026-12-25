@@ -16,7 +16,7 @@ thing is added there: Steam libraries other than the default are searched too.
 | Part | Windows | Linux | macOS | Issue |
 | --- | --- | --- | --- | --- |
 | Finding Steam, the game, the user folder | measured | written, unverified | written, unverified | #468 |
-| Process list, launch, helpers, settings backup | measured | written; process list, launch shim and parent-death signal run on a real kernel in CI; no game | written, unverified | #469 |
+| Process list, launch, helpers, settings backup | measured | written; the process list, the shim's permission (a sibling reads a stand-in process only through it), the group kill and the parent-death signal are tested on a real kernel; no game | written, unverified | #469 |
 | Test mode (`--hook-docs`) | measured (Frida hook) | written, unverified (`XDG_DATA_HOME`, checked after the start) | refused | #469 |
 
 ## Paths
@@ -69,9 +69,9 @@ changes when you start the game). Paste the output on #468. If a path is wrong, 
 
 | | Windows | Linux | macOS |
 | --- | --- | --- | --- |
-| Is the game running, its pid and creation time | Toolhelp32, `tasklist` | `/proc/<pid>/{exe,cmdline,comm,stat}` | `ps -axo pid=,lstart=,comm=` |
+| Is the game running, its pid and creation time | Toolhelp32, `tasklist` | `/proc/<pid>/{exe,cmdline,comm,stat}` | `ps -axo pid=,stat=,lstart=,comm=` |
 | Starting the game | `hoi4.exe -gdpr-compliant` | the launch shim, then `hoi4 -gdpr-compliant` | the launch shim, then `hoi4.app/Contents/MacOS/hoi4 -gdpr-compliant` |
-| Helpers end with play-ai | a job object (kill on close) | the kernel's parent-death signal | only when play-ai tidies up; the overlay also watches play-ai's pid |
+| Helpers end with play-ai | a job object (kill on close), their children too | the kernel's parent-death signal: the helpers themselves, not the processes they started | only when play-ai tidies up; the overlay also watches play-ai's pid |
 | `--shortcut` | `Play HOI4 vs AI.lnk` on the desktop | `play-hoi4-vs-ai.desktop` on the desktop | `Play HOI4 vs AI.command` on the desktop |
 | Renderer | set to DirectX 11 for the session (OpenGL leaked memory on Windows, #157), put back afterwards | left as it is | left as it is |
 
@@ -96,9 +96,17 @@ On Linux it first makes one call, `prctl(PR_SET_PTRACER, <play-ai's pid>)`. Most
 the Yama security module with `kernel.yama.ptrace_scope = 1`, under which a process may read
 another's memory only if it is that process's ancestor or the target has named it. The live
 channel's readers are play-ai's other children, siblings of the game, so without the call they are
-refused. The call is Yama's own mechanism for this. It applies to this one game process and to
-play-ai's process tree, ends when either exits, needs no root, and changes no system setting.
-play-ai says so when it starts the game. With `--no-live-channel` the call is not made.
+refused. The call is Yama's own mechanism for this.
+
+What it grants, exactly: play-ai and every process play-ai starts may attach to this one game
+process, which means read and write its memory. "Every process play-ai starts" includes the AI
+responders (Claude Code) and any tool they run. Normally only a program's ancestors may do that.
+It ends when the game or play-ai exits, needs no root, and changes no system setting. play-ai
+prints a line saying so when it starts the game. With `--no-live-channel` the call is not made.
+
+It does not work when the game binary is setuid or unreadable, or when a launch prefix puts the
+game in another pid namespace (pressure-vessel, Flatpak): the channel is then refused as if the
+shim had not run.
 
 What the harness never does: change `ptrace_scope`, call `sudo`, or set capabilities. If you start
 the game another way (Steam, `--no-launch`), the shim has not run, and on a `ptrace_scope = 1`
@@ -127,9 +135,14 @@ it is killed before it runs if the hook did not take.
 On Linux the game is started with `XDG_DATA_HOME` pointing at a folder whose
 `Paradox Interactive/Hearts of Iron IV` is the test folder. play-ai then reads the game's open
 files from `/proc/<pid>/fd` for up to 30 seconds: it must see one under the test folder and none
-under your own, or it stops the game and refuses. This check runs after the game has started. A
-game that ignored the variable had up to half a second in your real folder before it was stopped.
-That the Linux build honours `XDG_DATA_HOME` is an assumption nobody has tested.
+under your own for five seconds more, or it stops the game (and its process group) and refuses.
+
+This is weaker than the Windows hook, in three ways. It runs after the game has started. It sees
+only files that are open at the moment it looks (twice a second): a game that ignored the variable
+and opened, wrote and closed a file in your real folder between two looks is not seen, and runs
+for up to 30 seconds before it is stopped. And once it has accepted the game it does not look
+again. That the Linux build honours `XDG_DATA_HOME` at all is an assumption nobody has tested.
+Back up your user folder before the first run of this mode on Linux.
 
 On macOS `--hook-docs` is refused: no way was found to give the game another Documents folder
 that can be checked. `--user-dir` with `--no-launch` (a dry run) works.

@@ -6,9 +6,11 @@ becomes the game, then replace themselves with it (#469).
 1. **Linux only: ``prctl(PR_SET_PTRACER, <tracer pid>)``.** Most distributions run the Yama
    security module with ``kernel.yama.ptrace_scope = 1``: a process may read another's memory
    only when it is its ancestor, or when the target has named it. This call is that naming: the
-   process that will be the game says "play-ai (and the processes play-ai starts) may read me".
-   It is the mechanism Yama provides for exactly this (crash reporters use it), it covers this
-   one process and that one tree, it ends when either exits, and it changes no system setting.
+   process that will be the game says "play-ai, and every process play-ai starts, may attach
+   to me". Attaching is the whole of ptrace: reading and writing the game's memory. "Every
+   process play-ai starts" includes the AI responders and whatever tools they run. It is the
+   mechanism Yama provides for this (crash reporters use it), it covers this one game process
+   and that one tree, it ends when either exits, and it changes no system setting.
    Without it the live channel's responders, which are siblings of the game and not its parents,
    are refused, and the alternatives are system-wide (``sysctl kernel.yama.ptrace_scope=0``) or
    grant a capability to a whole interpreter (``setcap cap_sys_ptrace``). The harness does
@@ -62,8 +64,11 @@ def main(argv: list[str]) -> int:
         os.setsid()
     except OSError:
         pass                              # already a session leader
-    os.execv(command[0], command)
-    return 127                            # not reached
+    try:
+        os.execvp(command[0], command)    # a prefix such as gamemoderun is found on PATH
+    except OSError as exc:
+        print(f"launch shim: could not start {command[0]}: {exc}", file=sys.stderr)
+    return 127
 
 
 if __name__ == "__main__":

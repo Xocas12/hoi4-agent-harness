@@ -8,7 +8,7 @@ object); the functions here are what Linux and macOS use instead, and each takes
 * Linux reads ``/proc``: a process is the game when its executable, its first argument or its
   name is ``hoi4``; its creation time is field 22 of ``/proc/<pid>/stat`` (clock ticks since
   boot) plus the boot time of ``/proc/stat``.
-* macOS asks ``ps -axo pid=,lstart=,comm=`` (no private API, no extra package).
+* macOS asks ``ps -axo pid=,stat=,lstart=,comm=`` (no private API, no extra package).
 
 A process list that cannot be read raises :class:`ProcessListError`: the caller decides (the
 "is the game running" check treats it as running, so nothing is changed under a game).
@@ -105,22 +105,23 @@ def _c_locale_env() -> dict[str, str]:
 def macos_games(image: str = "hoi4", run: Callable[..., subprocess.CompletedProcess] | None = None
                 ) -> list[tuple[int, float]]:
     """(pid, creation time) of every process whose executable's file name is ``image``, from
-    ``ps -axo pid=,lstart=,comm=`` (a line: ``  812 Thu Dec 25 10:11:12 2026 /path/to/hoi4``)."""
+    ``ps -axo pid=,stat=,lstart=,comm=`` (a line: ``  812 S    Thu Dec 25 10:11:12 2026
+    /path/to/hoi4``). A zombie (state Z: exited, not yet reaped by play-ai) is not running."""
     run = run or subprocess.run
     try:
-        done = run(["ps", "-axo", "pid=,lstart=,comm="], capture_output=True, text=True, timeout=30,
+        done = run(["ps", "-axo", "pid=,stat=,lstart=,comm="], capture_output=True, text=True, timeout=30,
                    check=True, env=_c_locale_env())
     except (OSError, subprocess.SubprocessError) as exc:
         raise ProcessListError(f"cannot run ps: {type(exc).__name__}: {exc}") from exc
     out = []
     for line in done.stdout.splitlines():
-        parts = line.split(None, 6)
-        if len(parts) < 7 or not parts[0].isdigit():
+        parts = line.split(None, 7)
+        if len(parts) < 8 or not parts[0].isdigit() or parts[1].startswith("Z"):
             continue
-        if os.path.basename(parts[6].strip()).lower() != image.lower():
+        if os.path.basename(parts[7].strip()).lower() != image.lower():
             continue
         try:
-            created = time.mktime(time.strptime(" ".join(parts[1:6]), "%a %b %d %H:%M:%S %Y"))
+            created = time.mktime(time.strptime(" ".join(parts[2:7]), "%a %b %d %H:%M:%S %Y"))
         except ValueError:
             continue
         out.append((int(parts[0]), created))
@@ -140,11 +141,33 @@ def list_games(image: str | None = None) -> list[tuple[int, float]]:
 
 
 def game_running() -> bool:
-    """Whether a game runs (Linux, macOS). A list that cannot be read counts as running."""
+    """Whether a game runs (Linux, macOS): the native ``hoi4``, or the Windows build under
+    Proton (``hoi4.exe``). A list that cannot be read counts as running."""
+    from . import game_images
+
     try:
-        return bool(list_games())
+        return any(list_games(image) for image in sorted(game_images()))
     except ProcessListError:
         return True
+
+
+def kill_game(pid: int) -> None:
+    """End ``pid`` off Windows. The launch shim made the game the leader of a session of its
+    own, so its whole group goes (a launch prefix's children with it); a pid that leads no
+    group is ended alone."""
+    import signal
+
+    pid = int(pid)
+    try:
+        if os.getpgid(pid) == pid and pid != os.getpgid(0):
+            os.killpg(pid, signal.SIGKILL)
+            return
+    except (OSError, AttributeError):
+        pass
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 # --- starting the game ---------------------------------------------------------------------------
@@ -175,21 +198,37 @@ def launch_command(game_dir: Path, args: Sequence[str], *, tracer_pid: int | Non
 # --- the helpers ---------------------------------------------------------------------------------
 
 
-def _die_with_parent() -> None:  # pragma: no cover - runs in the forked child
-    """In the child, before exec: SIGTERM when the parent's thread ends (Linux)."""
-    import ctypes
+def _die_with_parent():
+    """The function a helper runs between fork and exec: SIGTERM when the thread that started
+    it ends (Linux). libc is bound here, in the parent: the child only makes the one call, and
+    a failure there must not stop the helper from starting. None where there is no prctl."""
+    try:
+        import ctypes
 
-    ctypes.CDLL(None).prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0)
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+    except (OSError, AttributeError):
+        return None
+
+    def in_child() -> None:  # pragma: no cover - runs in the forked child
+        try:
+            prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0)
+        except Exception:  # noqa: BLE001
+            pass
+
+    return in_child
 
 
 def helper_popen_kwargs(osname: str | None = None) -> dict:
     """Extra ``Popen`` arguments for play-ai's helpers (the responders, the overlay), so they end
     when play-ai does, however it ends. Windows: none (its job object does that, play_session.
-    HelperJob). Linux: the kernel's parent-death signal. macOS has no such call: none, and the
-    helpers are ended by ``Session.finish`` only (a play-ai killed outright leaves them running;
-    the overlay still exits by its ``--parent-pid``)."""
-    if (osname or current()) == LINUX:
-        return {"preexec_fn": _die_with_parent}
+    HelperJob). Linux: the kernel's parent-death signal, which reaches the helper itself, not
+    the processes the helper started (the job object kills those too). macOS has no such call:
+    none, and the helpers are ended by ``Session.finish`` only (a play-ai killed outright leaves
+    them running; the overlay still exits by its ``--parent-pid``)."""
+    if (osname or current()) == LINUX and sys.platform.startswith("linux"):
+        hook = _die_with_parent()
+        if hook is not None:
+            return {"preexec_fn": hook}
     return {}
 
 
@@ -252,7 +291,9 @@ def make_shortcut(workdir: Path, target_dir: Path | None = None, osname: str | N
 
 
 def open_files(pid: int, proc: Path = Path("/proc")) -> list[str]:
-    """The paths of the files process ``pid`` has open (Linux, /proc/<pid>/fd)."""
+    """The paths of the files process ``pid`` has open (Linux, /proc/<pid>/fd), without its
+    standard input, output and error: those are play-ai's, inherited, and say nothing about
+    where the game keeps its files."""
     folder = Path(proc) / str(int(pid)) / "fd"
     out = []
     try:
@@ -260,6 +301,8 @@ def open_files(pid: int, proc: Path = Path("/proc")) -> list[str]:
     except OSError:
         return out
     for name in names:
+        if name in ("0", "1", "2"):
+            continue
         try:
             out.append(os.readlink(folder / name))
         except OSError:
@@ -291,14 +334,24 @@ def isolation_verdict(files: Iterable[str], test_dir: Path, real_roots: Iterable
 
 def wait_isolated(pid: int, test_dir: Path, real_roots: Iterable[Path], *, clock: Callable[[], float],
                   sleep: Callable[[float], None], timeout_s: float = 30.0, poll_s: float = 0.5,
-                  files: Callable[[int], list[str]] = open_files) -> str:
-    """Poll the game's open files until they show the test folder (``test``), a real folder
-    (``real``), or ``timeout_s`` passes (``unknown``). The caller stops the game unless the
-    answer is ``test``."""
+                  files: Callable[[int], list[str]] = open_files, settle_s: float = 5.0) -> str:
+    """Poll the game's open files until they show a real folder (``real``), or the test folder
+    and then ``settle_s`` more without a real one (``test``), or ``timeout_s`` passes
+    (``unknown``). The caller stops the game unless the answer is ``test``.
+
+    What this can and cannot see: only files open at the moment of a look. A game that opened,
+    wrote and closed a file in a real folder between two looks is not seen."""
     real_roots = list(real_roots)
     start = clock()
+    seen_test_at = None
     while True:
         verdict = isolation_verdict(files(pid), test_dir, real_roots)
-        if verdict != "unknown" or clock() - start >= timeout_s:
+        if verdict == "real":
             return verdict
+        if verdict == "test" and seen_test_at is None:
+            seen_test_at = clock()
+        if seen_test_at is not None and clock() - seen_test_at >= settle_s:
+            return "test"
+        if seen_test_at is None and clock() - start >= timeout_s:
+            return "unknown"
         sleep(poll_s)
