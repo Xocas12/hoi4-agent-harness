@@ -63,11 +63,12 @@ checks them. The rig is described in [live-channel.md](live-channel.md) ("Scope 
 
 Two things are behind switches until a live probe passes:
 
-- **Scope arguments** (#456, #458). With `HOI4_MB_SCOPE_ARGS=1`, ops 13, 14 and 24 take the state
-  or province from a cell instead of one leaf per id. SOV's op file goes from 11.67 to 3.22 MB
-  ([live-channel.md](live-channel.md)). The probe has not run. SOV is at 11.76 MB against the
-  12 MB guard (`OP_FILE_BUDGET`, comment on #462), so this decides how much room later live kinds
-  have. The default goes on in its own PR after the probe.
+- **Scope arguments** (#456, #458). With `HOI4_MB_SCOPE_ARGS=1`, ops 13 and 14 take the state
+  from a cell instead of one leaf per state; op 24 stays one leaf per province, since 1.20 takes no
+  variable for `province =` (rehearsal 8). SOV's op file goes from 11.76 to 7.82 MB
+  ([live-channel.md](live-channel.md)). Rehearsal 8 passed ops 13 and 14 live. SOV is at 11.76 MB
+  against the 12 MB guard (`OP_FILE_BUDGET`, comment on #462) with the switch off, so this
+  decides how much room later live kinds have. The default goes on in its own PR.
 - **Surrender directives** (#394). Live tests A/B/C in
   [peace-surrender-live-tests.md](peace-surrender-live-tests.md), then the switch.
 
