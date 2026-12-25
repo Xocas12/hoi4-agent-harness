@@ -145,10 +145,11 @@ def test_338_a_turn_with_no_answer_at_all_retries_then_gives_up(tmp_path, monkey
     w.log.post("person", "GER", "you there?")
     assert ger.tick()["chat"] is not None
     assert ger.tick()["chat"] is None                    # waits RETRY_S before trying again
-    for _ in range(R.HONEST_AFTER - 1):
+    for _ in range(R.REPLY_TRIES - 1):
         now["t"] += R.RETRY_S + 1
         assert ger.tick()["chat"] is not None
-    # #410: the second try with nothing for the person answers it honestly, and it is read.
+    # #410: a try with nothing for the person answers it honestly, and it is read; #423: the
+    # second try does so only past PATIENT_CAP_S of waiting, the last try always.
     assert w.lines()[-1][:2] == ("GER", "person") and w.lines()[-1][2] in R.HONEST_PLAIN
     now["t"] += R.RETRY_S + 1
     assert ger.tick()["chat"] is None
