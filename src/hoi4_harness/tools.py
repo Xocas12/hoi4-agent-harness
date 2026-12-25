@@ -112,9 +112,12 @@ FOCUS_DESCRIPTION = ("The national focuses you want, in the order you want them,
                      "work towards; the game's AI then takes these over any other it could take, "
                      "and (live) never one in avoid; a later set_focus_path replaces the path. It still "
                      "takes only a focus whose prerequisites and conditions hold.")
-EVENT_DESCRIPTION = ("How you answer event windows, decided ahead: the option you pick in each (a "
-                     "number from 1, or the option's name), for country and news events. Events left "
-                     "out are answered by the game's AI.")
+EVENT_DESCRIPTION = ("How you answer event windows: the option you pick in each (a number from 1, or "
+                     "the option's name; 0 or \"ai\" withdraws your live answer), for "
+                     "country and news events open in your window or expected (the alerts list both, "
+                     "with their options). An option you cannot click (its condition fails) is not "
+                     "taken. An answer is spent when the event is answered. Events left out are "
+                     "answered by the game's AI.")
 
 _RULE_ID = "^[A-Za-z0-9_]{1,40}$"
 CONDITION = {"type": ["object", "array"],
