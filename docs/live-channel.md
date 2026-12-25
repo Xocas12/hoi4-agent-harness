@@ -288,7 +288,9 @@ acked ok=2, the guard: no free level); op 24 on province 3522 acked ok=1, its cl
 fixed). The probe, for the fixed form:
 
 1. In the rehearsal rig only (`C:/dev/hoi4-rehearse`, `--user-dir C:/dev/hoi4-rehearse/user
-   --hook-docs`; never the real playset or Documents). Start the session (the switch is on unless
+   --hook-docs`; never the real playset or Documents; the save is loaded with
+   `--continue-save <SAVE>` or by the person, never by a click helper: [no-input.md](no-input.md)).
+   Start the session (the switch is on unless
    `HOI4_MB_SCOPE_ARGS=0` is set): `hoi4-harness play-ai ... --user-dir
    C:/dev/hoi4-rehearse/user --hook-docs` with GER as an LLM country. Check that
    `user/mod/llm_bridge/common/scripted_effects/llm_bridge_mb_ops_GER.txt` has

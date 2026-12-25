@@ -1,5 +1,10 @@
 # Adapters
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 An adapter is a bridge to one running game. Each sees a different subset of the
 world, so the contract makes that subset explicit rather than papering over it.
 

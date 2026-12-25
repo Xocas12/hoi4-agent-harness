@@ -1,5 +1,5 @@
 """The chat overlay's window calls on X11, through Xlib and ctypes (#471). No dependency beyond
-``libX11`` (and ``libXtst`` for sending keys, plat/keysend.py), which every X desktop has.
+``libX11``, which every X desktop has. It sends no key and no click (no_input.py).
 
 What the overlay asks, and what answers it here:
 

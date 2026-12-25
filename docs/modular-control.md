@@ -1,5 +1,10 @@
 # Modular control: pick who runs each part of the country
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 Control used to be a ladder of levels: `operational_control` `llm` / `ai` / `game_ai`, and for a
 campaign `campaign_control` `game_ai` / `llm`. It is now a **map**: each domain of the game is run
 by exactly one controller, chosen independently, and the old levels are presets of the map. Any
