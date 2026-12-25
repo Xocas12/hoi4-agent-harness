@@ -38,9 +38,10 @@ BUILDS = {
 
 #: The ones that need the v3 DLL; the rest fit v2 and the DLL already in the rig.
 V3 = {"CMoveCommand", "COrderGroupCommand", "COrderAssignCommand", "CMassMoveCommand"}
-#: What the rig said of each (2026-12-25): posted and read back, crashed the game, or not posted.
-RIG = {"CStrategicRedeploymentCommand": "confirmed", "CMoveCommand": "confirmed",
-       "COrderGroupCommand": "unsafe"}
+#: What the rig said of each (2026-12-25): posted and read back, or not posted. The one that
+#: crashed the game is static again, behind the class tests (#537, #542).
+RIG = {"CStrategicRedeploymentCommand": "confirmed", "CMoveCommand": "confirmed"}
+CRASHED = "COrderGroupCommand"
 
 
 def _as_read():
@@ -49,6 +50,7 @@ def _as_read():
     lay = copy.deepcopy(cmdchannel.load_layouts())
     for name in BUILDS:
         lay["commands"][name]["status"] = "static"
+        lay["commands"][name].pop("needs", None)     # as read: before the class-test guard (#537)
     return lay
 
 
@@ -130,16 +132,27 @@ def test_528_every_new_layout_builds_a_recipe_from_save_handles():
 
 def test_528_a_layout_that_crashed_the_game_is_refused_whoever_asks():
     """COrderGroupCommand took the rig's game down (access violation inside its own validity
-    check): no flag builds it until the cause is found and the entry goes back to static."""
-    values = BUILDS["COrderGroupCommand"]
-    assert cmdchannel.load_layouts()["commands"]["COrderGroupCommand"]["status"] == "unsafe"
+    check, called with the class tests off). The cause is read (#537) and the DLL validates
+    through the engine's wrapper (#542), so the entry is static again, and ``--allow-static``
+    alone still builds nothing: it needs the DLL's word that the class tests are on. A layout
+    marked unsafe is refused whatever is passed."""
+    values = BUILDS[CRASHED]
+    entry = cmdchannel.load_layouts()["commands"][CRASHED]
+    assert entry["status"] == "static" and entry["needs"] == "class_tests"
+    with pytest.raises(ValueError, match="not confirmed"):
+        cmdchannel.recipe_for(CRASHED, **values)
+    with pytest.raises(ValueError, match="only posted with the engine's class tests on"):
+        cmdchannel.recipe_for(CRASHED, allow_static=True, **values)
+    assert not cmdchannel.confirmed(CRASHED)
+    unsafe = copy.deepcopy(cmdchannel.load_layouts())
+    unsafe["commands"][CRASHED]["status"] = "unsafe"
     for allow in (False, True):
         with pytest.raises(ValueError, match="unsafe: posting it crashed the game"):
-            cmdchannel.recipe_for("COrderGroupCommand", allow_static=allow, **values)
-    assert not cmdchannel.confirmed("COrderGroupCommand")
-    # negative: the same values build once the entry is static again, so it is the status that refuses
+            cmdchannel.recipe_for(CRASHED, layouts=unsafe, allow_static=allow, class_tests=True,
+                                  **values)
+    # negative: the same values build as read, so it is the status and the need that refuse
     assert _group_recipe(**values).wire == 3
-    for name in RIG:                             # the rig's word carries the session it came from
+    for name in (*RIG, CRASHED):                             # the rig's word carries the session it came from
         evidence = cmdchannel.load_layouts()["commands"][name]["evidence"]
         assert "2026-12-25" in evidence and "pid 25476" in evidence, name
     typo = copy.deepcopy(STATIC)                 # a status nobody defined opens for no flag either
