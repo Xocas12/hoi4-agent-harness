@@ -1,0 +1,12 @@
+﻿l_english:
+ SWE_investigation_gui: "The Investigation"
+ SWE_tribunal_category: "The Tribunal"
+ SWE_tribunal_category_desc: "The tribunal has §Y[?SWE_tribunal_votes]§! votes."
+ SWE_question_button: "Question a witness"
+ SWE_close_case_button: "Close the case"
+ SWE_evidence_text: "Evidence: [?SWE_evidence|.0]"
+ SWE_accuse_tt: "Accuse [THIS.GetName]"
+ SWE_convene_button: "Convene the tribunal"
+ SWE_gather_witnesses: "Gather Witnesses"
+ SWE_gather_witnesses_desc: "Bring the witnesses before the tribunal."
+ SWE_verdict_deadline: "The Verdict Deadline"

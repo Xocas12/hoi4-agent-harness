@@ -1,0 +1,4 @@
+SWE_add_evidence = {
+	add_to_variable = { SWE_evidence = 1 }
+	add_political_power = -5
+}
