@@ -162,6 +162,7 @@ PLAN_SCHEMA = {
         "rules": {"type": "array", "items": RULE_SCHEMA},
         "drop": {"type": "array", "items": {"type": "string"}},
         "summary": {"type": "string"},
+        "goals": {"type": "array", "items": {"type": "string"}},
         "messages": MESSAGES},
     "required": ["rules", "summary"]}
 #: A turn to speak first (#323): what to say and to whom, and whether a plan job should run.

@@ -101,8 +101,9 @@ With `--chat`, the command stays and answers the chat (docs/chat.md): `hoi4-harn
   while a person plays (with only LLM countries they start on the first line), and when a
   chat turn runs out of time, fails or sends the person nothing, a quick session (no tools, no
   MCP) answers from the prompt. Nothing goes out while the model drafts: the typing indicator
-  shows it. A line in the harness's words (order status, rule ids, "give me a moment") is refused
-  back to the model (`chat_voice.py`), and a line is tidied to a chat line's length. Measured
+  shows it. A line goes out in the model's own words (#467: no tone or persona filter); it is
+  tidied to a chat line's length (`chat_voice.py`), and the fact guards (`chat_facts.py`) still
+  send back a claim nothing shown backs. Measured
   with `scripts/chat_smoke.py` on haiku, no game: 9 of 9 answered, median 4.6 s, max 14.1 s.
 - **The chat thread (#361):** in a game the chat turn runs on its own thread (`chat-<TAG>`, polling
   every 0.3 s), not inside `tick()`. At speed 5 a tick took 40 to 200 s (a tree pass after each

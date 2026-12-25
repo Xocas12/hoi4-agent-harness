@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 
 import test_overnight
-from hoi4_harness import chat_voice
 from hoi4_harness.chat import ChatLog, log_date
 from test_1217_live_check import LiveOps, args_for, put_save
 from test_baked_chat import World
@@ -49,98 +48,8 @@ def lc():
 # --- 1. refrains -------------------------------------------------------------------------------
 
 
-def test_350_a_phrase_of_five_words_from_a_recent_line_is_a_repeat():
-    earlier = REFRAINS[:2]
-    assert chat_voice.repeated_phrase("Fine. Your side of the deal still holds, as I said.", earlier) \
-        == "your side of the deal"
-    assert chat_voice.repeated_phrase("Your side of the bargain is safe.", earlier) is None
-    assert chat_voice.drop_repeats("Belgium is next. Your side of the deal still holds.", earlier) \
-        == "Belgium is next."
-    assert chat_voice.drop_repeats("Your side of the deal still holds.", earlier) == ""
-
-
 def _ger_after(w, tag="GER"):
     return [m.text for m in w.log.messages() if m.frm == tag]
-
-
-def test_350_a_reply_with_a_refrain_goes_back_once_then_the_repeat_is_dropped(tmp_path, monkeypatch):
-    w = World(tmp_path, monkeypatch, person="POL", llm=())
-    asks = []
-
-    def chat(text, session, **_):
-        asks.append(text)
-        return {"messages": [{"to": "person", "text": "Norway, probably. Your side of the deal "
-                                                      "still stands, i'm not crossing your border."}],
-                "wants_plan_change": False}
-
-    ger = w.responder("GER", chat)
-    for line in REFRAINS[1:]:
-        w.log.post("GER", "person", line)
-    w.log.post("person", "GER", "is Norway next? straight answer")
-    ger.tick()
-    assert len(asks) == 2, asks
-    assert "These messages were not sent" in asks[1] and '"your side of the deal' in asks[1]
-    assert _ger_after(w)[-1] == "Norway, probably."
-    for line in _ger_after(w)[-1:]:
-        assert chat_voice.repeated_phrase(line, _ger_after(w)[-6:-1]) is None
-
-
-def test_350_a_reply_the_model_rephrases_goes_out_as_rephrased(tmp_path, monkeypatch):
-    w = World(tmp_path, monkeypatch, person="POL", llm=())
-
-    def chat(text, session, **_):
-        if text.startswith("These messages were not sent"):
-            return {"messages": [{"to": "person", "text": "Norway, probably. You're fine."}],
-                    "wants_plan_change": False}
-        return {"messages": [{"to": "person", "text": "Norway, probably. That deal still holds if "
-                                                      "you hold it."}], "wants_plan_change": False}
-
-    ger = w.responder("GER", chat)
-    w.log.post("GER", "person", REFRAINS[2])
-    w.log.post("person", "GER", "is Norway next?")
-    ger.tick()
-    assert _ger_after(w)[-1] == "Norway, probably. You're fine."
-
-
-def test_350_only_the_last_five_lines_count(tmp_path, monkeypatch):
-    w = World(tmp_path, monkeypatch, person="POL", llm=())
-    asks = []
-
-    def chat(text, session, **_):
-        asks.append(text)
-        return {"messages": [{"to": "person", "text": "Your side of the deal still holds. The "
-                                                      "weather in Danzig today is grim."}],
-                "wants_plan_change": False}
-
-    ger = w.responder("GER", chat)
-    w.log.post("GER", "person", REFRAINS[1])           # sixth from last: out of the window
-    for i in range(5):
-        w.log.post("GER", "person", f"line {i} about the weather in Danzig today")
-    w.log.post("person", "GER", "and the deal?")
-    ger.tick()
-    # The weather is in the last five lines and goes; the deal is sixth from last and stays.
-    assert len(asks) == 2 and '"the weather in danzig today"' in asks[1]
-    assert _ger_after(w)[-1] == "Your side of the deal still holds."
-
-
-def test_350_a_speak_first_line_with_a_refrain_goes_back_too(tmp_path, monkeypatch):
-    w = World(tmp_path, monkeypatch, person="POL", llm=())
-    asks = []
-
-    def chat(text, session, **_):
-        asks.append((session.role, text))
-        return {"messages": [{"to": "person", "text": "Denmark is done. Your side of the deal still "
-                                                      "stands."}], "wants_plan_change": False}
-
-    ger = w.responder("GER", chat)
-    w.log.post("GER", "person", REFRAINS[3])
-    ger.queue_speak(["a war"])
-    ger.run_pending_speak()
-    assert [r for r, _ in asks] == ["speak", "speak"]
-    assert _ger_after(w)[-1] == "Denmark is done."
-
-
-# --- 2. dates ----------------------------------------------------------------------------------
 
 
 def _game_log(path: Path, *dates: str) -> Path:

@@ -10,8 +10,8 @@ note, as the world tree is (#376); ``baked --new`` does the same with its run di
 deleted.
 
 What stays: the session's own ``session.json`` (written by this session before the plans, it
-names the settings backup to restore) and each country's ``instructions.txt`` (what the person
-told that country, not a record of the game).
+names the settings backup to restore) and each country's ``instructions.txt`` and ``brief.md``
+(what the person told that country and the brief they gave it, not a record of the game).
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ NOTE = "SET_ASIDE.txt"
 #: Files of the matchup folder itself that belong to this session, not the last game.
 KEEP = frozenset({"session.json"})
 #: Files in a country's run dir that are the person's, not the last game's.
-KEEP_IN_COUNTRY = frozenset({"instructions.txt"})
+KEEP_IN_COUNTRY = frozenset({"instructions.txt", "brief.md"})
 
 
 @dataclass
