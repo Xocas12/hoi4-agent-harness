@@ -889,6 +889,13 @@ def _write_live_files(mod_dir: Path, tag: str, index, plan: dict | None) -> list
     except Exception:  # noqa: BLE001 - without them those two ops refuse in the game
         files = {}
     try:
+        from . import politics_live
+
+        # the occupation laws' ai_will_do read the default the live op stores (#416)
+        files.update(politics_live.occupation_files(index))
+    except Exception as exc:  # noqa: BLE001 - the op still sets the default and clears overrides
+        _logger.warning("occupation law files not written: %s: %s", type(exc).__name__, exc)
+    try:
         from . import peace
 
         # the peace op's leaf calls llmb_<TAG>_peace_live: written with every op file (wave 2d)

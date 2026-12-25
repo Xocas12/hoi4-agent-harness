@@ -260,6 +260,10 @@ def _state(industry) -> dict[str, dict]:
             "flag_values": {k: int(save.num(save.get(v, "value", v) if isinstance(v, list) else v))
                             for k, v in save.get(body, "flags") or [] if k},
             "research_bonus": save.num(save.get(body, "research_bonus")),
+            # The attached policy and the end of its cooldown (``policy=`` and ``cooldown="<date>"``
+            # in the MIO's block: GER's Messerschmitt in rehearsal 8's 1942 saves).
+            "attached": str(save.get(body, "policy") or "").strip('"'),
+            "cooldown": str(save.get(body, "cooldown") or "").strip('"'),
             # A policy attached shows under a key of its own; none in the 1939 save checked.
             "other": {k: v for k, v in body if k and "polic" in k and k != "allowed_policies"},
         }
@@ -382,6 +386,10 @@ def mio_view(ctx, ident):
         if prefs:
             out["preferred"] = prefs
         out.update(standing_orders(have["flag_values"], lib, ctx.index))
+        if out.get("policy_order"):
+            out["policy_order_status"] = policy_order_status(
+                out["policy_order"], have, costs.get(out["policy_order"], {}).get("cost"),
+                _political_power(ctx), industry.date)
         if have["research_bonus"]:
             out["research_bonus"] = have["research_bonus"]
         if have["other"]:
@@ -403,6 +411,47 @@ def mio_view(ctx, ident):
     rows.sort(key=lambda r: (not r["lines"], r["token"]))
     return {"view": "mio", "date": industry.date, "mios": rows,
             "note": "id=<token> for one MIO's trait tree, bonuses and policies"}
+
+
+def _political_power(ctx) -> float | None:
+    """The country's political power in the save the view reads (None: not found)."""
+    try:
+        from . import savescan
+
+        politics = savescan.of(ctx).country(ctx.tag, "politics") or {}
+        value = politics.get("political_power")
+        return None if value is None else float(value)
+    except Exception:  # noqa: BLE001 - a save without it: the status says nothing of the price
+        return None
+
+
+def policy_order_status(order: str, have: dict, cost, power, date: str | None) -> str:
+    """What the standing attach_mio_policy order is waiting for, in the save's terms (#415).
+
+    No 1.20 effect attaches a policy (effects_documentation.md has only add/set_mio_policy_cost and
+    _cooldown), so the order is a standing weight on the AI's own choice: the AI attaches it when
+    it spends political power on a policy, which needs the price (25 by default,
+    DEFAULT_INITIAL_POLICY_ATTACH_COST) and the MIO's cooldown run out, as on the policy screen.
+    Rehearsal 8: GER's order stood from 1942.4.5 and its political power was -24.5, 6.8 and 21.7
+    at the next three monthly saves, under the 25 the policy costs, so nothing was attached."""
+    if have.get("attached") == order:
+        return "attached"
+    waits = []
+    if cost is not None:
+        have_pp = f" (you have {power:.1f})" if power is not None else ""
+        waits.append(f"{cost:g} political power{have_pp}")
+    cooldown = have.get("cooldown") or ""
+    if cooldown and date and _date_key(cooldown) > _date_key(date):
+        waits.append(f"this MIO's policy cooldown, until {cooldown}")
+    held = f"; {have['attached']} is attached now" if have.get("attached") else ""
+    need = " and ".join(waits) if waits else "the AI's next political power spending on a policy"
+    return (f"standing, not attached yet{held}: the AI attaches it when it spends on a policy, "
+            f"which needs {need}. No effect attaches a policy outright, so the AI's own "
+            "spending decides the day")
+
+
+def _date_key(text: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", text)[:4])
 
 
 def standing_orders(flag_values: dict, lib: Library, index) -> dict:
@@ -632,11 +681,13 @@ def policies(index) -> dict[str, str]:
 
 
 @hooks.order("attach_mio_policy",
-             "Attach a policy to one of your MIOs, as on its policy screen: the AI running your "
-             "country attaches it as soon as the game allows (its political power price is paid "
-             "and its cooldown waited, as a player does) and attaches no other to that MIO while "
-             "this stands. clear: true drops the standing policy order of that MIO. Policy ids "
-             "are in the mio view (id=<MIO>).",
+             "Attach a policy to one of your MIOs, as on its policy screen: a standing order. "
+             "No game effect attaches a policy, so the AI running your country attaches this one "
+             "when it next spends political power on a policy (the price paid and the MIO's "
+             "cooldown waited, as a player does) and no other to that MIO while this stands; "
+             "short of political power that can take months. The mio view (id=<MIO>) shows "
+             "policy_order_status: attached, or what it waits for. clear: true drops the order. "
+             "Policy ids are in the mio view.",
              {"type": "object", "properties": {
                  "mio": {"type": "string"}, "policy": {"type": "string"},
                  "clear": {"type": "boolean"}},

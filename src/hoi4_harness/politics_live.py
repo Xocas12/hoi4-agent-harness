@@ -362,6 +362,90 @@ class PoliticsOp:
         return f"PoliticsOp({self.name!r})"
 
 
+# --- occupation law: the AI's per-state picks lean to the default the order set (#416) ------------
+#
+# Rehearsal 8: set_occupation_law acked ok=1 and the save's default_law was the one ordered, but every
+# occupied state kept the law GER's AI had picked for it. The order's default now clears those
+# overrides (policy_effects.plan_occupation_law: set_occupation_law_where_available) and stores the
+# law's row in the occupier's ``llmb_occ``; each law's ai_will_do (scope: the state, FROM: the
+# occupier, common/occupation_laws/occupation_laws.txt header) gets a term read from it, so the AI's
+# later per-state picks lean to that law when it re-assigns (it still weighs garrison manpower and
+# equipment, as for its own picks). A law without ai_will_do is left alone: the game's default
+# weight is not documented, so adding one could change every country's AI.
+
+OCCUPATION_FOLDER = "common/occupation_laws"
+#: Added to the ordered law's ai_will_do (vanilla's own weights are 0 to a few hundred).
+OCCUPATION_PREFER_ADD = 1000
+#: The patched law files are the same for every country (the term reads the occupier's variable).
+OCCUPATION_OWNER = "ALL"
+
+
+def occupation_term(row: int) -> str:
+    from .policy_effects import OCCUPATION_VAR
+
+    return (f"modifier = {{ add = {OCCUPATION_PREFER_ADD} FROM = {{ check_variable = "
+            f"{{ {OCCUPATION_VAR} = {row} }} }} }}")
+
+
+def occupation_patch(text: str, laws) -> str:
+    """One occupation law file with each law's ai_will_do given its term (``laws``: the playset's
+    sorted law ids, whose 1-based rows the variable holds)."""
+    from .event_steer import _Doc
+    from .spirits import _children
+
+    rows = {law: i for i, law in enumerate(laws, 1)}
+    doc = _Doc(text, strict=False)
+    edits: list[tuple[int, str]] = []
+    for law, a, b in _children(doc, -1, len(text)):
+        if law not in rows:
+            continue
+        ai = doc.blocks(a + 1, b, "ai_will_do")
+        if ai:
+            edits.append((ai[0][1], f" {occupation_term(rows[law])} "))
+    for pos, insert in sorted(edits, key=lambda e: -e[0]):
+        text = text[:pos] + insert + text[pos:]
+    return text
+
+
+def occupation_files(index) -> dict[str, str]:
+    """Every occupation law file of the playset, patched (the same for any plan and country)."""
+    if index is None or getattr(index, "playset", None) is None:
+        return {}
+    from . import hooks
+    from . import industry_files as files
+
+    try:
+        laws = sorted(index.mod_context().occupation_laws())
+    except Exception:  # noqa: BLE001 - no readable laws: nothing to patch
+        return {}
+    out = {}
+    for rel, path in files.source_files(index, OCCUPATION_FOLDER).items():
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        out[rel] = hooks.patched_header("politics_live", OCCUPATION_OWNER) + occupation_patch(text, laws)
+    return out
+
+
+def _wants_occupation(plan: dict | None) -> bool:
+    return any(isinstance(a, dict) and a.get("name") == "set_occupation_law"
+               for rule in (plan or {}).get("rules") or [] for a in (rule or {}).get("do") or [])
+
+
+def _register_files() -> None:
+    from . import hooks
+
+    @hooks.mod_files
+    def occupation_law_files(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
+        """The plan's copy: written when the plan sets an occupation law (the live channel writes
+        them with every install, baked._write_live_files)."""
+        return occupation_files(index) if _wants_occupation(plan) else {}
+
+
+_register_files()
+
+
 LIVE_OPS = [
     PoliticsOp("hire_advisor", "hire an advisor: the role's conditions, a free slot, its political "
                                "power charged"),
