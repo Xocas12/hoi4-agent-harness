@@ -47,14 +47,15 @@ def _clean(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-def english(playset: Playset, wanted: set[str], clean=_clean) -> dict[str, str]:
+def english(playset: Playset, wanted: set[str] | None, clean=_clean) -> dict[str, str]:
     """English text for the keys in ``wanted`` only, layered as the identifier
     index layers names: the first definition wins, except from a ``replace/``
     folder, which wins over it. One pass over the files. ``clean`` turns the file's text into
     the value kept; the default drops colour codes and placeholders, and the event matcher
-    passes the identity, because it needs to know where a placeholder stood."""
+    passes the identity, because it needs to know where a placeholder stood. ``wanted`` None:
+    every key (``ModContext.all_english``)."""
     names: dict[str, str] = {}
-    if not wanted:
+    if wanted is not None and not wanted:
         return names
     files = [p for p in playset.layered("localisation", "*.yml") if "english" in p.as_posix().lower()]
     files.sort(key=lambda path: "replace" in path.parent.parts)
@@ -63,7 +64,7 @@ def english(playset: Playset, wanted: set[str], clean=_clean) -> dict[str, str]:
         replacing = "replace" in path.parent.parts
         for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             colon = line.find(":")
-            if colon < 0 or line[:colon].strip() not in wanted:
+            if colon < 0 or (wanted is not None and line[:colon].strip() not in wanted):
                 continue
             match = line_re.match(line)
             if match and (replacing or match.group(1) not in names):
@@ -231,7 +232,20 @@ class ModContext:
             self._cache[key] = build()
         return self._cache[key]
 
+    def all_english(self) -> dict[str, str]:
+        """Every English string of the playset, raw (colour codes and placeholders kept), read
+        in one pass and kept. The mod atlas uses it: asking ``names`` window by window read a
+        big mod's hundreds of localisation files again for each window."""
+        return self._memo("loc_all_raw", lambda: english(self.playset, None, clean=lambda v: v))
+
     def names(self, keys: set[str]) -> dict[str, str]:
+        if "loc_all_raw" in self._cache:
+            raw = self._cache["loc_all_raw"]
+            known: dict[str, str] = self._cache.setdefault("loc", {})  # type: ignore[assignment]
+            for k in keys - known.keys():
+                if k in raw:
+                    known[k] = _clean(raw[k])
+            return known
         have: dict[str, str] = self._cache.setdefault("loc", {})  # type: ignore[assignment]
         missing = keys - have.keys() - self._cache.setdefault("loc_missed", set())  # type: ignore[operator]
         if missing:

@@ -1,0 +1,4 @@
+SWE_tribunal_category = {
+	allowed = { original_tag = SWE }
+	scripted_gui = SWE_tribunal_gui
+}

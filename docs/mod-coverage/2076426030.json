@@ -1,0 +1,279 @@
+{
+ "id": "2076426030",
+ "name": "KaiserreduX",
+ "parents": [],
+ "missing_dependencies": [],
+ "built_s": 117.6,
+ "coverage": {
+  "windows": {
+   "scripted_gui": {
+    "total": 61,
+    "readable": 53,
+    "with_buttons": 25,
+    "with_numbers": 36
+   },
+   "decision_category": {
+    "total": 822,
+    "readable": 822,
+    "with_buttons": 0,
+    "with_numbers": 192
+   },
+   "inlay": {
+    "total": 2,
+    "readable": 2,
+    "with_buttons": 0,
+    "with_numbers": 0
+   },
+   "bop": {
+    "total": 17,
+    "readable": 17,
+    "with_buttons": 0,
+    "with_numbers": 0
+   },
+   "palette": {
+    "total": 1,
+    "readable": 1,
+    "with_buttons": 0,
+    "with_numbers": 0
+   }
+  },
+  "items": {
+   "gui_button": {
+    "total": 126,
+    "readable": 86,
+    "pressable": 76,
+    "steered": 0,
+    "read_only": 0,
+    "refused": 50
+   },
+   "window_var": {
+    "total": 1275,
+    "readable": 1193,
+    "pressable": 0,
+    "steered": 0,
+    "read_only": 1224,
+    "refused": 51
+   },
+   "decision": {
+    "total": 6427,
+    "readable": 6120,
+    "pressable": 5210,
+    "steered": 0,
+    "read_only": 0,
+    "refused": 1217
+   },
+   "targeted_decision": {
+    "total": 982,
+    "readable": 656,
+    "pressable": 738,
+    "steered": 0,
+    "read_only": 0,
+    "refused": 244
+   },
+   "mission": {
+    "total": 767,
+    "readable": 766,
+    "pressable": 0,
+    "steered": 0,
+    "read_only": 0,
+    "refused": 767
+   },
+   "bop_range": {
+    "total": 160,
+    "readable": 160,
+    "pressable": 0,
+    "steered": 0,
+    "read_only": 160,
+    "refused": 0
+   },
+   "continuous_focus": {
+    "total": 8,
+    "readable": 8,
+    "pressable": 0,
+    "steered": 8,
+    "read_only": 0,
+    "refused": 0
+   }
+  },
+  "reasons": {
+   "window_var (unread)": [
+    [
+     "its window is drawn for a selected state or country or a map icon ...",
+     72
+    ],
+    [
+     "number drawn in a list row",
+     8
+    ],
+    [
+     "no country can see it (its tag tests rule out every one)",
+     2
+    ]
+   ],
+   "window_var": [
+    [
+     "number drawn in a list row",
+     51
+    ]
+   ],
+   "gui_button": [
+    [
+     "window context is not the player (a selected state, country or icon)",
+     40
+    ],
+    [
+     "changes other countries (needs allow_global)",
+     9
+    ],
+    [
+     "button not placed in its window or list",
+     1
+    ]
+   ],
+   "gui_button (unread)": [
+    [
+     "its window is drawn for a selected state or country or a map icon ...",
+     40
+    ]
+   ],
+   "decision": [
+    [
+     "reads FROM or PREV outside its screen",
+     440
+    ],
+    [
+     "tests is_ai",
+     383
+    ],
+    [
+     "variable cost",
+     250
+    ],
+    [
+     "effect takes a resource with no cost trigger",
+     123
+    ],
+    [
+     "inert (no effect)",
+     18
+    ],
+    [
+     "never takeable (available always = no)",
+     3
+    ]
+   ],
+   "decision (unread)": [
+    [
+     "reads FROM or PREV outside its screen",
+     307
+    ]
+   ],
+   "targeted_decision": [
+    [
+     "targets computed by the game",
+     116
+    ],
+    [
+     "reads FROM or PREV outside its screen",
+     50
+    ],
+    [
+     "variable cost",
+     33
+    ],
+    [
+     "tests is_ai",
+     27
+    ],
+    [
+     "state-targeted with no static targets",
+     11
+    ],
+    [
+     "inert (no effect)",
+     6
+    ],
+    [
+     "effect takes a resource with no cost trigger",
+     1
+    ]
+   ],
+   "targeted_decision (unread)": [
+    [
+     "visibility depends on its targets",
+     311
+    ],
+    [
+     "reads FROM or PREV outside its screen",
+     15
+    ]
+   ],
+   "mission": [
+    [
+     "mission (the game activates it)",
+     767
+    ]
+   ],
+   "mission (unread)": [
+    [
+     "reads FROM or PREV outside its screen",
+     1
+    ]
+   ]
+  },
+  "definitions": {
+   "decision": 6427,
+   "targeted_decision": 982,
+   "mission": 767,
+   "gui_button": 126,
+   "scripted_gui": 61,
+   "inlay_window": 2,
+   "inlay_button": 0,
+   "scripted_diplo": 0,
+   "continuous_focus": 8,
+   "bop_bar": 17,
+   "bop_range": 170
+  },
+  "defined": {
+   "scripted_gui": 61,
+   "gui_button": 126,
+   "decision": 6427,
+   "targeted_decision": 982,
+   "mission": 767,
+   "decision_category": 822,
+   "inlay_window": 2,
+   "inlay_button": 0
+  },
+  "vanilla_left": {},
+  "errors": []
+ },
+ "checks": {
+  "pressed": 6024,
+  "unbalanced": [],
+  "harness": [],
+  "mod_own": [],
+  "failed": [],
+  "probes": {
+   "RUS": {
+    "harness": [],
+    "mod_own": [],
+    "unbalanced": false,
+    "bytes": 548960
+   },
+   "UKR": {
+    "harness": [],
+    "mod_own": [],
+    "unbalanced": false,
+    "bytes": 391092
+   }
+  }
+ },
+ "probe_tags": [
+  "RUS",
+  "UKR"
+ ],
+ "pages_sample": [
+  "## `GER_KAISERWAFFE_DECISION_UI`\n\ncustom window, from KaiserreduX; for GER; context decision_category; drawn in the decision category `GER_kaiserwaffe_category`; .gui window `GER_Kaiserwaffe_GUI`.\n\nWhat the screen shows:\n- `Get_Arminius_Icon` (getter, in `KWArminius_Icon`); read by the probe\n- `Get_Brunhilde_Icon` (getter, in `KWBrunhilde_Icon`); read by the probe\n- `Get_Gotterdammerung_Icon` (getter, in `KWGotterdammerung_Icon`); read by the probe\n- `Get_Hohenstaufen_Icon` (getter, in `KWHohenstaufen_Icon`); read by the probe\n\nButtons:\n- **KW-Arminius (`GER_KAISERWAFFE_DECISION_UI.KWArminius_Icon_click`)**\n  - does: Arminius_click_effect\n  - can be pressed when: category.allowed: original_tag GER; category.visible: original_tag GER, has_country_flag kaiserwaffe_projects_started; window.visible: (tag GER)\n  - the LLM can press it\n- **KW-Brünhilde (`GER_KAISERWAFFE_DECISION_UI.KWBrunhilde_Icon_click`)**\n  - does: Brunhilde_click_effect\n  - can be pressed when: category.allowed: original_tag GER; category.visible: original_tag GER, has_country_flag kaiserwaffe_projects_started; window.visible: (tag GER)\n  - the LLM can press it\n- **KW-Götterdämmerung (`GER_KAISERWAFFE_DECISION_UI.KWGotterdammerung_Icon_click`)**\n  - does: Gotterdammerung_click_effect\n  - can be pressed when: category.allowed: original_tag GER; category.visible: original_tag GER, has_country_flag kaiserwaffe_projects_started; window.visible: (tag GER)\n  - the LLM can press it\n- **KW-Hohenstaufen (`GER_KAISERWAFFE_DECISION_UI.KWHohenstaufen_Icon_click`)**\n  - does: Hohenstaufen_click_effect\n  - can be pressed when: category.allowed: original_tag GER; category.visible: original_tag GER, has_country_flag kaiserwaffe_projects_started; window.visible: (tag GER)\n  - the LLM can press it"
+ ],
+ "seconds": 147.1
+}
