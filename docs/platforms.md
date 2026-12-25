@@ -18,7 +18,7 @@ thing is added there: Steam libraries other than the default are searched too.
 | Finding Steam, the game, the user folder | measured | written, unverified | written, unverified | #468 |
 | Process list, launch, helpers, settings backup | measured | written; the process list, the shim's permission (a sibling reads a stand-in process only through it), the group kill and the parent-death signal are tested on a real kernel; no game | written, unverified | #469 |
 | Test mode (`--hook-docs`) | measured (Frida hook) | written, unverified (`XDG_DATA_HOME`, checked after the start) | refused | #469 |
-| Live channel (the AI acts while you play) | measured | written; reading and writing another process by `/proc/<pid>/mem` is tested on a real kernel; the game's node layout is assumed, not measured | written against a fake; needs root or a debugger entitlement, and may be refused even then: expect the plan path | #470 |
+| Live channel (the AI acts while you play) | measured | written; reading and writing another process by `/proc/<pid>/mem` is tested on a real kernel; the game's node layout is assumed, not measured | written; on GitHub's macOS runner the Mach calls refused an ordinary user and, as root, found, read and wrote a stand-in process's node; no game. Needs root or a debugger entitlement, and may be refused even then for the game: expect the plan path | #470 |
 | Chat panel on the game window | measured | X11: written; finding the window, placing the panel on it, hiding behind another program, and Ctrl+Enter with a typed key reaching the panel are tested on a real X server (Xvfb, with and without a window manager) against a stand-in window; following a moved window is not tested; no game. Wayland: not possible, a separate chat window opens | off by default, a separate chat window opens; the panel is written against a fake and untested | #471 |
 | Key input (`adapters/keys.py`; no play-ai path uses it) | measured | X11: XTest, tested on a real X server; Wayland: refused | CGEvent, needs the Accessibility permission; untested | #471 |
 | Plan path (the AI's plan is baked in at launch) | measured | files only: follows from the rows above | files only: follows from the rows above | #468, #469 |
@@ -203,6 +203,11 @@ and write its memory) only through `task_for_pid`, which the system grants to ro
 programs carrying the debugger entitlement, and withholds for a target signed with the hardened
 runtime unless that target carries `get-task-allow` or System Integrity Protection is off. A
 Python interpreter has no entitlement, and play-ai does not run as root.
+
+What has been seen on a real Mac is GitHub's macOS runner (arm64), against a Python child
+process standing in for the game: as an ordinary user `task_for_pid` returned 5 and the
+documented refusal was printed; as root the port was granted, and the node was found by name,
+read and written (#500's CI log). The game itself has not been tried.
 
 So for an ordinary run on macOS the live channel is refused, play-ai prints that this is expected
 when it starts the game, and the AI plays on the plan path. That is the supported mode on macOS
