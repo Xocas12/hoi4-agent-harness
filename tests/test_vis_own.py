@@ -215,7 +215,8 @@ def test_gap12_a_long_screen_is_cut_and_says_what_was_cut():
 def test_gap13_lines_show_running_of_requested_at_efficiency_and_the_queue(tmp_path, grid, game):
     pic = _pic(tmp_path, grid)
     text = "\n".join(W.brief_lines(pic, _index(game), grid))
-    assert "military factories running 2 of 5 requested" in text
+    # #490: the gap is explained, not a bare "running 2 of 5"
+    assert "all 2 military factories are assigned; the lines ask for 5, 3 more than you have" in text
     assert "infantry_equipment_1 2/5 @50%" in text
     assert "Construction: 1 projects on 15 civilian factories (industrial_complex x2 state 10 50%)" in text
     eco = W.query(pic, "economy", None, _index(game), grid)

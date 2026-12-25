@@ -231,7 +231,7 @@ def test_419_the_tables_come_from_the_bound_playset(bound):
         ("sp_test_tank_choice", "sp_test_tank")
     # the pick file is written from the same lists, so its rows are the tables'
     picks = projects_raids.live_mod_files(bound, "GER")[projects_raids.PICK_FILE]
-    assert _pick(picks, projects_raids.PICK_PREFER, 3) == "set_country_flag = llmb_sp_sp_test_tank"
+    assert "set_country_flag = llmb_sp_sp_test_tank " in _pick(picks, projects_raids.PICK_PREFER, 3)
     assert _pick(picks, projects_raids.PICK_OPTION, 4) == "set_variable = { llmb_po_sp_test_tank_choice = 2 }"
 
 
@@ -258,11 +258,17 @@ def test_419_the_1_20_lists_are_the_installs():
     assert projects_raids.VANILLA_OPTIONS == tuple(sorted(projects_raids.option_choices(index)))
 
 
+GUARDED = ("if = { limit = { NOT = { is_special_project_completed = sp:sp_test_tank } "
+           "NOT = { is_special_project_being_researched = sp:sp_test_tank } } "
+           "set_country_flag = llmb_sp_sp_test_tank }")
+
+
 @pytest.mark.parametrize("order, flag", [
+    # a project already completed or running is not steered (rehearsal 8, #419)
     ({"name": "prefer_special_project", "arguments": {"project": "sp_test_tank"}},
-     "set_country_flag = llmb_sp_sp_test_tank"),
+     GUARDED),
     ({"name": "prefer_special_project", "arguments": {"project": "sp_test_tank", "clear": False}},
-     "set_country_flag = llmb_sp_sp_test_tank"),
+     GUARDED),
     ({"name": "prefer_special_project", "arguments": {"project": "sp_test_tank", "clear": True}},
      "clr_country_flag = llmb_sp_sp_test_tank"),
     # one variable per reward holds the option's position: a later pick replaces the earlier
@@ -287,7 +293,9 @@ def test_419_a_post_decodes_to_the_plans_line(bound, order, flag):
     call = _leaf_for(op, tables, numbers)
     assert re.fullmatch(r"llm_bridge_(sp_pick_prefer|sp_pick_clear|po_pick) = yes", call)
     picks = projects_raids.live_mod_files(bound, "GER")[projects_raids.PICK_FILE]
-    assert _pick(picks, call.split(" = ")[0], numbers[0]) == flag
+    # the live prefer answers the mailbox itself, inside the same guard, after the flag
+    want = flag[:-2] + " set_variable = { llmb_mb_ok = 1 } }" if flag.startswith("if") else flag
+    assert _pick(picks, call.split(" = ")[0], numbers[0]) == want
     assert len(mb_ops.op_tree(op, "GER", tables)) <= 12        # not one leaf per row
 
 

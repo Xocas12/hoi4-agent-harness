@@ -83,6 +83,37 @@ def days_between(earlier: str, later: str) -> int | None:
         return None
 
 
+#: A page whose as-of date is more than this many game days before the game's date is stale:
+#: the INDEX marks it and ``look`` says so above its text (#423: rehearsal 8 showed espionage.md
+#: as of 1942-02 while the game was in 1942-09, with nothing to say it was old). A save section
+#: is up to a month old by design (the game saves on the 1st), hence the margin.
+STALE_DAYS = 45
+_ASOF = re.compile(r"^source: .*?\| as of (?P<asof>[^|]*)\|", re.M)
+
+
+def page_asof(text: str) -> str:
+    """The newest game date in a page's "as of" header field ('' when it has none)."""
+    m = _ASOF.search((text or "")[:600])
+    found = re.findall(r"\d{4}[.-]\d{1,2}[.-]\d{1,2}", m.group("asof")) if m else []
+    return max((iso(d) for d in found), default="")
+
+
+def stale_note(text: str, today: str) -> str:
+    """The line that tells the model a page is stale ('' when it is not, or a date is missing)."""
+    asof = page_asof(text)
+    age = days_between(asof, today) if asof and today else None
+    if age is None or age <= STALE_DAYS:
+        return ""
+    return (f"STALE PAGE: as of {asof}, {age} game days before the game's date ({today}). "
+            "What it says may have changed since: trust the live blocks of your prompt over it, "
+            "and hedge what you take from it.")
+
+
+#: The longest a build waits for its own parse of the save (#482); past it the build goes on
+#: with the last save's public half and the parse finishes in the background.
+SAVE_READ_TIMEOUT_S = 10.0
+#: What ``WorldFile._read_public`` answers while its parse is still running.
+STILL_READING = object()
 #: The INDEX's war section title (war_ledger.block); the responder drops it when its live block
 #: from the perception thread is in the same prompt.
 WAR_TITLE = war_ledger.SECTION
@@ -513,10 +544,16 @@ def economy_section(c: Sources) -> Section:
         return _missing("you/economy.md", "Economy and production", what, "save+log", NO_SAVE)
     data = dict(c.view("economy") or {})
     routes = data.pop("trade_routes", None) or []
-    lines = [f"factories (save): {_inline(c.pic.industry)}", "production lines (save, factories each):"]
+    from .world import SAVE_FACTORIES, _gap_text
+
+    gap = _gap_text(c.pic)
+    lines = [f"factories ({getattr(c.pic, 'industry_source', '') or SAVE_FACTORIES}): "
+             f"{_inline(c.pic.industry)}", "production lines (save, factories each):"]
     lines += [f"- {line.equipment} x{line.factories if line.factories is not None else '?'}"
               + ("" if line.kind == "military" else f" ({line.kind})")
               for line in sorted(c.pic.production, key=lambda x: -(x.factories or 0))] or ["- none"]
+    if gap:
+        lines.append(f"factories against the lines (save): {gap}")
     lines += render(data)
     if routes:
         count: dict[tuple[str, str, str], int] = {}
@@ -964,6 +1001,14 @@ def _few(tags: list[str], most: int = 5) -> str:
     return ", ".join(tags[:most]) + (f" +{len(tags) - most} more" if len(tags) > most else "")
 
 
+def _own_factories_note(c: Sources) -> str:
+    """Where the country's own factory counts in a table come from (#489)."""
+    from .world import SAVE_FACTORIES
+
+    source = getattr(c.pic, "industry_source", "") if c.pic is not None else ""
+    return f"Your own factories: {source or SAVE_FACTORIES}."
+
+
 def countries_section(c: Sources, about: dict[str, dict]) -> Section:
     what = "every country in one table: ideology, faction, wars, army and factories as your intel shows them"
     if c.public is None:
@@ -972,7 +1017,8 @@ def countries_section(c: Sources, about: dict[str, dict]) -> Section:
              "subject of | at war with | divisions | factories civ/mil/dock | states owned "
              "(controlled, when different) | current focus.",
              "Divisions, factories and focus of others are what your intel ledger shows: a "
-             "range, or ??? (you/intel.md has the ledger). Yours are exact. Page: countries/<TAG>.md.", ""]
+             "range, or ??? (you/intel.md has the ledger). Yours are exact. Page: countries/<TAG>.md.",
+             _own_factories_note(c), ""]
     sec = Section("world/countries.md", "Every country", what, "save", c.save_date, lines)
     watched = set(c.watched())
     for tag, info in about.items():
@@ -1011,7 +1057,8 @@ def strength_section(c: Sources, about: dict[str, dict]) -> Section:
     if c.pic is None:
         return _missing("world/strength.md", "Strength", what, "save", NO_SAVE)
     lines = ["Columns: country | divisions | factories civ/mil/dock | ships | air wings | manpower | "
-             "fuel. Others are what your intel ledger shows (a range or ???); yours are exact.", ""]
+             "fuel. Others are what your intel ledger shows (a range or ???); yours are exact.",
+             _own_factories_note(c), ""]
     sec = Section("world/strength.md", "Strength", what, "save", c.save_date, lines)
     for tag in [c.me] + [t for t in c.watched() if t in about][:24]:
         if tag == c.me:
@@ -1917,6 +1964,25 @@ def sections(c: Sources, cache: dict | None = None, signature: object = None) ->
     return [part for sec in built for part in split_long(sec)]
 
 
+_PART = re.compile(r"^(?P<stem>.+)-(?P<n>\d+)\.md$")
+
+
+def _orphan_parts(out: Path, texts: dict[str, str]) -> list[str]:
+    """The ``<stem>-<n>.md`` files on disk under ``out`` whose ``<stem>.md`` this build wrote but
+    which it did not write itself: the left-over parts of a page that got shorter."""
+    gone = []
+    try:
+        files = [p for p in Path(out).rglob("*.md")]
+    except OSError:
+        return []
+    for p in files:
+        rel = str(p.relative_to(out)).replace("\\", "/")
+        m = _PART.match(rel)
+        if m and rel not in texts and f"{m.group('stem')}.md" in texts:
+            gone.append(rel)
+    return gone
+
+
 def split_long(sec: Section, size: int = PAGE_CHARS) -> list[Section]:
     """A section over ``size`` characters as ``path`` plus ``<stem>-2.md``, ``-3`` ...: no file
     of the tree is over PAGE_CHARS (12,000), so a Read of any file is one look."""
@@ -2092,6 +2158,9 @@ class WorldFile:
         self._log_lines: list[str] = []
         #: The newest game date of any LLMB line (any country): the staleness alert's clock.
         self.log_date_any = ""
+        #: The game's date as the responder last told it (Responder.tick, #423): a page is
+        #: judged stale against it even while no build runs.
+        self.today = ""
         self._section_cache: dict = {}
         self._prev_ctx = None
         #: The alerts of the last build (alerts.run), most severe first.
@@ -2181,8 +2250,42 @@ class WorldFile:
                     world is None
                     or fog.day(getattr(got, "date", "")) == fog.day(getattr(world, "date", ""))):
                 return got
-        self.save_reads += 1
-        return WP.read(Path(path))
+        return self._read_public(Path(path), WP.read)
+
+    def _read_public(self, path: Path, reader):
+        """``reader(path)`` (a full parse of the save, 72 s on rehearsal 8's 86 MB one) in a
+        thread of its own, waited for at most SAVE_READ_TIMEOUT_S (#482). STILL_READING while it runs:
+        the build goes on with the previous public half and the log sections, and a later
+        build takes the result once it is there. The game rewrites autosave.hoi4 every few
+        real minutes at high speed, so a build that waited for each parse never caught up."""
+        try:
+            stat = path.stat()
+            key = (str(path), stat.st_mtime, stat.st_size)
+        except OSError:
+            key = (str(path), None, None)
+        pending = getattr(self, "_pending_public", None)
+        if pending is None or pending["key"] != key:
+            if pending is not None and pending["thread"].is_alive():
+                return STILL_READING           # one parse at a time: the older one finishes first
+            box: dict = {"key": key}
+
+            def run() -> None:
+                try:
+                    box["world"] = reader(path)
+                except Exception as exc:  # noqa: BLE001 - reported by the build that takes it
+                    box["error"] = exc
+
+            box["thread"] = threading.Thread(target=run, name="world-file-save-read", daemon=True)
+            self._pending_public = pending = box
+            self.save_reads += 1
+            box["thread"].start()
+        pending["thread"].join(SAVE_READ_TIMEOUT_S)
+        if pending["thread"].is_alive():
+            return STILL_READING
+        self._pending_public = None
+        if "error" in pending:
+            raise pending["error"]
+        return pending.get("world")
 
     def _shared_save_text(self, key) -> str | None:
         """The save's text from the session's reader (``public``, a WorldWatch) when it holds the
@@ -2302,8 +2405,14 @@ class WorldFile:
             try:
                 stat = Path(path).stat()
                 key = (str(path), stat.st_mtime, stat.st_size)
-                if key != self._save_key and (held is None or held[1] == stat.st_mtime):
-                    self._public = self._public_world(Path(path))
+                due = key != self._save_key and (held is None or held[1] == stat.st_mtime)
+                fresh = self._public_world(Path(path)) if due else STILL_READING
+                if due and fresh is STILL_READING:
+                    src.notes.append(f"public world: the save is still being read (over "
+                                     f"{SAVE_READ_TIMEOUT_S:.0f} s); the save sections are the "
+                                     "last save's until it is done")
+                if fresh is not STILL_READING:
+                    self._public = fresh
                     seconds["public read"] = time.time() - started
                     got = getattr(observer, "ledger", None)
                     if got:
@@ -2418,6 +2527,14 @@ class WorldFile:
             for old in folder.glob("*.md") if folder.is_dir() else []:
                 if f"countries/{old.name}" not in texts:
                     old.unlink(missing_ok=True)
+            # A page that shrank leaves its old "-2" part behind (split_long), never rewritten:
+            # rehearsal 8's dlc/mio-2.md stayed as of 1941-09 and you/brief-2.md as of 1941-07
+            # (#423). A part of a page this build wrote, that this build did not write, goes.
+            for gone in _orphan_parts(self.out, texts):
+                try:
+                    (self.out / gone).unlink(missing_ok=True)
+                except OSError:           # open elsewhere: the next build tries again
+                    pass
             state["hashes"] = hashes
             state["date"] = src.date
             # Each source's own date, so a rewind is told from a log that has no line yet.
@@ -2587,11 +2704,15 @@ class WorldFile:
                     continue
                 if (level >= 1 and page) or level >= 3:
                     what = what if len(what) <= 40 else what[:37] + "..."
+                asof = sec.asof or "not yet"
+                age = days_between(page_asof(texts[sec.path]), src.date) if src.date else None
+                if age is not None and age > STALE_DAYS:
+                    asof += f" (STALE: {age} days old)"
                 if level >= 2 and page:
-                    out.append(f"{sec.path}{mark} | {sec.source} {sec.asof or 'not yet'} | "
+                    out.append(f"{sec.path}{mark} | {sec.source} {asof} | "
                                f"{tokens(len(texts[sec.path])):,}")
                     continue
-                out.append(f"{sec.path}{mark} | {what} | {sec.source} {sec.asof or 'not yet'} | "
+                out.append(f"{sec.path}{mark} | {what} | {sec.source} {asof} | "
                            f"{tokens(len(texts[sec.path])):,}")
             out.append(f"{CHANGES} | every change between builds, newest first | build | "
                        f"{tokens(len(texts[CHANGES])):,}")
@@ -2638,6 +2759,13 @@ class WorldFile:
         self._admit()
         with self._lock:
             return self._texts.get(INDEX) or self._disk(INDEX)
+
+    def game_today(self) -> str:
+        """The newest game date this tree knows of: what the responder last told it
+        (``today``), the newest LLMB line, the last build's date."""
+        state_date = str((getattr(self, "_state", None) or {}).get("date") or "")
+        return max(iso(getattr(self, "today", "") or ""), iso(self.log_date_any or ""),
+                   iso(state_date))
 
     def _disk(self, path: str) -> str | None:
         try:
@@ -2797,6 +2925,10 @@ class WorldFile:
         except ValueError:
             number = 1
         out = {"view": "file", "id": path, "text": pages[number - 1]}
+        note = stale_note(text, self.game_today())
+        if note:
+            out["stale"] = note
+            out["text"] = note + "\n\n" + out["text"]
         if len(pages) > 1:
             out["page"] = f"{number} of {len(pages)}"
             if number < len(pages):

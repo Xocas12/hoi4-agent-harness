@@ -16,7 +16,7 @@ from .forces import forces_changes, order_lines
 from .fronts import front_changes
 
 SCALARS = [
-    ("political_power", "PP", 5.0),
+    ("political_power", "political power", 5.0),
     ("stability", "stability", 0.02),
     ("war_support", "war support", 0.02),
     ("manpower", "manpower", 5000),
@@ -30,7 +30,7 @@ SCALARS = [
 
 #: Always shown on a delta brief's second line, whether they changed or not.
 STATUS = [
-    ("political_power", "PP"),
+    ("political_power", "political power"),
     ("stability", "stability"),
     ("war_support", "war support"),
     ("manpower", "manpower"),
@@ -43,8 +43,9 @@ def pp_spend_text(state: GameState) -> str:
     if not spends:
         return ""
     shown = ", ".join(f"{amount} on {when}" for when, amount in spends[-4:])
-    return (f"PP spent in one go (newest last): {shown}. A law, an advisor or a decision: the Laws "
-            "line shows what changed; the game's AI spends unless steer_spending holds it back.")
+    return (f"Political power spent in one go (newest last): {shown}. A law, an advisor or a "
+            "decision: the Laws line shows what changed; the game's AI spends unless steer_spending "
+            "holds it back.")
 
 
 def own_surrender_text(state: GameState) -> str:
@@ -71,10 +72,21 @@ def trend_text(state: GameState) -> str:
     days = getattr(state, "trend_days", None)
     bits = []
     mp, mp_rate = getattr(state, "manpower", None), trends.get("manpower")
-    if mp_rate is not None and mp is not None and abs(mp_rate) >= max(1000, 0.02 * max(mp, 1)):
-        bit = f"manpower {mp_rate:+,.0f}/month"
-        if mp_rate < 0:
-            bit += (f" (about {mp / -mp_rate:.0f} months to zero)" if mp > 0 else " (already zero)")
+    recent, recent_days = trends.get("manpower_recent"), trends.get("manpower_recent_days")
+    moving = mp_rate is not None and mp is not None and abs(mp_rate) >= max(1000, 0.02 * max(mp, 1))
+    turned = (recent is not None and mp is not None and abs(recent) >= max(1000, 0.02 * max(mp, 1)))
+    if moving or turned:
+        # The last 30 days beside the whole window (#493): a 90-day fall said "bleeding" while
+        # the last month had manpower rising.
+        rate = recent if recent is not None else mp_rate
+        bit = f"manpower {rate:+,.0f}/month"
+        if recent is not None and mp_rate is not None:
+            bit = (f"manpower {recent:+,.0f}/month over the last {recent_days:.0f} days "
+                   f"({mp_rate:+,.0f}/month over {days} days)")
+        if rate < 0:
+            bit += (f" (about {mp / -rate:.0f} months to zero at the recent rate)"
+                    if mp > 0 and recent is not None else
+                    f" (about {mp / -rate:.0f} months to zero)" if mp > 0 else " (already zero)")
         bits.append(bit)
     sp, sp_rate = getattr(state, "surrender_progress", None), trends.get("surrender_progress")
     if sp_rate is not None and sp is not None and sp_rate >= 0.01:

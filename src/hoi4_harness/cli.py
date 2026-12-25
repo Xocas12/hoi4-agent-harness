@@ -943,6 +943,52 @@ def say_line(line: str, stream=None) -> None:
         stream.write(f"{line}\n")
         stream.flush()
 
+def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tree_dir, game_log,
+                     llm_tags, person, say):
+    """The decision desk (decisions.py, #477): the five kinds set to llm are asked of the LLM at
+    their decision points and delivered live. None when every kind is game_ai, or without the
+    live channel (then the game's AI makes those choices, under the plan's steering)."""
+    from . import decisions
+
+    try:
+        settings = (decisions.parse(args.decide) if getattr(args, "decide", None) is not None
+                    else decisions.from_env())
+    except decisions.DecisionError as exc:
+        say(f"decisions: {exc}; every kind stays with the game's AI")
+        settings = decisions.parse("all=game_ai")
+    decisions.save(run_dir, settings)
+    say(f"decisions: {decisions.text(settings)}")
+    if not args.live_channel:
+        if decisions.enabled(settings):
+            say("decisions: the LLM's choices need the live channel (--live-channel); without it "
+                "the game's AI makes them, steered by the plan")
+        return None
+    if not decisions.enabled(settings) and not decisions.load_state(run_dir).get("focus_hold_posted"):
+        return None                       # every kind is the game's: nothing here runs
+    from .responder import _parse_answer, default_session_factory
+
+    session = default_session_factory(args.chat_model, args.plan_model, say, tag=tag)(
+        "decide", responder._write_system("plan"), tree_dir, {}, None)
+
+    def ask(prompt: str):
+        reply = session.ask(prompt, deadline_s=decisions.DEADLINE_S)
+        if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
+            return None
+        return _parse_answer(reply)
+
+    watch = getattr(sight, "watch", None)
+    focus_state = getattr(watch, "focus_state", None)
+    look = getattr(sight, "lookup", None)
+
+    def context() -> str:
+        return responder._world_text()
+
+    desk = decisions.Desk(tag, settings, ask=ask, deliver=delivery.deliver,
+                          index=getattr(channel, "index", None), look=look, focus_state=focus_state,
+                          context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""])
+    return desk.start(decisions.LogTail(game_log))
+
+
 def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run_dir, instructions,
                 game_log, user, sight, tree_dir) -> int:
     """``baked --chat``: one Responder (responder.py) until Ctrl+C."""
@@ -1016,6 +1062,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     perception = Perception(game_log, tag) if game_log else None
     if perception is not None and person:
         perception.ledger.person = person.upper()     # the Conditional Surrender lines (#394)
+    state_index = getattr(getattr(sight, "own", None), "index", None) or getattr(channel, "index", None)
+    if perception is not None and state_index is not None:
+        from .world import _state_name
+
+        # Control alerts name the state, not only its id (#495: "785" for Picardy).
+        perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
@@ -1025,6 +1077,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk)
     if talk != "normal":
         say(f"talk: {talk}")
+    desk = _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tree_dir,
+                            game_log, llm_tags, person, say)
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
     responder.start_chat()
@@ -1044,6 +1098,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         except KeyboardInterrupt:
             return 0
         finally:
+            if desk is not None:
+                desk.stop()
             responder.close()
             if link is not None:
                 link.stop()
@@ -1107,6 +1163,14 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         runs = runs.resolve()
         play_session.use_runs_root(runs)
     print(f"Sessions are kept in {runs} (the LLM's world view in {os.environ.get('HOI4_TREE_ROOT')}).")
+    from . import decisions
+
+    try:
+        decide = (decisions.parse(args.decide) if getattr(args, "decide", None) is not None
+                  else decisions.from_env())
+    except decisions.DecisionError as exc:
+        print(f"Cannot start: --decide: {exc}", file=sys.stderr)
+        return 1
     told = {}
     for item in args.tell or []:
         tag, _, text = item.partition(":")
@@ -1126,7 +1190,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    start=args.start, hook_docs=args.hook_docs,
                                    launch_game=not args.no_launch, debrief=args.debrief,
                                    talk=getattr(args, "talk", None) or "normal",
-                                   vanilla=bool(getattr(args, "vanilla", False)))
+                                   vanilla=bool(getattr(args, "vanilla", False)),
+                                   decide=decide)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -2205,7 +2270,7 @@ def cmd_mod_actions(args: argparse.Namespace) -> int:
         print(f"  {c['id']:<40} {c['decisions']:>4}  {c['name']}{gui}")
     print("\ndecisions")
     for d in surface.decisions[:cap]:
-        cost = f" {d['cost']:g}pp" if d.get("cost") else ""
+        cost = f" {d['cost']:g} political power" if d.get("cost") else ""
         days = f" {d['days_remove']}d" if d.get("days_remove") else ""
         kind = "never" if d.get("blocked") else "inert" if d.get("inert") else d["kind"]
         print(f"  {d['id']:<48} {kind:<8}{cost}{days}  {d.get('name', '')}")
@@ -2852,6 +2917,11 @@ def build_parser() -> argparse.ArgumentParser:
                               "(the default, #360)")
     play_ai.add_argument("--no-live-channel", dest="live_channel", action="store_false",
                          help="no live channel: a revised plan runs from the next launch")
+    play_ai.add_argument("--decide", default=None, metavar="KIND=WHO,...",
+                         help="who makes each choice for the AI countries: focus, events, diplomacy, "
+                              "production, prototypes = llm (the default for all five) or game_ai, "
+                              "e.g. --decide events=game_ai,production=game_ai, or all=game_ai "
+                              "(docs/llm-decisions.md; default from HOI4_DECISIONS)")
     play_ai.add_argument("--vanilla", action="store_true",
                          help="play vanilla plus the AI mod instead of your own playset (your mods "
                               "come back afterwards); by default your mods load, the AI mod last")
@@ -2905,6 +2975,10 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--start", choices=("1936", "1939"), default="1936",
                        help="the bookmark the game starts from (1936): a new plan is written for it")
     baked.add_argument("--chat", action="store_true", help="then answer the chat until Ctrl+C")
+    baked.add_argument("--decide", default=None, metavar="KIND=WHO,...",
+                       help="who makes each choice: focus, events, diplomacy, production, prototypes "
+                            "= llm (default) or game_ai, e.g. events=game_ai or all=game_ai "
+                            "(docs/llm-decisions.md; default from HOI4_DECISIONS)")
     baked.add_argument("--chat-file", dest="chat_file")
     baked.add_argument("--remove", action="store_true", help="remove the plan from the mod")
     baked.add_argument("--instructions", help="what the person tells the model before the game (text, "

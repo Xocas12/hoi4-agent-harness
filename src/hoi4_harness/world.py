@@ -182,6 +182,10 @@ class World:
         return self.controllers.get(province) or self.owner_of(province, layer)
 
     def factories(self, tag: str) -> dict[str, int]:
+        """Factories in the states ``tag`` OWNS. Not what the production screen shows: that
+        counts what the country controls, occupied states' factories in part (#489: 74/108/19
+        here against 166/159/26 on the screen in 1943). ``live_industry`` puts the screen's
+        numbers in when the log has a state line; ``SAVE_FACTORIES`` labels these."""
         out = {"civ": 0, "mil": 0, "dock": 0}
         for s in self.states.values():
             if s.owner == tag:
@@ -519,9 +523,29 @@ def _assign_generals(block, divisions, skills: dict[str, tuple[int, int]]) -> No
             d.leader_attack, d.leader_defense = skills[lid]
 
 
-def _line_counts(production) -> list[tuple[int | None, int | None]]:
-    """(requested, active) factories of each military then naval line, in the order
-    savegame._read_production reads them."""
+def _line_short(line: dict) -> dict[str, float]:
+    """The resources a production line lacks, by resource: the save's ``resources`` entries with
+    ``need`` above zero (``{ resource=chromium amount=38 need=28 }``: 28 more wanted than it
+    gets). {} when the line gets all it asks for. The fact check of 12-25 (#490): the model
+    named steel and rubber shortages the save did not show, and missed the chromium one it did."""
+    out: dict[str, float] = {}
+    block = line.get("resources")
+    items = block.get("_items", []) if isinstance(block, dict) else []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("resource"), str):
+            continue
+        try:
+            need = float(item.get("need") or 0)
+        except (TypeError, ValueError):
+            continue
+        if need > 0:
+            out[item["resource"]] = out.get(item["resource"], 0.0) + need
+    return out
+
+
+def _line_counts(production) -> list[tuple[int | None, int | None, dict[str, float]]]:
+    """(requested, active, short) factories of each military then naval line, in the order
+    savegame._read_production reads them; ``short``: the resources it lacks (``_line_short``)."""
     out = []
     if not isinstance(production, dict):
         return out
@@ -531,7 +555,7 @@ def _line_counts(production) -> list[tuple[int | None, int | None]]:
                 req = sg._integer(line.get("requested_factories"))
                 act = sg._integer(line.get("active_factories"))
                 out.append((req if req is not None else sg._integer(line.get("queued_factories")),
-                            act if act is not None else 0))
+                            act if act is not None else 0, _line_short(line)))
     return out
 
 
@@ -544,8 +568,8 @@ def read_production(country: dict, names: dict[str, str]) -> list[ProductionLine
     sg._read_production(holder, production, names, set())
     counts = _line_counts(production)
     if len(counts) == len(holder.production):
-        for line, (req, act) in zip(holder.production, counts, strict=True):
-            line.requested, line.active = req, act
+        for line, (req, act, short) in zip(holder.production, counts, strict=True):
+            line.requested, line.active, line.short = req, act, short
     return holder.production
 
 
@@ -891,6 +915,36 @@ class Picture:
     #: Faction partners, subjects and the overlord: their divisions are on the player's map.
     allies: set[str] = field(default_factory=set)
     allied: dict[str, list[Division]] = field(default_factory=dict)
+    #: Where ``industry`` comes from (#489): the save's owned states, or the production screen.
+    industry_source: str = ""
+
+
+#: The labels of the country's own factory counts (#489). The production screen counts what the
+#: country controls (an occupied state's factories in part); a save's states give what it owns.
+SAVE_FACTORIES = ("save, states you own only: factories in occupied states are not counted, so the "
+                  "production screen shows more")
+LIVE_FACTORIES = "production screen, log {date}"
+
+
+def live_industry(pic: Picture | None, state) -> None:
+    """Put the production screen's own factory counts (the log's state line: ``civ``, ``mil``,
+    ``doc``) into ``pic.industry``, labelled with the log date. Nothing changes without a state
+    line that carries them: the save's owned-state counts stay, labelled as such (#489)."""
+    if pic is None:
+        return
+    if not pic.industry_source:
+        pic.industry_source = SAVE_FACTORIES
+    if state is None or not getattr(state, "date", None):
+        return
+    fields = ("civilian_factories", "military_factories", "dockyards")
+    known = getattr(state, "known", lambda _f: True)
+    if not known("date") or not all(known(f) for f in fields):
+        return
+    civ, mil, dock = (getattr(state, f, None) for f in fields)
+    if not all(isinstance(v, int) for v in (civ, mil, dock)) or not (civ or mil or dock):
+        return                       # a state line never read leaves the GameState's zeros
+    pic.industry = {"civ": civ, "mil": mil, "dock": dock}
+    pic.industry_source = LIVE_FACTORIES.format(date=state.date)
 
 
 def allies_of(world: World, me: str) -> set[str]:
@@ -947,6 +1001,7 @@ def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
             DEFAULT_INTEL, DEFAULT_INTEL, DEFAULT_INTEL, DEFAULT_INTEL, assumed=True))
     pic = Picture(me, world.date, list(mine.divisions), contact, foreign, borders,
                   world.factories(me), list(mine.production), world, dict(intel), seen)
+    pic.industry_source = SAVE_FACTORIES
     # A player sees every allied division on the map (its faction partners, its subjects and its
     # overlord): fog audit row 4, the vision the LLM lacked.
     pic.allies = allies_of(world, me)
@@ -1196,9 +1251,48 @@ def _border_lines(pic: Picture, layer, index, always: tuple[str, ...] = ()) -> l
     return lines
 
 
+def _gap_text(pic: Picture) -> str:
+    """What the military lines' running/requested numbers mean (#490). Live 12-25 the model read
+    ``2/28`` as factories idle for want of resources; every factory was on a line and the lines
+    simply asked for more than there were. Says whether every military factory is assigned, by
+    how many the requests exceed what the country has, and which lines (if any) the save shows
+    short of a resource."""
+    military = [p for p in pic.production if p.kind == "military"]
+    running = sum(getattr(p, "active", 0) or 0 for p in military)
+    asked = sum(getattr(p, "requested", 0) or 0 for p in military)
+    have = (pic.industry or {}).get("mil")
+    if isinstance(have, int) and not (pic.industry_source or "").startswith("production screen"):
+        have = max(have, running)       # owned states only undercount: every running one exists
+    bits = []
+    if asked > running:
+        if isinstance(have, int) and have and running >= have:
+            bits.append(f"all {have} military factories are assigned; the lines ask for {asked}, "
+                        f"{asked - have} more than you have, so some lines get fewer than they ask "
+                        "(no factory is idle)")
+        elif isinstance(have, int) and have:
+            bits.append(f"{running} of your {have} military factories run on lines in the save; "
+                        f"the lines ask for {asked}")
+        else:
+            bits.append(f"{running} military factories run on lines, which ask for {asked}")
+    short: dict[str, dict[str, float]] = {}
+    for p in pic.production:
+        for res, need in (getattr(p, "short", None) or {}).items():
+            short.setdefault(p.equipment, {})
+            short[p.equipment][res] = short[p.equipment].get(res, 0.0) + need
+    if short:
+        shown = list(short.items())
+        bits.append("lines short of a resource (save; the rest get all they need): " + ", ".join(
+            f"{eq} ({', '.join(f'{r} {max(1, round(n))}' for r, n in sorted(need.items()))})"
+            for eq, need in shown[:4]) + (f" (+{len(shown) - 4} more lines)" if len(shown) > 4 else ""))
+    elif any(hasattr(p, "short") for p in pic.production):
+        bits.append("no line is short of a resource (save)")
+    return "; ".join(bits)
+
+
 def _industry_lines(pic: Picture, index) -> list[str]:
-    """Factories, the production lines as running/requested factories at their efficiency, the
-    construction queue, and the civilian factories trade moves."""
+    """Factories, the production lines as running/requested factories at their efficiency, what
+    the gap means and any resource shortage, the construction queue, and the civilian factories
+    trade moves."""
     lines_ = sorted(pic.production, key=lambda x: -(x.factories or 0))
 
     def one(p) -> str:
@@ -1209,10 +1303,11 @@ def _industry_lines(pic: Picture, index) -> list[str]:
 
     making = ", ".join(one(p) for p in lines_[:5]) or "nothing"
     fac = pic.industry or {}
-    running = sum(getattr(p, "active", 0) or 0 for p in pic.production if p.kind == "military")
-    asked = sum(getattr(p, "requested", 0) or 0 for p in pic.production if p.kind == "military")
-    out = [f"  Industry: {fac.get('civ', 0)} civ / {fac.get('mil', 0)} mil / {fac.get('dock', 0)} dock"
-           + (f"; military factories running {running} of {asked} requested" if asked else "")
+    gap = _gap_text(pic)
+    source = pic.industry_source or SAVE_FACTORIES
+    out = [f"  Industry ({source}): {fac.get('civ', 0)} civ / {fac.get('mil', 0)} mil / "
+           f"{fac.get('dock', 0)} dock"
+           + (f"; {gap}" if gap else "")
            + f"; lines running/requested @efficiency: {making}"
            + (f" (+{len(lines_) - 5} more lines)" if len(lines_) > 5 else "")]
     world = pic.world
@@ -2477,9 +2572,11 @@ class WorldObserver:
         key = (self._key, id(world), id(got[0]) if got else None, id(self.layer))
         memo = getattr(self, "_pic_memo", None)
         if memo is not None and memo[0] == key:
+            live_industry(memo[1], state)
             return memo[1]
         pic = picture(world, self.me, intel_from(state, self.me), self.layer)
         self._pic_memo = (key, pic)
+        live_industry(pic, state)
         return pic
 
     def brief_lines(self, state: GameState) -> list[str]:

@@ -51,10 +51,30 @@ SCALE = 100_000
 PAGE = 4096
 
 
-def node_bytes(name: str, value: float, scale: int = SCALE, rng: random.Random | None = None) -> bytes:
-    """One variable node: 8 bytes of pointer, the std::string, the i64 value."""
+#: The node layout the fake lays its variables out in (varnodes.NodeLayout); None is the measured
+#: MSVC one, built by the code that always built it. A test of another platform's layout sets
+#: this (#470); FakeMemory then names the layout, as a real process object does.
+LAYOUT = None
+
+
+def header_size() -> int:
+    """Bytes from a node's string to its value in the fake's layout."""
+    return LAYOUT.header if LAYOUT is not None else 32
+
+
+def node_bytes(name: str, value: float, scale: int = SCALE, rng: random.Random | None = None,
+               at: int = 0) -> bytes:
+    """One variable node: 8 bytes of pointer, the std::string, the i64 value. ``at``: the
+    node's address (a libstdc++ string points at itself)."""
     rng = rng or random.Random(0)
     pointer = struct.pack("<Q", 0x0000_01E7_0000_0000 + rng.randrange(1 << 28) * 16)
+    if LAYOUT is not None:
+        if len(name) <= LAYOUT.room:
+            text = LAYOUT.header_bytes(name, at + 8)
+        else:                               # a long name lives on the heap: a pointer and a size
+            text = struct.pack("<QQ", 0x0000_7F12_0000_0000 + rng.randrange(1 << 28) * 16,
+                               len(name)).ljust(LAYOUT.header, b"\0")
+        return pointer + text + struct.pack("<q", int(round(value * scale)))
     if len(name) <= 15:
         text = name.encode("ascii").ljust(16, b"\0") + struct.pack("<QQ", len(name), 15)
     else:                                   # a long name lives on the heap: a pointer, cap 31
@@ -68,6 +88,8 @@ class FakeMemory:
         self.pid = pid
         self.image = "C:\\Games\\HOI4\\hoi4.exe"
         self.create_time = 133_000_000_000_000_000 + pid
+        if LAYOUT is not None:
+            self.layout = LAYOUT
         self.rng = random.Random(seed)
         self.blocks: list[tuple[int, bytearray, bool]] = []     # (base, data, readwrite)
         self.heap = bytearray(self.rng.randbytes(heap_size))
@@ -153,6 +175,30 @@ class Country:
     occupation_law: str = ""
 
 
+#: Blocks whose ``province =`` 1.20 reads as a literal id only (#456, rehearsal 8).
+PROVINCE_LITERAL_BLOCKS = ("add_building_construction", "free_building_slots")
+
+
+def load_errors(nodes: list, inside: str = "") -> list[str]:
+    """The error.log lines 1.20's parser writes for script it rejects at load, of the forms this
+    harness has generated and a live game refused. Rehearsal 8 (#456): ``province =
+    var:ROOT.llmb_mb_a0`` in add_building_construction / free_building_slots logged "Malformed
+    token: var:ROOT.llmb_mb_a0" and the effect then "Province id is required for building type".
+    A state scope from a variable (``var:llmb_mb_a0 = { ... }``) loaded and ran in the same run."""
+    out: list[str] = []
+    for key, _op, value in nodes:
+        if isinstance(value, list):
+            within = inside
+            if key in PROVINCE_LITERAL_BLOCKS:
+                fields = {k: v for k, _o, v in value if not isinstance(v, list)}
+                within = str(fields.get("type") or fields.get("building") or key)
+            out += load_errors(value, within)
+        elif inside and key == "province" and not str(value).isdigit():
+            out.append(f"Malformed token: {value}")
+            out.append(f"Province id is required for building type: {inside}")
+    return out
+
+
 class ScriptVM:
     """Runs the mod's scripted effects for one or more countries over FakeMemory."""
 
@@ -162,6 +208,8 @@ class ScriptVM:
         self.scale = scale
         self.effects: dict[str, list] = {}
         self.triggers: dict[str, list] = {}
+        #: What the game's parser writes to error.log for the loaded files (:func:`load_errors`).
+        self.errors: list[str] = []
         for text in texts:
             self.load(text)
         self.hour = start_hour
@@ -183,7 +231,9 @@ class ScriptVM:
     # --- loading ---------------------------------------------------------------------------
 
     def load(self, text: str, triggers: bool = False) -> None:
-        for key, _, value in parse(text):
+        nodes = parse(text)
+        self.errors.extend(load_errors(nodes))
+        for key, _, value in nodes:
             if key and isinstance(value, list):
                 (self.triggers if triggers else self.effects)[key] = value
 
@@ -210,16 +260,16 @@ class ScriptVM:
         if not owner.arena:
             self.new_arena(owner)
         node = owner.arena + self.mem.rng.randrange(0, 24) * 16       # small allocator gaps
-        owner.arena = node + NODE
-        self.mem.poke(node, node_bytes(name, 0, self.scale, self.mem.rng))
-        address = node + 8 + 32
+        owner.arena = node + (NODE if LAYOUT is None else -(-(16 + header_size()) // 16) * 16)
+        self.mem.poke(node, node_bytes(name, 0, self.scale, self.mem.rng, node))
+        address = node + 8 + header_size()
         country.vars[name] = address
         return address
 
     def free(self, country: Country) -> None:
         """A load frees every node: the allocator writes its free-list pointers over the name."""
         for address in country.vars.values():
-            self.mem.poke(address - 32, self.mem.rng.randbytes(16))
+            self.mem.poke(address - header_size(), self.mem.rng.randbytes(16))
         country.vars.clear()
         self.new_arena(country)
 
@@ -367,7 +417,8 @@ class ScriptVM:
             country.advisors.discard(str(value))
             country.ideas.discard(str(value))
             return
-        if key == "set_occupation_law" and isinstance(value, str):
+        if key in ("set_occupation_law", "set_occupation_law_where_available") and isinstance(value, str):
+            # the fake keeps the default only; where_available also clears the overrides (#416)
             country.occupation_law = value
             return
         if op == "=" and value == "yes" and key in self.effects:
@@ -531,6 +582,7 @@ class FakeGame:
         rng = self.mem.rng
         noise = [i for i, (_, _, rw) in enumerate(self.mem.blocks) if rw][1:]
         names = [*CELL_NAMES, "llmb_mb_k", "llmb_mb_base", "llmb_mb_ok", "llmb_mb_dh"]
+        span = header_size() + 8                     # 40 in the measured layout
         for name in names:
             raw = name.encode("ascii")
             for _ in range(120):
@@ -540,19 +592,20 @@ class FakeGame:
             for _ in range(4):                       # full header, unaligned
                 base, data, _ = self.mem.blocks[rng.choice(noise)]
                 off = rng.randrange(0, (len(data) - 64) // 8) * 8 + rng.choice((1, 2, 4, 5))
-                data[off:off + 40] = node_bytes(name, rng.randrange(0, 50), SCALE, rng)[8:]
+                data[off:off + span] = node_bytes(name, rng.randrange(0, 50), SCALE, rng, base + off - 8)[8:]
             for _ in range(3):                       # full header, aligned, far from any beacon
                 base, data, _ = self.mem.blocks[rng.choice(noise)]
                 off = rng.randrange(0, (len(data) - 64) // 8) * 8
-                data[off:off + 40] = node_bytes(name, rng.randrange(0, 50), SCALE, rng)[8:]
-                self.decoy_nodes.append(base + off + 32)
+                data[off:off + span] = node_bytes(name, rng.randrange(0, 50), SCALE, rng, base + off - 8)[8:]
+                self.decoy_nodes.append(base + off + span - 8)
         for tag in self.vm.countries:                # static beacons inside the slot's range
             b0 = modgen.BEACON_BASE + modgen.BEACON_SLOT * modgen.mb_slot(tag)
             for _ in range(2):
                 base, data, _ = self.mem.blocks[rng.choice(noise)]
                 off = rng.randrange(0, (len(data) - 64) // 8) * 8
-                data[off:off + 40] = node_bytes("llmb_mb_beacon", b0 + rng.randrange(1000), SCALE, rng)[8:]
-                self.decoy_nodes.append(base + off + 32)
+                data[off:off + span] = node_bytes("llmb_mb_beacon", b0 + rng.randrange(1000), SCALE, rng,
+                                                  base + off - 8)[8:]
+                self.decoy_nodes.append(base + off + span - 8)
 
     # --- time ------------------------------------------------------------------------------------
 

@@ -97,7 +97,7 @@ def test_428_the_op_leaf_is_one_call_per_country_and_ok_0_until_the_tree_matches
 # --- presses: guard clauses in order, the first failing one logged, cost, action -------------------
 
 
-def test_428_decision_press_runs_guard_in_order_then_charges_then_activates(cat):
+def test_428_decision_press_runs_guard_in_order_then_activates(cat):
     script = press(cat, "FIN", {"item": "FIN_hold_a_vote"})
     item = cat.item("FIN", "FIN_hold_a_vote")
     assert [label for _t, label in branches(script)] == [c.label for c in item.guard]
@@ -105,8 +105,9 @@ def test_428_decision_press_runs_guard_in_order_then_charges_then_activates(cat)
                                                         "not_active"]
     assert ("AND = { has_political_power > 10 }", "available") in branches(script)
     ok = success(script)
-    assert ok.index("add_political_power = -25") < ok.index("activate_decision = FIN_hold_a_vote")
-    assert script.count("add_political_power") == 1
+    # activate_decision charges the 25 itself (rehearsal 8): the press adds no charge of its own
+    assert ok.startswith("activate_decision = FIN_hold_a_vote ")
+    assert "add_political_power" not in script
     assert '"LLMB|v5|act|tag=FIN|item=FIN_hold_a_vote|ok=1"' in ok
     assert re.search(r'log = "LLMB\|v5\|click\|sf[0-9a-f]+"', ok)
 
@@ -317,7 +318,7 @@ def test_428_vanilla_decision_and_rom_list_row_button(vanilla):
                  and it.cost.political_power > 0)
     script = press(vanilla, "GER", {"item": plain.id})
     assert [label for _t, label in branches(script)] == [c.label for c in plain.guard]
-    assert f"add_political_power = -{plain.cost.political_power:g} activate_decision = {plain.id}" in script
+    assert "add_political_power" not in script and f"activate_decision = {plain.id}" in script
     rom = vanilla.item("ROM", "ROM_diplomacy_ui_container.rom_relation_background_click")
     assert rom is not None and rom.args == ("row",) and rom.row_array == "global.rom_diplomacy_partners"
     script = press(vanilla, "ROM", {"item": rom.id, "row": 3})

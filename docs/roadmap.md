@@ -61,13 +61,14 @@ checks them. The rig is described in [live-channel.md](live-channel.md) ("Scope 
 | Perception | the new lines and views show numbers that match the screen | #446, #450, #447, #448, #453 |
 | Chat | rehearsal 7's fixes hold in a live rehearsal | #410 |
 
-Two things are behind switches until a live probe passes:
+Two things sat behind switches until a live probe passed; scope arguments is now on:
 
-- **Scope arguments** (#456, #458). With `HOI4_MB_SCOPE_ARGS=1`, ops 13, 14 and 24 take the state
-  or province from a cell instead of one leaf per id. SOV's op file goes from 11.67 to 3.22 MB
-  ([live-channel.md](live-channel.md)). The probe has not run. SOV is at 11.76 MB against the
-  12 MB guard (`OP_FILE_BUDGET`, comment on #462), so this decides how much room later live kinds
-  have. The default goes on in its own PR after the probe.
+- **Scope arguments** (#456, #458). On by default since rehearsal 8 passed ops 13 and 14 live:
+  they take the state from a cell instead of one leaf per state (`HOI4_MB_SCOPE_ARGS=0` turns it
+  off). Op 24 stays one leaf per province, since 1.20 takes no variable for `province =`. SOV's op
+  file is 7.82 MB against the 12 MB guard (`OP_FILE_BUDGET`, #462); off it is 11.76 MB.
+  Rehearsal 9 rechecks op 14's new marker and op 24 live
+  ([live-channel.md](live-channel.md)).
 - **Surrender directives** (#394). Live tests A/B/C in
   [peace-surrender-live-tests.md](peace-surrender-live-tests.md), then the switch.
 
@@ -87,8 +88,8 @@ Assumptions a live run should settle:
 
 Ranked by how soon a human opponent would notice (the audit's P0-P3).
 
-1. **Op-file headroom.** Every new live kind adds to the per-country op file. Without #456 on,
-   SOV has 0.24 MB left (#462).
+1. **Op-file headroom.** Every new live kind adds to the per-country op file. With #456 on (the
+   default), SOV has 4.2 MB left; with it off, 0.24 MB (#462).
 2. **Directive behaviour** (#7): the right country gets the directive, but Sweden at weight 150
    did not act on it. A major and the strong weights are still to try.
 3. **Low supply** is seen only from monthly saves; 1.20 has no trigger for it (audit W2;

@@ -69,6 +69,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from . import hooks
+from .loctext import strip_codes
 from .modcontext import script as S
 
 #: Items per chunk (bits per mask). See the module docstring for why not 30.
@@ -298,13 +299,19 @@ def _plan_item(item, group_scripts: set[str], loops_left: int) -> tuple[_Plan | 
     tvis = [c for c in targeted if _role(c.label) == "vis"]
     static = (item.targets and len(item.targets) <= MAX_TARGETS
               and all(_TAG.match(t) or t.isdigit() for t in item.targets))
+    # The catalog's target_kind says what FROM is (a state, or a target the game computes); the
+    # fidelity reason only names the first refusal, so a state-targeted decision refused for
+    # another reason was looped over countries with its state triggers inside (#427).
+    target_kind = (item.extra or {}).get("target_kind")
     game_targets = item.kind == "targeted_decision" and (
-        any(w in (item.fidelity_reason or "") for w in _GAME_TARGETS)
+        target_kind in ("state", "game")
+        or any(w in (item.fidelity_reason or "") for w in _GAME_TARGETS)
         or (item.targets and not static))
     needs = 2 if tvis else 1
     if any(_scoped_away(c.script) for c in targeted):
         pass
-    elif static and not any(w in (item.fidelity_reason or "") for w in _GAME_TARGETS[:2]):
+    elif static and target_kind != "game" and not any(
+            w in (item.fidelity_reason or "") for w in _GAME_TARGETS[:2]):
         vis = [f"AND = {{ {_wrap_target(tvis, t)} }}" for t in item.targets] if tvis else []
         every = [f"AND = {{ {_wrap_target(targeted, t)} }}" for t in item.targets]
         if vis:
@@ -823,7 +830,8 @@ def parse_line(line: str) -> dict | None:
         head, sep, value = rest.partition("|v=")
         if not sep:
             return None
-        out["v"] = value
+        # a getter's text keeps the game's colour codes, written to the log as control bytes
+        out["v"] = strip_codes(value).strip()
         rest = head
     for part in rest.split("|"):
         key, sep, value = part.partition("=")

@@ -203,13 +203,20 @@ def use_user_dir(user_dir: Path, runs: Path, environ=None) -> None:
         environ.pop(name, None)
 
 
+def decisions_text(settings: dict) -> str:
+    from . import decisions
+
+    return decisions.text(settings)
+
+
 def kill_pid(pid: int) -> None:
     """End ``pid`` and its children (the hooked game, before its helper)."""
-    if sys.platform != "win32":
-        try:
-            os.kill(int(pid), 9)
-        except OSError:
-            pass
+    from . import plat
+
+    if not plat.is_windows():
+        from .plat import process
+
+        process.kill_game(pid)             # the game's own process group (the shim's session)
         return
     subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True, timeout=30,
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -345,10 +352,14 @@ class Session:
                  sleep: Callable[[float], None] = time.sleep, find_games=None, job=None,
                  free_bytes: Callable[[Path], int] | None = None,
                  debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None,
-                 vanilla: bool = False):
+                 vanilla: bool = False, decide: dict | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: play-ai --vanilla: the game runs vanilla plus llm_bridge (#332), not the person's mods.
         self.vanilla = vanilla
+        #: play-ai --decide (decisions.py, #477): who makes each of the five choices.
+        from . import decisions
+
+        self.decide = dict(decide) if decide is not None else decisions.default()
         #: The mod folders the game will load, in order (llm_bridge not among them), and the hash
         #: of that playset (playset_files.playset_hash); set by prepare_playset.
         self.mod_folders: list[Path] = []
@@ -429,9 +440,12 @@ class Session:
             return []
         free_gb, where = lowest[0] / 1024 ** 3, lowest[1]
         drive = where.anchor or str(where)
-        clear = (f"Free some space on {drive}: empty the Recycle Bin, delete old saves in "
+        from . import plat
+
+        bin_, temp = (("the Recycle Bin", "%TEMP%") if plat.is_windows() else ("the Trash", "/tmp"))
+        clear = (f"Free some space on {drive}: empty {bin_}, delete old saves in "
                  f"{self.user_dir / 'save games'} and old sessions under {self.dir.parent}, and "
-                 "clear %TEMP%.")
+                 f"clear {temp}.")
         if free_gb < REFUSE_GB:
             return [f"only {free_gb:.1f} GB free on {drive} (play-ai needs {REFUSE_GB:.0f} GB, "
                     f"{WARN_GB:.0f} GB for a long game): a save would fail or the game crash. {clear}"]
@@ -455,8 +469,16 @@ class Session:
         except Exception:  # noqa: BLE001
             problems.append("Claude Code was not found: install it and sign in once "
                             "(https://claude.com/claude-code), then try again")
-        if self.hook_docs:
-            if importlib.util.find_spec("frida") is None:
+        from . import plat
+
+        native = gamepaths.native_executable(self.game_dir) is not None
+        if self.hook_docs and native and plat.current() == plat.MACOS:
+            # No route was found that makes the macOS game use another Documents folder and can
+            # be checked before it writes (docs/platforms.md): refused, not tried.
+            problems.append("--hook-docs is not available on macOS: the game cannot be pointed at "
+                            "a test folder there. Use --no-launch for a dry run")
+        elif self.hook_docs:
+            if not native and importlib.util.find_spec("frida") is None:
                 problems.append("--hook-docs needs the frida package (pip install frida)")
             from .docs_hook import HookError
 
@@ -469,8 +491,12 @@ class Session:
     def prepare_playset(self) -> None:
         live = _live_setup()
         before = {p.name for p in live.list_backups(self.user_dir)}
+        from . import plat
+
+        # DirectX 11 exists on Windows only: elsewhere the renderer line is left as it is (#469).
+        keep = {} if plat.is_windows() else {"keep_renderer": True}
         live.prepare(self.user_dir, apply=True, expert_ai=False, repo_mod=REPO / "mod",
-                     lister=live.list_processes, out=lambda line: None, game_dir=self.game_dir)
+                     lister=live.list_processes, out=lambda line: None, game_dir=self.game_dir, **keep)
         after = [p.name for p in live.list_backups(self.user_dir) if p.name not in before]
         self.backup = after[-1] if after else None
         from .playset_files import enabled_mod_dirs, playset_hash, stale
@@ -498,6 +524,7 @@ class Session:
         (self.dir / "session.json").write_text(json.dumps(
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
+             "decide": self.decide,
              "started": time.time()}, indent=2),
             encoding="utf-8")
         if self.vanilla:
@@ -630,9 +657,13 @@ class Session:
                 self.out(line)
 
     def start_helpers(self) -> None:
+        from .plat import process
+
         python = sys.executable
         windowless = Path(python).with_name("pythonw.exe")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        # Off Windows: what ends a helper with play-ai where the OS has it (Linux), else nothing.
+        more = process.helper_popen_kwargs()
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(
             [str(REPO / "src"), os.environ.get("PYTHONPATH", "")]).strip(os.pathsep))
         if self.spectate:
@@ -672,7 +703,8 @@ class Session:
                        "--chat-file", str(self.chat), "--mod-dir", str(self.mod_dir),
                        "--pid-file", str(self.game_pids.path)]
                     + (["--live-channel"] if self.live_channel else [])
-                    + (["--talk", self.talk] if self.talk != "normal" else []))
+                    + (["--talk", self.talk] if self.talk != "normal" else [])
+                    + ["--decide", decisions_text(self.decide)])
             child = self._spawn_responder(tag, argv, env, flags)
             self.watch.add(tag, child, functools.partial(self._spawn_responder, tag, argv, env, flags),
                            run_dir / STOP_FILE, tail=functools.partial(self._tail, tag),
@@ -690,7 +722,7 @@ class Session:
             + (["--me", self.me] if self.me else [])
             + ["--ai", ",".join(self.ais)]
             + (["--spectate"] if self.spectate else []),
-            stdout=err, stderr=subprocess.STDOUT, env=env, creationflags=flags)
+            stdout=err, stderr=subprocess.STDOUT, env=env, creationflags=flags, **more)
         self.children.append(panel)
         self.job.add(panel)
 
@@ -702,7 +734,10 @@ class Session:
         offset = out.stat().st_size if out.exists() else 0
         # The child has its own handle once spawned: the parent's is closed, not kept per restart.
         with out.open("a", encoding="utf-8") as log:
-            child = self.spawn(argv, stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags)
+            from .plat import process
+
+            child = self.spawn(argv, stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags,
+                               **process.helper_popen_kwargs())
         self.children.append(child)
         self.job.add(child)
         self.responders[tag] = (child, out, offset)
@@ -758,7 +793,30 @@ class Session:
             if self.hook_game_pid:
                 self.game_pids.record(self.hook_game_pid)
         elif self.launch_game:
-            game = self.spawn([str(self.game_dir / GAME_EXE), *GAME_ARGS], cwd=str(self.game_dir))
+            from .plat import process
+
+            # Windows: hoi4.exe and its arguments, as always. The native Linux and macOS build
+            # goes through the launch shim, which on Linux lets this session (and nothing else)
+            # read the game for the live channel; without the channel nothing is asked for.
+            command = process.launch_command(self.game_dir, GAME_ARGS,
+                                             tracer_pid=None if self.live_channel else 0)
+            game = self.spawn(command, cwd=str(self.game_dir))
+            if self.live_channel and command[1:2] == [str(process.SHIM)] and sys.platform == "darwin" \
+                    and getattr(os, "geteuid", lambda: 1)() != 0:
+                self.out("macOS: the live channel needs the game's task port, which macOS gives to "
+                         "root or a debugger-entitled program only. play-ai asks for neither, so "
+                         "expect it to be refused: the AI then plays from its plan, and a plan "
+                         "revised in chat applies from the next launch (docs/platforms.md).")
+            if command[1:3] == [str(process.SHIM), "any"]:
+                self.out(f"Linux: {process.PTRACE_ANY_ENV}=1 is set, so for this run ANY program of "
+                         "yours may read and write this game process (for hoi4-harness mem-probe "
+                         "from another terminal). Unset it for ordinary play.")
+            elif (self.live_channel and command[1:2] == [str(process.SHIM)]
+                  and sys.platform.startswith("linux")):
+                self.out("Linux: the game is started so that play-ai and the processes it starts (the "
+                         "AI responders and their tools) may read and write its memory, which the "
+                         "live channel needs; normally only a program's parent may. Nothing else on "
+                         "the system is changed (docs/platforms.md); --no-live-channel skips it.")
             if isinstance(getattr(game, "pid", None), int):
                 self.game_pids.record(game.pid)
         # Kept current while the session runs: a game started another way (--no-launch, the
@@ -780,13 +838,17 @@ class Session:
         """Start the game through the Documents hook's helper (docs_hook.py), as the overnight rig
         and live_check do. LaunchRefused, the game killed, unless the helper reports a rewrite of
         the Documents folder within its timeout: an unhooked game would use the real folder."""
-        from . import docs_hook
+        from . import docs_hook, plat
 
         try:
             docs = hook_docs_folder(self.user_dir)
         except docs_hook.HookError as exc:
             raise LaunchRefused(f"--hook-docs: {exc}") from exc
         self.dir.mkdir(parents=True, exist_ok=True)
+        from .plat import gamepaths
+
+        if plat.current() == plat.LINUX and gamepaths.native_executable(self.game_dir):
+            return self.launch_in_data_home(docs)
         status = self.dir / f"hook-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
         self.hook_status = status
         argv = docs_hook.helper_argv(docs_hook.helper_python(sys.executable), docs=docs, status=status,
@@ -804,6 +866,35 @@ class Session:
             raise LaunchRefused(f"the Documents hook did not report a rewrite ({why}): the game was "
                                 f"stopped. The hook's record: {status}")
         self.out(f"Hearts of Iron IV runs under the Documents hook: its Documents folder is {docs}.")
+
+    def launch_in_data_home(self, docs: Path) -> None:
+        """The test mode on Linux (#469): the game finds its user folder under ``$XDG_DATA_HOME``,
+        so it is started with that set to ``docs`` (whose ``Paradox Interactive/Hearts of Iron
+        IV`` is the test folder). Whether it obeyed is then read from its open files: one under
+        the test folder and, for five seconds more, none under the person's own, or the game is
+        stopped and the launch refused. Unlike the Windows hook this is checked after the game
+        has started and sees only files open when it looks: a game that ignored the variable
+        runs for up to 30 seconds before it is stopped, and may have written by then."""
+        from .plat import process
+
+        env = dict(os.environ, XDG_DATA_HOME=str(docs))
+        command = process.launch_command(self.game_dir, GAME_ARGS,
+                                         tracer_pid=None if self.live_channel else 0)
+        game = self.spawn(command, cwd=str(self.game_dir), env=env)
+        self.hook_game_pid = game.pid if isinstance(getattr(game, "pid", None), int) else None
+        verdict = "unknown"
+        if self.hook_game_pid:
+            verdict = process.wait_isolated(self.hook_game_pid, self.user_dir, real_user_roots(),
+                                            clock=self.clock, sleep=self.sleep)
+        self.hook = {"route": "XDG_DATA_HOME", "docs": str(docs), "verdict": verdict,
+                     "game_pid": self.hook_game_pid}
+        if verdict != "test":
+            why = ("it opened a file in your own folder" if verdict == "real"
+                   else "its open files never showed the test folder")
+            self.stop_hooked_game()
+            raise LaunchRefused(f"the game did not take the test folder ({why}): it was stopped")
+        self.out(f"Hearts of Iron IV runs with its data home at {docs}: its user folder is "
+                 f"{self.user_dir}.")
 
     def stop_hooked_game(self) -> None:
         """The hooked game first, its helper after: a helper that detaches first would leave the
@@ -959,8 +1050,12 @@ def restore_command(backup: str, user_dir: Path | None = None) -> str:
 
 
 def game_running() -> bool:
-    if sys.platform != "win32":
-        return False
+    from . import plat
+
+    if not plat.is_windows():
+        from .plat import process
+
+        return process.game_running()      # /proc on Linux, ps on macOS; unreadable: running
     try:
         out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {GAME_EXE}", "/NH"],
                              capture_output=True, text=True, timeout=20,
@@ -981,10 +1076,16 @@ def shortcut_script(link: Path, workdir: Path, python: str | None = None) -> str
 
 def make_shortcut(target_dir: Path | None = None) -> Path:  # pragma: no cover - Windows shell
     """A desktop shortcut that opens play-ai in a console window (it asks the two questions)."""
-    desktop = target_dir or Path(os.environ.get("USERPROFILE", "~")).expanduser() / "Desktop"
-    link = desktop / "Play HOI4 vs AI.lnk"
+    from . import plat
+
     workdir = default_runs_root().parent
     workdir.mkdir(parents=True, exist_ok=True)
+    if not plat.is_windows():
+        from .plat import process
+
+        return process.make_shortcut(workdir, target_dir)   # a .desktop or a .command file
+    desktop = target_dir or Path(os.environ.get("USERPROFILE", "~")).expanduser() / "Desktop"
+    link = desktop / "Play HOI4 vs AI.lnk"
     script = shortcut_script(link, workdir)
     subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True,
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

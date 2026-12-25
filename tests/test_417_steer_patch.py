@@ -36,6 +36,14 @@ DOC_GATE = (rf" modifier = \{{ factor = 0 {_check('= 1')} \}}"
             rf" modifier = \{{ factor = 100 {_check('> 3')} \}}")
 
 
+#: The pick gate a focus gets after the five (#477), as docs/llm-decisions.md writes it.
+DOC_PICK = (r" modifier = \{ factor = 0 check_variable = \{ llmb_xh_focus = 1 \} "
+            r"NOT = \{ check_variable = \{ llmb_x_focus = \d+ \} \} \}"
+            r" modifier = \{ add = 10 check_variable = \{ llmb_x_focus = \d+ \} \}"
+            r" modifier = \{ factor = 10000 check_variable = \{ llmb_x_focus = \d+ \} \}")
+DOC_GATE = DOC_GATE + f"(?:{DOC_PICK})?"
+
+
 #: The block added to a focus / event option without one (#451), as docs/steer-patch.md writes it.
 DOC_ADDED = rf" (?:ai_will_do|ai_chance) = \{{ factor = 1{DOC_GATE} \}} "
 
@@ -126,8 +134,10 @@ def test_417_the_per_country_table(ger):
     assert any(i.kind == "event" and "GER" in named[i.parent] for i in rows)
     sov_only = [e for e, tags in sp._event_scan(ger.index, ger.catalog).items() if tags == {"SOV"}]
     assert sov_only and not any(("event", f"{e}#1") in ids for e in sov_only)
-    # the files copied for GER are exactly the files of its rows (and the dispatch)
-    assert set(ger.files) - {sp.DISPATCH_FILE} == {i.file for i in rows}
+    # the files copied for GER are exactly the files of its rows (and the dispatch, and since
+    # #477 the AI strategy plans with a focus list, which test_477 checks)
+    assert {f for f in ger.files if not f.startswith(sp.PLAN_FOLDER + "/")} - {sp.DISPATCH_FILE} == {
+        i.file for i in rows}
 
 
 # --- clause 2: round trip and fidelity ---------------------------------------------------------
@@ -136,7 +146,7 @@ def test_417_the_per_country_table(ger):
 def test_417_every_copy_is_the_original_plus_the_gates_byte_for_byte(ger):
     checked = 0
     for rel, patched in ger.files.items():
-        if rel == sp.DISPATCH_FILE:
+        if rel == sp.DISPATCH_FILE or rel.startswith(sp.PLAN_FOLDER + "/"):
             continue
         kind = next(k for k in sp.KINDS if rel.startswith(sp.KIND_SPECS[k].folder + "/"))
         original = raw(sp.source_files(ger.index, kind)[rel])
@@ -154,7 +164,8 @@ def test_417_every_copy_is_the_original_plus_the_gates_byte_for_byte(ger):
         want = sum(len(sp._verdict(kind, doc, e)[1]) for e in sp._entries(kind, doc))
         assert gates == want, rel
         checked += 1
-    assert checked == len(ger.files) - 1 > 100
+    plans = sum(1 for rel in ger.files if rel.startswith(sp.PLAN_FOLDER + "/"))
+    assert checked == len(ger.files) - 1 - plans > 100
 
 
 def test_417_patch_text_composes_over_event_steers_patch(ger):
@@ -200,7 +211,10 @@ def test_417_each_kind_reads_the_variable_in_its_own_scope():
             assert f"{scope} = {{ check_variable = {{ llmb_w_{kind}_1 = 1 }} }}" in patched, kind
             assert patched.count(f"{scope} = {{ check_variable") == 5 * count
         else:
-            assert "= { check_variable" not in patched.replace("limit = { check_variable", "")
+            plain = patched.replace("limit = { check_variable", "")
+            if kind in sp.PICK_KINDS:                    # the pick gate (#477) checks no scope either
+                plain = plain.replace("NOT = { check_variable", "")
+            assert "= { check_variable" not in plain, kind
     ability, _ = sp.patch_text("ability", SAMPLE["ability"])
     assert "x_hold" in ability and "llmb_w_ability_2" not in ability      # no ai_will_do: refused
     decision = sp.scan("decision", SAMPLE["decision"])
