@@ -587,13 +587,68 @@ def seq_base() -> int:
     return ((os.getpid() >> 2 & 0xFFF) << 20) | (os.urandom(1)[0] << 12) | 1
 
 
+#: Seconds a game process must have run before the DLL is loaded into it (:func:`starting`).
+SETTLE_S = 60.0
+#: The smallest window that counts as the game's own (the DLL's helper window is 8 by 8).
+_GAME_WINDOW = (640, 480)
+
+
+def starting(pid: int, settle_s: float = SETTLE_S) -> str | None:
+    """Why the DLL must not be loaded into game ``pid`` yet, or None when it may be.
+
+    The DLL takes the swapchain's Present slot. Loaded in the first seconds of the process, before
+    the game has made its own swapchain, it is hooked over by the Steam overlay when that swapchain
+    appears, and the two hooks then call each other until the stack overflows (rig 2026-12-25,
+    crash hoi4_20261225_093220, three seconds after launch). So the game must have run for
+    ``settle_s`` seconds and own a window of its size. This is a proxy: the game makes its
+    swapchain before its loading screen, seconds into the process."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    k, u = ctypes.windll.kernel32, ctypes.windll.user32
+    k.OpenProcess.restype = wintypes.HANDLE
+    handle = k.OpenProcess(0x1000, False, int(pid))            # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return f"PID {pid} cannot be opened"
+    try:
+        made, a, b, c = (wintypes.FILETIME() for _ in range(4))
+        if not k.GetProcessTimes(wintypes.HANDLE(handle), ctypes.byref(made), ctypes.byref(a),
+                                 ctypes.byref(b), ctypes.byref(c)):
+            return f"PID {pid}'s start time cannot be read"
+    finally:
+        k.CloseHandle(wintypes.HANDLE(handle))
+    started = ((made.dwHighDateTime << 32) | made.dwLowDateTime) / 1e7 - 11644473600.0
+    age = max(0.0, time.time() - started)
+    if age < settle_s:
+        return f"the game started {age:.0f} s ago; the DLL is loaded after {settle_s:.0f} s"
+    sized = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _l):
+        owner = wintypes.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and u.IsWindowVisible(hwnd):
+            r = wintypes.RECT()
+            u.GetWindowRect(hwnd, ctypes.byref(r))
+            if r.right - r.left >= _GAME_WINDOW[0] and r.bottom - r.top >= _GAME_WINDOW[1]:
+                sized.append(hwnd)
+        return True
+
+    u.EnumWindows(each, 0)
+    return None if sized else "the game has no window yet"
+
+
 def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, transport=None,
-            sleep=time.sleep, clock=time.monotonic) -> CommandChannel:
+            sleep=time.sleep, clock=time.monotonic, starting_fn=None) -> CommandChannel:
     """A ready channel into game ``pid``, through the memchannel gate (a live ``game`` row of the
     pid files, a text non-ironman save). The DLL is loaded once per game: when its log already says
     it is ready in this process (another responder loaded it), the channel only attaches. Raises
     NotReady when the DLL does not report ready within ``wait_s`` (another image, or no frame
-    drawn yet)."""
+    drawn yet), and when the game is still starting (:func:`starting`): nothing is loaded then."""
+    if starting_fn is None:
+        starting_fn = starting if transport is None else (lambda pid: None)
     dll = Path(dll).resolve()
     t = transport or WindowsTransport(pid, pid_files=pid_files, save=save, log_dir=dll.parent)
     channel = CommandChannel(t, dll, _seq=seq_base())
@@ -622,6 +677,9 @@ def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, trans
             fresh()
         load = True
     if load:
+        why = starting_fn(pid)
+        if why:
+            raise NotReady(f"llmb_cmd.dll is not loaded into PID {pid} yet: {why}")
         channel.open()
         deadline = clock() + wait_s
         while t.signatures_matched() is None and clock() < deadline:

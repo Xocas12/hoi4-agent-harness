@@ -10,6 +10,7 @@ would pause a running game: the tests that pass depend on the flags really being
 from __future__ import annotations
 
 import json
+import os
 import struct
 from pathlib import Path
 
@@ -992,3 +993,43 @@ def test_481_the_in_game_idlers_vtable_is_found_by_its_rtti_name():
     assert cmdmap.class_vtable(data, ".?AVCQuit@@") == classes["CQuit"]["vtable"]
     assert cmdmap.class_vtable(data, cmdmap.INGAME_IDLER) is None      # not in this image: nothing baked
     assert cmdmap.INGAME_IDLER == ".?AVCInGameIdler@@"
+
+
+# --- the DLL is not loaded into a game that is still starting -------------------------------------
+# Rig 2026-12-25, crash hoi4_20261225_093220: loaded three seconds into the process, the DLL's
+# Present hook was hooked over by the Steam overlay when the game made its swapchain, and the two
+# called each other until the stack overflowed.
+
+# #535
+def test_481_the_dll_is_not_loaded_while_the_game_is_starting():
+    class Game(FakeGame):
+        def __init__(self):
+            super().__init__(matched=None)
+
+        def inject(self, dll):
+            super().inject(dll)
+            self.matched = True
+
+    game = Game()
+    with pytest.raises(cmdchannel.NotReady, match="started 3 s ago"):
+        cmdchannel.connect(7, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=game,
+                           starting_fn=lambda pid: "the game started 3 s ago; the DLL is loaded after 60 s")
+    assert game.injected == 0
+    # the control: the same game once it has settled
+    assert cmdchannel.connect(7, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=game,
+                              starting_fn=lambda pid: None).ready()
+    assert game.injected == 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="reads a Windows process's start time and windows")
+def test_481_a_process_just_started_counts_as_starting():
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+    try:
+        assert "s ago" in cmdchannel.starting(child.pid)
+        assert cmdchannel.starting(child.pid, settle_s=0.0) == "the game has no window yet"
+    finally:
+        child.kill()
+    assert cmdchannel.starting(os.getpid(), settle_s=10 ** 9).startswith("the game started")
