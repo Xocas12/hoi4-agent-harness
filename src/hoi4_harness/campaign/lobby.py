@@ -10,7 +10,8 @@ so a half-set lobby cannot happen for that reason.
 
 Every click is preceded by a check that the game window is in front; if it is not, the path
 stops there (nothing is clicked into another window). The clicker is injected: the tests give
-one that records, the live one (``LiveClicker``) uses pyautogui and the window title guard.
+one that records. There is no live one any more (no_input.py): the person sets the rule in
+the lobby, and the runner says so instead of clicking.
 It is never built unless ``campaign_lobby_rule`` is on.
 
 The Historical AI Focuses box is a toggle the harness cannot read, so the path assumes the
@@ -129,62 +130,3 @@ def box_is_ticked(image) -> bool:
     pixels = list(image.convert("RGB").getdata())
     bright = sum(1 for r, g, b in pixels if r + g + b > 300)
     return bright >= 6
-
-
-class LiveClicker:
-    """The real one: pyautogui, behind the focused-window guard (adapters/window.py)."""
-
-    def __init__(self, window_title: str, move_duration: float = 0.25, take=None,
-                 wait_seconds: float = 0.0, sleep=time.sleep, clock=time.monotonic):
-        self.window_title, self.move_duration = window_title, move_duration
-        #: Brings the game to the front (idle-gated: a person keeps their window), or None.
-        #: Live 11-29 the lobby step of an unattended start stopped at its first click because
-        #: another program's window was in front; it now asks for the focus and waits.
-        self.take, self.wait_seconds, self._sleep, self._clock = take, wait_seconds, sleep, clock
-        try:
-            import pyautogui
-        except ImportError as exc:
-            raise LobbyError("the lobby click path needs pyautogui: pip install "
-                             "'hoi4-agent-harness[input]'") from exc
-        pyautogui.FAILSAFE = True
-        self._gui = pyautogui
-
-    def in_front(self) -> bool:
-        from ..adapters.window import check_focus
-
-        if check_focus(self.window_title).focused:
-            return True
-        if self.take is None:
-            return False
-        deadline = self._clock() + self.wait_seconds
-        while True:
-            self.take(self.window_title)
-            self._sleep(2.0)
-            if check_focus(self.window_title).focused:
-                return True
-            if self._clock() >= deadline:
-                return False
-            self._sleep(20.0)
-
-    def click(self, point: tuple[int, int], label: str) -> None:
-        self._gui.moveTo(point[0], point[1], duration=self.move_duration)
-        self._gui.click()
-
-    def box_ticked(self, point: tuple[int, int]) -> bool | None:
-        """Whether the checkbox at ``point`` shows its tick: the tick is bright orange, the empty
-        box near black (live 11-28 at 1920x1080: ticked 20 pixels over a channel sum of 300 in
-        the 26x28 box, max 407; unticked none, max 58). None when the screen cannot be read."""
-        try:
-            shot = self._gui.screenshot(region=(int(point[0]) - 12, int(point[1]) - 14, 26, 28))
-        except Exception:  # noqa: BLE001 - an unreadable screen falls back to the blind click
-            return None
-        return box_is_ticked(shot)
-
-    def scroll(self, point: tuple[int, int], clicks: int) -> None:
-        """Wheel at ``point``: positive clicks scroll up, negative down."""
-        self._gui.moveTo(point[0], point[1], duration=self.move_duration)
-        self._gui.scroll(clicks)
-
-    def drag(self, start: tuple[int, int], end: tuple[int, int]) -> None:
-        self._gui.moveTo(start[0], start[1], duration=self.move_duration)
-        self._gui.dragTo(end[0], end[1], duration=0.6, button="left")

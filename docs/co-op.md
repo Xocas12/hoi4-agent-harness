@@ -1,5 +1,10 @@
 # Co-op: playing alongside the model
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 The harness was designed as if the agent were the only player: it owns the clock
 and the keyboard. With a person in the same campaign, both assumptions break,
 and three settings fix them.

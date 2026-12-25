@@ -19,12 +19,17 @@ def main() -> int:
     args = parser.parse_args()
     try:
         import mss
-        import pyautogui
     except ImportError:
-        print("pip install 'hoi4-agent-harness[input]' first")
+        print("pip install 'hoi4-agent-harness[screen]' first")
         return 1
+    from hoi4_harness.adapters.window import pointer_position
+
     time.sleep(args.wait)
-    x, y = pyautogui.position()
+    where = pointer_position()
+    if where is None:
+        print("the pointer's position can only be read on Windows")
+        return 1
+    x, y = where
     with mss.mss() as sct:
         pixel = sct.grab({"left": x, "top": y, "width": 1, "height": 1}).pixel(0, 0)
     print(f"x,y = {x},{y}   rgb = {pixel[0]},{pixel[1]},{pixel[2]}")

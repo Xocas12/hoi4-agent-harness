@@ -25,8 +25,11 @@ dependencies = []
 anthropic = ["anthropic>=0.40"]
 openai = ["openai>=1.40"]
 google = ["google-genai>=0.3"]
-input = ["pyautogui>=0.9.54", "mss>=9.0"]
-all = ["anthropic>=0.40", "openai>=1.40", "google-genai>=0.3", "pyautogui>=0.9.54", "mss>=9.0"]
+# Screen capture only. There is no input library here and none may be added: the harness sends
+# no mouse or keyboard input (src/hoi4_harness/no_input.py, tests/test_568_no_synthetic_input.py).
+screen = ["mss>=9.0"]
+input = ["mss>=9.0"]  # the old name of `screen`, kept so an existing install line still works
+all = ["anthropic>=0.40", "openai>=1.40", "google-genai>=0.3", "mss>=9.0"]
 # The boosted micro model (docs/micro-controller.md). Needed to TRAIN it only; a saved model runs without.
 ml = ["numpy>=1.24", "scikit-learn>=1.3"]
 dev = ["pytest>=8.0", "ruff>=0.6"]

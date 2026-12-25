@@ -1,5 +1,10 @@
 # Multiplayer: the harness plays one country, a person plays another (#91)
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 Single-player HOI4 has one human country. For "the harness plays France while I play
 Germany" the game has to be multiplayer, and that changes what the harness can use. This
 page says what is built, how a hosted session is set up, and what only a live two-client

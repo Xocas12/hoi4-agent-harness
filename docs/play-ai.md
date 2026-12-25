@@ -83,6 +83,21 @@ factions, neighbours) comes from the start save. The briefing agent ([briefing.m
 is a separate, campaign-mode tool that writes an orientation with a model; `--brief` is a file you
 write.
 
+## Nothing is clicked for you
+
+play-ai never sends a key or a click to the game or to any window, and neither does anything it
+starts ([no-input.md](no-input.md)). It tells you what to pick in the menus. Two options take the
+menus away without input:
+
+- `--continue-save [SAVE]` starts the game with `-continuelastsave`, so it loads a save by
+  itself. `SAVE` is a save in your `save games`, named as the game lists it: play-ai points the
+  game's Continue at it first and keeps the file that was there in the session folder. With no
+  name, the game loads what its own Continue button names. A save that is not there is refused
+  before the AI plans. The game opens paused; unpause it yourself.
+- `hoi4-harness clock state|pause|resume|speed N|save --run <session folder>` works the clock and
+  the autosave of a session whose clock is the harness's (below), through the command DLL. It
+  refuses a clock you own.
+
 ## The game clock
 
 When you play, the clock is yours: you set the speed and you pause, and the harness never does

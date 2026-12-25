@@ -1,5 +1,10 @@
 # Headless play
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 Headless means the harness plays with **no mouse and no screen**. It reads the
 game from the log the mod writes, acts through the game's console and a few
 keyboard shortcuts, and runs the clock the same way. Nothing in the path takes a

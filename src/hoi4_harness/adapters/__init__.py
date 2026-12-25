@@ -59,7 +59,12 @@ def build_adapter(config: HarnessConfig) -> GameAdapter:
         return LogTailAdapter(config.log_path, country=config.country)
     if "+" in name:
         read_name, _ = name.split("+", 1)
+        from ..no_input import removed
         from .input_driver import InputConfig, InputDriverAdapter
+
+        if not config.dry_run:
+            raise removed(f"the {name} adapter on a real game (hotkeys and clicks)",
+                          "Use play-ai; a dry run (the default) still shows what it would do.")
 
         reader = build_adapter(
             HarnessConfig(
