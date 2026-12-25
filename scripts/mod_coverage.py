@@ -160,7 +160,7 @@ def render_doc(results: list[dict]) -> str:
     reasons: dict[str, Counter] = {}
     errors = []
     for r in results:
-        name = r["name"] + (" (rig)" if r["id"] in RIG else "")
+        name = r["name"].replace("|", "\\|") + (" (rig)" if r["id"] in RIG else "")
         if "error" in r:
             errors.append(r)
             lines.append(f"| {name} `{r['id']}` | error: {r['error'][:80]} | | | | | | | | | "

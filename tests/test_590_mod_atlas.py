@@ -235,3 +235,27 @@ def test_590_a_continuous_focus_one_country_can_take_is_listed_for_it(atlas):
     e = _entries(atlas)["continuous_focus:swe_continuous_inquiry"]
     assert e.owners == ("SWE",) and e.verdict == "steered"
     assert atlas.coverage()["defined"]["continuous_focus"] == 1
+
+
+def test_590_a_mod_target_trigger_wrong_for_its_own_targets_is_the_mods_own(tmp_path):
+    """Europe in Flames' SOV_raid_trotskys_villa targets state 277 and its target_trigger tests
+    FROM = { owns_state = 277 }, a country trigger, on that state: the press copies it verbatim,
+    so the finding is the mod's, not the harness's."""
+    import shutil
+
+    mod = tmp_path / "mod"
+    shutil.copytree(MOD, mod)
+    path = mod / "common" / "decisions" / "swe_tribunal_decisions.txt"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.rstrip().rstrip("}") + """	SWE_raid_the_villa = {
+		targets = { 1 }
+		target_trigger = { FROM = { owns_state = 1 } }
+		complete_effect = { add_stability = 0.01 }
+	}
+}
+""", encoding="utf-8")
+    res = static_checks(Atlas(SurfaceCatalog.from_paths(GAME, [mod])), [])
+    assert res.harness == []
+    own = dict(res.mod_own)
+    assert "owns_state in STATE scope" in own["SWE:targeted_decision:SWE_raid_the_villa"]
+    assert "copied from the mod's own" in own["SWE:targeted_decision:SWE_raid_the_villa"]

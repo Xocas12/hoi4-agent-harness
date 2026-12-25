@@ -737,6 +737,10 @@ def render_coverage(cov: dict) -> str:
 # --- static checks --------------------------------------------------------------------------------
 
 
+#: Guard clauses the catalog writes itself (not the mod's): never "copied from the mod".
+HARNESS_CLAUSES = frozenset({"cost", "not_active", "target_in_list", "target_exists"})
+
+
 @dataclass
 class CheckResult:
     pressed: int = 0
@@ -796,14 +800,21 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
     seen: set[str] = set()
 
     def own_words(it: SurfaceItem) -> set[tuple[str, str, str]]:
-        """(name, via) of the findings the item's own clauses and effect give on their own, in
-        the scope the mod wrote them for: those the press copied verbatim."""
+        """(name, via, scope) of the findings the item's own clauses and effect give on their own,
+        in the scope the mod wrote them for (a targeted decision's with FROM as the target the
+        press names): those the press copied verbatim."""
         words: set[tuple[str, str, str]] = set()
         from .gui import PLAYER_CONTEXTS
 
         if (it.extra or {}).get("context", "player_context") not in PLAYER_CONTEXTS:
             return words    # the mod runs these in a selected state or country, not here
-        parts = [(c.script, "trigger") for c in it.guard if c.scope == "ROOT" and TARGET not in c.script]
+        target = _press_args(it, atlas.tags)[0]
+        parts = []
+        for c in it.guard:
+            if c.label in HARNESS_CLAUSES or c.scope == "row" or (TARGET in c.script and not target):
+                continue
+            script = c.script.replace(TARGET, target or "")
+            parts.append((f"{target} = {{ {script} }}" if c.scope == "target" else script, "trigger"))
         if it.action and TARGET not in it.action and "row" not in it.args:
             parts.append((it.action, "effect"))
         for script, ctx in parts:

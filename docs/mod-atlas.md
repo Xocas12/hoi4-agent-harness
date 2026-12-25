@@ -114,3 +114,49 @@ The route refusing to build a press (`PressError`) is listed as `refused by the 
 - A targeted decision with a mixed target list (`targets = { 1 FIN }`) got `1 = { exists = yes }`
   in the probe and the press (exists is a country trigger). The target_exists clause is now
   skipped for a state target.
+
+## On the installed Workshop mods (#591)
+
+`scripts/mod_coverage.py` ran the atlas and its checks over the 67 installed Workshop mods that
+have scripted GUIs or decisions (read only; submods layered on their installed parents). Full
+table: docs/mod-coverage.md. In total:
+
+- 2,267 custom windows (1,959 readable), 7,875 decision categories, 237 balance-of-power bars,
+  11 inlays, 12 continuous-focus palettes and 7 scripted diplomacy screens.
+- Buttons: 13,352 catalogued, 7,919 readable, 5,263 pressable, 8,089 refused. Most refusals are
+  windows drawn for a selected state or country or a map icon (5,274: the harness has no
+  selection to give them), then buttons whose effect changes other countries (2,168, allowed
+  only with `allow_global`), buttons not found in their window or list (325) and `is_ai` tests
+  (298).
+- Decisions: 72,693 catalogued, 63,472 pressable; refused for `is_ai` tests (2,699), a variable
+  cost (2,353), an effect that takes a resource with no cost trigger (1,568) and FROM or PREV
+  outside the screen (1,275). Targeted decisions: 3,627 of 6,552 pressable; most refusals are
+  targets the game computes (1,586) and state-targeted decisions with no static list (599).
+  Missions (8,483) are the game's to activate.
+- Numbers on screen: 30,034 catalogued, 23,296 readable.
+- Static checks: 72,377 press scripts generated, all with balanced braces, none refused by the
+  route, 0 harness scope findings; 82 probes generated and checked, 0 harness findings. 59 findings
+  are the mods' own (a scripted trigger wrong in every scope, or a clause wrong where the mod
+  itself runs it).
+
+The rig playset: KaiserreduX (61 windows, 126 buttons of which 76 pressable, 6,427 decisions of
+which 5,210 pressable, 0 harness findings) and the Toolpack (21 windows, 541 buttons, none
+pressable: 518 are on windows drawn for a selected state or country, 18 test `is_ai`, 5 change
+other countries).
+
+Fixed on the way (each with a test on the fixture and a negative control):
+
+- KaiserreduX's state-targeted fire_only_once decisions (84 presses) kept the harness's own take
+  records as country flags on a state; they are state flags now.
+- KaiserreduX's `ganus_warlord_window` (selected_state_context) had its state triggers probed from
+  the country (20 lines); windows drawn for a selection are no longer probed.
+- A mixed target list (`targets = { 1 FIN }`) put `exists` and `tag` on the state and the take
+  records as country flags.
+- The atlas read the localisation once per window and the catalog walked scripted effects again
+  for every decision: KaiserreduX took over 15 minutes, The New Order over 20; both now take about
+  three minutes.
+
+Not covered: what a button does is shown as its script, read; a scripted effect it calls is named,
+not expanded. A window drawn for a selected state or country is listed and counted but cannot be
+read or pressed. Total-conversion maps and their state-targeted map minigames need a target the
+game computes, and are refused with that reason.
