@@ -159,10 +159,8 @@ def test_off_windows_the_power_plan_is_informational(home):
     assert by_name(run(home, platform="linux"), "power plan").status == INFO
 
 
-def test_taking_the_focus_fails_the_check_because_nothing_takes_it_any_more(home):
-    assert by_name(run(home), "focus").status == PASS
-    config = config_for(home, campaign_take_focus=True)
-    assert by_name(run(home, config), "focus").status == FAIL      # #568
+def test_the_focus_check_passes_because_nothing_takes_the_focus(home):
+    assert by_name(run(home), "focus").status == PASS             # #568; the opt-in went in #586
 
 
 def test_the_command_exits_nonzero_on_fail_and_prints_no_key(home, tmp_path, capsys, monkeypatch):

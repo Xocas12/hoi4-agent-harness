@@ -79,7 +79,7 @@ click layer), alongside the log reader and the console writes. `campaign_input =
 today's keyboard-and-console run. `game_ai` mode never has the mouse. Every click and key stays
 behind the guards the keys always had: the game window must be in front (the harness waits,
 retrying every minute up to `campaign_focus_wait_minutes`, and types and clicks nowhere else; the
-window is pulled forward only with `campaign_take_focus`, default false), a point off the
+window is never pulled forward), a point off the
 calibrated screen is refused, a dry run only logs (and a campaign refuses to run dry). Do not
 touch the mouse or keyboard while it runs, and do not zoom or scroll the map.
 
@@ -305,63 +305,13 @@ recorded choice and does not ask again. An unreadable reply falls back to the ru
 option and says so. Where the playset has no rule for the country, the log says so and the
 choice steers the guidance only.
 
-**Since #568 the lobby is yours.** `--lobby-rule`, `--lobby-scan` and `--new-game` stop with "the
-lobby is not clicked for you any more": set the rule and Historical AI Focuses yourself and press
-START, then start the campaign without those flags. The rest of this section is the record of the
-click paths, which now run against test doubles only.
-
-With `campaign_lobby_rule = true` (`--lobby-rule`) the harness also clicked the rule into the
-new-game lobby (Custom Game Rules, the option, Historical AI Focuses off, START), with a
-check that the game window is in front before every click; if it is not, the path stops there.
-**This needs live calibration:** only the Custom Game Rules button (1640, 764), the Historical
-AI Focuses box (1862, 929) and START (1742, 1028) at 1920x1080 are recorded. Give the rest in
-`campaign_lobby_points`, e.g. `{"rule_row": [x, y], "option:FASCIST": [x, y], "rules_close":
-[x, y]}`; a path with a missing point is refused before the first click. The Historical box is
-a toggle the harness cannot read: the path assumes the lobby opened with it on.
-
-### From the main menu to the lobby: `--new-game`
-
-The lobby step starts at the lobby: the screen with Custom Game Rules, Historical AI Focuses and
-START, with the country chosen. `campaign_new_game = true` (`--new-game`) walks there first
-(`campaign/new_game.py`): it reads the window with OCR and clicks Single Player, New Game, Select
-Scenario (1936 is preselected), the country's name under its portrait, and Select Country. It
-clicks by text rather than by points, because the menu rows move (a Continue row appears once
-there are saves). It waits for screens that are still drawing. A click that changes nothing, or
-a screen it doesn't know, stops it with what it read. Already at the lobby, it clicks nothing.
-At the lobby it checks that the country's name is shown.
-
-Only the majors are named on the Select Country screen (France, United States, United Kingdom,
-Italy, Japanese Empire, German Reich, Soviet Union); for another country it stops there and says
-to pick it by hand, or `campaign_new_game_label` gives the name to look for. Built from the
-screens seen live on 2026-11-29 (1920x1080, 1.20). The walk itself has not run live yet.
-
-### Reading the window instead of points: `--lobby-scan`
-
-The Custom Game Rules window is a long list of collapsible sections; the country's AI behaviour
-row is far down it and no fixed point reaches it. `campaign_lobby_scan = true` (`--lobby-scan`,
-implies `--lobby-rule`) does it by reading the window (`campaign/lobby_scan.py`, Windows OCR of
-the game window's rectangle only): collapse every section by clicking the arrow at the right end
-of each header, expand only the AI behaviour one, scroll (the wheel, else dragging the
-scrollbar) until the country's row shows, open its dropdown, click the option in the list that
-opens, check the row now shows it, press Apply. Every click is behind the window-in-front check.
-A click that changes nothing on screen stops the scan (a collapse arrow is a toggle, so it is
-never clicked twice blind). Only Custom Game Rules, the Historical box and START still use points.
-
-Live check (needs the game open at the lobby, Windows OCR installed):
-
-1. Open Custom Game Rules by hand, then run `hoi4 play ... --campaign --choose-path
-   --lobby-calibrate` (optionally `campaign_lobby_dump` = a JSON path). It reads once, logs every
-   line with its box, the footer-derived panel edge, the arrow and dropdown x it would click and
-   the headers it recognised, clicks nothing, and ends the start. Check the section names the
-   window really shows are all in the "recognised" line; if one is missing add it to
-   `campaign_lobby_points` as `scan_section_names` (a list), and likewise `scan_arrow_dx`,
-   `scan_dropdown_dx`, `scan_panel_pad`, `scan_scrollbar_dx`, `scan_wheel_clicks`.
-2. Close the window and run with `--lobby-scan`. The log has one line per click ("lobby scan:
-   click collapse 'Foreign Policy' ...") and whether the wheel scrolled or the scrollbar was
-   dragged. The end of it says `<row> now shows '<option>'`, then the first save is read back as
-   above.
-3. Still unmeasured: where the arrow and the dropdown sit, whether the wheel scrolls this list,
-   whether section headers read as plain text, the row label the game shows for the country.
+**The lobby is yours.** The harness does not click (#568, [no-input.md](no-input.md)). The log
+says which rule to set: `the rule is not set for you (the harness does not click): set
+GER_ai_behavior=FASCIST and Historical AI Focuses off in the lobby before the game starts`. Set
+it, press START, and the campaign picks the game up. The click paths that did it (`--lobby-rule`,
+`--lobby-scan`, `--lobby-calibrate`, `--new-game`, the `campaign_lobby_*` and `campaign_new_game*`
+settings, `campaign/lobby.py`, `lobby_scan.py`, `new_game.py`) were deleted in #586; the flags and
+settings now stop with a sentence pointing here and to `play-ai --continue-save`.
 
 The first recovery save is then read back: `path rule GER_ai_behavior = FASCIST in the first
 save: matches the choice`, or a `WARNING` when it differs, or a note that the save does not
@@ -379,7 +329,7 @@ open paths, no plan) that the player reads under its own objective; `--rebrief` 
 | Situation | What happens |
 |---|---|
 | End date (`--until`, default 1948-12-31) | the last turn is cut to the days left; the pause lands at most a day late |
-| Memory | past `campaign_memory_limit_gb` a recovery save and a resumable stop (`campaign_on_memory = "stop"`), a log line (`warn`), or the harness restarts the game and carries on (`restart`, docs/memory-probe.md) |
+| Memory | past `campaign_memory_limit_gb` a recovery save and a resumable stop (`campaign_on_memory = "stop"`), a log line (`warn`), `restart` was removed (#568, #586): it fails campaign-check and stops as `stop` does (docs/memory-probe.md) |
 | Budget | stops with the game paused and `budget: ...` as the reason; `campaign_on_budget = "coast"` lets the AI play on with no calls |
 | Game process gone (`tasklist`, `campaign_game_process`) or `game.log` silent for `campaign_silence_minutes` (20) while the clock runs | `GameLost`: a clean stop with the reason; also the case of the mod not reporting for the player |
 | Historical AI Focuses off (`historical=0` in the first recovery save's header) | logged as `historical AI focuses: off`, kept in `campaign_state.json` and shown in the report summary; with `campaign_historical_ai = "on"` (`on`, `off` or `any`, default `any`) it is also a `WARNING` line. The run is never stopped for it: the AI picks the focuses, so on and off runs are not comparable |
@@ -387,7 +337,7 @@ open paths, no plan) that the player reads under its own objective; `--rebrief` 
 | The player's own country capitulates | the run **goes on** (HOI4 keeps a capitulated country alive: government in exile, whatever states it still holds). The model is woken the turn it is seen, bypassing the wake gap (`wake: your own country capitulated on <date> to <tag>`); every brief after that opens its CAMPAIGN block with `GER CAPITULATED on <date> to <tag>; you are a government in exile holding N states`; `campaign_state.json` keeps `player_capitulation` and the report summary has an "Own capitulation" row. `campaign_stop_on_capitulation = true` restores the old stop (`GER capitulated (<date>)`) |
 | The player's country holds no states | stops: `GER holds no states (0 on the weekly reports of <d1> and <d2>): it no longer exists, nothing is left to play`. The game logs no "country gone" line, so the signal is the weekly `camp` line's `ostates` at 0 on two different weekly lines (one 0 is not enough, and the same line read on two turns counts once). A country that stops reporting at all is the watchdog's `GameLost` instead |
 | `ai=0` after the run started | stops: `human_ai` was toggled off or the game restarted; resume sets it up again |
-| Game window not in front | every key is gated on it; the harness waits, retrying every minute (logged), up to `campaign_focus_wait_minutes` (360) in all, then stops. The game keeps running meanwhile. Nothing is typed elsewhere, and the window is not pulled forward unless `campaign_take_focus` is true (default false: it would steal the keyboard from whatever you are doing) |
+| Game window not in front | every key is gated on it; the harness waits, retrying every minute (logged), up to `campaign_focus_wait_minutes` (360) in all, then stops. The game keeps running meanwhile. Nothing is typed elsewhere, and the window is never pulled forward (#568) |
 | Harness crash | traceback summary in `campaign.log` and a `crash` record; resume with `--resume` |
 
 A recovery `savegame` goes out every `campaign_save_months` (6) in-game months, about 66 MB

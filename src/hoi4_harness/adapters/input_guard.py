@@ -3,7 +3,7 @@ or click over a person.
 
 Two people cannot share a keyboard. The input driver asks this guard around EVERY sequence it
 sends -- a key or chord (``press``, which also carries the console key and Enter of a run-file),
-typed text (the console line, ``run <file>``), a click, a drag -- and it enforces three things:
+typed text (the console line, ``run <file>``), a click, a drag -- and it enforces two things:
 
 * **never starts over a person**: a sequence begins only when nobody has used the keyboard or
   mouse for ``quiet_seconds``. It waits up to ``wait_seconds`` for that (polling with the injected
@@ -13,13 +13,14 @@ typed text (the console line, ``run <file>``), a click, a drag -- and it enforce
   a person (our own SendInput moves the same clock, which is why stamps are compared, not idle
   time). The sequence stops with ``PersonActive`` saying so. The one key that still goes out is
   the console key that closes a console this guard saw opened, because an open console swallows
-  the person's keys;
-* **never steals the focus from a person**: ``gate_take`` wraps the "bring the game to the front"
-  call (``campaign_take_focus``) and withholds it while the person is active.
+  the person's keys.
+
+(It also gated a "bring the game to the front" call, ``gate_take``; nothing takes the focus since
+#568, and the gate went in #586.)
 
 Every handover is recorded: ``handovers.jsonl`` in the run dir, ``record`` in memory, and a line in
-the driver's log, with the path (key, type, click, drag, focus), what was being sent, the outcome
-(``completed``, ``refused``, ``aborted``, ``focus_withheld``) and the reason.
+the driver's log, with the path (key, type, click, drag), what was being sent, the outcome
+(``completed``, ``refused``, ``aborted``) and the reason.
 
 The watch is anything with ``tick()`` (the last-input stamp) and ``idle_seconds()`` --
 ``rival.safety.InputWatch`` is one. A platform that cannot say refuses: a guard that cannot look
@@ -177,20 +178,6 @@ class InputGuard:
             self.sent()
 
         keys.before_send, keys.on_send = check, own
-
-    # --- the focus ----------------------------------------------------------------------
-
-    def gate_take(self, take: Callable[[str], bool]) -> Callable[[str], bool]:
-        """``take`` (bring the game to the front), but never while a person is active."""
-        def gated(title: str) -> bool:
-            ok, why = self._quiet()
-            if not ok:
-                self._note("focus_withheld", "focus", title, why)
-                return False
-            result = take(title)
-            self._note("focus_taken" if result else "focus_failed", "focus", title, "")
-            return result
-        return gated
 
     # --- the record -----------------------------------------------------------------------
 

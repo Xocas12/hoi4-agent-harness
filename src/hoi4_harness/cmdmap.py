@@ -490,6 +490,106 @@ def clock_recipe(data: bytes) -> dict:
     return out
 
 
+#: The engine's validity wrapper (#542): ``call save; nop; mov rax,[rdi]; mov rdx,rbx; mov rcx,rdi;
+#: call [rax+slot]; movzx ebx,al; lea rcx,[rsp+d8]; call restore``. ``save`` keeps the "class tests
+#: off" byte in a local and writes 0, ``restore`` puts it back, so a typed handle test inside the
+#: command's validity check casts to its class instead of only testing that the handle resolves.
+_WRAPPER = re.compile(rb"\xe8(....)\x90\x48\x8b\x07\x48\x8b\xd3\x48\x8b\xcf\xff\x50(.)"
+                      rb"\x0f\xb6\xd8\x48\x8d\x4c\x24.\xe8(....)", re.S)
+#: ``movzx eax, byte [rip+g]; mov [rcx], al; mov rax, rcx; mov byte [rip+g], 0; ret``
+_BYTE_SAVE = re.compile(rb"\x0f\xb6\x05(....)\x88\x01\x48\x8b\xc1\xc6\x05(....)\x00\xc3", re.S)
+#: ``movzx eax, byte [rcx]; mov [rip+g], al; ret``
+_BYTE_RESTORE = re.compile(rb"\x0f\xb6\x01\x88\x05(....)\xc3", re.S)
+#: ``call f; test al, al; jne``: how an assertion asks its condition.
+_ASSERT_CALL = re.compile(rb"\xe8(....)\x84\xc0\x75", re.S)
+#: ``sub rsp,0x28; lea rcx,[rip+d]; call g; movzx eax, byte [rax+d8]; add rsp,0x28; ret``: a
+#: thread-local flag read through its accessor.
+_TLS_FLAG = re.compile(rb"\x48\x83\xec\x28\x48\x8d\x0d....\xe8....\x0f\xb6\x40.\x48\x83\xc4\x28\xc3", re.S)
+MAIN_THREAD_ASSERT = b"ThreadIsMainThread()"
+
+
+def _main_thread_predicate(img: Image, text: bytes, tva: int) -> int | None:
+    """The engine's "is this the main thread" function: the one its ``ThreadIsMainThread()``
+    assertions call (``call f; test al, al; jne`` within 64 bytes before the text is loaded) and
+    whose body reads one thread-local flag. The most common such target; None when there is none."""
+    texts = set()
+    pos = img.data.find(MAIN_THREAD_ASSERT)
+    while pos != -1:
+        rva = img.rva(pos)
+        # the whole string, or the start of a longer condition (`ThreadIsMainThread() && "..."`)
+        if rva is not None and (pos == 0 or img.data[pos - 1] == 0):
+            texts.add(rva)
+        pos = img.data.find(MAIN_THREAD_ASSERT, pos + 1)
+    tally: dict[int, int] = {}
+    for m in _LEA.finditer(text):
+        i = m.end()
+        if i + 4 > len(text) or tva + i + 4 + struct.unpack_from("<i", text, i)[0] not in texts:
+            continue
+        calls = list(_ASSERT_CALL.finditer(text, max(0, m.start() - 64), m.start()))
+        if calls:
+            c = calls[-1]
+            target = tva + c.start() + 5 + struct.unpack("<i", c.group(1))[0]
+            tally[target] = tally.get(target, 0) + 1
+    for target, _n in sorted(tally.items(), key=lambda kv: -kv[1]):
+        o = img.off(target)
+        if o is not None and img.is_func(target) and _TLS_FLAG.match(img.data, o):
+            return target
+    return None
+
+
+def validity_guard(data: bytes) -> dict | None:
+    """The engine's own way to ask a command whether it is valid, from the file, read-only (#542).
+
+    A command's typed handle tests (is this handle a theatre, a unit, an army) read one global byte.
+    At 1, its value at rest, they only test that the handle resolves; at 0 they cast the object to
+    the class. The engine validates a command it is about to execute through a wrapper that writes
+    0 around the call of the validity slot and restores the byte after. Returned: the wrapper
+    (``rva``, ``prologue``), the slot it calls (``valid_vtable_offset``), the byte (``byte_rva``
+    and ``byte_at_rest``, its value in the file), and the engine's main-thread predicate
+    (``main_thread_rva``, ``main_thread_prologue``), which the DLL asks before it takes the wrapper:
+    the byte is a plain global, and the engine callers of the wrapper whose owner was found are
+    on the main thread (docs/unit-commands.md).
+
+    None unless all of it is found and agrees: exactly one function of the wrapper's shape, its
+    save and restore callees of theirs and naming one byte, that byte 1 in the file, the slot the
+    one the AI's post wrapper calls, and the predicate. The DLL then keeps the raw slot call."""
+    img = read_image(data)
+    tva, tvs, tro, trs = img.sections[".text"]
+    text = img.data[tro:tro + min(tvs, trs)]
+    found = []
+    for m in _WRAPPER.finditer(text):
+        at = tva + m.start()
+        fn = img.func_of(at)
+        save = at + 5 + struct.unpack("<i", m.group(1))[0]
+        restore = tva + m.end() + struct.unpack("<i", m.group(3))[0]
+        so, ro = img.off(save), img.off(restore)
+        if fn is None or so is None or ro is None:
+            continue
+        s, r = _BYTE_SAVE.match(img.data, so), _BYTE_RESTORE.match(img.data, ro)
+        if s is None or r is None:
+            continue
+        read = save + 7 + struct.unpack("<i", s.group(1))[0]
+        clear = save + 19 + struct.unpack("<i", s.group(2))[0]
+        back = restore + 9 + struct.unpack("<i", r.group(1))[0]
+        if read == clear == back:
+            found.append((fn[0], m.group(2)[0], read))
+    if len(set(found)) != 1:
+        return None
+    rva, slot, byte = found[0]
+    full = command_map(data)
+    session = full["post"]["session"][0]["rva"] if full["post"]["session"] else None
+    generic = _find_generic_post(img, [row["rva"] for row in full["post"]["ai"]], session)
+    bo = img.off(byte)
+    main = _main_thread_predicate(img, text, tva)
+    if generic is None or generic.get("valid_vtable_offset") != slot or bo is None \
+            or img.data[bo] != 1 or main is None:
+        return None
+    return {"rva": rva, "prologue": bytes(img.data[img.off(rva):img.off(rva) + 24]).hex(),
+            "valid_vtable_offset": slot, "byte_rva": byte, "byte_at_rest": img.data[bo],
+            "main_thread_rva": main,
+            "main_thread_prologue": bytes(img.data[img.off(main):img.off(main) + 24]).hex()}
+
+
 #: The object the command sink and the pause state are asked of is "the current idler": the
 #: in-game one while a game is on screen, another class in the menus and on a loading screen.
 INGAME_IDLER = ".?AVCInGameIdler@@"

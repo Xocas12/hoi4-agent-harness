@@ -184,10 +184,36 @@ saying it stands). `python scripts/clock_hold_check.py <run>/<tag>/timeline.json
 --max-lag 3 --max-post-ms 150 --min-live 0.7` prints all of it for a session and exits 1 when a
 limit is not met.
 
-While the game is paused the live channel answers "game paused": the mod reads its mailbox on the
-game's hourly tick. So during a paused hold a `look view=now` falls back to the newest save, and
-orders go out when the hold lets the clock run again. `--clock-hold slow` keeps live looks
-working, at the price of about half a game hour per second of thinking.
+**Looking while the clock is held (#545).** While the game is paused the live channel answers
+"game paused": the mod reads its mailbox on the game's hourly tick. In rehearsal 9 the clock was
+held 70% of the run (86% of its second half), 31 of the 51 looks made under a hold came back with
+nothing, and the country answered "I don't know". Now a look that a person's question or the
+model itself asks for lets the held game run just long enough to be answered (a *peek*):
+
+- the game runs at speed 3 until the look is in and is paused again, at most 3 s a peek and 8 s
+  of peeks in any 5 minutes for each country. The looks made before a chat turn share one peek,
+  and when that peek runs out the rest of them are answered from the save. A look the model
+  makes itself during the turn (`look view=now`), and the check of a drafted line against the
+  game, open their own, inside the same 8 s;
+- a peek never runs a clock that is not the harness's pause: a person's clock, the game's own
+  pause, a game that runs, a pause made while the peek is open that is not a new decision's.
+  If the command that pauses the game again is not acknowledged, it is tried again every 2 s;
+- measured in the rig (25 December): a chat turn's looks took 0.72 s at the median and let the
+  game run 3 game hours (12 at most); 12 of 16 looks under a hold were live, and the other 4 came
+  after the 8 s were spent. At speed 1 the same looks took 29 s, because the mod takes one mailbox
+  op a game hour; that is why a peek does not run at the slowest speed;
+- a look that cannot be live is never silent. The turn's prompt carries the newest save's answer
+  as `NOT LIVE, from the save of <date>` or, with no save either, `could not be looked at (<why>)`,
+  and the country says which it is: "As of the save of 1 January, yes: Warsaw is under our
+  control. I couldn't check it live just now because the game is paused";
+- the watch list and other background looks never peek: they wait for the clock to run.
+
+A peek is a `clock_hold` row with `step: peek`, and `peek_end` with its seconds. Its game hours
+are why `decided` can carry a later `hour` than `plan_start`: the check script counts them as the
+looks' own. A person's clock is never touched, nor is the game's own pause (at load, in a menu).
+`--clock-hold slow` needs none of this, at the price of about half a game hour per second of
+thinking. Serving a look on a paused game with no game time at all needs the DLL to run the
+mod's effect itself; that is #563.
 
 ## What the AI does not control
 

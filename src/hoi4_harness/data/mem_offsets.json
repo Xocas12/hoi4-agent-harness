@@ -1,0 +1,498 @@
+{
+ "schema": 1,
+ "about": "Field offsets of hoi4.exe engine objects for live sight by memory read (#574, docs/live-sight.md). status: unknown (no offset), unconfirmed (derived from the executable, never read on a running game), candidate (fits one calibration round, not yet enough evidence), confirmed (agreed with a save of the same paused moment: scripts/memcal.py), refuted (the derived offset disagreed with the save). The look reads only confirmed fields. All of it is for one build: image.pe_timestamp.",
+ "image": {
+  "pe_timestamp": 1797266916,
+  "game": "1.20 (hoi4.exe, 56,600,184 bytes)"
+ },
+ "roots": {
+  "game_state": {
+   "rva": "0x33ee030",
+   "class": "game_state",
+   "status": "unconfirmed",
+   "confidence": "high",
+   "derived": "CCountryTag::GetCountry (rva 0xc0b990) ends: mov rdi,[rip+..] (-> rva 0x33ee030, .data); mov rax,[rdi+0x310]; mov rax,[rax+index*8]. 6,254 functions load the same global."
+  }
+ },
+ "classes": {
+  "game_state": {
+   "rtti": ".?AVCGameState@@",
+   "vtable_rva": "0x27aa190",
+   "span": "0x400",
+   "locate": "root",
+   "fields": {
+    "countries": {
+     "at": [
+      "0x310"
+     ],
+     "type": "array",
+     "of": "country",
+     "status": "unconfirmed",
+     "confidence": "medium",
+     "derived": "CCountryTag::GetCountry reads [game_state+0x310] as the table of CCountry* by tag index (high). That the count sits at +0x31c (the engine's array: data, capacity, count at +0xc) is assumed from the same layout in the operation and decision lists."
+    }
+   }
+  },
+  "country": {
+   "rtti": ".?AVCCountry@@",
+   "vtable_rva": "0x2870270",
+   "span": "0x1800",
+   "locate": "index",
+   "parent": [
+    "game_state",
+    "countries"
+   ],
+   "pair": "index",
+   "fields": {
+    "tag_text": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "char4",
+      "str"
+     ],
+     "save": "the country's tag",
+     "derived": "not derived: the calibration looks for the three letters in the object"
+    },
+    "political_power": {
+     "at": [
+      "0xf90",
+      "0xe0"
+     ],
+     "type": "fixed64",
+     "status": "unconfirmed",
+     "confidence": "high",
+     "save": "politics.political_power",
+     "derived": "CHasPoliticalPowerTrigger value getter (vtable slot 23, rva 0x40c5e0): call 0x7189b0 (mov rax,[rcx+0xf90]: the politics object); mov rcx,[rax+0xe0]; signed divide by 100000."
+    },
+    "command_power": {
+     "at": [
+      "0x1f0"
+     ],
+     "type": "fixed64",
+     "status": "unconfirmed",
+     "confidence": "high",
+     "save": "command_power",
+     "derived": "CCommandPowerTrigger value getter (slot 23, rva 0x409980): mov rax,[country+0x1f0]; returned as the fixed-point value."
+    },
+    "fuel": {
+     "at": [
+      "0x1580",
+      "0x8"
+     ],
+     "type": "fixed64",
+     "status": "unconfirmed",
+     "confidence": "high",
+     "save": "fuel_status.fuel",
+     "derived": "CHasFuelTrigger value getter (slot 23, rva 0x40c0f0): mov rcx,[country+0x1580] (the fuel status); mov rax,[rcx+8]."
+    },
+    "fuel_capacity": {
+     "at": [
+      "0x1580",
+      "0x10"
+     ],
+     "type": "fixed64",
+     "status": "unconfirmed",
+     "confidence": "medium",
+     "save": "fuel_status.max_fuel",
+     "derived": "CHasFuelRatioTrigger (slot 23, rva 0x40c0a0) calls 0x1180940 on the fuel status: ([s+8] << 15) / [s+0x10]. The divisor is taken to be the capacity."
+    },
+    "convoys": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "i32",
+      "fixed32",
+      "fixed64"
+     ],
+     "save": "convoys.equipment.equipment.amount (sum): the stockpile, which may not be the top bar's free count",
+     "derived": "not derived (CConvoys has a vtable next to CCountry's, so it is likely a member; no reader of the count was found)"
+    },
+    "operations": {
+     "at": [
+      "0x15a8",
+      "0x10"
+     ],
+     "type": "array",
+     "of": "operation",
+     "status": "unconfirmed",
+     "confidence": "medium",
+     "save": "operations.running (count)",
+     "derived": "CIsRunningOperation (slot 22, rva 0x3fae40): call 0x247ef0 (returns [country+0x15a8]: the operation manager); mov rcx,[m+0x10]; movsxd rax,[m+0x1c]; loop over rcx..rcx+rax*8 testing [op+0x80]. The list may also hold operations in preparation."
+    },
+    "missions": {
+     "at": [
+      "0xfa0",
+      "0xa0"
+     ],
+     "type": "array",
+     "of": "timed_decision",
+     "status": "unconfirmed",
+     "confidence": "high",
+     "save": "decision_status.active_timed_decision (count, in order)",
+     "derived": "CAddDaysMissionTimeoutEffect (slot 13, rva 0x363110): call 0x7185f0 (mov rax,[country+0xfa0]: the decision status); call 0x6f48c0 (lea rax,[rcx+0xa0]); loop over [a]..[a]+[a+0xc]*8."
+    },
+    "program_status": {
+     "at": [
+      "0xfa8"
+     ],
+     "type": "ptr",
+     "status": "unconfirmed",
+     "confidence": "medium",
+     "save": null,
+     "derived": "CHasBreakthroughPointsTrigger (slot 22, rva 0x4c04e0): mov rcx,[country+0xfa8]; call 0xeed1d0 (a tree at +0x58 keyed by specialization, value int32/10000). No save value pairs with a pointer: it stays unconfirmed and no view reads it."
+    },
+    "projects": {
+     "at": null,
+     "via": [
+      "0xfa8"
+     ],
+     "span": "0x200",
+     "type": null,
+     "of": "project",
+     "status": "unknown",
+     "save": "program_status.project_pool.project (count)",
+     "derived": "The program status is [country+0xfa8] (see program_status). Where its project list sits is not derived."
+    }
+   }
+  },
+  "operation": {
+   "rtti": ".?AVCOperationInstance@@",
+   "vtable_rva": "0x2a46030",
+   "span": "0x200",
+   "locate": "member",
+   "parent": [
+    "country",
+    "operations"
+   ],
+   "key": "id",
+   "fields": {
+    "id": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "i32"
+     ],
+     "save": "operations.running.<name>.id.id",
+     "derived": "not derived"
+    },
+    "duration_days": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "i32"
+     ],
+     "save": "operations.running.<name>.duration",
+     "derived": "not derived"
+    },
+    "target": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "tag",
+      "country_ptr"
+     ],
+     "save": "operations.running.<name>.target",
+     "derived": "not derived"
+    },
+    "state": {
+     "at": [
+      "0x80"
+     ],
+     "type": "i32",
+     "status": "unconfirmed",
+     "confidence": "low",
+     "save": null,
+     "derived": "CIsRunningOperation tests cmp dword [op+0x80],0 (non-zero = running). The save has no number to pair it with, so the calibration cannot confirm it."
+    }
+   }
+  },
+  "timed_decision": {
+   "rtti": ".?AVCTimedDecision@@",
+   "vtable_rva": "0x2874180",
+   "span": "0x80",
+   "locate": "member",
+   "parent": [
+    "country",
+    "missions"
+   ],
+   "pair": "order",
+   "fields": {
+    "days_left": {
+     "at": [
+      "0x18"
+     ],
+     "type": "i32",
+     "status": "unconfirmed",
+     "confidence": "high",
+     "save": "decision_status.active_timed_decision.days",
+     "derived": "CAddDaysMissionTimeoutEffect calls 0x76f6e0 on the list entry: add dword [rcx+0x18],edx."
+    },
+    "state": {
+     "at": [
+      "0x1c"
+     ],
+     "type": "i32",
+     "status": "unconfirmed",
+     "confidence": "medium",
+     "save": "decision_status.active_timed_decision.state (active = 0)",
+     "derived": "CHasActiveTimedDecisionTrigger (slot 22, rva 0x3f1730) calls 0x77b920: finds the entry, then cmp dword [rax+0x1c],0; sete al."
+    },
+    "name": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "str"
+     ],
+     "through": "decision",
+     "save": "decision_status.active_timed_decision.decision",
+     "derived": "not derived: the entry's first virtual call returns its decision; the calibration looks for a pointer to a CDecision and the name inside it"
+    }
+   },
+   "variants": {
+    "active": [
+     "state",
+     0
+    ]
+   }
+  },
+  "decision": {
+   "rtti": ".?AVCDecision@@",
+   "vtable_rva": "0x28740b0",
+   "span": "0x100",
+   "locate": "scan",
+   "helper": true,
+   "fields": {}
+  },
+  "combat_manager": {
+   "rtti": ".?AVCCombatManager@@",
+   "vtable_rva": "0x29d9948",
+   "span": "0x200",
+   "locate": "scan",
+   "helper": true,
+   "fields": {}
+  },
+  "land_combat": {
+   "rtti": ".?AVCLandCombat@@",
+   "vtable_rva": "0x2a30488",
+   "span": "0x400",
+   "locate": "scan",
+   "key": "id",
+   "holders": [
+    "combat_manager",
+    "game_state"
+   ],
+   "instances": {
+    "status": "unknown",
+    "route": null
+   },
+   "fields": {
+    "id": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "i32"
+     ],
+     "save": "combat.land_combat.id.id",
+     "derived": "not derived"
+    },
+    "province": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "i32"
+     ],
+     "save": "combat.land_combat.location",
+     "derived": "not derived"
+    },
+    "duration_hours": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "i32"
+     ],
+     "save": "combat.land_combat.duration",
+     "derived": "not derived"
+    },
+    "attacker": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "tag",
+      "country_ptr"
+     ],
+     "through": "land_combatant",
+     "save": "combat.land_combat.attacker.weighted_participants (first)",
+     "derived": "not derived"
+    },
+    "defender": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "tag",
+      "country_ptr"
+     ],
+     "through": "land_combatant",
+     "save": "combat.land_combat.defender.weighted_participants (first)",
+     "derived": "not derived"
+    },
+    "phase": {
+     "at": [
+      "0xd0"
+     ],
+     "type": "i32",
+     "status": "unconfirmed",
+     "confidence": "low",
+     "save": null,
+     "derived": "CCombatPhaseTrigger (slot 22, rva 0x493590): cmp [combat+0xd0],[trigger+0x58] on the combat of the scoped unit, after a virtual call that returns 1 for the kind it accepts. No save value: not confirmable by the calibration."
+    },
+    "progress": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "save": null,
+     "derived": "not derived, and a land battle's balance is not in the save: it needs a reading of the screen to learn"
+    }
+   }
+  },
+  "land_combatant": {
+   "rtti": ".?AVCLandCombatant@@",
+   "vtable_rva": "0x2a30370",
+   "span": "0x300",
+   "locate": "scan",
+   "helper": true,
+   "fields": {}
+  },
+  "unit": {
+   "rtti": ".?AVCUnit@@",
+   "vtable_rva": "0x29dc120",
+   "span": "0x400",
+   "locate": "scan",
+   "key": "id",
+   "holders": [],
+   "instances": {
+    "status": "unknown",
+    "route": null
+   },
+   "fields": {
+    "id": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "i32"
+     ],
+     "save": "units.division.id.id",
+     "derived": "not derived"
+    },
+    "owner": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "tag",
+      "country_ptr"
+     ],
+     "save": "the country whose units block holds the division",
+     "derived": "not derived"
+    },
+    "province": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "i32"
+     ],
+     "save": "units.division.location",
+     "derived": "not derived"
+    },
+    "supply_ratio": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "fixed32",
+      "fixed64",
+      "f32"
+     ],
+     "save": "units.division.army_current_supply_ratio",
+     "derived": "not derived"
+    },
+    "organisation": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "fixed32",
+      "fixed64",
+      "f32"
+     ],
+     "save": "units.division.organisation",
+     "derived": "not derived"
+    }
+   }
+  },
+  "project": {
+   "rtti": ".?AVCProject@NProject@@",
+   "vtable_rva": "0x2a0bcf0",
+   "span": "0x200",
+   "locate": "member",
+   "key": "id",
+   "fields": {
+    "id": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "i32"
+     ],
+     "save": "program_status.project_pool.project.<name>.id.id",
+     "derived": "not derived"
+    },
+    "progress": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "fixed32",
+      "fixed64",
+      "f32"
+     ],
+     "save": "program_status.project_pool.project.<name>.progress.prototype_state.project_progress",
+     "derived": "not derived"
+    },
+    "phase_progress": {
+     "at": null,
+     "type": null,
+     "status": "unknown",
+     "search": [
+      "fixed32",
+      "fixed64",
+      "f32"
+     ],
+     "save": "program_status.project_pool.project.<name>.progress.prototype_state.phase_progress",
+     "derived": "not derived"
+    }
+   },
+   "parent": [
+    "country",
+    "projects"
+   ]
+  }
+ },
+ "not_reached": {
+  "supply per state or province": "the save does not write a supply value per state or province (supply_system_2 holds trucks and hubs), so the calibration has nothing to check a candidate against; CSupplySystem (vtable rva 0x29fcae8) and CCountrySupplySystem (0x2a2b948) are the classes to learn from the supply map mode in a later rehearsal. Division supply is the unit class above.",
+  "battle balance (progress)": "not in the save for land battles; listed under land_combat.progress."
+ }
+}

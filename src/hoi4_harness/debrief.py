@@ -272,10 +272,14 @@ def default_factory(model: str = "sonnet"):
     responders' shape): the plan model, no tools, one turn, no extended thinking so the answer
     fits the cap."""
 
+    from .usage_ledger import Recorder, session_hook
+
     def make(role, system_file, cwd, schema, mcp_config):
+        # the country's folder: its usage.jsonl gets the debrief turn (usage_ledger.py)
+        hook = session_hook(Recorder(Path(cwd), Path(cwd).name), model) if cwd else None
         return _session_class()(model, system_file, cwd, tools=(), json_schema=None, max_turns=1,
                                 mcp_config=None, effort="medium", label=f"debrief {role}".strip(),
-                                thinking=False)
+                                thinking=False, role="debrief", on_usage=hook)
 
     return make
 
@@ -304,6 +308,20 @@ def _session_class():
                 super().kill()
 
     return DebriefSession
+
+
+def cost_section(run_dir: Path) -> str:
+    """The debrief's "Model use and cost" section (usage_ledger.py): tokens per role and country
+    and their API-equivalent cost; '' when it cannot be built (a debrief never fails on it)."""
+    from . import usage_ledger
+
+    try:
+        rep = usage_ledger.report(Path(run_dir))
+    except Exception:  # noqa: BLE001
+        return ""
+    if not rep.lines:
+        return ""
+    return usage_ledger.text(rep, markdown=True)
 
 
 def _holder() -> dict:
@@ -422,11 +440,14 @@ def run(run_dir: Path, *, factory=None, model: str = "sonnet", cap_s: float = CA
     sections = [s for s in sections if s]
     if not written and not sections:
         return None
+    cost = cost_section(run_dir)
     body = ["# Debrief" + (f": {person} vs " if person else ": ")
             + ", ".join(t for t, _ in written or [(n["tag"], "") for n in notes]), ""]
     for tag, text in written:
         body += [f"## {tag}", "", text, ""]
     body += sections
+    if cost:
+        body += [cost, ""]
     path = run_dir / "debrief.md"
     path.write_text("\n".join(body), encoding="utf-8")
     out("")

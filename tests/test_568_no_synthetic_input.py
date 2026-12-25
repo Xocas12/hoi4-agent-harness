@@ -99,7 +99,7 @@ def test_568_no_shipped_profile_asks_for_the_focus_or_the_click_restart():
     for path in sorted(list((REPO / "profiles").glob("*.json")) + list((REPO / "bench").glob("*.json"))):
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            assert not data.get("campaign_take_focus"), path.name
+            assert "campaign_take_focus" not in data, path.name            # a retired key (#586)
             assert data.get("campaign_on_memory") != "restart", path.name
 
 
@@ -246,26 +246,28 @@ def test_568_no_adapter_that_acted_by_input_is_built_for_a_real_game(adapter, tm
 
 
 def test_568_nothing_takes_the_focus_or_restarts_by_click():
+    import importlib
+
     from hoi4_harness.adapters import window
-    from hoi4_harness.campaign import lobby, restart, runner
-    from hoi4_harness.config import HarnessConfig
+    from hoi4_harness.campaign import launch, runner
 
     for gone in ("take_focus", "take_focus_fresh", "request_layout", "ensure_us_layout"):
         assert not hasattr(window, gone), gone
-    assert not hasattr(lobby, "LiveClicker") and not hasattr(restart, "live_seams")
-    assert restart.build_for_run(HarnessConfig(), object(), print, dict, dict, None) is None
-    with pytest.raises(lobby.LobbyError, match="does not click"):
-        runner._lobby_clicker(HarnessConfig())
+    # #586: the walks that clicked (and only ran on a fake game after #569) are deleted
+    for module in ("lobby", "lobby_scan", "new_game", "load_walk", "restart"):
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module(f"hoi4_harness.campaign.{module}")
+    assert not hasattr(launch, "GameRestarter") and not hasattr(launch, "build_for_run")
+    assert not hasattr(runner, "_lobby_clicker")
 
 
-def test_568_a_campaign_that_asks_for_the_focus_or_a_click_restart_fails_its_check():
+def test_568_a_campaign_that_asks_for_a_click_restart_fails_its_check():
     from hoi4_harness.campaign import preflight
     from hoi4_harness.config import HarnessConfig
 
-    checks = preflight.check_focus_policy(HarnessConfig(campaign_take_focus=True,
-                                                        campaign_on_memory="restart"))
+    checks = preflight.check_focus_policy(HarnessConfig(campaign_on_memory="restart"))
     failed = {c.name for c in checks if c.status == preflight.FAIL}
-    assert {"focus", "restart"} <= failed
+    assert "restart" in failed
     quiet = preflight.check_focus_policy(HarnessConfig())
     assert not [c for c in quiet if c.status == preflight.FAIL]
 
@@ -461,7 +463,9 @@ def test_568_the_cli_has_the_clock_and_the_continue_save_flag(tmp_path, capsys):
     assert isinstance(args, argparse.Namespace) and args.func(args) == 1
     assert "not a play-ai session" in capsys.readouterr().err
     for flag in ("--new-game", "--lobby-rule", "--lobby-scan"):
-        assert parser.parse_args(["play", flag]) is not None     # still parsed: refused at the lobby
+        with pytest.raises(SystemExit):                          # #586: refused as it is parsed
+            parser.parse_args(["play", flag])
+        assert "continue-save" in capsys.readouterr().err
 
 
 # --- the tests' own guard ----------------------------------------------------------------------------

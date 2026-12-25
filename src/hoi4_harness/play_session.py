@@ -368,6 +368,12 @@ def ask_countries(countries: list[tuple[str, str]], ask: Callable[[str], str] = 
         say("That one is yours: pick other countries for the AI.")
 
 
+def role_text(overrides: dict) -> str:
+    from .role_models import to_text
+
+    return to_text(overrides)
+
+
 class Session:
     """``me``: the person's country, or None when only LLM countries play (``ais`` all of them).
     One responder process per AI country (``baked --chat``), each told every LLM tag; the
@@ -389,8 +395,10 @@ class Session:
                  vanilla: bool = False, decide: dict | None = None,
                  clock_owner: str | None = None, command_dll: Path | None = None,
                  clock_hold: str = "pause", command_route: str | None = None,
-                 continue_save: str | None = None):
+                 continue_save: str | None = None, role_models: dict | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
+        #: play-ai --role-model / --models-config (role_models.py): passed to every responder.
+        self.role_models = dict(role_models or {})
         #: play-ai --continue-save: the game loads a save from its command line, so nobody walks
         #: the menus. None: off (the person loads or starts the game). "": the save the game's
         #: own Continue names. A name: that save, written into continue_game.json before launch.
@@ -689,7 +697,11 @@ class Session:
                 else:
                     self.out(f"{tag} plans from the bookmark alone: no text save of the {self.start} "
                              "start day was found to show it the start screen.")
-                client = ClaudeCliClient(model=self.model, timeout_seconds=900)
+                writer = self.role_models.get("planner", self.model)
+                client = ClaudeCliClient(model=writer, timeout_seconds=900)
+                from .usage_ledger import Recorder, client_hook
+
+                client.on_usage = client_hook(Recorder(run_dir, tag), "planner", writer)
                 plan, compiled = baked.make_plan(client, channel, tag, other, request="",
                                                  instructions=told, world=world, lookup=lookup,
                                                  person=self.me is not None, start=self.start,
@@ -767,7 +779,8 @@ class Session:
                     + ["--decide", decisions_text(self.decide)]
                     + ["--clock", self.clock_owner, "--clock-hold", self.clock_hold]
                     + (["--command-dll", str(self.command_dll)] if self.command_dll else [])
-                    + (["--command-route", self.command_route] if self.command_route else []))
+                    + (["--command-route", self.command_route] if self.command_route else [])
+                    + (["--role-model", role_text(self.role_models)] if self.role_models else []))
             child = self._spawn_responder(tag, argv, env, flags)
             self.watch.add(tag, child, functools.partial(self._spawn_responder, tag, argv, env, flags),
                            run_dir / STOP_FILE, tail=functools.partial(self._tail, tag),
@@ -1115,7 +1128,8 @@ class Session:
 
         self.out("Asking the AI for its debrief (up to a minute and a half; Ctrl+C skips it)...")
         try:
-            debrief.run(self.dir, factory=self.debrief_factory, model=self.model, out=self.out,
+            debrief.run(self.dir, factory=self.debrief_factory,
+                        model=self.role_models.get("debrief", self.model), out=self.out,
                         cap_s=self.debrief_cap_s or debrief.CAP_S)
         except KeyboardInterrupt:
             self.out("Debrief skipped.")
