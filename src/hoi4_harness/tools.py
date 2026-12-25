@@ -40,6 +40,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import plan_readback
 from .actions.registry import ToolSpec
 
 __all__ = [
@@ -675,6 +676,9 @@ class ToolHost:
         self.rule_check = rule_check
         #: ``review_fn(tool, args) -> (ok, text)``: the goal review tools (goal_review, #510).
         self.review_fn = review_fn
+        #: ``controls_fn(state) -> True / False / None``: whether the country holds the state now
+        #: (False: it held it and lost it; None: unknown). Flags orders aimed at a lost state (#516).
+        self.controls_fn: Callable[[int], bool | None] | None = None
         self.look_chars = look_chars
         self._log = log or (lambda message: None)
         self._lock = threading.Lock()
@@ -908,10 +912,8 @@ class ToolHost:
             rid = str(rule.get("id"))
             mark = " (DROPPED this turn)" if rid in self.dropped else (
                 " (REPLACED this turn)" if rid in self.staged else "")
-            orders = ", ".join(str(o.get("name")) for o in rule.get("do") or [] if isinstance(o, dict))
-            every = f" every {rule['every_weeks']} weeks" if rule.get("every_weeks") else ""
-            lines.append(f"- {rid}{mark}: when {json.dumps(rule.get('when', {'always': True}))}"
-                         f"{every} -> {orders}")
+            # #516: the orders in force (delivered, with date and ack) and the ones not yet out.
+            lines += plan_readback.rule_lines(rule, self.controls_fn, mark)
         for key, label in (("pending", "pending"), ("refused", "refused at the last compile")):
             for item in plan.get(key) or []:
                 lines.append(f"- {label}: {item}")
