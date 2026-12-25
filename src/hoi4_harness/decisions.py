@@ -431,6 +431,10 @@ class GameFocus:
         self.watch, self.save_dir, self.loaded = watch, Path(save_dir) if save_dir else None, loaded
         #: ``() -> int``: the days a start save may be dated before the load day (None: two)
         self.slack = slack
+        #: a load was seen (``reloaded``): with ``slack`` given, the exact day only from then on,
+        #: whatever the log reader says (a read error that leaves it on the old load, a relaunch
+        #: of the game that starts its count again)
+        self._reloaded = False
         self._log = log or (lambda message: None)
         self._start: tuple[str, tuple] | None = None      # (loaded day, picture)
         #: the watch's picture when a save was loaded (``reloaded``): not taken until it changes
@@ -464,6 +468,7 @@ class GameFocus:
         got = self.watch() if self.watch is not None else None
         self._stale = (list(got[0] or []), got[1] or None) if got is not None else None
         self._start = None
+        self._reloaded = True
 
     def _find(self, day: str) -> tuple | None:
         from . import world as W
@@ -473,7 +478,10 @@ class GameFocus:
             files = save_files(self.save_dir) if self.save_dir and self.save_dir.is_dir() else []
         except OSError:
             files = []
-        slack = self.slack() if self.slack is not None else W.RELOAD_SLACK_DAYS
+        if self.slack is None:
+            slack = W.RELOAD_SLACK_DAYS
+        else:
+            slack = 0 if self._reloaded else self.slack()
         for path, _mtime in files:
             head = W._head(path)
             m = re.search(r'\bdate="?([\d.]+)', head) if head and head.startswith("HOI4txt") else None

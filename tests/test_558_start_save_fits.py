@@ -215,3 +215,13 @@ def test_558_play_ai_gives_the_focus_desk_the_sessions_start_slack(r9, monkeypat
         fh.write(r9_line("1939-08-17"))
     state.reloaded()
     assert state.slack() == 0 and state() is None
+
+
+def test_558_once_the_desk_saw_a_load_a_stale_log_reading_does_not_bring_back_the_start_save(r9):
+    # the log reader still says the first load (a read error, or the game relaunched and its count
+    # started again) though the desk has seen the date go back: the exact day only
+    campaign = r9["campaign"]
+    state = decisions.GameFocus("GER", None, r9["saves"], campaign.loaded, slack=lambda: 2)
+    assert RHINE in state()[0]
+    state.reloaded()
+    assert campaign.loaded() == "1939-08-16" and state() is None
