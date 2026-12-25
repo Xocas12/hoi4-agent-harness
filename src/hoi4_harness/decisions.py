@@ -921,6 +921,9 @@ class Desk:
                 try:
                     for what in retry():
                         self.record("production", "carried late", text=what)
+                    # a target that waits, or was given up, is a row too (#544): not silent
+                    for what, text in getattr(route, "unsettled", None) or ():
+                        self.record("production", what, text=text)
                 except Exception as exc:  # noqa: BLE001
                     self._log(f"decisions {self.tag}: retry: {type(exc).__name__}: {exc}")
         if self.on("diplomacy"):

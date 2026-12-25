@@ -1651,3 +1651,97 @@ def _stub_arg(row) -> Arg:
     limit = row[2] if len(row) > 2 else (20 if table == "count" else 0)
     optional = bool(row[3]) if len(row) > 3 else False
     return Arg(name, table, limit, optional)
+
+
+#: A dispatch comparison: ``check_variable = { llmb_mb_op < 25 }`` / ``{ llmb_mb_a0 = 3522 }``.
+_DISPATCH_CELL = re.compile(r"^llmb_mb_(?:op|a\d)$")
+#: A marker's cell reference (``[?ROOT.llmb_mb_a0]`` in the scope form, #456).
+_CELL_REF = re.compile(r"\[\?(?:ROOT\.)?(llmb_mb_(?:op|a\d))\]")
+_MARKER_TEXT = re.compile(r"^LLMB\|v5\|click\|(.+)$")
+
+
+def _dispatch_limit(limit) -> list[tuple[str, str, int]] | None:
+    """The comparisons of a dispatch node's limit, or None for any other limit (a leaf's guard)."""
+    if not isinstance(limit, list) or not limit:
+        return None
+    out = []
+    for key, _op, inner in limit:
+        if key != "check_variable" or not isinstance(inner, list) or len(inner) != 1:
+            return None
+        name, cmp, value = inner[0]
+        if not name or not _DISPATCH_CELL.match(name) or not re.fullmatch(r"-?\d+", str(value)):
+            return None
+        out.append((name, cmp, int(value)))
+    return out
+
+
+def _holds(have: int, cmp: str, want: int) -> bool:
+    return {"=": have == want, "<": have < want, ">": have > want, "<=": have <= want,
+            ">=": have >= want, "!=": have != want}.get(cmp, False)
+
+
+def _walk_markers(nodes, cells: dict[str, int], out: list[str]) -> None:
+    chain_dispatch = False
+    chain_done = False
+    for key, _op, value in nodes:
+        if key in ("if", "else_if", "else") and isinstance(value, list):
+            if key == "if":
+                chain_dispatch = _dispatch_limit(_node_get(value, "limit")) is not None
+                chain_done = False
+            if not chain_dispatch:
+                _walk_markers(value, cells, out)    # the leaf's own guard: its markers are the leaf's
+                continue
+            if chain_done:
+                continue
+            conds = None if key == "else" else _dispatch_limit(_node_get(value, "limit"))
+            if key == "else" or (conds is not None and all(
+                    _holds(cells.get(n, 0), c, v) for n, c, v in conds)):
+                chain_done = True
+                _walk_markers([n for n in value if n[0] != "limit"], cells, out)
+            continue
+        chain_dispatch = False
+        if key == "log" and isinstance(value, str):
+            m = _MARKER_TEXT.match(value)
+            if m:
+                out.append(_CELL_REF.sub(lambda r: str(cells.get(r.group(1), 0)), m.group(1)))
+        elif isinstance(value, list):
+            _walk_markers(value, cells, out)
+
+
+def _node_get(nodes, key: str):
+    """The first value of ``key`` in a parsed block (``modcontext.script.get``)."""
+    for n in nodes or ():
+        if n[0] == key:
+            return n[2]
+    return None
+
+
+def leaf_markers(ops_text: str, tag: str, op: int, values: Sequence[int]) -> list[str]:
+    """The click markers of the leaf a post ``(op, values)`` reaches in an installed op file
+    (``llm_bridge_mb_ops_<TAG>``), as the game would print them: the dispatch's
+    ``check_variable`` branches are followed with the post's cells, every marker inside the leaf
+    (behind its own guard) is returned, and a cell reference (``[?ROOT.llmb_mb_a0]``, the scope
+    form) is replaced by the cell's value. A per-id leaf's marker is the compiler's nonce
+    (op 24's ``qc84614498a`` in rehearsal 9), not ``o<op>``: a check of a click line has to
+    read it from here (#548). Empty when the post reaches no leaf."""
+    from .modcontext.script import parse
+
+    body = _node_get(parse(ops_text), f"llm_bridge_mb_ops_{tag.upper()}")
+    if not isinstance(body, list):
+        return []
+    cells = {"llmb_mb_op": int(op), **{f"llmb_mb_a{i}": int(v) for i, v in enumerate(values)}}
+    out: list[str] = []
+    _walk_markers(body, cells, out)
+    return list(dict.fromkeys(out))
+
+
+def click_line(lines: Iterable[str], markers: Iterable[str]) -> str | None:
+    """The last game.log line that is the click of one of ``markers`` (:func:`leaf_markers`),
+    or None. A line matches when its text after ``LLMB|v5|click|`` is exactly the marker."""
+    want = set(markers)
+    found = None
+    for line in lines:
+        at = line.find("LLMB|v5|click|")
+        if at >= 0 and line[at + len("LLMB|v5|click|"):].strip() in want:
+            found = line.rstrip("\n")
+    return found
