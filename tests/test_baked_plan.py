@@ -122,6 +122,8 @@ def test_install_and_uninstall(tmp_path, no_plugin_files):
 
 
 ALLY_FIN = {"name": "set_ai_directive", "arguments": {"directive": "ally", "target": "FIN"}}
+#: The answer to make_plan's goal-setting call (#467) when a test is about the plan after it.
+GOALS = {"analysis": "", "goals": [], "path": {}}
 
 
 class Client:
@@ -140,10 +142,10 @@ def test_make_plan_retries_what_was_refused():
                       "do": [ALLY_FIN]}]}
     good = {"rules": [{"id": "a", "when": {"at_war_with": "GER"},
                        "do": [ALLY_FIN]}]}
-    client = Client(bad, good)
+    client = Client(GOALS, bad, good)
     plan, compiled = baked.make_plan(client, FakeChannel(), "SOV", "GER")
     assert compiled.rules == ["a"] and not compiled.refused and plan == good
-    assert "XYZ" in client.asked[1]
+    assert "XYZ" in client.asked[2]
 
 
 def test_chat_replies_and_rewrites_the_plan(tmp_path):
@@ -351,7 +353,7 @@ def test_a_chat_revision_gets_one_go_at_what_was_refused(tmp_path):
     assert "could not be compiled" in client.asked[1] and "nope" in client.asked[1]
 
 
-def test_compiled_plan_runs_the_volunteer_watch_weekly_and_prompts_as_a_player():
+def test_compiled_plan_runs_the_volunteer_watch_weekly_and_prompts_as_the_country():
     compiled = baked.compile_plan({"rules": [{"id": "a", "do": [ALLY_FIN]}]}, "SOV", FakeChannel(),
                                   ("GER",))
     on_actions = compiled.files[baked.on_actions_file("SOV")]
@@ -360,16 +362,19 @@ def test_compiled_plan_runs_the_volunteer_watch_weekly_and_prompts_as_a_player()
     effects = compiled.files[baked.effects_file("SOV")]
     assert "llm_bridge_plan_watch_SOV = {" in effects and "tag = GER count > 0" in effects
     prompt = baked.system_prompt("SOV", "GER")
-    assert "not the country's" in prompt and "not the historical one" in prompt
+    # #467: it is the country, in full control; no player persona.
+    assert "You are SOV in Hearts of Iron IV 1.20" in prompt and "full control" in prompt
+    assert "not the country's" not in prompt and "at the keyboard" not in prompt
+    assert "talk as a player" not in prompt
 
 
 def test_a_plan_for_a_game_in_progress_can_look_first():
     good = {"rules": [{"id": "a", "do": [ALLY_FIN]}]}
-    client = Client({"look": [{"view": "public", "id": "GER"}]}, good)
+    client = Client(GOALS, {"look": [{"view": "public", "id": "GER"}]}, good)
     plan, compiled = baked.make_plan(client, FakeChannel(), "SOV", "GER", request="Write it.",
                                      world="THE WORLD", lookup=lambda v, i: {"facts": ["GER fact"]})
     assert plan == good and compiled.rules == ["a"]
-    assert "THE WORLD" in client.asked[0] and "GER fact" in client.asked[1]
+    assert "THE WORLD" in client.asked[1] and "GER fact" in client.asked[2]
 
 
 def test_diplomacy_directives_use_the_vanilla_ai_strategy_shape():

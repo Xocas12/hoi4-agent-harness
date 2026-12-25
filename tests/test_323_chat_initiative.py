@@ -244,27 +244,23 @@ def test_323_state_file_is_written_atomically(tmp_path, monkeypatch):
 # --- the prompts ------------------------------------------------------------------------------------
 
 
-HUMAN = ("talk the whole time", "threaten", "bargain", "ask for help", "boast", "keep your word or bluff",
-         "never says anything is unusual", "start a conversation")
-
-
-def test_323_prompts_tell_the_model_to_talk_like_a_player_and_to_speak_first(tmp_path, monkeypatch):
+def test_323_prompts_offer_the_chat_and_a_first_word_as_the_models_own_call(tmp_path, monkeypatch):
+    # Since #467 the prompts no longer tell it how a player talks: they say what the chat is and
+    # that writing, and what it writes, is up to it.
     w = World(tmp_path, monkeypatch, person="ENG", llm=("GER", "SOV"))
     ger = w.responder("GER")
     for session in (ger.chat_session, ger.plan_session, ger.speak_session):
-        for words in HUMAN:
-            assert words in session.system, (session.role, words)
-        assert "with the person (they play ENG)" in session.system
-        assert "Only talk about what your country can see" in session.system   # the fog holds
-        assert "stays quiet" not in session.system
-    assert "speak first" in ger.speak_session.system and "nothing worth saying" in ger.speak_session.system
-    assert "say something" in ger.plan_session.system
+        assert "whether you write, what you say and whether you keep your word is up to you" \
+            in session.system, session.role
+        assert "to the person (they play ENG)" in session.system
+        assert "numbers you have not seen are not known to you" in session.system   # the fog holds
+        assert "talk the whole time" not in session.system and "Like this" not in session.system
+    assert "write first" in ger.speak_session.system and "messages []" in ger.speak_session.system
     prompt = ger.speak_prompt(["war: GER declared war on POL"])
     assert "Nobody has said anything in the chat yet. Someone has to go first." in prompt
     assert "person (they play ENG)" in prompt and "SOV (another LLM-played country)" in prompt
-    assert "Most of the time a player stays quiet" not in prompt
     nobody = World(tmp_path / "np", monkeypatch, person=None, llm=("GER", "POL")).responder("GER")
-    assert "with any other country" in nobody.speak_session.system
+    assert "to any other country" in nobody.speak_session.system
     assert "the person" not in nobody.speak_session.system
     assert "person" not in nobody.speak_prompt(["x"])
 
@@ -359,7 +355,7 @@ def test_323_plan_job_lines_go_through_the_budget_replies_do_not(tmp_path, monke
     w = World(tmp_path, monkeypatch, person="ENG", llm=("GER",))
 
     def plan(text, session, **_):
-        assert "Put in messages whatever you would say" in text
+        assert "Put in messages whatever you want to write now" in text
         return {"rules": [], "summary": "hold", "messages": [
             {"to": "person", "text": "On it."}, {"to": "ITA", "text": "Join me against France."},
             {"to": "global", "text": "Germany wants peace."}, {"to": "HUN", "text": "Need help?"}]}

@@ -66,27 +66,16 @@ from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import (
     PLAYER_MAX_CHARS,
     REPEAT_LINES,
-    bot_speak,
-    drop_repeats,
-    drop_self_quote,
-    humanize,
-    repeated_phrase,
-    reply_opener,
-    self_quote,
-    strip_opener,
     tidy,
-    vary_opener,
 )
 from .frontreport import HISTORY_FILE as FRONT_HISTORY_FILE
 from .initiative import (
-    CHECK_IN,
     KEY_ALERT_KINDS,
     KEY_MAX_AGE_DAYS,
     NOTE_MAX_AGE_DAYS,
     QUIET_DEFAULT_DAYS,
     QUIET_LIFT,
     QUIET_MIN_WALL_S,
-    RETURN,
     Initiative,
     about_person,
     asked_quiet,
@@ -96,6 +85,7 @@ from .initiative import (
     key_events_dated,
 )
 from .initiative import talk as talk_preset
+from .situation import brief_block, read_brief
 from .world_file import NO_PICTURE, poll_tree
 
 #: The chat role's one line on ``quiet_days`` (initiative.set_quiet).
@@ -189,36 +179,11 @@ TIMELINE_FILE = "timeline.jsonl"
 PROBE_OPS_FILE = "probe-ops.jsonl"
 #: The only ops a probe may ask for: they change nothing in the game.
 PROBE_OPS = ("echo", "noop")
-#: How the LLM country talks in the chat (#333, #338), in every role's system prompt. Written to
-#: the humanizer guidance: a person at a keyboard in a multiplayer lobby, not a state, not its
-#: historical leader, not an assistant. The two registers are shown side by side because the
-#: model kept sliding into the communique on 12-18 even with "never as a historical figure".
-VOICE = (
-    "Talking: people who play this game against each other talk the whole time, and so do you. "
-    "You threaten and you bargain, offer deals and ask for help, warn others off, boast when "
-    "things go your way and grumble when they don't, joke, react when something big happens, and "
-    "then keep your word or bluff. A player who never says anything is unusual; it reads as hiding "
-    "something. You don't have to wait to be spoken to: start a conversation whenever you have a "
-    "reason, {whom}, with your faction or with everyone.\n"
-    "You are the player at the keyboard, not the country and not its leader. Say \"I\" and \"my "
-    "army\", the way someone in a lobby talks about their game. Type like you would in a game "
-    "chat: one or two short sentences, lowercase is fine, contractions, no greeting, no sign-off, "
-    "no lists, no headings. Don't apologise at length, don't thank them for the question, don't sum "
-    "up. You may bluff, threaten, tease or go quiet on a question you don't want to answer. Don't "
-    "lean on a stock phrase: if a recent line of yours said \"your call\", \"either way\" or \"the "
-    "hard way\", say it another way or not at all. Talk only about what a player could know: your "
-    "own army, the news, what others told you; never claim to see the other side's units or "
-    "numbers.\n"
-    "Like this (a player; examples from a GER vs POL game):\n"
-    "  \"danzig's mine. give it up and i leave the rest of you alone\"\n"
-    "  \"how many divs? enough lol\"\n"
-    "  \"ok that free city thing could work if my trains get through. no polish customs\"\n"
-    "  \"you really think britain's coming? they couldn't save czechoslovakia\"\n"
-    "Not like this (a state, a dictator, an assistant):\n"
-    "  \"Germany respects Polish sovereignty and seeks a peaceful resolution through dialogue.\"\n"
-    "  \"Danzig is merely the beginning. Germany requires living space in the East.\"\n"
-    "  \"Give me a moment, I'm looking into it and will answer properly shortly.\"\n"
-    "  \"Update on my orders: no change to the plan.\"")
+#: What the chat is, as a fact (#467: no persona, no tone; it was VOICE, #333/#338). Whether it
+#: writes, to whom, what about and how is the model's own call.
+CHAT_TEXT = (
+    "Chat: you can write {whom}, to your faction or to everyone, whenever you like; whether you "
+    "write, what you say and whether you keep your word is up to you.")
 
 _EVT = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|kind=(?P<k>\d+)")
 _CTL = re.compile(r"LLMB\|v\d+\|ctl\|state=(?P<state>\d+)\|to=(?P<to>[A-Z0-9]{3})\|from=(?P<frm>[A-Z0-9]{3})"
@@ -268,32 +233,19 @@ UNSEEN_FACTS_RULE = (
 #: bargains first ("danzig for no war", later "white peace?"), and nothing told the chat model what
 #: the game can carry out, so it could promise a negotiated peace HOI4 does not have.
 DEALS = (
-    "Deals: promise only what the game can do, or bluff knowing you can't. No war, or not yet: "
+    "Deals: what the game can carry out. No war, or not yet: "
     "you hold off with an avoid-war or befriend directive on them (it needs a planning turn, and "
     "you can drop it later). Military access or docking rights: one side asks, the other accepts. "
     "Help: volunteers or lend-lease. What the game cannot do: there is no negotiated or white "
     "peace, and no border or state changes hands by agreement; a war ends only when one side "
     "capitulates and a peace conference splits what it held (or by a Conditional Surrender, "
-    "below). A demand for a state is a threat, "
-    "not a trade. Asked for any of that, say no, or bluff knowing you can't deliver. A deal you mean "
-    "to keep needs a planning turn (wants_plan_change), or it never happens. Never name a "
-    "directive or an order in the chat.")
+    "below), so a state cannot be traded. A deal you mean to keep needs a planning turn "
+    "(wants_plan_change), or it never happens.")
 
 #: The plan summary is what the country means to do, not what has happened (audit chat-accuracy
 #: gap 5): the first speak turn of rehearsal 3 had only the summary and said "france down".
 SUMMARY_LABEL = ("Your plan's summary (what you intend; none of it has happened unless the State of "
                  "the war says so)")
-
-
-#: Rehearsal 5 (12-18, #388): unprompted lines the person read named GER's next operations, and
-#: those operations had already begun ("denmark and norway first, benelux right behind" four months
-#: after those declarations; "the east is coming into focus" two days after the USSR's). The #387
-#: rule ("never name your next operation") sat in the speak prompt only, beside a line about the
-#: person as an enemy; the plan job's lines had neither.
-NEXT_OPERATION_RULE = (
-    "Never name your own next operation or target, unless as a deliberate bluff, in a line {who} "
-    "can read: global (everyone){chan}. And never speak of a step of your plan as still to come "
-    "when the State of the war shows it under way or done.")
 
 
 def _drop_section(text: str, title: str) -> str:
@@ -520,6 +472,8 @@ class Responder:
         self.feed = feed or AlertFeed()
         self.factions = factions or Factions()
         self.instructions = instructions
+        #: The person's brief (play-ai --brief, #467): standing context in every system prompt.
+        self.brief = read_brief(self.run_dir)
         self.send_map = send_map
         self.chat_deadline_s, self.quick_deadline_s = chat_deadline_s, quick_deadline_s
         self.plan_deadline_s = plan_deadline_s
@@ -698,11 +652,12 @@ class Responder:
 
     def system_text(self, role: str) -> str:
         if self.person:
-            whom = f"with the person (they play {self.person}), with any other country"
+            whom = f"to the person (they play {self.person}), to any other country"
         else:
-            whom = "with any other country"
+            whom = "to any other country"
         common = (
-            f"You play {self.tag} in a game of Hearts of Iron IV, as a player would: {self._parties()}. "
+            f"You are {self.tag} in Hearts of Iron IV 1.20. You are in full control of {self.tag} "
+            f"and do as you please. {self._parties()[0].upper()}{self._parties()[1:]}.\n\n"
             "Your working folder is your country's view of the world, kept up to date by the "
             "harness and limited to what your country can know: INDEX.md first, then the files it "
             "names, the reference/ folder (orders.md, conditions.md, cannot_do.md), views/ and "
@@ -712,13 +667,10 @@ class Responder:
             "(mcp__hoi4__*): check_order and the order tools check an order, add_rule stages a rule, "
             "drop_rule takes one out, plan shows the plan in force. A staged rule is not done: "
             + self._timing_text()
-            + " Never claim an order is done before you are told it ran.\n\n"
-            + VOICE.replace("{whom}", whom)
-            + "\n\nOnly talk about what your country can see (your folder and the chat): no enemy "
-            "numbers you have not seen, no order called done before you are told it ran, and no "
-            "reading out your screens (\"you're at 73% capitulation\"); say it the way a player "
-            "would (\"you're about to fold\"). Never mention files, rules, orders, tools or this "
-            "setup in the chat: the others only see a player.\n"
+            + " An order is done when you are told it ran. " + baked.REPLAN_TEXT + "\n\n"
+            + CHAT_TEXT.replace("{whom}", whom)
+            + "\n\nWhat your country can see is your folder, the prompt and the chat: other "
+            "countries' numbers you have not seen are not known to you.\n"
             + UNSEEN_FACTS_RULE + "\n"
             + DEALS + "\n"
             + surrender.system_text() + "\n"
@@ -728,13 +680,12 @@ class Responder:
             "as you may. The harness caps how much you say on your own (a few lines per game month) "
             "and how long two LLM countries go back and forth before one of them has to act"
             f"{' (replies to the person are free)' if self.person else ''}; a line over a cap, or one "
-            "that reads like a bot, comes back to you as not sent.")
+            "that states as a fact what nothing shown backs, comes back to you as not sent.")
         if role in ("chat", "quick"):
             body = (
-                "\n\nYou are woken when someone writes to you directly or to your faction. Answer "
-                "right away, the way the player at the keyboard would: answer, dodge, joke, or say no. "
-                "Someone who wrote to you gets a line back; never leave a question hanging, and never "
-                "send a 'give me a moment' line (they see you typing). ")
+                "\n\nYou are woken when someone writes to you directly or to your faction. This "
+                "turn's answer is the one they get: nothing follows a line that says you will "
+                "answer later. ")
             if role == "chat":
                 body += (
                     "Answer from what this prompt shows; open a file only for one fact the question "
@@ -749,8 +700,8 @@ class Responder:
             else:
                 body += (
                     "You have no files and no tools in this turn: answer from the prompt alone, "
-                    "now. If you don't know a number, don't invent one: deflect like a player "
-                    "would (\"not telling you that lol\"). Reply with only this JSON object: "
+                    "now. If you don't know a number, don't invent one. Reply with only this JSON "
+                    "object: "
                     "{\"messages\": [{\"to\": \"person\", \"text\": \"...\"}], "
                     "\"wants_plan_change\": false}.")
                 if self.person:
@@ -759,12 +710,11 @@ class Responder:
                     body += QUIET_HINT + QUICK_QUIET
         elif role == "speak":
             body = (
-                "\n\nNobody wrote to you this turn: the harness is giving you a moment to speak "
+                "\n\nNobody wrote to you this turn: the harness is giving you a moment to write "
                 "first, either because something big just happened or because it is time for a "
-                "regular look at your neighbours and rivals. A player usually has something to say "
-                "at such a moment: a warning, an offer, a demand, a question, a boast, a reaction. "
-                "Pick who should hear it (one country privately, your faction, or everyone) and say "
-                "it. If you truly have nothing worth saying, send messages []. You give no orders in "
+                "regular look at your neighbours and rivals. Write to whoever you like (one "
+                "country privately, your faction, or everyone), or send messages []. You give no "
+                "orders in "
                 "this turn: set wants_plan_change to get a planning turn. Answer from what the "
                 "prompt shows; open a file only when you need a fact it does not give, two or three "
                 "at most (a turn that reads the whole folder runs out of turns and says nothing). "
@@ -775,12 +725,11 @@ class Responder:
                 "\n\nThis is a planning turn: read what you need, check orders, and stage the rules "
                 "you want (add_rule) or put them in the answer's rules; drop what no longer serves. "
                 "Reply with the JSON object the schema asks for: rules (added or changed only), "
-                "drop, summary (your whole plan in a few sentences), and messages. Messages are what "
-                "you would say as a player alongside the plan: if it needs someone (help, a deal, a "
-                "warning, a declaration), tell them; if what woke you is something players talk "
-                "about, say something. What happened to your orders goes to the harness log, never "
-                "to the chat: don't report on your orders or your plan to anyone.")
-        extra = f"\n\nBefore the game the player told you:\n{self.instructions}" if self.instructions else ""
+                "drop, summary (your whole plan in a few sentences), goals (only when you change "
+                "them) and messages: whatever you want to write to anyone alongside the plan, or [].")
+        extra = f"\n\nBefore the game the person told you:\n{self.instructions}" if self.instructions else ""
+        brief = brief_block(self.brief)
+        extra += f"\n\n{brief}" if brief else ""
         return common + body + extra
 
     def _write_system(self, role: str) -> Path:
@@ -1543,11 +1492,11 @@ class Responder:
             + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}"
+            + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
             + self._plan_done_line(today))
         focus = self._answer_first(waking)
         tail = (f"\n\nAnswer the messages (to the sender's tag, {'person, ' if self.person else ''}or "
-                "the faction channel they used): whoever wrote to you gets a line back, short, as "
-                "the player at the keyboard. Reply with the JSON object." + focus)
+                "the faction channel they used), as you see fit. Reply with the JSON object." + focus)
         self._in_chat, self._chat_senders = True, tuple(senders)
         try:
             return self._turn(head, tail, senders, kind="reply", waking=waking, focus=focus)
@@ -1690,14 +1639,13 @@ class Responder:
                else "\n\nNobody has said anything in the chat yet. Someone has to go first.")
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}"
+            + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
             + self._plan_done_line(today)
             + ("\n\n" + tree if tree else "")
-            + "\n\nSay what a player in your seat would say now, to whoever should hear it: "
-              f"{self._audience()}. Don't repeat what you already said in the chat above. "
-              + self._enemy_person_line()
+            + "\n\nWrite to whoever you like: "
+              f"{self._audience()}; or send messages []. "
               + self._after_quiet_line(today)
-              + self._next_operation_rule() + " "
-              "messages [] only if there is really nothing worth saying. Reply with the JSON object.")
+              + "Reply with the JSON object.")
 
     def _person_relation(self) -> tuple[bool | None, str]:
         """Whether we are at war with the person's country, and since when ('' unknown), from the
@@ -1715,22 +1663,6 @@ class Responder:
             return None, ""
         return at_war, since
 
-    def _enemy_person_line(self) -> str:
-        """For a speak turn while at war with the person (audit chat-accuracy gap 6): a line aimed at
-        them, not a world summary. On 12-18 the one unprompted line to the person was a war
-        bulletin and the answer was "shut up"."""
-        at_war, _since = self._person_relation()
-        if not at_war:
-            return ""
-        return ("The person is your enemy: if you write to them, aim the line at them (a demand, a "
-                "threat or an offer about the war between you), not a rundown of the war elsewhere. ")
-
-    def _next_operation_rule(self) -> str:
-        if self.person:
-            return NEXT_OPERATION_RULE.format(
-                who="the person or an enemy", chan=", the person and any channel they are in")
-        return NEXT_OPERATION_RULE.format(who="an enemy", chan="")
-
     def _after_quiet_line(self, today) -> str:
         """After a quiet the person asked for and has not lifted (rehearsal 5: "yeah ok i'm back"
         was GER's first line after "got it, keeping quiet.")."""
@@ -1738,8 +1670,7 @@ class Responder:
         if not asked:
             return ""
         return (f"On {asked} the person asked you to stay quiet and has not written to you since: "
-                "don't announce you're back or mention the quiet, and write to them only for "
-                "something big. ")
+                "write to them only for something big. ")
 
     def _plan_done_line(self, today) -> str:
         """The steps of the plan the State of the war shows already under way or done, with
@@ -1785,37 +1716,28 @@ class Responder:
                 return False
         return False
 
-    def _plan_talk(self, text: str, to: str, own: bool, today=None) -> tuple[str, list[str], bool]:
-        """``(reason, sentences, stale)`` for a line that speaks of our operations as to come
-        (chat_facts.plan_talk): any line that calls a war already under way still to come
-        (``stale``), and an ``own`` line the person can read that names our next one. ('', [],
-        False) when neither."""
+    def _plan_talk(self, text: str, today=None) -> tuple[str, list[str]]:
+        """``(reason, sentences)`` for a line that calls a war already under way, or a country
+        already beaten, still to come (chat_facts.plan_talk, kind "stale"): a factual error.
+        ('', []) when none. Naming its next operation is the model's own choice (#467)."""
         ledger = getattr(self.perception, "ledger", None) if self.perception is not None else None
         if ledger is None:
-            return "", [], False
+            return "", []
         try:
             fighting, beaten, since = ledger.fighting(), dict(ledger.capitulated), dict(ledger.since)
         except (AttributeError, TypeError):
-            return "", [], False
+            return "", []
         found = chat_facts.plan_talk(text, self.tag, set(fighting) | set(beaten))
         stale = [(s, tags) for s, kind, tags in found if kind == "stale"]
-        if stale:
-            what = ", ".join(dict.fromkeys(
-                f"{t} capitulated {war_ledger.with_age(beaten[t], today)}" if t in beaten
-                else f"at war with {t} since {war_ledger.with_age(since.get(t, ''), today)}"
-                for _s, tags in stale for t in tags))
-            return (f'you spoke of "{stale[0][0]}" as still to come, but the State of the war shows '
-                    f"it under way or done ({what}): say it as what is happening, or drop it",
-                    [s for s, _t in stale], True)
-        nxt = [s for s, kind, _tags in found if kind == "next"]
-        # A reply to a person outside our faction is read by an outsider too (rehearsal 6, 12-19:
-        # "got some business to handle in the east now", to a neutral HAI, as the pact with the
-        # USSR ran out).
-        if nxt and (own or not self._person_ally()) and self._person_reads(to):
-            return (f'"{nxt[0]}" names your next operation where the person (and every enemy) can '
-                    "read it: drop it, or send it again unchanged only if it is a deliberate bluff",
-                    nxt, False)
-        return "", [], False
+        if not stale:
+            return "", []
+        what = ", ".join(dict.fromkeys(
+            f"{t} capitulated {war_ledger.with_age(beaten[t], today)}" if t in beaten
+            else f"at war with {t} since {war_ledger.with_age(since.get(t, ''), today)}"
+            for _s, tags in stale for t in tags))
+        return (f'you spoke of "{stale[0][0]}" as still to come, but the State of the war shows '
+                f"it under way or done ({what}): say it as what is happening, or drop it",
+                [s for s, _t in stale])
 
     def _person_ally(self) -> bool:
         """Whether the person's country is in a faction with us."""
@@ -1825,37 +1747,6 @@ class Responder:
             return any(self.person in self.factions.members(c) for c in self.factions.of(self.tag))
         except (AttributeError, KeyError, TypeError):
             return False
-
-    def _own_voice(self, text: str, to: str) -> str:
-        """Why an own line (nobody asked) to ``to`` does not read as a player speaking first ('' when
-        it does). Rehearsal 6 (12-19): "yeah the balkans thing went sideways..." to the person, as if
-        it answered something; "hey, you still there?" unprompted; "supplies are drying up just
-        like i said" to global."""
-        from .chat import _norm
-
-        if _norm(to) in ("person", _norm(self.person or "")) and CHECK_IN.search(text):
-            return ("don't ask whether they are still there: they read the chat; say what you have "
-                    "to say, or nothing")
-        if RETURN.search(text) and self.initiative.after_quiet(self._now_date()):
-            # Initiative.admit has the words for a line that announces a return; outside a quiet
-            # the opener and self-quote checks still run (PR #401 review).
-            return ""
-        if self._person_reads(to) and reply_opener(text):
-            return (f'nobody asked you anything: don\'t open with "{reply_opener(text)}" as if '
-                    "answering; say it as a new line")
-        if self_quote(text):
-            return (f'don\'t quote yourself ("{self_quote(text)}"): say the thing, or leave it out')
-        return ""
-
-    def _own_voice_fix(self, text: str, to: str) -> str:
-        """``text`` with what ``_own_voice`` refused cut out, for the final pass."""
-        from .chat import _norm
-
-        if self._person_reads(to) and reply_opener(text):
-            text = strip_opener(text)
-        if _norm(to) in ("person", _norm(self.person or "")):
-            text = " ".join(s for s in chat_facts._sentences(text) if not CHECK_IN.search(s)).strip()
-        return drop_self_quote(text)
 
     def _audience(self) -> str:
         who = []
@@ -1993,42 +1884,24 @@ class Responder:
 
         date = self._now_date()
         if facts is not None:
-            # What others told us is what a player may repeat (VOICE), but only what they stated:
+            # What others told us may be repeated, but only what they stated:
             # a question or a denial backs nothing. Our own earlier lines are not evidence
             # (rehearsal 2's Baltic claim came back in rehearsal 3). What earlier prompts showed
             # is (the session saw it): the plan job's reports, events gone from Lately elsewhere.
             facts = "\n".join([facts, *getattr(self, "_facts_seen", {}),
                                 *(chat_facts.asserted(t) for t in self._heard())])
-        # A player's line (#338): tidied (no sentence twice, cut at a sentence end), and refused
-        # back to the model when it carries the harness's words or a holding stub.
+        # A line goes out as the model wrote it (#467: no tone or persona filter), tidied only
+        # (whitespace, a sentence said twice in the same line, cut at a sentence end at the chat's
+        # length). What is checked is truth: the fact guards below.
         from .chat import _norm
 
         replies = {_norm(str(p)) for p in replies_to or ()}
         clean, voiced = [], []
-        recent = self._own_recent()
         for item in messages or []:
             if isinstance(item, dict) and isinstance(item.get("text"), str):
-                to_one = not str(item.get("to") or "").lower().startswith(("global", FACTION))
-                # A person's phrasing (rehearsal 7): no ISO dates, no "on my news", no "you lot"
-                # to one reader, and not the same stock hedge opening reply after reply.
-                text = vary_opener(humanize(tidy(item["text"]), date, to_one), recent)
-                why = bot_speak(text)
-                if why:
-                    voiced.append(Refused(str(item.get("to") or ""), text,
-                                          f"reads like a bot ({why}); say it as a player or drop it"))
-                    self._log(f"responder {self.tag}: not sent (voice: {why}): {text[:160]}")
-                    continue
+                text = tidy(item["text"])
                 to = str(item.get("to") or "")
                 own = _norm(to) not in replies
-                why = self._own_voice(text, to) if own else ""
-                if why and not final:
-                    voiced.append(Refused(to, text, why))
-                    self._log(f"responder {self.tag}: sent back (own line: {why[:60]}): {text[:160]}")
-                    continue
-                if why:
-                    text = self._own_voice_fix(text, to)
-                    if not text:
-                        continue
                 claims = chat_facts.unsupported(text, facts, self.tag) if facts is not None else []
                 # A yes to a question whose claim nothing shown backs (rehearsal 6, 12-19: "did
                 # the soviets just go into poland too?" - "yeah looks like it").
@@ -2051,36 +1924,20 @@ class Responder:
                 if claims:
                     text = chat_facts.drop_unsupported(text, facts, self.tag) or chat_facts.hedge(text)
                     self._log(f"responder {self.tag}: cut or hedged what nothing shown backs {claims}")
-                why, said, stale = self._plan_talk(text, to, own, date)
+                why, said = self._plan_talk(text, date)
                 if why and not final:
                     voiced.append(Refused(to, text, why))
                     self._log(f"responder {self.tag}: sent back (plan talk): {text[:160]}")
                     continue
-                if why and stale:
-                    # The second answer still calls it to come: the stale sentences go. A named
-                    # next operation sent again unchanged is taken for the bluff the rule allows.
+                if why:
+                    # The second answer still calls it to come: the stale sentences go.
                     dropped, text = text, chat_facts.drop_sentences(text, said)
                     self._log(f"responder {self.tag}: dropped what speaks of a war under way as to come")
                     if not text:
                         # Nothing left: say so, so the line is not lost without a word (#389 review).
                         voiced.append(Refused(to, dropped, why))
                         continue
-                # The short refrain rule is for own lines only: a reply may say "eastern front is
-                # holding" again when asked again (PR #401 review).
-                phrase = repeated_phrase(text, recent, short=own)
-                if phrase and not final:
-                    voiced.append(Refused(str(item.get("to") or ""), text,
-                                          f'you already said "{phrase}" in one of your last lines; '
-                                          "say it another way or leave it out"))
-                    self._log(f"responder {self.tag}: sent back (repeats \"{phrase}\"): {text[:160]}")
-                    continue
-                if phrase:
-                    text = drop_repeats(text, recent, short=own)
-                    self._log(f"responder {self.tag}: dropped what repeats \"{phrase}\"")
-                    if not text:
-                        continue
                 item = {**item, "text": text}
-                recent = (recent + [text])[-REPEAT_LINES:]
             clean.append(item)
         messages = clean
         if reserved:
@@ -2391,9 +2248,8 @@ class Responder:
             with self._turn_lock("quick"):
                 tree = self._tree_text("quick")
                 prompt = (head + ("\n\n" + tree if tree else "")
-                          + f"\n\n{who} wrote to you and is waiting. Answer them now, one short "
-                            "line for each of their lines you have not answered, as the player at "
-                            "the keyboard: an answer, a dodge or a no. "
+                          + f"\n\n{who} wrote to you and is waiting for this turn's answer: a line "
+                            "for each of their lines you have not answered, or none. "
                             "Reply with the JSON object: {\"messages\": [{\"to\": \"<who>\", "
                             "\"text\": \"...\"}], \"wants_plan_change\": false"
                           + (QUICK_QUIET_FIELD if self.person and "person" in owed else "")
@@ -2498,6 +2354,7 @@ class Responder:
                if job.alerts else "")
             + "\n\nThe chat (newest last):\n" + ("\n".join(self._history()) or "(empty)")
             + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}"
+            + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
             + self._plan_done_line(self._now_date()))
         images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
@@ -2509,9 +2366,8 @@ class Responder:
                 tree = self._tree_text("plan")
                 prompt = (head + ("\n\n" + tree if tree else "")
                           + "\n\nRead what you need, check and stage your rules, and reply with the "
-                            "JSON object. Put in messages whatever you would say to the others as a "
-                            "player now (a deal, a warning, a request for help, a reaction to what "
-                            "woke you); [] if nothing. " + self._next_operation_rule() + " They are for "
+                            "JSON object. " + baked.REPLAN_TEXT + "Put in messages whatever you want "
+                            "to write now; [] if nothing. They are for "
                             "other countries and your faction"
                           + (": your chat turn answers the person, not this one."
                              if self.person and "person" not in job.reply_to else
@@ -2542,6 +2398,16 @@ class Responder:
         if answer.get("summary"):
             with self._plan_lock:
                 self.plan = {**self.plan, "summary": str(answer["summary"])}
+        if isinstance(answer.get("goals"), list) and answer["goals"]:
+            # Its own goals, changed when it likes (#467): kept with the plan and saved now (apply
+            # above saved before they changed, or not at all when no rule changed).
+            with self._plan_lock:
+                self.plan = {**self.plan, "goals": [str(g) for g in answer["goals"]]}
+                try:
+                    baked.save(self.run_dir, self.plan,
+                               baked.compile_plan(self.plan, self.tag, self.channel, self._watch()))
+                except Exception as exc:  # noqa: BLE001 - the goals stay in memory either way
+                    self._log(f"responder {self.tag}: new goals not saved: {type(exc).__name__}: {exc}")
         self.plan_host.reset()
         self._mark_read("plan")
         # The plan job may speak first too (#323): through the initiative's budget, except a

@@ -262,6 +262,118 @@ def plain(rtti_name: str) -> str:
     return "::".join(reversed([p for p in parts if p]))
 
 
+# --- how a command is built and posted, for the command DLL (#479) --------------------------------
+#
+# The generic post function the game uses for an AI country takes a command object in rcx, checks the
+# command's own gate (a virtual call), resolves the command sink from a global singleton
+# (``mov rcx, [rip+d]; mov rax, [rcx]; call [rax+off]``) and tail-calls the session post function.
+# These byte forms are all the decoder below needs; it does not disassemble.
+
+_MOV_RCX_RIP = bytes.fromhex("488b0d")        # mov rcx, [rip+disp32]
+_MOV_RAX_RCX = bytes.fromhex("488b01")        # mov rax, [rcx]
+_CALL_RAX_OFF = bytes.fromhex("ff90")         # call qword ptr [rax+disp32]
+_MOV_ECX_IMM = 0xB9                           # mov ecx, imm32  (operator new's byte count)
+
+
+def _find_generic_post(img: Image, ai_funcs: list[int], session_post: int | None) -> dict | None:
+    """The AI post function whose body loads a singleton and tail-calls ``session_post``. Returns the
+    function, the singleton's data RVA and the sink vtable offset the call uses."""
+    tva, tvs, tro, trs = img.sections[".text"]
+    for start in ai_funcs:
+        fn = img.func_of(start)
+        if fn is None:
+            continue
+        b, e = fn
+        body = img.data[img.off(b):img.off(b) + (e - b)]
+        i = body.find(_MOV_RCX_RIP)
+        while i != -1:
+            disp = struct.unpack_from("<i", body, i + 3)[0]
+            singleton = b + i + 7 + disp
+            tail = body[i + 7:i + 7 + 16]
+            if (tail.startswith(_MOV_RAX_RCX) and tail[3:5] == _CALL_RAX_OFF):
+                off = struct.unpack_from("<i", tail, 5)[0]
+                for j in range(i, len(body) - 5):
+                    if body[j] == 0xE8:
+                        target = b + j + 5 + struct.unpack_from("<i", body, j + 5 - 4)[0]
+                        if target == session_post:
+                            return {"rva": b, "end": e,
+                                    "prologue": bytes(img.data[img.off(b):img.off(b) + 24]).hex(),
+                                    "singleton_rva": singleton, "sink_vtable_offset": off}
+            i = body.find(_MOV_RCX_RIP, i + 1)
+    return None
+
+
+def _operator_new(img: Image, builders: dict[str, set[int]], text: bytes, tva: int) -> int | None:
+    """The allocator every command is built with: the function most often called right after a
+    ``mov ecx, imm32`` and right before a command constructor."""
+    ctors = {b for bs in builders.values() for b in bs}
+    tally: dict[int, int] = {}
+    for m in re.finditer(rb"\xe8", text):
+        i = m.start()
+        if i + 5 > len(text) or i < 5 or text[i - 5] != _MOV_ECX_IMM:
+            continue
+        target = tva + i + 5 + struct.unpack_from("<i", text, i + 1)[0]
+        nxt = text.find(b"\xe8", i + 5, i + 160)
+        if nxt != -1:
+            after = tva + nxt + 5 + struct.unpack_from("<i", text, nxt + 1)[0]
+            if after in ctors:
+                tally[target] = tally.get(target, 0) + 1
+    return max(tally, key=tally.get) if tally else None
+
+
+def _command_recipe(img: Image, ctor: int, opnew: int, text: bytes, tva: int) -> dict | None:
+    """For a constructor, the object size the ``mov ecx, <size>; call operator_new`` before a call to
+    it passes. ``None`` when no call site uses that idiom (the object is stack-built or inlined)."""
+    for m in re.finditer(rb"\xe8", text):
+        i = m.start()
+        if i + 5 > len(text):
+            break
+        if tva + i + 5 + struct.unpack_from("<i", text, i + 1)[0] != ctor:
+            continue
+        fn = img.func_of(tva + i)
+        lo = max(fn[0], tva + i - 160) if fn else tva + i - 160
+        window = text[lo - tva:i]
+        for k in range(len(window) - 10, -1, -1):
+            if window[k] == _MOV_ECX_IMM and window[k + 5] == 0xE8:
+                if tva + lo - tva + k + 5 + 5 + struct.unpack_from("<i", window, k + 6)[0] == opnew:
+                    return {"ctor": ctor, "size": struct.unpack_from("<I", window, k + 1)[0]}
+    return None
+
+
+def post_recipe(data: bytes, commands: tuple[str, ...] = ()) -> dict:
+    """What the command DLL bakes to build and post a command, from the file, read-only: the generic
+    post function (with the command-sink singleton and its vtable offset), the session post function,
+    operator new, and for each name in ``commands`` its constructor and object size. Raises
+    NotAnImage for non-PE bytes; a value that could not be found is ``None``."""
+    img = read_image(data)
+    full = command_map(data)
+    session = full["post"]["session"][0]["rva"] if full["post"]["session"] else None
+    generic = _find_generic_post(img, [row["rva"] for row in full["post"]["ai"]], session)
+
+    tva, tvs, tro, trs = img.sections[".text"]
+    text = img.data[tro:tro + min(tvs, trs)]
+    builders = {name: set(full["classes"][name]["builders"]) for name in commands
+                if name in full["classes"]}
+    # operator new is a global fact; find it from every command's builders, not only the asked ones.
+    all_builders = {n: set(c["builders"]) for n, c in full["classes"].items()}
+    opnew = _operator_new(img, all_builders, text, tva) if all_builders else None
+    recipes = {}
+    for name in commands:
+        rec = None
+        for ctor in sorted(builders.get(name, ())):
+            rec = _command_recipe(img, ctor, opnew, text, tva) if opnew else None
+            if rec:
+                break
+        recipes[name] = rec
+    return {
+        "image": full["image"],
+        "generic_post": generic,
+        "session_post": full["post"]["session"][0] if full["post"]["session"] else None,
+        "operator_new": opnew,
+        "commands": recipes,
+    }
+
+
 def loaded_timestamp(head: bytes) -> int | None:
     """The PE timestamp in the first bytes of a loaded image, or None when they are not one."""
     if len(head) < 0x40 or head[:2] != b"MZ":

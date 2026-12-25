@@ -12,7 +12,7 @@ from test_baked_chat import World
 from test_baked_plan import ALLY_FIN, FakeChannel
 from test_world_file import build, game, read  # noqa: F401 - game is a fixture
 
-PERSON_WORDS = ("a person, plays", "person at the keyboard", "Instructions from the person")
+PERSON_WORDS = ("A person plays", "a person, plays", "person at the keyboard", "Instructions from the person")
 
 
 class RecordingClient:
@@ -30,18 +30,18 @@ def test_321_no_person_plan_prompt_does_not_call_the_rival_a_person():
     p = baked.system_prompt("GER", "POL", "Take Danzig.", person=False)
     for words in PERSON_WORDS:
         assert words not in p
-    assert "another player plays POL: another LLM-run country" in p and "No person" in p
+    assert "No person plays in this game; POL is played by another LLM" in p
     assert "Instructions given before the game:\nTake Danzig." in p
     control = baked.system_prompt("SOV", "GER", "Take Danzig.")
-    assert "another player, a person, plays GER" in control and "person at the keyboard" in control
+    assert "A person plays GER." in control
 
 
 def test_321_no_person_make_plan_tells_the_model_and_refuses_a_say_to_the_person():
     answer = {"rules": [{"id": "a", "when": {"always": True}, "do": [ALLY_FIN]}],
               "says": [{"id": "s1", "to": "person", "text": "hi"}]}
-    client = RecordingClient(answer)
+    client = RecordingClient({"analysis": "", "goals": [], "path": {}}, answer)
     plan, compiled = baked.make_plan(client, FakeChannel(), "GER", "POL", retries=0, person=False)
-    assert "a person" not in client.systems[0] and "LLM-run country" in client.systems[0]
+    assert all("a person" not in s and "played by another LLM" in s for s in client.systems)
     assert compiled.rules == ["a"]
     assert any("the person has no country" in r for r in compiled.refused), compiled.refused
 
@@ -50,7 +50,7 @@ def test_321_no_person_responder_prompt_offers_no_person_channel(tmp_path, monke
     w = World(tmp_path, monkeypatch, llm=("GER", "POL"), person=None)
     ger = w.responder("GER")
     for system in (ger.chat_session.system, ger.plan_session.system):
-        assert "no person plays" in system
+        assert "No person plays" in system
         assert "goes to person" not in system and "replies to the person" not in system
     control = World(tmp_path / "p", monkeypatch, llm=("GER",), person="POL").responder("GER")
     assert "goes to person" in control.chat_session.system
