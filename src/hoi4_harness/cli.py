@@ -977,7 +977,13 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
         return _parse_answer(reply)
 
     watch = getattr(sight, "watch", None)
-    focus_state = getattr(watch, "focus_state", None)
+    from . import world as W
+
+    # #546: until a save of this game is read, the completed focuses are those of the save the
+    # game was started from; the desk does not ask while neither is known
+    focus_state = decisions.GameFocus(
+        tag, getattr(watch, "focus_state", None), (Path(user) / "save games") if user else None,
+        lambda: W.CAMPAIGN.loaded() if W.CAMPAIGN is not None else None, log=say)
     look = getattr(sight, "lookup", None)
 
     def context() -> str:
