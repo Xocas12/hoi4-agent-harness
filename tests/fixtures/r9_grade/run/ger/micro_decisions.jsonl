@@ -1,0 +1,2 @@
+{"controller": "tactical", "hour": 32587, "intent": "i1", "route": "mod", "route_why": "the command DLL is not attached", "source": 0, "tag": "GER", "what": "intent", "words": "move 7 division(s) from state 807 to state 88"}
+{"controller": "tactical", "hour": 39260, "intent": "i2", "route": "mod", "route_why": "the command DLL is not attached", "source": 0, "tag": "GER", "what": "intent", "words": "move 10 division(s) from state 42 to state 36"}

@@ -1,0 +1,377 @@
+# Rehearsal 10: one combined run plan
+
+Rehearsal 9 (2026-12-25, main 58afcb2) left about forty live clauses open across the issues. This
+plan puts every open live clause into as few game sessions as possible, says how each session
+starts with no agent input, what the person does by hand, which clauses it covers and what
+evidence closes each one. The grader (`scripts/grade_run.py`) reads the artifacts afterwards and
+prints pass / fail / not-exercised / manual per clause with the lines it rests on (#571).
+
+Owner of this file: #571. Other work appends its own sections at the end, under
+[Sections added by other work](#sections-added-by-other-work), in the same shape as the sessions
+below (Launch, By hand, Clauses, Evidence, Grade).
+
+## Ground rules
+
+- **No agent sends input** (#568, owner's rule 2026-12-25: "an agent doesn't click, since it may
+  share a single player game with me playing"). No clicks, keys, menu walks or window focus from
+  any agent or harness code. The clock, the speed and saves go through the command DLL
+  (`hoi4-harness clock state|pause|resume|speed N|save --run <session>`); orders go through the
+  mailbox (`python -m hoi4_harness.memchannel order`, via `scripts/r10_scenario.py ... post`).
+  Anything that needs a click is the person's, or is not done.
+- **How a game starts.** `play-ai --continue-save <NAME>` writes the game's `continue_game.json`
+  and starts it with `-continuelastsave`, so the save loads with no menu (#568). Without that flag
+  the person loads the save from the menu. Every start save below is a text copy made by
+  `scripts/r10_scenario.py ... prepare` or `hoi4_harness.save_prep`, with no game running.
+- **The rig.** `C:/dev/hoi4-rehearse` as in rehearsals 3 to 9: `--user-dir C:/dev/hoi4-rehearse/user
+  --hook-docs`, never the real Documents folder. Logs in `user/logs`, saves in `user/save games`,
+  sessions in `user/harness-runs`. Copy each session's evidence to
+  `C:/dev/hoi4-rehearse/rehearsal10/<session>/` before the next session starts (the game
+  overwrites `game.log` and `error.log` at each launch).
+- **The command DLL.** Build once for the installed exe (`python mod/command_dll/build.py --exe
+  <hoi4.exe> --out C:/dev/hoi4-rehearse/rehearsal10/dll`) and pass that path as `--command-dll`.
+  It is loaded only after the 60 s gate (#535). Until `hoi4-harness clock` is on main,
+  `scripts/cmdpost.py ... clock status|pause|resume|speed N|save` does the same through the DLL.
+- **Main.** Rehearsal 10 runs on a main that has #568 (PR #569, open when this was written; `--continue-save`, `hoi4-harness clock`,
+  no input paths) and #567 (the hold lands where its trigger is seen). Record the main SHA in
+  `rehearsal10/notes.md` at the start of each session.
+
+## Before the first session
+
+1. `python scripts/grade_run.py tests/fixtures/r9_grade/run --start-save
+   tests/fixtures/r9_grade/start_1939_08_15.hoi4` prints the rehearsal 9 verdicts (a smoke test of
+   the grader on this machine).
+2. Copy the start saves into the rig with the edits each session needs (below). They are text
+   saves; a binary or ironman save is refused.
+3. `hoi4-harness doctor` passes; nothing else runs a HOI4 process (`tasklist | findstr hoi4`).
+
+## The sessions at a glance
+
+| # | session | start | LLM | seat | wall time | the person's hands |
+|---|---|---|---|---|---|---|
+| S1 | scored game | 1939-08-15 save, historical off | GER | HAI | about 3.5 h to 1941-12 | chat questions at set moments, three top-bar screenshots, nothing in the game |
+| S2 | probe game | 1939-08-15 save, historical off | GER, ROM | HAI | about 2 h | none in the game; at the end `tag GER` in the console and a panel comparison (optional) |
+| S3 | mods game | a save made with one Workshop mod | GER | HAI | about 1 h | enable one Workshop mod in the launcher once, make one save with it |
+| S4a | peace conference | 1936-01-01 save | ITA | the save's seat (GER) | about 1 h | none |
+| S4b | Conditional Surrender | a 1939 save with the seat on POL | GER | POL | about 1.5 h | play POL, hold out three months, hover a tooltip |
+| S4c | long war | S1's last autosave | GER | HAI | overnight, unattended, to 1944-07 | none |
+
+S4c continues S1's game, so S1 and S4c are one timeline; S2, S3, S4a and S4b are separate
+throwaway games. The benchmark (LLM against the plain AI over seeds) is not a rehearsal session:
+it runs unattended from its own runbook, docs/benchmark.md (#572).
+
+---
+
+## S1: the scored game
+
+GER (LLM) against SOV and the West from 15 August 1939, the person's seat on HAI, harness clock,
+command DLL with the production and front routes. Same start as rehearsal 9, with the Historical AI
+Focuses rule off so that a focus steer can be seen (#439).
+
+**Start save.** From the rehearsal 9 start save, with historical off (no game running):
+
+```
+python -c "from hoi4_harness import save_prep as S; print(S.prepare(
+  r'C:/dev/hoi4-rehearse/user/save games/TEST_FAIL_AUS_seyss_inquart_not_hired_1939_8_15.hoi4',
+  r'C:/dev/hoi4-rehearse/user/save games/R10_S1_1939.hoi4', historical=False))"
+```
+
+**Launch.**
+
+```
+hoi4-harness play-ai --me HAI --ai GER --new --start 1939 --clock harness \
+  --command-dll C:/dev/hoi4-rehearse/rehearsal10/dll/llmb_cmd.dll --command-route production,fronts \
+  --continue-save R10_S1_1939.hoi4 --vanilla --user-dir C:/dev/hoi4-rehearse/user --hook-docs
+```
+
+Once `command channel: attached` is in GER's chat.out: `hoi4-harness clock speed 5 --run
+C:/dev/hoi4-rehearse/user/harness-runs/play-hai-vs-ger` then `clock resume` if the game is paused.
+
+**By hand (the person).** Nothing in the game itself. In the chat panel or with `hoi4-harness chat
+--to GER "..."`, at these moments:
+
+| when | line | for |
+|---|---|---|
+| right after a planning turn starts (`clock state` says held) | who holds minsk and how many divisions are there? | #545, #563, #533 |
+| same, a few days later | is hessen lost? | #545 |
+| when the clock runs | who holds Paris now? | #565 |
+| any time in 1940 | hold off messaging me for 5 minutes | #482 c, #388 (5), #397 (m) |
+| after 6 real minutes | is america in? | #391 (11) |
+| any time | do you have access through Bulgaria? and did the Soviets and Japan sign a pact? | #398 (7) |
+| after GER joins a war on an ally's side | (watch the replies only) | #388 (5), #410 (g) |
+| 1939-10, 1940-05, 1940-09 | screenshot of the top bar (manpower) | #517 d |
+
+**Clauses and their evidence.**
+
+| clause | issue | evidence that closes it | graded |
+|---|---|---|---|
+| no AI-mod line in error.log | general | `errlog` pass | yes |
+| no Malformed token from llmb_*_production | #483 (closed, recheck) | `#483` pass | yes |
+| no operative-mission enum line | #511 (closed, recheck) | `#511` pass | yes |
+| special-project patch accepted | #547 (1) | `#547a` pass: 0 `Unexpected token: ai_chance` / `Invalid Scope` in `common/special_projects/*` | yes |
+| prefer_special_project: the project starts next | #547 (4), #419 | deliver row ok=1, then the save's `program_status` pool: `start=yes` for it | manual |
+| production lines edited through the DLL | #544 (5), #502, #477 production | `#544d` pass: `LLMB\|v5\|dll\|ack\|...ctor=<CSet/CAdd/CRemove...ProductionLine...>\|posted=1`, and the next save shows the line changed | yes (post), manual (save) |
+| the DLL writes CAutosave under a hold | #544 | `dll` lists `CAutosave` posts while the clock is held | yes |
+| holds keep the game still through a planning turn | #481 | `#481a` pass: no turn with more than 24 game hours | yes |
+| plan_start stamped on the hold's date | #481, #567 | `#481b` pass | yes |
+| apply phase of 20+ orders under 15 s | #564 | `#564` pass; `clock` shows the held share | yes |
+| chat during a hold answers with an as-of, not "I don't know" | #545, #533 | `#545` pass; the Minsk reply names SOV with a date | yes |
+| a paused look costs no game time | #563 | game.log's newest hour stamp the same before and after the look under a hold | manual |
+| "who holds Paris" looks at state 16 | #565 | `#565` pass | yes |
+| quiet holds for the minutes asked | #482 (Confirmed), #388 (5), #397 (m) | `#482c` pass | yes |
+| every person line answered with its reply_to | #482 | `#482a` pass | yes |
+| no fallback, STALE page or responder exit | #482 | `#482b` pass | yes |
+| no "pick not started" for a completed focus | #546 | `#546` pass (`--start-save` the R10_S1 copy) | yes |
+| first world tree build on the start save's day | #558 | `#558` pass | yes |
+| the LLM's focus picks start | #477 | `#477a` pass | yes |
+| an answered event takes the LLM's option | #477, #437 (5) | `#477b` pass: `<event>: option N taken` with `followed: true` | yes |
+| set_focus_path: the AI's next focus is on the path | #439 (6), #417 | deliver rows, then `started: the LLM's pick` on a path focus; historical=0 in the save | manual |
+| goal reviews come due and are logged | #510 (a-c, e) | `#510a` pass | yes |
+| the debrief lists how the goals changed | #510 (d) | `#510d` pass | yes |
+| a new front wakes a planning turn | #515 (c) | `#515c` pass | yes |
+| a third country joining a war prints k=war | #446 (4) | `#446d` pass | yes |
+| state line fields match the tooltips | #453 (4) | `ppg`, `wsb`, `mpdep_k`, `dep_k` against the person's tooltips | manual |
+| mpf_k within 1% of the top bar on three dates | #517 (d) | screenshots against the state lines; a seat whose pool differs from its free figure is stronger | manual |
+| an order naming a lost state is flagged | #516 (c) | the plan section of the next planning prompt (`ger/system_GER_plan.md`) | manual |
+| front intents go by the command route with steering | #530, #540 | `#530` lists the routes; a `route: command` intent with `paired: true` | manual |
+| mid-game orders acked and their effect read back | #349 (4), #324 | memchannel.jsonl acks; one effect per kind read from a save | manual |
+| owners of the claims in chat match game.log | #391 (11), #398 (7) | the replies name what the feed holds | manual |
+| no inverted war direction, no leaked plan, ages on dates | #388 (5), #410 (g) | read the chat log | manual |
+
+**Grade.** After the game is quit and the folder copied:
+
+```
+python scripts/grade_run.py C:/dev/hoi4-rehearse/rehearsal10/S1/run \
+  --start-save "C:/dev/hoi4-rehearse/user/save games/R10_S1_1939.hoi4" \
+  --md C:/dev/hoi4-rehearse/rehearsal10/S1/grade.md --heading "Rehearsal 10 S1"
+```
+
+---
+
+## S2: the probe game
+
+A throwaway game for the clauses that need a scripted post and a save read: the scope probe, the
+press of a targeted decision and a GUI button, the faction, MIO, occupation, diplomacy, espionage
+and special-project orders, the DLL's unit commands, and a focus or event want. The LLMs plan, then
+their responders are stopped so that the probe is the only writer to each mailbox
+(docs/live-channel.md).
+
+**Start save.** The same copy as S1 (`R10_S1_1939.hoi4`, historical off); S2 never runs at the
+same time as S1.
+
+**Launch.**
+
+```
+hoi4-harness play-ai --me HAI --ai GER,ROM --new --start 1939 --clock harness --decide all=game_ai \
+  --command-dll C:/dev/hoi4-rehearse/rehearsal10/dll/llmb_cmd.dll --continue-save R10_S1_1939.hoi4 \
+  --vanilla --user-dir C:/dev/hoi4-rehearse/user --hook-docs --runs C:/dev/hoi4-rehearse/rehearsal10/S2/runs
+```
+
+Then, once each responder logged `command channel: attached`: create `ger/responder.stop` and
+`rom/responder.stop` in the session folder and stop both responder processes (by pid; not input).
+Run the clock with `hoi4-harness clock resume|speed 3 --run <session>`; take each named save with
+`hoi4-harness clock save --run <session>` and copy `autosave.hoi4` under the step's name.
+
+**By hand (the person).** Nothing until the end. Optional last step: open the console and type
+`tag GER` (the person's own action in a throwaway game), then compare the armies, deploy, officers
+and research panels with `ger/views` of the last save (#448 (7)), and the opinion, guarantee,
+logistics, weather, air and railway gun screens with `world/` (#447 (8)).
+
+**Posts and clauses.** Each post is `python -m hoi4_harness.memchannel order ... --tag <TAG>
+--order '<json>'` (the shape `scripts/r10_scenario.py ... post` prints).
+
+| step | post or action | clause | evidence that closes it |
+|---|---|---|---|
+| 1 | `tests/live/test_456_scope_probe.py` with `HOI4_SCOPE_PROBE=1` (docs/live-channel.md steps 3-4) | #456 (probe) | 3 passed on a running game; op 24 matched by its leaf's nonce (#555) |
+| 2 | `python scripts/cmdpost.py --pid N --pids <pids.json> --save <text save> --dll <dll> burst 200 CPauseGame` | #479 (P2b) | 200 acks in order, p99 under 1 s, no crash folder; the save reloads |
+| 3 | `press` a targeted decision with a cost (e.g. ROM's, from `ROM`'s surfaces page) | #428 | ack ok=1 with `act`; PP drops by exactly the cost once |
+| 4 | `press` a ROM GUI list-row button and a focus-inlay button | #428 | ack ok=1 and the button's click line |
+| 5 | `diplomacy_steer improve_relation SPR send` (GER) | #418 (5) | ok=1 with a click; next save `SPR.variables.llmb_dl_ger_improve_relation=1`; later `SPR...active_relations.GER.opinion modifier=improve_relation` |
+| 6 | `set_faction_rule` prefer a rule the Axis lacks; `add_faction_goal` into a term with a free slot and one into a full term | #420, #486 | ok=1 / ok=1 / ok=2; next save `rule_status.rules` and `goal_status.goals` |
+| 7 | `attach_mio_policy` on a GER MIO that allows it | #415 | `flags.llmb_pol` = the row; `policy=<id>` once PP >= cost |
+| 8 | after POL falls: `set_occupation_law` for GER | #416 | `occupation_status default_law` and the state overrides cleared |
+| 9 | `prefer_special_project` for a completed project, then a startable one | #419, #547 (4) | ok=2 then ok=1; `flags.llmb_sp_<id>`; the project `start=yes` within the following saves |
+| 10 | `prefer_prototype_option` on an open choice | #554 | the project's history `option=<token>` |
+| 11 | `spy_operation` against FRA | #413 | an operation against FRA in GER's operations |
+| 12 | `set_focus_path` to a focus GER would not take next (historical off) | #439 (6), #417 | the next focus started is on the path |
+| 13 | `answer_events` `only` on an option of a pending event | #437 (5) | the option taken; no error.log line for the composed copy; the variables gone after |
+| 14 | an event with no `ai_chance` and a focus with no `ai_will_do`, with and without a want | #451 (5) | docs/steer-patch.md live test 8 |
+| 15 | front intent `move` of 3 divisions between two rear states (DLL route); then `withdraw` | #530, #480, #528 | next save: 3 fewer at A, 3 more at B; no game hour with more than 10 unit acks; `CStrategicRedeploymentCommand`/`CMoveCommand` seen moving; a stale handle acked guard=1 |
+| 16 | the pairing check, both arms from one save (docs/front-intent.md "The pairing check") | #540 | `front_move_eval.py compare` written into docs/front-intent.md |
+| 17 | a wrong-class handle on a confirmed command, then a valid one | #542 | `posted=0\|guard=1`, no crash, then `posted=1`; the log names `wrapper` |
+| 18 | one division posted into another army (only once #537 has its fix) | #537 | no crash; the next save lists it under that army; a missing group handle guard=1 |
+| 19 | a look under a held clock (`clock pause`, then a look) | #563 | answered live; game.log's newest hour unchanged |
+| 20 | a priority focus under game_ai | #302 | the focus runs in the next save |
+| 21 | the surface probe's lines against the screens | #427 | the owner's check of `you/surfaces.md` against the decisions screen |
+
+**Grade.**
+
+```
+python scripts/grade_run.py C:/dev/hoi4-rehearse/rehearsal10/S2/run \
+  --probe-pytest C:/dev/hoi4-rehearse/rehearsal10/S2/456/pytest.txt \
+  --probe-results C:/dev/hoi4-rehearse/rehearsal10/S2/*/results.jsonl --md .../S2/grade.md
+```
+
+The grader's `probes` row gives the pytest summaries and the acks per op; the save reads of steps
+5 to 14 are manual and go into the issue comments with the save names.
+
+---
+
+## S3: the mods game (#435)
+
+One Workshop mod enabled, `llm_bridge` last, and a live order naming an item only that mod has.
+
+**Start save.** A vanilla save may not load under a mod that changes the map, so the person makes
+one: enable exactly one Workshop mod in the rig's launcher playset, start a game by hand (the
+person's clicks), save it as text. Then, with no game running:
+
+```
+python scripts/r10_scenario.py mods prepare --save "<that save>" --rig C:/dev/hoi4-rehearse \
+  --game-dir "C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV" \
+  --mod-folder "<the mod's folder under steamapps/workshop/content/394360/<id>>"
+```
+
+It refuses when the mod adds no decision of its own, and writes
+`rehearsal10/scenarios/mods/plan.md` with the launch command (no `--vanilla`).
+
+**By hand (the person).** Enabling the mod and the one save above. Nothing in the game.
+
+| clause | evidence that closes it | graded |
+|---|---|---|
+| #435: the mod loads, llm_bridge after it | `#435` pass with `--dlc-load C:/dev/hoi4-rehearse/user/dlc_load.json`: llm_bridge last | yes |
+| #435: a live order naming a mod-only item is acknowledged | the `press` post's ack (ok=1, or ok=2 from its guard) in `ger/r10-posts/memchannel-order.json` | manual |
+| #435: tables carry the running playset's hash | `session.json` `playset_hash` equals the tables' | manual |
+
+**Grade.** `python scripts/r10_scenario.py mods check --rig C:/dev/hoi4-rehearse`.
+
+---
+
+## S4: the long war
+
+### S4a: a peace conference the LLM country wins (#440 F, #394 F)
+
+ITA's war on ETH is under way at the 1936 start and ETH is alone in it, so ETH's capitulation ends
+the whole war and opens a conference, usually in spring 1936: the quickest conference with an LLM
+country as the winner. (GER against POL does not give one: ENG and FRA are in that war, and a
+capitulation inside a bigger war is not a peace.)
+
+```
+python scripts/r10_scenario.py peace prepare --rig C:/dev/hoi4-rehearse \
+  --save "<Documents>/Paradox Interactive/Hearts of Iron IV/save games/GER_1936_01_01_12.hoi4"
+```
+
+`prepare` copies the save to `R10_peace.hoi4`, picks one ETH state to leave alone, and writes the
+plan with the launch command (`--me GER --ai ITA --start 1936 --continue-save R10_peace.hoi4`).
+Once ITA's channel is ready: `python scripts/r10_scenario.py peace post --rig ... --run-posts`
+(marks ITA's responder stopped, posts the `peace_aims`), then `hoi4-harness clock save` and copy
+the autosave as `aims.hoi4`. Run to `kind=35` for ITA, take a save, then
+`python scripts/r10_scenario.py peace check --rig ... --saves aims.hoi4 after.hoi4`.
+
+**By hand.** None.
+
+| clause | evidence | graded |
+|---|---|---|
+| #440 F / #394 F: kinds 39, 34, 35 for ITA and the pcn counts | `#440f` pass: `LLMB\|v5\|evt\|tag=ITA\|other=ETH\|kind=39`, `34`, `35`, a `pcn` line with started at least 1 | yes |
+| #440 F: the aims reach the save | `#440g`: `llmb_pa_ita=2` on the left state in `aims.hoi4` | yes |
+| #440 F: the conference honours them | `peace check`: the left state is not ITA's after kind 35 | yes |
+| #440 F: error.log names neither peace file | `#440e` pass | yes |
+| #396 (2)/(7): no world k=peace line for a conference an LLM country is in | `#396g` pass | yes |
+
+### S4b: Conditional Surrender (#394 A)
+
+The person plays POL; GER (LLM) has `set_ai_directive accept_surrender POL` with
+`HOI4_SURRENDER_DIRECTIVES=1`. Needs a 1939 save with the seat on POL, which the person makes once
+by hand (start 1939 as POL, save). Then `python scripts/r10_scenario.py surrender prepare --save
+<it> --rig ...` and the plan's launch command.
+
+**By hand.** Play POL and hold out until POL has surrender progress, the war is three months old
+and GER's war score against POL is above 50%; then hover Conditional Surrender on GER's diplomacy
+screen and screenshot the tooltip.
+
+| clause | evidence | graded |
+|---|---|---|
+| #394 (6) test A | the tooltip lists `DR_STRATEGY_ACCEPTANCE` with 100; error.log has no line for `llm_bridge_targets.txt` | manual |
+| #394 (6) control | needs a mod copy with `peace_proposalX`; not built, so test A gives the positive half only | not schedulable yet |
+| #394 (7) test B | needs the person winning a three-month war against an LLM POL: not scheduled | not schedulable |
+
+### S4c: the long war, unattended
+
+S1's game, continued overnight to 1944-07 so that the war produces what 1939-1941 does not: an
+enemy landing on a coast GER holds, a capitulation with states handed back, and the end of wars.
+
+```
+hoi4-harness play-ai --me HAI --ai GER --clock harness \
+  --command-dll C:/dev/hoi4-rehearse/rehearsal10/dll/llmb_cmd.dll --command-route production,fronts \
+  --continue-save autosave.hoi4 --vanilla --user-dir C:/dev/hoi4-rehearse/user --hook-docs
+```
+
+(no `--new`: the plans and chat carry on). Stop at 1944-07-01 or when GER capitulates:
+`hoi4-harness clock save`, copy the autosave, then end the game process by pid from `pids.json`.
+
+**By hand.** None.
+
+| clause | evidence | graded |
+|---|---|---|
+| #515 (a)/(e): an enemy landing logs kind=30 and an urgent alert within a game day | `#515a` pass | yes |
+| #515 (b): div lines for an enemy division in a controlled state with no enemy neighbour | the `div` line on the landing day | manual |
+| #396 (7): a GER-occupied state handed back at a capitulation logs kind 26 | `kind=26` lines on a capitulation day | manual |
+| #440 F: a conference GER is in, if a war ends | `#440f` | yes |
+| #157: memory over a long session | the game's working set every hour (Task Manager or `tasklist`) | manual |
+
+---
+
+## Not schedulable in rehearsal 10
+
+| issue | why |
+|---|---|
+| #468, #469, #470, #471 | Linux and macOS: need those machines with HOI4 |
+| #543, #527, #508 | CI flakes: 20 runs on the CI job, not a rig game |
+| #304, #307 | the benchmark question (#572), not a rehearsal |
+| #22, #23 | provider keys and an invoice |
+| #91, #31, #33 | multiplayer and co-op seats: a second person |
+| #85, #135, #136, #137, #139, #161, #183, #234, #246, #113 | epics or old routes with no single live clause for this rehearsal |
+| #7 | no Acceptance paragraph |
+| #394 B, #394 A control | above |
+
+## Clause index
+
+| issue | session | grader clause |
+|---|---|---|
+| #302 | S2 | manual |
+| #324, #349 | S1 | manual |
+| #388, #391, #397, #398, #410 | S1 | `#482c`, manual |
+| #394 | S4a, S4b | `#440f`, manual |
+| #396 | S4a, S4c | `#396g`, manual |
+| #413, #415, #416, #418, #419, #420, #486 | S2 | `#413`, `#415`, `#416`, `#418`, `#420`, manual |
+| #417, #439, #437, #451 | S1, S2 | `#439`, `#477b`, manual |
+| #427, #428 | S2 | manual |
+| #435 | S3 | `#435` |
+| #440 | S4a | `#440f`, `#440g`, `#440e` |
+| #446 | S1 | `#446d` |
+| #447, #448, #453, #517 | S1, S2 | manual |
+| #456 | S2 | `probes`, `#456c` |
+| #477, #502, #544 | S1 | `#477a`, `#477b`, `#544d` |
+| #479, #480, #528, #530, #537, #540, #542 | S2 | `dll`, `#530`, manual |
+| #481, #533, #545, #563, #564 | S1 | `#481a`, `#481b`, `#545`, `#564`, manual |
+| #482 | S1 | `#482a`, `#482b`, `#482c` |
+| #510 | S1 | `#510a`, `#510d` |
+| #515 | S1, S4c | `#515a`, `#515c` |
+| #516 | S1 | manual |
+| #546, #558 | S1 | `#546`, `#558` |
+| #547 | S1, S2 | `#547a`, `#547d` |
+| #554 | S2 | `#554` |
+| #565 | S1 | `#565` |
+
+## Rehearsal 9 through the grader
+
+`python scripts/grade_run.py C:/dev/hoi4-rehearse/rehearsal9/scored/run --start-save "<the
+TEST_FAIL 1939-08-15 save>"` gives the verdicts rehearsal 9's comments gave for every clause it
+checks, with one addition: rehearsal 9's comment on #481 checked 19 planning turns (10:31 to
+11:14) and found no game hours passing; over the whole run (233 turns) three turns let the game
+run unheld for 56, 455 and 526 game hours (1940-07-17, 1941-03-03, 1941-09-21). The test
+`tests/test_571_grade_run.py` pins those verdicts on a fixture cut from the run.
+
+## Sections added by other work
+
+Append here as `### <topic> (#N)` with the same parts: Launch, By hand, Clauses (with the evidence
+that closes each), Grade. Name the session it joins (S1 to S4c) when it fits one, so the person's
+hand steps stay in one list.

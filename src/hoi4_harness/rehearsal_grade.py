@@ -1,0 +1,1054 @@
+"""Grade a rehearsal from its artifacts (#571): one verdict per live clause, with the evidence.
+
+Rehearsals 3 to 9 were graded by hand: grep over game.log and error.log, ad hoc scripts over
+timeline.jsonl (``holds.py``), and a comment per issue. This reads the same artifacts and says,
+per clause, ``pass``, ``fail``, ``not-exercised`` (the run never reached the situation the clause
+needs), ``manual`` (only a person can judge it, for example a screen comparison; the evidence
+says what to look at) or ``info`` (a measurement with no verdict). Every verdict carries the lines
+it rests on, so the table can be pasted into an issue and checked.
+
+Inputs (all optional except the session folder):
+
+* the play-ai session folder (``play-<me>-vs-<ais>``): ``session.json``, ``chat.jsonl``,
+  ``clock/``, and per LLM country ``<tag>/`` with ``timeline.jsonl``, ``decisions.jsonl``,
+  ``deliver.jsonl``, ``memchannel.jsonl``, ``chat.out``, ``system_<TAG>_debrief.md``;
+* ``game.log`` and ``error.log`` of the game that ran (the rig's ``user/logs``), and the command
+  DLL's log (``llmb_cmd.log``);
+* the start save and later saves (text saves);
+* probe outputs: pytest output files of ``tests/live`` probes and ``results.jsonl`` rows with
+  ``Ack(...)`` strings.
+
+The clause ids are ``#<issue><letter or name>``, matching the issue's Acceptance paragraph and
+docs/rehearsal10.md. Nothing here reads the game's memory or sends anything to it.
+"""
+
+from __future__ import annotations
+
+import bisect
+import datetime as dt
+import json
+import re
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+PASS, FAIL, NOT_EXERCISED, MANUAL, INFO = "pass", "fail", "not-exercised", "manual", "info"
+VERDICTS = (PASS, FAIL, NOT_EXERCISED, MANUAL, INFO)
+
+#: A game.log line's stamps: wall clock and game hour, ``[10:30:34][1939.08.15.24]``.
+STAMP = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,2})\]")
+#: The command DLL's ack line (cmdchannel.parse_ack reads the same).
+DLL_ACK = re.compile(r"LLMB\|v5\|dll\|ack\|(?P<body>.*)")
+#: A clock hold of the planning job may land up to about a game day after its trigger at speed
+#: 5 (rehearsal 9); more than this between a plan's start and its decision means the game ran.
+HOLD_SLACK_HOURS = 24
+#: #564: an apply phase with this many orders or more must take under APPLY_MAX_S of wall time.
+APPLY_MIN_ORDERS, APPLY_MAX_S = 20, 15.0
+#: Words of a person's line that asks for quiet (#482, #388, #397).
+QUIET = re.compile(r"\b(hold off|quiet|stop (messag|writ|talk)|don'?t (message|write)|leave me alone|"
+                   r"no more messages|shush|shut up)\b", re.I)
+
+
+# --- the artifacts ---------------------------------------------------------------------------------
+
+
+def read_jsonl(path: Path | None) -> list[dict]:
+    if path is None or not Path(path).is_file():
+        return []
+    out = []
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def _lines(path: Path | None) -> list[str]:
+    if path is None or not Path(path).is_file():
+        return []
+    return Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+
+
+def _first(*paths: Path) -> Path | None:
+    return next((p for p in paths if p is not None and Path(p).is_file()), None)
+
+
+def game_hour(y: int, m: int, d: int, h: int) -> int:
+    """Hours since 1936-01-01 for a game date and hour (the game writes hour 24 at midnight)."""
+    return (dt.date(y, m, d) - dt.date(1936, 1, 1)).days * 24 + h
+
+
+def date_hours(date: str) -> int | None:
+    """``1939-08-15`` or ``1939.8.15[.h]`` to hours since 1936-01-01."""
+    parts = re.split(r"[-.]", (date or "").strip().strip('"'))
+    try:
+        y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+        h = int(parts[3]) if len(parts) > 3 and parts[3] else 0
+        return game_hour(y, m, d, h)
+    except (IndexError, ValueError):
+        return None
+
+
+def save_date(path: Path) -> str | None:
+    """The in-game date in a text save's header, as ``YYYY-MM-DD``."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    m = re.search(r'(?m)^date="(\d{4})\.(\d{1,2})\.(\d{1,2})', head)
+    return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}" if m else None
+
+
+@dataclass
+class Run:
+    """One rehearsal session's artifacts. Paths not given are looked for next to the session
+    folder (a rehearsal copy keeps ``game.log``, ``error.log`` and ``llmb_cmd*.log`` beside
+    ``run/``) and in the session's user folder's ``logs``."""
+
+    folder: Path
+    game_log: Path | None = None
+    error_log: Path | None = None
+    dll_log: Path | None = None
+    start_save: Path | None = None
+    saves: list[Path] = field(default_factory=list)
+    dlc_load: Path | None = None
+    probe_pytest: list[Path] = field(default_factory=list)
+    probe_results: list[Path] = field(default_factory=list)
+    #: wall-clock seconds to local seconds of day: the game stamps its log with local time
+    localtime: Callable[[float], time.struct_time] = time.localtime
+    _cache: dict = field(default_factory=dict, repr=False)
+
+    def __post_init__(self) -> None:
+        self.folder = Path(self.folder)
+        session = self.session()
+        logs = Path(session["user_dir"]) / "logs" if session.get("user_dir") else None
+        up = self.folder.parent
+        self.game_log = self.game_log or _first(up / "game.log", self.folder / "game.log",
+                                                logs / "game.log" if logs else None)
+        self.error_log = self.error_log or _first(up / "error.log", self.folder / "error.log",
+                                                  logs / "error.log" if logs else None)
+        if self.dll_log is None:
+            found = sorted(up.glob("llmb_cmd*.log")) + sorted(self.folder.glob("llmb_cmd*.log"))
+            self.dll_log = found[0] if found else None
+        self.saves = [Path(p) for p in self.saves]
+
+    # -- session files
+
+    def session(self) -> dict:
+        if "session" not in self._cache:
+            try:
+                self._cache["session"] = json.loads((self.folder / "session.json").read_text(
+                    encoding="utf-8"))
+            except (OSError, ValueError):
+                self._cache["session"] = {}
+        return self._cache["session"]
+
+    def tags(self) -> list[str]:
+        """The LLM countries: session.json's ``ais``, else every country folder with a timeline."""
+        ais = [str(t).upper() for t in self.session().get("ais") or []]
+        if ais:
+            return ais
+        return sorted(p.parent.name.upper() for p in self.folder.glob("*/timeline.jsonl"))
+
+    def tag_dir(self, tag: str) -> Path:
+        return self.folder / tag.lower()
+
+    def rows(self, tag: str, name: str) -> list[dict]:
+        key = ("rows", tag, name)
+        if key not in self._cache:
+            self._cache[key] = read_jsonl(self.tag_dir(tag) / name)
+        return self._cache[key]
+
+    def chat(self) -> list[dict]:
+        if "chat" not in self._cache:
+            self._cache["chat"] = read_jsonl(self.folder / "chat.jsonl")
+        return self._cache["chat"]
+
+    def chat_out(self, tag: str) -> list[str]:
+        key = ("chat_out", tag)
+        if key not in self._cache:
+            self._cache[key] = _lines(self.tag_dir(tag) / "chat.out")
+        return self._cache[key]
+
+    # -- game files
+
+    def game_lines(self) -> list[str]:
+        if "game" not in self._cache:
+            self._cache["game"] = _lines(self.game_log)
+        return self._cache["game"]
+
+    def llmb(self, kind: str) -> list[tuple[str, dict]]:
+        """``(game date, fields)`` of every ``LLMB|v5|<kind>|`` line in game.log."""
+        key = ("llmb", kind)
+        if key not in self._cache:
+            out = []
+            mark = f"LLMB|v5|{kind}|"
+            for line in self.game_lines():
+                i = line.find(mark)
+                if i < 0:
+                    continue
+                stamp = STAMP.match(line)
+                date = (f"{int(stamp[4]):04d}-{int(stamp[5]):02d}-{int(stamp[6]):02d}" if stamp else "")
+                fields = {}
+                for part in line[i + len(mark):].split("|"):
+                    k, eq, v = part.partition("=")
+                    if eq:
+                        fields[k.strip()] = v.strip()
+                out.append((date, fields))
+            self._cache[key] = out
+        return self._cache[key]
+
+    def evt(self, kind: int) -> list[tuple[str, dict]]:
+        return [(d, f) for d, f in self.llmb("evt") if f.get("kind") == str(kind)]
+
+    def error_lines(self) -> list[str]:
+        if "error" not in self._cache:
+            self._cache["error"] = _lines(self.error_log)
+        return self._cache["error"]
+
+    def dll_lines(self) -> list[str]:
+        if "dll" not in self._cache:
+            self._cache["dll"] = _lines(self.dll_log)
+        return self._cache["dll"]
+
+    def text(self, path: Path) -> str:
+        key = ("text", str(path))
+        if key not in self._cache:
+            try:
+                self._cache[key] = Path(path).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                self._cache[key] = ""
+        return self._cache[key]
+
+    # -- the wall clock against the game's hours
+
+    def hour_at(self) -> Callable[[float], int | None]:
+        """A function from wall time (epoch seconds) to the game hour of the newest game.log line
+        stamped at or before it. The log's stamps are local time of day; a run that passes
+        midnight is followed by counting the days the stamps wrap."""
+        if "hour_at" in self._cache:
+            return self._cache["hour_at"]
+        walls: list[int] = []
+        hours: list[int] = []
+        day = 0
+        prev = None
+        for line in self.game_lines():
+            m = STAMP.match(line)
+            if not m:
+                continue
+            secs = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
+            if prev is not None and secs + 3600 < prev:
+                day += 1
+            prev = secs
+            try:
+                hours.append(game_hour(int(m[4]), int(m[5]), int(m[6]), int(m[7])))
+            except ValueError:
+                continue
+            walls.append(secs + day * 86400)
+        first_ts = self.session().get("started")
+        base = None
+        if first_ts:
+            lt = self.localtime(float(first_ts))
+            base = dt.date(lt.tm_year, lt.tm_mon, lt.tm_mday)
+
+        def at(ts: float) -> int | None:
+            if not walls:
+                return None
+            lt = self.localtime(ts)
+            days = (dt.date(lt.tm_year, lt.tm_mon, lt.tm_mday) - base).days if base else 0
+            i = bisect.bisect_right(walls, lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec + days * 86400) - 1
+            return hours[i] if i >= 0 else None
+
+        self._cache["hour_at"] = at
+        return at
+
+
+@dataclass
+class Result:
+    clause: str
+    title: str
+    verdict: str
+    evidence: list[str] = field(default_factory=list)
+
+    @property
+    def issue(self) -> int | None:
+        m = re.match(r"#(\d+)", self.clause)
+        return int(m[1]) if m else None
+
+
+Check = Callable[[Run], Result]
+CHECKS: list[tuple[str, str, Check]] = []
+
+
+def clause(ident: str, title: str):
+    def wrap(fn: Callable[[Run, str, str], Result]) -> Check:
+        def run(r: Run) -> Result:
+            return fn(r, ident, title)
+        run.__name__ = fn.__name__
+        CHECKS.append((ident, title, run))
+        return run
+    return wrap
+
+
+def _cap(lines: Iterable[str], n: int = 4, width: int = 220) -> list[str]:
+    out = []
+    lines = list(lines)
+    for line in lines[:n]:
+        line = line.strip()
+        out.append(line if len(line) <= width else line[: width - 3] + "...")
+    if len(lines) > n:
+        out.append(f"... and {len(lines) - n} more")
+    return out
+
+
+# --- error.log ---------------------------------------------------------------------------------------
+
+
+def _error_check(r: Run, ident: str, title: str, match: Callable[[str], bool]) -> Result:
+    if r.error_log is None:
+        return Result(ident, title, NOT_EXERCISED, ["no error.log given or found"])
+    hits = [line for line in r.error_lines() if match(line)]
+    if hits:
+        return Result(ident, title, FAIL, [f"{len(hits)} line(s) in {r.error_log.name}:"] + _cap(hits))
+    return Result(ident, title, PASS, [f"0 matching lines in {r.error_log} ({len(r.error_lines())} lines)"])
+
+
+@clause("errlog", "error.log names no file of the AI mod (llmb_* / llm_bridge*)")
+def _errlog(r: Run, ident: str, title: str) -> Result:
+    return _error_check(r, ident, title, lambda s: "llmb_" in s or "llm_bridge" in s)
+
+
+@clause("#483", "no Malformed token line for llmb_<TAG>_production.txt")
+def _e483(r: Run, ident: str, title: str) -> Result:
+    return _error_check(r, ident, title,
+                        lambda s: "Malformed token" in s and re.search(r"llmb_\w+_production", s) is not None)
+
+
+@clause("#511", "no 'not in script_enum_operative_mission_type' line from an llmb_ file")
+def _e511(r: Run, ident: str, title: str) -> Result:
+    return _error_check(r, ident, title,
+                        lambda s: "script_enum_operative_mission_type" in s and "llmb" in s)
+
+
+@clause("#547a", "no Unexpected token / Invalid Scope line from the special-project patch")
+def _e547(r: Run, ident: str, title: str) -> Result:
+    return _error_check(r, ident, title,
+                        lambda s: ("special_project" in s.lower() or "llmb_sp" in s)
+                        and re.search(r"Unexpected token|Invalid [Ss]cope", s) is not None)
+
+
+@clause("#456c", "no op-file scope error (var:llmb_mb_a*, Province id is required)")
+def _e456(r: Run, ident: str, title: str) -> Result:
+    return _error_check(r, ident, title,
+                        lambda s: "var:llmb_mb_a" in s or "var:ROOT.llmb_mb_a" in s
+                        or ("Province id is required" in s))
+
+
+@clause("#440e", "error.log names neither peace file (llmb_<TAG>_peace)")
+def _e440(r: Run, ident: str, title: str) -> Result:
+    return _error_check(r, ident, title, lambda s: re.search(r"llmb_[A-Z]{3}_peace", s) is not None)
+
+
+# --- the command DLL ------------------------------------------------------------------------------
+
+
+def _dll_acks(r: Run) -> list[dict]:
+    out = []
+    for line in r.dll_lines():
+        m = DLL_ACK.search(line)
+        if not m:
+            continue
+        row = {}
+        for part in m["body"].split("|"):
+            k, eq, v = part.partition("=")
+            if eq:
+                row[k] = v
+        out.append(row)
+    return out
+
+
+def _ctor_names() -> dict[int, str]:
+    """ctor RVA -> command class, from the layouts the DLL is built with."""
+    try:
+        from .cmdchannel import load_layouts
+
+        layouts = load_layouts()
+    except Exception:  # noqa: BLE001 - the names are evidence only
+        return {}
+    out = {}
+    for name, cmd in (layouts.get("commands") or {}).items():
+        for key in ("ctor_rva", "factory_rva"):
+            v = cmd.get(key)
+            if isinstance(v, str) and v.startswith("0x"):
+                out[int(v, 16)] = name
+    return out
+
+
+@clause("dll", "the command DLL is ready and its posts ack")
+def _dll(r: Run, ident: str, title: str) -> Result:
+    if r.dll_log is None:
+        return Result(ident, title, NOT_EXERCISED, ["no command DLL log (llmb_cmd*.log)"])
+    lines = r.dll_lines()
+    if any("signatures did not match" in s for s in lines):
+        return Result(ident, title, FAIL, _cap([s for s in lines if "did not match" in s], 2))
+    acks = _dll_acks(r)
+    posted = [a for a in acks if a.get("posted") == "1"]
+    guard = [a for a in acks if a.get("guard") == "1"]
+    names = _ctor_names()
+    by: dict[str, int] = {}
+    for a in posted:
+        try:
+            n = names.get(int(a.get("ctor", "0"), 16), a.get("ctor", "?"))
+        except ValueError:
+            n = a.get("ctor", "?")
+        by[n] = by.get(n, 0) + 1
+    ready = any("signatures matched" in s for s in lines)
+    ev = [f"{r.dll_log.name}: ready line {'present' if ready else 'MISSING'}; {len(acks)} acks, "
+          f"{len(posted)} posted=1, {len(guard)} guard=1",
+          "posted by command: " + (", ".join(f"{k} x{v}" for k, v in sorted(by.items())) or "none")]
+    return Result(ident, title, PASS if ready and posted else FAIL, ev)
+
+
+@clause("#544d", "the production route posts a production-line command (posted=1)")
+def _p544(r: Run, ident: str, title: str) -> Result:
+    if r.dll_log is None:
+        return Result(ident, title, NOT_EXERCISED, ["no command DLL log"])
+    names = _ctor_names()
+    prod = {rva for rva, n in names.items() if "ProductionLine" in n}
+    hits = []
+    for a in _dll_acks(r):
+        try:
+            rva = int(a.get("ctor", "0"), 16)
+        except ValueError:
+            continue
+        if a.get("posted") == "1" and (rva in prod or (not names and 0x11D0000 <= rva < 0x11E0000)):
+            hits.append(names.get(rva, hex(rva)))
+    route = [d for t in r.tags() for d in r.rows(t, "decisions.jsonl") if d.get("kind") == "production"]
+    if hits:
+        return Result(ident, title, PASS, [f"{len(hits)} production-line post(s): "
+                                           + ", ".join(sorted(set(hits)))])
+    if not route:
+        return Result(ident, title, NOT_EXERCISED, ["no production decision in decisions.jsonl"])
+    waits = [d for t in r.tags() for d in r.rows(t, "decisions.jsonl")
+             if d.get("kind") == "production" and d.get("what") in ("waits", "wait")]
+    outs = [s for t in r.tags() for s in r.chat_out(t)
+            if "save was not whole" in s or "order still waiting" in s or "carried late" in s]
+    return Result(ident, title, FAIL, [f"0 production-line posts among {len(_dll_acks(r))} DLL acks, "
+                                       f"{len(route)} production decision rows, {len(waits)} waits rows"]
+                  + _cap(outs, 3))
+
+
+# --- the clock --------------------------------------------------------------------------------------
+
+
+def _cycles(r: Run, tag: str) -> list[tuple[dict, dict]]:
+    out, cur = [], None
+    for row in r.rows(tag, "timeline.jsonl"):
+        if row.get("kind") == "plan_start":
+            cur = row
+        elif row.get("kind") == "decided" and cur is not None:
+            out.append((cur, row))
+            cur = None
+    return out
+
+
+@clause("#481a", f"no planning turn lets the game run more than {HOLD_SLACK_HOURS} game hours")
+def _holds(r: Run, ident: str, title: str) -> Result:
+    if r.game_log is None:
+        return Result(ident, title, NOT_EXERCISED, ["no game.log: the game hours cannot be read"])
+    at = r.hour_at()
+    ev, bad, n = [], [], 0
+    for tag in r.tags():
+        for start, done in _cycles(r, tag):
+            a, b = at(start["ts"]), at(done["ts"])
+            if a is None or b is None:
+                continue
+            n += 1
+            if b - a > HOLD_SLACK_HOURS:
+                bad.append(f"{tag} plan_start {start.get('date')} -> decided {done.get('date')}: "
+                           f"{b - a} game hours in {done['ts'] - start['ts']:.0f} s")
+    if not n:
+        return Result(ident, title, NOT_EXERCISED, ["no plan_start/decided pair with game.log hours"])
+    held = [h for t in r.tags() for h in r.rows(t, "timeline.jsonl") if h.get("kind") == "clock_hold"]
+    ev.append(f"{n} planning turns, {len(bad)} with more than {HOLD_SLACK_HOURS} game hours; "
+              f"{sum(1 for h in held if h.get('step') == 'begin')} holds begun")
+    return Result(ident, title, FAIL if bad else PASS, ev + _cap(bad, 5))
+
+
+@clause("#481b", "a planning turn's plan_start date is the date it decides on (no stale stamp)")
+def _stamp(r: Run, ident: str, title: str) -> Result:
+    pairs = [(t, a, b) for t in r.tags() for a, b in _cycles(r, t)]
+    if not pairs:
+        return Result(ident, title, NOT_EXERCISED, ["no planning turn in timeline.jsonl"])
+    diff = [f"{t} {a.get('date')} -> {b.get('date')}" for t, a, b in pairs if a.get("date") != b.get("date")]
+    return Result(ident, title, FAIL if diff else PASS,
+                  [f"{len(diff)} of {len(pairs)} turns decided on another date than plan_start's"]
+                  + _cap(diff, 3))
+
+
+def _holds_of(r: Run, tag: str) -> list[dict]:
+    """Each clock hold with its begin, apply and end wall times."""
+    out, cur = [], None
+    for row in r.rows(tag, "timeline.jsonl"):
+        if row.get("kind") != "clock_hold":
+            continue
+        step = row.get("step")
+        if step == "begin":
+            cur = {"begin": row["ts"], "date": row.get("date"), "why": row.get("why", "")}
+            out.append(cur)
+        elif cur is not None and step in ("apply", "end"):
+            cur[step] = row["ts"]
+            if step == "end":
+                cur = None
+    return out
+
+
+@clause("#564", f"an apply phase of {APPLY_MIN_ORDERS}+ orders takes under {APPLY_MAX_S:.0f} s of wall time")
+def _apply(r: Run, ident: str, title: str) -> Result:
+    big, slow = [], []
+    for tag in r.tags():
+        deliveries = sorted(d.get("ts", 0) for d in r.rows(tag, "deliver.jsonl"))
+        for h in _holds_of(r, tag):
+            if "apply" not in h or "end" not in h:
+                continue
+            lo = bisect.bisect_left(deliveries, h["apply"])
+            hi = bisect.bisect_right(deliveries, h["end"])
+            if hi - lo >= APPLY_MIN_ORDERS:
+                wall = h["end"] - h["apply"]
+                big.append(f"{tag} {h['date']}: {hi - lo} orders in {wall:.1f} s")
+                if wall >= APPLY_MAX_S:
+                    slow.append(big[-1])
+    if not big:
+        return Result(ident, title, NOT_EXERCISED,
+                      [f"no hold applied {APPLY_MIN_ORDERS} or more orders between its apply and end"])
+    return Result(ident, title, FAIL if slow else PASS,
+                  [f"{len(big)} big apply phases, {len(slow)} over {APPLY_MAX_S:.0f} s"]
+                  + _cap(slow or big, 4))
+
+
+@clause("clock", "how much of the wall time the harness held the clock")
+def _share(r: Run, ident: str, title: str) -> Result:
+    spans = []
+    for tag in r.tags():
+        for h in _holds_of(r, tag):
+            if "end" in h:
+                spans.append((h["begin"], h["end"]))
+    if not spans:
+        return Result(ident, title, NOT_EXERCISED, ["no clock hold in timeline.jsonl"])
+    spans.sort()
+    merged = [list(spans[0])]
+    for a, b in spans[1:]:
+        if a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    held = sum(b - a for a, b in merged)
+    total = spans[-1][1] - spans[0][0]
+    why: dict[str, int] = {}
+    for tag in r.tags():
+        for h in _holds_of(r, tag):
+            key = re.sub(r"\d+", "N", h["why"])[:60]
+            why[key] = why.get(key, 0) + 1
+    top = sorted(why.items(), key=lambda kv: -kv[1])[:4]
+    return Result(ident, title, INFO,
+                  [f"{len(spans)} holds; held {held / 60:.0f} of {total / 60:.0f} wall minutes "
+                   f"({100 * held / total if total else 0:.0f}%)",
+                   "most common reasons: " + "; ".join(f"{k} x{v}" for k, v in top)])
+
+
+# --- chat -------------------------------------------------------------------------------------------
+
+
+def _person_lines(r: Run) -> list[dict]:
+    return [m for m in r.chat() if m.get("from") == "person"]
+
+
+@clause("#482a", "every person line gets a reply marked as the reply to it")
+def _reply_to(r: Run, ident: str, title: str) -> Result:
+    asked = _person_lines(r)
+    if not asked:
+        return Result(ident, title, NOT_EXERCISED, ["no person line in chat.jsonl"])
+    answered = {m.get("reply_to") for m in r.chat() if m.get("from") != "person"}
+    missing = [f"id {m.get('id')} ({m.get('date')}): {m.get('text', '')[:80]}" for m in asked
+               if m.get("id") not in answered]
+    return Result(ident, title, FAIL if missing else PASS,
+                  [f"{len(asked) - len(missing)} of {len(asked)} person lines have a reply with their id"]
+                  + _cap(missing, 4))
+
+
+@clause("#482b", "no honest fallback, timeout, STALE page or responder exit in the chat log")
+def _fallbacks(r: Run, ident: str, title: str) -> Result:
+    if not any(r.chat_out(t) for t in r.tags()):
+        return Result(ident, title, NOT_EXERCISED, ["no chat.out"])
+    pats = {"honest fallback": "answered honestly", "turn timed out": "timed out",
+            "STALE page": "STALE", "tree build error": "tree build failed",
+            "responder exit": "responder exited"}
+    found = {k: [s for t in r.tags() for s in r.chat_out(t) if v in s] for k, v in pats.items()}
+    ev = [", ".join(f"{len(v)} {k}" for k, v in found.items())]
+    honest = found.pop("honest fallback")
+    bad = [s for v in found.values() for s in v if "STALE" in s or "exited" in s or "build failed" in s]
+    if bad:
+        return Result(ident, title, FAIL, ev + _cap(bad, 4))
+    if honest or found["turn timed out"]:
+        # A fallback after a turn longer than the 90 s patience cap is the design; the waits
+        # decide it, so a person reads them.
+        return Result(ident, title, MANUAL, ev + ["check each fallback came after 90 s: "]
+                      + _cap(honest + found["turn timed out"], 4))
+    return Result(ident, title, PASS, ev)
+
+
+@clause("#482c", "a person's request for quiet holds for the real minutes asked")
+def _quiet(r: Run, ident: str, title: str) -> Result:
+    asks = [m for m in _person_lines(r) if QUIET.search(m.get("text", ""))]
+    if not asks:
+        return Result(ident, title, NOT_EXERCISED, ["no person line asked for quiet"])
+    ev, bad = [], []
+    chat = sorted(r.chat(), key=lambda m: m.get("ts", 0))
+    for ask in asks:
+        m = re.search(r"(\d+)\s*(min|hour|h\b)", ask.get("text", ""), re.I)
+        minutes = (int(m[1]) * (60 if m[2].lower().startswith("h") else 1)) if m else 15
+        until = ask["ts"] + minutes * 60
+        nxt = next((x for x in chat if x.get("from") == "person" and x["ts"] > ask["ts"]), None)
+        if nxt is not None:
+            until = min(until, nxt["ts"])
+        own = [x for x in chat if x.get("from") != "person" and x.get("reply_to") != ask.get("id")
+               and ask["ts"] < x.get("ts", 0) < until and x.get("to") in ("person", "global")]
+        ev.append(f"id {ask.get('id')} '{ask.get('text', '')[:50]}': {minutes} min asked, "
+                  f"{len(own)} unprompted line(s) in it")
+        bad += [f"  {x.get('date')} {x.get('from')}->{x.get('to')}: {x.get('text', '')[:70]}" for x in own]
+    return Result(ident, title, FAIL if bad else PASS, ev + _cap(bad, 4))
+
+
+def _looks(r: Run) -> list[tuple[str, int, str]]:
+    """``(tag, index in chat.out, line)`` of every ``chat looks`` line."""
+    return [(t, i, s) for t in r.tags() for i, s in enumerate(r.chat_out(t)) if "chat looks (" in s]
+
+
+@clause("#545", "a chat look during a clock hold is answered (newest save with its as-of, or live)")
+def _hold_looks(r: Run, ident: str, title: str) -> Result:
+    looks = _looks(r)
+    if not looks:
+        return Result(ident, title, NOT_EXERCISED, ["no chat looks line in chat.out"])
+    paused = [s for _t, _i, s in looks if "game paused" in s and "not live" in s]
+    ev = [f"{len(looks)} chat looks lines, {len(paused)} refused with 'game paused'"]
+    if paused:
+        return Result(ident, title, FAIL, ev + _cap(paused, 3))
+    return Result(ident, title, PASS, ev)
+
+
+@clause("#565", "'who holds Paris now?' looks at state 16 and names its controller")
+def _paris(r: Run, ident: str, title: str) -> Result:
+    asks = [m for m in _person_lines(r) if re.search(r"\bparis\b", m.get("text", ""), re.I)]
+    if not asks:
+        return Result(ident, title, NOT_EXERCISED, ["no person line about Paris"])
+    looked = [s for _t, _i, s in _looks(r) if re.search(r"states [\d, ]*\b16\b", s)]
+    replies = {m.get("reply_to"): m for m in r.chat() if m.get("from") != "person"}
+    named = [replies[a["id"]].get("text", "")[:120] for a in asks if a.get("id") in replies]
+    ev = [f"{len(asks)} Paris question(s); {len(looked)} chat look(s) including state 16"] + _cap(named, 2)
+    return Result(ident, title, PASS if looked and named else FAIL, ev)
+
+
+# --- decisions and the plan -----------------------------------------------------------------------------
+
+
+@clause("#546", "no 'pick not started' for a focus the start save lists as completed")
+def _done_focus(r: Run, ident: str, title: str) -> Result:
+    rows = [(t, d) for t in r.tags() for d in r.rows(t, "decisions.jsonl")
+            if d.get("kind") == "focus" and d.get("what") == "pick not started"]
+    if r.start_save is None:
+        return Result(ident, title, MANUAL if rows else NOT_EXERCISED,
+                      [f"{len(rows)} 'pick not started' rows; give --start-save to check them against "
+                       "the save's completed list"] + _cap([f"{t} {d.get('focus')}" for t, d in rows], 3))
+    from .decisions import save_focus
+
+    bad, ev = [], []
+    for tag in r.tags():
+        got = save_focus(r.start_save, tag)
+        done = set(got[0]) if got else set()
+        ev.append(f"{tag}: {len(done)} focuses completed in {Path(r.start_save).name}")
+        bad += [f"{tag} {d.get('date')}: {d.get('focus')} ({d.get('why', '')[:80]})"
+                for t, d in rows if t == tag and d.get("focus") in done]
+    return Result(ident, title, FAIL if bad else PASS, ev + _cap(bad, 3))
+
+
+@clause("#558", "the first world tree build is dated the start save's day")
+def _first_tree(r: Run, ident: str, title: str) -> Result:
+    builds = []
+    for tag in r.tags():
+        for s in r.chat_out(tag):
+            m = re.search(r"world tree: build (\d+) for (\d{4}-\d{2}-\d{2})", s)
+            if m:
+                builds.append((tag, int(m[1]), m[2]))
+                break
+    if not builds:
+        return Result(ident, title, NOT_EXERCISED, ["no world tree build line in chat.out"])
+    if r.start_save is None:
+        return Result(ident, title, MANUAL, ["give --start-save to compare: first builds "
+                                             + ", ".join(f"{t} {d}" for t, _n, d in builds)])
+    want = save_date(r.start_save)
+    bad = [f"{t}: build {n} for {d}, start save {want}" for t, n, d in builds if d != want]
+    return Result(ident, title, FAIL if bad else PASS,
+                  [f"start save {Path(r.start_save).name} is dated {want}"]
+                  + (_cap(bad) if bad else [f"{t}: build {n} for {d}" for t, n, d in builds]))
+
+
+@clause("#477a", "focus: the LLM's pick starts in the game")
+def _focus(r: Run, ident: str, title: str) -> Result:
+    rows = [d for t in r.tags() for d in r.rows(t, "decisions.jsonl") if d.get("kind") == "focus"]
+    if not rows:
+        return Result(ident, title, NOT_EXERCISED, ["no focus row in decisions.jsonl"])
+    started = [d["what"] for d in rows if "started: the LLM's pick" in str(d.get("what"))]
+    other = [d["what"] for d in rows if "started, not the LLM's pick" in str(d.get("what"))]
+    live = [d for d in rows if d.get("what") == "delivered" and d.get("channel") == "live"]
+    return Result(ident, title, PASS if started else FAIL,
+                  [f"{len(started)} LLM picks started, {len(other)} other focuses started, "
+                   f"{len(live)} live pick deliveries"] + _cap(started, 2) + _cap(other, 2))
+
+
+@clause("#477b", "events: an option the LLM answered is the option the game took (#437)")
+def _events(r: Run, ident: str, title: str) -> Result:
+    rows = [d for t in r.tags() for d in r.rows(t, "decisions.jsonl") if d.get("kind") == "events"]
+    taken = [d for d in rows if d.get("llm") is not None and d.get("followed") is not None]
+    if not taken:
+        taken = [d for d in rows if re.search(r"option \d+ taken$", str(d.get("what", "")))]
+    ai = [d for d in rows if "no answer stood" in str(d.get("what", ""))]
+    answered = [d for d in rows if d.get("what") == "answered"]
+    ev = [f"{len(answered)} answers, {len(taken)} answered events fired, {len(ai)} taken by the game's AI "
+          "with no answer standing"]
+    if not taken:
+        return Result(ident, title, NOT_EXERCISED, ev + ["no event the LLM had answered fired"])
+    wrong = [f"{d.get('event')}: LLM {d.get('llm')}, game {d.get('option')}" for d in taken
+             if d.get("followed") is False]
+    return Result(ident, title, FAIL if wrong else PASS, ev + _cap(wrong, 3))
+
+
+@clause("#510a", "a goal review the model scheduled comes due and its outcome is logged")
+def _reviews(r: Run, ident: str, title: str) -> Result:
+    tl = [row for t in r.tags() for row in r.rows(t, "timeline.jsonl")]
+    sets = [x for x in tl if x.get("kind") == "goal_review_set"]
+    due = [x for x in tl if x.get("kind") == "goal_review_due"]
+    done = [x for x in tl if x.get("kind") == "goal_review"]
+    dec = [d for t in r.tags() for d in r.rows(t, "decisions.jsonl")
+           if d.get("kind") == "goals" and re.match(r"review \S+: (keep|change|drop)", str(d.get("what")))]
+    ev = [f"{len(sets)} scheduled, {len(due)} came due, {len(done)} reviewed in timeline.jsonl, "
+          f"{len(dec)} outcomes in decisions.jsonl"]
+    ev += _cap([f"{x.get('date')} {x.get('reviews')} -> {x.get('decision')}" for x in done], 3)
+    if not sets:
+        return Result(ident, title, NOT_EXERCISED, ev)
+    return Result(ident, title, PASS if due and done and dec else FAIL, ev)
+
+
+@clause("#510d", "the debrief notes list how the goals changed")
+def _debrief(r: Run, ident: str, title: str) -> Result:
+    reviewed = any(x.get("kind") == "goal_review" for t in r.tags() for x in r.rows(t, "timeline.jsonl"))
+    notes = [r.tag_dir(t) / f"system_{t}_debrief.md" for t in r.tags()]
+    notes = [p for p in notes if p.is_file()]
+    if not notes:
+        return Result(ident, title, NOT_EXERCISED, ["no system_<TAG>_debrief.md (no debrief ran)"])
+    if not reviewed:
+        return Result(ident, title, NOT_EXERCISED, ["no goal review happened"])
+    has = [p for p in notes if re.search(r"how your goals changed", r.text(p), re.I)]
+    return Result(ident, title, PASS if len(has) == len(notes) else FAIL,
+                  [f"{len(has)} of {len(notes)} debrief notes carry 'How your goals changed'"])
+
+
+# --- the mod's lines in game.log --------------------------------------------------------------------
+
+
+@clause("#515a", "an enemy landing on a held coast logs kind=30 and an urgent alert")
+def _landing(r: Run, ident: str, title: str) -> Result:
+    if r.game_log is None:
+        return Result(ident, title, NOT_EXERCISED, ["no game.log"])
+    tags = set(r.tags())
+    lines = [(d, f) for d, f in r.evt(30) if f.get("other") in tags or f.get("tag") in tags]
+    if not lines:
+        return Result(ident, title, NOT_EXERCISED, ["0 kind=30 lines naming an LLM country"])
+    alerts = [x for t in r.tags() for x in r.rows(t, "timeline.jsonl")
+              if x.get("kind") == "alerts" and any("|30|" in str(i) or "landing" in str(i)
+                                                   for i in x.get("idents") or [])]
+    return Result(ident, title, PASS if alerts else FAIL,
+                  [f"{len(lines)} kind=30 line(s), {len(alerts)} landing alert row(s)"]
+                  + _cap([f"{d} {f}" for d, f in lines], 2))
+
+
+@clause("#515c", "a front opened against a new country wakes a planning turn")
+def _new_front(r: Run, ident: str, title: str) -> Result:
+    hits = [f"{x.get('date')}: {next(s for s in x.get('reasons', []) if 'a new front' in s)[:160]}"
+            for t in r.tags() for x in r.rows(t, "timeline.jsonl")
+            if x.get("kind") == "plan_start" and any("a new front" in s for s in x.get("reasons", []))]
+    if not hits:
+        return Result(ident, title, NOT_EXERCISED, ["no planning turn woken by 'a new front'"])
+    return Result(ident, title, PASS, [f"{len(hits)} planning turns woken by a new front"] + _cap(hits, 2))
+
+
+@clause("#440f", "a conference the LLM country wins logs kinds 39, 34, 35 and the pcn counts rise")
+def _conference(r: Run, ident: str, title: str) -> Result:
+    if r.game_log is None:
+        return Result(ident, title, NOT_EXERCISED, ["no game.log"])
+    tags = set(r.tags())
+    own = {k: [(d, f) for d, f in r.evt(k) if f.get("tag") in tags] for k in (39, 34, 35)}
+    pcn = [(d, f) for d, f in r.llmb("pcn") if f.get("tag") in tags]
+    started = [int(f.get("started", "0") or 0) for _d, f in pcn if f.get("started", "").isdigit()]
+    ev = [f"kind 39/34/35 for {', '.join(sorted(tags))}: {len(own[39])}/{len(own[34])}/{len(own[35])}; "
+          f"pcn started {started[0] if started else '-'} -> {started[-1] if started else '-'}"]
+    if not own[34]:
+        if started and started[-1] > started[0]:
+            ev.append("conferences without an LLM country did happen (pcn rose)")
+        return Result(ident, title, NOT_EXERCISED, ev + ["no conference with an LLM country as winner"])
+    ok = bool(own[39]) and bool(own[35]) and bool(started) and started[-1] >= 1
+    return Result(ident, title, PASS if ok else FAIL,
+                  ev + _cap([f"{d} kind={f.get('kind')} {f.get('tag')}->{f.get('other')}"
+                             for k in (39, 34, 35) for d, f in own[k]], 3))
+
+
+@clause("#440g", "the peace aims posted reach the save, and the conference honours them")
+def _aims(r: Run, ident: str, title: str) -> Result:
+    posts = [(t, d) for t in r.tags() for d in r.rows(t, "deliver.jsonl")
+             if (d.get("order") or {}).get("name") == "peace_aims"]
+    if not posts:
+        return Result(ident, title, NOT_EXERCISED, ["no peace_aims order in deliver.jsonl"])
+    live = [(t, d) for t, d in posts if d.get("channel") == "live" and d.get("ok")]
+    ev = [f"{len(posts)} peace_aims orders, {len(live)} live and acked"]
+    if not r.saves:
+        return Result(ident, title, MANUAL, ev + ["give --saves (one after the post, one after the "
+                                                  "conference) to read the aims and the owners"])
+    from .peace import saved_aims
+
+    left_taken = []
+    for save in r.saves:
+        text = r.text(save)
+        for tag in r.tags():
+            aims = saved_aims(text, tag)
+            owners = state_owners(text)
+            ev.append(f"{Path(save).name} ({save_date(save)}): {tag} aims {len(aims['states'])} states, "
+                      f"countries {sorted(aims['countries'])}, only={aims['only']}")
+            for sid, val in aims["states"].items():
+                if int(val) == 2 and owners.get(sid) == tag:
+                    left_taken.append(f"{Path(save).name}: state {sid} marked leave-alone is owned by {tag}")
+    if left_taken:
+        return Result(ident, title, FAIL, ev + _cap(left_taken, 3))
+    return Result(ident, title, MANUAL, ev + ["no left-alone state taken; read the owners of the wanted "
+                                              "states after kind 35"])
+
+
+@clause("#396g", "a conference an LLM country is in logs no world k=peace line")
+def _no_world_peace(r: Run, ident: str, title: str) -> Result:
+    tags = set(r.tags())
+    confs = {(d, f.get("tag"), f.get("other")) for d, f in r.evt(34) if f.get("tag") in tags or
+             f.get("other") in tags}
+    if not confs:
+        return Result(ident, title, NOT_EXERCISED, ["no conference with an LLM country (kind 34)"])
+    peace = [(d, f) for d, f in r.llmb("diplo") if f.get("k") == "peace"
+             and (f.get("tag") in tags or f.get("other") in tags)]
+    bad = [f"{d} k=peace {f.get('tag')}->{f.get('other')}" for d, f in peace
+           if any(d == c[0] for c in confs)]
+    return Result(ident, title, FAIL if bad else PASS, [f"{len(confs)} conference(s)"] + _cap(bad, 3))
+
+
+@clause("#446d", "a third country joining a war prints a diplo k=war line")
+def _war_pair(r: Run, ident: str, title: str) -> Result:
+    if r.game_log is None:
+        return Result(ident, title, NOT_EXERCISED, ["no game.log"])
+    lines = [(d, f) for d, f in r.llmb("diplo") if f.get("k") == "war"]
+    if not lines:
+        return Result(ident, title, NOT_EXERCISED, ["0 diplo k=war lines (no war between others "
+                                                    "outside the LLM's wars, or the hook did not fire)"])
+    return Result(ident, title, PASS, [f"{len(lines)} k=war lines"]
+                  + _cap([f"{d} {f.get('tag')}->{f.get('other')}" for d, f in lines], 2))
+
+
+# --- playset -------------------------------------------------------------------------------------------
+
+
+@clause("#435", "the person's mods load, llm_bridge last")
+def _mods(r: Run, ident: str, title: str) -> Result:
+    s = r.session()
+    mods = s.get("mods") or []
+    if s.get("vanilla") or not mods:
+        return Result(ident, title, NOT_EXERCISED, ["session ran --vanilla or with no mod"])
+    ev = [f"session mods: {', '.join(str(m) for m in mods)[:200]}; playset hash {s.get('playset_hash')}"]
+    if r.dlc_load is None:
+        return Result(ident, title, MANUAL, ev + ["give --dlc-load to check the order"])
+    try:
+        order = json.loads(Path(r.dlc_load).read_text(encoding="utf-8")).get("enabled_mods") or []
+    except (OSError, ValueError) as exc:
+        return Result(ident, title, FAIL, ev + [f"dlc_load.json unreadable: {exc}"])
+    last = str(order[-1]) if order else ""
+    ok = len(order) > 1 and "llm_bridge" in last.lower()
+    return Result(ident, title, PASS if ok else FAIL,
+                  ev + [f"dlc_load.json enabled_mods: {order}"[:220],
+                        "the live order naming a mod-only item: read its ack in deliver.jsonl"])
+
+
+# --- orders whose effect a save shows (the grader lists them; a person reads the saves) -------------
+
+
+def _deliveries(r: Run, names: tuple[str, ...]) -> list[tuple[str, dict]]:
+    return [(t, d) for t in r.tags() for d in r.rows(t, "deliver.jsonl")
+            if (d.get("order") or {}).get("name") in names]
+
+
+def _order_clause(ident: str, title: str, order: str, effect: str) -> None:
+    names = tuple(order.split(","))
+
+    def check(r: Run, ident: str, title: str) -> Result:
+        rows = _deliveries(r, names)
+        if not rows:
+            return Result(ident, title, NOT_EXERCISED, [f"no {' or '.join(names)} order in deliver.jsonl"])
+        live = [d for _t, d in rows if d.get("channel") == "live" and d.get("ok")]
+        args = [json.dumps((d.get("order") or {}).get("arguments"))[:90] for _t, d in rows if d.get("ok")]
+        return Result(ident, title, MANUAL,
+                      [f"{len(rows)} {' / '.join(names)} orders, {len(live)} live and acked; "
+                       f"effect to read: {effect}"] + _cap(args, 3))
+
+    clause(ident, title)(check)
+
+
+_order_clause("#547d", "prefer_special_project: the project starts next", "prefer_special_project",
+              "the country's program_status pool shows start=yes for the project")
+_order_clause("#554", "prefer_prototype_option: the option is taken", "prefer_prototype_option",
+              "the project's history has option=<token>")
+_order_clause("#439", "set_focus_path: the AI's next focus is on the path", "set_focus_path",
+              "decisions.jsonl 'started' rows and the save's focus.current (run with historical=0)")
+_order_clause("#418", "diplomacy_steer improve_relation reaches the target", "diplomacy_steer",
+              "<TARGET>.diplomacy.active_relations.<ME>.opinion modifier=improve_relation after the post")
+_order_clause("#415", "attach_mio_policy: the policy is attached once PP allows", "attach_mio_policy",
+              "the MIO block's policy=<id> once PP >= cost")
+_order_clause("#416", "set_occupation_law: the default law changes", "set_occupation_law",
+              "occupation_status default_law and fewer state overrides")
+_order_clause("#420", "set_faction_rule / add_faction_goal take effect", "add_faction_goal,set_faction_rule",
+              "goal_status.goals holds the goal next save")
+_order_clause("#413", "spy_operation: an operation starts against the target", "spy_operation",
+              "an operation against the target in the country's operations")
+
+
+@clause("#530", "front_intent: the intents go by the route named, and the divisions arrive")
+def _intents(r: Run, ident: str, title: str) -> Result:
+    rows = [(t, d) for t in r.tags() for d in r.rows(t, "micro_decisions.jsonl") if d.get("what") == "intent"]
+    if not rows:
+        return Result(ident, title, NOT_EXERCISED, ["no front intent in micro_decisions.jsonl"])
+    routes: dict[str, int] = {}
+    for _t, d in rows:
+        routes[f"{d.get('route')} ({d.get('route_why', '')[:50]})"] = routes.get(
+            f"{d.get('route')} ({d.get('route_why', '')[:50]})", 0) + 1
+    ev = [f"{len(rows)} intents; routes: " + "; ".join(f"{k} x{v}" for k, v in routes.items())]
+    ev += _cap([f"{d.get('words')}" for _t, d in rows], 3)
+    ev.append("arrivals: the front-intent evaluator over saves at about 1 and 14 game days (#540)")
+    return Result(ident, title, MANUAL, ev)
+
+
+# --- what only a person can judge -----------------------------------------------------------------------
+
+
+def _manual(ident: str, title: str, what: str) -> None:
+    clause(ident, title)(lambda r, i, t: Result(i, t, MANUAL, [what]))
+
+
+_manual("#517d", "mpf_k matches the top bar within 1% on three dates",
+        "screenshots of the top bar on three dates against the state line's mpf_k; prefer a seat whose "
+        "pool differs from its free figure")
+_manual("#516c", "an order naming a state since lost is flagged in `tool plan`",
+        "run `tool plan` after a state an order names is lost")
+_manual("#447h", "opinions, tension, trains, weather, aces and railway guns match the screens",
+        "compare the views with the game's screens from a seat on the LLM's country")
+_manual("#448g", "armies, training, officers and tech views match the panels",
+        "compare the views with the game's panels from a seat on the LLM's country")
+
+
+# --- live probes -----------------------------------------------------------------------------------------
+
+
+@clause("probes", "tests/live probes run on the game passed")
+def _probes(r: Run, ident: str, title: str) -> Result:
+    if not r.probe_pytest and not r.probe_results:
+        return Result(ident, title, NOT_EXERCISED, ["no probe output given (--probe-pytest/--probe-results)"])
+    ev, failed = [], False
+    for path in r.probe_pytest:
+        text = r.text(path)
+        tail = [s for s in text.splitlines() if re.search(r"\d+ (passed|failed)", s)]
+        summary = tail[-1].strip("= ") if tail else "no summary line"
+        bad = re.search(r"(\d+) failed", summary)
+        failed |= bool(bad and int(bad[1]))
+        ev.append(f"{Path(path).name}: {summary}")
+    for path in r.probe_results:
+        oks: dict[str, int] = {}
+        for row in read_jsonl(path):
+            m = re.search(r"op=(\d+).*?ok=(\d)", str(row.get("result", "")))
+            if m:
+                oks[f"op {m[1]} ok={m[2]}"] = oks.get(f"op {m[1]} ok={m[2]}", 0) + 1
+        ev.append(f"{Path(path).parent.name}/{Path(path).name}: "
+                  + (", ".join(f"{k} x{v}" for k, v in sorted(oks.items())) or "no acks"))
+    return Result(ident, title, FAIL if failed else (PASS if r.probe_pytest else INFO), ev)
+
+
+# --- saves -------------------------------------------------------------------------------------------
+
+
+STATE_BLOCK = re.compile(r"\n\t(\d+)=\{")
+STATE_OWNER = re.compile(r'\n\t\towner="([A-Z][A-Z0-9]{2})"')
+
+
+def state_owners(text: str) -> dict[str, str]:
+    """State id -> owner tag, from a text save's ``states`` section."""
+    start = re.search(r"(?m)^states=\{", text)
+    if not start:
+        return {}
+    end = re.compile(r"(?m)^[a-z_]+=").search(text, start.end())
+    stop = end.start() if end else len(text)
+    out: dict[str, str] = {}
+    blocks = [(m.start(), m.group(1)) for m in STATE_BLOCK.finditer(text, start.end(), stop)]
+    for i, (pos, sid) in enumerate(blocks):
+        nxt = blocks[i + 1][0] if i + 1 < len(blocks) else stop
+        m = STATE_OWNER.search(text, pos, nxt)
+        if m:
+            out[sid] = m.group(1)
+    return out
+
+
+# --- the grade --------------------------------------------------------------------------------------
+
+
+def grade(run: Run, only: Iterable[str] | None = None) -> list[Result]:
+    wanted = {o.strip() for o in only} if only else None
+    out = []
+    for ident, title, check in CHECKS:
+        if wanted and ident not in wanted and not any(ident.startswith(w) for w in wanted):
+            continue
+        try:
+            out.append(check(run))
+        except Exception as exc:  # noqa: BLE001 - one broken check must not hide the others
+            out.append(Result(ident, title, FAIL, [f"the check itself failed: {type(exc).__name__}: {exc}"]))
+    return out
+
+
+def render_text(results: list[Result]) -> str:
+    lines = []
+    for r in results:
+        lines.append(f"{r.verdict.upper():14} {r.clause:7} {r.title}")
+        lines += [f"{'':23}{e}" for e in r.evidence]
+    counts = {v: sum(1 for r in results if r.verdict == v) for v in VERDICTS}
+    lines.append("")
+    lines.append("  ".join(f"{v}: {n}" for v, n in counts.items()))
+    return "\n".join(lines)
+
+
+def render_md(results: list[Result], heading: str | None = None) -> str:
+    out = [f"## {heading}", ""] if heading else []
+    out += ["| clause | verdict | what | evidence |", "|---|---|---|---|"]
+    for r in results:
+        ev = "<br>".join(e.replace("|", "\\|") for e in r.evidence)
+        out.append(f"| {r.clause} | {r.verdict} | {r.title.replace('|', '/')} | {ev} |")
+    return "\n".join(out) + "\n"
+
+
+def as_json(results: list[Result]) -> list[dict]:
+    return [{"clause": r.clause, "title": r.title, "verdict": r.verdict, "evidence": r.evidence}
+            for r in results]

@@ -1,0 +1,130 @@
+"""#571: the scenario steps and the save edits run without a game, and refuse what cannot work."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from hoi4_harness import r10_scenarios as SC
+from hoi4_harness import save_prep as SP
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def make_save(path: Path, *, player="GER", historical=1, ironman=0, eth_states=("271", "550", "843"),
+              magic="HOI4txt") -> Path:
+    states = "".join(f'\t{s}={{\n\t\towner="ETH"\n\t}}\n' for s in eth_states)
+    states += '\t2={\n\t\towner="ITA"\n\t}\n'
+    path.write_text(
+        f'{magic}\nplayer="{player}"\nideology=fascism\ndate="1936.1.1.12"\n'
+        "game_unique_seed=294622043\nmultiplayer_random_seed=538179775\nmultiplayer_random_count=1\n"
+        f"flags={{\n}}\ngameplaysettings={{\n\tdifficulty=\"normal\"\n\tironman={ironman}\n"
+        f"\thistorical={historical}\n}}\nstart_date=\"1936.1.1.12\"\nstates={{\n{states}}}\n"
+        'countries={\n\tGER={\n\t}\n}\nchecksum="abc"\n', encoding="utf-8")
+    return path
+
+
+def test_571_save_edits_change_only_the_rule_and_the_seed(tmp_path):
+    src = make_save(tmp_path / "s.hoi4")
+    out = tmp_path / "rig" / "c.hoi4"
+    head = SP.prepare(src, out, historical=False, seed=12345, clock=lambda: 2_000_000_000)
+    text = out.read_text(encoding="utf-8")
+    assert "multiplayer_random_seed=12345" in text and "\thistorical=0" in text
+    assert head["historical"] == "0" and head["multiplayer_random_seed"] == "12345"
+    before = src.read_text(encoding="utf-8").splitlines()
+    after = text.splitlines()
+    assert len(before) == len(after)
+    assert sum(a != b for a, b in zip(before, after, strict=True)) == 2
+    assert int(os.path.getmtime(out)) == 2_000_000_000
+
+
+def test_571_a_plain_copy_is_byte_identical(tmp_path):
+    src = make_save(tmp_path / "s.hoi4")
+    out = tmp_path / "c.hoi4"
+    SP.prepare(src, out)
+    assert out.read_bytes() == src.read_bytes()
+
+
+def test_571_binary_and_ironman_saves_are_refused(tmp_path):
+    with pytest.raises(SP.SaveRefused, match="not a text save"):
+        SP.prepare(make_save(tmp_path / "b.hoi4", magic="HOI4bin"), tmp_path / "x.hoi4")
+    with pytest.raises(SP.SaveRefused, match="ironman"):
+        SP.prepare(make_save(tmp_path / "i.hoi4", ironman=1), tmp_path / "y.hoi4", seed=1)
+
+
+def test_571_peace_prepare_leaves_one_eth_state_and_writes_the_plan(tmp_path):
+    save = make_save(tmp_path / "GER_1936_01_01_12.hoi4")
+    rig, out = tmp_path / "rig", tmp_path / "out"
+    state = SC.prepare("peace", save=save, rig=rig, out=out, dll="D:/x.dll")
+    assert state["orders"] == [{"name": "peace_aims", "arguments": {"leave_states": ["843"]}}]
+    assert (rig / "user" / "save games" / "R10_peace.hoi4").is_file()
+    plan = (out / "peace" / "plan.md").read_text(encoding="utf-8")
+    assert "--continue-save R10_peace.hoi4" in plan and "--clock harness" in plan
+    assert "--ai ITA" in plan and "--me GER" in plan
+    assert state["session"].endswith("play-ger-vs-ita")
+
+
+def test_571_peace_refuses_a_save_whose_player_is_the_llm_country(tmp_path):
+    save = make_save(tmp_path / "ITA.hoi4", player="ITA")
+    with pytest.raises(SP.SaveRefused, match="player seat"):
+        SC.prepare("peace", save=save, rig=tmp_path / "rig", out=tmp_path / "out")
+
+
+def test_571_peace_refuses_a_save_where_eth_has_one_state(tmp_path):
+    save = make_save(tmp_path / "s.hoi4", eth_states=("271",))
+    with pytest.raises(SP.SaveRefused, match="two"):
+        SC.prepare("peace", save=save, rig=tmp_path / "rig", out=tmp_path / "out")
+
+
+def _decisions(folder: Path, ids: list[str]) -> Path:
+    d = folder / "common" / "decisions"
+    d.mkdir(parents=True)
+    body = "".join(f"\t{i} = {{\n\t\tcost = 25\n\t\tavailable = {{ always = yes }}\n\t}}\n" for i in ids)
+    (d / "x.txt").write_text(f"# a comment = {{\nsome_category = {{\n{body}}}\n", encoding="utf-8")
+    return folder
+
+
+def test_571_mods_prepare_presses_a_decision_only_the_mod_has(tmp_path):
+    game = _decisions(tmp_path / "game", ["vanilla_one", "shared_one"])
+    mod = _decisions(tmp_path / "mod", ["shared_one", "mod_only_one"])
+    state = SC.prepare("mods", save=make_save(tmp_path / "s.hoi4", player="HAI"), rig=tmp_path / "rig",
+                       out=tmp_path / "out", game_dir=game, mod_folders=[mod])
+    assert state["orders"] == [{"name": "press", "arguments": {"item": "mod_only_one"}}]
+    assert "--vanilla" not in " ".join(state["launch"])
+
+
+def test_571_mods_prepare_refuses_when_the_mod_adds_no_decision(tmp_path):
+    game = _decisions(tmp_path / "game", ["a"])
+    mod = _decisions(tmp_path / "mod", ["a"])
+    with pytest.raises(SP.SaveRefused, match="only by the loaded mod"):
+        SC.prepare("mods", save=make_save(tmp_path / "s.hoi4", player="HAI"), rig=tmp_path / "rig",
+                   out=tmp_path / "out", game_dir=game, mod_folders=[mod])
+
+
+def test_571_post_marks_the_responder_stopped_and_fills_in_the_pid(tmp_path):
+    save = make_save(tmp_path / "s.hoi4")
+    rig, out = tmp_path / "rig", tmp_path / "out"
+    state = SC.prepare("peace", save=save, rig=rig, out=out)
+    session = Path(state["session"])
+    session.mkdir(parents=True)
+    (session / "pids.json").write_text(json.dumps([{"pid": 4242, "role": "game"}]), encoding="utf-8")
+    proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "r10_scenario.py"), "peace", "post",
+                           "--rig", str(rig), "--out", str(out)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert (session / "ita" / "responder.stop").is_file()
+    assert "--pid 4242" in proc.stdout and "memchannel order" in proc.stdout and "peace_aims" in proc.stdout
+
+
+def test_571_scenario_check_reads_the_left_state_owner(tmp_path):
+    state = {"llm": "ITA", "leave_state": "843"}
+    kept = make_save(tmp_path / "a.hoi4")
+    taken = tmp_path / "b.hoi4"
+    taken.write_text(kept.read_text(encoding="utf-8").replace('843={\n\t\towner="ETH"',
+                                                              '843={\n\t\towner="ITA"'), encoding="utf-8")
+    lines = SC.scenario_check(state, [kept, taken])
+    assert lines[0].startswith("ok:") and lines[1].startswith("FAIL:")
