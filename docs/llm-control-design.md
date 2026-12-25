@@ -287,8 +287,10 @@ the fourth because it is a hidden read, not an order. Each keeps its reason on t
 | **P4** | speed and timing post on the chosen tick; speed is absent under `--player-clock` | rig (headless) + offline catalog test. |
 | **P5** | each cannot-do row that is built posts and verifies; the UI-posted ones do not crash an AI country | rig, one at a time, UI-posted classes last. |
 
-All live probes run in the rehearsal rig, only while the person is idle ≥150 s, and only after P1
-exits 0 on that build. None launches the game from here.
+All live probes run in the rehearsal rig, and only after P1 exits 0 on that build. None launches
+the game from here, and none sends a key or a click: an idle wait is not a licence to
+([no-input.md](no-input.md), #568). A probe posts engine commands through the DLL or writes mod
+variables; what needs a click is done by the person or left out.
 
 ## Risks of the route as a whole
 

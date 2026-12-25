@@ -99,6 +99,38 @@ compile get a strategy block. The MIO file is overridden whole (it starts with
   among its top three traits, which is why the traits off the way get `factor = 0`, not a boost
   for the one wanted).
 
+## The production ledger: did an order take effect (#570)
+
+Module: `src/hoi4_harness/prod_ledger.py`. Tests: `tests/test_570_production_ledger.py`.
+
+Rehearsal 8 acked every `production_target` and still had no rifles from 1942-04 to 1944-09: an
+ack says the mod set its minimum, not that factories moved. The ledger keeps, per LLM country, in
+`<run>/<tag>/production_ledger.json`:
+
+- every production order from `deliver.jsonl`: family, factories, who gave it (a plan rule, the
+  decision desk, a launch-plan rule when the mod logs it done), the route (the mod's minimum; what
+  the command route did on the lines, from `decisions.jsonl`), and the ack: the game date of the
+  mod's `mb|ack ... op=21` line, paired with the `dequeued` row by its arguments. An order that
+  never reached the game says why (in rehearsal 9 every `medium_tank` order stayed in the plan:
+  "not in the prod.families table");
+- a monthly sample from the log's weekly `equip` lines (stock, in the army, needed; fill = army
+  over need) and `res` lines (made, used, traded, net);
+- from each text save read: lines per family (factories requested and active, best priority,
+  output a day = IC speed over unit cost) and each line's resource shortfall (`need` above 0);
+- per order a verdict against the saves from its ack to the next order on the same family:
+  met (with the days it took, bounded by the saves read), partly, not met (with why: the lines ask
+  for fewer, or lines higher in the list take the factories), or not judged when no save was read.
+  Active factories count, not requested ones.
+
+Surfaces: `views/production.md` in the model's tree (under 60 lines), a "Production over the war"
+section at the end of `debrief.md` (per-family table: stock, fill, months empty while short, the
+orders' verdicts), and the `production_watch` planner tool, with which the model sets its own
+alerts (a family's fill under N percent, checked monthly; an order not in effect N days after its
+ack, checked on each save). The harness sets none.
+
+After a game: `hoi4-harness production-ledger --run <session>/<tag> --tag GER --log game.log
+--save autosave.hoi4`.
+
 ## Limits
 
 - Lists are capped so a big country's screen stays small: 45 states, 30 queued constructions,
