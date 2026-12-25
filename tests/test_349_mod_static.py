@@ -71,14 +71,41 @@ def test_349_an_offline_install_is_documented_script(installed):
                 f"check_variable = {{ llmb_mb_op < {op + 1} }}" in ops, op
 
 
-def test_349_the_per_country_file_is_at_most_12_mb(installed):
+#: The countries whose op files the size test measures: the six largest on 1.20 (#438).
+SIZE_TAGS = ("GER", "SOV", "USA", "FRA", "ENG", "CHI")
+#: A guard against the op files growing by accident, not a game limit (none is known for a
+#: scripted-effects file). It was 12 MB for GER alone from #353 (b2fa2c1), a round number above
+#: GER's 11.2 MB then; #438 shrank the files and measures all of SIZE_TAGS, and the budget sits
+#: just above the largest of them. Raise it on purpose, with the new sizes in docs/live-channel.md.
+OP_FILE_BUDGET = 12_000_000
+
+
+def test_349_the_largest_per_country_file_is_within_the_budget(installed, tmp_path_factory):
     import json
 
     sizes = json.loads((installed.mod / mb_ops.SIZES_FILE).read_text(encoding="utf-8"))
-    print(f"GER live op tables: {sizes['GER'] / 1e6:.2f} MB")
-    assert 0 < sizes["GER"] <= 12_000_000
     assert sizes["GER"] == sum(len(t.encode("utf-8")) for rel, t in installed.files.items()
                                if rel != mb_ops.DISPATCH_TAGS_FILE)
+    from hoi4_harness import steer_patch
+
+    bound = dict(steer_patch._BOUND)                  # as the fixture: steer_patch off (#439)
+    try:
+        for tag in SIZE_TAGS[1:]:
+            steer_patch._BOUND.pop("installed", None)
+            mod = tmp_path_factory.mktemp(f"mod_{tag}")
+            channel = baked.offline_channel(INSTALL, tag)
+            baked.use_channel(tag, channel)
+            mb_ops.install_live(mod, [tag], channel, plan=PLAN, person="GER", first=["GER"])
+            sizes[tag] = json.loads((mod / mb_ops.SIZES_FILE).read_text(encoding="utf-8"))[tag]
+    finally:
+        steer_patch._BOUND.clear()
+        steer_patch._BOUND.update(bound)
+    for tag in SIZE_TAGS[1:]:
+        baked._CHANNELS.pop(tag, None)          # leave the compiler registry as the fixture had it
+    baked.use_channel("GER", installed.channel)
+    print("live op tables, MB: " + ", ".join(f"{t} {sizes[t] / 1e6:.2f}" for t in SIZE_TAGS))
+    largest = max(SIZE_TAGS, key=lambda t: sizes[t])
+    assert 0 < sizes[largest] <= OP_FILE_BUDGET, (largest, sizes[largest])
 
 
 def test_349_no_live_op_shows_the_player_anything(installed):
