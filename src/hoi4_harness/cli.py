@@ -977,7 +977,13 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
         return _parse_answer(reply)
 
     watch = getattr(sight, "watch", None)
-    focus_state = getattr(watch, "focus_state", None)
+    from . import world as W
+
+    # #546: until a save of this game is read, the completed focuses are those of the save the
+    # game was started from; the desk does not ask while neither is known
+    focus_state = decisions.GameFocus(
+        tag, getattr(watch, "focus_state", None), (Path(user) / "save games") if user else None,
+        lambda: W.CAMPAIGN.loaded() if W.CAMPAIGN is not None else None, log=say)
     look = getattr(sight, "lookup", None)
 
     def context() -> str:
@@ -1071,7 +1077,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
     held = _clock_setup(args, tag, person, run_dir, user, say)
-    front_command, front_pair = _front_command(args, tag, run_dir, user, say)
+    front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
@@ -1080,7 +1086,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
                           clock_hold=held.plan, clock_tool=held.tool, clock_peek=held.peek,
-                          front_command=front_command, front_pair=front_pair)
+                          front_command=front_command, front_pair=front_pair,
+                          front_no_route=front_no_route)
     responder.clock_sweep = held.sweep
     if held.tool is not None:
         held.tool._mark = responder.mark
@@ -1166,6 +1173,8 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         return SimpleNamespace(plan=None, tool=game_clock.ClockTool(game, tag, folder, log=say),
                                sweep=sweeper.sweep, desk=lambda mark=None: None, game=game, peek=None)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
+    if mode == game_clock.PAUSE:
+        game_clock.quick_threads()         # the pause is posted between this process's other work
     plan = game_clock.ClockHold(game, f"{name}-plan", folder, mode=mode, log=say)
     # A look made while the game is held paused lets it run for the hours it needs (#545).
     peek = game_clock.ClockPeek(game, f"{name}-peek", folder, log=say) if mode == "pause" else None
@@ -1264,6 +1273,30 @@ def _front_command(args, tag: str, run_dir: Path, user: Path | None, say):
             "steering (fronts-unpaired: the control arm of the pairing check, not for a session "
             "you mean to play)")
     return route, pair
+
+
+def _front_setup(args, tag: str, run_dir: Path, user: Path | None, say) -> tuple:
+    """``(route, pair, no_route)`` for the responder's front desk: :func:`_front_command`, and
+    when it gives no route, why not if the DLL is not the reason (:func:`_front_no_route`)."""
+    route, pair = _front_command(args, tag, run_dir, user, say)
+    return route, pair, (_front_no_route(args) if route is None else None)
+
+
+def _front_no_route(args) -> str | None:
+    """Why front intents have no direct unit orders when the DLL is not the reason (#549): the
+    session has the command DLL, but ``--command-route`` does not name ``fronts``. None when there
+    is no DLL (the front desk then says the DLL is not attached, which is true)."""
+    from . import cmdchannel
+
+    dll = getattr(args, "command_dll", None) or os.environ.get(cmdchannel.ENV)
+    if not dll or dll == "build" or not Path(dll).is_file():
+        return None
+    words = _asked_routes(args)
+    if any(k in FRONT_ROUTES for k in words):
+        return None
+    flag = "--command-route " + ",".join([*words, "fronts"])
+    return (f"the unit route is not enabled for this game: --command-route does not name fronts "
+            f"({flag} would enable it)")
 
 
 def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path | None, say) -> dict:

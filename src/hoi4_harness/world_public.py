@@ -1174,9 +1174,12 @@ class WorldWatch:
 
     # -- the screens ---------------------------------------------------------------------------
 
-    def focus_state(self) -> tuple[list[str], str | None]:
-        """``(completed focuses, current focus)`` of the watched country, from the newest save."""
+    def focus_state(self) -> tuple[list[str], str | None] | None:
+        """``(completed focuses, current focus)`` of the watched country, from the newest save;
+        None before a save has been read (#546: ``([], None)`` read as "nothing completed")."""
         with self._lock:
+            if self._seen is None:
+                return None
             return list(self._completed), self._current
 
     def query(self, view: str, ident: str | None) -> dict:

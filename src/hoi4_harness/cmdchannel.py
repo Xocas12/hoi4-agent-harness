@@ -409,24 +409,24 @@ class DllLog:
         self.pid = pid
         self.start = self.path.stat().st_size if self.path.exists() else 0
         self.pos = self.start
+        # The verdict lines read so far. The log grows by a line per command (263 KB over
+        # rehearsal 9) and both answers below are asked before every post: only what was
+        # appended since the last call is read (#481).
+        self._scan_lock = threading.Lock()
+        self._scan_from: int | None = None
+        self._scanned = self.start
+        self._verdict: bool | None = None
+        self._v3 = False
 
     def _mine(self, line: str) -> bool:
         return self.pid is None or (line.endswith(f"llmb-cmd-{self.pid}")
                                     or line.endswith(f"(pid {self.pid})"))
 
-    def signatures_matched(self) -> bool | None:
-        """True once the DLL wrote its ready line, False if it refused (another image), None before
-        it said anything. A second copy standing down ("already loaded") is a refusal on its own,
-        and changes nothing after the first copy's ready line: that copy is still there (#481,
-        two responders attaching to one game)."""
-        if not self.path.exists():
-            return None
-        with open(self.path, "rb") as fh:
-            fh.seek(self.start)
-            text = fh.read().decode("utf-8", errors="replace")
-        verdict = None
-        for line in text.splitlines():
+    def _judge(self, lines, verdict: bool | None, v3: bool) -> tuple[bool | None, bool]:
+        want = "llmb_cmd recipe v3" + (f" (pid {self.pid})" if self.pid is not None else "")
+        for line in lines:
             line = line.strip()
+            v3 = v3 or want in line
             if not self._mine(line):
                 continue
             if "already loaded" in line:
@@ -435,17 +435,40 @@ class DllLog:
                 verdict = False
             elif "ready: signatures matched" in line:
                 verdict = True
-        return verdict
+        return verdict, v3
+
+    def _scan(self) -> tuple[bool | None, bool]:
+        """``(verdict, v3)`` over the log from ``start``: the complete lines are judged once and
+        kept, a half-written last line is judged again on every call."""
+        with self._scan_lock:
+            if self._scan_from != self.start:               # first call, or ``start`` was moved
+                self._scan_from, self._scanned = self.start, self.start
+                self._verdict, self._v3 = None, False
+            try:
+                with open(self.path, "rb") as fh:
+                    if fh.seek(0, 2) < self._scanned:       # a shorter file: another log
+                        self._scanned, self._verdict, self._v3 = self.start, None, False
+                    fh.seek(self._scanned)
+                    chunk = fh.read()
+            except OSError:
+                return None, False
+            end = chunk.rfind(b"\n") + 1
+            self._scanned += end
+            self._verdict, self._v3 = self._judge(
+                chunk[:end].decode("utf-8", errors="replace").splitlines(), self._verdict, self._v3)
+            return self._judge(chunk[end:].decode("utf-8", errors="replace").splitlines(),
+                               self._verdict, self._v3)
+
+    def signatures_matched(self) -> bool | None:
+        """True once the DLL wrote its ready line, False if it refused (another image), None before
+        it said anything. A second copy standing down ("already loaded") is a refusal on its own,
+        and changes nothing after the first copy's ready line: that copy is still there (#481,
+        two responders attaching to one game)."""
+        return self._scan()[0]
 
     def recipe_version(self) -> int:
         """3 when this game's DLL logged ``llmb_cmd recipe v3 (pid N)``, else 2."""
-        if not self.path.exists():
-            return 2
-        with open(self.path, "rb") as fh:
-            fh.seek(self.start)
-            text = fh.read().decode("utf-8", errors="replace")
-        want = "llmb_cmd recipe v3" + (f" (pid {self.pid})" if self.pid is not None else "")
-        return 3 if any(want in line for line in text.splitlines()) else 2
+        return 3 if self._scan()[1] else 2
 
     def acks(self) -> list[str]:
         """New complete ``|dll|ack|`` and ``|dll|refused|`` lines since the last call."""
