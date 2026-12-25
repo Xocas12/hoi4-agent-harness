@@ -184,7 +184,10 @@ def decode(data: bytes, scale: int) -> float:
 
 def allowed_pids(pid_files: Iterable[Path]) -> set[int]:
     """Live ``game`` rows of the rig's or harness's pids.json files (scripts/overnight.py PidBook)."""
+    from . import plat
+
     out = set()
+    images = plat.game_images()          # hoi4.exe, and off Windows the native build's hoi4 (#469)
     for path in pid_files:
         try:
             rows = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -192,7 +195,7 @@ def allowed_pids(pid_files: Iterable[Path]) -> set[int]:
             continue
         for row in rows if isinstance(rows, list) else []:
             if (isinstance(row, dict) and row.get("role") == "game" and row.get("status") == "live"
-                    and str(row.get("image", "")).lower() == GAME_IMAGE):
+                    and str(row.get("image", "")).lower() in images):
                 try:
                     out.add(int(row["pid"]))
                 except (KeyError, TypeError, ValueError):

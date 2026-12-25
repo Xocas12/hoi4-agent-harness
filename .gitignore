@@ -14,3 +14,6 @@ screenshots/
 saves/
 
 .venv-ml/
+
+# agentic workflow scratch (plans, run notes)
+docs/agentic/runs/

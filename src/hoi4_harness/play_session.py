@@ -45,6 +45,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .responder_watch import MAX_RESTARTS
+
 REPO = Path(__file__).resolve().parents[2]
 GAME_EXE = "hoi4.exe"
 #: How long the game waits for the responders to install their plans and open the chat (#328).
@@ -375,6 +377,8 @@ class Session:
         self.children: list[subprocess.Popen] = []
         #: tag -> (responder process, its chat.out, the size of chat.out before it started).
         self.responders: dict[str, tuple[subprocess.Popen, Path, int]] = {}
+        #: The responders' watchdog (responder_watch.ResponderWatch), made by start_helpers.
+        self.watch = None
         self.backup: str | None = None
         #: Test mode (#339): the game starts under the Documents hook; its report and the game's pid.
         self.hook_docs, self.kill, self.clock, self.sleep = hook_docs, kill, clock, sleep
@@ -657,27 +661,30 @@ class Session:
         # write (#354). Only a hoi4.exe created from now on can be this session's game.
         self.game_pids.since = time.time()
         self.game_pids.reset()
+        from .chat import AlertFeed
+        from .responder_watch import STOP_FILE, ResponderWatch
+
+        # The watchdog (rehearsal 8): a responder that exits is reported here and started again;
+        # the panel's alert strip is told only when it cannot be.
+        self.watch = ResponderWatch(self.out, self.clock, alerts=AlertFeed(self.chat.parent / "alerts.jsonl"))
         for tag in self.ais:                       # one responder per AI country
             run_dir = self.dir / tag.lower()
             run_dir.mkdir(parents=True, exist_ok=True)
-            out = run_dir / "chat.out"
-            # chat.out is appended across sessions: readiness reads only what this one writes.
-            offset = out.stat().st_size if out.exists() else 0
-            log = out.open("a", encoding="utf-8")
-            child = self.spawn(
-                [python, "-m", "hoi4_harness.cli", "baked", "--tag", tag]
-                + (["--player", self.me] if self.me else ["--no-person"])
-                + ["--llm-tags", ",".join(self.ais),
-                   "--game-dir", str(self.game_dir), "--model", self.model, "--start", self.start,
-                   "--chat-model", self.chat_model, "--run-dir", str(run_dir), "--chat",
-                   "--chat-file", str(self.chat), "--mod-dir", str(self.mod_dir),
-                   "--pid-file", str(self.game_pids.path)]
-                + (["--live-channel"] if self.live_channel else [])
-                + (["--talk", self.talk] if self.talk != "normal" else []),
-                stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags, **more)
-            self.children.append(child)
-            self.job.add(child)
-            self.responders[tag] = (child, out, offset)
+            # A stop marked deliberate in an earlier session does not hold for this one.
+            (run_dir / STOP_FILE).unlink(missing_ok=True)
+            argv = ([python, "-m", "hoi4_harness.cli", "baked", "--tag", tag]
+                    + (["--player", self.me] if self.me else ["--no-person"])
+                    + ["--llm-tags", ",".join(self.ais),
+                       "--game-dir", str(self.game_dir), "--model", self.model, "--start", self.start,
+                       "--chat-model", self.chat_model, "--run-dir", str(run_dir), "--chat",
+                       "--chat-file", str(self.chat), "--mod-dir", str(self.mod_dir),
+                       "--pid-file", str(self.game_pids.path)]
+                    + (["--live-channel"] if self.live_channel else [])
+                    + (["--talk", self.talk] if self.talk != "normal" else []))
+            child = self._spawn_responder(tag, argv, env, flags)
+            self.watch.add(tag, child, functools.partial(self._spawn_responder, tag, argv, env, flags),
+                           run_dir / STOP_FILE, tail=functools.partial(self._tail, tag),
+                           where=str(run_dir / "chat.out"))
         overlay = windowless if windowless.exists() else Path(python)
         err = (self.dir / "overlay.err").open("a", encoding="utf-8")
         # The overlay ends with this session (#374): it exits once play-ai is gone, follows only
@@ -694,6 +701,26 @@ class Session:
             stdout=err, stderr=subprocess.STDOUT, env=env, creationflags=flags, **more)
         self.children.append(panel)
         self.job.add(panel)
+
+    def _spawn_responder(self, tag: str, argv: list[str], env: dict, flags: int):
+        """Start ``tag``'s responder (again, for the watchdog: the same command line and env); its
+        output is appended to chat.out, and readiness and the exit report read from here on."""
+        out = self.dir / tag.lower() / "chat.out"
+        # chat.out is appended across sessions: readiness reads only what this one writes.
+        offset = out.stat().st_size if out.exists() else 0
+        # The child has its own handle once spawned: the parent's is closed, not kept per restart.
+        with out.open("a", encoding="utf-8") as log:
+            from .plat import process
+
+            child = self.spawn(argv, stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags,
+                               **process.helper_popen_kwargs())
+        self.children.append(child)
+        self.job.add(child)
+        self.responders[tag] = (child, out, offset)
+        return child
+
+    def _tail(self, tag: str) -> str:
+        return "\n".join(self._written(tag).strip().splitlines()[-8:])
 
     def overlay_channel(self) -> str:
         """The channel the panel opens on: the AI country's in a 1v1 (what the person types goes
@@ -729,7 +756,10 @@ class Session:
             tail = "\n".join(self._written(tag).strip().splitlines()[-8:]) or "(no output)"
             why = ("stopped before its chat opened" if tag in gone
                    else f"was not ready after {cap:.0f} s")
-            self.out(f"{tag}'s chat {why}: you can play, but {tag} will not answer the chat. "
+            after = (f"play-ai starts it again once the game runs (up to {MAX_RESTARTS} times); until "
+                     f"then {tag} will not answer the chat" if tag in gone and self.launch_game
+                     else f"you can play, but {tag} will not answer the chat")
+            self.out(f"{tag}'s chat {why}: {after}. "
                      f"Its last lines ({self.responders[tag][1]}):\n{tail}")
         return late
 
@@ -850,9 +880,21 @@ class Session:
     def wait(self, poll: float = 5.0, sleep: Callable[[float], None] = time.sleep) -> None:
         started = time.time()
         while not self.running() and time.time() - started < 120:
+            self.check_responders()
             sleep(1.0)                             # the game takes a moment to appear
         while self.running():
+            self.check_responders()
             sleep(poll)
+
+    def check_responders(self) -> None:
+        """The watchdog's poll (responder_watch); never stops the wait."""
+        watch = getattr(self, "watch", None)
+        if watch is None:
+            return
+        try:
+            watch.check()
+        except Exception as exc:  # noqa: BLE001 - the game goes on without the watchdog
+            self.out(f"The responder watchdog failed: {type(exc).__name__}: {exc}")
 
     def finish(self) -> None:
         self.game_pids.stop()
