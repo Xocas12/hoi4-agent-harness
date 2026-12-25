@@ -1072,6 +1072,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
     held = _clock_setup(args, tag, person, run_dir, user, say)
     front_command, front_pair = _front_command(args, tag, run_dir, user, say)
+    front_no_route = _front_no_route(args) if front_command is None else None
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
@@ -1080,7 +1081,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
                           clock_hold=held.plan, clock_tool=held.tool,
-                          front_command=front_command, front_pair=front_pair)
+                          front_command=front_command, front_pair=front_pair,
+                          front_no_route=front_no_route)
     responder.clock_sweep = held.sweep
     if held.tool is not None:
         held.tool._mark = responder.mark
@@ -1260,6 +1262,23 @@ def _front_command(args, tag: str, run_dir: Path, user: Path | None, say):
             "steering (fronts-unpaired: the control arm of the pairing check, not for a session "
             "you mean to play)")
     return route, pair
+
+
+def _front_no_route(args) -> str | None:
+    """Why front intents have no direct unit orders when the DLL is not the reason (#549): the
+    session has the command DLL, but ``--command-route`` does not name ``fronts``. None when there
+    is no DLL (the front desk then says the DLL is not attached, which is true)."""
+    from . import cmdchannel
+
+    dll = getattr(args, "command_dll", None) or os.environ.get(cmdchannel.ENV)
+    if not dll or dll == "build" or not Path(dll).is_file():
+        return None
+    words = _asked_routes(args)
+    if any(k in FRONT_ROUTES for k in words):
+        return None
+    flag = "--command-route " + ",".join([*words, "fronts"])
+    return (f"the unit route is not enabled for this game: --command-route does not name fronts "
+            f"({flag} would enable it)")
 
 
 def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path | None, say) -> dict:
