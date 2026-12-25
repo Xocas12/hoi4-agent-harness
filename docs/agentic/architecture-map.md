@@ -27,7 +27,7 @@ Count: 10 core groups.
 |---|---|
 | `adapters/` (rest: logtail, savegame, screen, input_driver, ocr, ui_scripts, headless, channels...) | Game bridges, each swappable behind GameAdapter. Input driver touches the live game: check by hand. |
 | `agent/advisor.py`, `hybrid.py`, `prompts*`, `errors.py` | Optional agent modes and prompt text. |
-| `campaign/` | Campaign runner, lobby, saves, restart; consumers of the core. |
+| `campaign/` | Campaign runner, saves, the game launch; consumers of the core. |
 | `tactics/`, `micro/` | Combat controllers and trained micro model; self-contained benches. |
 | `eval/`, `bench.py`, `calibration.py`, `memory_probe.py` | Scenario scoring and measurement. |
 | `rival/`, `coop.py`, `handover.py`, `mailbox`-style `inbox.py`, `chat*.py` | Multiplayer and co-op layers. |

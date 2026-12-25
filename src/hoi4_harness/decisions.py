@@ -293,6 +293,8 @@ PRIORITY = {"focus": 0, "events": 1, "prototypes": 2, "diplomacy": 3, "productio
 DEADLINE_S = 150.0
 #: Decisions asked per real hour at most, every kind together; past it a question waits.
 CALLS_PER_HOUR = 60
+#: Queued orders' results kept that settled before the desk noted them (Desk.settled).
+EARLY_KEPT = 64
 #: Failed focus answers in a row before the hold is released to the game's AI.
 FOCUS_FAILURES = 3
 #: Game days a standing pick may go unstarted with the slot empty before it is asked again.
@@ -580,6 +582,13 @@ class Desk:
         # the steered kinds
         self.diplo: dict[tuple[str, str], str] = {}
         self.mix: dict[str, int] = {}
+        #: production orders that did not go through since the last production question, by the
+        #: name the model wrote: why (#578). The next question says so.
+        self.unsent: dict[str, str] = {}
+        #: the live queue's item id -> (kind, value) of an order the route queued: when it settles
+        #: in the plan channel, :meth:`settled` takes it back out of what stands (#578)
+        self._waiting: dict[str, tuple[str, object]] = {}
+        self._early: dict[str, object] = {}
         self.prototype_answered: set[str] = set()
 
     def on(self, kind: str) -> bool:
@@ -668,6 +677,9 @@ class Desk:
         self.asked_events.clear()
         self.diplo.clear()
         self.mix.clear()
+        self.unsent.clear()
+        self._waiting.clear()
+        self._early.clear()
         self.prototype_answered.clear()
         self.record("all", "the log's date went back (a save was loaded): asking again")
         if self.on("focus"):
@@ -1035,19 +1047,29 @@ class Desk:
 
     def _ask_production(self) -> None:
         screen = self._look("production")
+        with self._lock:
+            standing = dict(self.mix)       # Desk.settled changes it from the queue's thread
         if screen is not None:
             # what the lines are now, against the mix standing: the live test's evidence
-            self.record("production", "screen", mix=dict(self.mix),
+            self.record("production", "screen", mix=standing,
                         lines=_cut(json.dumps((screen or {}).get("lines") if isinstance(screen, dict)
                                               else screen, default=str), 3000))
-        mix = json.dumps(self.mix) if self.mix else "none yet"
+        mix = json.dumps(standing) if standing else "none yet"
+        names = self._production_names()
+        with self._lock:
+            unsent, self.unsent = dict(self.unsent), {}
+        failed = ("\nNot in the game (these orders did not go through, so they are not in the "
+                  "mix standing): " + "; ".join(f"{k}: {_cut(v, 600)}" for k, v in unsent.items())
+                  if unsent else "")
         prompt = (f"DECISION: production. Set {self.tag}'s production mix: how many military "
                   "factories (dockyards for ships and convoys) each equipment family, ship role "
                   "or plane role gets. The game's AI is told to keep at least that many on each and "
                   "builds the newest version you have researched. Keep the total at or under the "
                   "factories you have: past it the AI shares them out itself. Your production "
                   "screen:\n" + _cut(json.dumps(screen, default=str), VIEW_CHARS)
-                  + f"\nThe mix standing now: {mix}\n\nAnswer with the JSON object {{\"mix\": "
+                  + f"\nThe mix standing now: {mix}" + failed
+                  + (f"\nThe names you can use: {', '.join(names)}" if names else "")
+                  + "\n\nAnswer with the JSON object {\"mix\": "
                     "{\"<equipment, family or role>\": <factories>}, \"why\": \"...\"} "
                     "(0 drops one).")
 
@@ -1055,25 +1077,94 @@ class Desk:
             table = answer.get("mix")
             if not isinstance(table, dict):
                 raise DecisionError("no mix")
-            orders = []
-            for equipment, factories in table.items():
+            orders, named = [], set()
+            with self._lock:
+                standing = dict(self.mix)   # Desk.settled changes it from the queue's thread
+            for said, factories in table.items():
+                # the family the order sets, or refused here with the names that work (#578)
+                equipment, refused = self._production_family(str(said))
+                if refused is None:
+                    named.add(equipment)    # named with an unreadable count: left standing
                 try:
                     n = int(factories)
                 except (TypeError, ValueError):
                     continue
-                equipment = str(equipment)
-                if n < 0 or self.mix.get(equipment, 0) == n:
+                if refused is not None:
+                    self.record("production", "refused", equipment=str(said), why=refused)
+                    with self._lock:
+                        self.unsent[str(said)] = f"refused: {refused}"
+                    continue
+                if n < 0 or standing.get(equipment, 0) == n:
                     continue
                 args = ({"equipment": equipment, "clear": True} if n == 0
                         else {"equipment": equipment, "factories": n})
                 orders.append(("production", {"name": "production_target", "arguments": args},
                                f"{equipment}: {n}", (equipment, n)))
-            for equipment in [e for e in self.mix if e not in table]:
+            for equipment in [e for e in standing if e not in named]:
                 orders.append(("production", {"name": "production_target", "arguments": {
                     "equipment": equipment, "clear": True}}, f"{equipment}: dropped", (equipment, 0)))
             return orders
 
         self._put("production", "production", prompt, handle)
+
+    def _production_names(self) -> list[str]:
+        """The names production_target takes in this playset (the op 21 table), or [] unknown."""
+        if self.index is None:
+            return []
+        from .production import ROLES, live_families
+
+        try:
+            names = live_families(self.index)
+        except Exception:  # noqa: BLE001 - the question is asked without the list
+            return []
+        return names if set(names) - set(ROLES) else []
+
+    def _production_family(self, said: str) -> tuple[str, str | None]:
+        """``(family, None)``: the family a mix name sets (medium_tank -> medium_tank_chassis);
+        ``(said, why)``: it is not one, and why, with the names that work (#578)."""
+        from .production import family_refusal, target_id
+
+        refused = family_refusal(said, self.index)
+        if refused is not None:
+            return said, refused
+        if self.index is None:
+            return said, None
+        try:
+            return target_id(said, self.index)[0], None
+        except Exception:  # noqa: BLE001 - no equipment read: the route names what is wrong
+            return said, None
+
+    def _queued_order(self, item: str, kind: str, value) -> None:
+        """Watch a queued order until it settles (:meth:`settled`)."""
+        with self._lock:
+            early = self._early.pop(item, None)
+            self._waiting[item] = (kind, value)
+        if early is not None:
+            self.settled(item, early)
+
+    def settled(self, item, out) -> None:
+        """Delivery's listener: a queued order settled. One that ended in the plan channel did
+        not reach the game: it leaves what stands, and the next question says so (#578)."""
+        key = getattr(item, "id", item)
+        with self._lock:
+            waited = self._waiting.pop(key, None)
+            if waited is None:
+                # settled before the desk noted the item (the ack came just after the route's
+                # quick wait): kept for :meth:`_queued` to read
+                self._early[key] = out
+                while len(self._early) > EARLY_KEPT:
+                    self._early.pop(next(iter(self._early)))
+                return
+            if getattr(out, "channel", "") != "plan":
+                return
+            kind, value = waited
+            text = getattr(out, "text", "") or "not delivered"
+            if kind == "production":
+                equipment, n = value
+                if n and self.mix.get(equipment) == n:
+                    self.mix.pop(equipment, None)
+                self.unsent[equipment] = text
+        self.record(kind, "not delivered", order=getattr(item, "order", None), why=text)
 
     def _ask_prototypes(self) -> None:
         view = self._look("special_projects")
@@ -1221,8 +1312,14 @@ class Desk:
             if got is None or getattr(got, "channel", "") == "plan":
                 if kind == "focus" and q.failed:
                     q.failed(getattr(got, "text", "") or "not delivered")
+                if kind == "production":
+                    with self._lock:
+                        self.unsent[value[0]] = getattr(got, "text", "") or "not delivered"
                 continue
             self._took(kind, value)
+            if kind == "production" and getattr(got, "channel", "") == "queued" \
+                    and getattr(got, "item", None):
+                self._queued_order(got.item, kind, value)
             if kind == "focus":
                 with self._lock:
                     # a focus question the catch-up read queued is answered by this pick
@@ -1244,10 +1341,11 @@ class Desk:
             self.diplo[(target, action)] = said
         elif kind == "production":
             equipment, n = value
-            if n:
-                self.mix[equipment] = n
-            else:
-                self.mix.pop(equipment, None)
+            with self._lock:
+                if n:
+                    self.mix[equipment] = n
+                else:
+                    self.mix.pop(equipment, None)
         elif kind == "prototypes":
             self.prototype_answered.add(value)
 

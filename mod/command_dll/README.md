@@ -82,7 +82,8 @@ the shape is not there). Three recipe flags use it:
 A recipe with a flag past 16 is sent as recipe v4: v3's 256 bytes under the magic `LLM4`. A DLL
 built before the flag does not know that magic and refuses the message as malformed, where it
 would have ignored the flag under `LLM3`. The DLL logs `llmb_cmd recipe v4 (pid N)` after its
-v3 line, and `cmdchannel` sends v4 only to a DLL that did.
+v3 line, and `cmdchannel` sends v4 only to a DLL that did. A flag bit the DLL does not know is
+malformed under any magic.
 
 The check and the post happen in one frame on the render thread. The session runs a command a
 few frames after it takes it (rig: a pause shows 139 to 154 ms after the post, a resume 30 to

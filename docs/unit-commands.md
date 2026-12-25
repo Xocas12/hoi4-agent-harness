@@ -303,18 +303,20 @@ and three things stand between it and a post. None of them has been run against 
    `--allow-static` alone builds nothing, so `scripts/cmdpost.py` cannot post it.
 2. **The recipe carries `FLAG_CLASS_TESTS` (32).** The DLL does not build a flagged command when
    its validity check would take the raw path at that moment, and says
-   `refused|class tests are off on this thread`. A DLL from before this flag ignores it, which is
-   why step 1 asks first and `ordergroup.post` reads the ack's `check=` back.
+   `refused|class tests are off on this thread`. A flagged recipe is sent as recipe v4
+   (v3's bytes under the magic `LLM4`), which a DLL from before the flag refuses as malformed
+   where it would have ignored the flag; `ordergroup.post` reads the ack's `check=` back as well.
 3. **`ordergroup.placement` takes every handle from a save.** The theatre is one of the country's
    `theatre` blocks with `type=67`; each division is a `member={ unit=... }` of an
    `orders_group` nested in that theatre. A division of another theatre is refused there,
    because the engine does not test it for a country no human plays (0x749210, above). There is
-   no argument that could name an army where the theatre goes.
+   no argument that could name an army where the theatre goes; a member whose handle has the
+   theatre's type or its army's is refused, and beyond that a member's type is the save's word.
 
 `ordergroup.post(channel, save_text, tag, theatre, divisions, unproven=True)` is the whole
-interface; without `unproven=True` it refuses a layout that is not `confirmed`. Rehearsal 10 has
-the rig steps of #537 in the order the guard needs (first a state read and a valid post acked
-`check=wrapper`, then the handles that resolve to nothing, then the real post).
+interface; without `unproven=True` it refuses a layout that is not `confirmed`. The rig steps
+of #537 are to go into rehearsal 10 (#571) in the order the guard needs: first a state read and
+a valid post acked `check=wrapper`, then the handles that resolve to nothing, then the real post.
 
 ## The DLL's guard (#542)
 

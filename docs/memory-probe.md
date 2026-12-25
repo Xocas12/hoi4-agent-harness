@@ -54,37 +54,13 @@ they only exist in a campaign, so if 1-4 find nothing, run a campaign segment wi
 
 ## Letting the harness restart the game: `campaign_on_memory = "restart"`
 
-**Removed in #568.** The restart clicked through the menus after pulling the game to the front,
+**Removed in #568, deleted in #586.** The restart relaunched the game and clicked through the
+menus (Single Player, Load, the newest save, Load, START) after pulling the window to the front,
 and the harness sends no input any more ([no-input.md](no-input.md)). `campaign_on_memory =
-"restart"` now fails `campaign-check`, and a run that has it stops as `stop` does. Bring the game
-back yourself, or with `-continuelastsave`. What follows is the record of how it worked.
+"restart"` fails `campaign-check`, and a run that has it stops as `stop` does. `GameRestarter`
+and its settings (`campaign_restart_max`, `campaign_restart_*_seconds`) are gone; a profile that
+names one is refused with a sentence pointing to [no-input.md](no-input.md). Bring the game back
+on the recovery save yourself (or start it with `-continuelastsave`, as `play-ai --continue-save`
+does), then run the same command with `--resume`. The WMI launch and the one-pid kill it used are in
+`campaign/launch.py`.
 
-Past `campaign_memory_limit_gb` (48) the run, in the same process:
-
-1. takes a recovery save and waits until it is complete on disk (size stable, last line `checksum=`);
-2. kills only the hoi4.exe it recorded (`game_pid` in campaign_state.json; with no record it takes the
-   only running hoi4.exe, and with two it kills nothing and stops);
-3. relaunches `hoi4.exe -gdpr-compliant -debug_mode` through WMI (`Win32_Process.Create`), outside its
-   own process tree, and waits for the window;
-4. clicks Single Player, Load, the top save, Load, START (1920x1080 points scaled to the window), with
-   the game confirmed in front before EVERY click. When it is not, the window is brought forward by
-   `take_focus` in a fresh Python process, only after `campaign_take_focus_idle_seconds` (120) of no
-   keyboard or mouse input and through the input guard. If it is still not in front after
-   `campaign_restart_focus_wait_seconds`, the run stops resumably with the reason, the save's name
-   and the steps to finish by hand;
-5. marks the country and sets `human_ai` again (`begin`), resets the watchdog and plays on.
-
-Config (all in the profile): `campaign_on_memory` (`stop` default, `warn`, `restart`),
-`campaign_restart_max` (10), `campaign_restart_save_wait_seconds`, `..._window_wait_seconds`,
-`..._menu_settle_seconds`, `..._load_wait_seconds`, `..._focus_wait_seconds`. `game_dir` must hold
-hoi4.exe (campaign-check fails otherwise). Windows only.
-
-### Live check (not verifiable without the game)
-
-1. Profile with `"campaign_on_memory": "restart"`, `"campaign_memory_limit_gb": 8`, `game_dir` set.
-2. `hoi4-harness campaign-check --profile ...` shows the `restart` line.
-3. Start the campaign on a fresh load of a save; when hoi4.exe passes 8 GB the log shows
-   `restart: ...` lines for each step. Leave the keyboard alone: the first click waits for 120 s idle.
-4. Afterwards `game restarted from <save>` and `restart #1 done` appear, ai=1 on the next state line.
-5. If a menu click lands wrong (another resolution or UI scale), the points are in
-   `campaign/restart.py` `MENU_STEPS`; report which screen it stopped on.

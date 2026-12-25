@@ -1,0 +1,4 @@
+ideologies = {
+	national_socialism = { types = { hitlerism = { } } }
+	democratic = { types = { liberalism = { } } }
+}

@@ -82,8 +82,8 @@ def test_166_help_default_and_widget_kind_for_each_setting():
         assert spec.help.strip() and spec.group
     assert "pre-set" not in specs["campaign_memory_limit_gb"].help
     assert "private memory" in specs["campaign_memory_limit_gb"].help      # the #: comment
-    assert specs["campaign_take_focus_idle_seconds"].default == 120.0
-    assert specs["campaign_take_focus"].kind == sm.BOOL
+    assert specs["campaign_focus_wait_minutes"].default == 360.0
+    assert specs["campaign_choose_path"].kind == sm.BOOL
     assert specs["days_per_turn"].kind == sm.INT
     assert specs["clock_probe_seconds"].kind == sm.FLOAT
     assert specs["game_dir"].kind == sm.PATH
@@ -136,8 +136,8 @@ def test_166_a_bad_value_is_refused_naming_the_field():
     model = SettingsModel()
     with pytest.raises(ValueError, match="days_per_turn"):
         model.set_text("days_per_turn", "soon")
-    with pytest.raises(ValueError, match="campaign_take_focus"):
-        model.set_text("campaign_take_focus", "maybe")
+    with pytest.raises(ValueError, match="campaign_choose_path"):
+        model.set_text("campaign_choose_path", "maybe")
     with pytest.raises(ValueError, match="headless_reader"):
         model.set_text("headless_reader", "psychic")
     assert model.config.days_per_turn == 7
