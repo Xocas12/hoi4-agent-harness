@@ -28,12 +28,16 @@ Asking in the prompt was not enough, so the harness looks for the model (`src/ho
   about them: one post for up to 8 states, one per country (at most 3). The answers go into the
   prompt with their as-of ("What the game shows now for what the conversation names") and into the
   facts the line guards read.
-- Before each drafted line is sent (`responder._send_own`), a state or country the line names that
-  the turn had not looked at is looked at now, and a sentence about a state's control ("lost",
-  "gone", "fell"; "we hold", "still ours") is compared with the game. Either sends the line back to
-  the model once with the look (the send-back round the fact guard uses). On the final pass a
-  sentence the game contradicts is dropped. A country named as the holder of a state the turn
-  looked at counts as looked at.
+- Before each drafted line is sent (`responder._send_own`), a state the line names that the turn
+  had not looked at is looked at now. A sentence that claims something about this country's control
+  of a state now is compared with the game. Only first-person and plain forms count ("we lost X",
+  "X is gone", "X fell"; "we still hold X", "X is ours"); a condition, a plan, a question, a denial
+  or another country's action ("the soviets are holding minsk", "if we lose X", "X fell to us") is
+  no claim. A line whose claim the game contradicts, or whose claim is about a state looked at only
+  now, goes back to the model once with the look (the send-back round the fact guard uses); a mere
+  mention is looked at but not sent back. On the final pass a contradicted sentence is dropped. A
+  look that fails never stops the turn. The looks of a turn end with it, so a later plan job's lines
+  are not checked against them.
 - Each turn's looks are logged in the responder's output (`chat.out`):
   `responder GER: chat looks (0.61 s): states 206 (live, 0.27 s); SOV (live, 0.31 s)`, and as a
   `looks` row of the timeline with the seconds, the as-of and the misses.
@@ -89,7 +93,20 @@ enemies.
 
 The sight ops add, per country, one leaf for `states` (eight scope reads, no leaf per state), one
 for `front`, one for `map`, and for `country` one leaf per tag of the playset (439 on 1.20):
-SIZES_PLACEHOLDER
+about 65 KB a country, nearly all of it the country op's 439 leaves (each
+`<TAG> = { llmb_sc = yes }` behind its branch; the effects themselves are in the committed
+`llm_bridge_sight.txt`, read once). Measured with `test_349_mod_static`'s install on the 1.20 install
+(the six largest countries, GER against POL with the test's plan):
+
+| | GER | SOV | USA | FRA | ENG | CHI |
+|---|---|---|---|---|---|---|
+| origin/main (dc198e9) | 8.43 | 11.76 | 9.30 | 8.97 | 8.62 | 8.55 |
+| with the sight ops | 8.49 | 11.83 | 9.37 | 9.03 | 8.68 | 8.61 |
+
+MB. SOV stays under the 12 MB guard (`OP_FILE_BUDGET`) with 0.17 MB to spare; the scope arguments
+of #456 (#499) take ops 13 and 14 from one leaf per state to one, which frees about 4 MB when they
+are switched on. A first version with `llm_bridge_sight_head_c` and `country_exists` in every leaf
+was 0.10 MB a country.
 
 ## Coverage: every screen, its route, freshness and status
 

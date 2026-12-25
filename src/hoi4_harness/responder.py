@@ -1577,6 +1577,7 @@ class Responder:
             return self._turn(head, tail, senders, kind="reply", waking=waking, focus=focus)
         finally:
             self._in_chat, self._chat_senders = False, ()
+            self._turn_looks.now = None        # a later plan job's lines are not this turn's
 
     def _answer_first(self, waking) -> str:
         """The end of a chat or quick prompt (#363): the line to answer, quoted last, so the
@@ -1923,6 +1924,12 @@ class Responder:
         return looks.prompt()
 
     def speak_turn(self, reasons: list[str], notes=(), reserved=()) -> TurnResult | None:
+        try:
+            return self._speak_turn(reasons, notes, reserved)
+        finally:
+            self._turn_looks.now = None        # a later plan job's lines are not this turn's
+
+    def _speak_turn(self, reasons: list[str], notes=(), reserved=()) -> TurnResult | None:
         """Nobody wrote: the model may speak first, ask for a planning turn, or stay quiet. Runs
         on the speak session; never marks the chat read (a line that arrived meanwhile still wakes
         the chat turn). None when the initiative's message budget is spent.
@@ -2087,7 +2094,11 @@ class Responder:
                         continue
                 looks = getattr(self._turn_looks, "now", None)
                 if looks is not None:
-                    new, wrong = looks.check(text)
+                    try:
+                        new, wrong = looks.check(text)
+                    except Exception as exc:  # noqa: BLE001 - a look never stops a turn
+                        self._log(f"responder {self.tag}: line check failed: {type(exc).__name__}: {exc}")
+                        new, wrong = [], []
                     if (new or wrong) and not final:
                         voiced.append(Refused(to, text, prelook.note(new, wrong)))
                         self._log(f"responder {self.tag}: sent back (looked: {len(new)} new, "
@@ -2099,7 +2110,8 @@ class Responder:
                         if not text:
                             continue
                     if facts is not None:
-                        facts = facts + "\n" + looks.facts()
+                        extra = [line for line in looks.facts().splitlines() if line not in facts]
+                        facts = "\n".join([facts, *extra])
                 claims = chat_facts.unsupported(text, facts, self.tag) if facts is not None else []
                 # A yes to a question whose claim nothing shown backs (rehearsal 6, 12-19: "did
                 # the soviets just go into poland too?" - "yeah looks like it").

@@ -34,11 +34,19 @@ THREAD_LINES = 6
 #: State names shorter than this are not matched in free text (too many false hits).
 MIN_NAME = 4
 
-_LOSS = re.compile(r"\b(?:lost|lose|losing|gone|fell|fallen|falls|taken|overrun|captured|occupied|"
-                   r"under (?:their|enemy) control|in (?:their|enemy|soviet|german|allied) hands)\b", re.I)
-_HOLD = re.compile(r"\b(?:we hold|we still hold|still hold|holding|still ours|is ours|we have|we've got|"
-                   r"we took|we captured|we control|under our control|in our hands)\b", re.I)
-_NEG = re.compile(r"\b(?:not|n't|never|no longer|isn't|hasn't|haven't|wasn't)\b", re.I)
+#: A sentence that is not a claim about now: a condition, a plan or a guess ("if we lose X").
+_NOT_NOW = re.compile(r"\b(?:if|unless|when|whether|might|could|would|will|gonna|going to|may|"
+                      r"next|soon|plan|planning|want|hope|try|trying)\b|\?", re.I)
+_NEG = re.compile(r"\b(?:not|n't|never|no longer|isn't|hasn't|haven't|wasn't|nobody|no one)\b", re.I)
+#: Claims about OUR control of a named state, built around the name (``{n}``). Only first-person
+#: or plain "<state> is gone" forms: "the soviets lost vitebsk to us" or "the soviets are holding
+#: minsk" claim nothing about us (PR #496 review).
+_LOSS_FORMS = (r"\b(?:we|i)(?:'ve| have| just)? lost (?:\w+ ){{0,2}}{n}\b",
+               r"\blost (?:\w+ ){{0,1}}{n}\b(?! to us)",
+               r"\b{n}(?:'s| is| has| has been| got)? (?:gone|lost|fallen)\b",
+               r"\b{n} (?:fell|has fallen|is falling)\b(?! to us)")
+_HOLD_FORMS = (r"\b(?:we|i)(?: still)? (?:hold|control|own|have|took|captured|retook) (?:\w+ ){{0,2}}{n}\b",
+               r"\b{n}(?:'s| is)(?: still)? (?:ours|mine|in our hands|under our control)\b")
 _SENTENCE = re.compile(r"[^.!?\n]+[.!?]*")
 _STATE_ID = re.compile(r"\bstate\s+(\d{1,4})\b", re.I)
 _PROVINCE = re.compile(r"\bp(?:rovince)?\s?(\d{1,5})\b", re.I)
@@ -228,51 +236,56 @@ class TurnLooks:
 
     # -- a drafted line ---------------------------------------------------------------------------
 
-    def check(self, text: str) -> tuple[list[str], list[str]]:
-        """``(new, wrong)`` for one drafted line: the looks run now for what it names that this turn
-        had not looked at, and the sentences whose claim about a state's control the game
-        contradicts (each with the fact)."""
+    def check(self, text: str) -> tuple[list[str], list[tuple[str, str]]]:
+        """``(new, wrong)`` for one drafted line.
+
+        ``new``: what the line says about a state's control for a state this turn had not looked at,
+        looked at now (a mere mention is looked at too, for the contradiction check, but is not
+        sent back). ``wrong``: ``(sentence, fact)`` for each sentence whose first-person claim about
+        a state's control the game contradicts."""
         new: list[str] = []
-        named = states_in(text, self.index)
-        unseen = [s for s in named if s not in self.states]
+        claims = list(self._claims(text))
+        unseen = [sid for sid in states_in(text, self.index) if sid not in self.states]
         if unseen and self.sight is not None:
-            got = self.look_states(unseen)
-            new += [state_line(self.states[s], self.me) for s in got if s in self.states]
-        # A country named as the holder of a state this turn looked at is grounded by that look.
-        holders = {str(r.get(k)) for r in self.states.values() for k in ("controller", "owner")}
-        for tag in countries_in(text, self.me):
-            if tag in holders and not set(states_in(text, self.index)) - set(self.states):
+            self.look_states(unseen)
+            claimed = {sid for _s, sid, _k in claims}
+            new += [state_line(self.states[s], self.me) for s in unseen
+                    if s in self.states and s in claimed]
+        wrong: list[tuple[str, str]] = []
+        for sentence, sid, kind in claims:
+            row = self.states.get(sid)
+            if not row or not row.get("controller"):
                 continue
-            if tag not in self.countries and len(self.countries) < MAX_COUNTRIES + 2:
-                self.look_country(tag)
-                if self.countries.get(tag):
-                    new.append(country_line(self.countries[tag]))
-        wrong: list[str] = []
-        for sentence in _SENTENCE.findall(text or ""):
-            if _NEG.search(sentence):
-                continue
-            loss, hold = bool(_LOSS.search(sentence)), bool(_HOLD.search(sentence))
-            if loss == hold:
-                continue
-            for sid in states_in(sentence, self.index):
-                row = self.states.get(sid)
-                if not row or not row.get("controller"):
-                    continue
-                ours = row["controller"] == self.me
-                if loss and ours:
-                    wrong.append(f"\"{sentence.strip()}\": the game shows you control "
-                                 f"{row.get('name') or sid} now")
-                elif hold and not ours:
-                    wrong.append(f"\"{sentence.strip()}\": the game shows {row['controller']} controls "
-                                 f"{row.get('name') or sid} now")
+            ours = row["controller"] == self.me
+            name = row.get("name") or f"state {sid}"
+            if kind == "loss" and ours:
+                wrong.append((sentence, f"the game shows you control {name} now"))
+            elif kind == "hold" and not ours:
+                wrong.append((sentence, f"the game shows {row['controller']} controls {name} now"))
         return new, wrong
 
+    def _claims(self, text: str):
+        """``(sentence, state, "loss" | "hold")`` for each first-person claim about now."""
+        for raw in _SENTENCE.findall(text or ""):
+            sentence = raw.strip()
+            if not sentence or _NEG.search(sentence) or _NOT_NOW.search(sentence):
+                continue
+            for sid in states_in(sentence, self.index):
+                info = (getattr(self.index, "states", None) or {}).get(str(sid))
+                name = re.escape(str(getattr(info, "name", "") or f"state {sid}"))
+                low = sentence
+                loss = any(re.search(f.format(n=name), low, re.I) for f in _LOSS_FORMS)
+                hold = any(re.search(f.format(n=name), low, re.I) for f in _HOLD_FORMS)
+                if loss != hold:
+                    yield sentence, sid, "loss" if loss else "hold"
 
-def note(new: list[str], wrong: list[str]) -> str:
-    """The send-back reason for a line: the looks it needed, and what the game contradicts."""
+
+def note(new: list[str], wrong: list[tuple[str, str]]) -> str:
+    """The send-back reason for a line: what the game contradicts, and the looks its claims needed."""
     parts = []
     if wrong:
-        parts.append("the game contradicts this line: " + "; ".join(wrong)
+        parts.append("the game contradicts this line: "
+                     + "; ".join(f'"{sentence}": {fact}' for sentence, fact in wrong)
                      + ". Fix it to match the game")
     if new:
         parts.append("checked against the game now before sending: " + "; ".join(new)
@@ -280,7 +293,7 @@ def note(new: list[str], wrong: list[str]) -> str:
     return ". ".join(parts)
 
 
-def drop_wrong(text: str, wrong: list[str]) -> str:
-    """``text`` without the sentences ``wrong`` quotes ('' when nothing is left)."""
-    bad = {w.split('": ', 1)[0].lstrip('"') for w in wrong}
+def drop_wrong(text: str, wrong: list[tuple[str, str]]) -> str:
+    """``text`` without the sentences ``wrong`` names ('' when nothing is left)."""
+    bad = {sentence.strip() for sentence, _fact in wrong}
     return " ".join(s.strip() for s in _SENTENCE.findall(text or "") if s.strip() not in bad).strip()

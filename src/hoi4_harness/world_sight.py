@@ -530,6 +530,8 @@ class LiveSight:
         buildings = {k: _num(f.get(k)) for k in ("infra", "civ", "mil", "dock", "fort", "cfort", "air",
                                                  "aa", "radar", "hub", "rail", "port")}
         row["buildings"] = {k: v for k, v in buildings.items() if v}
+        row["buildings_note"] = ("levels above 0 only; fort, cfort, port, hub and rail are province "
+                                 "buildings read at state level (not yet checked live)")
         row["population_k"] = _num(f.get("pop_k"))
         res, comp = _num(f.get("res")), _num(f.get("comp"))
         if res is not None and res >= 0:
@@ -621,7 +623,10 @@ def for_responder(tag: str, delivery, index=None) -> LiveSight:
     def block(seq):
         session = delivery.session
         channel = getattr(session, "channels", {}).get(tag.upper()) if session is not None else None
-        return channel.sight(seq) if channel is not None else None
+        if channel is None:
+            return None
+        with session.lock:                  # the poll thread's _feed appends to the same deque
+            return channel.sight(seq)
 
     return LiveSight(tag, post, block, why_not=delivery.why_not_live, index=index,
                      intel=lambda: fog.intel_for(tag))

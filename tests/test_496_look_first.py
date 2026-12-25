@@ -78,8 +78,24 @@ def test_496_claims_are_read_from_the_sentence_that_makes_them():
     looks.states = {207: {"state": 207, "name": "Vitebsk", "controller": "GER"},
                     206: {"state": 206, "name": "Minsk", "controller": "SOV"}}
     assert looks.check("vitebsk is gone.")[1]
-    assert not looks.check("vitebsk is not lost.")[1]                   # a denial is no claim
+    assert looks.check("hmm, vitebsk's gone")[1]                       # the 12-25 "hessen's gone"
+    assert looks.check("we lost vitebsk last week.")[1]
     assert looks.check("we still hold minsk!")[1]
-    assert not looks.check("we still hold vitebsk. minsk fell.")[1]
-    assert prelook.drop_wrong("we lost vitebsk. the rest holds.",
-                              looks.check("we lost vitebsk. the rest holds.")[1]) == "the rest holds."
+    # true lines, and lines that claim nothing about our control now (PR #496 review)
+    for line in ("vitebsk is not lost.", "we still hold vitebsk. minsk fell.",
+                 "the soviets are holding minsk.", "the soviets lost vitebsk to us last month.",
+                 "vitebsk is occupied, resistance is climbing.", "we have 3 divs pushing on minsk.",
+                 "if we lose vitebsk the line goes.", "vitebsk fell to us in july.",
+                 "we took vitebsk, minsk is next.", "is vitebsk lost?"):
+        assert not looks.check(line)[1], line
+    wrong = looks.check("we lost vitebsk. the rest holds.")[1]
+    assert prelook.drop_wrong("we lost vitebsk. the rest holds.", wrong) == "the rest holds."
+
+
+def test_496_a_mere_mention_is_looked_at_but_not_sent_back(tmp_path):
+    g, s = make_game(tmp_path)
+    looks = prelook.TurnLooks(sight_for(g, s), "GER", index=Index())
+    new, wrong = looks.check("pushing past vitebsk now.")
+    assert (new, wrong) == ([], []) and 207 in looks.states             # looked, nothing to revise
+    new, wrong = looks.check("we lost minsk again.")
+    assert new and not wrong                                            # a claim: the model sees the look
