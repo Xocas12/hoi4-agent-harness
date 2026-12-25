@@ -1086,6 +1086,21 @@ class Desk:
             self._seq += 1
             self._queued[key] = self._seq
             self._queue.put(Question(PRIORITY[kind], self._seq, kind, key, prompt, handle, failed))
+        # The clock stops where the question arises, not when its turn comes (#481). A question
+        # the hourly budget keeps waiting does not hold the game meanwhile.
+        if self.clock_hold is not None and self._budget_ok():
+            self._early_hold(f"decision: {kind}")
+
+    def _early_hold(self, why: str | None) -> None:
+        """``why``: hold the clock early for a question; None: let an early hold go again."""
+        hold = self.clock_hold
+        try:
+            if why is not None:
+                hold.begin(why, early=True)
+            elif hasattr(hold, "drop_early"):
+                hold.drop_early()
+        except Exception as exc:  # noqa: BLE001 - the question is asked with or without the hold
+            self._log(f"decisions {self.tag}: early clock hold: {type(exc).__name__}: {exc}")
 
     def pending(self) -> list[str]:
         with self._lock:
@@ -1099,11 +1114,15 @@ class Desk:
     def step(self) -> bool:
         """Ask one question. False when none waits, or the hourly budget is spent."""
         if not self._budget_ok():
+            if self.clock_hold is not None:
+                self._early_hold(None)
             return False
         while True:
             try:
                 q: Question = self._queue.get_nowait()
             except queue.Empty:
+                if self.clock_hold is not None:
+                    self._early_hold(None)      # the question it was for was dropped
                 return False
             with self._lock:
                 if self._queued.get(q.key) != q.seq:
@@ -1126,6 +1145,9 @@ class Desk:
         try:
             return self._answer(q, prompt)
         finally:
+            if self.pending() and self._budget_ok():
+                # another question waits: the clock is kept for it, not let run in between
+                self._early_hold("decision: the next question")
             hold.end()
 
     def _answer(self, q: Question, prompt: str) -> bool:
