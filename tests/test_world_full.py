@@ -576,7 +576,8 @@ def test_supply_hubs_railways_trucks_and_divisions_short_of_supply(save, grid):
     supply = ask(world_of(save, grid), grid, "supply")
     assert supply["system"] == {"trucks": 12, "trucks_wanted": 30, "buffer": 1.5, "railways_lost_recent": 3,
                                 "trains_lost_recent": 1, "trucks_lost_attrition_recent": 4,
-                                "trucks_lost_killed_recent": 0}
+                                "trucks_lost_killed_recent": 0, "trains_in_stock": 0,
+                                "trains_by_type": {}}
     assert supply["hubs"] == [{"province": 6, "state": 11, "hub_level": 2}]
     assert supply["provinces_with_railway"] == 2 and supply["average_railway_level"] == 2.0
     assert supply["divisions"]["count"] == 3 and supply["divisions"]["average_supply_percent"] == 65
