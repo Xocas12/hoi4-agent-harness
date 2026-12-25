@@ -143,7 +143,7 @@ def test_state_and_div_lines_carry_exactly_these_fields():
                       # the top bar's tooltips (#453, parity wave 4d)
                       "ppg", "wsb", "wsc", "wsv", "mpdep_k", "dep_k",
                       # the top bar's free manpower (#517)
-                      "mpf_k", "mpf_over"]]
+                      "mpf_k", "mpf_over", "mpa_k", "mpm_k"]]
     div = log_fields(text(DIVISIONS), "div")
     assert div == [["tag", "state", "ctl", "own", "own_weak", "foe", "foe_weak", "owner", "core", "cont"]]
     # the war line is unchanged: no new numbers about other countries (fog)

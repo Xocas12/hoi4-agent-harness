@@ -681,7 +681,8 @@ def _read_states(state: GameState, owned, unknown: set[str]) -> None:
     ``manpower_pool.available`` (32,980 in the checked save, the top bar's
     "32.98K"); ``locked`` is population not yet recruitable. That sum is the POOL
     (#517): it equals the top bar only while nothing draws on it. Rehearsal 8's
-    1943-07-01 save summed 1.13M over GER's states while the bar read about 260k
+    1943-07-01 save summed 1,119,587 over the states GER owned (1,133,875 over
+    those it controlled, which is what the mod's mp_k matches) while the bar read about 260k
     three weeks later, garrisons and training having taken the rest."""
     if not isinstance(owned, dict) or not owned:
         return

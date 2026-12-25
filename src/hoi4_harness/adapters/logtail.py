@@ -229,6 +229,15 @@ def _manpower(state: GameState, fields: dict[str, str]) -> None:
         free = round(float(fields["mpf_k"]) * 1000)
     except (KeyError, ValueError):
         free = None
+    try:
+        training = float(fields.get("mpdep_k", "")) * 1000
+    except ValueError:
+        training = 0.0
+    if (free is not None and pool and abs(free - pool) <= 0.005 * pool and training > 0.02 * pool
+            and fields.get("mpf_over", "").strip() != "1"):
+        # has_manpower read the pool itself although divisions in training draw on it: the free
+        # figure is not what the top bar shows (#517 review). Say pool rather than claim the bar.
+        free = None
     if free is not None:
         state.manpower = free
         state.manpower_pool = pool
@@ -239,6 +248,8 @@ def _manpower(state: GameState, fields: dict[str, str]) -> None:
         state.manpower = pool
         state.manpower_pool = None
         state.manpower_source = "pool"
+        if "manpower" in state.unknown_fields:
+            state.unknown_fields.remove("manpower")
 
 def _event_text(event_kind: str, detail: str, fields: dict[str, str] | None = None) -> str:
     """What the brief says for an event.

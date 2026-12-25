@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from datetime import date as _date
 from pathlib import Path
 
-from . import war_ledger
+from . import manpower_words, war_ledger
 
 INDEX = "INDEX.md"
 CHANGES = "changes.md"
@@ -476,7 +476,9 @@ def now_section(c: Sources) -> Section:
             facts[label], tol[label] = round(value * 100), 3
     manpower = getattr(st, "manpower", None)
     if manpower:
-        facts["manpower"], tol["manpower"] = manpower, max(1000.0, manpower * 0.15)
+        # #517: named by what it is, so a switch from the pool to the free figure is not a "drop"
+        label = manpower_words.label(st)
+        facts[label], tol[label] = manpower, max(1000.0, manpower * 0.15)
     tension = getattr(getattr(st, "observed", None), "tension", None)
     if tension is not None:
         facts["world tension %"], tol["world tension %"] = round(tension * 100, 1), 2
@@ -1068,7 +1070,8 @@ def strength_section(c: Sources, about: dict[str, dict]) -> Section:
             row = [str(len(c.pic.own)),
                    "/".join(str(c.pic.industry.get(k, "?")) for k in ("civ", "mil", "dock")),
                    str(navy.get("ships", "?")), str(len(air.get("wings") or [])),
-                   str((econ.get("manpower") or {}).get("available", "?")),
+                   # #517: the save's own figure is the pool, not the top bar's free manpower
+                   f"pool {(econ.get('manpower') or {}).get('available', '?')}",
                    str((econ.get("fuel") or {}).get("stock", "?"))]
         else:
             navy = c.foreign_view("navy", tag) or {}

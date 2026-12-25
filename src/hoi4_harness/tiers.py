@@ -86,7 +86,8 @@ def top_bar(numbers) -> str:
         bits.append(f"war support {s}")
     free = getattr(n, "manpower_free_k", None)
     if free is not None:
-        bits.append(manpower_words.phrase(free * 1000, "free_over" if n.manpower_free_over else "free",
+        source = "free_over" if getattr(n, "manpower_free_over", False) else "free"
+        bits.append(manpower_words.phrase(free * 1000, source,
                                           n.manpower_k * 1000 if n.manpower_k is not None else None))
     elif n.manpower_k is not None:
         bits.append(manpower_words.phrase(n.manpower_k * 1000, "pool"))

@@ -658,6 +658,7 @@ class Perception:
                                          _iso(line_stamp or stamp or self._last_stamp))
                         if f.get("mpf_over") == "1":
                             f.pop("mpf_k", None)      # past 2,000k: the mod's number is a cap
+                            self.situation.numbers.pop("mpf_k", None)
                         for key, _label, _fmt in TRACKED:
                             try:
                                 self.situation.numbers[key] = float(f[key])

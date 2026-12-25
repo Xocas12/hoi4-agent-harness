@@ -46,6 +46,19 @@ def phrase(manpower: float | None, source: str = "", pool: float | None = None,
     return head + (f" ({'; '.join(notes)})" if notes else "")
 
 
+def label(state) -> str:
+    """The short name for ``state.manpower`` in a list of numbers: ``manpower (free, as on the
+    top bar)``, ``manpower (free, over the 2,000k the mod can read)``, ``manpower pool``."""
+    source = getattr(state, "manpower_source", "") or ""
+    if source == "free":
+        return f"manpower ({FREE})"
+    if source == "free_over":
+        return f"manpower ({FREE}, past the 2,000k the mod can read)"
+    if source == "pool":
+        return "manpower pool"
+    return "manpower"
+
+
 def of_state(state, extra: list[str] | None = None) -> str:
     """:func:`phrase` for a GameState (or anything with the same attributes)."""
     return phrase(getattr(state, "manpower", None), getattr(state, "manpower_source", "") or "",
