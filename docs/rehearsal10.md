@@ -526,7 +526,7 @@ hoi4-harness production-ledger --run C:/dev/hoi4-rehearse/rehearsal10/S1/run/ger
 
 **Grade.** The grader (`scripts/grade_run.py`) does not read the ledger yet. Grade by hand from the files above: pass when every clause holds, and say which clauses were not exercised (for example, the model set no threshold).
 
-## Shorter plan cycles (#595)
+### Shorter plan cycles (#595)
 
 Offline baseline (rehearsal 9, `python -m hoi4_harness.cycle_report
 C:/dev/hoi4-rehearse/rehearsal9/scored/run/ger/timeline.jsonl --chat-out .../chat.out`): 233 cycles;
