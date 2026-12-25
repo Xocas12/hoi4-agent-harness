@@ -162,6 +162,9 @@ HONEST = HARNESS_MARK + " no model answer in time. no harness facts on {what}."
 #: The honest answer to a line whose facts the previous honest line already gave (#482).
 HONEST_SAME = HARNESS_MARK + " no change since the previous status line."
 HONEST_PLAIN = HARNESS_MARK + " no model answer in time."
+#: The harness's line when the model's answer to the person was dropped because nothing the game
+#: showed backs what it said (the fact guard): the claim is not repeated, not even as a rumour.
+HONEST_UNSURE = HARNESS_MARK + " not sure right now."
 #: A line that asks about the war or the front without naming a country (#423).
 _WAR_ASK = re.compile(r"\b(?:war|front|fighting|offensive|push|line|campaign|how'?s it going)\b", re.I)
 #: Names for the war facts line when neither the person's words nor the game's names give one.
@@ -271,7 +274,8 @@ class TurnResult:
 UNSEEN_FACTS_RULE = (
     "State as a fact of this game only what the State of the war, the news, the situation, your "
     "folder or the chat shows. What you know from history is not this game: wars, alliances and "
-    "surrenders go differently here. If it is not shown, hedge or say you'd have to check. What "
+    "surrenders go differently here. If it is not shown, say you don't know or you'd have to "
+    "check; don't pass it on as something you heard. What "
     "you said earlier in the chat may be out of date: check it against the State of the war "
     "before you repeat it. What other countries did to each other (annexations, pacts, wars "
     "between them, faction joins, new governments) you know only from the State of the war (its "
@@ -1455,18 +1459,22 @@ class Responder:
                 hour, still = now, time.monotonic()
         return hour
 
-    def _hold_early(self, why: str) -> None:
+    def _hold_early(self, why: str) -> str | None:
         """The reason for a plan job was just seen: hold the clock now (#481), not when the job's
-        thread gets to it. The job's own begin takes this hold over."""
+        thread gets to it. The job's own begin takes this hold over. Returns game.log's newest
+        hour as it was before the pause was posted: the wake row's ``hour``, which a row written
+        after the game stood would give the hold's hour instead of the trigger's."""
         hold = self.clock_hold
+        seen = self._log_hour()
         if hold is None:
-            return
+            return seen
         if hold.mark_fn is None:
             hold.mark_fn = self.mark
         try:
             hold.begin(why[:160], early=True)
         except Exception as exc:  # noqa: BLE001 - the wake goes on without the hold
             self._log(f"responder {self.tag}: early clock hold: {type(exc).__name__}: {exc}")
+        return seen
 
     def mark(self, kind: str, **fields) -> None:
         """One wall-clock mark in ``<run_dir>/timeline.jsonl`` (never raises)."""
@@ -1977,19 +1985,25 @@ class Responder:
         return [m for m in asked if (tags := chat_facts.named_tags(m.text or "", self.tag))
                 and not named & set(tags)]
 
-    def _honest(self, line, n: int = 0) -> str:
+    def _honest(self, line, n: int = 0, unsure: bool = False) -> str:
         """The harness's status line for a line the model could not answer in time (#488: the
         harness speaking, marked as such, plain facts, no persona). A line about a war this
         country fights gets the game's facts on it (#423); any other gets the country's own
         figures, and names what it asked about when the harness has nothing on it. ``n`` is
-        kept for the callers."""
+        kept for the callers. ``unsure``: the model's answer was dropped by the fact guard, so the
+        line says the harness is not sure, not that no answer came."""
         del n
         text = getattr(line, "text", "") or ""
         facts = self._war_facts(text)
-        if facts:
-            return f"{HARNESS_MARK} no model answer in time. {facts}"
         tags = chat_facts.named_tags(text, self.tag)
         names = [w for w, ts in chat_facts.mentions(text) if any(t in tags for t in ts)]
+        if unsure:
+            what = " and ".join(dict.fromkeys(x.lower() for x in names[:2]))
+            head = HONEST_UNSURE[:-1] + (f" about {what}." if what else ".")
+            own = facts or self._own_facts(self._live_state())
+            return head + (f" {own}" if own else "")
+        if facts:
+            return f"{HARNESS_MARK} no model answer in time. {facts}"
         own = self._own_facts(self._live_state())
         head = (HONEST.format(what=" and ".join(dict.fromkeys(x.lower() for x in names[:2])))
                 if names else HONEST_PLAIN)
@@ -2457,8 +2471,10 @@ class Responder:
 
         ``facts`` (a chat, quick or speak turn: what its prompt showed): a line that says a
         country fell, annexed or joined a war with nothing in ``facts`` behind it (chat_facts.py)
-        is sent back once like a repeat; with ``final`` the clause is dropped, or the line hedged
-        when nothing else is left, so the reply still goes out.
+        is sent back once like a repeat; with ``final`` its sentences are dropped, and a line left
+        with nothing is not sent: false information is never passed on, not even as a rumour.
+        A chat turn whose every answer to the person was dropped so sends the harness's line
+        (``HONEST_UNSURE``) instead.
 
         ``reserved``: a speak turn on a key event about the person's country: one own line passes
         the initiative's gap and month budget and chat_policy's credits."""
@@ -2502,6 +2518,7 @@ class Responder:
                         text = prelook.drop_wrong(text, wrong)
                         self._log(f"responder {self.tag}: dropped what the game contradicts: {wrong}")
                         if not text:
+                            self._note_dropped(to)
                             continue
                     if facts is not None:
                         extra = [line for line in looks.facts().splitlines() if line not in facts]
@@ -2526,8 +2543,15 @@ class Responder:
                     self._log(f"responder {self.tag}: sent back (claims {claims}): {text[:160]}")
                     continue
                 if claims:
-                    text = chat_facts.drop_unsupported(text, facts, self.tag) or chat_facts.hedge(text)
-                    self._log(f"responder {self.tag}: cut or hedged what nothing shown backs {claims}")
+                    # The sentences with the claim go; a line left with nothing is not sent, not
+                    # sent as a rumour either ("not sure but i heard ..." still passed the claim
+                    # on). A question it leaves unanswered gets the harness's line (_turn).
+                    text = chat_facts.drop_unsupported(text, facts, self.tag)
+                    if not text:
+                        self._log(f"responder {self.tag}: dropped a line nothing shown backs {claims}")
+                        self._note_dropped(to)
+                        continue
+                    self._log(f"responder {self.tag}: cut what nothing shown backs {claims}")
                 # Faction membership and a faction's existence against the newest save's faction
                 # list and the log's joins (#550: "Britain's faction has been dissolved" went out
                 # with the Allies intact).
@@ -2543,6 +2567,7 @@ class Responder:
                     self._log(f"responder {self.tag}: cut what the faction list contradicts "
                               f"{[w[:2] for w in fwrong]}")
                     if not text:
+                        self._note_dropped(to)
                         continue
                 # Economy, fuel and state-control claims against the numbers and the map (#495):
                 # "my factories are doing nothing", "hessen's gone" with Hessen ours.
@@ -2560,6 +2585,7 @@ class Responder:
                     self._log(f"responder {self.tag}: cut what the numbers and map contradict "
                               f"{[w[:2] for w in wrong]}")
                     if not text:
+                        self._note_dropped(to)
                         continue
                 # A relative date that no longer fits the event's day (#493): said as the real gap.
                 if facts is not None:
@@ -2628,6 +2654,9 @@ class Responder:
         began = time.monotonic()
         start = began
         self._asked = self._asked_text(waking)
+        # Who a line the fact guards dropped whole was to, this turn (``_note_dropped``). Per
+        # thread: a speak turn's drop on its own thread is not this chat turn's.
+        self._turn_looks.dropped = []
         stamps = [m.ts for m in waking or () if m.frm == "person" and getattr(m, "ts", 0)]
         if stamps:
             start = began - min(REPLY_BOUND_S, max(0.0, time.time() - min(stamps)))
@@ -2714,7 +2743,16 @@ class Responder:
                 result.sent += sent
                 result.refused += refused
             self._answer_missed(head, waking, result, reply_ids, left)
+            if "person" in (getattr(self._turn_looks, "dropped", None) or ()):
+                # An answer to the person said only what the game does not back and was dropped,
+                # and the quick turns did not answer in its place: each line still owed (all of
+                # them when nothing went to the person, else the ones no sent line names) gets the
+                # harness's "not sure", with the game's own facts and never the claim.
+                owed_lines = self._missed(waking, result.sent)
+                if owed_lines:
+                    result.sent += self._send_honest(owed_lines, reply_ids, unsure=True)
         finally:
+            self._turn_looks.dropped = None
             try:
                 self.typing.clear(self.tag)
             except (OSError, TimeoutError):
@@ -2788,14 +2826,23 @@ class Responder:
         result.sent += sent
         result.refused += refused
 
-    def _send_honest(self, lines, reply_ids=None) -> list:
+    def _note_dropped(self, to: str) -> None:
+        """A fact guard dropped a whole line to ``to`` (inside a chat turn: ``_turn``)."""
+        from .chat import _norm
+
+        dropped = getattr(self._turn_looks, "dropped", None)
+        if dropped is not None:
+            dropped.append(_norm(to))
+
+    def _send_honest(self, lines, reply_ids=None, unsure: bool = False) -> list:
         """An honest short line to the person for each of ``lines`` (``_honest``), each one
         marked as the reply to its own line (rehearsal 8: both carried the newest owed line's id,
-        so the answer to #5 pointed at #6). ``reply_ids`` is not used for the marks."""
+        so the answer to #5 pointed at #6). ``reply_ids`` is not used for the marks. ``unsure``:
+        the model did answer, but the fact guard dropped it (``HONEST_UNSURE``)."""
         del reply_ids
         out = []
         for i, m in enumerate(lines or ()):
-            text = self._honest(m, i)
+            text = self._honest(m, i, unsure=unsure)
             sent, _refused = self._send_own([{"to": "person", "text": text}], ["person"], final=True,
                                             reply_ids={"person": m.id})
             if not sent:
@@ -2807,9 +2854,9 @@ class Responder:
                 # nearly the same as the line just sent (chat_policy's repeat check): say so
                 sent, _refused = self._send([{"to": "person", "text": HONEST_SAME}],
                                             self._now_date(), {"person": m.id})
+            why = "the model's answer was dropped" if unsure else "no model answer in time"
             for item in sent:
-                self._log(f"responder {self.tag}: answered honestly (no model answer in time): "
-                          f"{item.message.text}")
+                self._log(f"responder {self.tag}: answered honestly ({why}): {item.message.text}")
             out += sent
         return out
 
@@ -3506,16 +3553,18 @@ class Responder:
             # An urgent alert or a key event (#323) asks the tick for a turn to speak first.
             urgent = [a for a in woke if a.severity >= alerts_mod.URGENT or a.kind in KEY_ALERT_KINDS]
             self._urgent += urgent
+        seen_hour = None
         if woke:
             # The pause is posted here, where the trigger is first seen, before a mark is
             # written or the job's thread starts (#481).
-            self._hold_early("something happened in the game: " + "; ".join(a.text for a in woke[:2]))
+            seen_hour = self._hold_early("something happened in the game: "
+                                         + "; ".join(a.text for a in woke[:2]))
         if alerts:
             self.mark("alerts", idents=[a.ident for a in alerts][:20], fast=True)
         for a in notes:
             self._push(f"{self.tag}: {a.text}", a.kind, "info", "spectate")
         if woke:
-            self.mark("wake", idents=[a.ident for a in woke][:20], fast=True)
+            self.mark("wake", idents=[a.ident for a in woke][:20], fast=True, hour=seen_hour)
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,
                            "urgent" if a.severity >= alerts_mod.URGENT else "warn", "spectate")
@@ -3671,12 +3720,14 @@ class Responder:
                              and not any(a is w for w in woke)])
             fast_urgent, self._urgent = self._urgent, []
         out["woke"] = woke
+        seen_hour = None
         if woke:
-            self._hold_early("something happened in the game: " + "; ".join(a.text for a in woke[:2]))
+            seen_hour = self._hold_early("something happened in the game: "
+                                         + "; ".join(a.text for a in woke[:2]))
         if found:
             self.mark("alerts", idents=[a.ident for a in found][:20])
         if woke:
-            self.mark("wake", idents=[a.ident for a in woke][:20])
+            self.mark("wake", idents=[a.ident for a in woke][:20], hour=seen_hour)
         self.probe_ops()
         try:
             self.front_probe()

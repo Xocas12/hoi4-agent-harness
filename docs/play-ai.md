@@ -149,8 +149,18 @@ Two things are outside that clause, and the rows show both:
   is then running at speed 1 so the mod can take those orders, one an hour. It stays at speed 1
   until they are in and is paused again without going back to its own speed in between; in
   rehearsal 9 it ran at full speed there, 413 ms at the median.
-- The hours a live look costs under the hold (`step: peek`, below).
+- The hours a live look costs under the hold (a peek: #545).
 
+A pause whose acknowledgement does not come in time (frames stalled for longer than the 5 s the
+clock waits) is not known to have stopped a running game: the game may have been paused by its own
+load. Until the late acknowledgement is in, the hold folder's record says only that a post is
+pending; nobody resumes on it and no new hold begins over it. The process that posted settles it
+on its next hold or sweep: the post paused the game (the record becomes an ordinary one, with the
+speed to put back) or it did not (the record goes, and the game's own pause is left alone).
+
+Every hold row names its hold (`hold: ger-plan`, `ger-desk`), and a hold that could not be taken
+is a row too (`step: refused`, with the reason and the milliseconds it took to fail). The `wake`
+row's `hour` is read before the pause is posted, so it is the trigger's hour and not the hold's.
 `plan_start` and `decided` carry `hour`, the newest hour stamp in `game.log` once the log stands
 still, so the two can be compared: in rehearsal 9 their `date` came from the last tick and
 differed in 122 of 233 cycles while the game had not moved. A `begin` row carries `early`,

@@ -297,8 +297,67 @@ def check_special_projects(text: str, table: dict[str, dict[str, list[str]]] | N
         for key, value, _l in body:
             if key == "ai_will_do" and isinstance(value, list):
                 _weight_walk(value, [AI_WILL_DO_ROOT, None], AI_WILL_DO_NAMED, table, found)
+            elif key == "unique_prototype_rewards" and isinstance(value, list):
+                for _r, reward, _rl in value:
+                    if isinstance(reward, list):
+                        found += _reward_walk(reward, table)
+        if any(k in ("option", "weight", "threshold") for k, _v, _l in body):
+            found += _reward_walk(body, table)          # a generic reward file's reward
     found += check_option_keys(text)
     return sorted(found, key=lambda f: f.line)
+
+
+#: A prototype reward's ``weight``: ROOT (and THIS) the project, FROM the country
+#: (prototype_rewards/documentation.md; 1.20's generic_nuclear_prototype_rewards.txt weighs
+#: ``FROM = { NOT = { has_government = fascism } }``). An option's ``country_effects``: the country,
+#: FROM the project (the same file: ``FROM = { add_project_progress_ratio = ... }``) (#554).
+REWARD_WEIGHT_ROOT, REWARD_WEIGHT_NAMED = SPECIAL_PROJECT, {"FROM": "COUNTRY"}
+COUNTRY_EFFECTS_ROOT, COUNTRY_EFFECTS_NAMED = "COUNTRY", {"FROM": SPECIAL_PROJECT}
+
+
+def _reward_walk(body, table) -> list[Finding]:
+    """One reward's weight triggers and its options' country_effects, in their scopes."""
+    found: list[Finding] = []
+    for key, value, _l in body:
+        if key == "weight" and isinstance(value, list):
+            _weight_walk(value, [REWARD_WEIGHT_ROOT], REWARD_WEIGHT_NAMED, table, found)
+        elif key == "option" and isinstance(value, list):
+            for ok, ov, _ol in value:
+                if ok == "iteration_output" and isinstance(ov, list):
+                    for ck, cv, _cl in ov:
+                        if ck == "country_effects" and isinstance(cv, list):
+                            found += _walk_effects(cv, [COUNTRY_EFFECTS_ROOT], COUNTRY_EFFECTS_NAMED,
+                                                   table)
+    return found
+
+
+def _walk_effects(entries, stack: list, named: dict[str, str], table) -> list[Finding]:
+    """Effects (and the triggers of their limits) in ``stack``'s scope, ``named`` fixing words."""
+    found: list[Finding] = []
+
+    def walk(entries, stack: list, ctx: str) -> None:
+        scope = stack[-1]
+        for key, value, line in entries:
+            if key is None:
+                continue
+            supported = table.get(ctx, {}).get(key)
+            if supported and scope is not None and scope not in supported:
+                found.append(Finding(line, ctx, key, scope, tuple(supported)))
+            if not isinstance(value, list):
+                continue
+            if key in _WEIGHTED:
+                for _w, block, _l in value:
+                    if isinstance(block, list):
+                        walk(block, stack, ctx)
+                continue
+            changes, _new, inner = _opens(key, stack, named)
+            if changes:
+                walk(value, inner, ctx)
+            elif key in _KEEP:
+                walk(value, stack, _KEEP[key] or ctx)
+
+    walk(entries, stack, "effect")
+    return found
 
 
 def check_option_keys(text: str) -> list[Finding]:

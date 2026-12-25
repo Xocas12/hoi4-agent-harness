@@ -77,8 +77,10 @@ Assumptions a live run should settle:
 - A focus or event option with no weight block weighs 1. This is inferred from the install's
   special-project documentation, not stated for focuses or events (#451,
   [steer-patch.md](steer-patch.md), live test 8).
-- `prefer_prototype_option` steers nothing in 1.20: an option takes no AI weight, and the
-  `ai_chance` key the patch wrote was "Unexpected token" at load (#547). The order records the pick.
+- `prefer_prototype_option` splits each choice reward into one copy per option, gated by weight on
+  the pick (#554); an option takes no AI weight in 1.20 (#547). That the picked option is the one
+  taken (the history line `option=<token>` under `prototype_reward=<reward>__llmb<k>`) is not yet
+  seen in a game.
 - `prefer_special_project` gates each project's `ai_will_do` on `ROOT` (the country), not `FROM`,
   which the game reads as the project there despite the documentation (#547). That a flagged
   project then starts next is checked in the rig, not yet seen.

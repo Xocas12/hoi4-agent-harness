@@ -224,15 +224,20 @@ def test_419_the_tables_come_from_the_bound_playset(bound):
     assert tables["projects_raids.prefer_special_project.project"] == (
         "sp_test_done", "sp_test_rocket", "sp_test_tank")
     options = dict(ops["prefer_prototype_option"].tables)["projects_raids.prefer_prototype_option.option"]
-    # the choices only: a reward with one option is not a choice
-    assert options == ("sp_generic_choice_fire", "sp_generic_choice_keep",
+    # the choices only: a reward with one option is not a choice; each option bare and as
+    # reward:option (#554: two rewards can share an option token)
+    assert options == ("sp_generic_choice:sp_generic_choice_fire", "sp_generic_choice:sp_generic_choice_keep",
+                       "sp_generic_choice_fire", "sp_generic_choice_keep",
+                       "sp_test_tank_choice:sp_test_tank_choice_fast",
+                       "sp_test_tank_choice:sp_test_tank_choice_heavy",
                        "sp_test_tank_choice_fast", "sp_test_tank_choice_heavy")
     assert projects_raids.option_choices(bound)["sp_test_tank_choice_fast"] == \
         ("sp_test_tank_choice", "sp_test_tank")
     # the pick file is written from the same lists, so its rows are the tables'
     picks = projects_raids.live_mod_files(bound, "GER")[projects_raids.PICK_FILE]
     assert "set_country_flag = llmb_sp_sp_test_tank " in _pick(picks, projects_raids.PICK_PREFER, 3)
-    assert _pick(picks, projects_raids.PICK_OPTION, 4) == "set_variable = { llmb_po_sp_test_tank_choice = 2 }"
+    assert _pick(picks, projects_raids.PICK_OPTION, 8) == "set_variable = { llmb_po_sp_test_tank_choice = 2 }"
+    assert _pick(picks, projects_raids.PICK_OPTION, 6) == "set_variable = { llmb_po_sp_test_tank_choice = 2 }"
 
 
 def test_419_unbound_tables_are_the_1_20_lists():
@@ -412,17 +417,20 @@ def test_419_the_generated_script_is_documented_1_20_script(bound):
         assert word not in extra[0][1]
 
 
-def test_419_the_patch_gates_each_project_and_leaves_options_alone(bound):
+def test_419_the_patch_gates_each_project_and_splits_choices_not_options(bound):
     # #547: 1.20 rejects an option weight ("Unexpected token: ai_chance", 144 times in rehearsals
-    # 8 and 9), so no option is weighted and no reward file is written; the project gate is on
-    # ROOT, the country (FROM is the project in ai_will_do).
+    # 8 and 9), so no option is weighted; the project gate is on ROOT, the country (FROM is the
+    # project in ai_will_do). #554: a choice reward is split into one copy per option, and only
+    # the reward file that holds a choice is written.
     files = projects_raids.project_files(bound, "GER")
     text = files["common/special_projects/projects/test_projects.txt"]
-    assert "llmb_po_" not in text
     assert "ai_chance = { base = 5 }" in text                        # the playset's own text stays
+    assert text.count("ai_chance") == 2                              # R and the copy of its option 1
     assert "ROOT = { has_country_flag = llmb_sp_sp_test_rocket }" in text
     assert "FROM = { has_country_flag" not in text
-    assert not any(k.startswith("common/special_projects/prototype_rewards/") for k in files)
+    assert "sp_test_tank_choice__llmb2" in text and "sp_test_tank_single__llmb" not in text
+    assert [k for k in files if k.startswith("common/special_projects/prototype_rewards/")] == [
+        "common/special_projects/prototype_rewards/generic_choice.txt"]
     # the plan installs the same files for either kind
     plan = {"rules": [{"do": [{"name": "prefer_prototype_option",
                                "arguments": {"option": "sp_test_tank_choice_fast"}}]}]}
@@ -461,7 +469,7 @@ def test_419_the_projects_screen_shows_scientists_iteration_and_open_choices(pla
         "options": [{"option": "sp_test_tank_choice_fast", "name": "Fast gearbox"},
                     {"option": "sp_test_tank_choice_heavy", "name": "sp_test_tank_choice_heavy"}]}]
     assert set(out["orders"]) >= {"prefer_special_project", "prefer_prototype_option"}
-    assert out["orders"]["prefer_prototype_option"].startswith("not steered")      # #547
+    assert out["orders"]["prefer_prototype_option"].startswith("exact once the reward rolls")  # #554
     one = projects_raids.special_projects_view(ctx, "sp_test_tank")
     assert one["prototype_choices"][0]["reward"] == "sp_test_tank_choice" and "choices" not in one
 

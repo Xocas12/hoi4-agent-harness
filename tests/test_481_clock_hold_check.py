@@ -82,3 +82,66 @@ def test_481_check_negative_a_look_that_failed_silently_fails(tmp_path, capsys):
     saved = {"what": "states 83", "live": False, "s": 0.0, "as_of": "the save of 1939-09-01 (not live)"}
     assert check.main([*session(tmp_path, look=saved), "--min-live", "0"]) == 0     # said so: allowed
     assert check.main([*session(tmp_path, look=saved), "--min-live", "0.9"]) == 1   # but not live
+
+
+def test_481_check_negative_a_limit_with_nothing_to_check_is_not_met(tmp_path, capsys):
+    """Review: an empty session passed every limit."""
+    (tmp_path / "timeline.jsonl").write_text(json.dumps({"ts": T0, "kind": "alerts"}) + "\n")
+    (tmp_path / "game.log").write_text("[14:00:00][1939.09.09.17]: nothing\n")
+    argv = [str(tmp_path / "timeline.jsonl"), str(tmp_path / "game.log")]
+    assert check.main([*argv, "--max-lag", "1"]) == 1
+    assert check.main([*argv, "--max-post-ms", "150"]) == 1
+    assert check.main([*argv, "--min-live", "0.5"]) == 1
+    assert "no fresh hold" in capsys.readouterr().out
+    assert check.main(argv) == 0                                   # no limit asked: a report only
+
+
+def test_481_check_a_hold_that_was_refused_counts_with_the_time_it_took(tmp_path, capsys):
+    argv = session(tmp_path)
+    with open(argv[0], "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"ts": T0 + 50, "kind": "clock_hold", "step": "refused", "early": True,
+                             "ms": 5012, "why": "the game did not acknowledge the command"}) + "\n")
+    assert check.main([*argv, "--max-post-ms", "150"]) == 1
+    out = capsys.readouterr().out
+    assert "refused after 5012 ms" in out and "acknowledged 5012 ms after the trigger" in out
+
+
+def test_481_check_the_desks_carry_does_not_hide_a_plan_cycles_landing(tmp_path, capsys):
+    """Review: a desk hold's carry row marked the next plan cycle as kept, and its late landing
+    dropped out of --max-lag; a desk end closed the plan hold's stretch."""
+    argv = session(tmp_path, hold_hour="1939.09.10.04", decided_hour="1939.09.10.04")
+    rows = [json.loads(line) for line in open(argv[0], encoding="utf-8")]
+    for row in rows:
+        if row["kind"] == "clock_hold":
+            row["hold"] = "ger-plan"
+    desk = [{"ts": T0 + 0.5, "kind": "clock_hold", "step": "carry", "hold": "ger-desk"},
+            {"ts": T0 + 2.0, "kind": "clock_hold", "step": "end", "hold": "ger-desk"}]
+    look = {"ts": T0 + 5, "kind": "looks", "role": "chat", "looks": [LIVE]}
+    rows = sorted(rows + desk + [look], key=lambda r: r["ts"])
+    Path(argv[0]).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    assert check.main([*argv, "--max-lag", "1"]) == 1
+    out = capsys.readouterr().out
+    assert "landed 10 game hours after its trigger" in out
+    assert "looks under a hold: 1, live 1" in out                  # the plan hold was still on
+
+
+def test_481_check_a_session_over_midnight_takes_the_line_before_the_wake(tmp_path, capsys):
+    """Review: with the same state changing hands again after midnight, the later line was taken
+    and a 10 hour landing read as minus 98."""
+    late = time.mktime((2026, 12, 25, 23, 59, 58, 0, 0, -1))
+    (tmp_path / "game.log").write_text(
+        "[23:59:50][1939.09.09.17]: nothing\n"
+        "[23:59:59][1939.09.09.18]: LLMB|v5|ctl|state=83|to=GER|from=POL\n"
+        "[00:00:20][1939.09.14.06]: LLMB|v5|ctl|state=83|to=GER|from=POL\n", encoding="utf-8")
+    rows = [
+        {"ts": late + 2.0, "kind": "clock_hold", "step": "begin", "early": True, "pre_ms": 9,
+         "post_ms": 60, "held_ms": 120, "hour": "1939.09.10.04"},
+        {"ts": late + 2.1, "kind": "wake", "idents": ["ctl|POL|GER|83"], "hour": "1939.09.10.03"},
+        {"ts": late + 2.2, "kind": "plan_start", "hour": "1939.09.10.04"},
+        {"ts": late + 8.0, "kind": "decided", "hour": "1939.09.10.04", "seconds": 6},
+        {"ts": late + 9.0, "kind": "clock_hold", "step": "end"},
+    ]
+    (tmp_path / "timeline.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    argv = [str(tmp_path / "timeline.jsonl"), str(tmp_path / "game.log")]
+    assert check.main([*argv, "--max-lag", "1"]) == 1
+    assert "landed 10 game hours after its trigger" in capsys.readouterr().out

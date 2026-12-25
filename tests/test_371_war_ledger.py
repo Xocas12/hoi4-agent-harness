@@ -178,7 +178,7 @@ def test_371_system_prompts_carry_the_unseen_facts_rule(tmp_path, monkeypatch):
     for role in ("chat", "quick", "speak", "plan"):
         text = r.system_text(role)
         assert "What you know from history is not this game" in text, role
-        assert "If it is not shown, hedge or say you'd have to check" in text, role
+        assert "If it is not shown, say you don't know or you'd have to check" in text, role
         assert "may be out of date: check it against the State of the war" in text, role
 
 
