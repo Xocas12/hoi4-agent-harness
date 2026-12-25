@@ -1170,6 +1170,11 @@ class WorldWatch:
 
     # -- the screens ---------------------------------------------------------------------------
 
+    def focus_state(self) -> tuple[list[str], str | None]:
+        """``(completed focuses, current focus)`` of the watched country, from the newest save."""
+        with self._lock:
+            return list(self._completed), self._current
+
     def query(self, view: str, ident: str | None) -> dict:
         """One screen, from the cache when it was rendered for this save already."""
         name_ = (view or "").lower()

@@ -272,10 +272,13 @@ def steer_tree(tag: str) -> str:
     leaves, past the 12 MB budget once main grew."""
     props = list(STEER_SCHEMA["properties"])
     a_slot, n_slot = props.index("action"), props.index("answer")
+    # The marker is in each branch, after the variable is set: ran_body acks ok=1 there, so a post
+    # whose action number matches no branch acks ok=2, not ok=1 for a steer never stored (#418).
+    mark = marker("diplomacy_steer", {"me": tag})
     branches = [(_cell_is(tag, a_slot, i),
-                 f"set_variable = {{ {var(tag, action)} = {tag}.llmb_mb_a{n_slot} }}")
+                 f"set_variable = {{ {var(tag, action)} = {tag}.llmb_mb_a{n_slot} }} {mark}")
                 for i, action in enumerate(STEER_ACTIONS, start=1)]
-    return f"{_chain(branches)} {marker('diplomacy_steer', {'me': tag})}"
+    return _chain(branches)
 
 
 def index_text() -> str:

@@ -258,18 +258,6 @@ def test_388_east_coming_into_focus_two_days_after_the_declaration_goes_back(tmp
         "britain's tied down and the east is a grind already. lots left to do."]
 
 
-def test_388_a_next_target_where_the_person_reads_goes_back_once_and_a_resent_bluff_passes(
-        tmp_path, monkeypatch):
-    def chat(text, session, **_):
-        return {"messages": [{"to": "global", "text": EAST_IN_FOCUS}], "wants_plan_change": False}
-
-    _w, r, _p = _ger_seen(tmp_path, monkeypatch, chat, "1941-04-24")
-    result = r.speak_turn(["a regular look"])
-    assert len(r.speak_session.prompts) == 2
-    assert "names your next operation where the person" in r.speak_session.prompts[1]
-    assert [s.message.text for s in result.sent] == [EAST_IN_FOCUS]     # sent again: a bluff
-
-
 def test_388_a_next_target_to_a_line_the_person_cannot_read_is_not_held(tmp_path, monkeypatch):
     def chat(text, session, **_):
         return {"messages": [{"to": "ITA", "text": EAST_IN_FOCUS}], "wants_plan_change": False}
@@ -277,19 +265,6 @@ def test_388_a_next_target_to_a_line_the_person_cannot_read_is_not_held(tmp_path
     _w, r, _p = _ger_seen(tmp_path, monkeypatch, chat, "1941-04-24")
     result = r.speak_turn(["a regular look"])
     assert len(r.speak_session.prompts) == 1 and len(result.sent) == 1
-
-
-def test_388_speak_and_plan_prompts_forbid_naming_the_next_operation_with_no_enemy_person(
-        tmp_path, monkeypatch):
-    _w, r, _p = _ger_seen(tmp_path, monkeypatch, _quiet, "1940-06-05", "NORTH")
-    speak = r.speak_prompt(["a regular look"])
-    assert "aim the line at them" not in speak            # HAI is not at war with GER
-    rule = ("Never name your own next operation or target, unless as a deliberate bluff, in a line "
-            "the person or an enemy can read: global (everyone), the person and any channel they are in")
-    assert rule in speak
-    r.queue_plan("something happened in the game: war: GER declared war on DEN")
-    r.run_pending_job()
-    assert rule in r.plan_session.prompts[-1]
 
 
 def test_388_prompts_list_the_plan_steps_already_done(tmp_path, monkeypatch):

@@ -229,20 +229,6 @@ def test_371_no_speak_turn_before_perception_has_dated_the_game(tmp_path, monkey
 # --- (5) the person's relation and a line aimed at an enemy ---------------------------------------
 
 
-def test_371_speak_marks_an_enemy_person_and_asks_for_a_line_aimed_at_them(tmp_path, monkeypatch):
-    from test_baked_chat import News, World
-
-    w = World(tmp_path, monkeypatch, person="POL", llm=())
-    p = P.Perception(None, "GER")
-    r = w.responder("GER", _quiet, news=News(), perception=p)
-    p.set_interest(r.interest)
-    p.feed(_lines("1939-10-18"))
-    prompt = r.speak_prompt(["a regular look"])
-    assert "person (they play POL, at war with you since 1939-08-31)" in prompt
-    assert "aim the line at them (a demand, a threat or an offer" in prompt
-    assert "Never name your own next operation or target, unless as a deliberate bluff" in prompt
-
-
 def test_371_speak_marks_a_person_at_peace_and_asks_for_no_threat(tmp_path, monkeypatch):
     _w, r, _p = _world(tmp_path, monkeypatch, _quiet, person="HAI")
     prompt = r.speak_prompt(["a regular look"])

@@ -141,15 +141,14 @@ def ger_lines(w):
     return [m for m in w.log.messages() if m.frm == "GER"]
 
 
-def test_338_no_holding_stub_or_order_status_reaches_the_person(tmp_path, monkeypatch):
+def test_338_the_models_own_holding_line_goes_out_as_written_since_467(tmp_path, monkeypatch):
+    # #338 refused the stub and the order status as "not a player's words"; since #467 how the
+    # country talks is its own call, so what it wrote goes out (tidied, cut to the chat's length).
     w, ger, *_rest, logged, _ = replay(tmp_path, monkeypatch)
     lines = ger_lines(w)
     assert lines, "GER said nothing"
-    for m in lines:
-        for pattern in BAD:
-            assert not re.search(pattern, m.text, re.I), (pattern, m.text)
-    # ... the status went to the harness log instead
-    assert any("plan job" in line and "ger_poland_push" in line for line in logged)
+    assert any(m.text == STUB for m in lines)
+    assert not any("reads like a bot" in line for line in logged)
 
 
 def test_338_a_line_is_never_cut_inside_a_word_and_never_repeats_a_sentence(tmp_path, monkeypatch):
@@ -157,7 +156,8 @@ def test_338_a_line_is_never_cut_inside_a_word_and_never_repeats_a_sentence(tmp_
     for m in ger_lines(w):
         assert len(m.text) <= getattr(R, "PLAYER_MAX_CHARS", 600), len(m.text)
         body = m.text[:-len(ELLIPSIS)] if m.text.endswith(ELLIPSIS) else m.text
-        source = next((a for a in answers if body.split(". ")[-1][:40] in a), None)
+        source = next((a for a in [*answers, STUB, STATUS * 3] if body.split(". ")[-1][:40] in a),
+                      None)
         assert source is not None, m.text
         # The last word is whole: the line ends on a sentence end, or where the source has a space.
         tail = body.split()[-1]

@@ -120,8 +120,11 @@ def test_327_make_plan_sends_the_1939_state_list(tmp_path):
     client = Client()
     channel = SimpleNamespace(config=CHANNEL.config, index=_index(tmp_path))
     baked.make_plan(client, channel, "GER", "POL", start="1939")
-    assert client.systems and all("4 " in s.split("States GER owns at the start")[1].split("\n")[1]
-                                  for s in client.systems)
+    # The plan call carries the reference sheet; the goal-setting call before it (#467) reads
+    # the focus tree in its request instead.
+    sheets = [s for s in client.systems if "States GER owns at the start" in s]
+    assert sheets and all("4 " in s.split("States GER owns at the start")[1].split("\n")[1]
+                          for s in sheets)
 
 
 def test_327_a_plan_saved_for_another_start_is_not_kept(tmp_path, monkeypatch):

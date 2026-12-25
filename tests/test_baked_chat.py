@@ -104,7 +104,7 @@ def test_a_direct_line_from_another_llm_is_answered_to_it_and_names_it(tmp_path,
     prompt = sov.chat_session.prompts[0]
     assert "GER (an LLM-played country) wrote to you: Where do you stand on Poland?" in prompt
     assert w.lines()[-1] == ("SOV", "GER", "We hold the line in Poland.")
-    assert "a person plays ENG" in sov.chat_session.system and "GER" in sov.chat_session.system
+    assert "A person plays ENG" in sov.chat_session.system and "GER" in sov.chat_session.system
     assert "never with a leading slash" in sov.chat_session.system
     assert sov.tick()["chat"] is None                  # answered: nothing wakes it again
 

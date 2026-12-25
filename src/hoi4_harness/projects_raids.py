@@ -855,7 +855,8 @@ def project_files(index, tag: str) -> dict[str, str]:
              "Steered: start this special project next: the AI starts it in the next free "
              "facility of its specialisation, with the scientist it picks, paying the prototype "
              "time and resources the game charges (the project must be available to you: parents "
-             "done, DLC, conditions). clear: true drops it. Project ids are in the "
+             "done, DLC, conditions). A project already completed or under way cannot be started "
+             "again: the order is refused. clear: true drops it. Project ids are in the "
              "special_projects view.",
              {"type": "object", "properties": {"project": {"type": "string"},
                                                "clear": {"type": "boolean"}},
@@ -870,7 +871,8 @@ def prefer_special_project(args: dict, tag: str, index) -> list[str]:
             raise hooks.OrderError(f"there is no special project {project} in this playset")
     if _yes(args.get("clear")):
         return [f"clr_country_flag = {PROJECT_FLAG}{project}"]
-    return [f"set_country_flag = {PROJECT_FLAG}{project}"]
+    # as the live pick: a project already completed or running is not steered (#419)
+    return [f"if = {{ limit = {{ {startable(project)} }} set_country_flag = {PROJECT_FLAG}{project} }}"]
 
 
 @hooks.order("prefer_prototype_option",
@@ -1017,6 +1019,16 @@ PICK_PREFER = "llm_bridge_sp_pick_prefer"
 PICK_CLEAR = "llm_bridge_sp_pick_clear"
 PICK_OPTION = "llm_bridge_po_pick"
 PICK_RAID = "llm_bridge_raid_pick"
+#: The mailbox answers (mb_ops.OK_RAN / OK_GUARD), written by the prefer pick itself.
+OK_DONE, OK_REFUSED = 1, 2
+
+
+def startable(project: str) -> str:
+    """Triggers (country scope): ``project`` is neither completed nor being researched now
+    (is_special_project_completed, is_special_project_being_researched:
+    triggers_documentation.md, 1.20). A facility can only start a project that passes both."""
+    return (f"NOT = {{ is_special_project_completed = sp:{project} }} "
+            f"NOT = {{ is_special_project_being_researched = sp:{project} }}")
 
 
 def pick_text(projects, choices: dict[str, list[str]], targets=()) -> str:
@@ -1034,7 +1046,18 @@ def pick_text(projects, choices: dict[str, list[str]], targets=()) -> str:
         out.extend(["}", ""])
 
     rows = list(enumerate(sorted(projects), 1))
-    chain(PICK_PREFER, [(r, f"set_country_flag = {PROJECT_FLAG}{p}") for r, p in rows])
+    # The prefer pick answers the mailbox itself (#419, rehearsal 8): ok=2 unless the project can
+    # still be started, then 1 after its flag is set. The leaf's own ok=1 (mb_ops.ran_body) comes
+    # before this call, so without it a project already completed (GER's flamethrower tank, done
+    # in 1939) acked ok=1 for a steer no facility can act on.
+    out.append(f"{PICK_PREFER} = {{")
+    out.append(f"\tset_variable = {{ llmb_mb_ok = {OK_REFUSED} }}")
+    for i, (row, p) in enumerate(rows):
+        word = "if" if i == 0 else "else_if"
+        out.append(f"\t{word} = {{ limit = {{ check_variable = {{ llmb_mb_a0 = {row} }} }} "
+                   f"if = {{ limit = {{ {startable(p)} }} set_country_flag = {PROJECT_FLAG}{p} "
+                   f"set_variable = {{ llmb_mb_ok = {OK_DONE} }} }} }}")
+    out.extend(["}", ""])
     chain(PICK_CLEAR, [(r, f"clr_country_flag = {PROJECT_FLAG}{p}") for r, p in rows])
     from .modgen import DEFAULT_TAGS
 
