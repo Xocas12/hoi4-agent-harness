@@ -48,8 +48,9 @@ retired with #568; this replaces it for the play-ai path.
 Metrics: owned and controlled states, divisions, military and civilian factories (each as the
 change from the start save); every country it was at war with at any poll; own and enemy
 casualties (each war's highest reading over the run, summed, so a war that ended in a peace
-still counts); enemy capitulations (countries it fought that are capitulated or gone in the end
-save); wars won (those of them it is no longer at war with, while it stands); own capitulation.
+still counts); enemy capitulations (countries it fought that are capitulated, read from each
+country's own block, or that own no state in the end save; a country puppeted after its peace
+reads as standing); wars won (those of them it is no longer at war with, while it stands); own capitulation.
 These come from the saves, not game.log: the mod logs a capitulation only for a country it
 marks, which the plain arm never is.
 
@@ -112,4 +113,6 @@ when they differ: rows from different code are not one sample.
   first run's game.log.
 - Killing the game by pid ends play-ai's wait, and its tidy-up puts the playset back. A run whose
   play-ai does not exit within 3 minutes is terminated; check `user/dlc_load.json` afterwards.
+- Scoring was tried once, read-only, on the rig's 1940-02-01 GER autosave: 21 countries fought,
+  BEL, HOL, LUX and POL capitulated, about 75 s for the end save's read.
 - Not run in this change: no game was started and no model was called.

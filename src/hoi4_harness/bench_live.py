@@ -335,9 +335,10 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
                 changed = driver.now()
             if date and date >= scn.end_date:
                 break
-            if date and not near and _days_between(date, scn.end_date) <= timing.near_days:
-                # Close to the end: slower, polled often, so every run stops within a few days of it.
-                near = driver.clock(**clock, args=["speed", str(timing.near_speed)])
+            if date and _days_between(date, scn.end_date) <= timing.near_days:
+                # Close to the end: slower, polled often, so every run stops within a few days of
+                # it. Posted on every poll: the llm arm's model may set its own speed meanwhile.
+                near = driver.clock(**clock, args=["speed", str(timing.near_speed)]) or near
             driver.sleep(timing.near_poll_s if near else timing.poll_s)
         driver.clock(**clock, args=["pause"])
         end = run_dir / "end.hoi4"
@@ -369,6 +370,8 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
             driver.sleep(5.0)
         if proc.poll() is None:
             proc.terminate()
+            if sys.exc_info()[0] is not None:
+                raise                          # the run's own error first; the night stops on it
             raise Unfinished(f"{name}: play-ai did not exit within {timing.exit_wait_s:.0f} s of its "
                              "game ending and was terminated, so the playset was not put back")
 
@@ -429,10 +432,11 @@ def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = 
                     # on a modded playset. Stop the night and say so.
                     log(f"bench-live: STOPPED: {exc}. Put the playset back (play-ai's restore "
                         "command in its output) before running again.")
-                    row = {"key": scn.key, "arm": arm, "seed": seed, "run": run_name(scn, arm, seed),
-                           "status": f"stopped: {exc}"}
-                    _append(Path(runs_root).resolve(), row)
-                    rows.append(row)
+                    # The run's own row is already written; this one marks the stop, as a
+                    # "stopped" row that the report lists but does not count as a run.
+                    _append(Path(runs_root).resolve(), {"key": scn.key, "arm": arm, "seed": seed,
+                                                        "run": run_name(scn, arm, seed), "stop": str(exc)})
+                    rows.append({"run": run_name(scn, arm, seed), "status": f"stopped: {exc}"})
                     return rows
     return rows
 
@@ -466,27 +470,47 @@ class WarTracker:
             self.casualties[enemy] = (max(old[0], own), max(old[1], theirs))
 
 
+def fought_status(text: str, owned: dict[str, int], tags: Iterable[str]) -> dict[str, str]:
+    """For each country fought, read straight from the save (never through read_world's capped
+    country list): ``gone`` when it owns no state (annexed), ``capitulated`` when its block has
+    ``diplomacy={ capitulated=yes }``, ``unread`` when no block is found, else ``standing``. A
+    country puppeted after its peace reads as standing (not counted as beaten)."""
+    from .adapters.savegame import country_block
+    from .world import _capitulated
+
+    out = {}
+    for tag in tags:
+        if not owned.get(tag):
+            out[tag] = "gone"
+            continue
+        block = country_block(text, tag)
+        out[tag] = "unread" if block is None else "capitulated" if _capitulated(block) else "standing"
+    return out
+
+
 def score_save(path: Path, tag: str, also: tuple[str, ...] = ()) -> dict:
     """What decides a war, from one text save: states owned and controlled, divisions, factories,
-    the enemies at war, own capitulation, and which of ``also`` (the countries it fought) exist
-    and have capitulated."""
+    the enemies at war, own capitulation, and how each of ``also`` (the countries it fought)
+    stands (fought_status)."""
+    from collections import Counter
+
+    from .adapters.savegame import read_text
     from .world import read_world
 
     tag = tag.upper()
-    world = read_world(Path(path), tag, also=tuple(also))
+    world = read_world(Path(path), tag)
     own = world.countries.get(tag)
     factories = world.factories(tag)
-    others = {t: world.countries.get(t) for t in also}
+    owned = Counter(st.owner for st in world.states.values())
     return {
         "date": world.date,
-        "owned_states": sum(1 for st in world.states.values() if st.owner == tag),
+        "owned_states": owned.get(tag, 0),
         "controlled_states": sum(1 for st in world.states.values() if (st.controller or st.owner) == tag),
         "divisions": len(own.divisions) if own is not None else 0,
         "civ": factories.get("civ", 0), "mil": factories.get("mil", 0),
         "capitulated": bool(getattr(own, "capitulated", False)),
         "enemies": sorted(world.enemies),
-        "fought": {t: ("gone" if c is None else "capitulated" if getattr(c, "capitulated", False)
-                       else "standing") for t, c in others.items()},
+        "fought": fought_status(read_text(Path(path)), owned, also) if also else {},
     }
 
 
@@ -581,11 +605,14 @@ def difference(a: Stats, b: Stats) -> tuple[float, float, float] | None:
 
 
 def report(rows: list[dict]) -> str:
+    stops = [r for r in rows if "stop" in r]
+    rows = [r for r in rows if "stop" not in r]
     ok = [r for r in rows if r.get("status") == "ok"]
     out = ["# Live benchmark", "",
            f"{len(ok)} scored run(s) of {len(rows)}; not scored: "
            + (", ".join(f"{r['run']} ({r.get('status')})" for r in rows if r.get("status") != "ok")
               or "none"), ""]
+    out += [f"STOPPED after {r['run']}: {r['stop']}" for r in stops] + ([""] if stops else [])
     metrics = DELTA_METRICS + END_METRICS
     for key in sorted({r["key"] for r in ok}):
         mine = [r for r in ok if r["key"] == key]

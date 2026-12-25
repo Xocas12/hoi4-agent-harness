@@ -379,3 +379,37 @@ def test_572_fresh_save_returns_only_once_the_new_file_is_there(tmp_path):
     assert BL._date_of(paths.save_dir / BL.AUTOSAVE) == "1939-11-23"
     rig.clock_ok = False
     assert not BL.fresh_save(rig, clock, paths.save_dir / BL.AUTOSAVE, wait_s=30)
+
+
+def test_572_fought_countries_are_read_from_their_own_blocks_past_any_cap():
+    tags = [f"T{i:02d}" for i in range(25)]                  # more than read_world's 16
+    cap = "\t\t\tcapitulated=yes\n"
+    body = "".join(f"\t{t}={{\n\t\tdiplomacy={{\n{cap if t == 'T03' else ''}\t\t}}\n\t}}\n" for t in tags)
+    text = f'HOI4txt\ndate="1940.1.1.1"\ncountries={{\n{body}}}\n'
+    owned = {t: 1 for t in tags if t != "T05"}
+    got = BL.fought_status(text, owned, tags + ["ZZZ"])
+    assert got["T03"] == "capitulated" and got["T05"] == "gone" and got["T24"] == "standing"
+    assert got["ZZZ"] == "gone"                               # owns nothing: no state, no country
+    assert sum(v == "standing" for v in got.values()) == 23
+
+
+def test_572_a_stop_is_listed_once_and_not_counted_as_a_run(tmp_path):
+    paths = rig_paths(tmp_path)
+    plan = BL.Plan([SCN], arms=("plain",), seeds=(1, 2))
+    BL.run_all(plan, rig=paths, runs_root=tmp_path / "runs", driver=_Fresh(paths, play_ai_hangs=True),
+               timing=FAST, scorer=fake_score, log=lambda s: None)
+    text = BL.report(BL.read_results(tmp_path / "runs"))
+    assert "1 scored run(s) of 1;" in text and "STOPPED after ger_1939-plain-s1" in text
+
+
+def test_572_a_bug_in_a_run_is_not_hidden_behind_the_stop(tmp_path):
+    paths = rig_paths(tmp_path)
+    rig = FakeRig(paths.user_dir, play_ai_hangs=True)
+
+    def bad_clock(**kw):
+        raise RuntimeError("a bug")
+
+    rig.clock = bad_clock
+    with pytest.raises(RuntimeError, match="a bug"):
+        BL.run_one(SCN, "plain", 1, rig=paths, runs_root=tmp_path / "runs", driver=rig, timing=FAST,
+                   scorer=fake_score, log=lambda s: None)
