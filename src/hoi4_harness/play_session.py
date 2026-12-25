@@ -53,6 +53,13 @@ REPO = Path(__file__).resolve().parents[2]
 GAME_EXE = "hoi4.exe"
 #: How long the game waits for the responders to install their plans and open the chat (#328).
 READY_CAP_S = 300.0
+#: The responders install into the one mod in turn (baked.install_lock, #576): each country after
+#: the first adds its install time (104 to 118 s offline) to the wait.
+READY_PER_EXTRA_COUNTRY_S = 150.0
+
+
+def ready_cap(countries: int) -> float:
+    return READY_CAP_S + READY_PER_EXTRA_COUNTRY_S * max(0, countries - 1)
 #: What ``baked --chat`` prints once its plan is installed and its chat is open (cli._baked_chat).
 READY_LINE = "chat open:"
 #: The game's command line, hooked or not.
@@ -79,6 +86,10 @@ def default_runs_root() -> Path:
     from .home import home_dir
 
     return home_dir() / "play" / "runs"
+
+
+#: play-ai --arm (#572): who plays the AI countries in a benchmark run.
+ARMS = ("llm", "plain", "reflex")
 
 
 def matchup_name(me: str | None, ais: list[str]) -> str:
@@ -395,7 +406,8 @@ class Session:
                  vanilla: bool = False, decide: dict | None = None,
                  clock_owner: str | None = None, command_dll: Path | None = None,
                  clock_hold: str = "pause", command_route: str | None = None,
-                 continue_save: str | None = None, role_models: dict | None = None):
+                 continue_save: str | None = None, role_models: dict | None = None,
+                 arm: str = "llm"):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: play-ai --role-model / --models-config (role_models.py): passed to every responder.
         self.role_models = dict(role_models or {})
@@ -403,6 +415,18 @@ class Session:
         #: the menus. None: off (the person loads or starts the game). "": the save the game's
         #: own Continue names. A name: that save, written into continue_game.json before launch.
         self.continue_save = continue_save
+        if arm not in ARMS:
+            raise ValueError(f"arm {arm!r}: one of {', '.join(ARMS)}")
+        #: play-ai --arm (#572, the benchmark): llm, the model plays (the default); plain, no model
+        #: and no plan, the game's own AI runs the countries; reflex, an empty plan installed (the
+        #: mod marks the country and runs its reflexes) and no model. plain and reflex start no
+        #: responder, no chat panel and no debrief.
+        self.arm = arm
+        from .multi_llm import slots_from_env
+
+        #: The session's model slots (multi_llm.ModelSlots, #576): HOI4_MODEL_SLOTS or one per
+        #: LLM country, at least two, at most a quarter of the CPUs.
+        self.slots = slots_from_env(len(set(self.ais)))
         #: play-ai --vanilla: the game runs vanilla plus llm_bridge (#332), not the person's mods.
         self.vanilla = vanilla
         #: play-ai --decide (decisions.py, #477): who makes each of the five choices.
@@ -515,7 +539,9 @@ class Session:
         return []
 
     def check(self) -> list[str]:
-        problems = self.check_disk()
+        from .multi_llm import check_countries
+
+        problems = check_countries(self.me, self.ais) + self.check_disk()
         from .plat import gamepaths
 
         if not gamepaths.game_executable(self.game_dir).exists():
@@ -588,7 +614,7 @@ class Session:
         (self.dir / "session.json").write_text(json.dumps(
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
-             "decide": self.decide,
+             "decide": self.decide, "arm": self.arm, "model_slots": self.slots,
              # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
              "clock_owner": self.clock_owner, "user_dir": str(self.user_dir),
              "command_dll": str(self.command_dll) if self.command_dll else None,
@@ -627,6 +653,9 @@ class Session:
 
     def plans(self) -> None:
         from . import baked
+
+        if self.arm != "llm":
+            return self.arm_plans()
 
         watch = (self.me,) if self.me else ()
 
@@ -724,12 +753,38 @@ class Session:
             return f"{tag} {verb}: {len(compiled.rules)} rules. {plan.get('summary', '')}"
 
         self.out("The AI countries are planning (a few minutes the first time)...")
-        with ThreadPoolExecutor(max_workers=len(self.ais)) as pool:
+        # the session's model slots (#576): with several countries the first plans queue for them
+        with ThreadPoolExecutor(max_workers=max(1, min(len(self.ais), self.slots))) as pool:
             for line in pool.map(one, self.ais):
                 self.out(line)
 
+    def arm_plans(self) -> None:
+        """--arm plain or reflex: no model is asked. plain takes every plan file of these countries
+        out of the mod, so the game's AI runs them unmarked; reflex installs an empty plan, so the
+        mod marks them and its reflexes run with no rule of the model's."""
+        from . import baked
+
+        for tag in self.ais:
+            if self.arm == "plain":
+                gone = baked.uninstall(self.mod_dir, tag)
+                self.out(f"{tag}: plain arm, no model and no plan ({len(gone)} plan file(s) removed).")
+                continue
+            channel = (baked.offline_channel(self.game_dir, tag, self.mod_folders) if self.mod_folders
+                       else baked.offline_channel(self.game_dir, tag))
+            plan = {"rules": [], "summary": "reflex arm: no model, an empty plan"}
+            compiled = baked.compile_plan(plan, tag, channel, (self.me,) if self.me else ())
+            baked.install(compiled, self.mod_dir, tag)
+            self.out(f"{tag}: reflex arm, an empty plan installed and no model.")
+
     def start_helpers(self) -> None:
         from .plat import process
+
+        if self.arm != "llm":
+            # No responder and no panel: only the game's pids are followed (launch starts that).
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self.game_pids.since = time.time()
+            self.game_pids.reset()
+            return
 
         python = sys.executable
         windowless = Path(python).with_name("pythonw.exe")
@@ -752,6 +807,10 @@ class Session:
         # The responders install into, and read, this session's user folder, not one they look up
         # again (#335): a lookup that disagreed wrote a dry run's plan into the real folder.
         env["HOI4_USER_DIR"] = str(self.user_dir)
+        # every responder counts the same model slots (multi_llm.ModelSlots, #576)
+        from .multi_llm import SLOTS_ENV
+
+        env[SLOTS_ENV] = str(self.slots)
         # No game yet: the responders' live channel waits for the row launch() and its watcher
         # write (#354). Only a hoi4.exe created from now on can be this session's game.
         self.game_pids.since = time.time()
@@ -851,12 +910,14 @@ class Session:
         except OSError:
             return ""
 
-    def wait_ready(self, cap: float = READY_CAP_S, sleep: Callable[[float], None] = time.sleep,
+    def wait_ready(self, cap: float | None = None, sleep: Callable[[float], None] = time.sleep,
                    clock: Callable[[], float] = time.monotonic) -> list[str]:
         """Wait until every responder has installed its plan and opened its chat (#328), so the
         game never reads a plan file being rewritten. A responder that exited first will never be
         ready: the wait ends without it, and the person is told its chat is off. The tags not
         ready, in order."""
+        if cap is None:
+            cap = ready_cap(len(self.responders))
         started = clock()
         while True:
             ready = {t for t in self.responders if READY_LINE in self._written(t)}
@@ -1118,7 +1179,7 @@ class Session:
                 self.out("Your game settings and mods are back as they were.")
         self.out(f"Plans and chats are kept in {self.dir}: play the same countries again to "
                  "continue.")
-        if self.debrief and self.played:
+        if self.debrief and self.played and self.arm == "llm":
             self.run_debrief()
 
     def run_debrief(self) -> None:
