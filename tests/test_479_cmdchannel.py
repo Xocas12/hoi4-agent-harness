@@ -159,8 +159,10 @@ def test_479_negative_recipe_for_refuses_what_the_rig_has_not_confirmed():
         cmdchannel.recipe_for("CRemoveProductionLineCommand", line_id=141)
     with pytest.raises(ValueError, match="PE timestamp"):
         cmdchannel.recipe_for("CPauseGame", pe_timestamp=1)
+    odd = copy.deepcopy(cmdchannel.load_layouts())       # a pointer argument no recipe can carry
+    odd["commands"]["CPauseGame"]["args"] = [{"name": "scope", "kind": "ptr_object"}]
     with pytest.raises(ValueError, match="cannot be carried"):
-        cmdchannel.recipe_for("CSelectEventOptionCommand", allow_static=True, option=1)
+        cmdchannel.recipe_for("CPauseGame", layouts=odd)
 
 
 def test_479_layouts_file_is_well_formed():

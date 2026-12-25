@@ -79,6 +79,9 @@ the shape is not there). Three recipe flags use it:
 | 16 (`FLAG_STATE`) | post nothing; ack `state=1` with the clock, and `check=` the validation path a post would take now (#542) |
 | 32 (`FLAG_CLASS_TESTS`) | build and post only when the validity check goes through the engine's wrapper; otherwise `refused\|class tests are off on this thread` and nothing is built (#537) |
 
+| 64 (`FLAG_EVENT`) | build `CSelectEventOptionCommand` from the game's own pending-event record (#502): eight plain arguments (pending id, country, option, the lookup's RVA, four offsets); refused by name when there is no such record, it is another country's, its event has no handle or it has no scope |
+| 128 (`FLAG_ACTION`) | build `CDiplomaticActionCommand` in two stages (#502): seven plain arguments (the action's constructor and size, actor, target, the two `when` pointers, the date's offset in the game state) |
+
 A recipe with a flag past 16 is sent as recipe v4: v3's 256 bytes under the magic `LLM4`. A DLL
 built before the flag does not know that magic and refuses the message as malformed, where it
 would have ignored the flag under `LLM3`. The DLL logs `llmb_cmd recipe v4 (pid N)` after its

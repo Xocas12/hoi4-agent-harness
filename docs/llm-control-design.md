@@ -283,7 +283,7 @@ the fourth because it is a hidden read, not an order. Each keeps its reason on t
 |---|---|---|
 | **P1 (built)** | the running image matches the file, so the pinned post function and vtables are valid | `scripts/cmdprobe.py --pid <game>`; read-only handle; exit 0. Offline negatives in `test_474`. |
 | **P2 (passed 12-25)** | the DLL can post one command (`CPauseGame`) and the log acks it, no console, no crash | rig; `screen.capture_window` before/after; 200 posts p99 219 ms; the autosave reloads. |
-| **P3 (production passed 12-25)** | an invalid order is refused by the engine; valid orders post and the next save shows them | rig: production amount/remove read back from saves; events and diplomacy need factory mode / two-stage construction (#502). Army/division orders (`ArmyLedger`) are #480. |
+| **P3 (production passed 12-25)** | an invalid order is refused by the engine; valid orders post and the next save shows them | rig: production amount/remove read back from saves; events and diplomacy are built offline (#502: the event answer from the game's pending record, the diplomatic send in two stages; `static`, to be posted first in rehearsal 10; [llm-decisions.md](llm-decisions.md)). Army/division orders (`ArmyLedger`) are #480. |
 | **P4** | speed and timing post on the chosen tick; speed is absent under `--player-clock` | rig (headless) + offline catalog test. |
 | **P5** | each cannot-do row that is built posts and verifies; the UI-posted ones do not crash an AI country | rig, one at a time, UI-posted classes last. |
 

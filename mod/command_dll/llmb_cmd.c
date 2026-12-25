@@ -148,7 +148,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x3fu
+#define KNOWN_FLAGS 0xffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
