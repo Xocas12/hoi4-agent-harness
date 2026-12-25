@@ -6,7 +6,7 @@
 
 ``inject`` loads the DLL (once per game) and prints its verdict. ``layout`` posts one command from
 ``cmd_layouts.json`` (``--allow-static`` for a layout the rig has not confirmed) and prints its ack.
-``burst`` posts N, one after another, and prints acks in order and the latency percentiles. Every run
+``burst`` posts N, one after another, and posts each after the last one's ack, and prints the ack count and the latency percentiles. Every run
 goes through the memchannel gate (a live ``game`` row of the pids file, a text non-ironman save).
 Rig only: never the person's game.
 """
@@ -73,9 +73,8 @@ def main(argv: list[str]) -> int:
         print(lines[0], f"{lat[0] * 1000:.1f} ms")
         return 0 if lines[0] else 1
     lat.sort()
-    seqs = [int(x.split("seq=")[1].split("|")[0]) for x in lines if x]
     print(json.dumps({"n": n, "acked": sum(1 for x in lines if x and "|ack|" in x),
-                      "in_order": seqs == sorted(seqs) and len(seqs) == n,
+                      "refused": sum(1 for x in lines if x and "guard=1" in x),
                       "p50_ms": round(lat[n // 2] * 1000, 1),
                       "p99_ms": round(lat[min(n - 1, int(n * 0.99))] * 1000, 1)}))
     return 0

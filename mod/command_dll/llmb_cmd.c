@@ -11,7 +11,7 @@
  * and never touches the game. The person is playing another country; this is single-player only.
  *
  * What the rig showed (P2, 1.20.2.1): every command constructor takes the sending user's name as a
- * `const std::string &` (the CCommand base copies it into the object at +0x28), and the UI posts
+ * `const std::string &` (CPauseGame copies it into its own fields at +0x28), and the UI posts
  * with `session_post(sink, command, false)` where sink = (*singleton)->vtbl[sink_off](). The
  * generic AI wrapper is NOT used: it dereferences a posting-country reference the DLL does not
  * have. A recipe therefore says, per argument, whether it is an immediate value, the local user's
@@ -102,7 +102,16 @@ _Static_assert(sizeof(recipe_t) == 128, "recipe_t must match cmdchannel._RECIPE 
 static const void *local_user_name(void) {
     void *game = *(void **)RVA(LLMB_GAME_GLOBAL_RVA);
     if (!game) return NULL;
-    return (const char *)((local_user_t)RVA(LLMB_LOCAL_USER_RVA))(game) + 0x40;
+    const char *user = ((local_user_t)RVA(LLMB_LOCAL_USER_RVA))(game);
+    return user ? user + 0x40 : NULL;
+}
+
+/* The command sink, or NULL in the menu / on a loading screen (Present runs there too). */
+static void *command_sink(void) {
+    if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) return NULL;
+    void *singleton = *(void **)RVA(LLMB_SINK_SINGLETON_RVA);
+    if (!singleton) return NULL;
+    return (*(get_sink_t **)singleton)[LLMB_SINK_VTABLE_OFFSET / 8](singleton);
 }
 
 /* Apply factory-mode field writes; 0 when one is out of bounds. */
@@ -118,6 +127,9 @@ static int apply_fields(void *obj, const recipe_t *r) {
     return 1;
 }
 
+/* r->size must be the object size the game itself allocates (cmdmap reads it from the
+ * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
+ * smaller value lets the constructor or a field write run past the allocation. */
 static void post_command(recipe_t *r) {
     LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
     if (r->magic != RECIPE_MAGIC || r->argc > 4 || r->size < 0x28 || r->size > 0x1000
@@ -126,6 +138,9 @@ static void post_command(recipe_t *r) {
              r->seq, r->magic, r->ctor_rva, r->size, r->argc);
         return;
     }
+    /* No game, no post: checked before anything is allocated. */
+    void *sink = command_sink();
+    if (!sink) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
     void *obj;
     if (r->flags & FLAG_FACTORY) {
         obj = ((factory_t)RVA(r->ctor_rva))();
@@ -143,7 +158,7 @@ static void post_command(recipe_t *r) {
                 const void *name = local_user_name();
                 if (!name) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
                 a[i] = (uint64_t)(uintptr_t)name;
-            } else if (r->kind[i] == ARG_BLOB && r->arg[i] < sizeof r->blob) {
+            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= sizeof r->blob - 16) {
                 a[i] = (uint64_t)(uintptr_t)(r->blob + r->arg[i]);
             } else { logf("LLMB|v5|dll|refused|seq=%u|bad arg %u", r->seq, i); return; }
         }
@@ -163,8 +178,6 @@ static void post_command(recipe_t *r) {
              (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart));
         return;
     }
-    void *singleton = *(void **)RVA(LLMB_SINK_SINGLETON_RVA);
-    void *sink = (*(get_sink_t **)singleton)[LLMB_SINK_VTABLE_OFFSET / 8](singleton);
     /* The session owns the command from here: it frees a dropped one itself. */
     uint8_t ok = ((session_post_t)RVA(LLMB_SESSION_POST_RVA))(sink, obj, (uint8_t)(r->flags & FLAG_FORCED));
     QueryPerformanceCounter(&t1);
@@ -190,6 +203,7 @@ static DWORD WINAPI pipe_thread(LPVOID unused) {
     (void)unused;
     for (;;) {
         if (!ConnectNamedPipe(g_pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) {
+            DisconnectNamedPipe(g_pipe);    /* e.g. ERROR_NO_DATA: a client came and went */
             Sleep(50); continue;
         }
         recipe_t r; DWORD got;
@@ -258,7 +272,10 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     char *slash = strrchr(path, '\\'); if (slash) strcpy(slash + 1, "llmb_cmd.log");
     g_log = fopen(path, "a");
     g_base = GetModuleHandleA(NULL);
-    if (!signatures_match()) { logf("signatures did not match; doing nothing"); return 0; }
+    if (!signatures_match()) {
+        logf("signatures did not match; doing nothing (pid %lu)", GetCurrentProcessId());
+        return 0;
+    }
     InitializeCriticalSection(&g_qlock);
     /* One copy per game. A second copy's throwaway swapchain makes the Steam overlay re-hook
      * Present over the first copy's hook, and the two then call each other until the stack
@@ -266,7 +283,7 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     char name[64]; snprintf(name, sizeof name, "Local\\llmb-cmd-%lu", GetCurrentProcessId());
     HANDLE once = CreateMutexA(NULL, FALSE, name);
     if (!once || GetLastError() == ERROR_ALREADY_EXISTS) {
-        logf("llmb_cmd is already loaded in this game; doing nothing");
+        logf("llmb_cmd is already loaded in this game; doing nothing (pid %lu)", GetCurrentProcessId());
         return 0;
     }
     char pipe[64]; snprintf(pipe, sizeof pipe, "\\\\.\\pipe\\llmb-cmd-%lu", GetCurrentProcessId());

@@ -55,7 +55,7 @@ def test_479_user_and_blob_arguments_are_marked_by_kind():
 
 def test_479_negative_bad_arguments_are_refused():
     with pytest.raises(ValueError):
-        Recipe(1, 8, (Blob(64),)).pack()
+        Recipe(1, 8, (Blob(49),)).pack()       # a 16-byte struct must fit in the blob
     with pytest.raises(ValueError):
         Recipe(1, 8, blob=bytes(65)).pack()
     with pytest.raises(TypeError):
@@ -188,12 +188,21 @@ def test_479_negative_factory_fields_cannot_touch_the_base_or_overrun():
         Recipe.from_factory(1, 0x100, {0x28 + 4 * i: (4, i) for i in range(9)})
 
 
-def test_479_dll_log_names_the_pipe(tmp_path):
+def test_479_dll_log_judges_only_this_games_verdict(tmp_path):
+    """Read from the whole log (attach), an old game's ready line or refusal must not decide this
+    game, and the newest verdict for this pid wins."""
     log = tmp_path / "llmb_cmd.log"
-    d = cmdchannel.DllLog(log)
-    assert d.pipe_name() is None
-    log.write_text("llmb_cmd ready: signatures matched, pipe \\\\.\\pipe\\llmb-cmd-7\n")
-    assert d.pipe_name() == r"\\.\pipe\llmb-cmd-7"
+    log.write_text("llmb_cmd ready: signatures matched, pipe \\\\.\\pipe\\llmb-cmd-5\n"
+                   "signatures did not match; doing nothing (pid 7)\n")
+    d = cmdchannel.DllLog(log, pid=7)
+    d.start = 0
+    assert d.signatures_matched() is False
+    with open(log, "a") as fh:
+        fh.write("llmb_cmd ready: signatures matched, pipe \\\\.\\pipe\\llmb-cmd-7\n")
+    assert d.signatures_matched() is True
+    other = cmdchannel.DllLog(log, pid=9)
+    other.start = 0
+    assert other.signatures_matched() is None
 
 
 def test_479_negative_a_second_copy_in_the_same_game_is_not_ready(tmp_path):
@@ -202,7 +211,7 @@ def test_479_negative_a_second_copy_in_the_same_game_is_not_ready(tmp_path):
     hoi4_20261225_071314); the channel reads that as not ready, never as ready."""
     log = tmp_path / "llmb_cmd.log"
     d = cmdchannel.DllLog(log)
-    log.write_text("llmb_cmd is already loaded in this game; doing nothing\n")
+    log.write_text("llmb_cmd is already loaded in this game; doing nothing (pid 3)\n")
     assert d.signatures_matched() is False
 
 

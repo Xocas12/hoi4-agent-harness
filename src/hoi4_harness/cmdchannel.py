@@ -14,7 +14,6 @@ does nothing until its signatures match, so a stale build is safe; the channel s
 from __future__ import annotations
 
 import json
-import re
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -88,7 +87,7 @@ class Recipe:
                 kinds.append(ARG_USER)
                 vals.append(0)
             elif isinstance(a, Blob):
-                if not 0 <= a.offset < BLOB_BYTES:
+                if not 0 <= a.offset <= BLOB_BYTES - 16:      # the DLL refuses a later one
                     raise ValueError(f"blob offset {a.offset} is outside the blob")
                 kinds.append(ARG_BLOB)
                 vals.append(a.offset)
@@ -206,12 +205,25 @@ class CommandChannel:
 
 class DllLog:
     """The DLL's log, read from where it ended when this object was made: the DLL appends, so a
-    'ready' line from an earlier game can never make this one look ready."""
+    'ready' line from an earlier game can never make this one look ready. With ``pid``, only the
+    verdict lines for that game count (the ready line names its pipe ``llmb-cmd-<pid>``, a refusal
+    ends ``(pid <pid>)``), and the newest one wins."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, pid: int | None = None):
         self.path = Path(path)
+        self.pid = pid
         self.start = self.path.stat().st_size if self.path.exists() else 0
         self.pos = self.start
+
+    def _verdict(self, line: str) -> bool | None:
+        if self.pid is not None and not (line.endswith(f"llmb-cmd-{self.pid}")
+                                         or line.endswith(f"(pid {self.pid})")):
+            return None
+        if "signatures did not match" in line or "doing nothing" in line:
+            return False
+        if "ready: signatures matched" in line:
+            return True
+        return None
 
     def signatures_matched(self) -> bool | None:
         """True once the DLL wrote its ready line, False if it refused (another image, or another copy
@@ -221,19 +233,12 @@ class DllLog:
         with open(self.path, "rb") as fh:
             fh.seek(self.start)
             text = fh.read().decode("utf-8", errors="replace")
-        if "signatures did not match" in text or "doing nothing" in text:
-            return False
-        return True if "ready: signatures matched" in text else None
-
-    def pipe_name(self) -> str | None:
-        """The pipe this game's DLL opened, from its ready line."""
-        if not self.path.exists():
-            return None
-        with open(self.path, "rb") as fh:
-            fh.seek(self.start)
-            text = fh.read().decode("utf-8", errors="replace")
-        names = re.findall(r"ready: signatures matched, pipe (\S+)", text)
-        return names[-1] if names else None
+        verdict = None
+        for line in text.splitlines():
+            v = self._verdict(line.strip())
+            if v is not None:
+                verdict = v
+        return verdict
 
     def acks(self) -> list[str]:
         """New complete ``|dll|ack|`` and ``|dll|refused|`` lines since the last call."""
@@ -259,7 +264,7 @@ class WindowsTransport:
         self.pipe_name = rf"\\.\pipe\llmb-cmd-{pid}"
         self.log = Path(log_dir) / "llmb_cmd.log"   # the DLL writes it beside itself
         self._pipe = None
-        self._log = DllLog(self.log)
+        self._log = DllLog(self.log, pid)
 
     def inject(self, dll: Path) -> None:
         import ctypes
@@ -314,7 +319,7 @@ class WindowsTransport:
 
     def send(self, message: bytes) -> None:
         if self._pipe is None:
-            self._pipe = open(self._log.pipe_name() or self.pipe_name, "wb", buffering=0)
+            self._pipe = open(self.pipe_name, "wb", buffering=0)
         self._pipe.write(message)
 
     def acks(self) -> list[str]:
