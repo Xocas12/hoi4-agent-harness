@@ -255,9 +255,18 @@ on_actions = {
 	# operative worked in, FROM the one it worked for (05_lar); on_nuke_drop ROOT the dropper;
 	# on_ruling_party_change THIS the country (the player, a neighbour or an enemy). Kinds 30-37 (logtail.EVENT_CODES): a landing or a
 	# drop on the player is critical.
+	# #515: the enemy-landing branch keyed on the OWNER and named the owner as ``other``.
+	# Rehearsal 8: the Allies landed at Antwerp (state 977, owned by BEL, held by GER) and no
+	# kind=30 line came in the whole game; the reader keeps an evt only when ``other`` is the
+	# player, so "other=BEL" would have been dropped too. The controller is who a landing hits:
+	# a state the harness country holds, or owns, names the harness country as ``other``.
 	on_naval_invasion = {
 		effect = {
 			if = {
+				limit = { CONTROLLER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Controller.GetTag]|kind=30|detail=[THIS.GetName]"
+			}
+			else_if = {
 				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=30|detail=[THIS.GetName]"
 			}
@@ -270,6 +279,10 @@ on_actions = {
 	on_paradrop = {
 		effect = {
 			if = {
+				limit = { CONTROLLER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Controller.GetTag]|kind=32|detail=[THIS.GetName]"
+			}
+			else_if = {
 				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=32|detail=[THIS.GetName]"
 			}

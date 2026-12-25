@@ -44,7 +44,7 @@ import types
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import hooks, war_ledger, world_news
+from . import hooks, reflex_conditions, war_ledger, world_news
 from .actions import catalog
 from .inbox import InboxError, to_script
 from .types import ActionCall, GameState
@@ -135,6 +135,13 @@ CONDITIONS = {
     "pp_over": "number: this country has more political power than that",
     "war_support_over": "percent 0..100: this country's war support is above it",
     "stability_over": "percent 0..100: this country's stability is above it",
+    # Front and coast guards (#515): reflex_conditions' vocabulary, the mod's own triggers. Fog:
+    # own states, own divisions, enemy divisions inside land this country holds. The two the live
+    # judge reads from the front picture work in a rule added while the game runs; the others
+    # take effect from the next launch.
+    **{key: text + ("" if key in reflex_conditions.LIVE_JUDGED else
+                    " (a rule added while the game runs: from the next launch)")
+       for key, text in reflex_conditions.CONDITIONS.items()},
     "all": "[conditions]: every one holds",
     "any": "[conditions]: at least one holds",
     "not": "condition: it does not hold",
@@ -224,6 +231,11 @@ def trigger(cond, tags=None) -> str:
         return inner if key == "all" else f"OR = {{ {inner} }}"
     if key == "not":
         return f"NOT = {{ {trigger(value, tags)} }}"
+    if key in reflex_conditions.CONDITIONS:
+        try:
+            return reflex_conditions.trigger(key, value, tags)
+        except reflex_conditions.ConditionError as exc:
+            raise PlanError(f"{key}: {exc}") from None
     raise PlanError(f"unknown condition {key!r}; known: {', '.join(CONDITIONS)}")
 
 
