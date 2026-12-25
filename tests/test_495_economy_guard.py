@@ -102,6 +102,25 @@ def test_495_true_lines_a_player_says_are_not_cut():
     assert [k for _w, k, _y in CF.economy_claims("minsk is still ours.", sov)] == ["holding"]
 
 
+def test_495_captures_lines_beside_a_state_futures_and_line_counts_are_not_claims():
+    """The second review's false positives."""
+    eco = CF.Economy(me="GER", net={"steel": 12}, lines_read=True, civ=166, mil=159, running=159,
+                     air_running=7, control={"kaluga": "GER", "hessen": "GER", "bryansk": "GER",
+                                             "moscow": "SOV", "smolensk": "SOV"})
+    for text in ("kaluga has fallen, moscow next.", "kaluga's been taken, finally.", "kaluga is taken.",
+                 "hessen's gone quiet since the bombing stopped.",
+                 "hessen's lost a lot of factories to bombing.",
+                 "i lost bryansk for a day but took it back.", "we're holding outside smolensk.",
+                 "still holding near moscow.", "moscow's mine by christmas.",
+                 "we took smolensk back and moscow is mine soon.", "i have 60 mil factories on infantry.",
+                 "my 40 mil factories on guns are maxed.", "the reports say hessen is lost but it isn't."):
+        assert CF.economy_claims(text, eco) == [], text
+    said = "no idea why my screen had hessen as lost."
+    assert [k for _w, k, _y in CF.economy_claims(said, eco)] == ["lost"]
+    assert CF.agreed_numbers("14 is cute. i've got way more", "u only got like 14 factories on air stuff",
+                             eco) == []
+
+
 def test_495_a_correction_or_their_own_count_is_not_agreeing():
     asked = "thats cap bruv u only got like 14 factories on air stuff"
     assert CF.agreed_numbers("no way, i've got 7 on air, not 14.", asked, ECO) == []

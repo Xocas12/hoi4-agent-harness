@@ -48,6 +48,13 @@ def test_493_only_the_flagged_phrase_in_the_events_clause_changes():
     assert chat_facts.fix_dates(text, facts, "1940-05-10", "GER") == text
 
 
+def test_493_each_country_gets_its_own_events_day():
+    facts = FACTS + "\n- [1939-09-03] ENG declared war on GER"
+    assert chat_facts.fix_dates("poland capitulated today and britain declared today too.", facts,
+                                "1939-10-21", "GER") == \
+        "poland capitulated a couple weeks ago and britain declared back in september too."
+
+
 def test_493_long_gaps_name_the_month():
     assert chat_facts.phrase_for("1941-01-24", "1941-06-01") == "back in january"
     assert chat_facts.phrase_for("1940-11-24", "1941-06-01") == "back in november 1940"

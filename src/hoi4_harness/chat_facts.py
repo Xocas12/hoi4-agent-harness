@@ -742,11 +742,18 @@ def _stale_spans(text: str, facts: str, today: str | None, me: str) -> list[tupl
         if not sentence.strip() or "?" in sentence or not _DATED.search(sentence):
             continue
         tags = [t for _a, _b, ts in _spans(sentence) for t in ts if t != me.upper()]
-        days = [d for t in dict.fromkeys(tags) if (d := _event_day(t, sentence, lines, today))]
-        if not days:
+        if not tags:
             continue
         for m in _RELATIVE.finditer(sentence):
-            if not _DATED.search(_clause_of(sentence, m.start(), m.end())):
+            clause = _clause_of(sentence, m.start(), m.end())
+            if not _DATED.search(clause):
+                continue
+            # The event of the clause's own country ("britain declared today too"), else the
+            # sentence's ("poland's done, capitulated today").
+            own = [t for _a, _b, ts in _spans(clause) for t in ts if t != me.upper()]
+            where = clause if own else sentence
+            days = [d for t in dict.fromkeys(own or tags) if (d := _event_day(t, where, lines, today))]
+            if not days:
                 continue
             low, high = RELATIVE[m.group(0).lower()]
             if any(low <= g <= high for d in days if (g := _gap(d, today)) is not None):
@@ -869,6 +876,13 @@ def _we_act(prefix: str, me: str) -> bool:
     return not _others(prefix, me) and not _THIRD.search(prefix)
 
 
+#: Words that put a line beside a state, not in it: "holding outside smolensk".
+_NEAR = (r"(?:outside|near|nearby|around|by|at|in|on|close|behind|toward|towards|past|beyond|before|"
+         r"short|west|east|north|south|of|from)\b")
+#: Possession to come: "moscow's mine by christmas", "moscow is mine soon".
+_FUTURE = re.compile(r"\b(?:soon|by|next|tomorrow|will|gonna|going to|until)\b|\w'll\b", re.I)
+
+
 def _control_claims(sentences: list[str], i: int, eco: Economy) -> list[tuple[str, str, str]]:
     """"<state> is gone / lost / taken", "i lost <state>", "<state> as lost" with the state ours,
     and "still holding <state>", "<state> is mine", "not giving up that ground" (after a sentence
@@ -881,16 +895,27 @@ def _control_claims(sentences: list[str], i: int, eco: Economy) -> list[tuple[st
 
     for clause in _soft_clauses(sentence):
         low = clause.lower()
+        if _FUTURE.search(low):
+            continue
         for _a, _b, name in _state_spans(clause, eco.control):
             holder = eco.control[name]
             if not holder:
                 continue
             state = re.escape(name)
-            lost = (re.search(rf"{state}(?:'s| is| has| was| got)?\s+(?:been\s+)?(?:gone|lost|taken|fallen|"
-                              rf"overrun|not mine|not ours)\b(?!\s+(?:to|by)\s+(?:me|us|my|our)\b)", low)
+            # Not "taken" or "fallen": of a state we hold, that is our capture ("kaluga has
+            # fallen"). And the word ends the claim: "hessen's gone quiet" is not a loss.
+            lost = (re.search(rf"{state}(?:'s| is| has| was| got)?\s+(?:been\s+)?(?:gone|lost|not mine|"
+                              rf"not ours)\b(?=\s*$|\s*[.!]|\s+(?:to\b(?!\s+(?:me|us|my|our)\b)|on my|"
+                              rf"too|now|already|for good|lol|tho|though|then|and|so)\b)", low)
                     or re.search(rf"{state}\s+as\s+(?:lost|gone|taken)\b", low))
             lost_by_us = re.search(rf"(?:^|\b)((?:i|we)(?:'ve| have)?\s+(?:just\s+)?(?:lost|losing)\s+"
                                    rf"(?:\w+\s+){{0,2}}?){state}\b", low)
+            if lost_by_us and re.search(r"\b(?:took|take|got|get|won|win)\s+(?:it|them)\s+back\b|"
+                                        r"\bretook\b|\bretaken\b", sentence, re.I):
+                lost_by_us = None                       # "i lost bryansk for a day but took it back"
+            if re.search(r"\b(?:but|though|tho)\s+(?:it|that|they)(?:'s| is| are)?\s*(?:n'?t|not)\b",
+                         sentence, re.I):
+                lost = lost_by_us = None                # "the reports say hessen is lost but it isn't"
             if holder == me and (lost or lost_by_us):
                 if lost and not _we_act(low[:lost.start()], me) and not re.search(r"\bmy\b", low):
                     continue
@@ -899,7 +924,7 @@ def _control_claims(sentences: list[str], i: int, eco: Economy) -> list[tuple[st
             if holder == me:
                 continue
             hold = re.search(rf"(?:still\s+)?(?:holding|hold|keeping)(?:\s+on\s*to|\s+onto)?\s+"
-                             rf"(?:\w+\s+){{0,2}}?{state}\b", low)
+                             rf"(?:(?!{_NEAR})\w+\s+){{0,2}}?{state}\b", low)
             mine = re.search(rf"{state}(?:'s| is| are)\s+(?:still\s+)?(?:mine|ours)\b", low)
             # "trying to hold westfalen" is an aim, not a claim (live 1944-02-01).
             aim = hold and re.search(r"\b(?:trying|try|want|wants|going|gonna|need|needs|hope|hoping|"
@@ -923,6 +948,8 @@ def _count_claims(clause: str, eco: Economy, subject: re.Pattern) -> list[tuple[
         prefix = clause[:m.start()]
         if m.group(1) and (_DELTA.search(prefix) or not subject.search(clause)):
             continue
+        if not m.group(3) and re.match(r"\s+(?:on|for|making|building|producing)\s+", clause[m.end():]):
+            continue                    # the factories on one line ("60 mil factories on infantry")
         kind = (m.group(2) or "").lower()
         air = bool(m.group(3) or m.group(5) or kind == "air")
         actual = (eco.air_running if air else eco.mil if kind.startswith("mil") else
@@ -1034,5 +1061,7 @@ def agreed_numbers(reply: str, question: str, eco: Economy | None) -> list[tuple
     numbers = {re.match(r"\d+", w).group(0) for w, _k, _y in wrong}
     yes = bool(_AFFIRM.match(first) or re.match(r"\s*(?:lol\s+)?fair\b", first, re.I)) \
         and not _NEGATION.search(first)
-    repeats = any(re.search(rf"\b{n}\b", s) and not _NEGATION.search(s) for s in sentences for n in numbers)
+    dismiss = re.compile(r"\b(?:more|less|cute|wrong|cap|nah|nope|way off|try again|lol no)\b", re.I)
+    repeats = any(re.search(rf"\b{n}\b", s) and not _NEGATION.search(s) and not dismiss.search(s)
+                  for s in sentences for n in numbers)
     return wrong if yes or repeats else []
