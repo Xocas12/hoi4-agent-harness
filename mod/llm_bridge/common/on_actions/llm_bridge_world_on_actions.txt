@@ -14,6 +14,14 @@
 #   on_faction_formed               ROOT the founding country (00_on_actions.txt:916 sends it a
 #                                   news event)
 #   on_peaceconference_started/_ended  ROOT a winner, FROM a loser (_documentation.md:27-28)
+#   on_war_relation_added           ROOT the attacker's side, FROM the defender's (vanilla
+#                                   00_on_actions.txt:4946-4949; 09_aat_on_actions.txt:1014 logs
+#                                   "[ROOT.GetName] is declaring war on [FROM.GetName]" from it)
+#   on_ruling_party_change          THIS the country whose ruling party changed, the new party
+#                                   already in (05_lar_on_actions.txt:1531 tests has_government on
+#                                   the new one); _documentation.md:23
+#   on_become_faction_member        NOT in _documentation.md: an engine string of the 1.20 exe
+#                                   (parity audit D9). A probe only, see below.
 #
 # A faction hook may fire before membership is updated (an offer still to be answered); the
 # check then sees no change and the next daily poll prints it, a day late at most.
@@ -64,6 +72,50 @@ on_actions = {
 	on_faction_formed = {
 		effect = {
 			llm_bridge_wd_faction_check = yes
+		}
+	}
+	# Probe (parity D9): whether this undocumented hook fires, and with which scopes, for the joins
+	# by add_to_faction that on_join_faction misses. One probe line per call, with ROOT and FROM as
+	# the game sets them (an unset scope prints unexpanded and the line says so), then the same
+	# check every faction hook runs in ROOT's scope: a no-op when nothing changed, so a hook that
+	# fires before the membership moves prints nothing and the daily poll still catches the join.
+	# VERIFY LIVE (no console): a join by event (BUL into the Axis, HUN, ROM) prints a probe line
+	# on the day of its faction_join line; none means the hook does not fire and it can go.
+	on_become_faction_member = {
+		effect = {
+			log = "LLMB|v5|probe|k=on_become_faction_member|root=[ROOT.GetTag]|from=[FROM.GetTag]"
+			llm_bridge_wd_faction_check = yes
+		}
+	}
+
+	# Every war pair anywhere (parity D7). llm_bridge_on_actions.txt logs evt kind 21 for the pairs
+	# that touch a harness country (either side, or at war with one); this logs every other pair,
+	# the exact complement, so each pair prints once. Third countries answering a call to arms
+	# (ENG and FRA for POL, ITA beside GER against FRA) were unseen before: on_declare_war fires
+	# only for the declarer. A pair that was also declared prints the claims file's declare line
+	# too; the war ledger keeps the declaration (it says who started it) over this line's sides.
+	# A human sees every one of these on the map and in the war overview.
+	on_war_relation_added = {
+		effect = {
+			if = {
+				limit = {
+					NOT = { llm_bridge_is_harness = yes }
+					FROM = { NOT = { llm_bridge_is_harness = yes } }
+					NOT = { any_enemy_country = { llm_bridge_is_harness = yes } }
+					FROM = { NOT = { any_enemy_country = { llm_bridge_is_harness = yes } } }
+				}
+				log = "LLMB|v5|diplo|k=war|tag=[ROOT.GetTag]|other=[FROM.GetTag]|on=1"
+			}
+		}
+	}
+
+	# A government change anywhere, naming the new party (parity P9). llm_bridge_on_actions.txt's
+	# evt kind 38 stays for the alerts (the harness country, its neighbours and enemies) and names
+	# no party. A human sees every country's ruling party on the political map and in its
+	# diplomacy screen. GetRulingParty / GetRulingIdeology: loc_objects_documentation.md:281, :309.
+	on_ruling_party_change = {
+		effect = {
+			log = "LLMB|v5|diplo|k=government|tag=[THIS.GetTag]|party=[THIS.GetRulingParty]|ideology=[THIS.GetRulingIdeology]|on=1"
 		}
 	}
 

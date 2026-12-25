@@ -71,6 +71,19 @@ class Request:
     date: str
 
 
+@dataclass(frozen=True)
+class Access:
+    """``countries/<first>/diplomacy/active_relations/<second>/<kind>={ first second start_date }``
+    (or ``offer_<kind>`` with the two the other way round, ``_RELATION_KEYS``): ``first`` has the
+    right in ``second`` (docking at its ports, basing planes at its air bases,
+    crossing its land). The save stores each pair once, in ``first``'s block (1.20 autosave of
+    1941.5.1: 68 docking, 37 air base and 8 military access pairs, all so)."""
+    kind: str
+    first: str
+    second: str
+    since: str = ""
+
+
 @dataclass
 class Diplomacy:
     date: str = ""
@@ -78,6 +91,30 @@ class Diplomacy:
     cores: dict[str, list[str]] = field(default_factory=dict)
     claims: dict[str, list[str]] = field(default_factory=dict)
     requests: list[Request] = field(default_factory=list)
+    access: list[Access] = field(default_factory=list)
+    #: The save's ``game_unique_id``: two saves with different ids are different games.
+    game: str = ""
+
+
+#: The access rights read from each country's relations (parity D6).
+ACCESS_KINDS = ("military_access", "docking_rights", "air_base_access")
+ACCESS_LABEL = {"military_access": "military access", "docking_rights": "docking rights",
+                "air_base_access": "air base access"}
+#: Relation key -> (the right, whether first and second swap). An offered right is stored as
+#: ``offer_<kind>={ first=<giver> second=<holder> }`` in the giver's block (IRQ's
+#: offer_air_base_access to ENG, 1936.1.1, in every 1.20 save looked at).
+_RELATION_KEYS = {**{k: (k, False) for k in ACCESS_KINDS}, **{f"offer_{k}": (k, True) for k in ACCESS_KINDS}}
+#: A request's action (the engine's names, 1.20 exe strings) -> the right it asks for, and whether
+#: the actor (an ask) or the recipient (an offer) would hold it.
+REQUEST_RIGHT = {
+    "military_access": ("military_access", "actor"), "docking_rights": ("docking_rights", "actor"),
+    "air_base_access": ("air_base_access", "actor"),
+    "offer_military_access": ("military_access", "recipient"),
+    "offer_docking_rights": ("docking_rights", "recipient"),
+    "offer_air_base_access": ("air_base_access", "recipient"),
+}
+_PAIR = re.compile(r'first="?([A-Z][A-Z0-9]{2})"?\s+second="?([A-Z][A-Z0-9]{2})"?'
+                   r'(?:\s+start_date="?([0-9.]+))?')
 
 
 def _block(text: str, start: int) -> tuple[list, int]:
@@ -150,6 +187,8 @@ def parse(text: str) -> Diplomacy:
     out = Diplomacy()
     if m := re.search(r'^date="?([0-9.]+)', text[:4000], re.M):
         out.date = m.group(1)
+    if m := re.search(r'^game_unique_id="?([^"\s]+)', text[:8000], re.M):
+        out.game = m.group(1)
     # Keys at a fixed depth: the save writes one tab per level.
     for tag, a, b in _country_spans(text):
         for needle, store in (("\n\t\tcores={", out.cores), ("\n\t\tclaims={", out.claims)):
@@ -164,6 +203,15 @@ def parse(text: str) -> Diplomacy:
             listed = _find(text, "\n\t\t\tavailable_wargoals={", start, end)
             available = {str(_get(v, "id")) for k, v in (_block(text, listed)[0] if listed >= 0 else [])
                          if k == "wargoal" and isinstance(v, list)}
+            for key, (kind, swap) in _RELATION_KEYS.items():
+                needle = f"\n\t\t\t\t\t{key}={{"
+                at = text.find(needle, start, end)
+                while at >= 0:
+                    body_end = text.find("}", at + len(needle), end)
+                    if m := _PAIR.search(text, at + len(needle), body_end if body_end >= 0 else end):
+                        first, second = (m.group(2), m.group(1)) if swap else (m.group(1), m.group(2))
+                        out.access.append(Access(kind, first, second, m.group(3) or ""))
+                    at = text.find(needle, at + len(needle), end)
             goals = _find(text, "\n\t\t\twargoals={", start, end)
             for kind, goal in (_block(text, goals)[0] if goals >= 0 else []):
                 if not isinstance(goal, list):
@@ -212,6 +260,120 @@ def read(ctx: hooks.ViewContext) -> Diplomacy | None:
         _CACHE.clear()
         _CACHE[str(path)] = (mark, found)
     return found
+
+
+# --- save to save: replies to our requests, access granted to or by us (parity D6) ----------
+
+#: Answers and access changes stay in the header and the proposals view this many game days after
+#: the save that showed them (the game autosaves monthly).
+REPLY_KEEP_DAYS = 45
+#: Header lines at most.
+REPLY_SHOWN = 5
+
+
+@dataclass
+class _Seen:
+    date: str
+    game: str
+    #: (action, recipient) of the requests ``me`` sent that were waiting in that save.
+    pending: set[tuple[str, str]]
+    #: (kind, first, second) of the access rights ``me`` is in.
+    access: set[tuple[str, str, str]]
+
+
+#: The model's tag -> the last save diffed, and the answers and changes found (save date, text).
+_SEEN: dict[str, _Seen] = {}
+_REPLIES: dict[str, list[tuple[str, str]]] = {}
+_SEEN_LOCK = threading.Lock()
+
+
+def _date_key(stamp: str) -> tuple[int, ...]:
+    """Year, month, day and hour: two saves of one day are ordered by the hour (review of #450)."""
+    try:
+        return tuple(int(x) for x in stamp.split(".")[:4])
+    except ValueError:
+        return ()
+
+
+def _snapshot(diplo: Diplomacy, me: str) -> _Seen:
+    return _Seen(diplo.date, diplo.game,
+                 {(r.action, r.recipient) for r in diplo.requests if r.actor == me},
+                 {(a.kind, a.first, a.second) for a in diplo.access if me in (a.first, a.second)})
+
+
+def _replies(before: _Seen, now: _Seen, me: str) -> list[str]:
+    """What a player was told between two saves: each request of ours that is no longer waiting,
+    answered yes when the right it asks for is in force now and was not before (the save keeps no
+    answer, only the request and the relation), and docking or air base access that began or
+    ended with us on either side. Military access has its own daily mod line (k=access)."""
+    out: list[str] = []
+    told: set[tuple[str, str, str]] = set()
+    for action, recipient in sorted(before.pending - now.pending):
+        right = REQUEST_RIGHT.get(action)
+        what = action.replace("_", " ")
+        if right is None:
+            out.append(f"{recipient} answered your {what} request, or it lapsed "
+                       "(the save does not say which)")
+            continue
+        kind, holder = right
+        key = (kind, me, recipient) if holder == "actor" else (kind, recipient, me)
+        label = ACCESS_LABEL[kind]
+        ask = f"your request for {label}" if holder == "actor" else f"your offer of {label}"
+        if key in now.access and key not in before.access:
+            out.append(f"{recipient} accepted {ask}")
+            told.add(key)
+        elif key in now.access:
+            out.append(f"{recipient} answered {ask} (it was already in force)")
+        else:
+            out.append(f"{recipient} refused {ask}, or it lapsed: no {label} in force")
+    for kind, first, second in sorted(now.access - before.access):
+        if kind != "military_access" and (kind, first, second) not in told:
+            label = ACCESS_LABEL[kind]
+            out.append(f"{second} granted you {label}" if first == me else f"you granted {first} {label}")
+    for kind, first, second in sorted(before.access - now.access):
+        if kind != "military_access":
+            label = ACCESS_LABEL[kind]
+            out.append(f"your {label} in {second} ended" if first == me
+                       else f"{first}'s {label} in your country ended")
+    return out
+
+
+def observe(diplo: Diplomacy, me: str) -> list[tuple[str, str]]:
+    """Diff this save against the last one seen for ``me`` and return the answers and access
+    changes still worth saying, ``(save date, text)``, newest last. The first save is the baseline;
+    an older save (a game loaded) resets it and drops what was found after its date."""
+    me = me.upper()
+    now = _snapshot(diplo, me)
+    with _SEEN_LOCK:
+        before = _SEEN.get(me)
+        kept = _REPLIES.setdefault(me, [])
+        if before is not None and now.game and before.game and now.game != before.game:
+            # Another game (a bench scenario after another, a new campaign): nothing to diff.
+            kept.clear()
+            before = None
+        if before is not None and now.date and before.date and now.date != before.date:
+            if _date_key(now.date) > _date_key(before.date):
+                kept.extend((now.date, text) for text in _replies(before, now, me))
+            else:
+                kept[:] = [(d, t) for d, t in kept if _date_key(d) <= _date_key(now.date)]
+        if before is None or now.date != before.date:
+            _SEEN[me] = now
+        if now.date:
+            kept[:] = [(d, t) for d, t in kept
+                       if 0 <= _gap(d, now.date) <= REPLY_KEEP_DAYS][-MAX_LIST:]
+        return list(kept)
+
+
+def _access_lines(diplo: Diplomacy, me: str) -> list[str]:
+    """The access rights in force with us on either side, as the diplomacy screen lists them."""
+    out = []
+    for a in sorted(diplo.access, key=lambda a: (a.kind, a.first, a.second)):
+        since = f" (since {'.'.join(a.since.split('.')[:3])})" if a.since else ""
+        if a.first == me:
+            out.append(f"you have {ACCESS_LABEL[a.kind]} in {a.second}{since}")
+        elif a.second == me:
+            out.append(f"{a.first} has {ACCESS_LABEL[a.kind]} in your country{since}")
+    return out
 
 
 # --- game.log: justifications and declarations ----------------------------------------------
@@ -455,23 +617,33 @@ def view_proposals(ctx: hooks.ViewContext, ident: str | None) -> dict:
             out.append(f"{action} {side} {other} ({times})")
         return out
 
+    answers = [f"{'.'.join(d.split('.')[:3])}: {t}" for d, t in observe(diplo, me)]
     to_you = lines([r for r in diplo.requests if r.recipient == me], "from")
     from_you = lines([r for r in diplo.requests if r.actor == me], "to")
     if ident:
         other = str(ident).upper()
         to_you = [x for x in to_you if f" {other} " in x]
         from_you = [x for x in from_you if f" {other} " in x]
+        answers = [x for x in answers if re.search(rf"\b{re.escape(other)}\b", x)]
     return {"view": "proposals", "date": ".".join(diplo.date.split(".")[:3]),
             "waiting_for_your_answer": to_you or "none",
             "you_are_waiting_for": from_you or "none",
+            "answered_lately": answers or "none seen between the last saves",
+            "access_in_force": [x for x in _access_lines(diplo, me)
+                                if not ident or re.search(rf"\b{re.escape(str(ident).upper())}\b", x)]
+            or "none",
             "note": ("Requests not yet answered, as the save holds them (incoming_diplomatic_action). "
                      "Some stay unanswered for a long time, and a request asked again shows once "
-                     "with its count. Requests between other countries are not shown to a player.")}
+                     "with its count. Requests between other countries are not shown to a player. "
+                     "An answer is read from two saves in a row: a request that is gone, with the "
+                     "right it asked for now in force, was accepted; gone without it, refused or "
+                     "lapsed. A request sent and answered between two saves is not seen.")}
 
 
 @hooks.government
 def header(ctx: hooks.ViewContext) -> list[str]:
-    """One or two lines: war goals on you, and justifications on you in progress."""
+    """Up to three lines: war goals on you, answers to your requests and access granted to or by
+    you since the last saves, and justifications on you in progress."""
     me = (ctx.tag or "").upper()
     lines = []
     try:
@@ -487,6 +659,12 @@ def header(ctx: hooks.ViewContext) -> list[str]:
             shown = [_goal(g, ctx.index, me) for g in goals[:5]]
             more = f" +{len(goals) - 5} more" if len(goals) > 5 else ""
             lines.append("- WAR GOALS ON YOU (a war can start from one): " + "; ".join(shown) + more)
+        replies = observe(diplo, me) if me else []
+        if replies:
+            shown = [t for _d, t in replies[-REPLY_SHOWN:]]
+            more = f" +{len(replies) - REPLY_SHOWN} more" if len(replies) > REPLY_SHOWN else ""
+            lines.append("- ANSWERS AND ACCESS (since the last saves): " + "; ".join(shown) + more
+                         + " (proposals view)")
     running = [j for j in justifying(me) if j.target == me]
     if running:
         lines.append("- BEING JUSTIFIED ON YOU: " + ", ".join(
