@@ -3,7 +3,8 @@
     python mod/command_dll/gen_signatures.py "<install>/hoi4.exe" > mod/command_dll/signatures.h
 
 Writes the PE timestamp and, for the generic post / session post / operator new / local-user getter
-(and the two clock functions, #481), the RVA and the first 24 bytes, so the DLL refuses to act on
+(and the two clock functions, #481, and the engine's validity wrapper and main-thread predicate,
+#542), the RVA and the first 24 bytes, so the DLL refuses to act on
 any image it was not built for.
 Reads the file only.
 """
@@ -70,6 +71,18 @@ def main(exe: str) -> int:
         print(f"static const unsigned char LLMB_SET_SPEED_SIG[] = {_sig(data, img, sp['setter_rva'])};")
         print(f"#define LLMB_SPEED_GLOBAL_RVA 0x{sp['global_rva']:x}u")
         print(f"#define LLMB_SPEED_OFFSET 0x{sp['speed_offset']:x}u")
+    # The engine's validity wrapper (#542): with it a handle of the wrong class is refused, not
+    # only one that resolves to nothing. Left out when its shape, the byte it clears or the
+    # main-thread predicate is not found: the DLL then calls the validity slot itself.
+    w = cmdmap.validity_guard(data)
+    if w:
+        print("#define LLMB_HAVE_WRAPPER 1")
+        print(f"#define LLMB_VALIDATE_RVA 0x{w['rva']:x}u")
+        print(f"static const unsigned char LLMB_VALIDATE_SIG[] = {_sig(data, img, w['rva'])};")
+        print(f"#define LLMB_MAIN_THREAD_RVA 0x{w['main_thread_rva']:x}u")
+        print("static const unsigned char LLMB_MAIN_THREAD_SIG[] = "
+              f"{_sig(data, img, w['main_thread_rva'])};")
+        print(f"#define LLMB_CLASS_BYTE_RVA 0x{w['byte_rva']:x}u")
     print("#endif")
     return 0
 

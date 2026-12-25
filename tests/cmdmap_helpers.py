@@ -108,7 +108,7 @@ def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
           ai_assert: bytes = cmdmap.AI_POST_ASSERT, sizes: dict[str, int] | None = None,
           no_opnew: tuple[str, ...] = (), local_user: str | None = None,
           local_user_ctor: bool = True, valid_call: bool = True,
-          extra_slots: dict | None = None) -> bytes:
+          extra_slots: dict | None = None, also=None) -> bytes:
     """``commands``: class name -> the paths that post it, of "ai" and "session".
 
     The "ai" path is the real generic-post shape: it loads a command-sink singleton
@@ -119,7 +119,8 @@ def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
     call local_user; lea rdx,[rax+0x40]; call ctor`` (with ``local_user_ctor=False`` the last call
     goes to a non-constructor). Also built: ``CNotACommand`` (no CCommand base) posted through the
     session. ``extra_slots``: class name -> ``fn(builder) -> rva``, one more virtual function for
-    that class (its Execute, for the shapes cmdmap.clock_recipe reads, #481)."""
+    that class (its Execute, for the shapes cmdmap.clock_recipe reads, #481). ``more``:
+    ``fn(builder)``, called last, to add anything else to the image (#542)."""
     sizes = sizes or {}
     extra_slots = extra_slots or {}
     b = Builder()
@@ -161,6 +162,8 @@ def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
                 pre = b.mov_ecx(sizes[short]) + b.call(at + 5, opnew)
             b.func(pre + b.call(at + len(pre), ctor)
                    + b.call(at + len(pre) + 5, ai if path == "ai" else session) + b"\xc3")
+    if also is not None:
+        also(b)
     return b.image(timestamp)
 
 

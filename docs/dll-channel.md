@@ -98,3 +98,24 @@ About two working days in total:
 - one day for the DLL and the Python side.
 
 It is not started. It is only needed if S8.1 fails.
+
+## The command DLL that exists, and its guard (#479, #542)
+
+The channel that was built is not this console line: it is `mod/command_dll/llmb_cmd.c`, which
+builds the game's own `CCommand` objects and posts them through the session
+(`docs/llm-control-design.md`, `mod/command_dll/README.md`). Nothing below changes the plan above.
+
+Its guard, since #542: before a post the DLL asks the command whether it is valid **through the
+engine's own wrapper** (0x22e2ef0 in 1.20.2.1, found by its shape), which turns the class tests
+of the command's handles on for the call. A handle that resolves to nothing and a handle of the
+wrong class are both refused and acked `posted=0|guard=1`. It takes the wrapper only on the
+engine's main thread, which it asks the engine (0x2561120) at each post, because the wrapper
+saves and restores a plain global byte and the engine's own callers are on that thread. On any
+other thread, or for an image where the wrapper's shape was not found, it calls the validity slot
+directly: that guard refuses only a handle that resolves to nothing, and a handle of the wrong
+class can crash the game inside the check (#537). Each ack says which it was
+(`check=wrapper|lax=1` or `check=raw`), as does a state read, which posts nothing. The DLL's log
+has one `llmb_cmd validation wrapper` or `raw` line per game, which says only what was compiled
+in. The threads and the reading are in
+[unit-commands.md](unit-commands.md#the-dlls-guard-542). Built and tested offline; the live check
+belongs to rehearsal 10 (#571).
