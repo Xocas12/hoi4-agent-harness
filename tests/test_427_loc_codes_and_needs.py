@@ -25,6 +25,7 @@ def test_427_codes_go_in_every_encoding_the_game_writes():
     assert loctext.strip_codes("\x13operative_mission_icons_small|1\x13Enemy Intel Network") \
         == "Enemy Intel Network"
     assert loctext.strip_codes("£pol_power 50 £GFX_x|2£ ok") == " 50  ok"
+    assert loctext.strip_codes("costs £pol_power.") == "costs ."
     assert loctext.clean("[ROOT.GetName] gains $VALUE$ §G5%§!\\n now") == "gains 5% now"
     assert loctext.clean("[ROOT.GetName] gains", placeholder="...") == "... gains"
 

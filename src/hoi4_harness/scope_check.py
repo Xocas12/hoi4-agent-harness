@@ -42,7 +42,9 @@ _KEEP = {"if": None, "else_if": None, "else": None, "ELSE": None, "ELSE_IF": Non
          "and": "trigger", "or": "trigger", "not": "trigger",
          "limit": "trigger", "hidden_trigger": "trigger", "custom_trigger_tooltip": "trigger",
          "count_triggers": "trigger", "hidden_effect": "effect", "custom_effect_tooltip": "effect",
-         "for_loop_effect": "effect", "while_loop_effect": "effect"}
+         "for_loop_effect": "effect", "while_loop_effect": "effect", "random": "effect"}
+#: Blocks whose keys are weights (``random_list = { 50 = { ... } }``), not state ids.
+_WEIGHTED = {"random_list"}
 #: Scope-changing words and the scope they open.
 _TO = {"OWNER": "COUNTRY", "owner": "COUNTRY", "CONTROLLER": "COUNTRY", "controller": "COUNTRY",
        "capital_scope": "STATE", "CAPITAL": "STATE", "overlord": "COUNTRY",
@@ -104,6 +106,7 @@ def _tree(text: str) -> list:
     key = None
     key_line = 0
     op = False
+    line, upto = 1, 0
     for m in _TOKEN.finditer(text):
         token = m.group(0)
         if token[0] == "#":
@@ -124,7 +127,9 @@ def _tree(text: str) -> list:
             key, op = None, False
         else:
             key, op = token, False
-            key_line = text.count("\n", 0, m.start()) + 1
+            line += text.count("\n", upto, m.start())
+            upto = m.start()
+            key_line = line
     return root
 
 
@@ -176,6 +181,12 @@ def check(text: str, root: str = "COUNTRY", context: str = "effect",
             if supported and scope is not None and scope not in supported:
                 found.append(Finding(line, ctx, key, scope, tuple(supported)))
             if not isinstance(value, list):
+                continue
+            if key in _WEIGHTED:
+                # each weight's block holds effects in the same scope
+                for _w, block, _l in value:
+                    if isinstance(block, list):
+                        walk(block, stack, ctx)
                 continue
             changes, _new, inner = _opens(key, stack)
             if changes:

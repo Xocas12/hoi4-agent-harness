@@ -60,6 +60,8 @@ def test_427_the_check_follows_scopes_and_says_nothing_it_cannot_prove():
     # NOT and AND look like country tags; they keep the scope they are in
     found = C.check_scripted_effects("p = { 195 = { NOT = { exists = yes } } }")
     assert [f.name for f in found] == ["exists"]
+    # random_list's weights are not state ids
+    assert C.check_scripted_effects("p = { random_list = { 50 = { add_political_power = 10 } } }") == []
     # an effect is checked against the effects documentation
     assert [f.name for f in C.check_scripted_effects("p = { 195 = { add_political_power = 1 } }")] \
         == ["add_political_power"]

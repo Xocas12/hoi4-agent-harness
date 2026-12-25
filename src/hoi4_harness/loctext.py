@@ -19,7 +19,7 @@ import re
 _FOLD = (("\x11", "§"), ("\x13", "£"), ("Â§", "§"), ("Â£", "£"))
 _COLOUR = re.compile(r"§.?")
 #: ``£name``, ``£name|3`` and the closed ``£name|3£`` / ``£name£`` forms.
-_ICON = re.compile(r"£[\w.\-]*(?:\|\d+)?£?")
+_ICON = re.compile(r"£\w*(?:\|\d+)?£?")
 _SCRIPTED = re.compile(r"\[[^\]\n]*\]")
 _KEY = re.compile(r"\$[^$\s]*\$")
 

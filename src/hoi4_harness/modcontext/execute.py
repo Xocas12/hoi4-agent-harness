@@ -15,7 +15,8 @@ screen does, in script, inside one ``if``:
 
 What no trigger can test is left on ``unchecked`` and reported back: a
 ``fire_only_once`` decision already taken, the cost *modifiers* the screen applies
-(the base cost is charged), a cooldown. A take that cannot be guarded -- a
+(the guard tests the base cost; the game charges whatever the screen shows), a
+cooldown. A take that cannot be guarded -- a
 mission, a cost that is a variable, targets the harness cannot enumerate, a
 condition that reads ``FROM`` -- is not executable; the reason is part of the
 plan, and the action is observe-only for that decision.
