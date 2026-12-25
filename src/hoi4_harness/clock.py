@@ -471,6 +471,24 @@ class ClockHold:
             if isinstance(pid, int) and pid != os.getpid() and not self._alive(pid):
                 self._save_shared(plain)
                 return plain
+            if pid == os.getpid():
+                # This process posted it through a channel object it no longer has (the link
+                # made a new one for the same game: a pid file unreadable for a moment). The
+                # ack is not coming to this channel, so after PENDING_S the game is asked: a
+                # game that stands is taken as paused by that post, so that it is not left
+                # standing; one that runs was not paused by it.
+                if self._now() - float(shared.get("t") or 0.0) < PENDING_S:
+                    return shared
+                try:
+                    state = self.clock.state()
+                except ClockRefused:
+                    return shared
+                if state.paused:
+                    plain["speed"] = state.speed
+                    self._save_shared(plain)
+                    return plain
+                self._save_shared({})
+                return {}
             return shared
         seq = shared.get("pending")                    # None: the post is (or was) under way
         did = self.clock.late(seq) if seq is not None else None
