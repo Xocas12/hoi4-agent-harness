@@ -195,7 +195,10 @@ def report(out: dict) -> dict:
     kept = [c["lag"] for c in cycles if c["lag"] is not None and c["carried"]]
     early = [b["held_ms"] for b in begins if b.get("early") and b.get("held_ms") is not None]
     posted = [b["post_ms"] for b in begins if b.get("early") and b.get("post_ms") is not None]
-    posted += [r["ms"] for r in refused if r.get("early") and r.get("ms") is not None]   # never held
+    # a hold that was refused never got its pause acknowledged: the time it took to fail counts
+    # only where it is the longest (a refusal within milliseconds must not pull the figures down)
+    slow = [r["ms"] for r in refused if r.get("early") and r.get("ms") is not None]
+    posted += [ms for ms in slow if ms > max(posted, default=0)]
     summary = {
         "refused": len(refused),
         "post_ms_p90": quantile(posted, .9), "post_ms_median": statistics.median(posted) if posted else None,
