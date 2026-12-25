@@ -27,7 +27,10 @@ python scripts/memcal.py --pid <game pid from the session's pids.json> --census 
 ```
 
 Round 1, at a moment with land battles running (1939-09, during Poland), and round 2 at least a game
-month later with other battles (1940-05 or later). For each round:
+month later with other battles (1940-05 or later). The second round counts only for what changed:
+values that stood still add no evidence, and the scanned division list is accepted only if at least
+one division of round 1 is gone by round 2 (GER loses or disbands one in that time; if not, the
+`unit.(list)` line stays `candidate` and a third round after a loss settles it). For each round:
 
 ```
 hoi4-harness clock pause --run <session>

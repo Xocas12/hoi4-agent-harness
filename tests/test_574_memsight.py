@@ -27,13 +27,21 @@ SUBJECTS = {  # what the issue asks the table to carry: class -> fields
 }
 
 
+UNITS = ("GER", "SOV", "ENG")
+
+
 def calibrated(rounds: int = 2):
-    """The committed table after ``rounds`` calibration rounds on the fake image, with the image."""
+    """The committed table after calibration on the fake game: with two rounds, first the game
+    some weeks earlier (other values, other objects), then the game as ``H.WORLD`` has it. The
+    image returned is the later one."""
     table = H.committed()
+    if rounds == 2:
+        world, battles = H.earlier()
+        before, _ = H.build(table, world, battles)
+        memcal.run_round(before, table, H.save_text(world, battles, date="1941.5.1.12"), today="2026-12-25",
+                         unit_tags=UNITS)
     mem, made = H.build(table)
-    for n in range(rounds):
-        memcal.run_round(mem, table, H.save_text(date=f"1941.6.{22 + n}.12"), today="2026-12-25",
-                         unit_tags=("GER", "SOV"))
+    memcal.run_round(mem, table, H.save_text(), today="2026-12-25", unit_tags=UNITS)
     return table, mem, made
 
 
@@ -287,9 +295,10 @@ def test_574_a_round_confirms_what_agrees_with_the_save_and_finds_unknown_offset
     for (cls, name), (at, typ) in found.items():
         fd = table.field(cls, name)
         assert (fd["status"], fd["at"], fd["type"]) == ("confirmed", [hex(x) for x in at], typ), (cls, name)
-    assert table.klass("land_combat")["instances"] == {
-        "status": "confirmed", "route": "holder", "holder": "combat_manager", "field": "land_combat_list",
-        "evidence": {"rounds": 1, "objects": 4}}
+    listed = table.klass("land_combat")["instances"]
+    assert (listed["status"], listed["route"], listed["holder"], listed["field"]) == \
+        ("confirmed", "holder", "combat_manager", "land_combat_list")
+    assert listed["evidence"]["distinct"] == 4                          # four battles, by id
     assert table.field("combat_manager", "land_combat_list")["at"] == [hex(H.MANAGER_LIST)]
     assert table.field("country", "projects")["at"] == ["0xfa8", hex(H.PROJECTS)]
     # no save value to pair with: these stay as they were, and no view shows them
@@ -308,12 +317,57 @@ def test_574_fewer_than_three_distinct_values_is_a_candidate_until_a_second_roun
     assert sight(mem, table).view("supply", "GER")["ok"] is False
     with pytest.raises(memcal.CalibrationError, match="already used for a round"):
         memcal.run_round(mem, table, H.save_text(), today="t")
-    memcal.run_round(mem, table, H.save_text(date="1941.7.9.1"), today="t", unit_tags=("GER", "SOV"))
-    assert status(table, "country", "operations") == "confirmed"
+    table, mem, _made = calibrated(rounds=2)                            # an earlier moment as well
+    assert status(table, "country", "operations") == "confirmed"        # four countries by now
     assert status(table, "unit", "owner") == "confirmed"
-    assert table.klass("unit")["instances"]["status"] == "confirmed"
+    assert table.klass("unit")["instances"]["status"] == "confirmed"    # and a division died between
     assert status(table, "timed_decision", "state") == "candidate"      # zeros prove nothing, ever
     assert sight(mem, table).view("supply", "GER")["ok"] is True
+
+
+def test_574_negative_control_the_same_moment_under_new_save_dates_confirms_nothing_more():
+    table, mem, _made = calibrated(rounds=1)
+    for n in range(3):                                   # the game did not move; only the date did
+        memcal.run_round(mem, table, H.save_text(date=f"1941.9.{n + 1}.1"), today="t", unit_tags=UNITS)
+    assert status(table, "country", "operations") == "candidate"
+    assert status(table, "unit", "owner") == "candidate"
+    assert table.field("unit", "owner")["evidence"]["distinct"] == 2
+    assert table.klass("unit")["instances"]["status"] == "candidate"    # nothing died: no turnover
+    assert sight(mem, table).view("supply", "GER")["ok"] is False
+
+
+def test_574_negative_control_a_coincidence_is_not_settled_by_repeating_the_round():
+    world = {t: {**c, "ops": c["ops"][:1] if t == "GER" else []} for t, c in H.WORLD.items()}
+    table = H.committed()
+    mem, made = H.build(table, world)
+    mem.put(made["ops"]["GER"][0] + 0x20, "<i", 175)     # an unrelated 175 before the real one
+    for n in range(3):
+        memcal.run_round(mem, table, H.save_text(world, date=f"1941.9.{n + 1}.1"), today="t")
+    fd = table.field("operation", "duration_days")
+    assert fd["status"] == "candidate" and fd["evidence"]["distinct"] == 1
+    assert {"at": [hex(H.OP_DAYS)], "type": "i32"} in [{"at": fd["at"], "type": fd["type"]}, *fd["alts"]]
+
+
+def test_574_evidence_starts_again_when_the_offset_changes_or_was_refuted():
+    table, _mem, _made = calibrated()
+    assert table.field("country", "fuel")["evidence"]["distinct"] == 8
+    world = copy.deepcopy(H.WORLD)
+    for tag, value in (("GER", 1.0), ("SOV", 2.0), ("ENG", 0.0), ("FRA", 0.0)):
+        world[tag]["fuel"] = value
+    mem, made = H.build(table, world)
+    off = H.offsets(table)["fuel"]
+    reader = memsight.Reader(mem, table, H.BASE, strict=False)
+    for tag, c in world.items():                         # this build keeps fuel 0x40 further on (+0x48)
+        at = reader.resolve(made["countries"][tag], off)
+        mem.put(at, "<q", 0)
+        mem.put(at + 0x40, "<q", H.fx64(c["fuel"]))
+        mem.put(at + 0x48, "<q", H.fx64(c["fuel"]))      # and a copy beside it
+    memcal.run_round(mem, table, H.save_text(world, date="1941.9.9.1"), today="t")
+    fd = table.field("country", "fuel")                  # was confirmed on 8 values at +0x8
+    assert fd["status"] == "candidate" and fd["at"] == ["0x1580", "0x48"] and "0x8" in fd["refuted"]
+    assert fd["alts"] == [{"at": ["0x1580", "0x50"], "type": "fixed64"}]
+    assert (fd["evidence"]["rounds"], fd["evidence"]["distinct"]) == (1, 2)
+    assert sight(mem, table).view("top", "GER")["not_confirmed"] == ["fuel"]
 
 
 def test_574_a_wrong_derived_offset_is_refuted_and_the_right_one_found():
@@ -364,16 +418,80 @@ def test_574_a_second_round_narrows_two_offsets_to_one():
 
 def test_574_a_stray_object_keeps_a_scanned_list_out():
     table = H.committed()
-    mem, _made = H.build(table)
-    ghost = mem.alloc(0x400)                             # a division that died: freed, bytes intact
-    mem.put(ghost, "<Q", H.BASE + table.vtable_rva("unit"))
-    mem.put(ghost + H.UNIT_ID, "<i", 999)
-    for n in range(2):
-        memcal.run_round(mem, table, H.save_text(date=f"1941.8.{n + 1}.1"), today="t",
-                         unit_tags=("GER", "SOV"))
+    world, battles = H.earlier()
+    for n, (w, b) in enumerate(((world, battles), (None, None))):
+        mem, _made = H.build(table, w, b)
+        ghost = mem.alloc(0x400)                         # a division that died: freed, bytes intact
+        mem.put(ghost, "<Q", H.BASE + table.vtable_rva("unit"))
+        mem.put(ghost + H.UNIT_ID, "<i", 999)
+        memcal.run_round(mem, table, H.save_text(w, b, date=f"1941.8.{n + 1}.1"), today="t", unit_tags=UNITS)
     assert table.klass("unit")["instances"]["status"] == "refuted"
+    assert status(table, "unit", "owner") == status(table, "unit", "supply_ratio") == "confirmed"
     got = sight(mem, table).view("supply", "GER")
     assert got["ok"] is False and "how to list division supply in memory is not confirmed" in got["why"]
+
+
+def test_574_an_owner_that_cannot_be_read_fails_the_view_instead_of_hiding_the_division():
+    table, mem, made = calibrated()
+    ms = sight(mem, table)
+    assert [r["id"] for r in ms.view("supply", "GER")["rows"]] == [16, 17, 18]
+    mem.put(made["units"][0] + H.UNIT_OWNER, "<i", 4000)              # no such tag index
+    got = ms.view("supply", "GER")
+    assert got["ok"] is False and "could not be read" in got["why"]
+    table.field("country", "tag_text")["status"] = "candidate"        # and with no way to find GER
+    other = memsight.MemSight(mem, table, threaded=False, playset="another playset")
+    assert other.view("supply", "GER") == {"ok": False, "not_confirmed": [],
+                                           "why": "GER was not found in the game's country table"}
+
+
+def test_574_a_short_read_does_not_hide_the_rest_of_the_region_and_a_failed_scan_is_retried():
+    table, mem, made = calibrated()
+    vt = H.BASE + table.vtable_rva("unit")
+    whole = memsight.scan_instances(mem, {vt: "unit"})["unit"]
+    assert whole == made["units"]
+    gap = (made["units"][0] - H.HEAP) // 0x1000 * 0x1000 - 0x2000    # a page given back, before them
+
+    class Holey:
+        regions = mem.regions
+
+        @staticmethod
+        def read(address, size):
+            data = mem.read(address, size)
+            cut = H.HEAP + gap - address
+            return data[:cut] if 0 <= cut < len(data) else data
+
+    assert memsight.scan_instances(Holey, {vt: "unit"})["unit"] == whole
+    ms = sight(mem, table)
+    assert ms.view("supply", "GER")["ok"]
+    fail = {"on": True}
+    real = ms.mem.regions
+
+    def regions():
+        if fail["on"]:
+            raise OSError("the process is busy")
+        return real()
+
+    ms.mem.regions, ms.scanned_at = regions, None
+    ms._rescan()
+    got = ms.view("supply", "GER")
+    assert got["ok"] is False and "the memory scan failed (OSError: the process is busy)" in got["why"]
+    fail["on"] = False
+    assert "another has started" in ms.view("supply", "GER")["why"]   # that look started the next pass
+    assert ms.view("supply", "GER")["ok"] is True
+
+
+def test_574_a_scanned_list_too_old_is_not_shown():
+    table, mem, _made = calibrated()
+    now = {"t": 1000.0}
+    ms = memsight.MemSight(mem, table, threaded=False, playset=PLAYSET, clock=lambda: now["t"])
+    assert ms.view("supply", "GER")["listed_at"] == 1000.0
+    now["t"] += memsight.STALE_S + 1
+    got = ms.view("supply", "GER")                       # unthreaded: the new scan is done at once
+    assert got["ok"] and got["listed_at"] == now["t"] and ms.scans == 2
+    ms.threaded, ms._rescan = True, lambda: None         # a scan that has not come back yet
+    now["t"] += memsight.STALE_S + 1
+    got = ms.view("supply", "GER")
+    assert got["ok"] is False and "s old; a new scan has started" in got["why"]
 
 
 def test_574_the_first_country_may_have_index_zero():

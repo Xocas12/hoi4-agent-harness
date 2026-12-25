@@ -23,6 +23,7 @@ Nothing here writes to the game; the reader it is given holds no write call (mem
 
 from __future__ import annotations
 
+import hashlib
 import re
 import struct
 from collections import Counter
@@ -38,6 +39,8 @@ from .savescan import SaveScan
 MIN_DISTINCT = 3
 #: Candidates kept for the next round; a longer list is not kept (it cannot be narrowed).
 MAX_ALTS = 64
+#: Value hashes kept as evidence (a field needs three; more is for the record).
+MAX_SEEN = 64
 #: How far a second offset is searched when the first hop of a derived path is kept.
 HOP_SPAN = 0x800
 _SIZE = {"char4": 4, "tag": 4, "str": 8, "country_ptr": 8, "ptr": 8}
@@ -219,6 +222,9 @@ class Calibration:
         self._blobs: dict[tuple[int, int], bytes | None] = {}
         #: The span of the class being fitted (0: read each value by itself).
         self.span = 0
+        #: (class, field) -> the status this round's check gave it (fields with nothing to check
+        #: against are not in it).
+        self.decided: dict[tuple[str, str], str] = {}
 
     # --- reading candidates -----------------------------------------------------------------
 
@@ -304,14 +310,16 @@ class Calibration:
             self.report.add(cls, name, fd.get("status", "unknown"),
                             note="nothing in this save to check it against")
             return
+        before, was = Cand.of(fd), fd.get("status")
         fits, failed = self.candidates(cls, fd, pairs)
-        ev = dict(fd.get("evidence") or {"rounds": 0, "pairs": 0, "distinct": 0})
-        distinct = len({w for _a, w in pairs if _informative(w)})
+        told = {w for _a, w in pairs if _informative(w)}
+        distinct = len(told)
         if not fits:
             if (failed or fd.get("status") == "candidate") and distinct:
                 fd["status"] = "refuted"
                 fd["refuted"] = f"{self.today}: disagreed with the save on {len(pairs)} object(s)"
                 fd.pop("alts", None)
+                fd.pop("evidence", None)
                 self.report.add(cls, name, "refuted", _where(Cand.of(fd)),
                                 f"the derived offset disagreed with the save ({len(pairs)} objects) "
                                 "and no other offset fits")
@@ -319,12 +327,15 @@ class Calibration:
                 self.report.add(cls, name, fd.get("status", "unknown"),
                                 note=f"no offset agrees with the save on {len(pairs)} object(s)")
             return
-        ev = {"rounds": ev["rounds"] + 1, "pairs": ev["pairs"] + len(pairs),
-              "distinct": ev["distinct"] + distinct}
-        derived = Cand.of(fd) if not failed and fd.get("status") in ("unconfirmed", CONFIRMED) else None
+        derived = before if not failed and was in ("unconfirmed", CONFIRMED) else None
         best = derived if derived in fits else min(fits)
+        # Evidence belongs to one offset: another offset, or a refutation, starts it again.
+        kept = fd.get("evidence") if best == before and not failed and was != "refuted" else None
+        ev, fresh = _union(kept, told, len(pairs))
         enough = ev["distinct"] >= MIN_DISTINCT
-        settled = len(fits) == 1 or derived in fits or ev["rounds"] >= 2
+        # Several offsets that fit are told apart only by a round that brings new values: copies
+        # that still agree on three values the last round did not have are the same field.
+        settled = len(fits) == 1 or derived in fits or (kept is not None and fresh >= MIN_DISTINCT)
         if failed:
             fd["refuted"] = f"{self.today}: the derived offset {_where(Cand.of(fd))} disagreed with the save"
         fd.update(best.row())
@@ -343,6 +354,7 @@ class Calibration:
         why = "" if fd["status"] == CONFIRMED else (
             f"{len(fits)} offsets fit" if len(fits) > 1 else
             f"only {ev['distinct']} distinct value(s) so far (needs {MIN_DISTINCT})")
+        self.decided[(cls, name)] = fd["status"]
         self.report.add(cls, name, fd["status"], _where(best),
                         f"{len(pairs)} objects, {distinct} distinct" + (f"; {why}" if why else ""))
 
@@ -473,12 +485,12 @@ class Calibration:
         return pairs, False
 
     def _settle_root(self) -> None:
-        """The root and the country table are as proven as the best country field read through
-        them: a field that agrees with the save on every country proves the table it came by."""
+        """The root and the country table are as proven as the best country field this round
+        read through them: a field that agrees with the save on every country proves the table
+        it came by. A field confirmed in an earlier round and not checked now proves nothing."""
         rd, fd = self.table.root("game_state") or {}, self.table.field("game_state", "countries") or {}
-        fields = [f for f in (self.table.klass("country").get("fields") or {}).values() if f.get("save")]
-        status = CONFIRMED if any(f.get("status") == CONFIRMED for f in fields) else \
-            "candidate" if any(f.get("status") == "candidate" for f in fields) else None
+        now = [s for (cls, _name), s in self.decided.items() if cls == "country"]
+        status = CONFIRMED if CONFIRMED in now else "candidate" if "candidate" in now else None
         for name, row in (("root game_state", rd), ("game_state.countries", fd)):
             if status and row.get("status") != CONFIRMED:
                 row["status"] = status
@@ -578,13 +590,13 @@ class Calibration:
             fd["status"] = "refuted"
             fd["refuted"] = f"{self.today}: {note}"
         elif filled:
-            ev = dict(fd.get("evidence") or {"rounds": 0, "pairs": 0, "distinct": 0})
-            ev = {"rounds": ev["rounds"] + 1, "pairs": ev["pairs"] + good,
-                  "distinct": ev["distinct"] + filled}
+            lengths = {f"{tag}:{len(by_owner.get(tag, ()))}" for tag in by_tag if by_owner.get(tag)}
+            ev, _fresh = _union(fd.get("evidence"), lengths, good)
             fd["evidence"] = ev
             fd["status"] = CONFIRMED if ev["distinct"] >= MIN_DISTINCT else "candidate"
             if fd["status"] == CONFIRMED:
-                fd["confirmed"] = f"{self.today}: the list's length is the save's for {ev['pairs']} countries"
+                fd["confirmed"] = (f"{self.today}: the list's length is the save's for every country, "
+                                   f"{ev['distinct']} distinct (country, length) seen with entries")
         self.report.add(pcls, pfield, fd.get("status", "unknown"), _where(Cand.of(fd)), note)
         return pairs
 
@@ -608,6 +620,7 @@ class Calibration:
         if row is None:
             return
         paired = {a for a, _rec in pairs}
+        ids = {rec.get(kl.get("key")) for _a, rec in pairs}
         if not paired or len(paired) != len(records):
             self.report.add(cls, "(list)", row.get("status", "unknown"),
                             note=f"{len(paired)} of {len(records)} save records paired; nothing decided")
@@ -626,12 +639,9 @@ class Calibration:
                         fd = fields.setdefault(name, {"save": f"the save's {cls} records", "derived": (
                             "found by the calibration: the list in this object whose entries are "
                             "exactly the objects paired with the save")})
-                        ev = dict(row.get("evidence") or {"rounds": 0, "objects": 0})
-                        same_place = Cand.of(fd) in (None, Cand((off,), typ))
-                        ev = {"rounds": ev["rounds"] + 1 if same_place else 1,
-                              "objects": (ev["objects"] if same_place else 0) + len(paired)}
-                        status = CONFIRMED if ev["objects"] >= MIN_DISTINCT or ev["rounds"] >= 2 \
-                            else "candidate"
+                        same_place = Cand.of(fd) == Cand((off,), typ) and row.get("route") == "holder"
+                        ev, _fresh = _union(row.get("evidence") if same_place else None, ids, len(paired))
+                        status = CONFIRMED if ev["distinct"] >= MIN_DISTINCT else "candidate"
                         fd.update({"at": [hex(off)], "type": typ, "of": cls, "status": status})
                         row.update({"route": "holder", "holder": hcls, "field": name, "status": status,
                                     "evidence": ev})
@@ -644,13 +654,34 @@ class Calibration:
                             note="the holder list of an earlier round was not found again")
             row.update({"status": "unknown", "route": None})
             return
-        ev = dict(row.get("evidence") or {"rounds": 0, "exact": 0})
-        ev = {"rounds": ev.get("rounds", 0) + 1, "exact": ev.get("exact", 0) + (strays == 0)}
-        status = CONFIRMED if ev["exact"] >= 2 and ev["exact"] == ev["rounds"] else \
-            "candidate" if ev["exact"] == ev["rounds"] else "refuted"
+        # The scan is the list only if it never finds an object the save lacks, and that has to
+        # hold across a change: a round whose objects are the last round's shows nothing died.
+        old = row.get("evidence") if row.get("route") == "scan" else None
+        ev, _fresh = _union(old, ids, len(paired))
+        gone = bool(old) and len(ids) < ev["distinct"]
+        ev["exact"] = (old or {}).get("exact", 0) + (strays == 0)
+        ev["turnover"] = (old or {}).get("turnover", 0) + gone
+        status = "refuted" if ev["exact"] != ev["rounds"] else \
+            CONFIRMED if ev["exact"] >= 2 and ev["turnover"] else "candidate"
         row.update({"route": "scan", "status": status, "evidence": ev})
         self.report.add(cls, "(list)", status, "scan",
                         f"{len(addrs)} objects found, {len(paired)} in the save, {strays} stray")
+
+
+def _mark(value) -> str:
+    return hashlib.sha1(repr(value).encode()).hexdigest()[:8]
+
+
+def _union(ev: dict | None, values, pairs: int) -> tuple[dict, int]:
+    """Evidence with this round added: ``distinct`` counts the union of the values seen over the
+    rounds (kept as short hashes), so a value that stood still between two rounds counts once.
+    Returns the evidence and how many values this round were new."""
+    ev = ev or {}
+    seen = list(ev.get("seen") or [])
+    new = [m for m in sorted({_mark(v) for v in values}) if m not in seen]
+    seen = (seen + new)[:MAX_SEEN]
+    return {"rounds": ev.get("rounds", 0) + 1, "pairs": ev.get("pairs", 0) + pairs,
+            "distinct": len(seen), "seen": seen}, len(new)
 
 
 def _where(cand: Cand | None) -> str:

@@ -59,6 +59,9 @@ MAX_TEXT = 256
 CHUNK = 4 << 20
 #: A scanned list of objects older than this is refreshed in the background when asked for.
 RESCAN_S = 60.0
+#: A scanned list older than this is not shown at all (objects come and go): the look waits for
+#: the new scan.
+STALE_S = 300.0
 
 
 def hexint(value) -> int:
@@ -113,7 +116,9 @@ class Table:
 
     def save(self, path: Path | str | None = None) -> Path:
         path = Path(path or self.path or DATA)
-        path.write_text(json.dumps(self.doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        part = path.with_name(path.name + ".part")
+        part.write_text(json.dumps(self.doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(part, path)                   # a reader never sees half a table
         return path
 
     @property
@@ -235,7 +240,9 @@ def scan_instances(mem, targets: dict[int, str], *, chunk: int = CHUNK,
                     if (base + off + i) % 8 == 0:
                         out[name].append(base + off + i)
                     i = data.find(pat, i + 1)
-            off += n
+            # A page given back since regions() comes back as a short read: what was read has
+            # been searched; go on after the page that could not be.
+            off += n if len(data) >= n else (len(data) // 0x1000 + 1) * 0x1000
             if pause is not None:
                 pause()
     return out
@@ -435,6 +442,7 @@ class View:
     owner: str | None = None
     sides: tuple[str, ...] = ()
     what: str = ""
+    note: str = ""
 
 
 VIEWS: dict[str, View] = {
@@ -445,7 +453,9 @@ VIEWS: dict[str, View] = {
                      what="mission and timed-decision timers"),
     "battles": View("land_combat", ("id", "province", "duration_hours", "attacker", "defender",
                                     "phase", "progress"), need=("province", "attacker", "defender"),
-                    sides=("attacker", "defender"), what="land battles"),
+                    sides=("attacker", "defender"), what="land battles",
+                    note="battles where this country leads a side; one it only takes part in under "
+                         "another country's lead is not listed here (the save screen has it)"),
     "supply": View("unit", ("id", "province", "supply_ratio", "organisation"), need=("supply_ratio",),
                    owner="owner", what="division supply"),
     "projects": View("project", ("id", "progress", "phase_progress"), need=("progress",),
@@ -468,8 +478,10 @@ class MemSight:
         self.reader: Reader | None = None
         self.state, self.why = "new", "not started"
         self.found: dict[str, list[int]] = {}
+        #: When the pass that made ``found`` began (its objects are at least that old).
         self.scanned_at: float | None = None
         self.scan_started: float | None = None
+        self.scan_error: str | None = None
         self.scans = 0
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -488,15 +500,17 @@ class MemSight:
             self.why = ("no memory offset is confirmed for this build yet (the calibration of "
                         "rehearsal 10, scripts/memcal.py, confirms them against a save)")
         else:
+            error = None
             try:
                 base = find_base(self.mem, self.table.timestamp)
             except Exception as exc:  # noqa: BLE001 - a failed attach is a reason, never a crash
-                base, self.why = None, f"{type(exc).__name__}: {exc}"
+                base, error = None, f"the game's images could not be listed: {type(exc).__name__}: {exc}"
             if base is None:
                 self.state = "failed"
-                self.why = (f"the offset table is for the hoi4.exe with PE timestamp {self.table.timestamp} "
-                            "and no image loaded in the game has it (another build): run the "
-                            "calibration again for this build")
+                self.why = error or (
+                    f"the offset table is for the hoi4.exe with PE timestamp {self.table.timestamp} "
+                    "and no image loaded in the game has it (another build): run the calibration "
+                    "again for this build")
             else:
                 self.reader = Reader(self.mem, self.table, base, order=self.table.order(self.playset))
                 self.state, self.why = "ready", "attached"
@@ -538,16 +552,17 @@ class MemSight:
             self._thread.start()
 
     def _scan(self, classes: list[str]) -> None:
-        reader = self.reader
+        reader, began = self.reader, self.scan_started
         targets = {reader.vtable(c): c for c in classes}
         try:
             found = scan_instances(self.mem, targets,
                                    pause=(lambda: time.sleep(0)) if self.threaded else None)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - said on the next look, which starts another pass
+            self.scan_error = f"{type(exc).__name__}: {exc}"
             if self.log is not None:
-                self.log(f"memory sight: scan failed: {type(exc).__name__}: {exc}")
+                self.log(f"memory sight: scan failed: {self.scan_error}")
             return
-        self.found, self.scanned_at = found, self.clock()
+        self.found, self.scanned_at, self.scan_error = found, began, None
         self.scans += 1
 
     # --- answering --------------------------------------------------------------------------
@@ -591,9 +606,18 @@ class MemSight:
         listed = self.scanned_at
         if self.clock() - listed > RESCAN_S:
             self._rescan()
+        if self.clock() - self.scanned_at > STALE_S:
+            age = self.clock() - self.scanned_at
+            return None, (f"the scanned list of {view.what} is {age:.0f} s old; a new scan has "
+                          "started, ask again shortly"), None
+        listed = self.scanned_at
         return [p for p in self.found.get(view.cls, ()) if r.is_a(p, view.cls)], None, listed
 
     def _scanning(self) -> str:
+        if self.scan_error is not None and not (self._thread is not None and self._thread.is_alive()):
+            error, self.scan_error = self.scan_error, None
+            self._rescan()                       # a failed pass is tried again by the look that meets it
+            return f"the memory scan failed ({error}); another has started, ask again shortly"
         ago = self.clock() - self.scan_started if self.scan_started is not None else 0.0
         return f"the first memory scan is still running (started {ago:.0f} s ago); ask again shortly"
 
@@ -603,9 +627,11 @@ class MemSight:
         view = VIEWS.get(key)
         if view is None:
             return {"ok": False, "why": f"no memory view {key!r}"}
-        if self.state in ("unconfirmed", "failed") and self.table.changed():
-            # The calibration wrote the table while this session ran: take it up without a restart.
+        if self.table.changed():
+            # The calibration wrote the table while this session ran: take it up without a restart
+            # (a field it refuted must stop being read at once).
             self.table = Table.load(self.table.path)
+            self.reader, self.found, self.scanned_at = None, {}, None
             self.state, self.why = "new", "the offset table changed"
         self.start()
         if self.state != "ready" or self.reader is None:
@@ -622,12 +648,19 @@ class MemSight:
             return {"ok": False, "not_confirmed": [*rest, view.owner],
                     "why": f"which country each of the {view.what} belongs to is not confirmed"}
         try:
+            if view.owner and not r.country(tag):
+                return {"ok": False, "not_confirmed": rest,
+                        "why": f"{tag} was not found in the game's country table"}
             objects, why, listed = self._objects(view, tag)
             if objects is None:
                 return {"ok": False, "why": why, "not_confirmed": rest}
             rows = []
             for p in objects:
-                if view.owner and r.value(p, view.cls, view.owner) != tag:
+                owner = r.value(p, view.cls, view.owner) if view.owner else tag
+                if owner is None:                # whose it is could not be read: not "not ours"
+                    return {"ok": False, "not_confirmed": rest,
+                            "why": f"the country of one of the {view.what} could not be read; ask again"}
+                if owner != tag:
                     continue
                 row = {n: r.value(p, view.cls, n) for n in have}
                 if any(row[n] is None for n in have):
@@ -639,7 +672,7 @@ class MemSight:
                 rows.append({k: (round(v, 5) if isinstance(v, float) else v) for k, v in row.items()})
         except Exception as exc:  # noqa: BLE001 - a look never fails on a read
             return {"ok": False, "why": f"memory read failed: {type(exc).__name__}: {exc}"}
-        return {"ok": True, "rows": rows, "fields": have, "not_confirmed": rest,
+        return {"ok": True, "rows": rows, "fields": have, "not_confirmed": rest, "note": view.note,
                 "read_at": self.clock(), "listed_at": listed}
 
     def status(self) -> dict:

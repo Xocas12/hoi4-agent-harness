@@ -200,8 +200,9 @@ when the live channel is configured:
 
 The harness already reads hoi4.exe's memory (`varnodes.py`, `memchannel.py`), and `cmdmap.py`
 parses the executable's MSVC run-time type information. `memsight.py` uses both to read engine
-objects, never to write: it keeps the process's `read` and `regions` and nothing else
-(`memsight.ReadOnly`), so no code on this route can reach a write.
+objects, never to write: the route goes through `memsight.ReadOnly`, which offers `read`, `regions`
+and the list of loaded images (a query that reads nothing) and has no write method, and
+`scripts/memcal.py` opens the process without write access.
 
 **Finding objects.** Two ways, both in the table `src/hoi4_harness/data/mem_offsets.json`:
 
@@ -214,10 +215,13 @@ objects, never to write: it keeps the process's `read` and `regions` and nothing
    address plus the RVA from the RTTI. `memsight.scan_instances` passes once over private
    read-write memory at 8-byte alignment (about 20 s idle, minutes on a loaded PC). Battles and
    divisions are found this way. The scan runs in its own thread, only when a confirmed class
-   needs it, and again when a look finds its list older than 60 s. A freed object can keep its
-   vtable pointer, so a scanned list is used only when the calibration saw no object the save
-   lacks in two rounds; where it finds the list that holds the objects (the combat manager's),
-   that list is read fresh on every look instead.
+   needs it, and again when a look finds its list older than 60 s; a list older than 300 s is not
+   shown (the look falls back and says a scan has started). A freed object can keep its vtable
+   pointer, so a scanned list is used only when the calibration saw no object the save lacks in
+   two rounds between which at least one object went away; where it finds the list that holds the
+   objects (the combat manager's), that list is read fresh on every look instead. What two clean
+   rounds cannot rule out is a freed object that keeps its bytes at some other time: the scanned
+   route (divisions) is the weaker of the two, and the answer gives the scan's age.
 
 **Reading fields.** Each field is an offset path and an encoding: the engine's fixed point (int32
 at 1000, int64 at 100000: the three and five decimals the save prints), integers, a country by tag
@@ -231,7 +235,10 @@ class's vtable is dropped whole; a scanned object is checked for its vtable agai
 - `unconfirmed`: derived from the executable, never checked on a running game;
 - `candidate`: agreed with one calibration round, not enough evidence yet;
 - `confirmed`: agreed with a save of the same paused moment on every paired object, with at
-  least three distinct non-zero values;
+  least three distinct non-zero values (counted once each over the rounds: a value that stood
+  still between two rounds is one value). A list field is confirmed by its length: as long as the
+  save's for every country, three (country, length) cases with entries. The root and the country
+  table are confirmed by a country field that agreed through them in the same round;
 - `refuted`: the derived offset disagreed with the save.
 
 `look view=now` reads `confirmed` fields and nothing else. A screen whose needed fields are not all
@@ -245,12 +252,14 @@ turns the route off and the look says so. `HOI4_MEMSIGHT=0` turns it off by hand
 As committed, **nothing is confirmed**: no process is scanned and every such look is the save
 fallback. Rehearsal 10 runs the calibration.
 
-**What a memory look answers**, about the model's own country only (what its own screens show):
+**What a memory look answers**, about the model's own country only (what its own screens show).
+A division or project whose country cannot be read, or an object that changes under the read,
+fails the whole answer (the look falls back) instead of being left out:
 
 | look | rows | needs confirmed |
 |---|---|---|
 | `me` / `top` (inside the country answer, as `exact`) | political power, command power, fuel, fuel capacity, convoys | any of them |
-| `battles` | land battles it is a side of: id, province, hours, attacker, defender | province, attacker, defender, and how battles are listed |
+| `battles` | land battles where it leads a side (one it only joins under another country's lead is not listed, and the answer says so): id, province, hours, attacker, defender | province, attacker, defender, and how battles are listed |
 | `operations` | its running operations: id, days, target | the country's operation list |
 | `missions` | its timed decisions and missions: name, days left | days left and the list |
 | `projects` | its special projects: id, progress, phase progress | progress and the list |
@@ -320,8 +329,11 @@ text save written at that paused moment:
    names, and counts scanned objects the save does not have;
 4. it writes each status with its evidence. A field with fewer than three distinct values, or with
    several fitting offsets, stays a candidate and keeps its candidates; a second round at another
-   paused moment (another save date: the same save is refused) narrows them. A stray object in
-   either round keeps a scanned list out.
+   paused moment (another save date: the same save is refused) narrows them. Several offsets that
+   still fit are settled only by a round that brings three values the earlier rounds did not have;
+   repeating a round on a game that has not moved adds nothing. Evidence belongs to one offset: a
+   field that moves to another offset, or was refuted, starts again from this round. A stray object
+   in any round keeps a scanned list out.
 
 It refuses to run on a game that is not paused (political power read twice, 1.5 s apart, must not
 move) and on a table for another build; `--rebase` moves the table to an updated executable (new

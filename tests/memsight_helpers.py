@@ -95,6 +95,28 @@ BATTLES = [(19980, 9934, 85, "GER", "SOV"), (19991, 3409, 12, "SOV", "GER"), (20
            (20002, 11370, 40, "GER", "FRA")]
 
 
+def earlier() -> tuple[dict, list]:
+    """The same game some weeks before :data:`WORLD`: other numbers everywhere, operations in two
+    more countries, one division and one battle that are gone by then and one of each not yet
+    there. A second calibration round only counts for what changed between the two."""
+    world = copy.deepcopy(WORLD)
+    for n, c in enumerate(world.values(), start=1):
+        c["pp"], c["cp"], c["fuel"] = c["pp"] + 3.5 * n, c["cp"] + 1.25 * n, c["fuel"] + 100.0 * n
+        c["max_fuel"], c["convoys"] = c["max_fuel"] + 500.0 * n, c["convoys"] + 7 * n
+        c["missions"] = [(name, days + 20 + n, state) for name, days, state in c["missions"]]
+        c["projects"] = [(i, name, max(0.0, p - 5.0 - n), ph + 1.5)
+                         for i, name, p, ph in c.get("projects", ())]
+    world["ENG"]["ops"] = [(70001, "operation_rescue_operative", 50, "GER")]
+    world["FRA"]["ops"] = [(70002, "operation_boost_resistance", 61, "GER")]
+    world["GER"]["ops"] = [(83700, "operation_infiltrate_civilian", 140, "ENG")]
+    world["GER"]["units"] = [(16, 9480, 91.25, 80.5), (17, 9318, 55.5, 70.25), (15, 3300, 33.125, 44.0)]
+    world["SOV"]["units"] = [(40, 3410, 60.0, 30.5), (41, 3411, 10.5, 20.75)]
+    world["ENG"]["units"] = [(60, 6000, 77.0, 88.0)]
+    battles = [(19980, 9934, 61, "GER", "SOV"), (19700, 3300, 30, "FRA", "GER"),
+               (19701, 6000, 9, "ENG", "SOV")]
+    return world, battles
+
+
 def offsets(table: memsight.Table) -> dict:
     """The derived offsets the fake follows, read from the table itself."""
     def at(cls, name):

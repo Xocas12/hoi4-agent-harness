@@ -511,6 +511,8 @@ class LiveSight:
                          "source": "memory read: the game as it is now, not a save",
                          "about": f"{self.tag} only (what its own screens show)",
                          "fields": got["fields"], "rows": got["rows"]}
+            if got.get("note"):
+                out["note"] = got["note"]
             if got["not_confirmed"]:
                 out["not_confirmed"] = (", ".join(got["not_confirmed"]) + ": not read from memory (offsets "
                                         "not confirmed); see the save screen below, with its own as-of")
