@@ -190,7 +190,7 @@ def test_live_view_renders_the_game_log_and_gives_intel(tmp_path):
         encoding="utf-8")
     live = baked.LiveView(log, "SOV")
     text = live.text()
-    assert text and "SOV" in text and "PP 11" in text
+    assert text and "SOV" in text and "political power 11" in text
     # The mod's raw intel line is not trusted (it logs the same numbers for every target, fog
     # audit F1): without a save ledger published for SOV nobody is known.
     from hoi4_harness import fog

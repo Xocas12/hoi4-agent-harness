@@ -80,8 +80,11 @@ RELATION_KINDS = frozenset({"21", "23", "24", "25"})
 JUSTIFYING = "22"
 #: Lines for the world feed (world_news.py) and the ledger's wars between others.
 _WORLD_KINDS = (b"declare", b"event", b"diplo")
+#: The map's ownership readings and control changes, for the world feed's transfers (#494).
+_MAP_KINDS = (b"own", b"ownbegin", b"ownend")
 #: The state line's numbers the situation follows (own numbers only: no fog question).
-TRACKED = (("pp", "PP", "{:.0f}"), ("stab", "stability", "{:.0f}%"), ("ws", "war support", "{:.0f}%"),
+TRACKED = (("pp", "political power", "{:.0f}"), ("stab", "stability", "{:.0f}%"),
+           ("ws", "war support", "{:.0f}%"),
            ("mp_k", "manpower", "{:,.0f}k"), ("cstates", "states controlled", "{:.0f}"))
 
 
@@ -484,6 +487,10 @@ class Perception:
         #: What the rest of the world did, as every player sees it (world_news.py): news windows,
         #: faction joins, governments, the ``diplo`` lines; live, for every prompt kind.
         self.world = WorldNews(self.tag)
+        self.world.at_war_with = self.ledger.at_war_with      # handovers only at peace (#494)
+        #: State id -> its name, for the control alerts (live 1944-02: "i took one state back from
+        #: france today, 785", the alert having named Picardy by its id only). None: ids alone.
+        self.state_name: Callable[[int], str] | None = None
         #: Where the tail started reading: the lines before it feed the ledger once (backfill).
         self._backfill_to = self.tail._offset if self.tail is not None else 0
         self._shown: dict[str, _Mark] = {}      # per reader: the point its last prompt showed
@@ -625,6 +632,8 @@ class Perception:
                         events.append(got)
                 elif kind in _WORLD_KINDS:
                     self._world_line(raw, kind, kend, _iso(line_stamp or stamp or self._last_stamp))
+                elif kind in _MAP_KINDS:
+                    self._world_text(raw)       # the map's ownership readings (#494)
                 elif kind == b"focus":
                     if raw.find(b"|tag=" + me.encode() + b"|", kend) >= 0:
                         evts.add("focus")
@@ -685,49 +694,51 @@ class Perception:
                     # Not at war with the taker: a partition, a deal or an event handed them over.
                     # 12-18 "lost 7 states to SOV (yours)" after the Partition of Poland read as a
                     # fight and GER talked of "friction" with its partner (#371).
-                    text = (f"handed {len(states)} state{many} to {taker}: {_list(states)} (you are not "
+                    text = (f"handed {len(states)} state{many} to {taker}: {self._names(states)} "
+                            "(you are not "
                             "at war with them: a deal, a partition or an event, not a battle)")
                 else:
                     foreign = sorted(owners.get(taker, set()) - {me})
                     whose = (f"held, owned by {', '.join(foreign)}" if foreign and me not in owners[taker]
                              else "yours" if not foreign else f"yours and {', '.join(foreign)}'s")
-                    text = f"lost {len(states)} state{many} to {taker}: {_list(states)} ({whose})"
+                    text = f"lost {len(states)} state{many} to {taker}: {self._names(states)} ({whose})"
                 filed.append(("wake", Alert("control", WAKE, me, text, iso,
                                             f"ctl|{me}|{taker}|{_ids(states)}")))
             for taker, states in back.items():
                 many = 's' if len(states) > 1 else ''
                 if self.ledger.at_war_with(taker) is False:
-                    text = (f"handed {len(states)} state{many} to {taker}: {_list(states)} (you are not "
+                    text = (f"handed {len(states)} state{many} to {taker}: {self._names(states)} "
+                            "(you are not "
                             "at war with them: a deal, a partition or an event, not a battle)")
                 else:
                     # Rehearsal 6: FRA took back Brittany and Var the day it capitulated; GER was
                     # told they were its own core states and said France took its core territory.
                     some = f"{len(states)} of its own states" if many else "a state of its own"
-                    text = f"{taker} got back {some} you held: {_list(states)} (theirs, not yours)"
+                    text = f"{taker} got back {some} you held: {self._names(states)} (theirs, not yours)"
                 filed.append(("wake", Alert("control", WAKE, me, text, iso,
                                             f"ctl|{me}|{taker}|{_ids(states)}")))
             for frm, states in taken.items():
                 filed.append(("wake", Alert(
                     "control", WAKE, me, f"took {len(states)} state{'s' if len(states) > 1 else ''} "
-                    f"from {frm}: {_list(states)}", iso, f"ctl|{frm}|{me}|{_ids(states)}")))
+                    f"from {frm}: {self._names(states)}", iso, f"ctl|{frm}|{me}|{_ids(states)}")))
             for (frm, to), states in held.items():
                 filed.append(("wake", Alert(
                     "control", WAKE, me, f"{to} took {len(states)} state{'s' if len(states) > 1 else ''} "
-                    f"you own from {frm}: {_list(states)}", iso, f"ctl|{frm}|{to}|{_ids(states)}")))
+                    f"you own from {frm}: {self._names(states)}", iso, f"ctl|{frm}|{to}|{_ids(states)}")))
             for (frm, to), states in near.items():
                 many = 's' if len(states) > 1 else ''
                 if self.ledger.pair_at_war(frm, to):
-                    text = f"{to} took {len(states)} state{many} from {frm}: {_list(states)}"
+                    text = f"{to} took {len(states)} state{many} from {frm}: {self._names(states)}"
                 elif not (self._on_our_side(frm) and self._on_our_side(to)):
                     # Neither a war nor two of our own side: the log cannot say which (a war that
                     # began before it, a peace conference), so it says neither (PR #411 review:
                     # JAP and CHI read as "not at war").
-                    text = f"{len(states)} state{many} went from {frm} to {to}: {_list(states)}"
+                    text = f"{len(states)} state{many} went from {frm} to {to}: {self._names(states)}"
                 else:
                     # Rehearsal 7 (12-24): ITA handed BUL four of BUL's own states, two allies of
                     # GER, and GER told the person "they've already taken four states off italy",
                     # then confirmed "bulgaria's been fighting italy". No war, no taking.
-                    text = (f"{frm} handed {len(states)} state{many} over to {to}: {_list(states)} "
+                    text = (f"{frm} handed {len(states)} state{many} over to {to}: {self._names(states)} "
                             f"({frm} and {to} are both on your side, not at war: a handover, a deal "
                             "or an award, not a battle)")
                 filed.append(("wake", Alert("control", WAKE, me, text, iso,
@@ -850,6 +861,20 @@ class Perception:
         """The World news section for a prompt (world_news.py); '' while there is none."""
         return self.world.text(today or max(self.ledger.day, self.world.day) or None)
 
+    def _names(self, states: list) -> str:
+        """``_list`` of state ids, each as "Picardy (785)" when the name is known (#495)."""
+        name = self.state_name
+        if name is None:
+            return _list(states)
+        out = []
+        for sid in states:
+            try:
+                label = name(int(sid))
+            except (TypeError, ValueError):
+                label = ""
+            out.append(f"{label} ({sid})" if label and not label.startswith("state ") else str(sid))
+        return _list(out)
+
     def _on_our_side(self, tag: str) -> bool:
         """``tag`` is us, fights our enemies, or is in our faction (as the lines told it)."""
         if tag == self.tag or tag in getattr(self.ledger, "allies", {}):
@@ -910,6 +935,11 @@ class Perception:
         kind = raw[at + 8:kend]
         if kind in _WORLD_KINDS:
             self._world_line(raw, kind, kend, _iso(_stamp(raw)))
+            return 1
+        if kind in _MAP_KINDS or kind == b"ctl":
+            # A harness started mid-game still hears of the handovers and map changes before
+            # it (#494): the partition of Poland was a ctl line the tail had already passed.
+            self._world_text(raw)
             return 1
         if kind not in (b"state", b"war", b"divend", b"evt"):
             return 0

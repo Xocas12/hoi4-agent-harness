@@ -88,7 +88,7 @@ def _failed(result: dict) -> str | None:
     return f"{result.get('name', '?')}: {_cut(message, RESULT_CUT)}"
 
 
-_NOW = re.compile(r"^(?:Now: )?PP [^\n]*", re.M)
+_NOW = re.compile(r"^(?:Now: )?(?:PP|political power) [^\n]*", re.M)
 
 
 def read_turns(transcript: Path) -> list[Turn]:

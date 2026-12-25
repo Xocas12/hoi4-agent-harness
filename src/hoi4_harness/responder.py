@@ -1943,6 +1943,58 @@ class Responder:
             self._log(f"responder {self.tag}: speak turn: chose to say nothing")
         return result
 
+    def _economy(self):
+        """The numbers and map a line's economy and ground claims are checked against
+        (chat_facts.Economy, #495): the live front's top bar and state control (the save's, moved
+        on by the ctl, div and own lines), the log's resource lines, and the save's production
+        lines. None when nothing can be read: the check then passes every line."""
+        sight = self.sight
+        if sight is None:
+            return None
+        try:
+            from . import world as W
+
+            eco = chat_facts.Economy(me=self.tag)
+            own = getattr(sight, "own", None)
+            index = getattr(own, "index", None)
+            snap = getattr(sight, "_front_snapshot", None)
+            front = snap() if callable(snap) else None
+            numbers = getattr(front, "numbers", None)
+            if numbers is not None:
+                if numbers.fuel_k is not None and numbers.max_fuel_k:
+                    eco.fuel, eco.max_fuel = numbers.fuel_k * 1000, numbers.max_fuel_k * 1000
+                eco.civ = int(numbers.civ) if numbers.civ is not None else None
+                eco.mil = int(numbers.mil) if numbers.mil is not None else None
+            if front is not None and index is not None:
+                for sid, held in (getattr(front, "control", None) or {}).items():
+                    name = W._state_name(index, sid)
+                    if not name.startswith("state ") and getattr(held, "controller", None):
+                        eco.control.setdefault(name.lower(), held.controller.upper())
+            live = getattr(sight, "live", None)
+            state = live.state() if live is not None else None
+            if state is not None:
+                observed = getattr(state, "observed", None)
+                for res, got in (getattr(observed, "resources", None) or {}).items():
+                    if isinstance(got, dict) and got.get("net") is not None:
+                        eco.net[res] = float(got["net"])
+                if eco.mil is None and state.known("military_factories"):
+                    eco.civ, eco.mil = state.civilian_factories, state.military_factories
+                eco.dock = state.dockyards if state.known("dockyards") else None
+            memo = getattr(getattr(own, "observer", None), "_pic_memo", None)
+            pic = memo[1] if memo else None
+            if pic is not None and pic.production:
+                military = [p for p in pic.production if p.kind == "military"]
+                eco.running = sum(getattr(p, "active", 0) or 0 for p in military)
+                eco.air_running = sum(getattr(p, "active", 0) or 0 for p in military
+                                      if re.search(r"plane|airframe|fighter|bomber|aircraft", p.equipment))
+                for p in pic.production:
+                    for res, need in (getattr(p, "short", None) or {}).items():
+                        eco.short[res] = eco.short.get(res, 0.0) + need
+                eco.lines_read = any(hasattr(p, "short") for p in pic.production)
+            return eco
+        except Exception:  # noqa: BLE001 - a check that cannot read its numbers checks nothing
+            return None
+
     def _heard(self) -> list[str]:
         """The latest chat lines others wrote that this country can see (the chat prompt shows
         the same HISTORY_LINES)."""
@@ -2007,6 +2059,8 @@ class Responder:
 
         replies = {_norm(str(p)) for p in replies_to or ()}
         clean, voiced = [], []
+        # The numbers and map a line's economy and ground claims are checked against (#495).
+        eco = self._economy() if facts is not None else None
         for item in messages or []:
             if isinstance(item, dict) and isinstance(item.get("text"), str):
                 text = tidy(item["text"])
@@ -2034,6 +2088,29 @@ class Responder:
                 if claims:
                     text = chat_facts.drop_unsupported(text, facts, self.tag) or chat_facts.hedge(text)
                     self._log(f"responder {self.tag}: cut or hedged what nothing shown backs {claims}")
+                # Economy, fuel and state-control claims against the numbers and the map (#495):
+                # "my factories are doing nothing", "hessen's gone" with Hessen ours.
+                wrong = chat_facts.economy_claims(text, eco, asked)
+                agreed = chat_facts.agreed_numbers(text, asked, eco) if asked else []
+                wrong += [c for c in agreed if c not in wrong]
+                if wrong and not final:
+                    voiced.append(Refused(to, text, chat_facts.economy_note(wrong)))
+                    self._log(f"responder {self.tag}: sent back (numbers/map {[w[:2] for w in wrong]}): "
+                              f"{text[:160]}")
+                    continue
+                if wrong:
+                    numbers = tuple(re.match(r"\d+", w).group(0) for w, _k, _y in agreed)
+                    text = chat_facts.drop_economy(text, eco, asked, numbers)
+                    self._log(f"responder {self.tag}: cut what the numbers and map contradict "
+                              f"{[w[:2] for w in wrong]}")
+                    if not text:
+                        continue
+                # A relative date that no longer fits the event's day (#493): said as the real gap.
+                if facts is not None:
+                    fixed = chat_facts.fix_dates(text, facts, date, self.tag)
+                    if fixed != text:
+                        self._log(f"responder {self.tag}: relative date fixed: {text[:120]} -> {fixed[:120]}")
+                        text = fixed
                 why, said = self._plan_talk(text, date)
                 if why and not final:
                     voiced.append(Refused(to, text, why))

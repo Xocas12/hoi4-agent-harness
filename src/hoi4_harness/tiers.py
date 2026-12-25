@@ -77,7 +77,7 @@ def top_bar(numbers) -> str:
     n = numbers
     bits = []
     if n.pp is not None:
-        bits.append(f"PP {n.pp:.0f}")
+        bits.append(f"political power {n.pp:.0f}")
     if (s := _pct(n.stab)) is not None:
         bits.append(f"stability {s}")
     if (s := _pct(n.ws)) is not None:

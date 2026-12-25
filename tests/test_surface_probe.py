@@ -321,7 +321,8 @@ def test_427_page_on_the_mod_fixture_shows_what_the_screens_show(cat, fin):
                                                  "FIN_reform_progress": "0.500"}))
     text = _page(cat, fin, lines)
     assert "## Decisions" in text and "### The Council (`FIN_council_category`)" in text
-    assert "- blocked: Hold a Vote (`FIN_hold_a_vote`) (25 PP): needs political power at least 25" in text
+    assert ("- blocked: Hold a Vote (`FIN_hold_a_vote`) (25 political power): "
+            "needs political power at least 25") in text
     assert "- running: `FIN_once_only`" in text
     assert "- press now: `FIN_court_a_listed_one` (targets: SWE, GER)" in text
     assert "- blocked: `FIN_court_a_neighbour`: needs the target {has_government democratic}" in text

@@ -144,6 +144,9 @@ PP_SPEND_MIN = 10
 PP_SPENDS_KEPT = 6
 #: Days of readings behind the slow trends (manpower, own surrender progress).
 TREND_DAYS = 90
+#: The recent window shown beside the 90-day manpower trend (#493): "bleeding 90k a month" was
+#: said in 1941-09 while manpower had been rising for weeks; the 90-day rate alone hid the turn.
+RECENT_TREND_DAYS = 30
 TREND_FIELDS = ("manpower", "surrender_progress")
 
 NOT_EMITTED = [
@@ -700,6 +703,15 @@ class LogTailAdapter(GameAdapter):
             if days >= 14:
                 state.trends[name] = (seen[kept[-1]] - seen[kept[0]]) / days * 30
                 state.trend_days = max(state.trend_days or 0, days)
+            if name == "manpower":
+                recent = [d for d in kept if (newest - date.fromisoformat(d)).days <= RECENT_TREND_DAYS]
+                span = (newest - date.fromisoformat(recent[0])).days
+                if span >= 14 and span < days:
+                    state.trends["manpower_recent"] = (seen[recent[-1]] - seen[recent[0]]) / span * 30
+                    state.trends["manpower_recent_days"] = span
+                else:
+                    state.trends.pop("manpower_recent", None)
+                    state.trends.pop("manpower_recent_days", None)
 
     def _intel(self, fields: dict[str, str]) -> None:
         """``intel|tag|of|civ|army|navy|air``: the country's intel against ``of``, x100. A value

@@ -184,7 +184,7 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
     lines.append(f"## {_country_label(state)} -- {state.date}")
 
     lines.append(
-        "PP {pp} | stability {stab} | war support {ws} | manpower {mp}".format(
+        "political power {pp} | stability {stab} | war support {ws} | manpower {mp}".format(
             pp=_val(state, "political_power", lambda v: f"{v:.0f}") + _pp_detail(state),
             stab=_val(state, "stability", _pct),
             ws=_val(state, "war_support", _pct) + _ws_detail(state),
