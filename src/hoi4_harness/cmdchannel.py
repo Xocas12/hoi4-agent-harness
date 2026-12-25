@@ -41,6 +41,12 @@ FLAG_FORCED, FLAG_FACTORY = 1, 2
 #: Post only if the game is paused / only if it is running, decided by the DLL at the moment of the
 #: post (#481); and "report the clock, post nothing".
 FLAG_IF_PAUSED, FLAG_IF_RUNNING, FLAG_STATE = 4, 8, 16
+#: Build and post only when the DLL's validity check goes through the engine's wrapper, class
+#: tests on (#542); refused by name otherwise. Carried by every recipe of a layout that
+#: ``"needs": "class_tests"`` (#537): its own check reads through a handle of the wrong class.
+FLAG_CLASS_TESTS = 32
+#: What a layout's ``needs`` may ask for.
+NEEDS_CLASS_TESTS = "class_tests"
 _FIELD = struct.Struct("<HBxI")             # factory mode: offset, op, pad, value
 #: Factory ops past the plain widths 1/2/4 (v3 only): append one element to the game array at the
 #: offset. An 8-byte element (a {type, id} handle) takes two entries, the second marked OP_HIGH.
@@ -167,7 +173,8 @@ def confirmed(name: str, *, layouts: dict | None = None) -> bool:
 
 
 def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | None = None,
-               allow_static: bool = False, flags: int = 0, **values) -> Recipe:
+               allow_static: bool = False, flags: int = 0, class_tests: bool = False,
+               **values) -> Recipe:
     """A Recipe for command ``name`` from ``cmd_layouts.json``. Arguments come from ``values`` by
     the layout's names (an ``imm`` may have a default; a ``blob`` takes its ``fields``; ``user`` is
     filled by the DLL). A layout with ``"mode": "factory"`` is built through the command's factory
@@ -177,7 +184,10 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
     (ValueError): a layout for another game build (``pe_timestamp``), one only read from the
     disassembly unless ``allow_static``, one marked ``unsafe`` (it crashed the game in the rig)
     whatever is asked, and kinds no recipe can carry (``ptr_int``,
-    ``ptr_object``, ``owned_object``)."""
+    ``ptr_object``, ``owned_object``). A layout that ``"needs": "class_tests"`` (#537) is refused
+    unless ``class_tests`` is true, which the caller says only after the DLL answered that its
+    check goes through the engine's wrapper (:meth:`CommandChannel.class_tests_on`); its recipe
+    carries FLAG_CLASS_TESTS, so the DLL refuses it again if that is not so at the post."""
     lay = layouts if layouts is not None else load_layouts()
     want = lay["image"]["pe_timestamp"]
     if pe_timestamp is not None and pe_timestamp != want:
@@ -189,6 +199,14 @@ def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | No
         raise ValueError(f"{name}'s layout is unsafe: posting it crashed the game in the rig")
     if cmd["status"] != "confirmed" and not (allow_static and cmd["status"] == "static"):
         raise ValueError(f"{name}'s layout is {cmd['status']}, not confirmed in the rig")
+    needs = cmd.get("needs")
+    if needs is not None:
+        if needs != NEEDS_CLASS_TESTS:
+            raise ValueError(f"{name} needs {needs!r}, which this harness cannot give")
+        if not class_tests:
+            raise ValueError(f"{name} is only posted with the engine's class tests on (#542): ask "
+                             "the DLL first (CommandChannel.class_tests_on)")
+        flags |= FLAG_CLASS_TESTS
     if cmd.get("mode") == "factory":
         return _factory_recipe(name, cmd, values, flags)
     bad = [a["kind"] for a in cmd["args"] if a["kind"] not in ("user", "imm", "blob")]

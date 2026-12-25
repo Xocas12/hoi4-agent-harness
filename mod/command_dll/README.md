@@ -77,6 +77,7 @@ the shape is not there). Three recipe flags use it:
 | 4 (`FLAG_IF_PAUSED`) | post only if the game is paused; otherwise ack `posted=0|skip=1` |
 | 8 (`FLAG_IF_RUNNING`) | post only if the game is running; otherwise the same |
 | 16 (`FLAG_STATE`) | post nothing; ack `state=1` with the clock, and `check=` the validation path a post would take now (#542) |
+| 32 (`FLAG_CLASS_TESTS`) | build and post only when the validity check goes through the engine's wrapper; otherwise `refused\|class tests are off on this thread` and nothing is built (#537) |
 
 The check and the post happen in one frame on the render thread. The session runs a command a
 few frames after it takes it (rig: a pause shows 139 to 154 ms after the post, a resume 30 to

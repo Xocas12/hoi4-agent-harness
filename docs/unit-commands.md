@@ -9,13 +9,14 @@ from the disassembly, checked against the image by `cmdmap.check_layouts` (const
 and object size), and not more. A row becomes `confirmed` in `cmd_layouts.json` when the rig has
 posted it and a later save shows the effect (#528 clause 6); the production commands went the
 same way (#479, #502). A row whose post crashed the game is `unsafe`, and `recipe_for` refuses it
-whatever flag is passed. The rig's results are in [What the rig showed](#what-the-rig-showed-2026-12-25).
+whatever flag is passed; the one that did is `static` again now that its cause is read and the
+DLL has the guard it lacked ([below](#behind-the-guard-ordergrouppy)). The rig's results are in [What the rig showed](#what-the-rig-showed-2026-12-25).
 
 | Command | Status |
 | --- | --- |
 | `CStrategicRedeploymentCommand` | confirmed: posted, the division arrived |
 | `CMoveCommand` | confirmed: posted, the save shows the path as a player order |
-| `COrderGroupCommand` | unsafe: crashed the game inside its own validity check; cause read offline, corrected layout proposed and not posted ([below](#the-crash-read-offline-537)) |
+| `COrderGroupCommand` | static, needs the class tests: it crashed the game inside its own validity check; cause read offline, corrected layout not posted, built only by `ordergroup.py` behind the #542 guard ([below](#the-crash-read-offline-537)) |
 | the other seven | static: not posted |
 
 How it was read: `scripts/hoi4_command_map.py` lists the classes and the functions that build
@@ -89,8 +90,9 @@ theatre out of the listed divisions; it does not put a division into an army tha
 file used to say the opposite, with the army's
 handle at +0x48, and a post built that way crashed the game (#537). What the executable says is in
 [The crash, read offline](#the-crash-read-offline-537): +0x48 is the theatre's handle, and the
-layout in `cmd_layouts.json` now carries it under that name. It is still `unsafe` and is not
-built, because nothing here has been posted since the crash.
+layout in `cmd_layouts.json` now carries it under that name. It is `static` and `needs` the
+class tests: nothing has been posted since the crash, and the one thing that builds it is
+`ordergroup.py` ([Behind the guard](#behind-the-guard-ordergrouppy)).
 
 The plan commands need the plan's handle, which is the open point above. The army commands do
 not: an army's `{type, id}` is in the save. Reading the checks for #537 suggests the plan commands
@@ -152,7 +154,7 @@ process started. Every post went through the idle gate and the command's own che
    `{53, 15318}` resolved to is not what the check expects at +0x48. Candidates, none tested: the
    army's handle type is not the save's 53 here, the handle wants the theatre or army group
    rather than the army, or the fields the factory leaves at zero (+0x50, +0x58) are read. The
-   entry is `unsafe` and stays unposted until one of them is shown offline (#537). Two of the
+   entry was marked `unsafe` and left unposted until one of them was shown offline (#537). Two of the
    candidates are about the group handle, which `CSetOrderGroupExecutionTypeCommand` carries
    too, and the other army and plan layouts are as unproven: post none of them with
    `--allow-static` before #537 has an answer. Read since, and not posted: the handle at +0x48
@@ -174,7 +176,7 @@ deliver, and that pairing is still to be measured.
 
 From the minidump of the 2026-12-25 session and the executable on disk. Nothing in this section
 has been posted into a game: it is the reading that the next rig session has to test, and the
-layout stays `unsafe` until it has.
+layout is not `confirmed` until it has.
 
 **What the check expects.** `COrderGroupCommand`'s validity check (0x18e7340, vtable 0x2a917e0
 slot 9) opens with three typed handle tests:
@@ -264,7 +266,7 @@ them. The fields the factory leaves at zero: no, the check takes a null +0x50 an
 crash is before +0x58 is looked at. The three constructors that had not been read (0x18d1040,
 0x18d1400, 0x18d16b0) write the same three fields; 0x18d16b0 sets mode 1 and takes no units.
 
-**The proposed layout** (in `cmd_layouts.json`, `unsafe`): mode 0 at +0x28, one unit handle per
+**The proposed layout** (in `cmd_layouts.json`, `static`): mode 0 at +0x28, one unit handle per
 division appended at +0x30, the theatre's `{type, id}` at +0x48, +0x50 and +0x58 left null. The
 check fails when the theatre's count at +0x8c is not below the limit (1000 in the minidump).
 
@@ -289,6 +291,30 @@ a save again, then one division into a new army in its own theatre. No division 
 theatre is posted on purpose: the engine's check skips that test for an AI-run country. A
 wrong-class handle is posted on purpose only in the #542 check below, on a `confirmed` command
 and only after a state read and a valid post have both been acked `check=wrapper`.
+
+### Behind the guard: `ordergroup.py`
+
+The entry was `unsafe` while the DLL could not refuse a handle of the wrong class. It can now
+([The DLL's guard](#the-dlls-guard-542)), so the entry is `static` with `"needs": "class_tests"`,
+and three things stand between it and a post. None of them has been run against a game.
+
+1. **`recipe_for` refuses it** unless the caller passes `class_tests=True`, which means "the DLL
+   answered a state read with `check=wrapper`" (`CommandChannel.class_tests_on`).
+   `--allow-static` alone builds nothing, so `scripts/cmdpost.py` cannot post it.
+2. **The recipe carries `FLAG_CLASS_TESTS` (32).** The DLL does not build a flagged command when
+   its validity check would take the raw path at that moment, and says
+   `refused|class tests are off on this thread`. A DLL from before this flag ignores it, which is
+   why step 1 asks first and `ordergroup.post` reads the ack's `check=` back.
+3. **`ordergroup.placement` takes every handle from a save.** The theatre is one of the country's
+   `theatre` blocks with `type=67`; each division is a `member={ unit=... }` of an
+   `orders_group` nested in that theatre. A division of another theatre is refused there,
+   because the engine does not test it for a country no human plays (0x749210, above). There is
+   no argument that could name an army where the theatre goes.
+
+`ordergroup.post(channel, save_text, tag, theatre, divisions, unproven=True)` is the whole
+interface; without `unproven=True` it refuses a layout that is not `confirmed`. Rehearsal 10 has
+the rig steps of #537 in the order the guard needs (first a state read and a valid post acked
+`check=wrapper`, then the handles that resolve to nothing, then the real post).
 
 ## The DLL's guard (#542)
 

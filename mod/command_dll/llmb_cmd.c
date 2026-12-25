@@ -132,7 +132,10 @@ static int signatures_match(void) {
  * entries may also append to a command's arrays. Both become one cmd_t; cmdchannel sends v2
  * whenever the recipe fits it. */
 enum { ARG_IMM = 0, ARG_USER = 1, ARG_BLOB = 2 };
-enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 8, FLAG_STATE = 16 };
+enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 8, FLAG_STATE = 16,
+       /* build and post only when the validity check goes through the engine's wrapper (#537):
+        * for a command whose own check crashes on a handle of the wrong class */
+       FLAG_CLASS_TESTS = 32 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -369,6 +372,12 @@ static void post_command(cmd_t *c) {
     /* No game, no post: checked before anything is allocated. */
     void *sink = command_sink();
     if (!sink) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
+    /* A command that needs the class tests is not built without them: its raw check takes a
+     * handle of the wrong class for the right one and reads through it (#537). */
+    if ((r->flags & FLAG_CLASS_TESTS) && check_path() != CHECK_WRAPPER) {
+        logf("LLMB|v5|dll|refused|seq=%u|class tests are off on this thread", r->seq);
+        return;
+    }
     void *obj;
     if (r->flags & FLAG_FACTORY) {
         obj = ((factory_t)RVA(r->ctor_rva))();
