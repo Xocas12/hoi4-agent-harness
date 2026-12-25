@@ -513,10 +513,16 @@ def economy_section(c: Sources) -> Section:
         return _missing("you/economy.md", "Economy and production", what, "save+log", NO_SAVE)
     data = dict(c.view("economy") or {})
     routes = data.pop("trade_routes", None) or []
-    lines = [f"factories (save): {_inline(c.pic.industry)}", "production lines (save, factories each):"]
+    from .world import SAVE_FACTORIES, _gap_text
+
+    gap = _gap_text(c.pic)
+    lines = [f"factories ({getattr(c.pic, 'industry_source', '') or SAVE_FACTORIES}): "
+             f"{_inline(c.pic.industry)}", "production lines (save, factories each):"]
     lines += [f"- {line.equipment} x{line.factories if line.factories is not None else '?'}"
               + ("" if line.kind == "military" else f" ({line.kind})")
               for line in sorted(c.pic.production, key=lambda x: -(x.factories or 0))] or ["- none"]
+    if gap:
+        lines.append(f"factories against the lines (save): {gap}")
     lines += render(data)
     if routes:
         count: dict[tuple[str, str, str], int] = {}

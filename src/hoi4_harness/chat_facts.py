@@ -22,6 +22,7 @@ claim about a country that a fitting line of ``facts`` names.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 
 #: Country names and adjectives a player types, by tag. "the baltics" stands for three.
 NAMES: dict[str, tuple[str, ...]] = {
@@ -266,21 +267,31 @@ def _clause_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[s
             return out
     if strict := _subject_claims(clause, facts_lines, me):
         return strict
-    kinds = []
+    kinds = {}
     for kind, verb in _VERBS.items():
         m = verb.search(clause)
         if m and not (kind != "fall" and _ours(clause, m.start(), m.end(), me)):
-            kinds.append(kind)
+            kinds[kind] = m
     if not kinds:
         return []
+    spans = sorted(_spans(clause))
+    fallen = None
+    if "fall" in kinds:
+        # A fall is its subject's: the country named last before the verb (#494: "soviets took
+        # the eastern half after poland folded" said Poland fell, not the Soviets). With none
+        # before it ("folded: poland"), every country named after it.
+        before = [(a, b) for a, b, _t in spans if b <= kinds["fall"].start()]
+        fallen = {before[-1]} if before else {(a, b) for a, b, _t in spans}
     out = []
-    for words, tags in mentions(clause):
+    for a, b, tags in spans:
         tags = tuple(t for t in tags if t != me)
         if not tags:
             continue
         for kind in kinds:
+            if kind == "fall" and (a, b) not in fallen:
+                continue
             if not any(_backed(t, kind, facts_lines) for t in tags):
-                out.append((words, kind))
+                out.append((clause[a:b], kind))
                 break
     return out
 
@@ -631,3 +642,312 @@ def unconfirm(reply: str) -> str:
     one that names nobody goes with the yes it carries on ("they're taking their slice")."""
     rest = [s.strip() for s in _sentences(reply or "")[1:] if s.strip() and mentions(s)]
     return " ".join([UNCONFIRMED + ("." if rest else ""), *rest])
+
+
+# --- relative dates (#493) ----------------------------------------------------------------------
+
+#: A relative date and the gaps, in game days, it fits. The fact-check of 12-25: "poland's done,
+#: capitulated today" went out 17 days after Poland capitulated, "greece folded last week" 33
+#: days after Greece did: a line is written in one turn and sent in a later one, or the model
+#: says "today" of a dated event.
+RELATIVE: dict[str, tuple[int, int]] = {
+    "today": (0, 1), "this morning": (0, 1), "just now": (0, 1), "tonight": (0, 1),
+    "yesterday": (1, 2), "last night": (1, 2),
+    "the other day": (1, 7), "a few days ago": (2, 7), "this week": (0, 7),
+    "last week": (4, 14), "a week ago": (4, 10),
+    "a couple weeks ago": (8, 24), "a couple of weeks ago": (8, 24), "two weeks ago": (10, 18),
+    "this month": (0, 31), "last month": (20, 62), "a month ago": (20, 45),
+}
+_RELATIVE = re.compile(r"\b(?:" + "|".join(sorted((re.escape(k) for k in RELATIVE), key=len, reverse=True))
+                       + r")\b", re.I)
+#: The events a relative date is checked for: a fall, an annexation, a declaration or a join.
+#: Not "attacked" or "fighting": a war that began years ago can be fought today.
+_DATED = re.compile(rf"\b(?:{KINDS['fall'][0]}|{KINDS['annex'][0]}|declared|joined|entered the war|"
+                    r"came in|jumped in)\b", re.I)
+_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august",
+                "september", "october", "november", "december")
+
+
+def _gap(day: str, today: str) -> int | None:
+    from datetime import date as _d
+
+    try:
+        return (_d.fromisoformat(today[:10]) - _d.fromisoformat(day[:10])).days
+    except ValueError:
+        return None
+
+
+def _event_day(tag: str, sentence: str, facts_lines: list[str], today: str) -> str | None:
+    """The newest day, not after ``today``, of an event of ``facts_lines`` about ``tag`` that
+    backs one of the kinds ``sentence`` claims: the date written after the tag in its segment
+    ("Capitulated elsewhere: POL 1939-10-04, ..."), or else the one before it ("[1939-10-04] ...")."""
+    kinds = [k for k, verb in _VERBS.items() if verb.search(sentence)]
+    best = None
+    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in NAMES.get(tag, ())]
+    for line in facts_lines:
+        for seg in _segments(line):
+            if not any(_BACKS[k].search(seg) for k in kinds):
+                continue
+            at = next((m for w in words if (m := w.search(seg))), None)
+            if at is None:
+                continue
+            found = _ISO.search(seg, at.end()) or next(reversed(list(_ISO.finditer(seg[:at.start()]))), None)
+            if found is None:
+                continue
+            day = found.group(0)
+            if day <= today[:10] and (best is None or day > best):
+                best = day
+    return best
+
+
+def phrase_for(day: str, today: str) -> str:
+    """How a player says when ``day`` was, seen from ``today``."""
+    n = _gap(day, today)
+    if n is None or n < 0:
+        return ""
+    if n <= 1:
+        return "today" if n == 0 else "yesterday"
+    if n <= 6:
+        return "a few days ago"
+    if n <= 13:
+        return "last week"
+    if n <= 24:
+        return "a couple weeks ago"
+    if n <= 45:
+        return "last month"
+    month = _MONTH_NAMES[int(day[5:7]) - 1]
+    return f"back in {month}" + (f" {day[:4]}" if day[:4] != today[:4] else "")
+
+
+def stale_dates(text: str, facts: str, today: str | None, me: str) -> list[tuple[str, str, str]]:
+    """(the relative date as written, the event's day, what to say instead) for each relative
+    date in ``text`` beside a dated event of another country (a fall, an annexation, a
+    declaration) whose day in ``facts`` does not fit it. [] when every one fits or none can be
+    dated."""
+    if not today or not facts:
+        return []
+    lines = facts.splitlines()
+    out = []
+    for sentence in _sentences(text):
+        if "?" in sentence or not _DATED.search(sentence):
+            continue
+        tags = [t for _a, _b, ts in _spans(sentence) for t in ts if t != me.upper()]
+        days = [d for t in dict.fromkeys(tags) if (d := _event_day(t, sentence, lines, today))]
+        if not days:
+            continue
+        for m in _RELATIVE.finditer(sentence):
+            low, high = RELATIVE[m.group(0).lower()]
+            if any(low <= g <= high for d in days if (g := _gap(d, today)) is not None):
+                continue
+            instead = phrase_for(max(days), today)
+            if instead and instead.lower() != m.group(0).lower():
+                out.append((m.group(0), max(days), instead))
+    return out
+
+
+def fix_dates(text: str, facts: str, today: str | None, me: str) -> str:
+    """``text`` with each relative date ``stale_dates`` finds said as the real gap: "capitulated
+    today" 17 days on becomes "capitulated a couple weeks ago"."""
+    for said, _day, instead in stale_dates(text, facts, today, me):
+        text = re.sub(rf"\b{re.escape(said)}\b", instead, text, count=1)
+    return text
+
+
+# --- economy, fuel and state-control claims (#495) ----------------------------------------------
+
+
+@dataclass
+class Economy:
+    """What a line's economy and ground claims are checked against: the log's state and resource
+    lines, the save's production lines and the newest state control (ctl, div and own lines over
+    the save). A field left None (or empty) is unknown, and a claim about it is not checked."""
+
+    me: str = ""
+    #: Resource -> net per day (the log's ``res`` lines: production + imports - use - exports).
+    net: dict[str, float] = field(default_factory=dict)
+    #: Resource -> what the save's production lines lack of it (``need`` above zero).
+    short: dict[str, float] = field(default_factory=dict)
+    #: The save's production lines were read: a resource absent from ``short`` is not short.
+    lines_read: bool = False
+    civ: int | None = None
+    mil: int | None = None
+    dock: int | None = None
+    #: Military factories running on lines (save), and on air lines.
+    running: int | None = None
+    air_running: int | None = None
+    fuel: float | None = None
+    max_fuel: float | None = None
+    #: Lower-case state name -> the tag that controls it now.
+    control: dict[str, str] = field(default_factory=dict)
+
+
+_RESOURCES = {"steel": "steel", "rubber": "rubber", "aluminium": "aluminium", "aluminum": "aluminium",
+              "oil": "oil", "tungsten": "tungsten", "chromium": "chromium", "chrome": "chromium"}
+_RESOURCE = re.compile(r"\b(" + "|".join(_RESOURCES) + r")\b", re.I)
+_SHORTAGE = re.compile(
+    r"\b(?:short(?:age)?s?|low on|out of|run(?:ning)? (?:dry|low|out)|starv\w*|lack\w*|missing|"
+    r"(?:don'?t|do not|dont) have(?: (?:any|enough|the|spare))?|no spare|not enough|can'?t get|"
+    r"cannot get|need more|empty|bottleneck\w*|nothing (?:left|to spare)|with no|not easy)\b", re.I)
+_IDLE = re.compile(
+    r"\b(?:idle|doing nothing|sitting (?:idle|around|on (?:empty|nothing))|not doing anything|"
+    r"standing still|do(?:ing)? nothing|sitting empty|nothing to (?:do|build|make))\b", re.I)
+_FACTORY = re.compile(r"\b(?:factor(?:y|ies)|industry|mills?|plants?|half of them|the rest)\b", re.I)
+_FUEL = re.compile(
+    r"\b(?:out of fuel|no fuel|fuel(?:'s| is)? (?:gone|empty|out|dry)|run(?:ning)? (?:out of|low on|dry on) "
+    r"fuel|short (?:of|on) fuel|low on fuel|without fuel|fuel shortage)\b", re.I)
+#: "14 factories on air", "158 mil factories", "14 is what's left of the air side".
+_COUNT = re.compile(
+    r"\b(\d{1,4})\s+(?:(mil(?:itary)?|civ(?:ilian)?|naval|dock(?:yard)?s?|air)\s+)?"
+    r"(?:factor(?:y|ies)|civs|mils|dockyards)\b(?:\s+(?:on|for|making|building)\s+(air|planes?|aircraft))?"
+    r"|\b(\d{1,4})\s+(?:is|are)\s+what'?s left of the (air)\b", re.I)
+#: A state said to be ours: "still holding kaluga", "not giving up that ground", "kaluga is mine".
+_HOLD = re.compile(
+    r"(?<!trying to )(?<!try to )(?<!want to )\b(?:still (?:holding|hold|have|got|in)|"
+    r"holding(?: on to| onto)?|"
+    r"hold(?:s|ing)? on to|not (?:giving up|pulling (?:it |them )?(?:back|out)|letting go of)|keeping)\b",
+    re.I)
+_MINE = re.compile(r"\b(?:is|'s|are|still|stays?)\s+(?:still\s+)?(?:mine|ours|in my hands|german)\b", re.I)
+#: A state said to be lost (live 1944-02: "hessen's gone", "my screen has hessen as lost", with
+#: Hessen controlled by GER the whole time).
+_LOST = re.compile(r"\b(?:gone|lost|taken|fell|fallen|overrun|not mine|isn'?t mine|"
+                   r"not ours|in (?:their|enemy|british|soviet|allied) hands)\b", re.I)
+_ANAPHORA = re.compile(r"\b(?:that ground|the ground there|it|there|that|them)\b", re.I)
+_HYPOTHETICAL = re.compile(r"\?\s*$|\b(?:if|unless|would|could|might|maybe|perhaps|once)\b", re.I)
+
+
+def _state_spans(sentence: str, control: dict[str, str]) -> list[tuple[int, int, str]]:
+    """(start, end, state name) for each state of ``control`` named in ``sentence``, longest first."""
+    out: list[tuple[int, int, str]] = []
+    low = sentence.lower()
+    for name in sorted(control, key=len, reverse=True):
+        if len(name) < 4 or name not in low:
+            continue
+        for m in re.finditer(rf"(?<![\w]){re.escape(name)}(?![\w])", low):
+            if not any(a < m.end() and m.start() < b for a, b, _n in out):
+                out.append((m.start(), m.end(), name))
+    return out
+
+
+def _clause_of(sentence: str, start: int, end: int) -> str:
+    """The clause of ``sentence`` around ``start``:``end`` (cut at , ; and but so)."""
+    cuts = [m.span() for m in _CLAUSE.finditer(sentence)]
+    a = max((e for _s, e in cuts if e <= start), default=0)
+    b = min((s for s, _e in cuts if s >= end), default=len(sentence))
+    return sentence[a:b]
+
+
+def _control_claims(sentences: list[str], i: int, eco: Economy) -> list[tuple[str, str, str]]:
+    sentence, out, me = sentences[i], [], eco.me
+    named = _state_spans(sentence, eco.control)
+    for a, b, name in named:
+        clause = _clause_of(sentence, a, b)
+        holder = eco.control[name]
+        if not holder:
+            continue
+        if (_HOLD.search(clause) or _MINE.search(clause)) and holder != me:
+            out.append((name, "holding", f"{name} is controlled by {holder}, not by you "
+                        "(your divisions may be in it, but you do not hold it)"))
+        elif _LOST.search(clause) and holder == me:
+            out.append((name, "lost", f"{name} is yours: you control it now"))
+    if not named and i and _HOLD.search(sentence) and _ANAPHORA.search(sentence):
+        for _a, _b, name in _state_spans(sentences[i - 1], eco.control):
+            holder = eco.control[name]
+            if holder and holder != me:
+                out.append((name, "holding", f"{name} is controlled by {holder}, not by you "
+                            "(your divisions may be in it, but you do not hold it)"))
+    return out
+
+
+def economy_claims(text: str, eco: Economy | None) -> list[tuple[str, str, str]]:
+    """(the words as written, the kind, why it is wrong) for each economy or ground claim of
+    ``text`` that ``eco`` contradicts. Kinds: "shortage" (a resource said short that has a surplus
+    and no line short of it), "idle" (factories said idle when every military factory runs on a
+    line), "fuel" (out of fuel with the stock above a quarter of the maximum), "count" (a factory
+    count off by more than a fifth), "holding" (a state said held that another country controls)
+    and "lost" (a state said lost, gone or taken that we control). A question or a hypothetical is
+    not a claim; a negation is ("i don't have spare steel" says steel is short)."""
+    if eco is None:
+        return []
+    out: list[tuple[str, str, str]] = []
+    sentences = _sentences(text)
+    for i, sentence in enumerate(sentences):
+        if _HYPOTHETICAL.search(sentence):
+            continue
+        if _SHORTAGE.search(sentence) or _IDLE.search(sentence):
+            for m in _RESOURCE.finditer(sentence):
+                res = _RESOURCES[m.group(1).lower()]
+                net = eco.net.get(res)
+                if net is None and not eco.lines_read:
+                    continue
+                if (net is None or net >= 0) and eco.short.get(res, 0) <= 0:
+                    out.append((m.group(0), "shortage", f"{res} is not short: "
+                                + (f"you make {net:+.0f} a day more than you use, and "
+                                   if net is not None else "") + "no production line is short of it"))
+        idle = _IDLE.search(sentence)
+        if idle and _FACTORY.search(sentence) and eco.mil and eco.running is not None \
+                and eco.mil - eco.running <= max(2, 0.05 * eco.mil):
+            out.append((idle.group(0), "idle", f"every military factory runs on a line ({eco.running} "
+                        f"of {eco.mil}); the lines ask for more than you have, but none is idle"))
+        fuel = _FUEL.search(sentence)
+        if fuel and eco.fuel is not None and eco.max_fuel and eco.fuel / eco.max_fuel >= 0.25:
+            out.append((fuel.group(0), "fuel", f"your fuel stock is {eco.fuel:,.0f} of "
+                        f"{eco.max_fuel:,.0f} ({eco.fuel / eco.max_fuel:.0%}); a unit short of fuel is a "
+                        "supply problem, not an empty stock"))
+        for m in _COUNT.finditer(sentence):
+            n = int(m.group(1) or m.group(4))
+            kind = (m.group(2) or "").lower()
+            air = bool(m.group(3) or m.group(5) or kind == "air")
+            actual = (eco.air_running if air else eco.mil if kind.startswith("mil") else
+                      eco.civ if kind.startswith("civ") else
+                      eco.dock if kind.startswith(("dock", "naval")) else None)
+            if actual is None or abs(n - actual) <= max(2, 0.2 * actual):
+                continue
+            what = ("military factories on air lines" if air else
+                    {"m": "military factories", "c": "civilian factories"}.get(kind[:1], "dockyards"))
+            out.append((m.group(0), "count", f"you have {actual} {what}, not {n}"))
+        if eco.control:
+            out += _control_claims(sentences, i, eco)
+    seen, unique = set(), []
+    for claim in out:
+        if (claim[0].lower(), claim[1]) not in seen:
+            seen.add((claim[0].lower(), claim[1]))
+            unique.append(claim)
+    return unique
+
+
+def economy_note(claims: list[tuple[str, str, str]]) -> str:
+    """The send-back reason for a line with economy or ground claims the game contradicts."""
+    said = "; ".join(f'"{w}": {why}' for w, _k, why in claims[:3])
+    return (f"what you said does not match your own numbers and map: {said}. Say what they show, "
+            "or drop it")
+
+
+def drop_economy(text: str, eco: Economy | None) -> str:
+    """``text`` without the sentences that make a claim ``economy_claims`` finds wrong (a sentence,
+    not a clause: "half of them are idle with no steel" has nothing true left in it). ''
+    when nothing is left."""
+    sentences = _sentences(text)
+    kept = []
+    for i, sentence in enumerate(sentences):
+        own = economy_claims(sentence, eco)
+        joint = (eco is not None and i and not _state_spans(sentence, eco.control)
+                 and _control_claims(sentences, i, eco))
+        if own or joint:
+            continue
+        kept.append(sentence.strip())
+    return " ".join(kept).strip()
+
+
+def agreed_numbers(reply: str, question: str, eco: Economy | None) -> list[tuple[str, str, str]]:
+    """The wrong factory counts of ``question`` (the other player's line) that ``reply`` takes up:
+    it says yes or repeats the number. Fact-check, 1943-07: "u only got like 14 factories on air
+    stuff" got "lol fair, 14 is what's left of the air side" with 7 running on air lines."""
+    wrong = [c for c in economy_claims(question or "", eco) if c[1] == "count"]
+    if not wrong:
+        return []
+    first = next(iter(_sentences(reply or "")), "")
+    numbers = {re.match(r"\d+", w).group(0) for w, _k, _y in wrong}
+    takes_up = (bool(_AFFIRM.match(first) or re.match(r"\s*(?:lol\s+)?fair\b", first, re.I))
+                and not _NEGATION.search(first)) or any(re.search(rf"\b{n}\b", reply or "") for n in numbers)
+    return wrong if takes_up else []

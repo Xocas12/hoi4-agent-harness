@@ -1011,6 +1011,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     perception = Perception(game_log, tag) if game_log else None
     if perception is not None and person:
         perception.ledger.person = person.upper()     # the Conditional Surrender lines (#394)
+    state_index = getattr(getattr(sight, "own", None), "index", None) or getattr(channel, "index", None)
+    if perception is not None and state_index is not None:
+        from .world import _state_name
+
+        # Control alerts name the state, not only its id (#495: "785" for Picardy).
+        perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
@@ -2192,7 +2198,7 @@ def cmd_mod_actions(args: argparse.Namespace) -> int:
         print(f"  {c['id']:<40} {c['decisions']:>4}  {c['name']}{gui}")
     print("\ndecisions")
     for d in surface.decisions[:cap]:
-        cost = f" {d['cost']:g}pp" if d.get("cost") else ""
+        cost = f" {d['cost']:g} political power" if d.get("cost") else ""
         days = f" {d['days_remove']}d" if d.get("days_remove") else ""
         kind = "never" if d.get("blocked") else "inert" if d.get("inert") else d["kind"]
         print(f"  {d['id']:<48} {kind:<8}{cost}{days}  {d.get('name', '')}")
