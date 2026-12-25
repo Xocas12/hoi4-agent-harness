@@ -996,6 +996,9 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, getattr(channel, "index", None),
                                                  run_dir, user, say))
+    listeners = getattr(delivery, "listeners", None)
+    if isinstance(listeners, list):
+        listeners.append(desk.settled)  # a queued order that ends in the plan leaves the mix (#578)
     return desk.start(decisions.LogTail(game_log))
 
 
