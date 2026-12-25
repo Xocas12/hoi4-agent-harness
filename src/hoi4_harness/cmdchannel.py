@@ -13,37 +13,146 @@ does nothing until its signatures match, so a stale build is safe; the channel s
 
 from __future__ import annotations
 
+import json
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-#: struct recipe_t in llmb_cmd.c: uint32 ctor_rva, uint32 size, uint64 arg[4], uint32 argc, pad.
-_RECIPE = struct.Struct("<II4QI4x")
+#: struct recipe_t in llmb_cmd.c: magic, seq, ctor_rva, size, argc, flags (uint32 each), kind[4]
+#: (uint8), pad, arg[4] (uint64), blob[64]. 128 bytes, one pipe message per command.
+_RECIPE = struct.Struct("<6I4B4x4Q64s")
 RECIPE_BYTES = _RECIPE.size
+RECIPE_MAGIC = 0x324D4C4C          # "LLM2"
+BLOB_BYTES = 64
+ARG_IMM, ARG_USER, ARG_BLOB = 0, 1, 2
+FLAG_FORCED, FLAG_FACTORY = 1, 2
+_FIELD = struct.Struct("<HBxI")             # factory mode: offset, width (1/2/4), pad, value
+
+
+class _User:
+    """The local user's name (an MSVC ``const std::string &``), which every command constructor takes
+    as its sender. The DLL reads it the way the UI does; the caller never supplies it."""
+
+    def __repr__(self) -> str:
+        return "USER"
+
+
+USER = _User()
+
+
+@dataclass(frozen=True)
+class Blob:
+    """A pointer to ``offset`` inside the recipe's blob: a small struct the constructor reads by
+    reference (a production line's id, an event id), laid out by the caller."""
+    offset: int
 
 
 @dataclass(frozen=True)
 class Recipe:
-    """A command to build and post: the constructor's RVA, the object's byte size, and up to four
-    POD arguments (ids a player's screen shows, already resolved by the caller). ``size`` and the
-    argument layout are per-command and confirmed in the rig; the channel only marshals them."""
+    """A command to build and post: the constructor's RVA, the object's byte size, up to four
+    arguments (an int, ``USER`` or a ``Blob``), the blob bytes, and ``flags`` (bit 0: post as the
+    AI does, past the session's paused-game drop). The argument layout is per command and
+    confirmed in the rig (``cmd_layouts.json``); the channel only marshals it."""
     ctor_rva: int
     size: int
-    args: tuple[int, ...] = ()
+    args: tuple = ()
+    blob: bytes = b""
+    flags: int = 0
 
-    def pack(self) -> bytes:
+    @classmethod
+    def from_factory(cls, factory_rva: int, size: int, fields: dict[int, tuple[int, int]],
+                     flags: int = 0) -> Recipe:
+        """Factory mode: ``factory_rva`` is the command's zero-argument factory (the one the network
+        layer makes an empty command with), and ``fields`` maps an offset in the object to
+        ``(width, value)``, the fields a received command would carry. At most eight; offsets below
+        0x28 (the CCommand base the session fills) and past ``size`` are refused."""
+        if len(fields) > 8:
+            raise ValueError("a factory recipe writes at most eight fields")
+        blob = b""
+        for off, (width, value) in sorted(fields.items()):
+            if width not in (1, 2, 4) or off < 0x28 or off + width > size:
+                raise ValueError(f"field at {off:#x} (width {width}) is outside the command's own fields")
+            blob += _FIELD.pack(off, width, value & 0xFFFFFFFF)
+        return cls(factory_rva, size, (), blob, flags | FLAG_FACTORY)
+
+    def pack(self, seq: int = 0) -> bytes:
         if len(self.args) > 4:
             raise ValueError("a command recipe carries at most four arguments")
-        padded = (self.args + (0, 0, 0, 0))[:4]
-        return _RECIPE.pack(self.ctor_rva, self.size, *padded, len(self.args))
+        if len(self.blob) > BLOB_BYTES:
+            raise ValueError(f"a recipe blob is at most {BLOB_BYTES} bytes")
+        kinds, vals = [], []
+        for a in self.args:
+            if a is USER:
+                kinds.append(ARG_USER)
+                vals.append(0)
+            elif isinstance(a, Blob):
+                if not 0 <= a.offset <= BLOB_BYTES - 16:      # the DLL refuses a later one
+                    raise ValueError(f"blob offset {a.offset} is outside the blob")
+                kinds.append(ARG_BLOB)
+                vals.append(a.offset)
+            elif isinstance(a, int):
+                kinds.append(ARG_IMM)
+                vals.append(a & 0xFFFFFFFFFFFFFFFF)
+            else:
+                raise TypeError(f"a recipe argument is an int, USER or Blob, not {a!r}")
+        kinds += [0] * (4 - len(kinds))
+        vals += [0] * (4 - len(vals))
+        return _RECIPE.pack(RECIPE_MAGIC, seq, self.ctor_rva, self.size, len(self.args), self.flags,
+                            *kinds, *vals, self.blob.ljust(BLOB_BYTES, b"\0"))
+
+
+LAYOUTS = Path(__file__).resolve().parent / "data" / "cmd_layouts.json"
+
+
+def load_layouts(path: Path = LAYOUTS) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | None = None,
+               allow_static: bool = False, **values) -> Recipe:
+    """A Recipe for command ``name`` from ``cmd_layouts.json``. Arguments come from ``values`` by
+    the layout's names (an ``imm`` may have a default; a ``blob`` takes its ``fields``; ``user`` is
+    filled by the DLL). Refused (ValueError): a layout for another game build (``pe_timestamp``),
+    one only read from the disassembly unless ``allow_static``, and kinds recipe v2 cannot carry
+    (``ptr_int``, ``ptr_object``, ``owned_object``)."""
+    lay = layouts if layouts is not None else load_layouts()
+    want = lay["image"]["pe_timestamp"]
+    if pe_timestamp is not None and pe_timestamp != want:
+        raise ValueError(f"the layouts are for PE timestamp {want}, not {pe_timestamp}")
+    cmd = lay["commands"].get(name)
+    if cmd is None:
+        raise ValueError(f"no layout for {name}")
+    if cmd["status"] != "confirmed" and not allow_static:
+        raise ValueError(f"{name}'s layout is {cmd['status']}, not confirmed in the rig")
+    bad = [a["kind"] for a in cmd["args"] if a["kind"] not in ("user", "imm", "blob")]
+    if bad:
+        raise ValueError(f"{name}: argument kind {bad[0]!r} cannot be carried by recipe v2")
+    args: list = []
+    blob = b""
+    for a in cmd["args"]:
+        kind = a["kind"]
+        if kind == "user":
+            args.append(USER)
+        elif kind == "imm":
+            if a["name"] not in values and "default" not in a:
+                raise ValueError(f"{name} needs {a['name']}")
+            args.append(int(values.get(a["name"], a.get("default", 0))))
+        else:                                           # blob
+            missing = [f for f in a["fields"] if f not in values]
+            if missing:
+                raise ValueError(f"{name} needs {', '.join(missing)}")
+            fields = [int(values[f]) for f in a["fields"]]
+            args.append(Blob(len(blob)))
+            blob += struct.pack(a["struct"], *fields)
+    return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), tuple(args), blob)
 
 
 class Transport(Protocol):
     def inject(self, dll: Path) -> None: ...
     def signatures_matched(self) -> bool | None: ...   # None: not known yet (no log line)
     def send(self, message: bytes) -> None: ...
-    def acks(self) -> list[str]: ...                    # new 'LLMB|v5|dll|ack|...' lines
+    def acks(self) -> list[str]: ...                    # new 'LLMB|v5|dll|ack|' / '|refused|' lines
 
 
 class NotReady(RuntimeError):
@@ -56,6 +165,7 @@ class CommandChannel:
     dll: Path
     _injected: bool = False
     _acks: list[str] = field(default_factory=list)
+    _seq: int = 0
 
     def open(self) -> None:
         self.transport.inject(self.dll)
@@ -65,9 +175,10 @@ class CommandChannel:
         """Injected and the DLL reported its signatures matched the running image."""
         return self._injected and self.transport.signatures_matched() is True
 
-    def post(self, recipe: Recipe) -> str:
-        """Send one command. ``'sent'`` when the DLL is ready; otherwise ``NotReady`` is raised and
-        nothing is sent, so the caller can fall back to the mod/steer route."""
+    def post(self, recipe: Recipe) -> int:
+        """Send one command and return its sequence number (the ``seq=`` of its ack line) when the
+        DLL is ready; otherwise ``NotReady`` is raised and nothing is sent, so the caller can fall
+        back to the mod/steer route."""
         if not self._injected:
             raise NotReady("not injected")
         matched = self.transport.signatures_matched()
@@ -75,8 +186,9 @@ class CommandChannel:
             raise NotReady("the DLL's signatures did not match the running image (stale build)")
         if matched is None:
             raise NotReady("the DLL has not reported ready yet")
-        self.transport.send(recipe.pack())
-        return "sent"
+        self._seq += 1
+        self.transport.send(recipe.pack(self._seq))
+        return self._seq
 
     def deliver(self) -> list[str]:
         """New ack lines the DLL has logged since the last call."""
@@ -91,6 +203,56 @@ class CommandChannel:
 # ``game`` row in a pids.json, and the save must be text and non-ironman, before anything is
 # injected. The channel logic above is what the offline tests cover.
 
+class DllLog:
+    """The DLL's log, read from where it ended when this object was made: the DLL appends, so a
+    'ready' line from an earlier game can never make this one look ready. With ``pid``, only the
+    verdict lines for that game count (the ready line names its pipe ``llmb-cmd-<pid>``, a refusal
+    ends ``(pid <pid>)``), and the newest one wins."""
+
+    def __init__(self, path: Path, pid: int | None = None):
+        self.path = Path(path)
+        self.pid = pid
+        self.start = self.path.stat().st_size if self.path.exists() else 0
+        self.pos = self.start
+
+    def _verdict(self, line: str) -> bool | None:
+        if self.pid is not None and not (line.endswith(f"llmb-cmd-{self.pid}")
+                                         or line.endswith(f"(pid {self.pid})")):
+            return None
+        if "signatures did not match" in line or "doing nothing" in line:
+            return False
+        if "ready: signatures matched" in line:
+            return True
+        return None
+
+    def signatures_matched(self) -> bool | None:
+        """True once the DLL wrote its ready line, False if it refused (another image, or another copy
+        already loaded in this game), None before it said anything."""
+        if not self.path.exists():
+            return None
+        with open(self.path, "rb") as fh:
+            fh.seek(self.start)
+            text = fh.read().decode("utf-8", errors="replace")
+        verdict = None
+        for line in text.splitlines():
+            v = self._verdict(line.strip())
+            if v is not None:
+                verdict = v
+        return verdict
+
+    def acks(self) -> list[str]:
+        """New complete ``|dll|ack|`` and ``|dll|refused|`` lines since the last call."""
+        if not self.path.exists():
+            return []
+        with open(self.path, "rb") as fh:
+            fh.seek(self.pos)
+            chunk = fh.read()
+        end = chunk.rfind(b"\n") + 1                     # a half-written last line waits
+        self.pos += end
+        text = chunk[:end].decode("utf-8", errors="replace")
+        return [ln.strip() for ln in text.splitlines() if "|dll|ack|" in ln or "|dll|refused|" in ln]
+
+
 class WindowsTransport:
     """Injects llmb_cmd.dll into one game process and talks to it. Windows only."""
 
@@ -100,9 +262,9 @@ class WindowsTransport:
         memchannel.open_game(pid, pid_files=pid_files, save=save).close()  # gate; raises Refused
         self.pid = pid
         self.pipe_name = rf"\\.\pipe\llmb-cmd-{pid}"
-        self.log = Path(log_dir) / "llmb_cmd.log"
+        self.log = Path(log_dir) / "llmb_cmd.log"   # the DLL writes it beside itself
         self._pipe = None
-        self._pos = 0
+        self._log = DllLog(self.log, pid)
 
     def inject(self, dll: Path) -> None:
         import ctypes
@@ -146,13 +308,14 @@ class WindowsTransport:
         finally:
             k.CloseHandle(proc)
 
+    def attach(self) -> None:
+        """The DLL was injected earlier in this game: judge readiness from its whole log and read
+        acks from now on."""
+        self._log.start = 0
+        self._log.pos = self.log.stat().st_size if self.log.exists() else 0
+
     def signatures_matched(self) -> bool | None:
-        if not self.log.exists():
-            return None
-        text = self.log.read_text(encoding="utf-8", errors="replace")
-        if "signatures did not match" in text:
-            return False
-        return True if "ready: signatures matched" in text else None
+        return self._log.signatures_matched()
 
     def send(self, message: bytes) -> None:
         if self._pipe is None:
@@ -160,10 +323,4 @@ class WindowsTransport:
         self._pipe.write(message)
 
     def acks(self) -> list[str]:
-        if not self.log.exists():
-            return []
-        with open(self.log, encoding="utf-8", errors="replace") as fh:
-            fh.seek(self._pos)
-            lines = [ln.strip() for ln in fh if "|dll|ack|" in ln]
-            self._pos = fh.tell()
-        return lines
+        return self._log.acks()

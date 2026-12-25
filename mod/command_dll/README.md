@@ -17,7 +17,8 @@ python mod/command_dll/build.py \
 
 The toolchain is llvm-mingw (clang + lld + mingw-w64, self-contained, no MSVC). `build.py` first
 runs `gen_signatures.py` to read the executable (read-only) and write `signatures.h` — the PE
-timestamp and the first bytes of the generic-post / session-post / operator-new functions — then
+timestamp and the first bytes of the session-post / operator-new / local-user functions, plus the
+command-sink singleton and the vtable offsets of the sink getter and the command's validity check — then
 compiles `llmb_cmd.c`. `signatures.h` and the built `.dll` are generated per game build and are not
 committed.
 
@@ -29,9 +30,33 @@ committed.
 - Injection and posting run only when explicitly enabled, into a `game` PID from a rig `pids.json`,
   with the save text and non-ironman (the `memchannel` gate). Default is off.
 
+## How a command is built and posted
+
+The UI's way, read off the executable and confirmed in the rig (P2, 1.20.2.1):
+
+1. **Construct.** `operator new(size)`, then the constructor with up to four register arguments. A
+   recipe marks each argument: an immediate, `USER` (the local user's name, an MSVC `std::string`
+   that game-level commands such as `CPauseGame` take as their sender; the DLL reads it the way the
+   UI does, `local_user(*game) + 0x40`), or `Blob(offset)` (a pointer into the recipe's 64-byte blob,
+   for a struct the constructor reads by reference, e.g. a production line whose `{id, type}` sits
+   at +8). **Factory mode** (`Recipe.from_factory`): the command's zero-argument factory, the one the
+   network layer uses, then up to eight field writes past the CCommand base, for commands whose
+   constructor takes more than four arguments or live objects.
+2. **Ask the command.** The vtable slot the AI wrapper calls first (`+0x48`): "is this order valid
+   now" (for a production order: the line exists and the amount is >= -1). No means the engine
+   refused; the DLL destroys it and acks `posted=0|guard=1`.
+3. **Post.** `session_post(sink, command, forced)`, sink = `(*singleton)->vtbl[0x88/8]()`, forced = 0
+   as the UI posts (flag bit 0 sets it, as the AI does). The generic AI wrapper is not used: it
+   dereferences a posting-country reference the DLL does not have.
+4. **Ack.** `LLMB|v5|dll|ack|seq=<n>|ctor=0x..|posted=0/1|guard=0/1|us=<µs>` in `llmb_cmd.log` beside
+   the DLL; a malformed recipe is `LLMB|v5|dll|refused|...`. The ack says the session took the
+   command; the effect is read back from the next save, as for the mod route.
+
+Argument layouts live in `src/hoi4_harness/data/cmd_layouts.json`; `cmdchannel.recipe_for(name,
+...)` builds a recipe from a layout and refuses one the rig has not confirmed.
+
 ## What is verified where
 
 The compile is checked by running `build.py` against the installed executable (CI is Linux-only
-today; a Windows runner that builds the DLL would come with #472). The runtime — injection, the
-IDXGISwapChain::Present hook that drains the pipe on the render thread, the command construction, and
-the acks — is proven only by the rig probes P2/P3 in the issue, never on the user's real game.
+today; a Windows runner that builds the DLL would come with #472). The runtime is proven only in the
+rehearsal rig (never on the user's real game); the rig results are on #479 and #502.
