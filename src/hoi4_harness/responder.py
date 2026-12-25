@@ -515,7 +515,7 @@ class Responder:
                  speak_deadline_s: float = SPEAK_DEADLINE_S, initiative: Initiative | None = None,
                  threaded: bool = True, live: bool = False, log: Callable[[str], None] | None = None,
                  clock: Callable[[], float] = time.time, perception=None, talk: str | None = None,
-                 clock_hold=None, clock_tool=None,
+                 clock_hold=None, clock_tool=None, clock_peek=None,
                  front_command: Callable[[dict], object] | None = None,
                  front_pair: bool = True, front_no_route: str | None = None):
         self.tag = tag.upper()
@@ -526,6 +526,8 @@ class Responder:
         self.clock_tool = clock_tool
         #: ``clock_sweep() -> bool``: lifts a pause whose holder died (ClockHold.sweep).
         self.clock_sweep = clock_hold.sweep if clock_hold is not None else None
+        #: clock.ClockPeek (#545): lets a held game run for the hours a live look needs.
+        self.clock_peek = clock_peek
         self._hold_swept = 0.0
         self.person = person.upper() if person else None
         self.llm_tags = [t.upper() for t in llm_tags if t and t.upper() != self.tag]
@@ -672,6 +674,10 @@ class Responder:
 
             index = getattr(self.delivery, "index", None) or getattr(channel, "index", None)
             self.live_sight = world_sight.for_responder(self.tag, self.delivery, index=index)
+            if clock_peek is not None:                                   # #545
+                self.live_sight.peek = clock_peek
+                if clock_peek.mark_fn is None:
+                    clock_peek.mark_fn = self.mark
         #: The watch list (#496): subjects the planner keeps fresh, looked at live on a cadence
         #: by a side thread, answers in views/watch.md; the list in <run_dir>/watch.json.
         self.watch = None
@@ -681,6 +687,14 @@ class Responder:
             from . import watch as watch_mod
 
             self.watch = watch_mod.WatchList(self.run_dir, resolve=self.live_sight.resolve)
+        #: The production ledger (#570): each production order, whether the lines took it, stock
+        #: and fill by month; views/production.md and the model's own production_watch alerts.
+        from . import prod_ledger
+
+        self.production = prod_ledger.Ledger(
+            self.tag, self.run_dir, tree_dir=self.tree_dir, log=self._log,
+            save_fn=lambda: prod_ledger.newest_save(self.sight, self._date()))
+        self.production.launch(self.plan)
         #: The front intents (#530): the model's hold / attack / pull back / reserve / move, kept
         #: in <run_dir>/front_intents.json. ``front_command`` is the command route of the
         #: ``fronts`` kind (micro/tactical.command_route); without it the intents steer the
@@ -706,7 +720,9 @@ class Responder:
                                 "why": "this session has no live channel (play-ai without "
                                        "--live-channel): the screens are as of the newest save",
                                 "hint": "look view=state id=<state> or view=country id=<TAG>"}
-                    return self.live_sight.look(ident, fallback=self._screen_lookup, facets=facets)
+                    # the model's own look: under a clock hold the game runs for it (#545)
+                    return self.live_sight.look(ident, fallback=self._screen_lookup, facets=facets,
+                                                peek=True)
                 return screens(view, ident) if screens is not None else {"error": "no screens yet"}
         check = self.live_rules.check if self.live_rules is not None else None
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
@@ -718,6 +734,7 @@ class Responder:
                                         channel_on=live, rule_check=check,
                                         review_fn=self._review_tool, watch=self.watch)
         self.chat_host.controls_fn = self.plan_host.controls_fn = self._controls     # #516
+        self.plan_host.production_fn = self.production.tool                         # #570
         if self.clock_tool is not None:                                              # #481
             self.chat_host.clock_fn = self.plan_host.clock_fn = self.clock_tool.call
         self.plan_host.fronts = self.fronts
@@ -2280,7 +2297,13 @@ class Responder:
             looks.before([t for t in texts if t])
         except Exception as exc:  # noqa: BLE001 - a look never stops a turn
             self._log(f"responder {self.tag}: {role} looks failed: {type(exc).__name__}: {exc}")
-            return ""
+            self.mark("looks", role=role, looks=[], failed=f"{type(exc).__name__}: {exc}"[:160])
+            # never silent (#545): the turn is told that nothing was looked at, and whatever
+            # looks were made before the failure still go in
+            return (looks.prompt() + "\n" if looks.looks else "") + (
+                "The looks for this turn failed before they were through "
+                f"({type(exc).__name__}): for anything not shown above you have no reading of the "
+                "game as it is now. Say so, and say what your last save or note is as of.")
         self._log(f"responder {self.tag}: {role} {looks.log_line()}")
         self.mark("looks", role=role, seconds=looks.seconds,
                   looks=[{"what": lk.what, "live": lk.live, "s": round(lk.seconds, 3), "as_of": lk.as_of}
@@ -3458,6 +3481,9 @@ class Responder:
             out += dlc_page.detect_lines(lines, self.tag)
         except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
             self._log(f"responder {self.tag}: line detectors: {exc}")
+        ledger = getattr(self, "production", None)
+        if ledger is not None:
+            out += ledger.tick(lines)                   # never raises (#570)
         from . import say_rules
 
         interest = self.interest()
@@ -3936,7 +3962,7 @@ class Responder:
     def close(self) -> None:
         self._stopping.set()
         self._chat_kick.set()
-        for clock_part in (self.clock_hold, self.clock_tool):
+        for clock_part in (self.clock_peek, self.clock_hold, self.clock_tool):
             try:
                 if clock_part is not None:
                     clock_part.close()       # a game this process paused is not left paused

@@ -472,6 +472,15 @@ ROLE_ALIASES = {"destroyer": "screen_ship", "destroyers": "screen_ship", "screen
                 "heavy_fighters": "heavy_fighter", "interceptors": "interceptor",
                 "carrier_fighter": "cv_fighter", "carrier_naval_bomber": "cv_naval_bomber",
                 "carrier_cas": "cv_cas", "support_ships": "support_ship"}
+#: Words a model writes for a land family that are not equipment ids (#578: rehearsal 9's desk
+#: named medium_tank 17 times and light_tank 4, none of which reached the game). A word with no
+#: entry here is also tried as ``<word>_chassis`` and ``<word>_equipment`` (medium_tank,
+#: artillery, motorized, anti_air): :func:`target_id`.
+FAMILY_ALIASES = {"rifles": "infantry_equipment", "guns": "infantry_equipment",
+                  "trucks": "motorized_equipment", "trains": "train_equipment",
+                  "armored_cars": "armored_car_equipment", "light_tanks": "light_tank_chassis",
+                  "medium_tanks": "medium_tank_chassis", "heavy_tanks": "heavy_tank_chassis",
+                  "modern_tanks": "modern_tank_chassis"}
 #: What a target's id is: a land family or a ship hull (the archetype strategy), or a role
 #: (the type strategy).
 FAMILY, HULL, ROLE = "family", "hull", "role"
@@ -518,9 +527,18 @@ def target_id(ident: str, index) -> tuple[str, str]:
         # (small_plane_cas_airframe_1, docs/world-file-sample) that no file defines.
         base = re.sub(r"_\d+$", "", ident)
         family = base if base != ident and lookup(base) == base else None
+    if not family:
+        # A family's short name (medium_tank, artillery, motorized, #578): the archetype it is
+        # short for, when exactly that archetype is in the playset.
+        low = ident.lower()
+        for word in (FAMILY_ALIASES.get(low), f"{low}_chassis", f"{low}_equipment"):
+            if word and lookup(word) == word:
+                family = word
+                break
     if not family or not _ID.match(family):
         raise hooks.OrderError(f"there is no equipment {ident!r} in this playset (ids are those of "
-                               "common/units/equipment, e.g. infantry_equipment_1, or a role: "
+                               "common/units/equipment, e.g. infantry_equipment_1, a family such "
+                               "as medium_tank_chassis or artillery_equipment, or a role: "
                                + ", ".join(ROLES) + ")")
     kinds = getattr(index, "equipment_archetype_types", None)
     types = tuple(kinds(family)) if kinds else ()
@@ -751,6 +769,27 @@ def live_families(index) -> list[str]:
         if any(t in SHIP_TYPES for t in types) or not any(t in SEA_AIR_TYPES for t in types):
             out.add(family)
     return sorted(out)
+
+
+def family_refusal(ident, index) -> str | None:
+    """Why a production_target naming ``ident`` cannot reach the game, with the names that can
+    (#578), or None when it resolves to an entry of :func:`live_families` (the op 21
+    ``prod.families`` table). None too when the playset's equipment was not read: nothing to check
+    against, and the compile names what is wrong."""
+    if index is None or getattr(index, "equipment_archetype", None) is None:
+        return None
+    known = live_families(index)
+    if not set(known) - set(ROLES):
+        return None                     # no land family read: the table is not known
+    try:
+        family = target_id(ident, index)[0]
+    except hooks.OrderError as exc:
+        reason = str(exc)
+    else:
+        if family in known:
+            return None
+        reason = f"{ident!r} is {family!r}, which production_target cannot set"
+    return f"{reason}. The names production_target takes: {', '.join(known)}"
 
 
 #: The state buildings a live country gets bands for, by their ``common/buildings`` ids (the ids

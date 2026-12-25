@@ -1,0 +1,12 @@
+GER_succession_category = {
+	GER_secure_the_party = {
+		cost = 50
+		complete_effect = { add_political_power = 10 }
+	}
+}
+FIN_winter_category = {
+	FIN_fortify = {
+		cost = 25
+		complete_effect = { add_political_power = 5 }
+	}
+}

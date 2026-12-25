@@ -145,3 +145,14 @@ def test_481_check_a_session_over_midnight_takes_the_line_before_the_wake(tmp_pa
     argv = [str(tmp_path / "timeline.jsonl"), str(tmp_path / "game.log")]
     assert check.main([*argv, "--max-lag", "1"]) == 1
     assert "landed 10 game hours after its trigger" in capsys.readouterr().out
+
+
+def test_481_check_negative_a_quick_refusal_does_not_pull_the_timings_down(tmp_path, capsys):
+    """Second review: a refusal that took 3 ms counted as a 3 ms pause."""
+    argv = session(tmp_path, held_ms=714)                          # post_ms 654
+    with open(argv[0], "a", encoding="utf-8") as fh:
+        for _ in range(20):
+            fh.write(json.dumps({"ts": T0 + 50, "kind": "clock_hold", "step": "refused", "early": True,
+                                 "ms": 3, "why": "an earlier pause has not been acknowledged yet"}) + "\n")
+    assert check.main([*argv, "--max-post-ms", "150"]) == 1
+    assert "acknowledged 654 ms after the trigger" in capsys.readouterr().out
