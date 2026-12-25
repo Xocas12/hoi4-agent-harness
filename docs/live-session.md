@@ -1299,9 +1299,8 @@ Headless runs (`--adapter headless`, not the fake game, not a dry run) wrap ever
    gap after the console key, mid-text, and just before Enter, as #33's comments ask.
 3. **Mid-click.** During a research click path, touch the mouse. The path stops (`aborted` for
    `click`); a drag never leaves the button down.
-4. **Focus.** With `campaign_take_focus` on and the game behind another window, keep typing in
-   that window: it stays in front (`focus_withheld`); stop for 5 s (and the 120 s of
-   `campaign_take_focus_idle_seconds`): it is taken (`focus_taken`).
+4. **Focus.** Removed: nothing brings the game to the front (#568), and the focus gate and
+   `campaign_take_focus` went in #586.
 
 Not covered, in principle: input in the milliseconds between the last look and the event itself
 (also true of rival mode, docs/rival.md).
