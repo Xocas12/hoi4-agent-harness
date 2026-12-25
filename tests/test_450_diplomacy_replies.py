@@ -162,3 +162,30 @@ def test_450_an_offered_right_is_stored_by_the_giver_and_read_the_right_way_roun
     diplo = dc.parse(_save("1940.1.1.2", {"HUN": {"GER": [_rel("offer_air_base_access", "HUN", "GER")]}}, {}))
     assert diplo.access == [dc.Access("air_base_access", "GER", "HUN", "1939.11.2.2")]
     assert dc._access_lines(diplo, "GER") == ["you have air base access in HUN (since 1939.11.2)"]
+
+
+def test_450_two_saves_of_one_day_are_ordered_by_the_hour():
+    """Review of #450: the monthly autosave at hour 1 and a named save at hour 12 of the same day
+    were read as a reload, and the answer between them was lost."""
+    asked = {"ITA": [_request(0, "docking_rights", "GER", "ITA")]}
+    granted = {"GER": {"ITA": [_rel("docking_rights", "GER", "ITA")]}}
+    assert dc.observe(dc.parse(_save("1941.5.1.1", {}, asked)), "GER") == []
+    assert [t for _d, t in dc.observe(dc.parse(_save("1941.5.1.12", granted, {})), "GER")] == [
+        "ITA accepted your request for docking rights"]
+
+
+def test_450_another_game_is_a_new_baseline_not_a_diff():
+    """Review of #450: one process playing two games for one tag (bench scenarios) must not diff
+    unrelated saves; the save's game_unique_id tells them apart."""
+    def game(text: str, ident: str) -> str:
+        return text.replace("\ncountries={", f'\ngame_unique_id="{ident}"\ncountries={{', 1)
+
+    asked = {"SWE": [_request(0, "docking_rights", "GER", "SWE")]}
+    dc.observe(dc.parse(game(_save("1936.1.1.12", {}, asked), "aaaa-1")), "GER")
+    other = dc.parse(game(_save("1939.9.1.12", {}, {}), "bbbb-2"))
+    assert other.game == "bbbb-2"
+    assert dc.observe(other, "GER") == []
+    # The same game goes on diffing as before.
+    later = dc.parse(game(_save("1939.10.1.12", {"GER": {"SWE": [_rel("docking_rights", "GER", "SWE")]}}, {}),
+                          "bbbb-2"))
+    assert [t for _d, t in dc.observe(later, "GER")] == ["SWE granted you docking rights"]

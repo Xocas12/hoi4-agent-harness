@@ -92,6 +92,8 @@ class Diplomacy:
     claims: dict[str, list[str]] = field(default_factory=dict)
     requests: list[Request] = field(default_factory=list)
     access: list[Access] = field(default_factory=list)
+    #: The save's ``game_unique_id``: two saves with different ids are different games.
+    game: str = ""
 
 
 #: The access rights read from each country's relations (parity D6).
@@ -185,6 +187,8 @@ def parse(text: str) -> Diplomacy:
     out = Diplomacy()
     if m := re.search(r'^date="?([0-9.]+)', text[:4000], re.M):
         out.date = m.group(1)
+    if m := re.search(r'^game_unique_id="?([^"\s]+)', text[:8000], re.M):
+        out.game = m.group(1)
     # Keys at a fixed depth: the save writes one tab per level.
     for tag, a, b in _country_spans(text):
         for needle, store in (("\n\t\tcores={", out.cores), ("\n\t\tclaims={", out.claims)):
@@ -270,6 +274,7 @@ REPLY_SHOWN = 5
 @dataclass
 class _Seen:
     date: str
+    game: str
     #: (action, recipient) of the requests ``me`` sent that were waiting in that save.
     pending: set[tuple[str, str]]
     #: (kind, first, second) of the access rights ``me`` is in.
@@ -283,14 +288,15 @@ _SEEN_LOCK = threading.Lock()
 
 
 def _date_key(stamp: str) -> tuple[int, ...]:
+    """Year, month, day and hour: two saves of one day are ordered by the hour (review of #450)."""
     try:
-        return tuple(int(x) for x in stamp.split(".")[:3])
+        return tuple(int(x) for x in stamp.split(".")[:4])
     except ValueError:
         return ()
 
 
 def _snapshot(diplo: Diplomacy, me: str) -> _Seen:
-    return _Seen(diplo.date,
+    return _Seen(diplo.date, diplo.game,
                  {(r.action, r.recipient) for r in diplo.requests if r.actor == me},
                  {(a.kind, a.first, a.second) for a in diplo.access if me in (a.first, a.second)})
 
@@ -341,6 +347,10 @@ def observe(diplo: Diplomacy, me: str) -> list[tuple[str, str]]:
     with _SEEN_LOCK:
         before = _SEEN.get(me)
         kept = _REPLIES.setdefault(me, [])
+        if before is not None and now.game and before.game and now.game != before.game:
+            # Another game (a bench scenario after another, a new campaign): nothing to diff.
+            kept.clear()
+            before = None
         if before is not None and now.date and before.date and now.date != before.date:
             if _date_key(now.date) > _date_key(before.date):
                 kept.extend((now.date, text) for text in _replies(before, now, me))
