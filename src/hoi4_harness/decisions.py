@@ -893,7 +893,8 @@ class Desk:
         listed = "\n".join(f"- reward {reward}: options {', '.join(options)}"
                            for reward, options in pending.items())
         prompt = ("DECISION: prototype rewards. When one of your special projects rolls one of "
-                  "these rewards, the option you choose here is the one taken.\n" + listed
+                  "these rewards, the game's AI picks the option: 1.20 gives an option no weight "
+                  "the harness can steer (#547), so your choice is recorded, not enforced.\n" + listed
                   + "\nYour special projects:\n" + _cut(json.dumps(view, default=str), VIEW_CHARS)
                   + "\n\nAnswer with the JSON object {\"options\": {\"<reward>\": \"<option>\"}, "
                     "\"why\": \"...\"}.")

@@ -412,19 +412,17 @@ def test_419_the_generated_script_is_documented_1_20_script(bound):
         assert word not in extra[0][1]
 
 
-def test_419_the_patch_weights_each_option_of_a_choice_and_nothing_else(bound):
+def test_419_the_patch_gates_each_project_and_leaves_options_alone(bound):
+    # #547: 1.20 rejects an option weight ("Unexpected token: ai_chance", 144 times in rehearsals
+    # 8 and 9), so no option is weighted and no reward file is written; the project gate is on
+    # ROOT, the country (FROM is the project in ai_will_do).
     files = projects_raids.project_files(bound, "GER")
     text = files["common/special_projects/projects/test_projects.txt"]
-    gate = "modifier = { add = 1000 FROM = { check_variable = { llmb_po_sp_test_tank_choice = {} } } }"
-    # an option with its own ai_chance keeps it and gets the gate inside it
-    assert "ai_chance = { base = 5  " + gate.replace("{}", "1") in text
-    assert "ai_chance = { base = 1 " + gate.replace("{}", "2") + " }" in text
-    assert "llmb_po_sp_test_tank_single" not in text                 # one option: no choice
-    assert "has_country_flag = llmb_sp_sp_test_rocket" in text       # the project gate stays
-    generic = files["common/special_projects/prototype_rewards/generic_choice.txt"]
-    assert "llmb_po_sp_generic_choice = 2" in generic and "llmb_po_sp_generic_single" not in generic
-    # a reward file without a choice is not overridden
-    assert "common/special_projects/prototype_rewards/generic_plain.txt" not in files
+    assert "llmb_po_" not in text
+    assert "ai_chance = { base = 5 }" in text                        # the playset's own text stays
+    assert "ROOT = { has_country_flag = llmb_sp_sp_test_rocket }" in text
+    assert "FROM = { has_country_flag" not in text
+    assert not any(k.startswith("common/special_projects/prototype_rewards/") for k in files)
     # the plan installs the same files for either kind
     plan = {"rules": [{"do": [{"name": "prefer_prototype_option",
                                "arguments": {"option": "sp_test_tank_choice_fast"}}]}]}
@@ -463,7 +461,7 @@ def test_419_the_projects_screen_shows_scientists_iteration_and_open_choices(pla
         "options": [{"option": "sp_test_tank_choice_fast", "name": "Fast gearbox"},
                     {"option": "sp_test_tank_choice_heavy", "name": "sp_test_tank_choice_heavy"}]}]
     assert set(out["orders"]) >= {"prefer_special_project", "prefer_prototype_option"}
-    assert out["orders"]["prefer_prototype_option"].startswith("steered")
+    assert out["orders"]["prefer_prototype_option"].startswith("not steered")      # #547
     one = projects_raids.special_projects_view(ctx, "sp_test_tank")
     assert one["prototype_choices"][0]["reward"] == "sp_test_tank_choice" and "choices" not in one
 
