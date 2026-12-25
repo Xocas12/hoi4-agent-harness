@@ -303,8 +303,9 @@ and three things stand between it and a post. None of them has been run against 
    `--allow-static` alone builds nothing, so `scripts/cmdpost.py` cannot post it.
 2. **The recipe carries `FLAG_CLASS_TESTS` (32).** The DLL does not build a flagged command when
    its validity check would take the raw path at that moment, and says
-   `refused|class tests are off on this thread`. A DLL from before this flag ignores it, which is
-   why step 1 asks first and `ordergroup.post` reads the ack's `check=` back.
+   `refused|class tests are off on this thread`. A flagged recipe is sent as recipe v4
+   (v3's bytes under the magic `LLM4`), which a DLL from before the flag refuses as malformed
+   where it would have ignored the flag; `ordergroup.post` reads the ack's `check=` back as well.
 3. **`ordergroup.placement` takes every handle from a save.** The theatre is one of the country's
    `theatre` blocks with `type=67`; each division is a `member={ unit=... }` of an
    `orders_group` nested in that theatre. A division of another theatre is refused there,

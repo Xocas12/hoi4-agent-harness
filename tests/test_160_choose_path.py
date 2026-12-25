@@ -5,8 +5,8 @@ Acceptance:
    branch summary from the playset files (fixture playset).
 2. A campaign with ``campaign_choose_path`` asks the model once before the start and records
    the choice and reason in the run state (scripted model).
-3. The lobby step is a click path with the window-in-front check before each click; the rule
-   in the first save is read back and logged (the live half is verified by hand).
+3. The rule is set in the lobby by the person (the click path went in #568/#586: an agent does
+   not click); the log says which, and the rule in the first save is read back and logged.
 4. Without a rule for the country the run says so and continues, the choice guidance only.
 """
 
@@ -15,14 +15,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from campaign_helpers import LazyClient, build_env, campaign_config, say
 from hoi4_harness import pathchoice
 from hoi4_harness.adapters.savegame import game_rule, read_game_rule
-from hoi4_harness.campaign import lobby
 from hoi4_harness.campaign.runner import (
-    CampaignStartError,
     load_state,
     path_rule_lines,
     run_campaign,
@@ -41,11 +37,11 @@ def reply(option, reason="Because."):
     return say(json.dumps({"choice": option, "reason": reason}))
 
 
-def play(tmp_path, client, tag="SWE", clicker=None, **overrides):
+def play(tmp_path, client, tag="SWE", **overrides):
     config = campaign_config(tmp_path, country=tag, game_dir=GAME, campaign_until="1936-05-01",
                              campaign_choose_path=True, **overrides)
     env = build_env(config)
-    result = run_campaign(config, planner=client, env=env, lobby_clicker=clicker)
+    result = run_campaign(config, planner=client, env=env)
     log = (tmp_path / "run" / "campaign.log").read_text(encoding="utf-8")
     return config, log, result
 
@@ -165,82 +161,14 @@ def test_160_without_a_rule_the_run_says_so_and_continues_with_guidance_only(tmp
     assert summary["reached_end_date"] is True
 
 
-# --- 3. the lobby click path ---------------------------------------------------
+# --- 3. the lobby is the person's ---------------------------------------------
 
 
-class Recorder:
-    def __init__(self, front=lambda n: True):
-        self.clicks, self.checks, self.front = [], 0, front
-
-    def in_front(self):
-        self.checks += 1
-        return self.front(len(self.clicks))
-
-    def click(self, point, label):
-        self.clicks.append((point, label))
-
-
-POINTS = {"rule_row": [1000, 400], "option:FASCIST": [1200, 450], "rules_close": [900, 900]}
-
-
-def test_160_the_lobby_path_clicks_rule_option_historical_box_and_start_in_order():
-    steps = lobby.steps_for("SWE_ai_behavior", "FASCIST", POINTS)
-    rec = Recorder()
-    lines = []
-    assert lobby.run_steps(steps, rec, lines.append, pause=lambda s: None) == 6
-    assert [p for p, _ in rec.clicks] == [
-        (1640, 764), (1000, 400), (1200, 450), (900, 900), (1862, 929), (1742, 1028)]
-    assert rec.checks == 6                 # the window check ran before every click
-
-
-def test_160_the_lobby_path_stops_when_the_window_is_not_in_front():
-    steps = lobby.steps_for("SWE_ai_behavior", "FASCIST", POINTS)
-    rec = Recorder(front=lambda clicked: clicked < 2)
-    with pytest.raises(lobby.LobbyError, match="not in front before"):
-        lobby.run_steps(steps, rec, lambda t: None, pause=lambda s: None)
-    assert len(rec.clicks) == 2
-
-
-def test_160_an_uncalibrated_step_is_refused_before_the_first_click():
-    steps = lobby.steps_for("SWE_ai_behavior", "FASCIST", {})
-    rec = Recorder()
-    with pytest.raises(lobby.NeedsCalibration, match="rule_row"):
-        lobby.run_steps(steps, rec, lambda t: None, pause=lambda s: None)
-    assert rec.clicks == [] and rec.checks == 0
-
-
-def test_160_there_is_no_live_clicker():
-    """#568: the lobby is the person's; the runner says so instead of clicking."""
-    from hoi4_harness.campaign import runner
-    from hoi4_harness.config import HarnessConfig
-
-    assert not hasattr(lobby, "LiveClicker")
-    with pytest.raises(lobby.LobbyError, match="does not click"):
-        runner._lobby_clicker(HarnessConfig())
-
-
-def test_160_a_campaign_with_the_lobby_rule_on_runs_the_click_path(tmp_path):
-    rec = Recorder()
-    client = LazyClient(script=[reply("FASCIST")], nap=20)
-    _, log, _ = play(tmp_path, client, clicker=rec, campaign_lobby_rule=True,
-                     campaign_lobby_points=POINTS)
-    assert len(rec.clicks) == 6
-    assert "lobby: SWE_ai_behavior=FASCIST and Historical AI Focuses off set" in log
-
-
-def test_160_a_failed_lobby_step_ends_the_start_with_a_reason(tmp_path):
-    rec = Recorder(front=lambda n: False)
-    client = LazyClient(script=[reply("FASCIST")], nap=20)
-    with pytest.raises(CampaignStartError, match="lobby step failed"):
-        play(tmp_path, client, clicker=rec, campaign_lobby_rule=True, campaign_lobby_points=POINTS)
-    assert rec.clicks == []
-    assert "cannot start: the lobby step failed" in (tmp_path / "run" / "campaign.log").read_text(
-        encoding="utf-8")
-
-
-def test_160_with_the_lobby_off_the_log_says_which_rule_to_set_by_hand(tmp_path):
+def test_160_the_log_says_which_rule_to_set_by_hand_and_nothing_is_clicked(tmp_path):
     _, log, _ = play(tmp_path, LazyClient(script=[reply("FASCIST")], nap=20))
-    assert "NOT set in the lobby" in log and "SWE_ai_behavior=FASCIST" in log
+    assert "the rule is not set for you (the harness does not click)" in log
+    assert "SWE_ai_behavior=FASCIST and Historical AI Focuses off in the lobby" in log
+    assert "lobby_set" not in load_state(tmp_path / "run")
 
 
 # --- 3. the read-back from the first save --------------------------------------
@@ -364,45 +292,3 @@ def test_160_the_cli_keeps_a_non_envelope_object_as_text(tmp_path):
     from hoi4_harness.agent.llm.base import Msg
 
     assert "choice" in client.complete("s", [Msg(role="user", text="q")]).text
-
-
-# --- a lobby that failed is run again by the next start (live 11-29) ---------------
-
-
-def test_160_a_start_after_a_failed_lobby_runs_the_lobby_again_with_the_kept_choice(tmp_path):
-    with pytest.raises(CampaignStartError):
-        play(tmp_path, LazyClient(script=[reply("FASCIST")], nap=20),
-             clicker=Recorder(front=lambda n: False), campaign_lobby_rule=True,
-             campaign_lobby_points=POINTS)
-    rec = Recorder()
-    client = LazyClient(script=[], nap=20)
-    _, log, _ = play(tmp_path, client, clicker=rec, campaign_lobby_rule=True,
-                     campaign_lobby_points=POINTS)
-    assert "path already chosen by an earlier run, kept: FASCIST" in log
-    assert "the lobby step of the earlier start did not complete: running it again" in log
-    assert len(rec.clicks) == 6
-    assert load_state(tmp_path / "run").get("lobby_set") is True
-
-
-def test_160_a_lobby_that_completed_is_not_run_again(tmp_path):
-    play(tmp_path, LazyClient(script=[reply("FASCIST")], nap=20), clicker=Recorder(),
-         campaign_lobby_rule=True, campaign_lobby_points=POINTS)
-    rec = Recorder()
-    _, log, _ = play(tmp_path, LazyClient(script=[], nap=20), clicker=rec,
-                     campaign_lobby_rule=True, campaign_lobby_points=POINTS)
-    assert rec.clicks == []
-    assert "running it again" not in log.split("path already chosen")[-1]
-
-
-def test_160_a_resumed_run_never_runs_the_lobby(tmp_path):
-    with pytest.raises(CampaignStartError):
-        play(tmp_path, LazyClient(script=[reply("FASCIST")], nap=20),
-             clicker=Recorder(front=lambda n: False), campaign_lobby_rule=True,
-             campaign_lobby_points=POINTS)
-    rec = Recorder()
-    config = campaign_config(tmp_path, country="SWE", game_dir=GAME, campaign_until="1936-05-01",
-                             campaign_choose_path=True, campaign_lobby_rule=True,
-                             campaign_lobby_points=POINTS)
-    run_campaign(config, planner=LazyClient(script=[], nap=20), env=build_env(config),
-                 lobby_clicker=rec, resume=True)
-    assert rec.clicks == []

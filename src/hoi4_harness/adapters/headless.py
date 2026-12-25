@@ -576,18 +576,6 @@ def _wire_input_guard(driver, config: HarnessConfig, fake, sleep, watch=None):
     return guard
 
 
-def idle_gated(take, idle_seconds, quiet: float):
-    """``take`` (bring the game to the front) only after ``quiet`` seconds with no keyboard or
-    mouse input: a person at the machine keeps their window. An idle clock that cannot be read
-    counts as someone there."""
-    def gated(title: str) -> bool:
-        idle = idle_seconds()
-        if idle is None or idle < quiet:
-            return False
-        return take(title)
-    return gated
-
-
 def _wire_hands(driver, console, config: HarnessConfig, hands: Hands, fake):
     """Everything the mouse tools need beyond the driver, each prerequisite checked now so a
     tool that cannot work is not offered. Returns the order ledger, or None without orders."""

@@ -86,9 +86,19 @@ the mod route, not restoring a sender.
 Removed outright: `keys._sendinput` (SendInput), `plat/keysend.py` (XTest, CGEvent), the
 pyautogui mouse in `input_driver.py` and `lobby.LiveClicker`, `restart.live_seams` (the load walk
 after a relaunch), `window.take_focus` / `take_focus_fresh`, and the keyboard-layout request
-posted to the foreground window. `campaign_take_focus` and `campaign_on_memory = "restart"` now
-fail the campaign check. The `[input]` extra no longer installs pyautogui; `[screen]` is its new
-name and holds only `mss`.
+posted to the foreground window. `campaign_on_memory = "restart"` fails the campaign check. The
+`[input]` extra no longer installs pyautogui; `[screen]` is its new name and holds only `mss`.
+
+Deleted in #586, after #569 left them running only against test doubles: the lobby and menu walks
+(`campaign/lobby.py`, `lobby_scan.py`, `new_game.py`, `load_walk.py`), the relaunch-and-load
+restart (`GameRestarter`; the WMI launch and the one-pid kill it used live on in
+`campaign/launch.py`), the idle-gated and guard-gated focus takes (`idle_gated`,
+`InputGuard.gate_take`, `PatientFocus.take`), and their settings and flags. A removed flag
+(`--lobby-rule`, `--lobby-scan`, `--lobby-calibrate`, `--new-game`) or profile key
+(`campaign_take_focus*`, `campaign_lobby_*`, `campaign_new_game*`, `campaign_restart_*`) stops
+with a sentence that points here and to `play-ai --continue-save`, not with "unrecognized
+arguments". `hoi4-harness bench` runs only `--report`: each scenario was loaded by the restart's
+menu walk.
 
 ## The guard
 
