@@ -1412,7 +1412,8 @@ def _alerts_of(c: Sources) -> list[str]:
 #: Modules that register pages when imported (world_file.register_page). Each is optional: a module
 #: that is not there yet (ImportError) is skipped. Track 1 owns this list.
 PAGE_MODULES = ("front_page", "front_alerts", "navy_page", "air_page", "spy_page", "dlc_page",
-                "surface_page", "world_extras_view")
+                "surface_page", "world_extras_view", "armies_view", "training_view", "officer_view",
+                "tech_view")
 #: LLMB lines kept for the pages' ``log_lines`` (spy_page / dlc_page "since the save").
 LOG_KEPT = 2000
 
@@ -2569,17 +2570,21 @@ class WorldFile:
 
         def compose(level: int) -> str:
             """The index with the Files rows at compaction ``level``: 0 full; 1 the domain pages'
-            descriptions cut short; 2 the domain pages without one; 3 every description cut. With
-            every track's pages registered the full table alone ran past INDEX_CHARS and cut the
-            countries and "how to look" off the end."""
+            descriptions cut short; 2 the domain pages without one; 3 every description cut; 4 the
+            domain pages as paths on one line. With every track's pages registered the full table
+            alone ran past INDEX_CHARS and cut the countries and "how to look" off the end."""
             out = list(head)
             out += ["", "## Files (open one with look view=file id=<path>; * = changed since you "
                     "last looked)", "path | what is in it | source, as of | ~tokens"]
+            folded: list[str] = []
             for sec in built:
                 if sec.path.startswith("countries/"):
                     continue
                 mark = "*" if seen_hashes and seen_hashes.get(sec.path) != hashes.get(sec.path) else ""
                 what, page = sec.what, sec.path in _PAGES
+                if level >= 4 and page:
+                    folded.append(f"{sec.path}{mark}")
+                    continue
                 if (level >= 1 and page) or level >= 3:
                     what = what if len(what) <= 40 else what[:37] + "..."
                 if level >= 2 and page:
@@ -2590,6 +2595,8 @@ class WorldFile:
                            f"{tokens(len(texts[sec.path])):,}")
             out.append(f"{CHANGES} | every change between builds, newest first | build | "
                        f"{tokens(len(texts[CHANGES])):,}")
+            if folded:
+                out.append("more pages: " + " ".join(folded))
             out += tail
             return "\n".join(out) + "\n"
 
@@ -2615,7 +2622,7 @@ class WorldFile:
                   'country page; {"view": "find", "id": "Sudetenland"} searches every file for a word '
                   'and returns the lines; {"view": "changes"} is the change log. The older views '
                   "(divisions, odds, state id=..., public id=TAG, ...) still answer from the save."]
-        for level in range(4):
+        for level in range(5):
             text = compose(level)
             if len(text) <= INDEX_CHARS:
                 break

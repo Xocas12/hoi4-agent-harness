@@ -209,8 +209,8 @@ Wiki: https://hoi4.paradoxwikis.com/Production , https://hoi4.paradoxwikis.com/E
 - [x] Steer what the factories make. DO, production screen. (a, steer) `steer_production` (equipment, units, min_factories, variant, military_share, dockyard_share, air_balance, surplus).
 - [ ] Change factories on an existing line, remove a line, reorder lines. DO, production screen. (d). No effect edits or removes a line; `set_production` editing is mouse-only. The nearest is (a, steer) `steer_production`.
 - [ ] Switch a line to a newer variant while keeping its factories. DO, production screen. (d). (c) `production_upgrade_desire_offset`.
-- [ ] Build ships and convoys on dockyards. DO, production screen. (a) `add_production_line` with a hull/convoy equipment, if `add_equipment_production` accepts naval types. Verify it in game. Otherwise (a, steer) `steer_production units`.
-- [ ] Request a production licence. DO, diplomacy. (d), because the other side must accept. Granting one is (b) `create_production_license` (free; charge nothing).
+- [ ] Build ships and convoys on dockyards. DO, production screen. (a, steer) `production_target` by hull (`ship_hull_light`: `equipment_production_min_factories_archetype`) or by role (`screen_ship`, `convoy`, ...; planes by role, `fighter`, `cas`, `cv_fighter`: `equipment_production_min_factories`), live as op 21 (#412). Open until a live game shows the dockyards held (hull targets are documented but unused by vanilla). `add_production_line` with a hull/convoy equipment stays a launch-plan head start.
+- [ ] Request a production licence. DO, diplomacy. (d), because the other side must accept. 1.20 has no button that grants one unasked: `grant_license` leans the AI to accept their requests (steered, #459).
 
 ## 10. Construction
 Wiki: https://hoi4.paradoxwikis.com/Construction , https://hoi4.paradoxwikis.com/Infrastructure
@@ -316,7 +316,7 @@ Wiki: https://hoi4.paradoxwikis.com/Air_warfare , https://hoi4.paradoxwikis.com/
 - [x] Air superiority per region (estimate). SEE, strategic air map. `world._air_lines`.
 - [ ] Foreign air forces at the intel level a human has. SEE, intel ledger. Section 3.
 - [ ] Aces. SEE, air panel. Not read.
-- [x] Win the air over a region. DO, air panel. (a, steer) `set_region_order air_superiority`, `steer_air`.
+- [x] Win the air over a region. DO, air panel. (a, steer) `set_region_order air_superiority`, `air_mission` (`steer_air` was its duplicate, removed in #412).
 - [ ] Choose a mission by type (CAS, interception, strategic bombing, naval strike, port strike, logistics strike, recon, air supply, mines, kamikaze). DO, air panel. (d). (c) `strategic_air_importance` weights regions only, not missions.
 - [ ] Re-base wings, assign carrier air groups, set the day/night schedule. DO, air panel. (d).
 
@@ -429,7 +429,7 @@ Wiki: https://hoi4.paradoxwikis.com/Puppet , https://hoi4.paradoxwikis.com/Gover
 - [ ] Autonomy progress score of each subject (or of the country as a subject). SEE, diplomacy. Dynamic variable/trigger for autonomy (`has_autonomy_state`, `compare_autonomy_progress_ratio`). Not read.
 - [ ] Governments in exile: legitimacy, exiled armies, host. SEE, politics screen. Save `diplomacy.exile_army_leaders`; trigger `has_legitimacy`, `is_exiled_in`. Not read.
 - [ ] Reduce a subject's autonomy; integrate or annex a subject. DO, diplomacy. (b) `add_autonomy_ratio` (negative) / `annex_country`, charging the PP cost and guarded by the autonomy trigger.
-- [ ] Release a subject. DO, diplomacy. (b) `end_puppet` / `release_puppet`.
+- [ ] Release a subject. DO, diplomacy. None: the 1.20 diplomacy screen has no button that frees a subject (only reduce autonomy; the subject raises its own), so the plan refuses `release_subject` (#459).
 - [ ] Request forces from a subject; garrison support. DO, diplomacy. (d) for forces; (c) `asking_foreign_garrison`.
 
 ## 28. Volunteers, lend-lease, expeditionary forces
@@ -515,7 +515,8 @@ line (Conditional Surrender) with #395 on 12-19, hence 110 / 164 of 274.
 (#360/#364), and an order kind with no live route is then not offered while the game runs
 (`tools.order_specs(live=True)`, `live_routes.filter_levers`). These kinds have no live route:
 `take_decision`, `set_focus_path`, `hire_advisor` / `fire_advisor`, `set_occupation_law`,
-`design_division_template`, `steer_air` and `add_production_line`. Nine `[x]` DO lines rest on
+`design_division_template`, `steer_air` (since removed as `air_mission`'s duplicate, #412) and
+`add_production_line`. Nine `[x]` DO lines rest on
 them alone and are plan-at-launch only (two more also name a live order: air superiority through
 `set_region_order`, trucks and trains through `steer_army`). Counted strictly, covered is about
 145. Waves 1-3 of the parity audit give these kinds live routes.

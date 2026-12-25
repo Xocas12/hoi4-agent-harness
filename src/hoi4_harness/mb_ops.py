@@ -399,9 +399,9 @@ def _core_ops() -> list[LiveOp]:
         LiveOp("diplomacy", (Arg("action", "diplomacy"), Arg("target", "tags")),
                op=15, order="diplomacy_act"),
         # #349
-        # every steer area but air: steer_air's one kind (importance) is region-sourced, which
-        # steer.pairs leaves out (live_routes keeps its Hidden reason); steer_navy's dominance is
-        # refused per order (live_routes.route_order)
+        # every steer area with an order kind (the air area's importance blocks are
+        # air_mission's, #412); steer_navy's dominance is region-sourced, which steer.pairs
+        # leaves out: refused per order (live_routes.route_order)
         LiveOp("steer", (Arg("pair", "steer.pairs"), Arg("level", "steer_levels")),
                op=OP_STEER, order="steer", routes=STEER_ROUTES),
         LiveOp("ai_directive", (Arg("directive", "ai.directives"), Arg("target", "ai.targets")),
@@ -1319,8 +1319,9 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
         region_orders = (*REGION_ORDERS, "clear")
     except Exception:  # noqa: BLE001
         region_orders = ("clear",)
-    families = sorted(_land_families(index))
-    from .production import live_buildings
+    from .production import live_buildings, live_families
+
+    families = live_families(index)     # land families, ship hulls, ship/plane roles (#412)
 
     buildings = tuple(live_buildings(index, plan))     # common/buildings ids, as the bands name them
     from .baked import plan_version
@@ -1359,18 +1360,6 @@ def province_states(index, provinces: Iterable[int]) -> tuple[str, ...]:
             if str(p).isdigit() and int(p) in wanted:
                 out.append(f"{int(p)}\t{int(sid)}")
     return tuple(sorted(out, key=lambda row: int(row.split("\t")[0])))
-
-
-def _land_families(index) -> set[str]:
-    from .production import SEA_AIR_TYPES
-
-    try:
-        families = set(index.equipment_archetypes())
-    except Exception:  # noqa: BLE001
-        return set()
-    kinds = getattr(index, "equipment_archetype_types", None)
-    return {f for f in families if re.fullmatch(r"[A-Za-z0-9_]+", f)
-            and not any(t in SEA_AIR_TYPES for t in (kinds(f) if kinds else ()))}
 
 
 #: Why a province order cannot go live (Tables.number); Delivery reads it to tell the model the
@@ -1542,10 +1531,13 @@ def normalise_order(order: dict, index) -> dict:
             if rid is not None:
                 args["region"] = rid
         if name == "production_target" and args.get("equipment"):
-            lookup = getattr(index, "equipment_archetype", None)
-            family = lookup(str(args["equipment"])) if lookup else None
-            if family:
-                args["equipment"] = family
+            from .hooks import OrderError
+            from .production import target_id
+
+            try:
+                args["equipment"] = target_id(str(args["equipment"]), index)[0]
+            except OrderError:
+                pass                    # the encode names what is wrong
     if "region" in args and str(args.get("region")).strip().isdigit():
         args["region"] = int(str(args["region"]).strip())
     for key in ("target", "theater"):

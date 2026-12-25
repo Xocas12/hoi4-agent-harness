@@ -79,7 +79,7 @@ def plan_version(rule: dict, rid: str | None = None) -> str:
 #: The orders a plan may hold: the console channel's, minus those that need a live game.
 ACTIONS = (
     "set_ai_directive", "clear_ai_directives", "set_ai_posture", "steer_research",
-    "steer_production", "steer_army", "steer_spending", "steer_navy", "steer_air",
+    "steer_production", "steer_army", "steer_spending", "steer_navy",
     "steer_intelligence", "steer_market", "set_region_order", "diplomacy_act", "take_decision",
     "change_law", "hire_advisor", "queue_construction", "fire_advisor", "set_occupation_law",
     "design_division_template", "add_production_line", "queue_province_building",
@@ -106,6 +106,10 @@ INSTEAD = {
                        "production keeps that many factories on the equipment's family. "
                        "set_production edits a line on the production screen, which a plan has no "
                        "access to"),
+    "release_subject": ("no 1.20 button frees a subject: the diplomacy screen only reduces your "
+                        "subject's autonomy (reduce_autonomy, diplomacy_steer) and the subject "
+                        "raises its own until it is free, so end_puppet would do what no player "
+                        "can click (#459)"),
 }
 #: Orders the plan adds itself (no console form): the national focus path (focus_steer.py).
 FOCUS_ORDER = "set_focus_path"
