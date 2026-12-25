@@ -711,6 +711,16 @@ class Session:
                            where=str(run_dir / "chat.out"))
         overlay = windowless if windowless.exists() else Path(python)
         err = (self.dir / "overlay.err").open("a", encoding="utf-8")
+        from . import plat
+
+        if not plat.is_windows():
+            # Linux and macOS (#471): where no panel can follow the game window (Wayland, macOS
+            # by default, no display), the same command opens the chat as a separate window.
+            from .plat import windowing
+
+            mode, why = windowing.overlay_plan()
+            if mode != windowing.OVERLAY:
+                self.out(f"The chat opens as a separate window, not as a panel on the game: {why}.")
         # The overlay ends with this session (#374): it exits once play-ai is gone, follows only
         # this session's game (pids.json), and sits in the kill-on-close job with the responders.
         # It lists this session's countries, not the global registry's or the last game.log's,
