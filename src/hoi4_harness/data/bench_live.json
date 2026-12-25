@@ -1,0 +1,13 @@
+{
+  "note": "The live benchmark's scenarios (#572, docs/benchmark.md). save: a text save in the rig's source folder; llm: the country each arm plays (never the save's player seat); end_date: every run of the scenario stops at this game date.",
+  "arms": ["llm", "plain", "reflex"],
+  "seeds": [1, 2, 3, 4, 5],
+  "scenarios": [
+    {"key": "ger_1939", "save": "TEST_FAIL_AUS_seyss_inquart_not_hired_1939_8_15.hoi4", "llm": "GER",
+     "end_date": "1941-06-22", "start": "1939", "historical": false, "speed": 5,
+     "note": "GER from 1939-08-15 against Poland, the Allies and, by June 1941, the SOV border; seat HAI"},
+    {"key": "sov_1939", "save": "TEST_FAIL_AUS_seyss_inquart_not_hired_1939_8_15.hoi4", "llm": "SOV",
+     "end_date": "1941-12-31", "start": "1939", "historical": false, "speed": 5,
+     "note": "the same start with SOV played: Winter War, the partition, and the German attack if it comes"}
+  ]
+}
