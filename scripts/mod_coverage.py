@@ -4,7 +4,7 @@ For each Workshop mod with scripted GUIs or decisions: its installed parents (th
 ``dependencies`` matched by name) are layered first, the atlas lists what this mod defines, and
 the static checks generate and check every press and the probe of its two busiest countries.
 
-Read only: the Workshop folder and the install are never written. Results go to ``--json-dir``
+Read only: the Workshop folder and the install are never written. Results go to ``--json-dir`` (runs/mod-coverage, not committed)
 (one file per mod) and ``--doc``.
 
     python scripts/mod_coverage.py                         # every mod present
@@ -223,7 +223,7 @@ def main(argv=None) -> int:
     ap.add_argument("--workshop", type=Path, default=WORKSHOP)
     ap.add_argument("--game-dir", type=Path, default=INSTALL)
     ap.add_argument("--only", nargs="*", default=None, help="these Workshop ids only")
-    ap.add_argument("--json-dir", type=Path, default=ROOT / "docs" / "mod-coverage")
+    ap.add_argument("--json-dir", type=Path, default=ROOT / "runs" / "mod-coverage")
     ap.add_argument("--doc", type=Path, default=ROOT / "docs" / "mod-coverage.md")
     ap.add_argument("--probes", type=int, default=2, help="countries whose probe is checked per mod")
     ap.add_argument("--doc-only", action="store_true", help="rewrite the doc from the JSON files")
