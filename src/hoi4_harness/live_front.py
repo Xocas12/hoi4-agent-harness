@@ -167,6 +167,9 @@ class LiveFront:
     #: The newest date of any LLMB line in the log, whatever country printed it: when it is well
     #: past ``date``, this country's lines have stopped (it is no longer a harness country).
     log_date: str | None = None
+    #: The date of the last complete ``div`` run (its divend's n matched, n=0 included: at peace
+    #: or with no division on the line), None before one (#577: coast_reserve reads it).
+    front_date: str | None = None
 
     def changes_since(self, seq: int) -> list[ControlChange]:
         """Control changes after ``seq``, oldest first; the newest MAX_SINCE if there are more."""
@@ -321,6 +324,7 @@ class LiveFrontReader:
         self._enemies: tuple[EnemyLine, ...] = ()
         self._divs: list[FrontState] = []
         self._front: tuple[FrontState, ...] = ()
+        self._front_date: str | None = None
         self._changed = True
         self._snapshot = self._build()
 
@@ -585,6 +589,7 @@ class LiveFrontReader:
             lines, self._divs = self._divs, []
             if expected is not None and len(lines) >= expected:
                 self._front = tuple(sorted(lines[len(lines) - expected:], key=lambda f: f.state))
+                self._front_date = iso or self._date
             # The front closes the tick (emit_state, then emit_front): its wars are all in.
             if self._wars is not None:
                 self._enemies = tuple(self._wars)
@@ -619,4 +624,5 @@ class LiveFrontReader:
             front=self._front, control=MappingProxyType(dict(self._control)),
             seed_date=self._seed_date, sweep_date=sweep.date if sweep else None,
             seq=self._seq, _history=self._history, seed_stamp=self._seed_stamp,
-            seed_stale=self._stale, reload_seq=self._reload_seq, log_date=_iso(self._last_stamp))
+            seed_stale=self._stale, reload_seq=self._reload_seq, log_date=_iso(self._last_stamp),
+            front_date=self._front_date)

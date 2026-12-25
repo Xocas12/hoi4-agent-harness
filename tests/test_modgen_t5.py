@@ -232,6 +232,9 @@ CASES = {
     "core_enemy_held": (True, "llmb_cond_core_enemy_held = yes"),
     "enemy_in_own_territory": (True, "llmb_cond_enemy_in_own_territory = yes"),
     "front_unguarded": (True, "llmb_cond_front_unguarded = yes"),
+    "coast_unguarded": (True, "llmb_cond_coast_unguarded = yes"),          # #577
+    "front_with": ("GER", "has_war_with = GER any_controlled_state = { any_neighbor_state = "
+                          "{ is_controlled_by = GER } }"),
 }
 
 

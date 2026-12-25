@@ -807,12 +807,18 @@ class Perception:
             # picture (live_rules' enemy_in_state / enemy_in_own_territory, #515).
             enemy_in = (sorted(s for s, (c, foe) in self._front.items() if c == me and foe)
                         if pictures and self._front is not None else None)
+            # The countries holding a state on the line in that picture (live_rules' front_with,
+            # #577): every div line not of ours is an enemy-held state bordering ours.
+            holders = (sorted({c for c, _foe in self._front.values() if c and c != me})
+                       if pictures and self._front is not None else None)
         alerts = [a for _lane, a in filed]
         if self.listeners and count:
             info = {"stamp": stamp, "numbers": dict(self.situation.numbers), "evts": sorted(evts),
                     "ctl": ctl_states}
             if enemy_in is not None:
                 info["enemy_in"] = enemy_in
+            if holders is not None:
+                info["front_holders"] = holders
             for fn in list(self.listeners):
                 try:
                     fn(info)

@@ -15,6 +15,11 @@ Where each condition's value comes from:
 * ``after``, ``before``: the game hour of the newest line stamp (perception);
 * ``enemy_in_state``, ``enemy_in_own_territory``: the front picture (perception's ``enemy_in``,
   the mod's ``div`` lines: enemy divisions inside states this country controls, #515);
+* ``front_with``: the same picture (perception's ``front_holders``: the countries holding a state
+  on the line, every div line not of this country being an enemy-held state that borders one of
+  its own, #577). The picture lists a state only when a division of either side stands in it, so
+  an enemy state bordering ours with nobody in it is not counted live (the launch plan's trigger
+  counts it);
 * ``pp_over``, ``stability_over``, ``war_support_over``: the country's own ``state`` line
   (perception.TRACKED: own numbers, no fog question);
 * ``at_war``, ``at_war_with``, ``war_between``, ``capitulated``, ``exists``, ``faction_with``,
@@ -47,17 +52,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
 RULES_FILE = "live_rules.json"
+#: The shape of a country tag (front_with); ``refusal`` also checks it against the playset's tags.
+_TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 #: The conditions the harness judges from the lines, and the state-line field each reads.
 LINE_ATOMS = {"pp_over": "pp", "stability_over": "stab", "war_support_over": "ws"}
 TIME_ATOMS = ("after", "before")
 #: The conditions judged from the front picture (perception's ``enemy_in``: the states this
 #: country controls with an enemy division in them, as of the newest complete ``div`` run, #515).
-FRONT_ATOMS = ("enemy_in_state", "enemy_in_own_territory")
+FRONT_ATOMS = ("enemy_in_state", "enemy_in_own_territory", "front_with")
 #: The conditions op 25 asks the game.
 GAME_ATOMS = ("at_war", "at_war_with", "war_between", "capitulated", "exists", "faction_with",
               "controls_state", "focus_done", "surrender_over")
@@ -182,9 +190,13 @@ def refusal(rule: dict, items: Iterable[str] | None) -> str | None:
         if atom in LINE_ATOMS or atom in TIME_ATOMS or atom == "always":
             continue
         if atom in FRONT_ATOMS:
-            if _front_value(atom, value) is None:
-                return f"{atom} {value!r} is not a state id" if atom == "enemy_in_state" else \
-                    f"{atom} takes true"
+            got = _front_value(atom, value)
+            if got is None:
+                return {"enemy_in_state": f"{atom} {value!r} is not a state id",
+                        "front_with": f"{atom} takes a country tag or true"}.get(atom, f"{atom} takes true")
+            if atom == "front_with" and got is not True and known is not None \
+                    and f"exists:{got}" not in known:
+                return f"front_with {value!r} is not a country tag in this playset"
             continue
         if atom not in GAME_ATOMS:
             return f"{atom} is not a condition the live channel can check"
@@ -198,10 +210,15 @@ def refusal(rule: dict, items: Iterable[str] | None) -> str | None:
 
 
 def _front_value(atom: str, value):
-    """``enemy_in_own_territory``: True (it takes true); ``enemy_in_state``: the state id; None:
-    not a value the atom takes."""
+    """``enemy_in_own_territory``: True (it takes true); ``enemy_in_state``: the state id;
+    ``front_with``: True or the tag; None: not a value the atom takes."""
     if atom == "enemy_in_own_territory":
         return True if value is True else None
+    if atom == "front_with":
+        if value is True:
+            return True
+        tag = str(value).strip().upper() if isinstance(value, str) else ""
+        return tag if _TAG.match(tag) else None
     try:
         state = int(str(value).strip())
     except (TypeError, ValueError):
@@ -249,6 +266,11 @@ def evaluate(cond, facts: dict, answers: dict[str, bool]) -> tuple[bool | None, 
         if hour is None or at is None:
             return None, set()
         return (hour > at if key == "after" else hour < at), set()
+    if key == "front_with":
+        holders, want = facts.get("front_holders"), _front_value(key, value)
+        if holders is None or want is None:
+            return None, set()
+        return (bool(holders) if want is True else want in holders), set()
     if key in FRONT_ATOMS:
         held, want = facts.get("enemy_in"), _front_value(key, value)
         if held is None or want is None:
@@ -425,6 +447,8 @@ class LiveRules:
                     self.facts[key] = value
             if info.get("enemy_in") is not None:
                 self.facts["enemy_in"] = {int(s) for s in info["enemy_in"]}
+            if info.get("front_holders") is not None:
+                self.facts["front_holders"] = {str(t).upper() for t in info["front_holders"]}
             now = self.facts.get("hour")
             if now is None:
                 return

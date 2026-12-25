@@ -18,7 +18,13 @@ Documentation (1.20 install, documentation/triggers_documentation.md):
   divisions_in_state :2674 (own divisions; vanilla ``divisions_in_state = { state = 127 size < 1 }``),
   any_state_division :1689, any_controlled_state :1323, any_owned_state :1617,
   any_neighbor_state :1502, is_core_of :5439, has_war_with :5100, enemies_strength_ratio :2698,
-  strength_ratio :7693 (vanilla ``strength_ratio = { tag = GER ratio > 1.5 }``), tag :7727.
+  strength_ratio :7693 (vanilla ``strength_ratio = { tag = GER ratio > 1.5 }``), tag :7727,
+  is_coastal :5421 (STATE scope, "check if state is coastal").
+
+#577 adds ``coast_unguarded`` (control of a coastal state and the country's own divisions in it)
+and ``front_with`` (control of the states on both sides of a border: the map). Not used, on purpose:
+``has_naval_invasion_against_state`` (:4444) asked of an enemy would read an invasion it prepares,
+which no screen of the player's shows.
 """
 
 from __future__ import annotations
@@ -40,18 +46,24 @@ CONDITIONS = {
     "enemy_in_own_territory": "true: an enemy division stands in a state this country controls",
     "front_unguarded": ("true: a state this country controls borders enemy-held land and has none "
                         "of its divisions"),
+    "coast_unguarded": ("true or state id: a coastal state this country controls has none of its "
+                        "divisions in it (true: any such state; a state id: that one)"),
+    "front_with": ("TAG or true: TAG (true: any country), at war with this country, controls a state "
+                   "bordering one this country controls (judged live: only such states with a "
+                   "division of either side in them count)"),
 }
 
 #: Keys the live judge (live_rules) answers from the front picture, the mod's ``div`` lines read by
 #: perception (#515), so a rule added while the game runs can use them; the others are compiled
 #: into the launch plan only.
-LIVE_JUDGED = ("enemy_in_state", "enemy_in_own_territory")
+LIVE_JUDGED = ("enemy_in_state", "enemy_in_own_territory", "front_with")
 
 #: key -> the scripted trigger in llm_bridge_cond_triggers.txt.
 SCRIPTED = {
     "core_enemy_held": "llmb_cond_core_enemy_held",
     "enemy_in_own_territory": "llmb_cond_enemy_in_own_territory",
     "front_unguarded": "llmb_cond_front_unguarded",
+    "coast_unguarded": "llmb_cond_coast_unguarded",
 }
 
 _TAG = re.compile(r"^[A-Z0-9]{3}$")
@@ -120,6 +132,17 @@ def trigger(key: str, value, tags=None) -> str:
         tag, ratio = _pair(value, "tag", "ratio")
         op = ">" if key.endswith("over") else "<"
         return f"strength_ratio = {{ tag = {_tag(tag, tags)} ratio {op} {_number(ratio, 0, 100):g} }}"
+    if key == "coast_unguarded" and value is not True:
+        s = _state(value)
+        return (f"{s} = {{ is_controlled_by = ROOT is_coastal = yes "
+                f"NOT = {{ any_state_division = {{ OWNER = {{ tag = ROOT }} }} }} }}")
+    if key == "front_with":
+        if value is True:
+            return ("any_controlled_state = { any_neighbor_state = "
+                    "{ CONTROLLER = { has_war_with = ROOT } } }")
+        tag = _tag(value, tags)
+        return (f"has_war_with = {tag} any_controlled_state = {{ any_neighbor_state = "
+                f"{{ is_controlled_by = {tag} }} }}")
     if key in SCRIPTED:
         if value is not True:
             raise ConditionError(f"{key} takes true")
@@ -131,13 +154,14 @@ SCRIPTED_TRIGGERS_PATH = "common/scripted_triggers/llm_bridge_cond_triggers.txt"
 
 
 def scripted_triggers_text(header: str = "") -> str:
-    """The three whole-country conditions, as scripted triggers (called ``name = yes``)."""
+    """The whole-country conditions, as scripted triggers (called ``name = yes``)."""
     return "\n".join([
         header.rstrip("\n"),
         "# Conditions for the hourly rules (hoi4_harness/reflex_conditions.py). Fog: only what a",
         "# player sees: own states, own divisions, enemy divisions inside land this country controls.",
         "# any_owned_state triggers_documentation.md:1617, any_controlled_state :1323,",
-        "# any_state_division :1689, any_neighbor_state :1502, is_core_of :5439, has_war_with :5100.",
+        "# any_state_division :1689, any_neighbor_state :1502, is_core_of :5439, has_war_with :5100,",
+        "# is_coastal :5421.",
         "",
         "llmb_cond_core_enemy_held = {",
         "\tany_owned_state = {",
@@ -155,6 +179,14 @@ def scripted_triggers_text(header: str = "") -> str:
         "llmb_cond_front_unguarded = {",
         "\tany_controlled_state = {",
         "\t\tany_neighbor_state = { CONTROLLER = { has_war_with = ROOT } }",
+        "\t\tNOT = { any_state_division = { OWNER = { tag = ROOT } } }",
+        "\t}",
+        "}",
+        "",
+        "# #577: a coastal state this country controls with none of its divisions in it.",
+        "llmb_cond_coast_unguarded = {",
+        "\tany_controlled_state = {",
+        "\t\tis_coastal = yes",
         "\t\tNOT = { any_state_division = { OWNER = { tag = ROOT } } }",
         "\t}",
         "}",

@@ -3,7 +3,8 @@
 # Conditions for the hourly rules (hoi4_harness/reflex_conditions.py). Fog: only what a
 # player sees: own states, own divisions, enemy divisions inside land this country controls.
 # any_owned_state triggers_documentation.md:1617, any_controlled_state :1323,
-# any_state_division :1689, any_neighbor_state :1502, is_core_of :5439, has_war_with :5100.
+# any_state_division :1689, any_neighbor_state :1502, is_core_of :5439, has_war_with :5100,
+# is_coastal :5421.
 
 llmb_cond_core_enemy_held = {
 	any_owned_state = {
@@ -21,6 +22,14 @@ llmb_cond_enemy_in_own_territory = {
 llmb_cond_front_unguarded = {
 	any_controlled_state = {
 		any_neighbor_state = { CONTROLLER = { has_war_with = ROOT } }
+		NOT = { any_state_division = { OWNER = { tag = ROOT } } }
+	}
+}
+
+# #577: a coastal state this country controls with none of its divisions in it.
+llmb_cond_coast_unguarded = {
+	any_controlled_state = {
+		is_coastal = yes
 		NOT = { any_state_division = { OWNER = { tag = ROOT } } }
 	}
 }

@@ -58,6 +58,7 @@ PLUGINS: tuple[str, ...] = (
     "training_view",
     "officer_view",
     "tech_view",
+    "coast_reserve",       # coasts with no division, divisions off the line, thin fronts (#577)
 )
 
 

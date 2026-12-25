@@ -1463,7 +1463,7 @@ def _alerts_of(c: Sources) -> list[str]:
 #: that is not there yet (ImportError) is skipped. Track 1 owns this list.
 PAGE_MODULES = ("front_page", "front_alerts", "navy_page", "air_page", "spy_page", "dlc_page",
                 "surface_page", "world_extras_view", "armies_view", "training_view", "officer_view",
-                "tech_view")
+                "tech_view", "coast_reserve")
 #: LLMB lines kept for the pages' ``log_lines`` (spy_page / dlc_page "since the save").
 LOG_KEPT = 2000
 

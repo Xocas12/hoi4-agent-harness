@@ -95,7 +95,11 @@ def test_every_file_says_where_it_came_from_and_the_index_lists_it(game):
         assert head[0].startswith("# "), path
         assert head[1].startswith("source: ") and " | as of " in head[1] and head[1].endswith(path), path
         if not path.startswith("countries/"):
-            assert f"\n{path}" in index, f"{path} is not in the index"
+            # past INDEX_CHARS the index folds the registered pages into one "more pages:" line
+            # (its level 4); a page named there is listed too (#577 tipped this fixture over)
+            folded = (index.split("\nmore pages: ", 1)[1].split("\n", 1)[0].split()
+                      if "\nmore pages: " in index else [])
+            assert f"\n{path}" in index or path in folded, f"{path} is not in the index"
     assert "source: log | as of 1936-03-05" in read(game, "you/now.md")
     assert "source: save | as of 1936-03-01" in read(game, "you/politics.md")
     assert report.files == len(files) and report.written == len(files)

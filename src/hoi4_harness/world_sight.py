@@ -53,6 +53,9 @@ PEEK_POST_TIMEOUT_S = 2.0
 MAP_ROWS = 60
 
 _ARG_NAMES = tuple(f"s{i}" for i in range(STATES_PER_POST))
+#: ``look view=now id=`` words for coasts, divisions off the line and thin fronts (#577,
+#: coast_reserve.live_look): no op of its own, it asks front, country and states.
+COAST_WORDS = ("coast", "coasts", "reserve", "reserves", "thin")
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 _STAMP = re.compile(r"^\[[^\]]*\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,2})\]")
 _LLMB = re.compile(r"LLMB\|v(?P<v>\d+)\|(?P<kind>\w+)\|(?P<rest>.*)$")
@@ -418,8 +421,8 @@ class LiveSight:
     # -- what the model asked for ---------------------------------------------------------------
 
     def resolve(self, ident) -> tuple[str, list[int] | str | Screen | None, str | None]:
-        """``(kind, target, error)``: kind is states, country, front, map, or screen (an area the
-        query does not reach yet: answered from the feed or the save, and said so)."""
+        """``(kind, target, error)``: kind is states, country, front, map, coast (#577), or screen
+        (an area the query does not reach yet: answered from the feed or the save, and said so)."""
         text = str(ident or "").strip()
         text = re.sub(r"^(?:the|my|our)\s+", "", text, flags=re.I)
         low = text.lower()
@@ -427,6 +430,8 @@ class LiveSight:
             return "front", None, None
         if low in ("map", "world", "control"):
             return "map", None, None
+        if low in COAST_WORDS:
+            return "coast", None, None
         if low in ("top", "topbar", "top bar", "me", "self", "us"):
             return "country", self.tag, None
         word, _, rest = text.partition(" ")
@@ -503,6 +508,11 @@ class LiveSight:
                                  f"the live facets: {', '.join(FACETS[kind])} (or none for all)"}
         if kind == "screen":
             return self._screen(target, fallback)
+        if kind == "coast":
+            # #577: composed from the front, country and states ops below, plus the save screen
+            from . import coast_reserve
+
+            return coast_reserve.live_look(self, fallback)
         if kind == "states":
             rows, date, wall = [], None, None
             for i in range(0, len(target), STATES_PER_POST):

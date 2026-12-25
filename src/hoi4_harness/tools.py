@@ -538,7 +538,9 @@ def _meta_specs(tag: str, live: bool = False) -> list[ToolSpec]:
                          "number>, country id=<TAG>, odds, focus <id>, event <id>, the plugin views). "
                          "The tree's files can also be Read directly. view=now asks the running "
                          "game itself (live, seconds old): id=<state id or name, p<province>, TAG, "
-                         "front, map, me, or a screen name>; facets narrows it. The answer gives its "
+                         "front, map, me, coast (coastal states with none of your divisions, "
+                         "divisions off the front, front states fewest first), or a screen name>; "
+                         "facets narrows it. The answer gives its "
                          "as-of and where it came from. Each turn the harness already looks up the "
                          "states and countries the conversation names, and a line naming one is "
                          "checked against the game before it is sent.",
