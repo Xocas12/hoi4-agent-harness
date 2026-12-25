@@ -977,6 +977,9 @@ class Desk:
         try:
             return self._answer(q, prompt)
         finally:
+            if self.pending() and self._budget_ok():
+                # another question waits: the clock is kept for it, not let run in between
+                self._early_hold("decision: the next question")
             hold.end()
 
     def _answer(self, q: Question, prompt: str) -> bool:

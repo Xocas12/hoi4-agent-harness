@@ -380,3 +380,18 @@ def test_481_negative_a_question_the_budget_keeps_waiting_does_not_hold_the_game
     assert game.paused
     assert desk.step() is False
     assert not game.paused and not desk.clock_hold.holding
+
+
+def test_481_the_desk_keeps_the_clock_between_two_questions_that_wait(tmp_path):
+    from test_477_full_llm_decisions import line, make_desk
+
+    game = FakeGame(speed=4)
+    desk, _asked, _delivered = make_desk(tmp_path, [{"focus": "c", "why": "x"}, {"focus": "d", "why": "y"}],
+                                         settings="all=game_ai,focus=llm")
+    desk.clock_hold = primed(game, tmp_path, "ger-desk")
+    desk.feed([line("1936-01-02", "focus|tag=GER|id=a")])
+    desk._put("production", "production", "DECISION: production.", lambda answer: [])
+    assert desk.step() is True
+    assert game.paused and desk.clock_hold.holding                 # kept for the question that waits
+    assert desk.step() is True
+    assert not game.paused and not desk.clock_hold.holding and game.speed == 4
