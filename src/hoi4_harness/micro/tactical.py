@@ -170,6 +170,23 @@ def standing_at(divisions: Iterable, state: int, layer=None) -> list:
     return [d for d in divs if d.province in near]
 
 
+def at_source(divisions: Iterable, state: int, layer=None, inside: bool | None = None) -> list:
+    """The divisions at an intent's source in a later save, read the way the source was read
+    when the intent was given (``Intent.source_inside``): True, those standing in the state;
+    False (the model named the enemy state its line faces), those in the provinces next to it;
+    None (not recorded), ``standing_at``. The mode is fixed so that a source a move has emptied
+    reads empty, and the divisions that left it are not counted as back."""
+    divs = list(divisions)
+    if inside is None:
+        return standing_at(divs, state, layer)
+    if inside or layer is None:
+        return [d for d in divs if d.state == int(state)]
+    near: set[int] = set()
+    for p in _provinces(layer, state):
+        near.update(layer.neighbours(p))
+    return [d for d in divs if d.province in near]
+
+
 def touching(layer, a: int, b: int) -> bool:
     """Whether states ``a`` and ``b`` share a province border."""
     there = set(_provinces(layer, b))
@@ -515,21 +532,20 @@ class Controller:
         return rows
 
 
-def outcomes(intent, divisions: Iterable, layer=None, *, by_state: bool = False) -> dict:
+def outcomes(intent, divisions: Iterable, layer=None, *, by_state: bool | None = None) -> dict:
     """What became of the divisions ``intent`` ordered, from a later save: ``arrived`` (standing
     in the destination state), ``sent_back`` (standing at the source again: the game's AI took
     them back, or they never left), ``on_the_way`` (anywhere else) and ``gone`` (no longer in the
     save). The measure #304 asks for before the controller is trusted: a move the AI undoes shows
     here, not in the ack.
 
-    ``by_state``: the source is the state itself, never its neighbours. ``standing_at`` falls
-    back to the provinces next to a state nobody stands in, which is right for naming a front
-    and wrong once a move has emptied the source: the divisions that left would count as back."""
+    The source is read as it was when the intent was given (``at_source``; ``by_state``
+    overrides the intent's own ``source_inside``). ``standing_at`` alone falls back to the
+    provinces next to a state nobody stands in, which is right for naming a front and wrong once
+    a move has emptied the source: the divisions that left would count as back."""
     by_key = {d.key: d for d in divisions}
-    if by_state:
-        at_source = {d.key for d in by_key.values() if d.state == int(intent.state)}
-    else:
-        at_source = {d.key for d in standing_at(by_key.values(), intent.state, layer)}
+    inside = by_state if by_state is not None else getattr(intent, "source_inside", None)
+    back = {d.key for d in at_source(by_key.values(), intent.state, layer, inside)}
     out = {"ordered": len(intent.ordered), "arrived": 0, "sent_back": 0, "on_the_way": 0, "gone": 0}
     for key in intent.ordered:
         d = by_key.get(key)
@@ -537,7 +553,7 @@ def outcomes(intent, divisions: Iterable, layer=None, *, by_state: bool = False)
             out["gone"] += 1
         elif intent.to_state is not None and d.state == int(intent.to_state):
             out["arrived"] += 1
-        elif key in at_source:
+        elif key in back:
             out["sent_back"] += 1
         else:
             out["on_the_way"] += 1

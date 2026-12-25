@@ -572,3 +572,36 @@ def test_540_a_probe_file_made_again_is_read_from_its_start(tmp_path, monkeypatc
     assert len(r.front_probe()) == 2
     probe.write_text(json.dumps({"id": "c", "front_intent": {"action": "list"}}) + "\n")
     assert [a["id"] for a in r.front_probe()] == ["c"]
+
+
+def test_540_a_posture_put_at_the_destination_later_keeps_the_move_going(tmp_path):
+    divisions = [div(n, 10, org=n) for n in range(1, 7)] + [div(30, 31)]
+    tape = Tape(Transport())
+    desk = desk_for(tmp_path, divisions, tape)
+    desk.controller.budget.per_hour = 2
+    desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 6})
+    desk.tick(1000)
+    ok, text = desk.call({"action": "attack", "state": 3})
+    assert ok and "gives no more unit orders" not in text
+    desk.tick(1001)
+    assert desk.book.at(1).route == "command" and len(tape.units()) == 4
+    # a thin on the destination does take the steering away
+    desk.call({"action": "move", "state": 3, "to_state": 4, "divisions": 1})
+    assert desk.book.at(1).route == "mod"
+
+
+def test_540_a_source_named_by_the_enemy_state_is_read_the_same_way_later(tmp_path):
+    layer = Layer()
+    divisions = [div(1, 12), div(2, 12), div(9, 31)]       # nobody of ours in state 2: its front
+    tape = Tape(Transport())
+    desk = desk_for(tmp_path, divisions, tape)
+    desk.call({"action": "move", "state": 2, "to_state": 3, "divisions": 2})
+    desk.tick()
+    intent = desk.book.at(2)
+    assert intent.source_inside is False and len(intent.ordered) == 2
+    # the same save read back: they have not moved, and the model is not told they are on the way
+    assert "0 arrived, 0 on the way, 2 back at the source" in desk.listing(divisions, layer)
+    rep = move_eval.report([intent], [move_eval.Save("a", "1941-06-22", divisions),
+                                      move_eval.Save("b", "1941-06-23", divisions)], layer)
+    assert [r["at_source"] for r in rep["intents"][0]["readings"]] == [2, 2]
+    assert front_intent.Book(tmp_path).at(2).source_inside is False

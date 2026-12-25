@@ -106,6 +106,9 @@ class Intent:
     #: The divisions that stood at ``state`` when the intent was given (the command route): the
     #: only ones it may order. None on the mod route.
     source: list[str] | None = None
+    #: How ``source`` was read: True, the divisions stood in ``state``; False, in the provinces
+    #: next to it (the model named the enemy state its line faces). None: not recorded.
+    source_inside: bool | None = None
     #: Division key -> how often the game refused its order (given up at tactical.MAX_TRIES).
     tries: dict[str, int] = field(default_factory=dict)
     #: The set_front_order posts made for it: ``[{"state", "order", "channel", "text"}]``.
@@ -327,6 +330,7 @@ class FrontDesk:
             return decisions.MOD_ROUTE, (f"no division of yours stands at state {intent.state} "
                                          "in the newest save")
         intent.source = source
+        intent.source_inside = any(d.state == intent.state for d in divisions)
         return decisions.COMMAND_ROUTE, ""
 
     # --- the tool ---------------------------------------------------------------------------------
@@ -451,8 +455,12 @@ class FrontDesk:
         for other in self.book.standing():
             if other is new or other.action not in tactical.UNIT_ACTIONS:
                 continue
+            # a posture put at a move's destination asks for divisions itself: it takes the
+            # reinforce's place and counts as the steering there, as it does in mod_orders
             hit = [p for p in other.posts if p.get("ok") and p.get("order") != "clear"
-                   and mine.get(p["state"], p["order"]) != p["order"]]
+                   and mine.get(p["state"], p["order"]) != p["order"]
+                   and not (p["order"] == "reinforce"
+                            and mine[p["state"]] not in ("clear", "thin", "withdraw"))]
             if not hit:
                 continue
             for p in hit:
@@ -560,7 +568,7 @@ class FrontDesk:
                         if i.status == "done":
                             line += ", no more to give"
                         if divisions is not None and i.ordered:
-                            got = tactical.outcomes(i, divisions, layer, by_state=True)
+                            got = tactical.outcomes(i, divisions, layer)
                             line += (f" ({got['arrived']} arrived, {got['on_the_way']} on the way, "
                                      f"{got['sent_back']} back at the source)")
                     if i.route != "command":

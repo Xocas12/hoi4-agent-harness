@@ -6,7 +6,9 @@ session of 2026-12-25, docs/front-intent.md). So the measure is the saves. For a
 intents (``front_intents.json``) and two or more saves of the same game, ``report`` gives, per
 intent and per save:
 
-* how many of the country's divisions stand in the source state and in the destination state;
+* how many of the country's divisions stand at the source (read as it was when the intent was
+  given: in the state, or next to it when the model named the enemy state) and in the
+  destination state;
 * what became of the divisions the intent ordered (``tactical.outcomes``): arrived, on the way,
   back at the source, gone;
 * the game days since the intent was given, or since the first save when the intent carries no
@@ -56,13 +58,19 @@ def _days(since: int | None, date) -> float | None:
 
 
 def count_at(divisions: Iterable, state: int | None) -> int | None:
-    """The divisions standing in ``state`` (None without a state). By the state alone, at the
-    source as at the destination: ``tactical.standing_at`` turns to the neighbouring provinces
-    when a state is empty, and a source that a move has emptied would then count the very
-    divisions that left it."""
+    """The divisions standing in ``state`` (None without a state)."""
     if state is None:
         return None
     return sum(1 for d in divisions if d.state == int(state))
+
+
+def _inside(intent) -> bool:
+    """How the intent's source is read in every save: as it was read when the intent was given
+    (``Intent.source_inside``), by the state itself when that was not recorded. Fixed per
+    intent: ``tactical.standing_at`` turns to the neighbouring provinces when a state is empty,
+    and a source that a move has emptied would then count the very divisions that left it."""
+    inside = getattr(intent, "source_inside", None)
+    return True if inside is None else bool(inside)
 
 
 def reading(intent, save: Save, layer=None, since: int | None = None) -> dict:
@@ -70,11 +78,11 @@ def reading(intent, save: Save, layer=None, since: int | None = None) -> dict:
     divisions = list(save.divisions)
     out = {
         "save": save.name, "date": save.date, "days": _days(since, save.date),
-        "at_source": count_at(divisions, intent.state),
+        "at_source": len(tactical.at_source(divisions, intent.state, layer, _inside(intent))),
         "at_destination": count_at(divisions, intent.to_state),
     }
     if intent.ordered:
-        out.update(tactical.outcomes(intent, divisions, layer, by_state=True))
+        out.update(tactical.outcomes(intent, divisions, layer, by_state=_inside(intent)))
     return out
 
 
