@@ -128,7 +128,8 @@ class Recipe:
                 kinds.append(ARG_USER)
                 vals.append(0)
             elif isinstance(a, Blob):
-                if not 0 <= a.offset <= blob_bytes - 16:      # the DLL refuses a later one
+                # the DLL refuses a later one: 16 bytes must fit in v2, a unit's 32 in v3
+                if not 0 <= a.offset <= blob_bytes - (32 if v3 else 16):
                     raise ValueError(f"blob offset {a.offset} is outside the blob")
                 kinds.append(ARG_BLOB)
                 vals.append(a.offset)
@@ -223,9 +224,17 @@ def _factory_recipe(name: str, cmd: dict, values: dict) -> Recipe:
                                appends=tuple(appends))
 
 
+def recipe_version(transport) -> int:
+    """The newest recipe version the DLL behind ``transport`` takes: what it logged (the v3 DLL
+    writes ``llmb_cmd recipe v3``), 2 for a DLL or transport that says nothing."""
+    ask = getattr(transport, "recipe_version", None)
+    return int(ask()) if callable(ask) else 2
+
+
 class Transport(Protocol):
     def inject(self, dll: Path) -> None: ...
     def signatures_matched(self) -> bool | None: ...   # None: not known yet (no log line)
+    # optional: recipe_version() -> int, the newest recipe the injected DLL takes (2 when absent)
     def send(self, message: bytes) -> None: ...
     def acks(self) -> list[str]: ...                    # new 'LLMB|v5|dll|ack|' / '|refused|' lines
 
@@ -261,6 +270,10 @@ class CommandChannel:
             raise NotReady("the DLL's signatures did not match the running image (stale build)")
         if matched is None:
             raise NotReady("the DLL has not reported ready yet")
+        if recipe.wire > recipe_version(self.transport):
+            # a DLL built before v3 reads 128 bytes: a longer message ends its pipe session
+            raise NotReady(f"the injected DLL takes recipe v{recipe_version(self.transport)}, "
+                           f"this command needs v{recipe.wire} (rebuild and relaunch)")
         self._seq += 1
         self.transport.send(recipe.pack(self._seq))
         return self._seq
@@ -314,6 +327,16 @@ class DllLog:
             if v is not None:
                 verdict = v
         return verdict
+
+    def recipe_version(self) -> int:
+        """3 when this game's DLL logged ``llmb_cmd recipe v3 (pid N)``, else 2."""
+        if not self.path.exists():
+            return 2
+        with open(self.path, "rb") as fh:
+            fh.seek(self.start)
+            text = fh.read().decode("utf-8", errors="replace")
+        want = "llmb_cmd recipe v3" + (f" (pid {self.pid})" if self.pid is not None else "")
+        return 3 if any(want in line for line in text.splitlines()) else 2
 
     def acks(self) -> list[str]:
         """New complete ``|dll|ack|`` and ``|dll|refused|`` lines since the last call."""
@@ -391,6 +414,9 @@ class WindowsTransport:
 
     def signatures_matched(self) -> bool | None:
         return self._log.signatures_matched()
+
+    def recipe_version(self) -> int:
+        return self._log.recipe_version()
 
     def send(self, message: bytes) -> None:
         if self._pipe is None:

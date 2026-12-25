@@ -170,7 +170,8 @@ typedef void (*gfree_t)(void *alloc, void *p);
 /* Append one element the way the game's own code does: grow through the array's allocator when
  * full, then store. 0 when the header does not look like an array the factory just made. */
 static int array_append(garray_t *a, const void *elem, uint32_t width) {
-    if (!a->alloc || a->count < 0 || a->cap < a->count || a->cap > (1 << 20)) return 0;
+    if (!a->alloc || a->count < 0 || a->cap < a->count || a->cap > (1 << 20)
+        || (a->data == NULL) != (a->cap == 0)) return 0;
     if (a->count == a->cap) {
         int32_t cap = a->cap * 2 > a->count + 4 ? a->cap * 2 : a->count + 4;
         void **vt = *(void ***)a->alloc;
@@ -247,7 +248,8 @@ static void post_command(cmd_t *c) {
                 const void *name = local_user_name();
                 if (!name) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
                 a[i] = (uint64_t)(uintptr_t)name;
-            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= c->blob_len - 16) {
+            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= c->blob_len - (c->wire == 3 ? 32 : 16)) {
+                /* v3: the largest struct a constructor reads is a unit, 32 bytes */
                 a[i] = (uint64_t)(uintptr_t)(r->blob + r->arg[i]);
             } else { logf("LLMB|v5|dll|refused|seq=%u|bad arg %u", r->seq, i); return; }
         }
@@ -387,6 +389,8 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     if (g_pipe == INVALID_HANDLE_VALUE) { logf("could not create %s; doing nothing", pipe); return 0; }
     if (install_present_hook()) { logf("could not install the present hook; doing nothing"); return 0; }
     CreateThread(NULL, 0, pipe_thread, NULL, 0, NULL);
+    /* Before the ready line, so a reader that waits for ready has seen it (cmdchannel.DllLog). */
+    logf("llmb_cmd recipe v3 (pid %lu)", GetCurrentProcessId());
     logf("llmb_cmd ready: signatures matched, pipe %s", pipe);
     return 0;
 }

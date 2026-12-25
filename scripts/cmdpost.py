@@ -65,6 +65,10 @@ def main(argv: list[str]) -> int:
     # a list (the divisions of an order, the provinces of a path) is written a,b,c
     recipe = cmdchannel.recipe_for(name, allow_static=a.allow_static, **{
         k: [int(x, 0) for x in v.split(",")] if "," in v else int(v, 0) for k, v in values.items()})
+    if recipe.wire > t.recipe_version():
+        print(f"this game's DLL takes recipe v{t.recipe_version()}; {name} needs v{recipe.wire} "
+              "(a longer message would end its pipe session): relaunch with a rebuilt DLL")
+        return 1
     base = int(time.time()) % 100000 * 1000
     lines, lat = [], []
     for k in range(n):

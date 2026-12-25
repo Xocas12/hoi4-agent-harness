@@ -46,7 +46,7 @@ is read off the code, not yet seen in the rig.
 
 | Command | Size | Posted by | Constructor (after `this`) | Fields | Recipe |
 |---|---|---|---|---|---|
-| `CStrategicRedeploymentCommand` | 0x50 | AI | 0x1400760: unit, province, replace (bool), kind (int, 2 at every site) | +0x28 a `CUnitStrategicMoveAction` (id 0x364a): handle +0x38, province +0x40, replace +0x44, kind +0x48 | v2: four arguments |
+| `CStrategicRedeploymentCommand` | 0x50 | AI (the map); the UI's right-click builds it too, 0x15739d7 | 0x1400760: unit, province, replace (bool), kind (int, 2 at every site) | +0x28 a `CUnitStrategicMoveAction` (id 0x364a): handle +0x38, province +0x40, replace +0x44, kind +0x48 | v2: four arguments |
 | `CMoveCommand` | 0x88 | AI, UI | 0x13ff3a0: unit, province, replace, kind (2), then five flags | +0x28 a `CUnitMoveAction` (id 0x3648): handle +0x38, path array +0x40, replace +0x78, flags +0x79..+0x7d, kind +0x80, flag +0x84 | **v3**: nine arguments |
 | `CSupportAttackCommand` | 0x38 | UI | 0x14007c0: unit, province of the battle | handle +0x28, province +0x30 | v2 |
 | `CCancelMovementCommand` | 0x48 | AI, UI | 0x13fea10: unit, flag (0) | handle array +0x28, flag +0x40 | v2 |
@@ -66,20 +66,22 @@ move a division for good it has to change army or plan; see the next table.
 
 | Command | Size | Posted by | Constructor (after `this`) | Fields | Recipe |
 |---|---|---|---|---|---|
-| `COrderGroupCommand` | 0x60 | AI, UI | 0x18d1260: array of unit pointers, army, parent (0) | mode +0x28 (0), unit handles +0x30, army +0x48, two null handles +0x50, +0x58 | v3 factory 0x18d8430: fields and one append per division |
+| `COrderGroupCommand` | 0x60 | AI, UI | 0x18d1260: array of unit pointers, army, parent (0) | mode +0x28 (0), unit handles +0x30, army +0x48, parent +0x50 (null when the argument is 0), a null handle +0x58 | v3 factory 0x18d8430: fields and one append per division |
 | `CSetOrderGroupExecutionTypeCommand` | 0x38 | AI, UI | 0x18d4050: army, execution (0 careful, 1 balanced, 2 rush) | army +0x28, execution +0x30 | v2 |
 | `COrderUnassignCommand` | 0x50 | AI, UI | 0x18d36a0: unit, plan, flag (1), flag (0) | unit handles +0x28, plan +0x40, flags +0x48, +0x49 | v2 |
-| `COrderAssignCommand` | 0x50 | AI, UI | four constructors, each taking the live plan object | unit handles +0x28, plan +0x40, int +0x48, flag +0x4c | v3 factory 0x18d8000 |
+| `COrderAssignCommand` | 0x50 | AI, UI | 0x18cf8e0: pointer to a unit handle, the live plan object, int; three more forms (0x18cfb50, 0x18cfe10, 0x18d00e0) take an array of units and a flag | unit handles +0x28, plan +0x40, int +0x48, flag +0x4c | v3 factory 0x18d8000 |
 | `COrderExecuteCommand` | 0x38 | AI, UI | 0x18d0f40: plan, int (0), flag, flag | plan +0x28, int +0x30, flags +0x34, +0x35 | v2 |
 | `COrderNewFrontCommand` | 0x70 | AI, UI | 0x18d1b30: seven arguments, live army and province arrays | two handles +0x28, +0x30, arrays +0x38, +0x50, int +0x68, flags +0x6c..+0x6e | not laid out |
-| `COrderNewFallbackCommand` | 0x60 | AI, UI | 0x18d1920: live army and arrays | handle +0x28, arrays +0x30, +0x48 | not laid out |
+| `COrderNewFallbackCommand` | 0x60 | AI, UI | 0x18d1920: the live army, then arrays of units and provinces (not read further) | handle +0x28, arrays +0x30, +0x48 | not laid out |
 | `COrderSetPathCommand` | 0x58 | AI, UI | 0x18d3120 | handle +0x28, int +0x30, array +0x38, flag +0x50 | not laid out |
 | `COrderDeleteCommand` | 0x38 | AI, UI | 0x18d0cc0 | handle +0x28, int +0x30 | not laid out |
 
 `COrderGroupCommand` is how a division changes army, and so front: the UI builds it when
 divisions are dropped on another army. Its constructor walks an array of live unit objects and
 keeps the handle of each one that passes the unit's own check (0x18e8b00), so the finished object
-holds handles only. The factory recipe writes those handles directly; the checks the constructor
+holds handles only. The class has three more constructors (0x18d1040, 0x18d1400, 0x18d16b0;
+the last sets mode 1) that were not read; the layout is the form of the one call site at
+0x10f611a, mode 0 with no parent. The factory recipe writes those handles directly; the checks the constructor
 ran are then the engine's to make when it executes the command. Whether it makes them is one of
 the things the rig has to show before the layout is used.
 
@@ -107,7 +109,10 @@ of handles and provinces. Recipe v3 (256 bytes, magic `LLM3`) carries:
   free), which is what the game's inlined code does, and refuses a header with no allocator.
 
 `cmdchannel` sends v2 whenever the recipe fits it, byte for byte as before, so a DLL built before
-v3 keeps taking everything it took. The DLL tells the two apart by the message's length and
+v3 keeps taking everything it took. It must never be sent a v3 message: it reads 128 bytes, and a
+longer message ends its pipe session with no ack. The v3 DLL therefore logs `llmb_cmd recipe v3`
+before its ready line, and `CommandChannel.post` and `scripts/cmdpost.py` refuse a v3 recipe for
+a game whose DLL did not. The DLL tells the two apart by the message's length and
 magic; anything else is refused as malformed. `tests/test_528_unit_commands.py` compiles the
 DLL's own decode and append code into a small program (when the toolchain is there) and runs it
 against the messages `cmdchannel` packs.

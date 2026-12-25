@@ -99,6 +99,22 @@ int main(int argc, char **argv) {
     uint8_t *small = object(0x60, at30, 1);
     CHECK(apply_fields(small, &bad) == 0);
 
-    printf("ok %d\n", 9);
-    return g_checks > 0 ? 0 : 1;
+    /* 10: negatives - a handle with no high half, a high half alone, one for another array */
+    cmd_t h; uint8_t *ho;
+    memset(&h, 0, sizeof h); h.wire = 3; h.blob_len = 120; h.r.size = 0x60;
+    h.r.blob[8 * 14] = 0x30; h.r.blob[8 * 14 + 2] = OP_APPEND8;           /* the last entry */
+    ho = object(0x60, at30, 1);
+    CHECK(apply_fields(ho, &h) == 0 && ((garray_t *)(ho + 0x30))->count == 0);
+    memset(h.r.blob, 0, sizeof h.r.blob);
+    h.r.blob[0] = 0x30; h.r.blob[2] = OP_HIGH;
+    CHECK(apply_fields(ho, &h) == 0);
+    h.r.blob[2] = OP_APPEND8; h.r.blob[8] = 0x38; h.r.blob[10] = OP_HIGH;
+    CHECK(apply_fields(ho, &h) == 0 && ((garray_t *)(ho + 0x30))->count == 0);
+
+    /* 11: negative - a header with room claimed and no buffer is not an array */
+    garray_t odd = {NULL, 4, 0, &g_allocator}; uint32_t one = 1;
+    CHECK(array_append(&odd, &one, 4) == 0 && odd.count == 0);
+
+    printf("ok %d\n", g_checks);
+    return 0;
 }

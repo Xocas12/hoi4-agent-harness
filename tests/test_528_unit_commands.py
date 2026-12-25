@@ -36,6 +36,59 @@ BUILDS = {
 }
 
 
+#: The ones that need the v3 DLL; the rest fit v2 and the DLL already in the rig.
+V3 = {"CMoveCommand", "COrderGroupCommand", "COrderAssignCommand", "CMassMoveCommand"}
+
+
+class _Transport:
+    def __init__(self, version=None):
+        self.sent = []
+        if version is not None:
+            self.recipe_version = lambda: version
+
+    def inject(self, dll): ...
+
+    def signatures_matched(self):
+        return True
+
+    def send(self, message):
+        self.sent.append(message)
+
+    def acks(self):
+        return []
+
+
+def test_528_a_v3_recipe_is_not_sent_to_a_dll_that_reads_only_v2(tmp_path):
+    """A DLL built before v3 reads 128 bytes; a 256-byte message ends its pipe session with no
+    ack. So v3 goes out only when the DLL logged that it takes it."""
+    move = cmdchannel.recipe_for("CMoveCommand", allow_static=True, **UNIT, province=1)
+    redeploy = cmdchannel.recipe_for("CStrategicRedeploymentCommand", allow_static=True, **UNIT, province=1)
+    for transport in (_Transport(), _Transport(2)):
+        ch = cmdchannel.CommandChannel(transport, Path("x.dll"))
+        ch.open()
+        with pytest.raises(cmdchannel.NotReady, match="needs v3"):
+            ch.post(move)
+        assert transport.sent == [] and ch.post(redeploy) == 1 and len(transport.sent) == 1
+    new = _Transport(3)
+    ch = cmdchannel.CommandChannel(new, Path("x.dll"))
+    ch.open()
+    assert ch.post(move) == 1 and len(new.sent[0]) == 256
+    # the log: only this game's line counts
+    log = tmp_path / "llmb_cmd.log"
+    log.write_text("llmb_cmd recipe v3 (pid 11)\nllmb_cmd ready: signatures matched, pipe llmb-cmd-11\n")
+    assert cmdchannel.DllLog(log, 12).recipe_version() == 2
+    seen = cmdchannel.DllLog(log, 11)
+    seen.start = 0
+    assert seen.recipe_version() == 3 and seen.signatures_matched() is True
+
+
+def test_528_a_blob_argument_must_leave_room_for_a_unit_in_v3():
+    wide = (1, 2, 3, 4)
+    Recipe(1, 0x40, (cmdchannel.Blob(88), *wide), bytes(120)).pack()
+    with pytest.raises(ValueError, match="outside"):
+        Recipe(1, 0x40, (cmdchannel.Blob(89), *wide), bytes(120)).pack()
+
+
 def _entries(message: bytes) -> list[tuple[int, int, int]]:
     blob = message[136:256]
     return [e for e in (struct.unpack_from("<HBxI", blob, 8 * i) for i in range(15)) if e[1]]
@@ -46,7 +99,7 @@ def test_528_every_new_layout_builds_a_recipe_from_save_handles():
     for name, values in BUILDS.items():
         assert lay["commands"][name]["status"] == "static", name     # none is rig-proven yet
         r = cmdchannel.recipe_for(name, allow_static=True, **values)
-        assert len(r.pack(1)) == (256 if r.wire == 3 else 128), name
+        assert r.wire == (3 if name in V3 else 2) and len(r.pack(1)) == (256 if name in V3 else 128), name
         with pytest.raises(ValueError, match="not confirmed"):       # negative: static is refused
             cmdchannel.recipe_for(name, **values)
 
@@ -57,8 +110,6 @@ def test_528_a_unit_is_a_blob_with_its_type_and_id_at_0x18():
     r = cmdchannel.recipe_for("CStrategicRedeploymentCommand", allow_static=True, **UNIT, province=2493)
     assert r.wire == 2 and r.args == (cmdchannel.Blob(0), 2493, 1, 2)
     assert struct.unpack_from("<II", r.blob, 0x18) == (51, 256) and r.blob[:0x18] == bytes(0x18)
-    # negative: the id first is a different handle, and would name another object
-    assert struct.unpack_from("<II", r.blob, 0x18) != (256, 51)
 
 
 def test_528_a_recipe_that_fits_v2_is_still_sent_as_v2():
@@ -208,4 +259,4 @@ def test_528_the_dll_decodes_both_recipes_and_appends_through_the_arrays_allocat
     assert build.returncode == 0, build.stderr
     run = subprocess.run([str(exe), str(tmp_path)], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert "ok 9" in run.stdout, run.stdout
+    assert run.stdout.strip() == "ok 26", run.stdout      # every CHECK ran

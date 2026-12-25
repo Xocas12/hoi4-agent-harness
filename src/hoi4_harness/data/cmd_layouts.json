@@ -151,7 +151,8 @@
       "ctor_rva": "0x1400760",
       "size": 80,
       "posted_by": [
-        "ai"
+        "ai",
+        "session"
       ],
       "args": [
         {
@@ -184,7 +185,7 @@
       ],
       "effect": "sends one division by strategic redeployment to a province (CUnitStrategicMoveAction, id 0x364a, at +0x28)",
       "status": "static",
-      "evidence": "ctor 0x1400760 -> action ctor 0x12c8900: [rdx+0x18] -> +0x38, r8d -> +0x40, r9b -> +0x44, [rsp+0x60] -> +0x48. UI site 0x15739d7 (unit, province, !shift, 2). Fits recipe v2. Not posted"
+      "evidence": "ctor 0x1400760 -> action ctor 0x12c8900: [rdx+0x18] -> +0x38, r8d -> +0x40, r9b -> +0x44, [rsp+0x60] -> +0x48. UI site 0x15739d7 (unit, province, !shift, 2). Fits recipe v2. Not posted. The command map attributes it to the AI only; the UI site is in the right-click function all the same"
     },
     "CMoveCommand": {
       "ctor_rva": "0x13ff3a0",
@@ -482,7 +483,7 @@
       ],
       "effect": "puts divisions into an army (how a division changes army, and so front)",
       "status": "static",
-      "evidence": "ctor 0x18d1260 stores the group's {type, id} at +0x48 and, through 0x18e8b00, the handle of every unit that passes the unit's own check into the array at +0x30; the object carries handles only, so the factory (0x18d8430) plus those fields is what a received command holds. +0x50 and +0x58 stay null handles. Not posted"
+      "evidence": "ctor 0x18d1260 stores the group's {type, id} at +0x48 and, through 0x18e8b00, the handle of every unit that passes the unit's own check into the array at +0x30; the object carries handles only, so the factory (0x18d8430) plus those fields is what a received command holds. +0x50 takes the third argument's handle when there is one (0 at the site 0x10f611a, the form this layout gives) and +0x58 stays null; three more constructors were not read. Not posted"
     },
     "COrderAssignCommand": {
       "mode": "factory",
