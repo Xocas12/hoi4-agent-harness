@@ -17,10 +17,25 @@ MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
 
 
 def nonce(text: str) -> str:
-    # ran_body sets ok=1 right before each click marker (inside the order's own guard)
-    text = text.replace(f"set_variable = {{ llmb_mb_ok = {mb_ops.OK_RAN} }} log", "log")
-    text = text.replace(f"{mb_ops.ok_call(mb_ops.OK_RAN)} log", "log")      # the op files' form (#438)
+    # ran_body sets ok=1 right before each click marker (inside the order's own guard); a marker
+    # inside another scope sets the country's cell through ``<TAG> = { ... }`` (op 14's state, #518)
+    for ok in (f"set_variable = {{ llmb_mb_ok = {mb_ops.OK_RAN} }}",
+               mb_ops.ok_call(mb_ops.OK_RAN)):                               # the op files' form (#438)
+        text = re.sub(r"\b[A-Z][A-Z0-9]{2} = \{ " + re.escape(ok) + r" \} log", "log", text)
+        text = text.replace(f"{ok} log", "log")
     return re.sub(r"\|click\|\w+", "|click|N", text)
+
+
+_CONSTRUCTION = re.compile(r"add_building_construction = \{[^{}]*\}")
+
+
+def op_leaf(order: dict, script: str) -> str:
+    """The leaf op 14 writes for a baked body with the switch on (#456/#499): the compiler's body,
+    word for word, plus a click marker right after each construction, inside the state scope and
+    the slot guard. Written here from the rule, not through mb_ops._mark_construction (#518)."""
+    if order["name"] != "queue_construction" or not mb_ops.scope_args_on():
+        return script
+    return _CONSTRUCTION.sub(lambda m: f'{m.group(0)} log = "LLMB|v5|click|N"', script)
 
 
 def tables() -> mb_ops.Tables:
@@ -223,11 +238,16 @@ def test_meta_effect_with_a_variable_parameter_parses():
 
 
 @pytest.mark.skipif(not INSTALL.exists(), reason="HOI4 1.20 install not on this machine")
-def test_real_install_leaf_bodies_equal_the_baked_compile():
+@pytest.mark.parametrize("switch", ["1", "0"], ids=["scope-args-on", "scope-args-off"])
+def test_real_install_leaf_bodies_equal_the_baked_compile(monkeypatch, switch):
     """Against the real playset: every leaf of a generated SOV table is exactly what the baked
-    compiler gives for that order (Track 3's effect_body), and the file is documented script."""
+    compiler gives for that order (Track 3's effect_body), and the file is documented script.
+    With scope arguments on (the default since #504) op 14's leaf is that body plus its click
+    marker inside the state scope (#456); with them off it is the body alone (#518)."""
     from hoi4_harness import baked
+    from hoi4_harness.fakememgame import load_errors
 
+    monkeypatch.setenv(mb_ops.SCOPE_ARGS_ENV, switch)
     channel = baked.offline_channel(INSTALL, "SOV")
     body_fn = mb_ops.baked_body_fn(channel)
     t = mb_ops.Tables.from_index(channel.index)
@@ -241,13 +261,53 @@ def test_real_install_leaf_bodies_equal_the_baked_compile():
                   {"name": "queue_construction",
                    "arguments": {"state": "195", "building": "civilian_factory", "count": 1}}):
         script, _ = body_fn("SOV", order)
-        for row in script.splitlines():
+        for row in op_leaf(order, script).splitlines():
             # the click marker's nonce is drawn per compile; everything else is identical
             assert nonce(row.strip()) in nonce(text), (order["name"], row[:80])
     # every click marker of the real bodies sits inside the order's own guard, with ok=1 set
-    # right before it; the leaf starts at ok=2 (#F4: refused orders acked ok=1 before)
+    # right before it, through the country when the marker is in a state's scope; the leaf
+    # starts at ok=2 (#F4: refused orders acked ok=1 before)
     markers = len(re.findall(r'log = "LLMB\|v5\|click\|', text))
-    assert markers and text.count('llmb_r1 = yes log = "LLMB|v5|click|') == markers
+    acked = len(re.findall(r'(?:\bSOV = \{ llmb_r1 = yes \}|(?<!\{ )llmb_r1 = yes) log = "LLMB\|v5\|click\|',
+                           text))
+    assert markers and acked == markers
+    # op 14's ok=1 is set on the country from inside the state scope, not on the state (#349)
+    scoped = 'SOV = { llmb_r1 = yes } log = "LLMB|v5|click|o14s195"'
+    assert (scoped in text) == (switch == "1")
+    assert ('|click|o14s195"' in text) == (switch == "1")
+    assert load_errors(parse(text)) == []
     checker = mod_docs.check(MOD, extra=[("common/scripted_effects/llm_bridge_mb_ops_SOV.txt", text)],
                              also_defined=mod_docs.playset_defined(INSTALL))
     assert checker.missing == [], checker.missing[:5]
+
+
+def _construction_body(tag, order):
+    """A body shaped like the baked compile of queue_construction: the state scope, the slot
+    guard, the construction (baked.effect_body for 1.20)."""
+    if order["name"] != "queue_construction":
+        return fake_body(tag, order)
+    a = order["arguments"]
+    return (f'{a["state"]} = {{ if = {{ limit = {{ is_owned_by = {tag} free_building_slots = {{ '
+            f'building = {a["building"]} size > 0 }} }} add_building_construction = {{ '
+            f'type = {a["building"]} level = 1 instant_build = no }} }} }}'), 0.0
+
+
+@pytest.mark.parametrize("switch", ["1", "0"], ids=["scope-args-on", "scope-args-off"])
+def test_518_op_14_leaf_is_the_baked_body_plus_its_marker(monkeypatch, switch):
+    """#518: the comparison the real-install test makes, on a body shaped like the compiler's.
+    With scope arguments on (#504) and a partial state table (one leaf per id), op 14's leaf is
+    the baked body, its construction unchanged, plus the click marker and the country's ok=1
+    inside the state scope; with them off, the body alone. The file loads clean in the fake VM."""
+    from hoi4_harness.fakememgame import load_errors
+
+    monkeypatch.setenv(mb_ops.SCOPE_ARGS_ENV, switch)
+    ops = mb_ops.core_ops(_construction_body)
+    text = mb_ops.dispatch_text("SOV", ops, tables(), states=[64, 219])
+    order = {"name": "queue_construction",
+             "arguments": {"state": "64", "building": "civilian_factory", "count": 1}}
+    script, _ = _construction_body("SOV", order)
+    assert nonce(op_leaf(order, script)) in nonce(text)
+    construction = re.search(r"add_building_construction = \{[^{}]*\}", script).group(0)
+    marked = f'{construction} SOV = {{ llmb_r1 = yes }} log = "LLMB|v5|click|o14s64"'
+    assert (marked in text) == (switch == "1")
+    assert load_errors(parse(text)) == []
