@@ -1,0 +1,307 @@
+"""Map hoi4.exe's player commands, read-only (docs/llm-control-design.md, #468).
+
+Every order a player gives in the UI, and every order the game's own AI gives for a country, is a
+``CCommand`` object handed to the session. This module reads the executable as a file and finds,
+from MSVC run-time type information and nothing else:
+
+* every class that derives from ``CCommand``, with its vtable and the functions that build one;
+* the two functions commands are posted through: the session's (``Dropped command: `` is its log
+  text) and the AI's wrapper, which asserts
+  ``PostingCountry.GetCountry().GetAI()->IsCommandsAllowed()`` and then calls the session's;
+* which classes the game's AI posts and which only the UI does.
+
+Standard library only. Nothing is written, nothing is executed, no process is opened.
+"""
+
+from __future__ import annotations
+
+import bisect
+import re
+import struct
+from dataclasses import dataclass, field
+
+AI_POST_ASSERT = b"PostingCountry.GetCountry().GetAI()->IsCommandsAllowed()"
+SESSION_POST_LOG = b"Dropped command: "
+BASE_CLASS = ".?AVCCommand@@"
+#: How far back from a post call the constructor call is looked for, in bytes of the same function.
+LOOKBACK = 800
+_LEA = re.compile(rb"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]")
+_NAME = re.compile(rb"\.\?AV[A-Za-z0-9_@?$]{1,200}@@\x00")
+
+
+class NotAnImage(ValueError):
+    """The bytes are not a 64-bit PE image with the sections this needs."""
+
+
+@dataclass
+class Image:
+    data: bytes
+    base: int
+    timestamp: int
+    sections: dict[str, tuple[int, int, int, int]]      # name -> (rva, vsize, file offset, raw size)
+    funcs: list[tuple[int, int]] = field(default_factory=list)
+    _starts: list[int] = field(default_factory=list)
+
+    def off(self, rva: int) -> int | None:
+        for va, _vs, ro, rs in self.sections.values():
+            if va <= rva < va + rs:
+                return rva - va + ro
+        return None
+
+    def rva(self, off: int) -> int | None:
+        for va, _vs, ro, rs in self.sections.values():
+            if ro <= off < ro + rs:
+                return off - ro + va
+        return None
+
+    def func_of(self, rva: int) -> tuple[int, int] | None:
+        i = bisect.bisect_right(self._starts, rva) - 1
+        if i >= 0 and self.funcs[i][0] <= rva < self.funcs[i][1]:
+            return self.funcs[i]
+        return None
+
+    def is_func(self, rva: int) -> bool:
+        i = bisect.bisect_left(self._starts, rva)
+        return i < len(self._starts) and self._starts[i] == rva
+
+    def in_text(self, rva: int) -> bool:
+        va, vs, _ro, _rs = self.sections[".text"]
+        return va <= rva < va + vs
+
+
+def read_image(data: bytes) -> Image:
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise NotAnImage("no MZ header")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0" or struct.unpack_from("<H", data, pe + 24)[0] != 0x20B:
+        raise NotAnImage("not a PE32+ image")
+    nsec = struct.unpack_from("<H", data, pe + 6)[0]
+    timestamp = struct.unpack_from("<I", data, pe + 8)[0]
+    optsz = struct.unpack_from("<H", data, pe + 20)[0]
+    base = struct.unpack_from("<Q", data, pe + 24 + 24)[0]
+    sections = {}
+    o = pe + 24 + optsz
+    for _ in range(nsec):
+        name = bytes(data[o:o + 8]).rstrip(b"\0").decode("latin-1")
+        vs, va, rs, ro = struct.unpack_from("<IIII", data, o + 8)
+        sections[name] = (va, vs, ro, rs)
+        o += 40
+    for need in (".text", ".rdata", ".pdata"):
+        if need not in sections:
+            raise NotAnImage(f"no {need} section")
+    img = Image(data=data, base=base, timestamp=timestamp, sections=sections)
+    _va, pvs, pro, prs = sections[".pdata"]
+    n = min(pvs, prs)
+    for i in range(0, n - n % 12, 12):
+        b, e, _u = struct.unpack_from("<III", data, pro + i)
+        if b and e > b:
+            img.funcs.append((b, e))
+    img.funcs.sort()
+    img._starts = [b for b, _e in img.funcs]
+    return img
+
+
+def _type_descriptors(img: Image) -> dict[int, str]:
+    out = {}
+    for m in _NAME.finditer(img.data):
+        r = img.rva(m.start())
+        if r is not None:
+            out[r - 0x10] = m.group(0)[:-1].decode("latin-1")
+    return out
+
+
+def _locators(img: Image, tds: dict[int, str]) -> dict[int, list[tuple[int, int, int]]]:
+    """type descriptor rva -> [(locator rva, offset in object, class hierarchy rva)]. A locator is
+    recognised by its signature (1) and by pointing at itself, so no symbol is needed."""
+    va, _vs, ro, rs = img.sections[".rdata"]
+    rd = img.data[ro:ro + rs]
+    out: dict[int, list[tuple[int, int, int]]] = {}
+    for m in re.finditer(rb"\x01\x00\x00\x00", rd):
+        i = m.start()
+        if i % 4 or i + 24 > len(rd):
+            continue
+        _sig, off, _cd, ptd, pcd, pself = struct.unpack_from("<IIIiii", rd, i)
+        if pself == va + i and ptd in tds:
+            out.setdefault(ptd, []).append((va + i, off, pcd))
+    return out
+
+
+def _bases(img: Image, tds: dict[int, str], pcd: int) -> list[str]:
+    o = img.off(pcd)
+    if o is None:
+        return []
+    _sig, _attr, n, parr = struct.unpack_from("<IIIi", img.data, o)
+    ao = img.off(parr)
+    if ao is None or n > 64:
+        return []
+    out = []
+    for k in range(n):
+        bo = img.off(struct.unpack_from("<i", img.data, ao + 4 * k)[0])
+        if bo is not None:
+            out.append(tds.get(struct.unpack_from("<i", img.data, bo)[0], "?"))
+    return out
+
+
+def _vtables(img: Image, locs: dict[int, list[tuple[int, int, int]]]) -> dict[int, int]:
+    """type descriptor rva -> rva of its primary vtable (the one for offset 0)."""
+    primary = {loc: td for td, ls in locs.items() for loc, off, _pcd in ls if off == 0}
+    va, _vs, ro, rs = img.sections[".rdata"]
+    rd = img.data[ro:ro + rs]
+    out = {}
+    for i in range(0, len(rd) - 15, 8):
+        td = primary.get(struct.unpack_from("<Q", rd, i)[0] - img.base)
+        if td is not None:
+            out[td] = va + i + 8
+    return out
+
+
+def _slots(img: Image, vtable: int, limit: int = 64) -> list[int]:
+    out = []
+    o = img.off(vtable)
+    while o is not None and len(out) < limit and o + 8 <= len(img.data):
+        r = struct.unpack_from("<Q", img.data, o)[0] - img.base
+        if not img.in_text(r):
+            break
+        out.append(r)
+        o += 8
+    return out
+
+
+def _string_rva(img: Image, text: bytes) -> int | None:
+    i = img.data.find(text + b"\0")
+    return None if i < 0 else img.rva(i)
+
+
+def command_map(data: bytes) -> dict:
+    """The map, as plain data. Raises NotAnImage for bytes that are not a 64-bit PE image."""
+    img = read_image(data)
+    tds = _type_descriptors(img)
+    locs = _locators(img, tds)
+    vts = _vtables(img, locs)
+    commands = {}                                   # class name -> vtable rva
+    for td, ls in locs.items():
+        if td in vts and BASE_CLASS in _bases(img, tds, ls[0][2])[1:]:
+            commands[tds[td]] = vts[td]
+    by_vtable = {v: n for n, v in commands.items()}
+    slots = {n: _slots(img, v) for n, v in commands.items()}
+    base_vt = next((vts[td] for td, n in tds.items() if n == BASE_CLASS and td in vts), None)
+    base_slots = _slots(img, base_vt) if base_vt is not None else []
+
+    tva, tvs, tro, trs = img.sections[".text"]
+    text = img.data[tro:tro + min(tvs, trs)]
+    want = {s: k for k, s in (("ai", _string_rva(img, AI_POST_ASSERT)),
+                              ("session", _string_rva(img, SESSION_POST_LOG))) if s is not None}
+    builders: dict[str, set[int]] = {n: set() for n in commands}
+    post: dict[str, set[int]] = {"session": set(), "ai": set()}
+    for m in _LEA.finditer(text):
+        i = m.start()
+        if i + 7 > len(text):
+            break
+        target = tva + i + 7 + struct.unpack_from("<i", text, i + 3)[0]
+        name = by_vtable.get(target)
+        fn = img.func_of(tva + i) if (name or target in want) else None
+        if fn is None:
+            continue
+        if name and fn[0] not in slots[name]:
+            builders[name].add(fn[0])
+        elif target in want:
+            post[want[target]].add(fn[0])
+
+    ctor = {b: n for n, bs in builders.items() for b in bs}
+    calls: dict[int, list[tuple[int, int]]] = {}    # function start -> [(call rva, target)]
+    by_post = {rva: k for k, rvas in post.items() for rva in rvas}
+    # A wrapper that only forwards to the session's function is counted with what it wraps.
+    interesting = set(ctor) | set(by_post)
+    for m in re.finditer(rb"\xe8", text):
+        i = m.start()
+        if i + 5 > len(text):
+            break
+        target = tva + i + 5 + struct.unpack_from("<i", text, i + 1)[0]
+        if target in interesting:
+            fn = img.func_of(tva + i)
+            if fn is not None:
+                calls.setdefault(fn[0], []).append((tva + i, target))
+    posted: dict[str, set[str]] = {n: set() for n in commands}
+    for sites in calls.values():
+        last = None                                 # (rva, class) of the newest constructor call
+        for rva, target in sorted(sites):
+            if target in ctor:
+                last = (rva, ctor[target])
+            elif target in by_post and last and rva - last[0] <= LOOKBACK:
+                posted[last[1]].add(by_post[target])
+
+    def describe(rva: int | None) -> dict | None:
+        fn = img.func_of(rva) if rva is not None else None
+        if fn is None:
+            return None
+        o = img.off(fn[0])
+        return {"rva": fn[0], "end": fn[1], "prologue": bytes(img.data[o:o + 24]).hex()}
+
+    classes = {}
+    for name in sorted(commands):
+        mine = slots[name]
+        classes[plain(name)] = {
+            "vtable": commands[name],
+            "slots": len(mine),
+            "overrides": [k for k, s in enumerate(mine) if k >= len(base_slots) or s != base_slots[k]],
+            "builders": sorted(builders[name]),
+            "posted_by": sorted(posted[name]),
+        }
+    return {
+        "image": {"size": len(data), "timestamp": img.timestamp, "base": img.base},
+        "post": {k: [describe(r) for r in sorted(v)] for k, v in post.items()},
+        "base_vtable": base_vt,
+        "classes": classes,
+    }
+
+
+def plain(rtti_name: str) -> str:
+    """``.?AVCMoveCommand@@`` -> ``CMoveCommand``; ``.?AVCCancelRaidCommand@NNet@NRaids@@`` ->
+    ``NRaids::NNet::CCancelRaidCommand``."""
+    parts = rtti_name[4:-2].split("@")
+    return "::".join(reversed([p for p in parts if p]))
+
+
+def loaded_timestamp(head: bytes) -> int | None:
+    """The PE timestamp in the first bytes of a loaded image, or None when they are not one."""
+    if len(head) < 0x40 or head[:2] != b"MZ":
+        return None
+    pe = struct.unpack_from("<I", head, 0x3C)[0]
+    if pe + 12 > len(head) or head[pe:pe + 4] != b"PE\0\0":
+        return None
+    return struct.unpack_from("<I", head, pe + 8)[0]
+
+
+def verify_running(data: bytes, read, base: int, sample: int = 0) -> dict:
+    """Compare a loaded image with the file, reading only. ``read(address, size) -> bytes`` reads the
+    process; ``base`` is where the image is loaded. Checked: the PE timestamp, the first 24 bytes of
+    every post function, and each command vtable's slots after relocation (``sample`` > 0 checks
+    only that many classes). The report lists every mismatch; ``ok`` is true when there is none and
+    at least one post function and one vtable were compared."""
+    result = command_map(data)
+    img = read_image(data)
+    problems: list[str] = []
+    stamp = loaded_timestamp(read(base, 0x400))
+    if stamp != img.timestamp:
+        problems.append(f"PE timestamp: file {img.timestamp}, process {stamp}")
+    posts = 0
+    for kind, rows in result["post"].items():
+        for row in rows:
+            got = read(base + row["rva"], 24).hex()
+            posts += 1
+            if got != row["prologue"]:
+                problems.append(f"{kind} post at {row['rva']:#x}: file {row['prologue']}, process {got}")
+    names = sorted(result["classes"])
+    if sample > 0:
+        names = names[::max(1, len(names) // sample)][:sample]
+    tables = 0
+    for name in names:
+        row = result["classes"][name]
+        want = _slots(img, row["vtable"])
+        raw = read(base + row["vtable"], 8 * len(want))
+        got = [q - base for (q,) in struct.iter_unpack("<Q", raw[:len(raw) - len(raw) % 8])]
+        tables += 1
+        if got != want:
+            problems.append(f"{name} vtable at {row['vtable']:#x} differs from the file")
+    return {"ok": not problems and posts > 0 and tables > 0, "base": base, "timestamp": stamp,
+            "post_functions": posts, "vtables": tables, "problems": problems}
