@@ -82,7 +82,9 @@ def _playset_hash(game: Path, mod_folders: list[Path]) -> str:
     except (OSError, ValueError, AttributeError):
         pass
     try:
-        exe = (game / "hoi4.exe").stat()
+        from .plat import gamepaths
+
+        exe = gamepaths.game_executable(game).stat()
         digest.update(f"exe:{exe.st_size}".encode())
     except OSError:
         pass

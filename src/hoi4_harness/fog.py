@@ -158,7 +158,10 @@ _published: dict[str, tuple[dict, str]] = {}
 
 def _install() -> Path | None:
     env = os.environ.get("HOI4_INSTALL_DIR") or os.environ.get("HOI4_GAME_INSTALL")
-    for candidate in ([Path(env)] if env else []) + list(_DEFAULT_INSTALLS):
+    from .plat import gamepaths
+
+    for candidate in ([Path(env)] if env else []) + list(_DEFAULT_INSTALLS) + list(
+            gamepaths.install_candidates()):
         if (candidate / "common" / "defines" / "00_defines.lua").is_file():
             return candidate
     return None
