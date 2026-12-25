@@ -501,7 +501,7 @@ def test_477_diplomacy_production_and_prototypes_turn_answers_into_their_orders(
                                                        "factories": 20}} in delivered
     assert {"name": "production_target", "arguments": {"equipment": "fighter", "clear": True}} in delivered
     assert {"name": "production_target", "arguments": {"equipment": "cas", "clear": True}} in delivered
-    assert {"name": "prefer_prototype_option", "arguments": {"option": "o2"}} in delivered
+    assert {"name": "prefer_prototype_option", "arguments": {"option": "r1:o2"}} in delivered  # #554
     assert len(delivered) == 5 and desk.mix == {"infantry_equipment": 20}
     assert any(r["what"] == "screen" and r["kind"] == "production" for r in _rows(tmp_path))
     # the order kinds the desk sends all have a live route or a special case
@@ -529,7 +529,7 @@ def test_477_delivery_is_a_route_per_kind_and_only_the_routed_kinds_change(tmp_p
     desk.month()
     while desk.step():
         pass
-    assert posted == [{"name": "prefer_prototype_option", "arguments": {"option": "o1"}}]
+    assert posted == [{"name": "prefer_prototype_option", "arguments": {"option": "r1:o1"}}]
     assert delivered == [{"name": "production_target", "arguments": {"equipment": "fighter",
                                                                      "factories": 4}}]
     assert any(r.get("channel") == "command" for r in _rows(tmp_path))
