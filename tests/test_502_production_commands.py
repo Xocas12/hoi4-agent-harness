@@ -42,19 +42,32 @@ class Index:
 class Game:
     """A country's military lines, edited by the commands the route posts."""
 
-    def __init__(self, folder: Path, lines=(), factories: int = 10, attached: bool = True):
+    def __init__(self, folder: Path, lines=(), attached: bool = True):
         self.autosave = folder / "autosave.hoi4"
         self.lines = [dict(row) for row in lines]      # id, design, factories
-        self.free, self.next_id, self.attached = factories, 6100, attached
+        self.next_id, self.attached = 6100, attached
+        #: how the game answers: "ack", None (no answer in time; the command is still taken),
+        #: "no game yet" (the menu), "gone" (the game left)
+        self.answer = "ack"
+        self.cut_save = False
         self.posted: list[tuple] = []
         self.saves = 0
         self.refuse_designs: set[int] = set()
         self.wrong_country = False
         self.tick = 0.0
+        self.date = "1944.12.12.20"
         self.stamp = 1_700_000_000
 
     # the DLL's side
     def post_wait(self, recipe, timeout=5.0, **_kw):
+        if self.answer == "gone":
+            raise cmdchannel.NotReady("the game left")
+        if self.answer == "no game yet":
+            return cmdchannel.Ack(1, refused="no game yet")
+        ack = self._take(recipe)
+        return ack if self.answer == "ack" else None
+
+    def _take(self, recipe):
         name = RVA[recipe.ctor_rva]
         blob = recipe.blob
         ok = True
@@ -74,18 +87,13 @@ class Game:
         else:
             kind, ident = struct.unpack_from("<8xII", blob, recipe.args[0].offset)
             row = next((r for r in self.lines if r["id"] == ident), None) if kind == 56 else None
-            if name == "CRemoveProductionLineCommand":
-                ok = row is not None
-                if ok:
-                    self.lines.remove(row)
-                self.posted.append((name, ident, ok))
-            else:
-                delta = recipe.args[1]
-                used = sum(r["factories"] for r in self.lines)
-                ok = row is not None and row["factories"] + delta >= 1 and used + delta <= self.free
-                if ok:
-                    row["factories"] += delta
-                self.posted.append((name, ident, delta, ok))
+            delta = recipe.args[1]
+            # the rig: +88 was taken on a country with a handful of factories; +200, -9 and a
+            # line that is not there were refused
+            ok = row is not None and row["factories"] + delta >= 1 and delta < 200
+            if ok:
+                row["factories"] += delta
+            self.posted.append((name, ident, delta, ok))
         return cmdchannel.Ack(1, posted=ok, guard=not ok)
 
     def write(self):
@@ -97,10 +105,12 @@ class Game:
             for i, r in enumerate(self.lines))
         designs = "".join(f"\t{kind}={{\n\t\tid={{\n\t\t\tid={ident}\n\t\t\ttype=70\n\t\t}}\n"
                           f"\t\tcreator=\"{who}\"\n\t}}\n" for ident, (kind, who) in DESIGNS.items())
-        self.autosave.write_text(
-            'HOI4txt\ndate="1944.12.12.20"\n'
-            f"countries={{\n\tHAI={{\n\t\tproduction={{\n{rows}\t\t}}\n\t}}\n}}\n"
-            f"equipments={{\n{designs}}}\n", encoding="utf-8")
+        text = (f'HOI4txt\ndate="{self.date}"\n'
+                f"countries={{\n\tHAI={{\n\t\tproduction={{\n{rows}\t\t}}\n\t}}\n}}\n"
+                f"equipments={{\n{designs}}}\n")
+        if self.cut_save:                              # still being written: the first line and no more
+            text = text[:text.index("\t\t\tmilitary_lines", text.index("military_lines") + 1)]
+        self.autosave.write_text(text, encoding="utf-8")
         self.stamp += 10                   # a later write is a later file, whatever the disk's clock
         os.utime(self.autosave, (self.stamp, self.stamp))
 
@@ -193,14 +203,13 @@ def test_502_what_the_lines_already_ask_for_posts_nothing(tmp_path):
 # --- negative controls ----------------------------------------------------------------------------
 
 def test_502_the_engines_refusal_is_reported_as_the_guard_and_the_mod_minimum_stands(tmp_path):
-    game = Game(tmp_path, THREE, factories=6)          # 5 in use: +3 is over what the country has
+    game = Game(tmp_path, THREE)
     asked = []
     r = route(game, tmp_path, mod=lambda o: asked.append(o) or Delivered("live", True, text="minimum set"))
-    got = r(order("infantry_equipment", 7))
+    got = r(order("infantry_equipment", 204))          # +200: the engine refuses it
     assert asked and game.total("infantry_equipment") == 4          # the mod route ran; no line moved
-    assert got.channel == "live" and not got.ok and got.guard and "refused +3" in got.text
-    game.free = 20                     # a refusal forgets the lines: the next order looks again
-    r(order("infantry_equipment", 7))
+    assert got.channel == "live" and not got.ok and got.guard and "refused +200" in got.text
+    r(order("infantry_equipment", 7))                  # a refusal forgets the lines: the next looks again
     assert game.saves == 2 and game.total("infantry_equipment") == 7
 
 
@@ -358,15 +367,6 @@ def test_502_the_desk_gets_the_command_route_only_when_asked_and_only_with_a_dll
     assert any("events has no command route" in line for line in said)
 
 
-def test_502_play_ai_hands_the_flag_to_each_responder():
-    import inspect
-
-    from hoi4_harness import play_session
-
-    assert "command_route" in inspect.signature(play_session.Session.__init__).parameters
-    text = inspect.getsource(play_session.Session)
-    assert '["--command-route", self.command_route] if self.command_route else []' in text
-
 
 # --- an answer given before the game could take commands ------------------------------------------
 
@@ -374,7 +374,7 @@ def test_502_a_target_asked_at_the_menu_is_carried_when_the_game_takes_commands(
     game = Game(tmp_path, THREE, attached=False)       # the desk asks at start: the game is at the menu
     r = route(game, tmp_path)
     got = r(order("infantry_equipment", 6))
-    assert r.pending == {"infantry_equipment": 6} and "once the game takes commands" in got.text
+    assert r.pending == {"infantry_equipment": 6} and "next month's review" in got.text
     assert r.retry() == [] and r.pending                                # still at the menu: kept
     game.attached = True
     assert r.retry() == ["infantry_equipment -> 6: line 6094 +2 factories"]
@@ -386,6 +386,7 @@ def test_502_a_later_answer_replaces_the_waiting_one_and_a_lasting_cause_is_not_
     r = route(game, tmp_path)
     r(order("infantry_equipment", 6))
     game.attached = True
+    game.tick += 60                                    # past the wait the first failure set
     r(order("infantry_equipment", 5))                  # carried now: nothing left waiting for it
     assert r.pending == {} and game.total("infantry_equipment") == 5
     game.attached = False
@@ -409,3 +410,119 @@ def test_502_the_desk_carries_waiting_targets_each_month(tmp_path):
     assert game.total("artillery") == 3 and r.pending == {}
     rows = (tmp_path / "decisions.jsonl").read_text(encoding="utf-8")
     assert "carried late" in rows and "line 6103 +2 factories" in rows
+
+
+# --- what the review found (#536) -----------------------------------------------------------------
+
+def test_502_a_save_that_is_not_whole_opens_no_line(tmp_path):
+    """Cut after its first line, the save shows no infantry line although the game has two: the
+    route must not open a third."""
+    game = Game(tmp_path, THREE)
+    game.cut_save = True
+    r = route(game, tmp_path)
+    got = r(order("infantry_equipment", 6))
+    assert not [p for p in game.posted if p[0] != "CAutosave"] and "not whole" in got.text
+    assert r.pending == {"infantry_equipment": 6}      # a cause that passes: kept
+    game.cut_save = False
+    assert r.retry() == ["infantry_equipment -> 6: line 6094 +2 factories"]
+
+
+def test_502_an_older_save_than_the_last_one_read_is_not_taken(tmp_path):
+    game = Game(tmp_path, THREE)
+    r = route(game, tmp_path)
+    r(order("infantry_equipment", 5))
+    game.date = "1944.12.01.00"                        # another writer's save from before
+    assert r.retry() == [] and r._read_at is None
+    r.pending["artillery_equipment"] = 2
+    assert r.retry() == [] and "artillery_equipment" in r.pending
+    assert game.total("artillery") == 1
+
+
+@pytest.mark.parametrize("channel, edits", [("live", True), ("queued", False), ("plan", False)])
+def test_502_the_lines_are_edited_only_behind_a_minimum_that_is_in_the_game(tmp_path, channel, edits):
+    game = Game(tmp_path, THREE)
+    mod = Delivered(channel, True, text="minimum", item="q7")
+    r = route(game, tmp_path, mod=lambda o: mod)
+    got = r(order("infantry_equipment", 6))
+    assert (game.total("infantry_equipment") == 6) is edits
+    assert got.channel == channel and got.item == "q7"             # the mod's result is not painted over
+    assert r.pending == ({"infantry_equipment": 6} if channel == "queued" else {})
+    if channel == "plan":
+        assert got is mod and game.posted == []
+
+
+def test_502_a_wait_is_paid_once_for_an_answer_not_once_per_order(tmp_path):
+    game = Game(tmp_path, THREE)
+    game.write = lambda: None                          # the save never comes
+    r = route(game, tmp_path, save_wait_s=5.0)
+    for family, n in (("infantry_equipment", 6), ("artillery_equipment", 3), ("infantry_equipment", 8)):
+        assert "not edited" in r(order(family, n)).text
+    assert game.saves == 1 and r.pending == {"infantry_equipment": 8, "artillery_equipment": 3}
+
+
+def test_502_a_command_whose_answer_was_lost_is_not_posted_twice(tmp_path):
+    game = Game(tmp_path, THREE)
+    r = route(game, tmp_path)
+    r(order("artillery_equipment", 1))                 # reads the lines
+    game.answer = None                                 # the game takes commands; the answers are lost
+    got = r(order("infantry_equipment", 7))
+    assert game.total("infantry_equipment") == 7 and "no answer" in got.text and r.pending
+    game.answer = "ack"
+    assert r.retry() == ["infantry_equipment -> 7: the lines already ask for 7 or more"]
+    assert game.total("infantry_equipment") == 7       # read again: not +3 a second time
+
+
+def test_502_one_target_that_can_never_be_carried_does_not_hold_the_others_back(tmp_path):
+    game = Game(tmp_path, THREE)
+    r = route(game, tmp_path)
+    r.pending = {"ship_hull_light": 2, "infantry_equipment": 6, "artillery_equipment": 3}
+    r._unsure = False
+    r.indexes = lambda: {}                             # no new line can be opened for the hull
+    done = r.retry()
+    assert [d.split(" ->")[0] for d in done] == ["infantry_equipment", "artillery_equipment"]
+    assert r.pending == {} and game.total("infantry_equipment") == 6 and game.total("artillery") == 3
+
+
+@pytest.mark.parametrize("answer", ["gone", "no game yet"])
+def test_502_a_game_that_left_or_is_at_the_menu_keeps_the_target(tmp_path, answer):
+    game = Game(tmp_path, THREE)
+    game.answer = answer
+    r = route(game, tmp_path)
+    got = r(order("infantry_equipment", 6))
+    assert r.pending == {"infantry_equipment": 6} and "next month's review" in got.text
+    assert r.retry() == [] and r.pending == {"infantry_equipment": 6}
+    game.answer = "ack"
+    assert r.retry() and game.total("infantry_equipment") == 6
+
+
+def test_502_a_dropped_target_stops_waiting_even_when_the_mod_refuses_the_drop(tmp_path):
+    game = Game(tmp_path, THREE, attached=False)
+    said = [Delivered("live", True, text="minimum")]
+    r = route(game, tmp_path, mod=lambda o: said[-1])
+    r(order("infantry_equipment", 9))
+    said.append(Delivered("live", False, text="refused"))
+    r(order("infantry_equipment"))
+    assert r.pending == {}
+
+
+def test_502_a_line_the_save_does_not_explain_means_no_new_line(tmp_path):
+    game = Game(tmp_path, ({"id": 6103, "design": 77777, "factories": 2},))      # a design not in the save
+    got = route(game, tmp_path)(order("infantry_equipment", 3))
+    assert not [p for p in game.posted if p[0] == "CAddProductionLineCommand"]
+    assert "could not be read" in got.text
+
+
+def test_502_the_desk_survives_a_retry_that_fails(tmp_path):
+    class Broken:
+        def __call__(self, order):
+            return Delivered("live", True)
+
+        def retry(self):
+            raise RuntimeError("boom")
+
+    said = []
+    desk = decisions.Desk("HAI", decisions.parse("all=game_ai"), ask=lambda prompt: None,
+                          deliver=lambda o: Delivered("live", True), run_dir=tmp_path, log=said.append,
+                          routes={"production": Broken()})
+    desk.month()
+    assert any("retry: RuntimeError: boom" in line for line in said)

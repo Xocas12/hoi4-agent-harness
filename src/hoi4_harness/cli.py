@@ -1233,10 +1233,22 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         return decisions.routes_for(delivery.deliver)
     if not built:
         return decisions.routes_for(delivery.deliver)
-    game_dir, mods = Path(args.game_dir), _playset_mods(user)
+    game_dir = Path(args.game_dir)
+
+    def indexes() -> dict[str, int]:
+        # Read when a line is to be opened, and refused when the playset cannot be read: the
+        # engine takes a new line for whatever country the index names.
+        from .playset_files import enabled_mod_dirs
+
+        try:
+            mods = [f for f in enabled_mod_dirs(user)[1] if f.is_dir()]
+        except Exception as exc:  # noqa: BLE001
+            raise prodcmd.NotNow(f"the playset could not be read ({type(exc).__name__}: {exc})") from exc
+        return prodcmd.tag_indexes(game_dir, mods)
+
     route = prodcmd.ProductionRoute(
         tag, delivery.deliver, link.channel, Path(user) / "save games" / "autosave.hoi4", index,
-        lambda: prodcmd.tag_indexes(game_dir, mods), log=say)
+        indexes, log=say)
     say("decisions: production goes through the command route (the lines are edited; the mod's "
         "minimum is set as well)")
     return decisions.routes_for(delivery.deliver, route, built)

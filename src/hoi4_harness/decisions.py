@@ -767,12 +767,10 @@ class Desk:
             retry = getattr(route, "retry", None)       # a command route's orders that had to wait
             if retry is not None:
                 try:
-                    done = retry()
+                    for what in retry():
+                        self.record("production", "carried late", text=what)
                 except Exception as exc:  # noqa: BLE001
                     self._log(f"decisions {self.tag}: retry: {type(exc).__name__}: {exc}")
-                else:
-                    for what in done:
-                        self.record("production", "carried late", text=what)
         if self.on("diplomacy"):
             self._ask_diplomacy()
         if self.on("production"):

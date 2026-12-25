@@ -14,10 +14,13 @@ is what keeps the edit.
 What the lines are comes from a save the route asks the game for (``CAutosave``, which also
 writes while paused), not from an older one: the AI moves factories every day.
 
-The route falls back to the mod route alone, and says so in the order's text, when the DLL is not
-in the game, a layout it needs is not confirmed for this build, the playset replaces the country
-tags (the tag index is the place in common/country_tags), the save cannot be read, or the target
-is a ship (dockyard lines are not proven).
+The route leaves the lines alone, and says so in the order's text, when the mod's order is not in
+the game (refused, or only in the plan), the DLL is not in the game, a layout it needs is not
+confirmed for this build, the save cannot be read, or the target is a ship (dockyard lines are not
+proven). A new line is not opened when the playset replaces the country tags (the tag index is
+the place in common/country_tags) or the country has no design of its own. Causes that pass (no
+game loaded yet, the mod's order still queued, no save written) keep the target for the next
+month's review.
 """
 
 from __future__ import annotations
@@ -74,10 +77,10 @@ def lines(industry) -> list[Line]:
         ident, design = save.get(body, "id"), save.get(body, "equipment_variant_index")
         try:
             row = Line(int(save.get(ident, "id")), int(save.get(ident, "type")),
-                       int(save.get(design, "id")), "", int(save.num(save.get(body, "requested_factories"))),
+                       int(save.get(design, "id")), "", int(save.get(body, "requested_factories")),
                        int(save.num(save.get(body, "priority"))))
         except (TypeError, ValueError):
-            continue
+            continue                        # the caller sees fewer rows than military_lines
         kind = industry.designs.get(str(row.design), ("", "", ""))[0]
         out.append(replace(row, kind=kind))
     return sorted(out, key=lambda r: r.priority)
@@ -100,6 +103,11 @@ def tag_indexes(game_dir: Path, mods=()) -> dict[str, int]:
             if m and m.group(1) not in out:
                 out[m.group(1)] = len(out) + 1
     return out
+
+
+def _day(date: str) -> tuple:
+    """``1945.2.7.17`` as numbers, so that dates compare."""
+    return tuple(int(p) for p in date.split(".") if p.isdigit())
 
 
 def _newest(kind: str, ident: str) -> tuple[int, int]:
@@ -155,6 +163,9 @@ class ProductionRoute:
         self._industry = None
         self._lines: list[Line] = []
         self._read_at: float | None = None
+        self._day: tuple = ()
+        self._unsure = False
+        self._wait_until, self._wait_why = float("-inf"), ""
         #: target -> factories asked for while the game could not take a command (it was at the
         #: menu, loading, or the DLL was not in it yet): carried by :meth:`retry`.
         self.pending: dict[str, int] = {}
@@ -188,12 +199,17 @@ class ProductionRoute:
 
     def _read(self, channel, force: bool = False) -> None:
         """The lines from a save written now. Kept ``fresh_s`` seconds, and kept in step with what
-        this route posts, so a production answer of several orders costs one save."""
+        this route posts, so a production answer of several orders costs one save. The save must
+        be whole (every brace closed) and no older than the last one read: another responder's
+        save, or one still being written, is not taken for the game's state."""
         now = self._clock()
         if not force and self._read_at is not None and now - self._read_at < self.fresh_s:
             return
+        self._read_at = None
         before = self._stamp()
-        self._post(channel, SAVE, flag=1)
+        ack = self._post(channel, SAVE, flag=1)
+        if not ack.posted:
+            raise NotNow("the game did not take the save request", later=True)
         end = now + self.save_wait_s
         last = None
         while self._clock() < end:
@@ -206,10 +222,20 @@ class ProductionRoute:
         else:
             raise NotNow("the game did not write the save that was asked for", later=True)
         text = self.autosave.read_text(encoding="utf-8", errors="replace")
+        if not text.rstrip().endswith("}") or text.count("{") != text.count("}"):
+            raise NotNow("the save was not whole when it was read", later=True)
         industry = save.read(text, self.tag)
         if industry.production is None:
             raise NotNow(f"the save has no production for {self.tag} (a binary save cannot be read)")
-        self._industry, self._lines, self._read_at = industry, lines(industry), self._clock()
+        day = _day(industry.date)
+        if day < self._day:
+            raise NotNow(f"the save is of {industry.date}, older than the last one read", later=True)
+        rows = lines(industry)
+        asked = sum(1 for key, _body in industry.production if key == "military_lines")
+        #: a line that could not be read, or whose design is not in the save: the family's lines
+        #: may be undercounted, so no new line is opened on this read
+        self._unsure = asked != len(rows) or any(not row.kind for row in rows)
+        self._industry, self._lines, self._day, self._read_at = industry, rows, day, self._clock()
 
     def _of(self, target: str) -> list[Line]:
         out = []
@@ -224,8 +250,32 @@ class ProductionRoute:
     # --- one order --------------------------------------------------------------------------------
 
     def _carry(self, target: str, want: int) -> tuple[list[str], bool]:
-        """Post what brings ``target``'s lines to ``want`` factories. ``(what was done, refused)``:
-        refused when the engine's own check turned a command down."""
+        """Post what brings ``target``'s lines to at least ``want`` factories. ``(what was done,
+        refused)``: refused when the engine's own check turned a command down. Any failure
+        forgets what the lines were (a command may have been taken without its answer), and a
+        passing one (NotNow.later) is not tried again for ``fresh_s`` seconds: the other orders of
+        the same answer wait with it instead of each paying the same wait."""
+        if self._clock() < self._wait_until:
+            raise NotNow(self._wait_why, later=True)
+        try:
+            done, refused = self._edit(target, want)
+            if refused:
+                self._read_at = None        # what the lines are is no longer known
+            return done, refused
+        except (cmdchannel.NotReady, OSError) as exc:   # the game left, the pipe or the save is busy
+            self._read_at = None
+            self._wait_until, self._wait_why = self._clock() + self.fresh_s, f"{type(exc).__name__}: {exc}"
+            raise NotNow(self._wait_why, later=True) from exc
+        except NotNow as exc:
+            self._read_at = None
+            if exc.later:
+                self._wait_until, self._wait_why = self._clock() + self.fresh_s, str(exc)
+            raise
+        except Exception:
+            self._read_at = None
+            raise
+
+    def _edit(self, target: str, want: int) -> tuple[list[str], bool]:
         channel = self._ready()
         self._read(channel)
         todo = steps(self._of(target), want)
@@ -246,6 +296,8 @@ class ProductionRoute:
         return done, False
 
     def _open(self, channel, target: str) -> Line | None:
+        if self._unsure:
+            raise NotNow("a production line in the save could not be read, so no line is opened")
         country = self.indexes().get(self.tag)
         if not country:
             raise NotNow(f"{self.tag} is not in the install's country tags")
@@ -257,53 +309,67 @@ class ProductionRoute:
             ack = self._post(channel, ADD, country=country, design_type=DESIGN_TYPE, design_id=design)
             if not ack.posted:
                 continue
-            self._read(channel, force=True)        # the new line's id is only in the game
-            new = [r for r in self._lines if r.id not in known and r.design == design]
-            if not new:
-                raise NotNow(f"a line for design {design} was posted and is not in {self.tag}'s save")
-            return new[-1]
+            for _look in range(2):                 # the new line's id is only in the game
+                self._read(channel, force=True)
+                new = [r for r in self._lines if r.id not in known and r.design == design]
+                if new:
+                    return new[-1]
+            raise NotNow(f"a line for design {design} was posted and is not in {self.tag}'s save; "
+                         "nothing more is posted for it")
         return None
 
     def retry(self) -> list[str]:
-        """Carry the targets that had to wait (``pending``). What was done, per target; a target
-        that still cannot be carried stays, one the engine refuses is dropped."""
+        """Carry the targets that had to wait (``pending``), from a save written now. What was
+        done, per target; a target that still cannot be carried stays, one that never can be (or
+        that the engine refuses) is dropped."""
         out = []
+        self._read_at = None                # the game has run since: the lines are read again
+        self._wait_until = float("-inf")
         for target, want in list(self.pending.items()):
             try:
                 done, refused = self._carry(target, want)
             except NotNow as exc:
-                if not exc.later:
-                    del self.pending[target]
-                    self._log(f"production {self.tag}: {target} -> {want} given up: {exc}")
-                break                                   # the same cause holds for the rest
+                if exc.later:
+                    break                               # the same cause holds for the rest
+                del self.pending[target]
+                self._log(f"production {self.tag}: {target} -> {want} given up: {exc}")
+                continue
             except Exception as exc:  # noqa: BLE001
                 del self.pending[target]
-                self._read_at = None
                 self._log(f"production {self.tag}: {target} -> {want} failed: {type(exc).__name__}: {exc}")
                 continue
             del self.pending[target]
-            if refused:
-                self._read_at = None
             what = "; ".join(done) if done else f"the lines already ask for {want} or more"
             out.append(f"{target} -> {want}: {what}")
             self._log(f"production {self.tag}: {out[-1]} (carried late)")
         return out
 
     def __call__(self, order: dict):
-        from .baked import Delivered
-
         got = self.mod(order)
         args = order.get("arguments") or {}
-        if order.get("name") != "production_target" or not getattr(got, "ok", False):
-            return got                      # the mod route refused it (no such equipment, a bad number)
+        if order.get("name") != "production_target":
+            return got
         try:
             target, kind = production.target_id(args.get("equipment"), self.index)
+        except Exception as exc:  # noqa: BLE001 - not an equipment of this playset
+            self._log(f"production {self.tag}: command route not used: {exc}")
+            return got
+        if args.get("clear"):
+            self.pending.pop(target, None)  # dropped: nothing waits for it, and no line is closed
+        channel = getattr(got, "channel", None)
+        if not getattr(got, "ok", False) or channel not in ("live", "queued"):
+            return got                      # refused, or only in the plan: no minimum stands behind an edit
+        if args.get("clear"):
+            return replace(got, text=f"{got.text}; the lines are left as they are")
+        try:
             if kind == production.HULL or target in production.SHIP_TYPES or target == "convoy":
                 raise NotNow("ship and convoy lines are not carried by the command route")
-            self.pending.pop(target, None)
-            if args.get("clear"):
-                return replace(got, text=f"{got.text}; the lines are left as they are")
             want = int(args.get("factories"))
+            self.pending.pop(target, None)
+            if channel == "queued":
+                # the minimum is not in the game yet: an edit now would have nothing behind it
+                self.pending[target] = want
+                raise NotNow("the mod's order is still waiting for the game", later=True)
             try:
                 done, refused = self._carry(target, want)
             except NotNow as exc:
@@ -312,14 +378,12 @@ class ProductionRoute:
                 raise
         except NotNow as exc:
             self._log(f"production {self.tag}: command route not used: {exc}")
-            later = "; they are edited once the game takes commands" if exc.later else ""
+            later = "; they are edited at the next month's review" if exc.later else ""
             return replace(got, text=f"{got.text} (the lines were not edited: {exc}{later})")
         except Exception as exc:  # noqa: BLE001 - the mod route's delivery stands
-            self._read_at = None
             self._log(f"production {self.tag}: command route failed: {type(exc).__name__}: {exc}")
             return replace(got, text=f"{got.text} (the lines were not edited: {type(exc).__name__}: {exc})")
-        if refused:
-            self._read_at = None            # what the lines are is no longer known
         what = "; ".join(done) if done else f"the lines already ask for {want} or more"
         self._log(f"production {self.tag}: {target} -> {want}: {what}")
-        return Delivered("live", not refused, text=f"{got.text}; on the lines: {what}", guard=refused)
+        # the mod's result with the edit's: its channel and item are kept
+        return replace(got, ok=not refused, guard=refused, text=f"{got.text}; on the lines: {what}")

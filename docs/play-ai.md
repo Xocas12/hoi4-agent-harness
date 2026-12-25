@@ -103,7 +103,8 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   nothing here happens.
 - `--command-route production` also has the LLM's production answers edit the country's
   production lines through that DLL, beside the mod's minimum ([llm-decisions.md](llm-decisions.md)).
-  It does not depend on who owns the clock.
+  It does not depend on who owns the clock. It asks the game for an autosave when a production
+  answer is carried out: in a game you play, that is a short hitch and a new `autosave.hoi4`.
 - `--clock harness` says nobody is at the clock although `--me` names a country. It is the
   default with `--no-person`. If you watch a `--no-person` game and want the speed buttons to
   yourself, say `--clock player` (or set `HOI4_CLOCK_OWNER=player`): then nothing is held and the
