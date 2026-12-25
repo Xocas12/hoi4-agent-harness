@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import alerts as alerts_mod
-from . import baked, chat_facts, surrender, tools, war_ledger, world_news
+from . import baked, chat_facts, goal_review, surrender, tools, war_ledger, world_news
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import (
     PLAYER_MAX_CHARS,
@@ -225,6 +225,8 @@ class Job:
     alerts: list = field(default_factory=list)
     #: Reasons past MAX_REASONS, counted (the situation in the prompt lists what they were about).
     more: int = 0
+    #: Goal reviews the model scheduled that came due (goal_review, #510).
+    reviews: list = field(default_factory=list)
 
 
 @dataclass
@@ -600,6 +602,8 @@ class Responder:
         self._judge_lock = threading.Lock()
         self._judge_thread: threading.Thread | None = None
         self._judge_pending = False
+        #: The goal reviews the model scheduled (#510): none unless it schedules them.
+        self.reviews = goal_review.Reviews(self.run_dir, log=self._log)
         if live:
             self._wire_live()
         compile_fn = self._compile
@@ -622,10 +626,12 @@ class Responder:
         check = self.live_rules.check if self.live_rules is not None else None
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
                                         say_fn=self._check_say, live=live_fn, log=self._log,
-                                        channel_on=live, rule_check=check)
+                                        channel_on=live, rule_check=check,
+                                        review_fn=self._review_tool)
         self.plan_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
                                         say_fn=self._check_say, live=live_fn, log=self._log,
-                                        channel_on=live, rule_check=check)
+                                        channel_on=live, rule_check=check,
+                                        review_fn=self._review_tool)
         self.servers: list = []
         configs: dict[str, Path | None] = {"chat": None, "plan": None}
         if mcp:
@@ -800,6 +806,14 @@ class Responder:
 
     def _fire_rule(self, rule: dict) -> None:
         rid = str(rule.get("id"))
+        if rule.get("goal_review"):
+            # A goal review's condition held (#510): it wakes the model, it sends no order.
+            if getattr(self, "live_rules", None) is not None:
+                self.live_rules.drop(rid)       # it ran once: the judge holds it no longer
+            review = self.reviews.fired(str(rule["goal_review"]), self._now_date())
+            if review is not None:
+                self._review_due(review, f"its condition {json.dumps(review.get('when'))} holds")
+            return
         results = [self.delivery.deliver(order, rid) for order in rule.get("do") or []]
         self.mark("live_rule_fired", rule=rid, results=[r.channel for r in results])
         with self._live_lock:
@@ -2464,10 +2478,12 @@ class Responder:
 
     # --- the plan job --------------------------------------------------------------------------
 
-    def queue_plan(self, reason: str, reply_to=(), alerts=()) -> None:
+    def queue_plan(self, reason: str, reply_to=(), alerts=(), reviews=()) -> None:
         with self._job_lock:
             if self._job is None:
                 self._job = Job()
+            known = {r.get("id") for r in self._job.reviews}
+            self._job.reviews += [r for r in reviews if r.get("id") not in known]
             if reason not in self._job.reasons:
                 if len(self._job.reasons) < MAX_REASONS:
                     self._job.reasons.append(reason)
@@ -2545,6 +2561,7 @@ class Responder:
             with self._turn_lock("plan"):
                 tree = self._tree_text("plan")
                 prompt = (head + ("\n\n" + tree if tree else "")
+                          + ("\n\n" + self._review_text(job.reviews) if job.reviews else "")
                           + "\n\nRead what you need, check and stage your rules, and reply with the "
                             "JSON object. " + baked.REPLAN_TEXT + "Put in messages whatever you want "
                             "to write now; [] if nothing. They are for "
@@ -2568,6 +2585,11 @@ class Responder:
             self.plan_host.reset()
             self._log(f"responder {self.tag}: plan job: {result.error}")
             self._report(job, ["the planning turn did not finish; nothing changed"])
+            for review in job.reviews:
+                self.mark("goal_review", reviews=[review.get("id")], decision="not answered",
+                          why=result.error)
+                goal_review.record(self.run_dir, self.tag, self._now_date(),
+                                   f"review {review.get('id')}: not answered ({result.error})")
             return result
         answer = _parse_answer(reply) or {"rules": [], "summary": ""}
         self.plan_host.stage(answer)
@@ -2578,16 +2600,7 @@ class Responder:
         if answer.get("summary"):
             with self._plan_lock:
                 self.plan = {**self.plan, "summary": str(answer["summary"])}
-        if isinstance(answer.get("goals"), list) and answer["goals"]:
-            # Its own goals, changed when it likes (#467): kept with the plan and saved now (apply
-            # above saved before they changed, or not at all when no rule changed).
-            with self._plan_lock:
-                self.plan = {**self.plan, "goals": [str(g) for g in answer["goals"]]}
-                try:
-                    baked.save(self.run_dir, self.plan,
-                               baked.compile_plan(self.plan, self.tag, self.channel, self._watch()))
-                except Exception as exc:  # noqa: BLE001 - the goals stay in memory either way
-                    self._log(f"responder {self.tag}: new goals not saved: {type(exc).__name__}: {exc}")
+        self._take_goals(answer, job)
         self.plan_host.reset()
         self._mark_read("plan")
         # The plan job may speak first too (#323): through the initiative's budget, except a
@@ -2667,6 +2680,162 @@ class Responder:
         facts in its next chat prompt (plan_news) and may say what it likes about them."""
         who = f" (asked by {', '.join(job.reply_to)})" if job.reply_to else ""
         self._log(f"responder {self.tag}: plan job{who}: " + "; ".join(dict.fromkeys(facts)))
+
+    # --- the model's goal reviews (#510) ------------------------------------------------------------
+
+    def _review_check_when(self, when) -> str | None:
+        """Why a review's condition cannot be judged, or None: the add_rule vocabulary, judged by
+        the live-rule judge, so only while the live channel is on."""
+        try:
+            tools._baked_condition(when)
+        except ValueError as exc:
+            return str(exc)
+        if getattr(self, "live_rules", None) is None:
+            return ("a condition is judged only while the live channel is on; use after or "
+                    "every_months")
+        return self.live_rules.check({"when": when})
+
+    def _review_tool(self, name: str, args: dict) -> tuple[bool, str]:
+        """The goal review tools (goal_review.SPECS): ``(ok, text)``."""
+        today = self._now_date()
+        if name == "drop_goal_review":
+            review = self.reviews.drop(str(args.get("id")))
+            if review is None:
+                ids = ", ".join(sorted(self.reviews.scheduled)) or "(none)"
+                return False, f"there is no goal review {args.get('id')!r}; scheduled: {ids}"
+            if review.get("trigger") == "when" and getattr(self, "live_rules", None) is not None:
+                self.live_rules.drop(goal_review.RULE_PREFIX + review["id"])
+            self.mark("goal_review_dropped", review=review["id"])
+            goal_review.record(self.run_dir, self.tag, today, f"review {review['id']} dropped")
+            return True, f"goal review {review['id']} dropped."
+        ok, text, review = self.reviews.schedule(args, today, self._review_check_when)
+        if not ok:
+            return False, text
+        self.mark("goal_review_set", review=review["id"], trigger=review.get("trigger"),
+                  due=review.get("due"), when=review.get("when"), note=review.get("note"))
+        goal_review.record(self.run_dir, self.tag, today,
+                           f"review {review['id']} set: {goal_review.Reviews.describe(review)}",
+                           note=review.get("note"))
+        if review["trigger"] == "now":
+            self._review_due({**review, "due_on": review.get("set_on")}, "you started it")
+        elif review["trigger"] == "when":
+            self._hold_review(review)
+        return True, text
+
+    def _hold_review(self, review: dict) -> None:
+        """Have the live-rule judge hold a conditional review (a rule with no orders that fires
+        once; _fire_rule turns it into the review)."""
+        live = getattr(self, "live_rules", None)
+        if live is None:
+            return
+        live.add({"id": goal_review.RULE_PREFIX + review["id"], "when": review.get("when"),
+                  "do": [], "goal_review": review["id"]})
+
+    def _reviews_tick(self) -> None:
+        """Date reviews that came due, and conditional ones the judge does not hold yet (a fresh
+        launch resets what it holds). Nothing here when the model scheduled nothing."""
+        reviews = getattr(self, "reviews", None)
+        if reviews is None or not reviews.scheduled:
+            return
+        live = getattr(self, "live_rules", None)
+        if live is not None:
+            for review in reviews.conditional():
+                if not live.held(goal_review.RULE_PREFIX + review["id"]):
+                    self._hold_review(review)
+        for review in reviews.due(self._now_date()):
+            why = (f"the game date passed {review.get('after')}" if review.get("trigger") == "after"
+                   else f"every {review.get('every_months')} game month(s)")
+            self._review_due(review, why)
+
+    def _review_due(self, review: dict, why: str) -> None:
+        """Wake a planning turn for ``review``: what the model asked to be woken for, nothing more."""
+        review = {**review, "why_due": why}
+        self.mark("goal_review_due", review=review.get("id"), trigger=review.get("trigger"),
+                  why=why)
+        goal_review.record(self.run_dir, self.tag, self._now_date(),
+                           f"review {review.get('id')} due: {why}", note=review.get("note"))
+        self.queue_plan(f"the goal review you scheduled: {review.get('id')} ({why})",
+                        reviews=[review])
+
+    def _review_text(self, reviews: list[dict]) -> str:
+        """The goal review section of a planning turn: the model's note, its goals, its reasoning
+        then and since, and its focus tree."""
+        from . import focus_tree
+
+        lines = ["Goal review. You asked to be woken for:"]
+        for r in reviews:
+            lines.append(f"- {goal_review.Reviews.describe(r)}, due {r.get('due_on') or '?'} because "
+                         f"{r.get('why_due') or '?'}. Your note: {r.get('note') or '(none)'}")
+        goals = [str(g) for g in self.plan.get("goals") or []]
+        lines += ["", "Your goals now:", *([f"- {g}" for g in goals] or ["(none)"])]
+        if self.plan.get("analysis"):
+            lines += ["", f"Your reasoning when you set them before the game: {self.plan['analysis']}"]
+        lines += ["", "Your earlier goal reviews and changes (newest last):", self.reviews.history_text(),
+                  "", "Your goal reviews still scheduled:", self.reviews.scheduled_text()]
+        index = getattr(self.channel, "index", None)
+        tree = ""
+        if index is not None:
+            try:
+                tree = focus_tree.tree_text(index, self.tag, completed=self._focuses_done())
+            except Exception as exc:  # noqa: BLE001 - the tree is a help, the review still runs
+                self._log(f"responder {self.tag}: focus tree not read: {type(exc).__name__}: {exc}")
+        lines += ["", "Your focus tree:", tree or "(not read: open the focus view)"]
+        lines += ["", "Keep, change or drop your goals; schedule_goal_review sets when you look "
+                      "again (nothing is scheduled unless you do). Answer with goals_decision (keep, "
+                      "change or drop), goals (the new list, when you change them) and goals_why."]
+        return "\n".join(lines)
+
+    def _focuses_done(self) -> list[str]:
+        watch = getattr(self.sight, "watch", None) if self.sight is not None else None
+        state = getattr(watch, "focus_state", None)
+        if state is None:
+            return []
+        try:
+            got = state()
+            return list(got[0] or []) if got else []
+        except Exception:  # noqa: BLE001 - no focus state: nothing marked done
+            return []
+
+    def _take_goals(self, answer: dict, job: Job) -> None:
+        """The goals a planning turn answered with (#467), and a goal review's outcome (#510):
+        kept with the plan, saved, and written to the timeline and decisions.jsonl."""
+        decision = answer.get("goals_decision")
+        decision = decision if decision in goal_review.DECISIONS else None
+        new = ([str(g) for g in answer["goals"] if str(g).strip()]
+               if isinstance(answer.get("goals"), list) else [])
+        before = [str(g) for g in self.plan.get("goals") or []]
+        if decision == "drop":
+            goals = []
+        elif new and decision != "keep":
+            goals = new
+        else:
+            goals = before            # an empty list, or keep, changes nothing (#467)
+        if decision is None:
+            decision = "change" if goals != before else "keep"
+        changed = goals != before
+        if changed:
+            # Its own goals, changed when it likes (#467): kept with the plan and saved now (apply
+            # saved before they changed, or not at all when no rule changed).
+            with self._plan_lock:
+                self.plan = {**self.plan, "goals": goals}
+                try:
+                    baked.save(self.run_dir, self.plan,
+                               baked.compile_plan(self.plan, self.tag, self.channel, self._watch()))
+                except Exception as exc:  # noqa: BLE001 - the goals stay in memory either way
+                    self._log(f"responder {self.tag}: new goals not saved: {type(exc).__name__}: {exc}")
+        if not job.reviews and not changed:
+            return
+        date = self._now_date()
+        why = str(answer.get("goals_why") or "")
+        ids = [r.get("id") for r in job.reviews]
+        source = f"review {', '.join(map(str, ids))}" if ids else "planning turn"
+        self.reviews.add_outcome({"date": date, "source": source, "decision": decision,
+                                  "goals": goals, "before": before, "why": why})
+        self.mark("goal_review" if ids else "goals_changed", reviews=ids, decision=decision,
+                  goals=goals, before=before, why=why[:600],
+                  scheduled=sorted(self.reviews.scheduled))
+        goal_review.record(self.run_dir, self.tag, date, f"{source}: {decision}", goals=goals,
+                           before=before, why=why, scheduled=sorted(self.reviews.scheduled))
 
     # --- wakes from the game ---------------------------------------------------------------------
 
@@ -2887,6 +3056,7 @@ class Responder:
             except Exception as exc:  # noqa: BLE001 - a rule's check must never stop the tick
                 self._log(f"responder {self.tag}: live rules: {type(exc).__name__}: {exc}")
         self.apply_live_updates()
+        self._reviews_tick()
         lines: list[str] = []
         news: list[tuple] = []          # (game date, text): the news lines of this pass (#362)
         if self.news is not None:
