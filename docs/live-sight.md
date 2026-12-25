@@ -164,16 +164,30 @@ step). Most looked-at first. "planned" on the memory route means designed below,
    each can get a country-scope query facet where script has a getter (most have triggers, few
    have values), which is the next PR's work.
 
-## The rolling feed and the watch list (next PR)
+## The rolling feed and the watch list
 
 What is always in the log already: the map (`ctl` per flip, the sweep after a redraw), the
-fronts (`div` lines every telemetry tick) and the top bar (`state` line every tick). The owner's
-requirement adds a watch list the model edits: subjects and facets it wants kept fresh, with a
-cadence in game hours, persisted in the run folder (`runs/<tag>/watch.json`) across restarts.
-It needs no new script: the harness posts the same sight ops on the cadence, one post per due
-subject, and the answers update the tree. Budget: at most 24 posts a game day and 2,000 log lines
-a game day per country (a state post is ~9 lines, the map 1,083), told to the model with the
-tool. Not built in this PR; #496 stays open for it.
+fronts (`div` lines every telemetry tick) and the top bar (`state` line every tick).
+
+On top of that the planner keeps a watch list with the `watch` tool (`watch.py`), offered only
+when the live channel is configured:
+
+- `action=add subject=<what look view=now id= takes> every_hours=<game hours>`, with optional
+  `facets` and `id`; `action=remove id=<id>`; `action=list`. Every answer shows the list and the
+  budget used.
+- Defaults: `front` and `top` (the model's own country), daily. The model may remove them.
+- The list is the model's and lives in `runs/<tag>/watch.json`, written on every change, so it
+  survives a restart. A subject the query does not reach (a screen like `battles`) or a facet it
+  does not answer is refused with the reason.
+- Each responder tick starts the due entries, at most 2, on a side thread (never while the last
+  batch runs), so a slow or absent channel never holds the tick. The cadence is counted in game
+  hours from game.log's newest stamp.
+- Answers, each with its as-of, go to `views/watch.md` in the tree. Each run logs a line to the
+  responder output: `watch <id> (<subject>): live in 0.27 s, as of game hour ...`, or `not live`
+  with the reason; a look that did not run live is tried again 6 game hours later.
+- Budget per country and game day, checked on add: at most 24 posts and about 3,000 log lines
+  (estimate per post: a state about 3 lines plus 1 per state, a country 8, the front 60, the map
+  1,085). At most 16 entries.
 
 ## Direct reads of engine state (designed, not built)
 
@@ -224,5 +238,8 @@ on:
    `python -m pytest tests/live/test_496_sight_probe.py -s`. Pass: both tests pass (the state answer
    within 5 s and agreeing with the owner sweep of the same moment, a country answer, no error.log
    line naming `llm_bridge_sight` or a `var:llmb_mb_a` scope).
-3. Say "hessen's gone" is false: ask "is hessen lost?" while GER holds it. Pass: the reply says it
+3. Watch list: in a plan turn GER may call `watch`; or add one by hand through the planner. Pass:
+   the responder output shows `watch front (front): live in ...` within a game day of the session
+   starting, and `views/watch.md` in GER's tree has the front with a live as-of.
+4. Say "hessen's gone" is false: ask "is hessen lost?" while GER holds it. Pass: the reply says it
    is held, and if a draft said otherwise the output shows `sent back (looked: ..., 1 contradicted)`.
