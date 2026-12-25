@@ -43,7 +43,7 @@ class ProcessListError(RuntimeError):
 
 
 def _linux_boot_time(proc: Path) -> float:
-    for line in (proc / "stat").read_text(encoding="ascii", errors="replace").splitlines():
+    for line in _read(proc / "stat").splitlines():
         if line.startswith("btime "):
             return float(line.split()[1])
     raise ProcessListError(f"{proc / 'stat'} has no btime line")
@@ -64,7 +64,7 @@ def _linux_names(folder: Path) -> set[str]:
     except OSError:
         pass
     try:
-        names.add((folder / "comm").read_text(encoding="utf-8", errors="replace").strip())
+        names.add(_read(folder / "comm").strip())
     except OSError:
         pass
     return names
@@ -87,7 +87,7 @@ def linux_games(image: str = "hoi4", proc: Path = Path("/proc"),
         if not (_linux_names(folder) & wanted):
             continue
         try:
-            stat = (folder / "stat").read_text(encoding="utf-8", errors="replace")
+            stat = _read(folder / "stat")
             # The name (field 2) is in brackets and may hold spaces: count from the last ")".
             fields = stat[stat.rindex(")") + 2:].split()
             if fields[0] == "Z":
@@ -169,6 +169,14 @@ def kill_game(pid: int) -> None:
         os.kill(pid, signal.SIGKILL)
     except OSError:
         pass
+
+
+def _read(path: Path) -> str:
+    """A /proc file's text. Through ``open``, not ``Path.read_text``: the process list is also
+    polled from a background thread (session_pids), and a test that counts ``Path.read_text``
+    calls must not see /proc reads among them (#512)."""
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
 
 
 # --- starting the game ---------------------------------------------------------------------------
