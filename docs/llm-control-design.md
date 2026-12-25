@@ -105,9 +105,12 @@ Highest value first, each gated behind its own area flag (opt-in; the AI keeps t
 1. **Command map + running-image probe** — *built* (this PR): `cmdmap.py`, `hoi4_command_map.py`,
    `cmdprobe.py`, `test_474`. Nothing can be posted faithfully until the post function and every
    class's layout are pinned and re-checked against the running image; this is that, read-only.
-2. **The command DLL skeleton** — *designed*: injection, signature gate, pipe, log ack, the session
-   post call with one zero-argument command (the safest: `CPauseGame`, a toggle a player has). This
-   is the live-fire test of the whole route before any argument marshalling.
+2. **The command DLL skeleton** — *built (compiles), live-unverified* (#479): `mod/command_dll/`
+   (the DLL, the `build.py` that compiles it with llvm-mingw, `gen_signatures.py` that reads the
+   recipe from the executable), `src/hoi4_harness/cmdchannel.py` (inject, pipe, ack, the ready
+   gate), and `cmdmap.post_recipe` (the generic-post function, the command-sink singleton + vtable
+   offset, operator new, and each command's constructor + candidate size). The runtime — the
+   Present hook, the command construction, the acks — is proven only by rig probes P2/P3.
 3. **Battle plans and army/division orders** — *designed*: the `COrder*` and `CMove*` family.
 4. **Exact timing and game speed** — *designed*: `CSetGameSpeedCommand`, and timing as "post at this
    tick".
