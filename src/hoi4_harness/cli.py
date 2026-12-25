@@ -619,9 +619,17 @@ def cmd_bench(args: argparse.Namespace) -> int:
     # #586: each scenario relaunched the game and loaded its save by click (GameRestarter.load),
     # which is gone with the rest of the menu walks: an agent does not click (docs/no-input.md).
     print("bench: the game is no longer relaunched and loaded by click (an agent does not click, "
-          "#568); nothing run. Load each save with `play-ai --continue-save SAVE` and see "
-          "docs/no-input.md")
+          "#568), and the campaign route it drove needs input on a real game; nothing run. The "
+          "runnable benchmark is `hoi4-harness bench-live` (#572, docs/benchmark.md): play-ai "
+          "--continue-save loads each save, the command DLL runs the clock")
     return 2
+
+
+def cmd_bench_live(args: argparse.Namespace) -> int:
+    """``bench-live``: the LLM against the plain game AI over seeds, with no input (#572)."""
+    from . import bench_live
+
+    return bench_live.main(args.rest)
 
 
 def cmd_night(args: argparse.Namespace) -> int:
@@ -1527,7 +1535,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    clock_hold=args.clock_hold,
                                    command_route=getattr(args, "command_route", None),
                                    continue_save=getattr(args, "continue_save", None),
-                                   role_models=role_models)
+                                   role_models=role_models,
+                                   arm=getattr(args, "arm", None) or "llm")
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -3364,6 +3373,10 @@ def build_parser() -> argparse.ArgumentParser:
                               "production, prototypes = llm (the default for all five) or game_ai, "
                               "e.g. --decide events=game_ai,production=game_ai, or all=game_ai "
                               "(docs/llm-decisions.md; default from HOI4_DECISIONS)")
+    play_ai.add_argument("--arm", choices=("llm", "plain", "reflex"), default="llm",
+                         help="who plays the AI countries, for the benchmark (#572, docs/benchmark.md): "
+                              "llm (the default), plain (no model, no plan: the game's own AI) or "
+                              "reflex (an empty plan, the mod's reflexes, no model)")
     play_ai.add_argument("--vanilla", action="store_true",
                          help="play vanilla plus the AI mod instead of your own playset (your mods "
                               "come back afterwards); by default your mods load, the AI mod last")
@@ -3555,6 +3568,14 @@ def build_parser() -> argparse.ArgumentParser:
     bn.add_argument("--game-dir", dest="game_dir", metavar="PATH")
     bn.add_argument("--report", action="store_true", help="print the table of results and stop")
     bn.set_defaults(func=cmd_bench)
+
+    bl = sub.add_parser(
+        "bench-live", add_help=False,
+        help="the live benchmark (#572): scenarios x arms (llm, plain, reflex) x seeds, loaded by "
+             "play-ai --continue-save, clock through the command DLL, no input: plan, run, report "
+             "(docs/benchmark.md)")
+    bl.add_argument("rest", nargs=argparse.REMAINDER)
+    bl.set_defaults(func=cmd_bench_live)
 
     nt = sub.add_parser(
         "night", help="keep a campaign going unattended: resume after every recoverable stop, "
