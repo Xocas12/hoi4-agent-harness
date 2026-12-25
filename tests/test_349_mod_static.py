@@ -86,12 +86,20 @@ def test_349_the_largest_per_country_file_is_within_the_budget(installed, tmp_pa
     sizes = json.loads((installed.mod / mb_ops.SIZES_FILE).read_text(encoding="utf-8"))
     assert sizes["GER"] == sum(len(t.encode("utf-8")) for rel, t in installed.files.items()
                                if rel != mb_ops.DISPATCH_TAGS_FILE)
-    for tag in SIZE_TAGS[1:]:
-        mod = tmp_path_factory.mktemp(f"mod_{tag}")
-        channel = baked.offline_channel(INSTALL, tag)
-        baked.use_channel(tag, channel)
-        mb_ops.install_live(mod, [tag], channel, plan=PLAN, person="GER", first=["GER"])
-        sizes[tag] = json.loads((mod / mb_ops.SIZES_FILE).read_text(encoding="utf-8"))[tag]
+    from hoi4_harness import steer_patch
+
+    bound = dict(steer_patch._BOUND)                  # as the fixture: steer_patch off (#439)
+    try:
+        for tag in SIZE_TAGS[1:]:
+            steer_patch._BOUND.pop("installed", None)
+            mod = tmp_path_factory.mktemp(f"mod_{tag}")
+            channel = baked.offline_channel(INSTALL, tag)
+            baked.use_channel(tag, channel)
+            mb_ops.install_live(mod, [tag], channel, plan=PLAN, person="GER", first=["GER"])
+            sizes[tag] = json.loads((mod / mb_ops.SIZES_FILE).read_text(encoding="utf-8"))[tag]
+    finally:
+        steer_patch._BOUND.clear()
+        steer_patch._BOUND.update(bound)
     for tag in SIZE_TAGS[1:]:
         baked._CHANNELS.pop(tag, None)          # leave the compiler registry as the fixture had it
     baked.use_channel("GER", installed.channel)
