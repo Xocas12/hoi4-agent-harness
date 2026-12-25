@@ -15,6 +15,8 @@
  * the rig probes P2/P3; this file is built offline and its compile is all that is checked here.
  */
 #include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
 #include <stdint.h>
 #include <stdio.h>
 #include "signatures.h"
@@ -75,19 +77,58 @@ static void post_command(const recipe_t *r) {
 }
 
 /* --- the pipe, drained on the render thread via a vtable hook of IDXGISwapChain::Present -------- */
-/* The hook install (a dummy swapchain to read Present's vtable slot, then swap it) and the drain
- * are written for the rig run; kept compact here and gated by g_ready. P2 confirms no console
- * appears and the acks land. */
+/* We swap one slot of the swapchain's vtable (index 8, Present) for our own, saving the original.
+ * Running from the game's own Present means the command is posted on the render thread, which is the
+ * thread the command queue is served on, and nothing extra is drawn. No inline patching, no
+ * trampoline: a vtable swap the Steam overlay does the same way. */
 
 static HANDLE g_pipe = INVALID_HANDLE_VALUE;
+typedef HRESULT (STDMETHODCALLTYPE *present_t)(IDXGISwapChain *, UINT, UINT);
+static present_t g_present_orig;
 
 static void drain_pipe_once(void) {
-    if (!g_ready || g_pipe == INVALID_HANDLE_VALUE) return;
+    if (g_pipe == INVALID_HANDLE_VALUE) return;
     recipe_t r; DWORD got = 0;
     while (PeekNamedPipe(g_pipe, NULL, 0, NULL, &got, NULL) && got >= sizeof r) {
         if (!ReadFile(g_pipe, &r, sizeof r, &got, NULL) || got != sizeof r) break;
         if (r.argc <= 4) post_command(&r);        /* a malformed message is dropped, not posted */
     }
+}
+
+static HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain *swap, UINT sync, UINT flags) {
+    InterlockedExchange(&g_ready, 1);
+    drain_pipe_once();
+    return g_present_orig(swap, sync, flags);
+}
+
+/* Create a throwaway device and swapchain on a hidden window to read Present's address, then swap
+ * the vtable slot process-wide so the game's own swapchain calls us. Returns 0 on success. */
+static int install_present_hook(void) {
+    WNDCLASSEXA wc = {.cbSize = sizeof wc, .lpfnWndProc = DefWindowProcA, .hInstance = g_self,
+                      .lpszClassName = "llmb_cmd_wnd"};
+    RegisterClassExA(&wc);
+    HWND hwnd = CreateWindowA(wc.lpszClassName, "", WS_OVERLAPPEDWINDOW, 0, 0, 8, 8, NULL, NULL,
+                              g_self, NULL);
+    DXGI_SWAP_CHAIN_DESC sd = {0};
+    sd.BufferCount = 1;
+    sd.BufferDesc.Width = 8; sd.BufferDesc.Height = 8;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = hwnd; sd.SampleDesc.Count = 1; sd.Windowed = TRUE;
+    IDXGISwapChain *sc = NULL; ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0,
+                                               D3D11_SDK_VERSION, &sd, &sc, &dev, NULL, &ctx);
+    if (FAILED(hr) || !sc) { logf("D3D11CreateDeviceAndSwapChain failed: 0x%lx", hr);
+        if (hwnd) DestroyWindow(hwnd); return 1; }
+    void **vtbl = *(void ***)sc;            /* IDXGISwapChain::Present is vtable index 8 */
+    g_present_orig = (present_t)vtbl[8];
+    DWORD old;
+    VirtualProtect(&vtbl[8], sizeof(void *), PAGE_EXECUTE_READWRITE, &old);
+    vtbl[8] = (void *)present_hook;
+    VirtualProtect(&vtbl[8], sizeof(void *), old, &old);
+    sc->lpVtbl->Release(sc); ctx->lpVtbl->Release(ctx); dev->lpVtbl->Release(dev);
+    DestroyWindow(hwnd);
+    return 0;
 }
 
 static DWORD WINAPI init_thread(LPVOID unused) {
@@ -101,8 +142,7 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     char pipe[64]; snprintf(pipe, sizeof pipe, "\\\\.\\pipe\\llmb-cmd-%lu", GetCurrentProcessId());
     g_pipe = CreateNamedPipeA(pipe, PIPE_ACCESS_INBOUND, PIPE_TYPE_MESSAGE | PIPE_WAIT, 1,
                               0, 65536, 0, NULL);
-    /* install_present_hook() goes here (rig); it sets g_ready once the hook calls drain_pipe_once */
-    (void)drain_pipe_once;
+    if (install_present_hook()) { logf("could not install the present hook; doing nothing"); return 0; }
     logf("llmb_cmd ready: signatures matched, pipe %s", pipe);
     return 0;
 }

@@ -42,7 +42,7 @@ def main(argv: list[str]) -> int:
     dll = a.out / "llmb_cmd.dll"
     cmd = [cc, "--target=x86_64-w64-windows-gnu", "-O2", "-shared", "-municode",
            "-I", str(a.out), str(HERE / "llmb_cmd.c"),
-           "-o", str(dll), "-static-libgcc", "-lkernel32", "-luser32"]
+           "-o", str(dll), "-static-libgcc", "-lkernel32", "-luser32", "-ld3d11", "-ldxgi"]
     print(" ".join(cmd))
     r = subprocess.run(cmd)
     if r.returncode == 0:
