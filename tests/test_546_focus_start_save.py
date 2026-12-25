@@ -194,3 +194,48 @@ def test_546_play_ai_gives_the_desk_the_start_save_of_its_user_folder(tmp_path, 
                          [], None, lambda s: None, user=user)
     state = got["focus_state"]
     assert isinstance(state, decisions.GameFocus) and state.save_dir == user / "save games"
+
+
+def test_546_after_the_wait_ran_out_the_next_questions_are_asked_at_once(tmp_path):
+    desk, asked, delivered = desk_for(tmp_path, [{"focus": TREATY}, {"focus": SWEDEN}], lambda: None)
+    desk.feed([line("1939-08-16", "state|tag=GER")])
+    desk.begin()
+    desk.feed([line("1939-09-17", "state|tag=GER")])
+    desk.step()
+    assert picks(delivered) == [TREATY]
+    # the pick starts: the LLM's pick, followed, not "already running" (no picture, not synced)
+    desk.feed([line("1939-09-18", "focus|tag=GER|id=" + TREATY)])
+    started = [r for r in rows(tmp_path) if r.get("focus") == TREATY and "started" in r["what"]]
+    assert started and started[0]["followed"] is True and desk.pick is None
+    assert desk.pending() == ["focus"]                # asked again at once, not after 31 more days
+    desk.step()
+    assert picks(delivered) == [TREATY, SWEDEN]
+    waits = [r for r in rows(tmp_path) if r["what"].startswith("question waits")]
+    assert len(waits) == 1
+
+
+def test_546_after_a_load_the_left_timelines_save_is_not_the_picture(tmp_path):
+    folder = save_dir(tmp_path)
+    loaded = ["1939-08-16"]
+    watch = [([RUNNING], SWEDEN)]       # the left timeline's save, as the watch holds it after the load
+    state = decisions.GameFocus("GER", lambda: watch[0], folder, lambda: loaded[0])
+    desk, asked, delivered = desk_for(tmp_path, [{"focus": RHINE}, {"focus": TREATY}], state)
+    desk.feed([line("1939-12-01", "focus|tag=GER|id=" + SWEDEN)])
+    loaded[0] = "1939-08-16"
+    desk.feed([line("1939-08-16", "focus|tag=GER|id=" + RUNNING)])    # the date went back: a load
+    assert state() is not None and RHINE in state()[0]                 # the start save, not the watch
+    desk.step()
+    assert f"- {RHINE}" not in asked[-1]
+    desk.step()
+    assert RHINE not in picks(delivered)
+    watch[0] = ([RHINE, RUNNING], TREATY)               # the watch reads a save of the new timeline
+    assert state() == ([RHINE, RUNNING], TREATY)
+
+
+def test_546_a_start_save_not_found_is_looked_for_again(tmp_path):
+    folder = tmp_path / "save games"
+    folder.mkdir()
+    state = decisions.GameFocus("GER", None, folder, lambda: "1939-08-16")
+    assert state() is None
+    shutil.copy(START, folder / "late.hoi4")          # written after the first look
+    assert RHINE in state()[0]

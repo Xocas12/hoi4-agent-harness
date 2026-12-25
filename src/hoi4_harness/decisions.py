@@ -430,13 +430,19 @@ class GameFocus:
         self.tag = tag.upper()
         self.watch, self.save_dir, self.loaded = watch, Path(save_dir) if save_dir else None, loaded
         self._log = log or (lambda message: None)
-        self._start: tuple[str, tuple | None] | None = None      # (loaded day, picture)
+        self._start: tuple[str, tuple] | None = None      # (loaded day, picture)
+        #: the watch's picture when a save was loaded (``reloaded``): not taken until it changes
+        self._stale: tuple | None = None
         #: the save the picture before the first save of this game came from (a name), or why none
         self.source = ""
 
     def __call__(self) -> tuple[list[str], str | None] | None:
         got = self.watch() if self.watch is not None else None
+        if got is not None and self._stale is not None and \
+                (list(got[0] or []), got[1] or None) == self._stale:
+            got = None                      # still the save of the timeline that was left
         if got is not None:
+            self._stale = None
             self.source = "the newest save of this game"
             return list(got[0] or []), got[1] or None
         day = self.loaded() if self.loaded is not None else None
@@ -444,8 +450,18 @@ class GameFocus:
             self.source = "no save of this game read and the game not loaded yet"
             return None
         if self._start is None or self._start[0] != day:
-            self._start = (day, self._find(day))
+            found = self._find(day)
+            if found is None:
+                return None                 # looked for again next time: a save may be mid-write
+            self._start = (day, found)
         return self._start[1]
+
+    def reloaded(self) -> None:
+        """A save was loaded (the log's date went back): the watch's picture is of the timeline
+        that was left until it reads another save, and the start save is looked for again."""
+        got = self.watch() if self.watch is not None else None
+        self._stale = (list(got[0] or []), got[1] or None) if got is not None else None
+        self._start = None
 
     def _find(self, day: str) -> tuple | None:
         from .adapters.savegame import save_date, save_files
@@ -530,6 +546,8 @@ class Desk:
         #: why the focus question waits for a picture of this game's focuses, and since when (#546)
         self.focus_waiting: str | None = None
         self.focus_waiting_day = ""
+        #: the wait ran out on this timeline: later questions are asked with what is known
+        self.focus_unknown_ok = False
         self._tail: LogTail | None = None
         self.seen_done: list[str] = []
         # events
@@ -619,7 +637,12 @@ class Desk:
         self.synced = False
         self.released, self.focus_failures = False, 0
         self.focus_waiting, self.focus_waiting_day = None, ""
+        self.focus_unknown_ok = False
         self.seen_done.clear()
+        # the watch still holds the left timeline's save: not this timeline's picture (#546)
+        reloaded = getattr(self.focus_state_fn, "reloaded", None)
+        if reloaded is not None:
+            reloaded()
         self.answers.clear()
         self.every_time.clear()
         self.asked_events.clear()
@@ -664,7 +687,7 @@ class Desk:
         if fid == self.current:
             self.synced = True
             return
-        if not self.synced and self.current is None:
+        if not self.synced and self.current is None and fid != self.pick:
             # the first focus line of a run started mid-game: it was running before the desk
             # (no save read yet), not a choice against the pick; the pick may have been made
             # without knowing what is done, so it is asked again
@@ -719,16 +742,18 @@ class Desk:
             # #546: what is completed in this game is not known yet (no save of it read, the save
             # it was started from not found): a focus the game finished long ago would be offered,
             # picked and held for a month. The slot stays held (no pick) until it is known.
-            if self.focus_waiting is None:
+            if self.focus_waiting is None and not self.focus_unknown_ok:
                 self.focus_waiting, self.focus_waiting_day = reason, self.date
                 why = getattr(self.focus_state_fn, "source", "") or "no save of this game read yet"
                 self.record("focus", "question waits for this game's completed focuses", why=why)
                 return
             if not self.focus_waiting_day and self.date:
                 self.focus_waiting_day = self.date          # counted from the first dated line
-            if days_between(self.focus_waiting_day or self.date, self.date) < FOCUS_PICTURE_DAYS \
-                    or not self.date:
+            if not self.focus_unknown_ok and (
+                    not self.date
+                    or days_between(self.focus_waiting_day or self.date, self.date) < FOCUS_PICTURE_DAYS):
                 return
+            self.focus_unknown_ok = True
             reason = (f"{reason}; no save of this game was read in {FOCUS_PICTURE_DAYS} days, so the "
                       "completed focuses are not known: the game will not start one already done")
         resumed = self.focus_waiting is not None
