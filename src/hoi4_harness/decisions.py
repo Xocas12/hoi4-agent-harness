@@ -98,8 +98,9 @@ class DecisionError(ValueError):
 # * ``mod``: today's route, the mailbox ops and the patched weights (pick gate, event_steer,
 #   ai_strategy). Works without anything injected, so it is the route on Linux and macOS too.
 # * ``command``: the command DLL (#479, docs/llm-control-design.md) posting the command object
-#   the UI posts for the same choice. Not built yet; COMMAND_CLASSES says which class each kind
-#   would post, from the 1.20.2.1 command map (scripts/hoi4_command_map.py).
+#   the UI posts for the same choice. Built for production (prodcmd.ProductionRoute, #502:
+#   ``--command-route production``); COMMAND_CLASSES says which class each other kind would
+#   post, from the 1.20.2.1 command map (scripts/hoi4_command_map.py).
 MOD_ROUTE, COMMAND_ROUTE = "mod", "command"
 ROUTES = (MOD_ROUTE, COMMAND_ROUTE)
 COMMAND_CLASSES: dict[str, tuple[str, ...]] = {
@@ -762,6 +763,14 @@ class Desk:
 
     def month(self) -> None:
         """A new save (monthly): the standing answers are asked again."""
+        for route in {id(r): r for r in self.routes.values()}.values():
+            retry = getattr(route, "retry", None)       # a command route's orders that had to wait
+            if retry is not None:
+                try:
+                    for what in retry():
+                        self.record("production", "carried late", text=what)
+                except Exception as exc:  # noqa: BLE001
+                    self._log(f"decisions {self.tag}: retry: {type(exc).__name__}: {exc}")
         if self.on("diplomacy"):
             self._ask_diplomacy()
         if self.on("production"):

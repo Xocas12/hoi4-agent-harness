@@ -944,7 +944,7 @@ def say_line(line: str, stream=None) -> None:
         stream.flush()
 
 def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tree_dir, game_log,
-                     llm_tags, person, say):
+                     llm_tags, person, say, user=None):
     """The decision desk (decisions.py, #477): the five kinds set to llm are asked of the LLM at
     their decision points and delivered live. None when every kind is game_ai, or without the
     live channel (then the game's AI makes those choices, under the plan's steering)."""
@@ -985,7 +985,9 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
 
     desk = decisions.Desk(tag, settings, ask=ask, deliver=delivery.deliver,
                           index=getattr(channel, "index", None), look=look, focus_state=focus_state,
-                          context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""])
+                          context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
+                          routes=_command_routes(args, tag, delivery, getattr(channel, "index", None),
+                                                 run_dir, user, say))
     return desk.start(decisions.LogTail(game_log))
 
 
@@ -1083,7 +1085,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     if talk != "normal":
         say(f"talk: {talk}")
     desk = _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tree_dir,
-                            game_log, llm_tags, person, say)
+                            game_log, llm_tags, person, say, user=user)
     if desk is not None:
         desk.clock_hold = held.desk(responder.mark)
     responder.start_perception()
@@ -1172,16 +1174,30 @@ def _clock_parts(args, tag: str, person: str | None, run_dir: Path, user: Path |
     """``(clock, folder, link)`` for a responder: the game clock through the command DLL (#481).
     None when this session has no command DLL. The clock refuses by itself when a person owns it."""
     from . import clock as game_clock
-    from . import cmdchannel
 
-    dll = getattr(args, "command_dll", None) or os.environ.get(cmdchannel.ENV)
-    if not dll or dll == "build" or not Path(dll).is_file():
+    link = _command_link(args, run_dir, user, say)
+    if link is None:
         return None
     try:
         owner = game_clock.owner_for(person, getattr(args, "clock", None))
     except ValueError as exc:
         say(f"clock: {exc}; the clock is left alone")
         return None
+    return (game_clock.Clock(link.channel, owner, game=lambda: link.pid),
+            link.pid_files[0].parent / "clock", link)
+
+
+def _command_link(args, run_dir: Path, user: Path | None, say):
+    """The responder's one cmdchannel.Link into the session's game (the clock and the command
+    routes share it), or None when this session has no command DLL."""
+    from . import cmdchannel
+
+    dll = getattr(args, "command_dll", None) or os.environ.get(cmdchannel.ENV)
+    if not dll or dll == "build" or not Path(dll).is_file():
+        return None
+    made = getattr(args, "_command_link", None)
+    if made is not None and made.dll == Path(dll):
+        return made
     pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
     live_save = getattr(args, "live_save", None)
 
@@ -1193,9 +1209,49 @@ def _clock_parts(args, tag: str, person: str | None, run_dir: Path, user: Path |
         saves = sorted((Path(user) / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
         return saves[-1] if saves else None
 
-    link = cmdchannel.Link(pid_files, save, Path(dll), log=say)
-    return (game_clock.Clock(link.channel, owner, game=lambda: link.pid),
-            pid_files[0].parent / "clock", link)
+    args._command_link = cmdchannel.Link(pid_files, save, Path(dll), log=say)
+    return args._command_link
+
+
+def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path | None, say) -> dict:
+    """The decision desk's routes (decisions.routes_for): the command route for the kinds
+    ``--command-route`` names, when this session has the command DLL; the mod route otherwise.
+    Production is the one kind built (#502): prodcmd.ProductionRoute, which itself stays on the
+    mod route whenever the DLL is not in the game or a layout is not confirmed."""
+    from . import decisions, prodcmd
+
+    asked = [k.strip() for k in (getattr(args, "command_route", None) or "").split(",") if k.strip()]
+    if not asked:
+        return decisions.routes_for(delivery.deliver)
+    built = [k for k in asked if k == "production"]
+    for kind in sorted(set(asked) - set(built)):
+        say(f"--command-route: {kind} has no command route; it stays on the mod route")
+    link = _command_link(args, run_dir, user, say) if built else None
+    if built and (link is None or user is None):
+        say("--command-route: no command DLL in this session (--command-dll); production stays "
+            "on the mod route")
+        return decisions.routes_for(delivery.deliver)
+    if not built:
+        return decisions.routes_for(delivery.deliver)
+    game_dir = Path(args.game_dir)
+
+    def indexes() -> dict[str, int]:
+        # Read when a line is to be opened, and refused when the playset cannot be read: the
+        # engine takes a new line for whatever country the index names.
+        from .playset_files import enabled_mod_dirs
+
+        try:
+            mods = [f for f in enabled_mod_dirs(user)[1] if f.is_dir()]
+        except Exception as exc:  # noqa: BLE001
+            raise prodcmd.NotNow(f"the playset could not be read ({type(exc).__name__}: {exc})") from exc
+        return prodcmd.tag_indexes(game_dir, mods)
+
+    route = prodcmd.ProductionRoute(
+        tag, delivery.deliver, link.channel, Path(user) / "save games" / "autosave.hoi4", index,
+        indexes, log=say)
+    say("decisions: production goes through the command route (the lines are edited; the mod's "
+        "minimum is set as well)")
+    return decisions.routes_for(delivery.deliver, route, built)
 
 
 def cmd_play_ai(args: argparse.Namespace) -> int:
@@ -1294,7 +1350,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    talk=getattr(args, "talk", None) or "normal",
                                    vanilla=bool(getattr(args, "vanilla", False)),
                                    decide=decide, clock_owner=owner, command_dll=command_dll,
-                                   clock_hold=args.clock_hold)
+                                   clock_hold=args.clock_hold,
+                                   command_route=getattr(args, "command_route", None))
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -3036,6 +3093,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "route, docs/llm-control-design.md): PATH to a built one, or no value "
                           "to build it for the installed game (needs clang). Default: "
                           "$HOI4_COMMAND_DLL, else off")
+    play_ai.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
+                     help="the decision kinds carried out through the command DLL instead of the "
+                          "mod alone (docs/llm-decisions.md). Built: production (#502). Needs "
+                          "--command-dll; without it the kind stays on the mod route")
     play_ai.add_argument("--decide", default=None, metavar="KIND=WHO,...",
                          help="who makes each choice for the AI countries: focus, events, diplomacy, "
                               "production, prototypes = llm (the default for all five) or game_ai, "
@@ -3129,6 +3190,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "route, docs/llm-control-design.md): PATH to a built one, or no value "
                           "to build it for the installed game (needs clang). Default: "
                           "$HOI4_COMMAND_DLL, else off")
+    baked.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
+                     help="the decision kinds carried out through the command DLL instead of the "
+                          "mod alone (docs/llm-decisions.md). Built: production (#502). Needs "
+                          "--command-dll; without it the kind stays on the mod route")
     baked.add_argument("--pid-file", dest="pid_files", action="append", default=[],
                        help="pids.json naming the game this run started (the live channel attaches "
                             "only to it; repeatable)")
