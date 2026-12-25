@@ -413,7 +413,13 @@ def run(run_dir: Path, *, factory=None, model: str = "sonnet", cap_s: float = CA
     # so it is written even when no country's call answered.
     from .prod_ledger import section_for
 
-    sections = [s for s in (section_for(run_dir, tag) for tag in session_tags(run_dir)) if s]
+    sections = []
+    for tag in session_tags(run_dir):
+        try:
+            sections.append(section_for(run_dir, tag))
+        except Exception as exc:  # noqa: BLE001 - the model's debrief is kept whatever the ledger does
+            out(f"No production section for {tag}: {type(exc).__name__}: {exc}")
+    sections = [s for s in sections if s]
     if not written and not sections:
         return None
     body = ["# Debrief" + (f": {person} vs " if person else ": ")

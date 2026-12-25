@@ -64,6 +64,10 @@ SAVE_POLL_S = 60.0
 RELOAD_DAYS = 1
 #: Notes kept per order (route reports, carried late, waits).
 NOTES_KEPT = 4
+#: How far an op 21 ack may be from the post it answers, in game days: before it (row dates come
+#: from the timeline, which trailed the game by up to 69 days in rehearsal 8, #493) and after it.
+ACK_BEFORE = 75
+ACK_AFTER = 120
 #: The mod's live production target op (baked live channel, op 21: family index, factories).
 TARGET_OP = "21"
 
@@ -90,6 +94,7 @@ ALIASES = {
     "jet_fighter_equipment": "fighter", "scout_plane_equipment": "scout_plane",
     # ships: the hulls a role target covers
     "convoy": "convoy", "ship_hull_submarine": "submarine", "ship_hull_light": "screen_ship",
+    "ship_hull_heavy": "capital_ship", "ship_hull_carrier": "carrier",
     "destroyer": "screen_ship", "destroyers": "screen_ship", "screens": "screen_ship",
     "battleship": "capital_ship", "battleships": "capital_ship", "capital_ships": "capital_ship",
     "fighters": "fighter", "close_air_support": "cas", "naval_bombers": "naval_bomber",
@@ -288,7 +293,7 @@ class Ledger:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        if raw.get("tag", self.tag) != self.tag:
+        if not isinstance(raw, dict) or raw.get("tag", self.tag) != self.tag:
             return
         self.date = str(raw.get("date") or "")
         self.months = dict(raw.get("months") or {})
@@ -400,6 +405,7 @@ class Ledger:
         if key in self.months and self.months[key].get("date", "") > day:
             del self.months[key]
         self.stock = {k: v for k, v in self.stock.items() if v.get("date", "") <= day}
+        self.alerted = {k: v for k, v in self.alerted.items() if v <= day}
         self.res = {k: v for k, v in self.res.items() if v.get("date", "") <= day}
         self._save_key = None
 
@@ -480,7 +486,7 @@ class Ledger:
                 if row.get("kind") == "production":
                     desk.append(row)
             self.stamps.sort()
-            if len(self.stamps) > 4000:
+            if self.persist and len(self.stamps) > 4000:     # a rebuild keeps every one
                 self.stamps = self.stamps[-2000:]
             n = 0
             for row in self._tail("deliver.jsonl"):
@@ -499,7 +505,9 @@ class Ledger:
         if not self.stamps:
             return self.date
         i = bisect.bisect_right(self.stamps, (ts, "\uffff")) - 1
-        return self.stamps[max(i, 0)][1] or self.date
+        if i < 0:
+            return ""                       # older than every stamp: not known
+        return self.stamps[i][1] or self.date
 
     def _find(self, pred) -> dict | None:
         for order in self.orders:
@@ -529,9 +537,11 @@ class Ledger:
         same = json.dumps(args, sort_keys=True)
         found = self._find(lambda o: item and o.get("item") == item) if item else None
         if channel in ("live", "plan") and found is None:
-            # the closing row has no item: the oldest still open order with the same arguments
-            found = self._find(lambda o: o.get("channel") in ("queued", "dequeued")
-                               and o.get("_key") == same)
+            # the closing row has no item: the order dequeued last with the same arguments (the
+            # one just posted), else the oldest still queued one
+            dequeued = [o for o in self.orders if o.get("channel") == "dequeued" and o.get("_key") == same]
+            found = dequeued[-1] if dequeued else self._find(
+                lambda o: o.get("channel") == "queued" and o.get("_key") == same)
         if found is None:
             found = self._new(row, args)
             found["_key"] = same
@@ -539,6 +549,7 @@ class Ledger:
             found["rule"], found["source"] = row["rule"], f"plan rule {row['rule']}"
         if channel == "dequeued" and str(row.get("op")) == TARGET_OP and row.get("args"):
             found["args"] = [str(int(_num(a))) for a in list(row["args"])[:2]]
+            found["posted"] = self._date_at(row.get("ts")) or found.get("sent") or ""
             self._pair(found)
         if row.get("why"):
             found["why"] = str(row["why"])
@@ -548,19 +559,41 @@ class Ledger:
             found["channel"] = channel
         return 1
 
+    @staticmethod
+    def _gap(order: dict, ack: dict) -> int | None:
+        """Days from the order's post to the ack when the ack can be its own, else None: no more
+        than ACK_BEFORE days before the post (the dates rows get from the timeline trail the game,
+        #493) and ACK_AFTER after it. An order whose post date is not known takes any."""
+        posted = order.get("posted") or order.get("sent") or ""
+        if not posted:
+            return 0
+        gap = days(posted, ack["date"])
+        if gap is None or gap < -ACK_BEFORE or gap > ACK_AFTER:
+            return None
+        return gap
+
     def _ack(self, ack: dict) -> None:
+        best = None
         for order in self.orders:
             if order.get("args") == [ack["a0"], ack["a1"]] and order.get("ack") is None:
-                order["ack"], order["ack_ok"] = ack["date"], ack["ok"]
-                return
-        self.acks.append(ack)
+                gap = self._gap(order, ack)
+                if gap is not None and (best is None or abs(gap) < best[0]):
+                    best = (abs(gap), order)
+        if best is not None:
+            best[1]["ack"], best[1]["ack_ok"] = ack["date"], ack["ok"]
+            return
+        self.acks = [a for a in self.acks if (days(a["date"], ack["date"]) or 0) <= ACK_AFTER] + [ack]
 
     def _pair(self, order: dict) -> None:
+        best = None
         for n, ack in enumerate(self.acks):
             if [ack["a0"], ack["a1"]] == order["args"]:
-                order["ack"], order["ack_ok"] = ack["date"], ack["ok"]
-                del self.acks[n]
-                return
+                gap = self._gap(order, ack)
+                if gap is not None and (best is None or abs(gap) < best[0]):
+                    best = (abs(gap), n)
+        if best is not None:
+            ack = self.acks.pop(best[1])
+            order["ack"], order["ack_ok"] = ack["date"], ack["ok"]
 
     def _desk_row(self, row: dict) -> int:
         """The decision desk's production rows: who gave the order, and what the command route
@@ -612,6 +645,10 @@ class Ledger:
         snap = lines_from(industry)
         with self.lock:
             month = self.months.setdefault(day[:7], {"date": day})
+            if (month.get("save") or {}).get("date", "") > day:
+                return []                   # an older save of the month (the one a load came from)
+            if self.date and (days(day, self.date) or 0) < -45:
+                return []                   # a save of a timeline the log has left (a reload since)
             month["save"] = {"date": day, **snap}
             out = self._order_alerts(day)
             self.save()
@@ -673,10 +710,12 @@ class Ledger:
                 self._log(f"production ledger {self.tag}: {type(exc).__name__}: {exc}")
         if self.tree_dir is not None and self._dirty:
             try:
-                self.write_page()
-                self._dirty = False
-            except OSError:
-                pass
+                with self.lock:
+                    self._dirty = False     # a save read finishing meanwhile marks it again
+                    self.write_page()
+            except Exception as exc:  # noqa: BLE001 - the page must never stop the tick
+                self._dirty = True
+                self._log(f"production ledger {self.tag}: page: {type(exc).__name__}: {exc}")
         return out
 
     # --- verdicts ---------------------------------------------------------------------------------
@@ -711,15 +750,16 @@ class Ledger:
         channel = order.get("channel")
         if not order.get("ack"):
             if channel == "plan":
-                return {"verdict": "not met", "reason": "never reached the game: "
+                return {"verdict": "not delivered", "reason": "never reached the game: "
                         + (order.get("why") or "kept in the plan only")}
             if channel == "superseded":
-                return {"verdict": "not met", "reason": "replaced by a later order before it was sent"}
+                return {"verdict": "not delivered",
+                        "reason": "replaced by a later order before it was sent"}
             if channel == "refused":
-                return {"verdict": "not met", "reason": "refused: " + (order.get("why") or "?")}
+                return {"verdict": "not delivered", "reason": "refused: " + (order.get("why") or "?")}
             if channel in ("live",) and not order.get("args"):
                 return {"verdict": "not judged", "reason": "acked live, but no ack line was paired"}
-            return {"verdict": "not met", "reason": "sent, never acked by the game"}
+            return {"verdict": "not delivered", "reason": "sent, no ack from the game was seen"}
         if order.get("ack_ok") is False:
             return {"verdict": "not met",
                     "reason": f"the game's ack of {order['ack']} said it did not take it"}
@@ -754,15 +794,28 @@ class Ledger:
         why = f"{active} of {want} active on the {when} save"
         side = _side(fam)
         total = (s.get("totals") or {}).get(side) or {}
-        if requested >= want > active:
-            why += (f" (its lines ask for {requested}, but all the {side} lines ask for "
-                    f"{total.get('requested', '?')} and {total.get('active', '?')} factories run: "
-                    "lines higher in the list are filled first)")
+        row = (s.get("families") or {}).get(fam)
+        if row is None:
+            why += f" (no {side} line of this family in the save)"
+            hulls = [f for f in (s.get("families") or {}) if f in AMBIGUOUS_HULLS]
+            if fam in ("screen_ship", "capital_ship") and hulls:
+                why += (f"; {', '.join(sorted(hulls))} lines are not counted: a cruiser hull may be "
+                        "either role")
+        elif requested >= want > active:
+            # facts only: whether priority, lost factories or resources hold it back is not shown
+            why += (f" (its lines ask for {requested}; all the {side} lines ask for "
+                    f"{total.get('requested', '?')} and {total.get('active', '?')} factories run"
+                    + (f"; its best line is number {row['priority'] + 1} in the list"
+                       if row.get("priority") is not None else "") + ")")
         elif requested < want:
-            why += f" (the lines ask for only {requested})"
-        if (base is None and active > 0) or (base is not None and active > base):
-            return {"verdict": "partly", "seen": seen, "reason": why
-                    + (f", up from {base}" if base is not None else "")}
+            why += f" (its lines ask for only {requested})"
+        short = (row or {}).get("short") or {}
+        if short:
+            why += "; its lines are short of " + ", ".join(f"{r} by {v:g}" for r, v in sorted(short.items()))
+        if base is not None and active > base:
+            return {"verdict": "partly", "seen": seen, "reason": why + f", up from {base}"}
+        if base is None:
+            why += "; no save from before the order, so what it changed is not known"
         return {"verdict": "not met", "seen": seen, "reason": why
                 + (f", {base} before the order" if base is not None else "")}
 
@@ -947,7 +1000,7 @@ class Ledger:
                 out.append(f"Monthly samples {keys[0]} to {keys[-1]}; saves read: "
                            + (", ".join(s["date"] for s in self._saves()) or "none") + ".")
             out += ["", "| family | stock (first, min, last) | fill (first, min, last) | "
-                        "empty while short | orders (met/partly/not met/not judged) |",
+                        "empty while short | orders (met/partly/not met/not judged/not delivered) |",
                     "|---|---|---|---|---|"]
             fams = {f for k in keys for f in samples[k]} | {o["family"] for o in orders}
             for fam in sorted(fams, key=lambda f: (-max([samples[k].get(f, {}).get("need", 0)
@@ -971,7 +1024,7 @@ class Ledger:
                 dry = "; ".join(a if a == b else f"{a} to {b}" for a, b in self.runs(fam)) or "-"
                 mine = [o for o in orders if o["family"] == fam]
                 tally = "/".join(str(sum(1 for o in mine if o["verdict"] == v))
-                                 for v in ("met", "partly", "not met", "not judged"))
+                                 for v in ("met", "partly", "not met", "not judged", "not delivered"))
                 out.append(f"| {label(fam)} | {stock} | {fill} | {dry} | {tally if mine else '-'} |")
             if orders:
                 out += ["", "Orders (date in effect, family, factories: verdict):"]
@@ -981,6 +1034,8 @@ class Ledger:
             return "\n".join(out) + "\n"
 
 
+#: Hulls built for more than one role: a cruiser is a screen or a capital ship by its modules.
+AMBIGUOUS_HULLS = frozenset({"ship_hull_cruiser"})
 NAVAL = frozenset({"convoy", "submarine", "screen_ship", "capital_ship", "carrier", "support_ship"})
 
 
@@ -1021,11 +1076,20 @@ def build(run: Path, tag: str, game_log: Path | None = None, saves: Iterable[Pat
                     led.feed(batch)
                     batch = []
             led.feed(batch)
-    for path in sorted(Path(p) for p in saves):
+    for path in sorted((Path(p) for p in saves), key=_save_day):
         led.observe_file(path)
     if tree_dir is not None:
         led.write_page()
     return led
+
+
+def _save_day(path: Path) -> str:
+    """A save's date from its header, for reading saves in game order."""
+    try:
+        with Path(path).open(encoding="utf-8", errors="replace") as handle:
+            return iso(re.search(r'date="?([\d.]+)', handle.read(4000)).group(1))
+    except (OSError, AttributeError):
+        return ""
 
 
 def section_for(run_dir: Path, tag: str) -> str:

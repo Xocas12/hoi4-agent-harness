@@ -2,7 +2,8 @@
 
 Fixtures:
 
-* ``fixtures/r8_prodledger``: rehearsal 8 (GER, 1939-08 to 1944-09). ``game_log.txt`` (from game.log) keeps GER's
+* ``fixtures/r8_prodledger``: rehearsal 8 (GER, 1939-08 to 1944-09). ``game_log.txt``, cut from game.log,
+  keeps GER's
   equip lines of four families (rifles, support, medium tanks, anti-air) on the first and last
   logged day of each month, the steel res line on those days, and every op 21 ack;
   ``deliver.jsonl`` is every production_target row of the session.
@@ -92,6 +93,12 @@ class FakeIndustry:
                 ("equipment_variant_index", [("id", ident)])]))
 
 
+def _see(led, industry):
+    """A save read once the log has reached its day (as in a game: the autosave is written then)."""
+    led.feed([_line(prod_ledger.iso(industry.date), "state|tag=GER")])
+    return led.observe(industry)
+
+
 def _save(date, rifles_active, rifles_asked=None, aa=(0, 0), short=None):
     asked = rifles_active if rifles_asked is None else rifles_asked
     return FakeIndustry(date, [("infantry_equipment_2", asked, rifles_active, 0, 10.0 * rifles_active, 0.5,
@@ -124,7 +131,7 @@ def test_570_each_order_has_its_route_and_the_game_date_of_its_ack(tmp_path):
     rifles, tanks = led.judge()
     assert rifles["ack"] == "1941-09-03" and rifles["channel"] == "live"
     assert rifles["source"] == "plan rule kit" and rifles["route"].startswith("mod order")
-    assert tanks["ack"] is None and tanks["verdict"] == "not met"
+    assert tanks["ack"] is None and tanks["verdict"] == "not delivered"
     assert "never reached the game" in tanks["reason"] and "prod.families" in tanks["reason"]
 
 
@@ -235,9 +242,9 @@ def _with_order(tmp_path, factories=20, ack="1941-09-03"):
 
 def test_570_met_when_a_save_after_the_ack_shows_the_factories_active(tmp_path):
     led = _with_order(tmp_path)
-    led.observe(_save("1941.9.1.1", 8))
-    led.observe(_save("1941.10.1.1", 12))
-    led.observe(_save("1941.11.1.1", 22))
+    _see(led, _save("1941.9.1.1", 8))
+    _see(led, _save("1941.10.1.1", 12))
+    _see(led, _save("1941.11.1.1", 22))
     (order,) = led.judge()
     assert order["verdict"] == "met" and order["took"] == 59 and order["took_min"] == 28
     assert "between 28 and 59 days after the ack" in order["reason"]
@@ -245,33 +252,34 @@ def test_570_met_when_a_save_after_the_ack_shows_the_factories_active(tmp_path):
 
 def test_570_partly_when_more_run_than_before_but_fewer_than_asked(tmp_path):
     led = _with_order(tmp_path)
-    led.observe(_save("1941.9.1.1", 8))
-    led.observe(_save("1941.10.1.1", 12, rifles_asked=20))
+    _see(led, _save("1941.9.1.1", 8))
+    _see(led, _save("1941.10.1.1", 12, rifles_asked=20))
     (order,) = led.judge()
     assert order["verdict"] == "partly" and order["seen"]["active"] == 12
-    assert "lines higher in the list are filled first" in order["reason"] and "up from 8" in order["reason"]
+    assert "its lines ask for 20; all the military lines ask for 20 and 12 factories run" in order["reason"]
+    assert "up from 8" in order["reason"]
 
 
 def test_570_not_met_when_nothing_moved_and_not_judged_without_a_save(tmp_path):
     led = _with_order(tmp_path)
     (order,) = led.judge()
     assert order["verdict"] == "not judged" and "no save was read" in order["reason"]
-    led.observe(_save("1941.9.1.1", 8))
-    led.observe(_save("1941.10.1.1", 8, rifles_asked=8))
+    _see(led, _save("1941.9.1.1", 8))
+    _see(led, _save("1941.10.1.1", 8, rifles_asked=8))
     (order,) = led.judge()
-    assert order["verdict"] == "not met" and "the lines ask for only 8" in order["reason"]
+    assert order["verdict"] == "not met" and "its lines ask for only 8" in order["reason"]
 
 
 def test_570_an_order_is_judged_only_until_the_next_order_on_its_family(tmp_path):
     _sent(tmp_path, 100.0, "a1", "infantry_equipment", 20, 30)
     _sent(tmp_path, 200.0, "a2", "infantry_equipment", 40, 30)
     led = Ledger("GER", tmp_path, clock=None)
-    led.feed([_ack("1941-09-03", 30, 20), _ack("1941-12-03", 30, 40)])
     led.read_orders()
-    led.observe(_save("1942.1.1.1", 25))
+    led.feed([_ack("1941-09-03", 30, 20), _ack("1941-12-03", 30, 40)])
+    _see(led, _save("1942.1.1.1", 25))
     first, second = led.judge()
     assert first["verdict"] == "not judged" and first["until"] == "1941-12-03"
-    assert second["verdict"] == "partly"
+    assert second["verdict"] == "not met" and second["seen"]["active"] == 25
 
 
 # --- the page and the debrief ---------------------------------------------------------------
@@ -279,7 +287,7 @@ def test_570_an_order_is_judged_only_until_the_next_order_on_its_family(tmp_path
 
 def test_570_the_page_is_short_and_has_families_orders_and_shortages(tmp_path):
     led = prod_ledger.build(R8, "GER", R8 / "game_log.txt", tree_dir=tmp_path)
-    led.observe(_save("1944.9.1.1", 0, rifles_asked=40, short={"steel": 6}))
+    _see(led, _save("1944.9.1.1", 0, rifles_asked=40, short={"steel": 6}))
     page = led.page()
     assert len(page.splitlines()) < 60
     for head in ("## Families", "## Your orders standing", "## Shortages",
@@ -337,7 +345,7 @@ def _month_lines(day_from, day_to, army, need):
 def test_570_no_threshold_set_no_production_alert(tmp_path):
     led = _with_order(tmp_path)
     found = led.feed(_month_lines("1941-10-30", "1941-11-02", 50, 100))
-    found += led.observe(_save("1942.3.1.1", 0))
+    found += _see(led, _save("1942.3.1.1", 0))
     assert found == []
 
 
@@ -358,10 +366,10 @@ def test_570_a_fill_threshold_the_model_set_alerts_once_a_month_while_under(tmp_
 def test_570_an_order_day_limit_alerts_when_a_save_shows_the_order_not_in_effect(tmp_path):
     led = _with_order(tmp_path)
     led.tool({"order_days": 45})
-    assert led.observe(_save("1941.10.1.1", 5)) == []           # 28 days: not yet
-    found = led.observe(_save("1941.11.1.1", 5))                # 59 days, still 5 of 20
+    assert _see(led, _save("1941.10.1.1", 5)) == []           # 28 days: not yet
+    found = _see(led, _save("1941.11.1.1", 5))                # 59 days, still 5 of 20
     assert len(found) == 1 and "not in effect 59 days later" in found[0].text
-    assert led.observe(_save("1941.12.1.1", 5)) == []           # once per order
+    assert _see(led, _save("1941.12.1.1", 5)) == []           # once per order
 
 
 def test_570_production_watch_is_a_planner_tool_and_reaches_the_ledger(tmp_path):
@@ -418,3 +426,50 @@ def test_570_the_responder_keeps_a_ledger_offers_the_tool_and_raises_its_alerts(
         "infantry equipment (rifles) fill is 50%, under the 80% you set (50 in the army of 100 "
         "needed, empty)"]
     assert (r.tree_dir / prod_ledger.VIEW_FILE).exists()
+
+
+def test_570_an_ack_far_from_the_orders_post_is_not_its_own(tmp_path):
+    """Rehearsal 8 has op 21 acks with no row behind them: one must not be taken by a later
+    order of the same shape (its window would start two years early)."""
+    led = Ledger("GER", tmp_path, clock=None)
+    led.feed([_line("1940-01-05", "state|tag=GER"), _ack("1940-01-05", 30, 20)])
+    _rows(tmp_path, "decisions.jsonl", [{"t": 100.0, "date": "1942-03-01", "tag": "GER", "kind": "x"}])
+    _sent(tmp_path, 100.0, "a1", "infantry_equipment", 20, 30)
+    led.read_orders()
+    assert led.orders[0]["ack"] is None
+    led.feed([_ack("1942-03-04", 30, 20)])
+    assert led.orders[0]["ack"] == "1942-03-04"
+
+
+def test_570_partly_needs_a_save_from_before_the_order(tmp_path):
+    led = _with_order(tmp_path)
+    _see(led, _save("1941.10.1.1", 12, rifles_asked=20))
+    (order,) = led.judge()
+    assert order["verdict"] == "not met" and "no save from before the order" in order["reason"]
+
+
+def test_570_capital_ship_and_carrier_orders_meet_their_hulls(tmp_path):
+    assert family("ship_hull_heavy_2") == family("battleship") == "capital_ship"
+    assert family("ship_hull_carrier_1") == "carrier"
+    snap = prod_ledger.lines_from(FakeIndustry("1941.11.1.1", [], naval=[("ship_hull_cruiser_2", 1, 1)]))
+    led = Ledger("GER", tmp_path, clock=None)
+    led.months["1941-11"] = {"date": "1941-11-01", "save": {"date": "1941-11-01", **snap}}
+    order = {"factories": 2, "family": "capital_ship", "ack": "1941-10-01", "start": "1941-10-01"}
+    got = led._verdict(order, led._saves())
+    assert "no naval line of this family" in got["reason"]
+    assert "ship_hull_cruiser lines are not counted" in got["reason"]
+
+
+def test_570_a_closing_row_closes_the_order_dequeued_last(tmp_path):
+    _sent(tmp_path, 100.0, "a1", "anti_tank_equipment", 4, 7)
+    led = Ledger("GER", tmp_path, clock=None)
+    led.read_orders()
+    led.orders[0]["channel"] = "dequeued"          # an old one left open
+    order = _order("anti_tank_equipment", 4)
+    _rows(tmp_path, "deliver.jsonl", [
+        {"ts": 500.0, "order": order, "channel": "queued", "ok": True, "item": "b2"},
+        {"ts": 501.0, "order": order, "channel": "dequeued", "ok": True, "item": "b2", "op": 21,
+         "args": [7, 4]},
+        {"ts": 502.0, "order": order, "channel": "live", "ok": True}])
+    led.read_orders()
+    assert [o["channel"] for o in led.orders] == ["dequeued", "live"]
