@@ -12,6 +12,7 @@ delta. Rules applied here:
 
 from __future__ import annotations
 
+from .. import manpower_words
 from ..types import GameState
 from .forces import forces_lines, order_lines
 from .fronts import summarise_fronts
@@ -160,7 +161,7 @@ def _ws_detail(state: GameState) -> str:
     return f" (lost to {', '.join(bits)})" if bits else ""
 
 
-def _manpower_detail(state: GameState) -> str:
+def _manpower_detail(state: GameState) -> list[str]:
     """Manpower in the deployment view and in the field, beside the pool."""
     bits = []
     deploying = _read(state, "manpower_deploying")
@@ -169,7 +170,7 @@ def _manpower_detail(state: GameState) -> str:
     field_k = _read(state, "army_manpower_k")
     if field_k is not None:
         bits.append(f"{field_k * 1000:,.0f} in the army")
-    return f" ({'; '.join(bits)})" if bits else ""
+    return bits
 
 
 def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
@@ -184,11 +185,12 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
     lines.append(f"## {_country_label(state)} -- {state.date}")
 
     lines.append(
-        "political power {pp} | stability {stab} | war support {ws} | manpower {mp}".format(
+        "political power {pp} | stability {stab} | war support {ws} | {mp}".format(
             pp=_val(state, "political_power", lambda v: f"{v:.0f}") + _pp_detail(state),
             stab=_val(state, "stability", _pct),
             ws=_val(state, "war_support", _pct) + _ws_detail(state),
-            mp=_val(state, "manpower", lambda v: f"{v:,}") + _manpower_detail(state),
+            mp=("manpower unknown" if not state.known("manpower")
+                else manpower_words.of_state(state, _manpower_detail(state))),
         )
     )
     from .delta import own_surrender_text, pp_spend_text, trend_text

@@ -215,6 +215,31 @@ def parse_date(raw: str) -> str | None:
     return None
 
 
+def _manpower(state: GameState, fields: dict[str, str]) -> None:
+    """``manpower`` is the top bar's free figure when the line has ``mpf_k`` (#517), with the pool
+    (``mp_k``, else the old ``mp``) beside it; without ``mpf_k`` it is the pool, named so."""
+    pool = None
+    for key, scale in (("mp_k", 1000), ("mp", 1)):
+        try:
+            pool = round(float(fields[key]) * scale)
+            break
+        except (KeyError, ValueError):
+            continue
+    try:
+        free = round(float(fields["mpf_k"]) * 1000)
+    except (KeyError, ValueError):
+        free = None
+    if free is not None:
+        state.manpower = free
+        state.manpower_pool = pool
+        state.manpower_source = "free_over" if fields.get("mpf_over", "").strip() == "1" else "free"
+        if "manpower" in state.unknown_fields:
+            state.unknown_fields.remove("manpower")
+    elif pool is not None:
+        state.manpower = pool
+        state.manpower_pool = None
+        state.manpower_source = "pool"
+
 def _event_text(event_kind: str, detail: str, fields: dict[str, str] | None = None) -> str:
     """What the brief says for an event.
 
@@ -488,6 +513,8 @@ class LogTailAdapter(GameAdapter):
                         continue
                     if attribute in state.unknown_fields:
                         state.unknown_fields.remove(attribute)
+            if kind == "state":
+                _manpower(state, fields)
             if kind == "state":
                 self._pp_trend(state)
                 self._trends(state)

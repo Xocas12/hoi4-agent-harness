@@ -24,6 +24,8 @@ import dataclasses
 from collections.abc import Iterable, Mapping
 from datetime import date as _date
 
+from . import manpower_words
+
 #: The hard cap on tier A.
 TIER_A_CHARS = 6000
 #: Budgets per section (characters, including the title line).
@@ -82,8 +84,12 @@ def top_bar(numbers) -> str:
         bits.append(f"stability {s}")
     if (s := _pct(n.ws)) is not None:
         bits.append(f"war support {s}")
-    if n.manpower_k is not None:
-        bits.append(f"manpower {n.manpower_k:,.0f}k")
+    free = getattr(n, "manpower_free_k", None)
+    if free is not None:
+        bits.append(manpower_words.phrase(free * 1000, "free_over" if n.manpower_free_over else "free",
+                                          n.manpower_k * 1000 if n.manpower_k is not None else None))
+    elif n.manpower_k is not None:
+        bits.append(manpower_words.phrase(n.manpower_k * 1000, "pool"))
     if n.fuel_k is not None:
         bits.append(f"fuel {n.fuel_k:,.0f}k" + (f"/{n.max_fuel_k:,.0f}k" if n.max_fuel_k is not None else ""))
     if n.convoys is not None:

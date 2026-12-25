@@ -679,7 +679,10 @@ def _read_states(state: GameState, owned, unknown: set[str]) -> None:
     """Factories and manpower are not country fields: they are the sum over the
     states the country owns. Manpower is the sum of each state's
     ``manpower_pool.available`` (32,980 in the checked save, the top bar's
-    "32.98K"); ``locked`` is population not yet recruitable."""
+    "32.98K"); ``locked`` is population not yet recruitable. That sum is the POOL
+    (#517): it equals the top bar only while nothing draws on it. Rehearsal 8's
+    1943-07-01 save summed 1.13M over GER's states while the bar read about 260k
+    three weeks later, garrisons and training having taken the rest."""
     if not isinstance(owned, dict) or not owned:
         return
     if not all(isinstance(entry, dict) for entry in owned.values()):
@@ -693,6 +696,7 @@ def _read_states(state: GameState, owned, unknown: set[str]) -> None:
         amounts.append(amount)
     if len(amounts) == len(owned):
         state.manpower = sum(amounts)
+        state.manpower_source = "pool"
         unknown.discard("manpower")
     for building, field in (
         ("industrial_complex", "civilian_factories"),

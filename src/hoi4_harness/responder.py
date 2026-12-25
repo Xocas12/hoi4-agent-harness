@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import alerts as alerts_mod
-from . import baked, chat_facts, goal_review, surrender, tools, war_ledger, world_news
+from . import baked, chat_facts, goal_review, manpower_words, surrender, tools, war_ledger, world_news
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import (
     PLAYER_MAX_CHARS,
@@ -1640,7 +1640,7 @@ class Responder:
         if camp is not None and getattr(camp, "divisions", 0):
             bits.append(f"{camp.divisions} divisions")
         if getattr(state, "manpower", 0):
-            bits.append(f"{state.manpower:,} manpower")
+            bits.append(manpower_words.of_state(state))     # #517: the top bar's figure
         wars = [w.against for w in getattr(state, "wars", None) or () if getattr(w, "against", None)]
         if wars:
             bits.append("at war with " + ", ".join(wars[:4]))
@@ -1696,7 +1696,7 @@ class Responder:
         if camp is not None and camp.divisions:
             mine.append(f"{camp.divisions} divisions")
         if getattr(state, "manpower", 0):
-            mine.append(f"{state.manpower:,} manpower")
+            mine.append(manpower_words.of_state(state))
         line = f"{self.tag}: " + "; ".join(parts) + "."
         return line + (f" {self.tag} has " + ", ".join(mine) + "." if mine else "")
 
