@@ -1,0 +1,208 @@
+"""The research screen's shape and your research bonuses (view ``tech``, parity 4c, R4).
+
+A player reads this on the research screen: each folder's tree with every technology's year, what
+leads to it and what it leads to, the technologies that exclude each other, which are researched,
+being researched or open, the penalty for researching ahead of time, and the research bonuses
+waiting to be used (from focuses, decisions and events), each with its percent, what it applies to
+and how many uses are left.
+
+* no id: your research bonuses, and how many technologies you have researched per folder;
+* ``id=<technology>``: its year, cost, folder, prerequisites, what it leads to, what it excludes,
+  its state for you, the years ahead at the save's date, and the bonuses that would apply;
+* ``id=<folder>``: the folder's technologies by year with their state.
+
+Another country's research is on its intel-gated ``research id=TAG`` view, and its bonuses are
+on none of your screens, so ``id=TAG`` is refused here.
+
+Where it comes from: ``common/technologies`` (``start_year``, ``research_cost``, ``folder``,
+``path = { leads_to_tech }``, ``xor``, ``categories``), and the save's
+``countries.<TAG>.technology`` (checked on 1.20 saves of 1942-09 and 1947-07, 12-25):
+
+* ``technologies.<tech>``: ``level`` once researched, ``research_points`` while under way;
+* ``slots.<tech>``: being researched now;
+* ``limited_use_bonus={ bonus uses id name category technology ahead_reduction }``: a bonus,
+  ``uses`` 1 when absent; ``category`` may repeat;
+* ``limited_use_cost_reduction_bonus={ cost_reduction uses id name }``.
+"""
+
+from __future__ import annotations
+
+import re
+
+from . import hooks
+from . import savescan as S
+
+OTHER = ("another country's research bonuses are on none of your screens; its research is the "
+         "research view with id=TAG, as far as your intel shows")
+_VAR = re.compile(r"(?m)^\s*(@[A-Za-z0-9_]+)\s*=\s*(-?[0-9.]+)")
+
+
+def tree(index) -> dict[str, dict]:
+    """technology -> {year, cost, folder, leads_to, xor, categories, prerequisites}."""
+    from .event_steer import _Doc
+    from .spirits import _children
+
+    out: dict[str, dict] = {}
+    for path in S.files(index, "common/technologies"):
+        text = S.read(path)
+        if not text:
+            continue
+        variables = dict(_VAR.findall(text))
+        try:
+            doc = _Doc(text, strict=False)
+        except ValueError:
+            continue
+        for a, b in doc.blocks(0, len(text), "technologies"):
+            for tech, ta, tb in _children(doc, a, b):
+                if tech.startswith("@"):
+                    continue
+
+                def value(key: str, ta=ta, tb=tb, doc=doc, variables=variables):
+                    got = doc.value(ta + 1, tb, key)
+                    return variables.get(got, got) if got is not None else None
+
+                leads = []
+                for x, y in doc.blocks(ta + 1, tb, "path"):
+                    leads += re.findall(r"leads_to_tech\s*=\s*([A-Za-z0-9_]+)", text[x + 1:y])
+                folder = None
+                for x, y in doc.blocks(ta + 1, tb, "folder"):
+                    found = re.search(r"\bname\s*=\s*([A-Za-z0-9_]+)", text[x + 1:y])
+                    folder = folder or (found.group(1) if found else None)
+                xor, categories = [], []
+                for x, y in doc.blocks(ta + 1, tb, "xor"):
+                    xor += re.findall(r"[A-Za-z0-9_]+", re.sub(r"#[^\n]*", "", text[x + 1:y]))
+                for x, y in doc.blocks(ta + 1, tb, "categories"):
+                    categories += re.findall(r"[A-Za-z0-9_]+", re.sub(r"#[^\n]*", "", text[x + 1:y]))
+                try:
+                    year = int(float(value("start_year"))) if value("start_year") else None
+                except ValueError:
+                    year = None
+                try:
+                    cost = float(value("research_cost")) if value("research_cost") else None
+                except ValueError:
+                    cost = None
+                out[tech] = {"year": year, "cost": cost, "folder": folder, "leads_to": leads,
+                             "xor": [t for t in xor if t != tech], "categories": categories,
+                             "prerequisites": []}
+    for tech, spec in out.items():
+        for nxt in spec["leads_to"]:
+            if nxt in out:
+                out[nxt]["prerequisites"].append(tech)
+    return out
+
+
+def bonuses(block: dict, index) -> list[dict]:
+    out = []
+    for b in S.items(block.get("limited_use_bonus")):
+        if not isinstance(b, dict):
+            continue
+        name = str(b.get("name") or "")
+        row = {"from": (S.clean(S.name_of(index, name, name)) if index is not None else name) or "(unnamed)",
+               "percent": round(100 * S.num(b.get("bonus"))), "uses": int(S.num(b.get("uses"), 1))}
+        cats = [str(c) for c in S.items(b.get("category")) if isinstance(c, str)]
+        if cats:
+            row["categories"] = cats
+        techs = [str(t) for t in S.items(b.get("technology")) if isinstance(t, str)]
+        if techs:
+            row["technologies"] = techs
+        if b.get("ahead_reduction") is not None:
+            row["years_ahead_reduction"] = S.num(b.get("ahead_reduction"))
+        out.append(row)
+    for b in S.items(block.get("limited_use_cost_reduction_bonus")):
+        if isinstance(b, dict):
+            name = str(b.get("name") or "")
+            out.append({"from": (S.clean(S.name_of(index, name, name)) if index is not None else name),
+                        "cost_reduction_percent": round(100 * S.num(b.get("cost_reduction"))),
+                        "uses": int(S.num(b.get("uses"), 1))})
+    return out
+
+
+def _states(block: dict) -> tuple[set[str], set[str]]:
+    entries = block.get("technologies") if isinstance(block.get("technologies"), dict) else {}
+    done = {t for t, e in entries.items() if isinstance(e, dict) and "level" in e}
+    slots = block.get("slots") if isinstance(block.get("slots"), dict) else {}
+    return done, {t for t in slots if t != "empty"}
+
+
+def _state(tech: str, spec: dict, done: set[str], busy: set[str]) -> str:
+    if tech in done:
+        return "researched"
+    if tech in busy:
+        return "researching"
+    if any(x in done or x in busy for x in spec.get("xor", [])):
+        return "excluded by an alternative you took"
+    prereq = spec.get("prerequisites") or []
+    if not prereq or any(p in done for p in prereq):
+        return "open"
+    return "locked: research a prerequisite first"
+
+
+def _year(scan: S.SaveScan) -> int | None:
+    found = re.search(r'(?m)^date\s*=\s*"?(\d+)\.', scan.text[:4096])
+    return int(found.group(1)) if found else None
+
+
+def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
+    me = me.upper()
+    block = scan.country(me, "technology") or {}
+    done, busy = _states(block)
+    techs = S.cached(index, "tech_tree", tree) if index is not None else {}
+    own_bonuses = bonuses(block, index)
+    if ident:
+        key = ident.strip()
+        if key in techs:
+            spec = techs[key]
+            year = _year(scan)
+            ahead = max(0, spec["year"] - year) if spec.get("year") and year else 0
+            applies = [b for b in own_bonuses if set(b.get("categories", [])) & set(spec["categories"])
+                       or key in b.get("technologies", [])]
+            return {"view": "tech", "technology": key, "name": S.clean(S.name_of(index, key, key)),
+                    "year": spec["year"], "cost": spec["cost"], "folder": spec["folder"],
+                    "prerequisites": spec["prerequisites"], "leads_to": spec["leads_to"],
+                    "excludes": spec["xor"], "categories": spec["categories"],
+                    "state": _state(key, spec, done, busy), "years_ahead": ahead,
+                    "bonuses_that_apply": applies}
+        folder = {t: s for t, s in techs.items() if s.get("folder") == key}
+        if folder:
+            rows = sorted(folder.items(), key=lambda kv: (kv[1].get("year") or 0, kv[0]))
+            return {"view": "tech", "folder": key, "technologies": [
+                {"technology": t, "year": s.get("year"), "state": _state(t, s, done, busy)} for t, s in rows]}
+        if scan.has_country(key.upper()) and key.upper() != me:
+            return {"error": OTHER}
+        return {"error": f"no technology or folder {ident!r} in the playset"}
+    by_folder: dict[str, list[int]] = {}
+    for tech, spec in techs.items():
+        counts = by_folder.setdefault(spec.get("folder") or "(no folder)", [0, 0])
+        counts[1] += 1
+        if tech in done:
+            counts[0] += 1
+    return {"view": "tech", "country": me, "research_bonuses": own_bonuses,
+            "researching": sorted(busy),
+            "researched_by_folder": {f: f"{d} of {n}" for f, (d, n) in sorted(by_folder.items())},
+            "note": "id=<technology> for its year, prerequisites, what it leads to and excludes, and "
+                    "which bonuses apply; id=<folder> for a folder's tree by year. Researching ahead "
+                    "of a technology's year costs more for each year ahead."}
+
+
+@hooks.view("tech", "the research tree and your research bonuses: no id: bonuses (percent, what for, "
+                    "uses) and researched per folder; id=technology: year, cost, prerequisites, leads "
+                    "to, excludes, state, years ahead, bonuses that apply; id=folder: its tree by year")
+def tech_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
+    scan = S.of(ctx)
+    if not scan.text:
+        return {"error": "no save has been read yet (the game autosaves monthly)"}
+    return view(scan, ctx.index, ctx.tag, ident)
+
+
+def _register() -> None:
+    try:
+        from . import world_file
+    except ImportError:  # pragma: no cover
+        return
+    from .armies_view import own_page
+
+    world_file.register_page("you/tech.md", own_page(
+        "Research tree and bonuses", "tech", "Your research bonuses and the tree (look view=tech)."))
+
+
+_register()
