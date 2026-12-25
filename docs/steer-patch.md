@@ -170,14 +170,19 @@ makes its kind live it adds that kind to the op's `routes` (one line in `_live_o
   file goes back to steer_patch's gated copy, not the bare original.
 - **The order.** `Session.deliver_order` hands `set_focus_path` to `focus_steer.deliver_live`,
   which reads the installed row table and posts, one want each: `forbid` for `avoid`, `only` for
-  the path's first focus, `much_more` for the rest, and `clear` for each focus the previous path
-  wanted that the new one drops (kept in `<run>/focus_steer_<TAG>.json`, so a restarted harness
-  still clears them). A want already in force is not posted again. A focus with no `ai_will_do`
+  every focus of the path, and `clear` for each focus the previous path wanted that the new one
+  drops (kept in `<run>/focus_steer_<TAG>.json`, so a restarted harness still clears them). A
+  want already in force is not posted again, except after a launch: the live install marks every
+  earlier want stale (`focus_steer.reset_at_install`), since the save loaded may not hold it, and
+  the next order clears or re-posts each. `only` for the whole path, not `much_more` for the
+  later focuses: an older plan path's flags (+1000) outweighed `much_more` (review of #439). Two
+  path focuses open at once are then picked by the game's own weights. A `goal` is expanded
+  after the named focuses, which close what they exclude. A focus with no `ai_will_do`
   in the game's files has no row (GER: 326 of 438); the reply names it and the game's AI weighs it
   alone. A path with no weighable focus falls back to the plan (its old wants are cleared first).
 - **What it does not do.** The plan's flags (`llmb_focus_*`, set at launch) stay set in the
-  game; a live path then still wins (`only` is x10000 over a +1000 add), but the flags are not
-  cleared live.
+  game; a live path still wins (`only` is x10000 after the plan's +1000 add and x0.05), but the
+  flags are not cleared live.
 - **The focus view** carries `steer`: the path, each focus's step, `avoid` and the focuses not
   weighed.
 

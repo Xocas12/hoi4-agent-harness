@@ -164,8 +164,8 @@ def tree_files(index, tag: str) -> list[Path]:
 #
 # steer_patch (docs/steer-patch.md) gates every focus that has an ``ai_will_do`` on a country
 # variable, ``llmb_w_focus_<row>``, and one live op (``steer_patch.want``) sets it. A
-# ``set_focus_path`` order delivered live becomes a few wants: ``only`` for the first focus of the
-# path, ``much_more`` for the rest (earlier focuses first when two are open at once), ``forbid`` for
+# ``set_focus_path`` order delivered live becomes a few wants: ``only`` for every focus of the
+# path (x10000: above an older plan path's flags, +1000, which stay set in the game), ``forbid`` for
 # the ones the model rejects (``avoid``), and ``clear`` for each focus the previous path wanted
 # that the new one does not. The game's AI still picks only a focus a player could pick: the
 # gates multiply the weight of a focus the game already offers (prerequisites, mutual exclusions
@@ -173,7 +173,9 @@ def tree_files(index, tag: str) -> list[Path]:
 
 ORDER = "set_focus_path"
 #: The step of the path's first focus, of the rest, and of a rejected focus.
-STEP_FIRST, STEP_REST, STEP_AVOID = "only", "much_more", "forbid"
+#: The path's focuses all get ``only``: with ``much_more`` (x100) a later focus of a live path
+#: lost to a focus of an older plan path, whose flags add 1000 after the x0.05 (review of #439).
+STEP_FIRST, STEP_REST, STEP_AVOID = "only", "only", "forbid"
 #: The live steer of each country, kept in the run folder so a restarted harness clears what an
 #: earlier one asked for.
 STATE_FILE = "focus_steer_{tag}.json"
@@ -185,15 +187,19 @@ class PathError(ValueError):
     """The order names no path that can be taken (an unknown focus, a goal with no route)."""
 
 
-def path_to(focuses: dict, goal: str, avoid=()) -> list[str]:
+def path_to(focuses: dict, goal: str, avoid=(), taken=()) -> list[str]:
     """The focuses to take, in order, to reach ``goal``: its prerequisites first (of each
-    either-or group the first not in ``avoid`` and not closed by one already chosen), then the
-    goal. ``focuses``: id -> identifiers.Focus (``index.focuses_for``)."""
+    either-or group the first not in ``avoid`` and not closed by one already chosen or in
+    ``taken``), then the goal. ``taken``: focuses already on the path (they meet a prerequisite
+    and close what they exclude); not repeated in the result. ``focuses``: id ->
+    identifiers.Focus (``index.focuses_for``)."""
     if goal not in focuses:
         raise PathError(f"there is no focus {goal!r} in this country's tree")
     avoid = set(avoid)
-    out: list[str] = []
-    closed: set[str] = set()
+    out: list[str] = [f for f in taken if f in focuses]
+    closed: set[str] = {x for f in out for x in (getattr(focuses[f], "exclusive", None) or [])}
+    if goal in closed:
+        raise PathError(f"{goal} is closed by a focus named before it (mutually exclusive)")
 
     def visit(fid: str, trail: tuple[str, ...]) -> None:
         if fid in out:
@@ -214,7 +220,7 @@ def path_to(focuses: dict, goal: str, avoid=()) -> list[str]:
         closed.update(getattr(focus, "exclusive", None) or [])
 
     visit(goal, ())
-    return out
+    return out[len([f for f in taken if f in focuses]):]
 
 
 def order_path(arguments: dict, focuses: dict | None) -> tuple[list[str], list[str]]:
@@ -240,7 +246,7 @@ def order_path(arguments: dict, focuses: dict | None) -> tuple[list[str], list[s
     if goal:
         if focuses is None:
             raise PathError(f"{ORDER}: a goal needs the country's focus tree, which was not read")
-        for fid in path_to(focuses, goal, avoid):
+        for fid in path_to(focuses, goal, avoid, taken=path):
             if fid not in path:
                 path.append(fid)
     clash = sorted(set(path) & set(avoid))
@@ -292,23 +298,36 @@ def _state_path(run_dir: Path | None, tag: str) -> Path | None:
     return Path(run_dir) / STATE_FILE.format(tag=tag.upper()) if run_dir else None
 
 
+def _key(tag: str, run_dir: Path | None) -> str:
+    return f"{Path(run_dir).resolve() if run_dir else ''}|{tag.upper()}"
+
+
 def state(tag: str, run_dir: Path | None = None) -> dict:
-    """The live steer of ``tag``: ``{"path", "avoid", "wanted": {focus: step}, "unsteerable"}``
-    (empty when none was posted)."""
-    tag = tag.upper()
-    got = _STATE.get(tag)
+    """The live steer of ``tag``: ``{"path", "avoid", "wanted": {focus: step}, "unsteerable",
+    "stale": [focus]}`` (empty when none was posted)."""
+    key = _key(tag, run_dir)
+    got = _STATE.get(key)
     if got is None:
         path = _state_path(run_dir, tag)
         try:
             got = json.loads(path.read_text(encoding="utf-8")) if path else {}
         except (OSError, ValueError):
             got = {}
-        _STATE[tag] = got
+        _STATE[key] = got
     return got
 
 
+def reset_at_install(run_dir: Path | None, tag: str) -> None:
+    """A fresh launch (the live install): the save the game loads may hold other variables than
+    the ones posted last, so every focus wanted before becomes ``stale``: the next order clears
+    each of them and posts its own wants again, none skipped as already in force."""
+    got = state(tag, run_dir)
+    stale = sorted({*(got.get("stale") or []), *(got.get("wanted") or {})})
+    _save(tag, run_dir, {"stale": stale} if stale else {})
+
+
 def _save(tag: str, run_dir: Path | None, body: dict) -> None:
-    _STATE[tag.upper()] = body
+    _STATE[_key(tag, run_dir)] = body
     path = _state_path(run_dir, tag)
     if path is None:
         return
@@ -319,9 +338,9 @@ def _save(tag: str, run_dir: Path | None, body: dict) -> None:
         pass
 
 
-def note(tag: str) -> str:
+def note(tag: str, run_dir: Path | None = None) -> str:
     """What the reply adds to a live ``set_focus_path``: the focuses no variable can weigh."""
-    left = state(tag).get("unsteerable") or []
+    left = state(tag, run_dir).get("unsteerable") or []
     if not left:
         return ""
     return (f"; {', '.join(left)} cannot be weighed live (no ai_will_do in the game's files), so "
@@ -352,18 +371,21 @@ def deliver_live(session, tag: str, order: dict, timeout_s: float = 30.0):
     except PathError as exc:
         return NotReady(str(exc), transient=False)
     before = state(tag, run_dir)
-    previous = dict(before.get("wanted") or {})
+    # a stale focus (wanted before the last launch): cleared unless wanted again, never skipped
+    previous = {**{f: "stale" for f in before.get("stale") or []}, **(before.get("wanted") or {})}
     posts, wanted, unsteerable = wants(path, avoid, rows, previous)
     if not any(f in rows for f in [*path, *avoid]):
         # Nothing of this path is weighed live: the earlier live path must not outlast it.
-        left = dict(previous)
+        left = {f: s for f, s in previous.items()}
         for fid, _step in posts:
             args = {"kind": steer_patch.kind_number("focus"), "row": rows[fid],
                     "step": steer_patch.step_number("clear")}
             got = session.post(tag, steer_patch.OP_NAME, args, timeout_s=timeout_s)
             if isinstance(got, Ack) and got.ok == 1:
                 left.pop(fid, None)
-        _save(tag, run_dir, {"wanted": left} if left else {})
+        kept = {f: s for f, s in left.items() if s != "stale"}
+        stale = sorted(f for f, s in left.items() if s == "stale")
+        _save(tag, run_dir, {**({"wanted": kept} if kept else {}), **({"stale": stale} if stale else {})})
         return NotReady(f"none of {', '.join([*path, *avoid])} has an ai_will_do in the game's files, "
                         "so no live weight reaches it; the path goes into the focus tree at the "
                         "next launch", transient=False)
@@ -380,10 +402,12 @@ def deliver_live(session, tag: str, order: dict, timeout_s: float = 30.0):
         else:
             done[fid] = step
     complete = isinstance(result, Ack) and result.ok == 1
-    _save(tag, run_dir, {"path": path if complete else before.get("path") or [],
-                         "avoid": avoid if complete else before.get("avoid") or [],
-                         "wanted": wanted if complete else done,
-                         "unsteerable": unsteerable if complete else before.get("unsteerable") or []})
+    body = {"path": path, "avoid": avoid, "wanted": wanted if complete else
+            {f: s for f, s in done.items() if s != "stale"}, "unsteerable": unsteerable}
+    if not complete:
+        body["stale"] = sorted(f for f, s in done.items() if s == "stale")
+        body["incomplete"] = True
+    _save(tag, run_dir, body)
     return result
 
 
@@ -396,8 +420,10 @@ def summary(tag: str, run_dir: Path | None = None) -> dict:
                                      "steers it within seconds)"}
     out = {"path": got.get("path") or [],
            "weights": {fid: step for fid, step in wanted.items()},
-           "how": f"{STEP_FIRST}: weight x10000, {STEP_REST}: x100, {STEP_AVOID}: never; the AI "
-                  "still takes only a focus whose prerequisites and conditions hold"}
+           "how": f"{STEP_FIRST}: weight x10000, {STEP_AVOID}: never; the AI still takes only a "
+                  "focus whose prerequisites and conditions hold"}
+    if got.get("incomplete"):
+        out["incomplete"] = "the last order was not fully set in the game; send it again"
     if got.get("avoid"):
         out["avoid"] = got["avoid"]
     if got.get("unsteerable"):

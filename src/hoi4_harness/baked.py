@@ -486,7 +486,7 @@ class Delivery:
                 if name == FOCUS_ORDER:
                     from . import focus_steer
 
-                    extra = focus_steer.note(self.tag)
+                    extra = focus_steer.note(self.tag, getattr(self.session, "run_dir", None))
                 return Delivered("live", True, text=f"{name} delivered live: the game ran it "
                                  f"(ack after {result.wall_s:.1f} s{hours}){extra}"), "", True
             if result.ok == 2 and name == "queue_province_building":
@@ -754,7 +754,10 @@ def _install_steer(mod_dir: Path, tag: str, index) -> list[Path]:
         try:
             text = steer_patch.read_text(path)
             rows = focus_steer.gate_rows(index, rel)
-            if not rows or focus_steer.gated(text):
+            if not rows:
+                continue
+            if focus_steer.gated(text):      # gated by an earlier country's install: it answers
+                refused[:] = [r for r in refused if rel not in r]
                 continue
             text, _count = focus_steer.compose(text, rows)
             with path.open("w", encoding="utf-8", newline="") as handle:

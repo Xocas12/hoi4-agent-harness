@@ -44,15 +44,42 @@ def test_439_a_goal_is_its_prerequisites_then_itself_and_avoid_picks_the_other_b
         focus_steer.order_path({"focuses": ["a"], "avoid": ["a"]}, tree())
 
 
-def test_439_wants_are_only_then_much_more_forbid_for_avoid_and_clear_for_what_the_path_drops():
+def test_439_wants_are_only_forbid_for_avoid_and_clear_for_what_the_path_drops():
     rows = {"a": 11, "b": 12, "c": 13, "d": 14}                 # x and e have no ai_will_do
     posts, wanted, left = focus_steer.wants(["a", "b", "x"], ["c"], rows, {})
-    assert posts == [("c", "forbid"), ("a", "only"), ("b", "much_more")]
-    assert wanted == {"a": "only", "b": "much_more", "c": "forbid"} and left == ["x"]
+    assert posts == [("c", "forbid"), ("a", "only"), ("b", "only")]
+    assert wanted == {"a": "only", "b": "only", "c": "forbid"} and left == ["x"]
     # the next path: a stays (not posted again), b and c are cleared, d is raised
     posts, wanted, _ = focus_steer.wants(["a", "d"], [], rows, wanted)
-    assert posts == [("b", "clear"), ("c", "clear"), ("d", "much_more")]
-    assert wanted == {"a": "only", "d": "much_more"}
+    assert posts == [("b", "clear"), ("c", "clear"), ("d", "only")]
+    assert wanted == {"a": "only", "d": "only"}
+
+
+def test_439_a_later_live_focus_outweighs_an_older_plan_paths_flags():
+    """Review of #439: the plan's flags (+1000 for its path, x0.05 for the rest) stay set in the
+    game; every live path focus must still outweigh a focus of the old plan path."""
+    from test_417_steer_patch import weight
+
+    text = ("focus_tree = { id = t focus = { id = old ai_will_do = { base = 1 } } "
+            "focus = { id = new ai_will_do = { base = 1 } } }")
+    composed, _ = focus_steer.compose(text, {"old": 1, "new": 2}, {"old": 0})
+    vm = ScriptVM(FakeMemory())
+    c = vm.countries["GER"] = Country("GER")
+    for flag in ("llmb_focus_plan", "llmb_focus_old"):
+        c.flags.add(flag)
+    posts, _wanted, _ = focus_steer.wants(["x0", "new"], [], {"x0": 3, "new": 2}, {})
+    step = dict(posts)["new"]
+    vm.set(c, sp.variable("focus", 2), sp.step_number(step))
+    old = weight(vm, c, _focus_block(composed, "old"))
+    new = weight(vm, c, _focus_block(composed, "new"))
+    assert new > 10 * old, (old, new)
+
+
+def test_439_a_named_focus_closes_its_exclusions_for_the_goal():
+    path, _ = focus_steer.order_path({"focuses": ["b"], "goal": "d"}, tree())
+    assert path == ["b", "d"]
+    with pytest.raises(focus_steer.PathError, match="closed"):
+        focus_steer.order_path({"focuses": ["b"], "goal": "c"}, tree())
 
 
 class FakeSession:
@@ -99,26 +126,35 @@ def test_439_session_deliver_order_posts_the_wants_and_the_next_path_clears_the_
     got = deliver(session, "GER", {"name": "set_focus_path", "arguments": {"goal": "d", "avoid": ["c"]}})
     assert isinstance(got, memchannel.Ack) and got.ok == 1
     assert all(t == "GER" and a["kind"] == sp.kind_number("focus") for t, _o, a in session.posts)
-    assert _steps(session) == [(13, 1), (11, 4), (12, 3), (14, 3)]   # forbid c; only a; much_more b, d
+    assert _steps(session) == [(13, 1), (11, 4), (12, 4), (14, 4)]   # forbid c; only a, b, d
     saved = json.loads((session.run_dir / "focus_steer_GER.json").read_text(encoding="utf-8"))
     assert saved["path"] == ["a", "b", "d"] and saved["wanted"]["c"] == "forbid"
     session.posts.clear()
     focus_steer._STATE.clear()                   # a restarted harness reads the run folder
     deliver(session, "GER", {"name": "set_focus_path", "arguments": {"focuses": ["a", "e"]}})
     assert sorted(_steps(session)) == [(12, 0), (13, 0), (14, 0)]  # a kept; b, c, d cleared
-    assert "e cannot be weighed live" in focus_steer.note("GER")
+    assert "e cannot be weighed live" in focus_steer.note("GER", session.run_dir)
     # the same path again posts nothing and still acks ok
     session.posts.clear()
     got = deliver(session, "GER", {"name": "set_focus_path", "arguments": {"focuses": ["a", "e"]}})
     assert got.ok == 1 and session.posts == []
-
+    # a fresh launch: the save may not hold a; the same order posts it again, nothing skipped
+    focus_steer.reset_at_install(session.run_dir, "GER")
+    focus_steer._STATE.clear()
+    deliver(session, "GER", {"name": "set_focus_path", "arguments": {"focuses": ["b"]}})
+    assert _steps(session) == [(11, 0), (12, 4)]
+    session.posts.clear()
+    focus_steer.reset_at_install(session.run_dir, "GER")
+    deliver(session, "GER", {"name": "set_focus_path", "arguments": {"focuses": ["b"]}})
+    assert _steps(session) == [(12, 4)]
 
 def test_439_a_refused_want_stops_the_posts_and_keeps_what_was_set(tmp_path):
     session = FakeSession(tmp_path, {"a": 11, "b": 12, "d": 14}, fail_at=2)
     got = memchannel.Session.deliver_order(session, "GER", {"name": "set_focus_path",
                                                             "arguments": {"focuses": ["a", "b", "d"]}})
     assert got.ok == 2 and len(session.posts) == 2
-    assert focus_steer.state("GER")["wanted"] == {"a": "only"}
+    got = focus_steer.state("GER", session.run_dir)
+    assert got["wanted"] == {"a": "only"} and got["incomplete"]
 
 
 def _path(*focuses: str) -> dict:
@@ -136,7 +172,7 @@ def test_439_no_steer_install_or_no_weighable_focus_falls_back_to_the_plan(tmp_p
     got = focus_steer.deliver_live(session, "GER", _path("x"))
     assert isinstance(got, memchannel.NotReady) and not got.transient and "ai_will_do" in got.reason
     assert _steps(session) == [(11, 0)]           # the old live path does not outlast the order
-    assert focus_steer.state("GER") == {}
+    assert focus_steer.state("GER", session.run_dir) == {}
 
 
 def test_439_delivery_says_which_focuses_the_game_weighs_alone(tmp_path):
