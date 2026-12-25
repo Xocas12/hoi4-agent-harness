@@ -1,0 +1,382 @@
+"""#481, rehearsal 9: the pause landed up to a game day after its trigger.
+
+Measured on the scored run (timeline.jsonl against game.log): from the wake being seen to the game
+standing took 714 ms at the median (2.6 s at the 90th percentile), and the game ran 12 to 22 game
+hours a second at speed 5, so the 82 holds whose trigger line carries its own hour (a state
+changing hands) landed 10 game hours late at the median and 40 at the 90th percentile. A hold
+began with four round trips to the DLL and each waits for a frame.
+
+``FramedGame`` is that game: every message the DLL takes costs one frame, during which a running
+game goes on. The tests that pass here fail on the old order of things, and each says how."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from hoi4_harness import clock
+from hoi4_harness.chat import log_hour
+from hoi4_harness.clock import Clock, ClockHold, ClockRefused
+from test_481_clock_hold import RATE, FakeGame, Timer, channel
+
+#: Speed 5 in the rehearsal 9 game (1939 to 1941): game hours per second, the slow end.
+SPEED5 = 15.0
+
+
+class FramedGame(FakeGame):
+    """Each recipe is taken on the next frame: ``frame_s`` of a running game passes first."""
+
+    def __init__(self, frame_s=0.06, rate=SPEED5, **kw):
+        super().__init__(speed=4, **kw)
+        self.frame_s, self.rate = frame_s, rate
+
+    def send(self, message):
+        if not self.paused:
+            self.hours += (self.rate if self.speed == 4 else RATE[self.speed]) * self.frame_s
+        super().send(message)
+
+
+def primed(game, tmp_path, name="ger-plan", **kw):
+    """A hold on a clock whose DLL has already reported the clock once (every hold but the very
+    first of a game)."""
+    kw.setdefault("timer", Timer)
+    c = Clock(channel(game), clock.HARNESS, sleep=lambda s: None)
+    c.state()
+    game.sent.clear()
+    game.hours = 0.0
+    return ClockHold(c, name, tmp_path / "clock", **kw)
+
+
+# --- the pause is the first thing a hold does -----------------------------------------------------
+
+def test_481_a_hold_posts_the_pause_before_it_reads_anything(tmp_path):
+    game = FramedGame()
+    h = primed(game, tmp_path)
+    assert h.begin("took Katowice") and game.paused
+    assert game.sent[0][0] == "pause"                              # not a state read
+    assert game.sent[0][1] & clock.cmdchannel.FLAG_IF_RUNNING      # and only into a running game
+    # one frame at speed 5: under one game hour
+    assert game.hours <= 1.0
+    h.end()
+    assert not game.paused and game.speed == 4                     # the speed came from the ack
+
+
+def test_481_negative_reading_first_costs_the_game_hours(tmp_path):
+    """The order before: state, state, post. Same game, same frames."""
+    game = FramedGame()
+    h = primed(game, tmp_path)
+    h.clock.reports = False                                        # the long way round
+    assert h.begin("took Katowice") and game.paused
+    assert [s[0] for s in game.sent[:3]] == ["state", "pause", "state"]
+    assert game.hours > 1.0                                        # the hold landed late
+    h.end()
+
+
+def test_481_the_first_pause_of_a_game_still_reads_the_clock_first(tmp_path):
+    """A DLL from before #481 ignores the only-if flag: nothing is posted through one that has
+    not said what the clock is. And the answer is per game: a relaunch starts over."""
+    game = FakeGame()
+    pid = [1]
+    c = Clock(channel(game), clock.HARNESS, sleep=lambda s: None, game=lambda: pid[0])
+    assert c.reports is False
+    before, posted = c.pause_now()
+    assert game.sent[0][0] == "state" and posted and not before.paused and c.reports
+    c.resume()
+    game.sent.clear()
+    assert c.pause_now()[1] and game.sent[0][0] == "pause"         # now the short way
+    c.resume()
+    pid[0] = 2                                                     # another game process
+    game.sent.clear()
+    c.pause_now()
+    assert game.sent[0][0] == "state"
+
+
+def test_481_a_pause_into_a_paused_game_does_nothing_and_says_so(tmp_path):
+    game = FakeGame(paused=True)
+    h = primed(game, tmp_path)
+    assert h.begin() and h.stopped is False
+    assert game.posts() == []                                      # only-if-running: skipped
+    assert not (tmp_path / "clock" / "state.json").exists()        # the game's own pause: no record
+    h.end()
+    assert game.paused                                             # and it is left paused
+
+
+def test_481_a_pause_whose_ack_is_lost_is_still_undone_on_the_short_way(tmp_path):
+    class LostAck(FakeGame):
+        lose = False
+
+        def acks(self):
+            out = super().acks()
+            if self.lose and any("posted=1" in line for line in out):
+                self.lose = False
+                return [line for line in out if "posted=1" not in line]
+            return out
+
+    game = LostAck(speed=3)
+    c = Clock(channel(game), clock.HARNESS, timeout=0.05)
+    c.state()
+    game.lose = True
+    h = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer)
+    assert h.begin() is False and game.paused                      # the pause went out; its ack did not
+    assert json.loads((tmp_path / "clock" / "state.json").read_text())["ours"] is True
+    assert h.sweep() is True and not game.paused
+
+
+def test_481_a_dll_that_stops_reporting_is_not_trusted_again(tmp_path):
+    class GoesBlind(FakeGame):
+        blind = False
+
+        def acks(self):
+            out = super().acks()
+            return [line.split("|paused=")[0] for line in out] if self.blind else out
+
+    game = GoesBlind()
+    c = Clock(channel(game), clock.HARNESS, sleep=lambda s: None)
+    c.state()
+    game.blind = True
+    with pytest.raises(ClockRefused):
+        c.pause_now()
+    assert c.reports is False
+
+
+# --- posted from the trigger ----------------------------------------------------------------------
+
+def test_481_an_early_hold_is_taken_over_by_the_decision_it_was_for(tmp_path):
+    Timer.made.clear()
+    marks = []
+    game = FramedGame()
+    h = primed(game, tmp_path, mark=lambda kind, **f: marks.append(f))
+    assert h.begin("took Katowice", early=True) and game.paused    # where the trigger is seen
+    assert Timer.made[-1].seconds == clock.EARLY_S
+    sent = len(game.sent)
+    assert h.begin("took Katowice")                                # the plan job starts
+    assert len(game.sent) == sent                                  # nothing more is posted
+    assert Timer.made[-1].seconds == h.max_s and Timer.made[-2].cancelled
+    h.end()                                                        # one end ends it: not nested
+    assert not game.paused and not h.holding
+    assert [m["step"] for m in marks] == ["begin", "adopt", "end"]
+    assert marks[0]["early"] is True and marks[0]["post_ms"] <= marks[0]["held_ms"]
+
+
+def test_481_negative_an_early_hold_nobody_takes_over_is_let_go(tmp_path):
+    Timer.made.clear()
+    said = []
+    game = FramedGame()
+    h = primed(game, tmp_path, log=said.append)
+    h.begin("a trigger", early=True)
+    assert game.paused
+    Timer.made[-1].fn()                                            # EARLY_S later
+    assert not game.paused and not h.holding and "no decision took it over" in said[-2]
+    # and a dropped question lets it go at once
+    h.begin("a question", early=True)
+    h.drop_early()
+    assert not game.paused and not h.holding
+    h.begin("a decision")
+    h.drop_early()                                                 # not early: left alone
+    assert game.paused and h.holding
+    h.end()
+
+
+def test_481_a_trigger_seen_while_orders_go_out_keeps_the_clock_for_the_next_decision(tmp_path):
+    marks = []
+    game = FakeGame(speed=4)
+    h = primed(game, tmp_path, mark=lambda kind, **f: marks.append(f["step"]))
+    h.begin("first")
+    h.applying()
+    assert not game.paused and game.speed == 0                     # the orders get their ticks
+    assert h.begin("second trigger", early=True)
+    assert not game.paused                                         # they still do
+    h.end()                                                        # the first decision is done
+    assert game.paused and game.speed == 0 and h.holding           # never back to speed 5 in between
+    assert game.run(1.0) == 0.0
+    h.begin("second")                                              # the queued job takes it over
+    h.applying()
+    h.end()
+    assert not game.paused and game.speed == 4 and not h.holding
+    assert marks == ["begin", "apply", "carry", "adopt", "apply", "end"]
+
+
+def test_481_negative_without_the_early_call_the_game_runs_between_two_decisions(tmp_path):
+    game = FakeGame(speed=4)
+    h = primed(game, tmp_path)
+    h.begin("first")
+    h.applying()
+    h.end()
+    assert not game.paused and game.speed == 4                     # speed 5 until the next begin
+    assert game.run(0.413) > 3.0                                   # rehearsal 9's median gap
+
+
+def test_481_a_carried_hold_that_is_not_ours_stays_the_games_own_pause(tmp_path):
+    game = FakeGame(paused=True)
+    h = primed(game, tmp_path)
+    h.begin("first")
+    h.begin("second", early=True)
+    h.end()
+    assert h.holding and game.paused and game.posts() == []
+    h.begin("second")
+    h.end()
+    assert game.paused and not h.holding                           # left as it was found
+
+
+# --- the responder ---------------------------------------------------------------------------------
+
+class Order:
+    """A ClockHold stand-in that writes down what was called, in order."""
+
+    def __init__(self, into):
+        self.into, self.mark_fn, self.holding, self.mode = into, None, False, "pause"
+
+    def begin(self, why="", *, early=False):
+        self.into.append("early" if early else "begin")
+        self.holding = True
+        return True
+
+    def applying(self):
+        self.into.append("applying")
+
+    def end(self):
+        self.into.append("end")
+        self.holding = False
+
+    def sweep(self):
+        return False
+
+    def close(self):
+        pass
+
+
+def _alert(text="took 1 state from POL: Katowice (762)"):
+    from hoi4_harness import alerts
+
+    return alerts.Alert("control", alerts.WAKE, "GER", text, "1939-09-09", key="ctl|POL|GER|762")
+
+
+def test_481_the_fast_path_holds_the_clock_before_it_marks_or_queues(tmp_path, monkeypatch):
+    from test_baked_chat import World
+
+    order: list[str] = []
+    w = World(tmp_path, monkeypatch)
+    sov = w.responder("SOV", clock_hold=Order(order))
+    real_mark, real_queue = sov.mark, sov.queue_plan
+    monkeypatch.setattr(sov, "mark",
+                        lambda kind, **f: (order.append(f"mark:{kind}"), real_mark(kind, **f))[1])
+    monkeypatch.setattr(sov, "queue_plan", lambda *a, **kw: (order.append("queue"), real_queue(*a, **kw))[1])
+    sov.fast_wake([_alert()])
+    assert order[0] == "early" and order.index("early") < order.index("queue")
+    assert "mark:wake" in order[1:]
+    order.clear()
+    sov.run_pending_job()
+    assert order[0] == "begin" and order[-1] == "end"              # the job's own begin takes it over
+
+
+def test_481_negative_an_alert_that_wakes_nobody_holds_nothing(tmp_path, monkeypatch):
+    from hoi4_harness import alerts
+    from test_baked_chat import World
+
+    order: list[str] = []
+    w = World(tmp_path, monkeypatch)
+    sov = w.responder("SOV", clock_hold=Order(order))
+    sov.fast_wake([alerts.Alert("note", alerts.WAKE - 1, "GER", "a note", "1939-09-09")])
+    assert order == []
+    none = w.responder("SOV")                                      # and with no hold: as before
+    none.fast_wake([_alert()])
+
+
+def _game_log(path, *stamps):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"[10:35:06][{s}]: LLMB|v5|mb|b|tag=GER\n" for s in stamps), encoding="utf-8")
+    return path
+
+
+def test_481_the_log_hour_is_the_newest_stamp(tmp_path):
+    log = _game_log(tmp_path / "game.log", "1939.09.09.18", "1939.09.09.19")
+    assert log_hour(log) == "1939.09.09.19"
+    assert log_hour(tmp_path / "none.log") is None
+    (tmp_path / "plain.log").write_text("no stamps here\n", encoding="utf-8")
+    assert log_hour(tmp_path / "plain.log") is None
+
+
+def test_481_plan_start_and_decided_carry_the_hour_the_game_stands_at(tmp_path, monkeypatch):
+    """Rehearsal 9: the rows' ``date`` is the last tick's, and differed between plan_start and
+    decided in 12 of 19 cycles of a game that stood still. ``hour`` is the log's own stamp."""
+    from hoi4_harness.responder import TIMELINE_FILE, Job
+    from test_baked_chat import World
+
+    log = _game_log(tmp_path / "logs" / "game.log", "1939.09.09.19")
+    news = SimpleNamespace(path=log, date="1939-09-07", month=None, lines=[], read=lambda: [])
+    w = World(tmp_path, monkeypatch)
+
+    def plan(text, session, **_):
+        news.date = "1939-09-09"                                   # a tick caught up meanwhile
+        return {"rules": [], "summary": "hold", "messages": []}
+
+    sov = w.responder("SOV", plan=plan, news=news, clock_hold=Order([]))
+    sov.plan_job(Job(reasons=["took Katowice"]))
+    rows = [json.loads(line) for line in (sov.run_dir / TIMELINE_FILE).read_text().splitlines()]
+    start = next(r for r in rows if r["kind"] == "plan_start")
+    decided = next(r for r in rows if r["kind"] == "decided")
+    assert start["hour"] == decided["hour"] == "1939.09.09.19"
+    assert start["date"] != decided["date"]                        # the negative: what was compared
+    assert "Planning turn for SOV (1939-09-09)" in sov.plan_session.prompts[0]   # not the tick's 09-07
+    sov.mark("looks", role="chat")                                 # other rows are left as they were
+    assert "hour" not in json.loads((sov.run_dir / TIMELINE_FILE).read_text().splitlines()[-1])
+
+
+def test_481_a_held_job_waits_for_the_log_to_stand_before_it_reads_the_hour(tmp_path, monkeypatch):
+    from hoi4_harness import responder as responder_mod
+    from test_baked_chat import World
+
+    log = _game_log(tmp_path / "logs" / "game.log", "1939.09.09.17")
+    news = SimpleNamespace(path=log, date="1939-09-07", month=None, lines=[], read=lambda: [])
+    w = World(tmp_path, monkeypatch)
+    hold = Order([])
+    sov = w.responder("SOV", news=news, clock_hold=hold)
+    late = iter(["1939.09.09.18", "1939.09.09.19"])                # the log trails the paused game
+
+    def sleep(_s):
+        stamp = next(late, None)
+        if stamp:
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(f"[10:35:06][{stamp}]: LLMB|v5|mb|b|tag=GER\n")
+
+    monkeypatch.setattr(responder_mod.time, "sleep", sleep)
+    hold.holding = True
+    assert sov._hold_hour() == "1939.09.09.19"
+    hold.holding = False                                           # negative: no hold, no wait
+    _game_log(log, "1939.09.09.17")
+    late = iter(["1939.09.09.18"])
+    assert sov._hold_hour() == "1939.09.09.17"
+
+
+# --- the decision desk ------------------------------------------------------------------------------
+
+def test_481_the_desk_holds_the_clock_where_the_question_arises(tmp_path):
+    from test_477_full_llm_decisions import line, make_desk
+
+    order: list[str] = []
+    desk, _asked, _delivered = make_desk(tmp_path, [{"focus": "c", "why": "x"}],
+                                         settings="all=game_ai,focus=llm")
+    desk.clock_hold = Order(order)
+    desk.feed([line("1936-01-02", "focus|tag=GER|id=a")])          # the trigger line
+    assert order == ["early"]                                      # before the question's turn comes
+    assert desk.step() is True
+    assert order[:2] == ["early", "begin"] and order[-1] == "end"
+
+
+def test_481_negative_a_question_the_budget_keeps_waiting_does_not_hold_the_game(tmp_path):
+    from test_477_full_llm_decisions import line, make_desk
+
+    game = FakeGame(speed=4)
+    desk, _asked, _delivered = make_desk(tmp_path, [{"focus": "c", "why": "x"}],
+                                         settings="all=game_ai,focus=llm")
+    desk.clock_hold = primed(game, tmp_path, "ger-desk")
+    desk.calls_per_hour = 0
+    desk.feed([line("1936-01-02", "focus|tag=GER|id=a")])
+    assert not game.paused and not desk.clock_hold.holding
+    # and one held early whose question is gone is let go by the next step
+    desk.clock_hold.begin("decision: focus", early=True)
+    assert game.paused
+    assert desk.step() is False
+    assert not game.paused and not desk.clock_hold.holding
