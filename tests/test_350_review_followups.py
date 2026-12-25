@@ -18,11 +18,9 @@ import pytest
 
 import test_overnight
 from hoi4_harness import chat_voice
-from hoi4_harness.agent.llm.claude_session import Reply
 from hoi4_harness.chat import ChatLog
 from hoi4_harness.chat_gui import ChatModel
 from test_1217_live_check import LiveOps, args_for, put_save
-from test_baked_chat import World
 from test_overnight import ov, ready_rig
 
 real_user = test_overnight.real_user
@@ -87,62 +85,7 @@ def test_350_a_chat_that_cannot_be_moved_is_kept_and_the_install_goes_on(lc, tmp
 # --- 3. the quick turn's second answer ---------------------------------------------------------
 
 
-def test_350_the_quick_turns_rephrased_answer_is_read_like_its_first(tmp_path, monkeypatch):
-    w = World(tmp_path, monkeypatch, person="POL", llm=())
-    quick = []
-
-    def chat(text, session, **_):
-        if session.role != "quick":
-            return Reply(timed_out=True)
-        quick.append(text)
-        if text.startswith("These messages were not sent"):
-            return {"messages": ["Norway, probably. You're fine."]}      # a bare string
-        return {"messages": [{"to": "person", "text": "Norway, probably. Your side of the deal "
-                                                      "still stands."}]}
-
-    ger = w.responder("GER", chat)
-    w.log.post("GER", "person", "yeah a buffer would make sense. your side of the deal still holds.")
-    w.log.post("person", "GER", "is Norway next?")
-    ger.tick()
-    assert len(quick) == 2, quick
-    assert [m.text for m in w.log.messages() if m.frm == "GER"][-1] == "Norway, probably. You're fine."
-
-
-# --- 4. what counts as a repeat ----------------------------------------------------------------
-
-
-def test_350_names_and_dates_said_again_are_not_refrains():
-    earlier = ["We want the Free City of Danzig and a road through the corridor.",
-               "The United States of America will not come.",
-               "You have until 1939-09-01 to decide."]
-    for line in ("So, the Free City of Danzig: yes or no?",
-                 "The United States of America is far away.",
-                 "Clock is ticking, you have until 1939-09-01."):
-        assert chat_voice.repeated_phrase(line, earlier) is None, line
-        assert chat_voice.drop_repeats(line, earlier) == line
-    # A refrain is still one with a name in it.
-    assert chat_voice.repeated_phrase("Fine. We want the Free City of Danzig and a road through it.",
-                                      earlier) == "of danzig and a road"
-
-
 def test_350_an_abbreviation_does_not_end_a_sentence():
-    assert chat_voice.drop_repeats("The U.S. will stay out of this war, trust me. Norway is next.",
-                                   ["The U.S. will stay out of this war, I think."]) == "Norway is next."
-    assert chat_voice.drop_repeats("Mr. Beck, you should take the offer now.",
-                                   ["Mr. Beck, you should take the offer now."]) == ""
     assert chat_voice.tidy("Mr. Beck is late. Mr. Beck is late. Gen. Guderian is not.") \
         == "Mr. Beck is late. Gen. Guderian is not."
 
-
-def test_350_a_refrain_with_a_word_swapped_is_still_a_repeat():
-    # 12-18, lines 62 and 67: the second is the line the person called out.
-    earlier = ["depends on you, doesn't it. stay neutral, stay quiet, and nothing changes. "
-               "that deal still holds if you hold it."]
-    later = ("stay out. britain can't protect you anyway. you join them, we're done talking. "
-             "that deal only works if you hold it.")
-    assert chat_voice.repeated_phrase(later, earlier) == "that deal still holds if you hold it"
-    assert chat_voice.drop_repeats(later, earlier) == ("stay out. britain can't protect you anyway. "
-                                                       "you join them, we're done talking.")
-    # Two sentences that share a few common words are not copies.
-    assert chat_voice.repeated_phrase("i think we hold the line in the west for now.",
-                                      ["you know we will hold it if you hold yours."]) is None

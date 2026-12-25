@@ -2,6 +2,7 @@
 
     python scripts/hoi4_command_map.py "<install>/hoi4.exe"                 # summary
     python scripts/hoi4_command_map.py "<install>/hoi4.exe" --json out.json # the whole map
+    python scripts/hoi4_command_map.py "<install>/hoi4.exe" --recipe        # the DLL post recipe
 
 Reads the file and prints which CCommand classes exist, where each one's vtable is, and which of
 them the game's own AI posts. Standard library only; the executable is opened for reading and
@@ -28,6 +29,11 @@ def main(argv: list[str]) -> int:
         i = argv.index("--json")
         out = Path(argv[i + 1])
         del argv[i:i + 2]
+    if "--recipe" in argv:
+        argv.remove("--recipe")
+        recipe = cmdmap.post_recipe(Path(argv[0]).read_bytes())
+        print(json.dumps(recipe, indent=1, default=lambda v: v))
+        return 0
     result = cmdmap.command_map(Path(argv[0]).read_bytes())
     if out is not None:
         out.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n", encoding="utf-8")

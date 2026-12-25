@@ -42,6 +42,18 @@ class Builder:
     def call(at: int, target: int) -> bytes:
         return b"\xe8" + struct.pack("<i", target - (at + 5))
 
+    @staticmethod
+    def mov_rcx_rip(at: int, target: int) -> bytes:        # mov rcx, [rip+disp32]  (7 bytes)
+        return b"\x48\x8b\x0d" + struct.pack("<i", target - (at + 7))
+
+    @staticmethod
+    def call_rax_off(off: int) -> bytes:                   # call qword ptr [rax+disp32]
+        return b"\xff\x90" + struct.pack("<i", off)
+
+    @staticmethod
+    def mov_ecx(size: int) -> bytes:                       # mov ecx, imm32  (5 bytes)
+        return b"\xb9" + struct.pack("<I", size)
+
     # --- .rdata -----------------------------------------------------------------------------
     def blob(self, data: bytes, align: int = 8) -> int:
         self.rdata += b"\0" * (-len(self.rdata) % align)
@@ -86,18 +98,33 @@ class Builder:
                 + bytes(self.rdata).ljust(RDATA_SIZE, b"\0") + pdata.ljust(PDATA_SIZE, b"\0"))
 
 
+#: The sink vtable offset the generic post uses (mirrors the real `call [rax+0x88]`).
+SINK_OFFSET = 0x88
+
+
 def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
-          ai_assert: bytes = cmdmap.AI_POST_ASSERT) -> bytes:
-    """``commands``: class name -> the paths that post it, of "ai" and "session". Also built: a
-    class ``CNotACommand`` (no CCommand base) whose caller posts it through the session."""
+          ai_assert: bytes = cmdmap.AI_POST_ASSERT, sizes: dict[str, int] | None = None,
+          no_opnew: tuple[str, ...] = ()) -> bytes:
+    """``commands``: class name -> the paths that post it, of "ai" and "session".
+
+    The "ai" path is the real generic-post shape: it loads a command-sink singleton
+    (``mov rcx,[rip+d]; mov rax,[rcx]; call [rax+SINK_OFFSET]``) and tail-calls the session post.
+    A command in ``sizes`` is built through the ``mov ecx,<size>; call operator_new; call ctor``
+    idiom; one named in ``no_opnew`` is built without it (stack-built), so its recipe is ``None``.
+    Also built: ``CNotACommand`` (no CCommand base) posted through the session."""
+    sizes = sizes or {}
     b = Builder()
     s0, s1, s2 = b.func(), b.func(b"\x32\xc0\xc3"), b.func(b"\xb0\x01\xc3")
     log = b.blob(cmdmap.SESSION_POST_LOG + b"\0", 1)
     check = b.blob(ai_assert + b"\0", 1)
+    singleton = b.blob(struct.pack("<Q", 0))            # the sink-singleton pointer slot
     at = b.here()
     session = b.func(b.lea(at, log) + b"\xc3")
+    opnew = b.func(b"\x48\x83\xec\x28\x48\x83\xc4\x28\xc3")   # a distinct allocator stub
     at = b.here()
-    ai = b.func(b.lea(at, check) + b.call(at + 7, session) + b"\xc3")
+    # mov rcx,[rip+singleton] (7) | mov rax,[rcx] (3) | call [rax+off] (6) | lea rax,check (7) | call
+    ai = b.func(b.mov_rcx_rip(at, singleton) + b"\x48\x8b\x01" + b.call_rax_off(SINK_OFFSET)
+                + b.lea(at + 16, check) + b.call(at + 23, session) + b"\xc3")
     base_td, _base_vt = b.klass(".?AVCCommand@@", [s0, s1, s2])
     plan = [(f".?AV{n}@@", [base_td], paths) for n, paths in commands.items()]
     plan.append((".?AVCNotACommand@@", [], ("session",)))
@@ -106,9 +133,14 @@ def build(commands: dict[str, tuple[str, ...]], *, timestamp: int = 1234,
         _td, vtable = b.klass(name, [own, s1, s2], bases)
         at = b.here()
         ctor = b.func(b.lea(at, vtable) + b"\xc3")
+        short = name[4:-2]
         for path in paths:
             at = b.here()
-            b.func(b.call(at, ctor) + b.call(at + 5, ai if path == "ai" else session) + b"\xc3")
+            pre = b""
+            if short in sizes and short not in no_opnew:
+                pre = b.mov_ecx(sizes[short]) + b.call(at + 5, opnew)
+            b.func(pre + b.call(at + len(pre), ctor)
+                   + b.call(at + len(pre) + 5, ai if path == "ai" else session) + b"\xc3")
     return b.image(timestamp)
 
 

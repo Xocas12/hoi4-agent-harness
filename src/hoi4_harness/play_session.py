@@ -336,6 +336,7 @@ class Session:
 
     def __init__(self, me: str | None, ais: list[str], *, game_dir: Path, user_dir: Path,
                  run_root: Path, model: str = "sonnet", instructions: dict[str, str] | None = None,
+                 briefs: dict[str, str] | None = None,
                  new: bool = False, out: Callable[[str], None] = print,
                  running: Callable[[], bool] | None = None, spawn=subprocess.Popen,
                  launch_game: bool = True, spectate: bool = False, chat_model: str = "haiku",
@@ -358,6 +359,8 @@ class Session:
         self.talk = talk or "normal"
         self.game_dir, self.user_dir = Path(game_dir), Path(user_dir)
         self.model, self.instructions, self.new = model, instructions or {}, new
+        #: play-ai --brief (#467): tag -> brief file, "*" for every AI country.
+        self.briefs = briefs or {}
         self.out, self.spawn, self.launch_game = out, spawn, launch_game
         #: The post-game debrief (debrief.py): on unless --no-debrief; only after a game launched.
         self.debrief, self.debrief_factory, self.debrief_cap_s = debrief, debrief_factory, debrief_cap_s
@@ -588,6 +591,12 @@ class Session:
                 (run_dir / "instructions.txt").write_text(told, encoding="utf-8")
             elif (run_dir / "instructions.txt").exists():
                 told = (run_dir / "instructions.txt").read_text(encoding="utf-8")
+            from .situation import keep_brief, read_brief
+
+            source = self.briefs.get(tag) or self.briefs.get("*")
+            if source:
+                keep_brief(run_dir, source)
+            brief = read_brief(run_dir)
             plan = None if self.new else baked.load(run_dir, self.start)
             if self.new:
                 # A new game starts a new world tree: the last one is moved aside, not read (#376).
@@ -612,7 +621,8 @@ class Session:
                 client = ClaudeCliClient(model=self.model, timeout_seconds=900)
                 plan, compiled = baked.make_plan(client, channel, tag, other, request="",
                                                  instructions=told, world=world, lookup=lookup,
-                                                 person=self.me is not None, start=self.start)
+                                                 person=self.me is not None, start=self.start,
+                                                 brief=brief)
                 verb = "wrote its plan"
             else:
                 compiled = baked.compile_plan(plan, tag, channel, watch)
