@@ -392,7 +392,9 @@ def test_477_review_a_loaded_save_forgets_every_answer_of_the_other_timeline(tmp
 
 
 def test_477_review_a_focus_running_at_start_is_not_a_choice_against_the_pick(tmp_path):
-    desk, _, _ = make_desk(tmp_path, [{"focus": "c"}], settings="all=game_ai,focus=llm")
+    # WorldWatch.focus_state before any save is read: ([], None), not a picture of the game
+    desk, _, _ = make_desk(tmp_path, [{"focus": "c"}], settings="all=game_ai,focus=llm",
+                           focus_state=lambda: ([], None))
     desk.begin()
     desk.step()                                         # picked with nothing known: c
     desk.feed([line("1936-05-02", "focus|tag=GER|id=a")])
@@ -417,6 +419,30 @@ def test_477_review_the_pick_day_is_read_after_the_call_and_a_queued_release_kee
                         run_dir=tmp_path)
     d2.begin()
     assert decisions.load_state(tmp_path)["focus_hold_posted"] is True       # tried again next run
+
+
+def test_477_review_a_newer_question_replaces_a_waiting_one_and_a_stale_pick_is_refused(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("", encoding="utf-8")
+    desk, asked, delivered = make_desk(tmp_path, [{"focus": "b"}, {"focus": "b"}, {"focus": "d"}],
+                                       settings="all=game_ai,focus=llm")
+    desk._tail = decisions.LogTail(log)
+    desk.feed([line("1936-01-02", "focus|tag=GER|id=a")])
+    # a completes during the call: the catch-up queues "slot empty", which the pick b answers
+    log.write_text("\n".join(line(f"1936-01-{d:02d}", "state|tag=GER") for d in range(3, 6)) + "\n",
+                   encoding="utf-8")
+    desk.step()
+    assert desk.pick == "b" and desk.pending() == []
+    # b starts; the question for after b replaces any older one; answering b (running) is refused
+    desk.feed([line("1936-01-06", "focus|tag=GER|id=b")])
+    desk._put("focus", "focus", "older", lambda a: [], None)
+    desk._ask_focus("b has just started")
+    assert desk.pending() == ["focus"]
+    desk.step()
+    assert asked[-1].endswith("Answer with the JSON object {\"focus\": \"<focus id>\", \"why\": \"...\"}.")
+    assert any(r["what"] == "answer refused" and "running or done" in r["why"] for r in _rows(tmp_path))
+    desk.step()
+    assert delivered[-1] == {"name": "pick_focus", "arguments": {"focus": "d"}}
 
 
 class FakeEvents:

@@ -405,7 +405,7 @@ class Desk:
         self.calls_per_hour = calls_per_hour
         self.others = [t.upper() for t in others if t and t.upper() != self.tag]
         self._queue: queue.PriorityQueue = queue.PriorityQueue()
-        self._queued: set[str] = set()
+        self._queued: dict[str, int] = {}     # key -> the seq of its newest question
         self._seq = 0
         self._calls: list[float] = []
         self._lock = threading.RLock()
@@ -471,7 +471,8 @@ class Desk:
                 try:
                     got = self.focus_state_fn()
                     self.current = (got[1] or None) if got else None
-                    self.synced = got is not None
+                    # WorldWatch says ([], None) before it has read a save: that is not a picture
+                    self.synced = bool(got and (got[0] or got[1]))
                 except Exception:  # noqa: BLE001 - no save yet
                     self.current = None
             self._ask_focus("the game has started")
@@ -620,6 +621,8 @@ class Desk:
                 raise DecisionError("no focus named")
             if focuses and fid not in focuses:
                 raise DecisionError(f"{fid} is not a focus of {self.tag}'s tree")
+            if fid == self.current or fid in self._done():      # the game moved on since asked
+                raise DecisionError(f"{fid} is running or done already")
             if candidates and fid not in candidates:
                 raise DecisionError(f"{fid} cannot follow now: a prerequisite is missing or it is closed")
             return [("focus", {"name": "pick_focus", "arguments": {"focus": fid}},
@@ -887,10 +890,10 @@ class Desk:
 
     def _put(self, kind: str, key: str, prompt: str, handle, failed=None) -> None:
         with self._lock:
-            if key in self._queued:
-                return
-            self._queued.add(key)
+            # the newest question for a key replaces a waiting one (it knows more); the old one
+            # stays in the heap and is skipped in step (#477 review)
             self._seq += 1
+            self._queued[key] = self._seq
             self._queue.put(Question(PRIORITY[kind], self._seq, kind, key, prompt, handle, failed))
 
     def pending(self) -> list[str]:
@@ -906,12 +909,16 @@ class Desk:
         """Ask one question. False when none waits, or the hourly budget is spent."""
         if not self._budget_ok():
             return False
-        try:
-            q: Question = self._queue.get_nowait()
-        except queue.Empty:
-            return False
-        with self._lock:
-            self._queued.discard(q.key)
+        while True:
+            try:
+                q: Question = self._queue.get_nowait()
+            except queue.Empty:
+                return False
+            with self._lock:
+                if self._queued.get(q.key) != q.seq:
+                    continue                    # replaced by a newer question for the same key
+                del self._queued[q.key]
+            break
         self._calls.append(self.clock())
         context = ""
         if self.context_fn is not None:
@@ -944,6 +951,7 @@ class Desk:
         self.record(q.kind, "answered", answer=answer, seconds=took)
         # the log moved on during the call: catch up first, so the pick's day is today's
         # (an old date would make the next lines read as the pick not starting, #477 review)
+        seq_before = self._seq
         if self._tail is not None:
             try:
                 lines = self._tail.read()
@@ -958,6 +966,11 @@ class Desk:
                     q.failed(getattr(got, "text", "") or "not delivered")
                 continue
             self._took(kind, value)
+            if kind == "focus":
+                with self._lock:
+                    # a focus question the catch-up read queued is answered by this pick
+                    if self._queued.get("focus", 0) > seq_before:
+                        del self._queued["focus"]
         return True
 
     def _took(self, kind: str, value) -> None:
