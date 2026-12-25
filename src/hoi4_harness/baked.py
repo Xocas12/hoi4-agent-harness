@@ -1157,6 +1157,15 @@ def _compile_says(plan: dict, tag: str, tags, watch: tuple[str, ...], refused: l
         if not isinstance(say, dict):
             refused.append(f"say {say!r}: not an object")
             continue
+        from .chat_facts import _RELATIVE
+
+        stale = _RELATIVE.search(f"{say.get('title') or ''} {say.get('text') or ''}")
+        if stale:
+            # A say rule fires when its condition holds, days or months after it was written
+            # (#493: "folded last week" went out 33 days after the fall): no relative dates.
+            refused.append(f"say {say.get('id')}: \"{stale.group(0)}\" will be wrong by the time it "
+                           "fires; name the event or its date instead")
+            continue
         try:
             when = trigger(say.get("when", {"always": True}), tags)
             to = str(say.get("to") or "").strip()

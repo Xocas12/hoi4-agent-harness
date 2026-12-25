@@ -153,8 +153,10 @@ def test_the_brief_section_and_the_query_views(save, grid):
     text = "\n".join(W.brief_lines(pic, layer=grid))
     assert text.startswith("Forces and map (save of 1936-03-01")
     assert "Army: 3 divisions" in text
-    assert ("Industry: 7 civ / 3 mil / 0 dock; military factories running 3 of 3 requested; lines "
-            "running/requested @efficiency: infantry_equipment_1 3/3") in text
+    # #489: the save's counts say where they come from (states owned only)
+    assert ("Industry (save, states you own only: factories in occupied states are not counted, so "
+            "the production screen shows more): 7 civ / 3 mil / 0 dock; no line is short of a "
+            "resource (save); lines running/requested @efficiency: infantry_equipment_1 3/3") in text
     assert "state 11 [plains]: 2 (2 Infantry) org 55, manpower 90%, dug in 6 | facing 2 GER" in text
     # SWE and GER are at peace in this save: neighbours seen are "at the border", not "in
     # contact" (a model read "in contact" as a war, overnight campaign 2026-11-22)

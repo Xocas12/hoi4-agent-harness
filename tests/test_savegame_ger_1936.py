@@ -41,7 +41,7 @@ def state(raw):
 def test_6_a_1936_save_gives_a_brief_with_real_numbers(state):
     brief = render_full(state)
     assert brief.startswith("## GER -- 1936-01-01")
-    assert "PP 2 " in brief and "stability 81%" in brief and "manpower 1,316,296" in brief
+    assert "political power 2 " in brief and "stability 81%" in brief and "manpower 1,316,296" in brief
     assert "35 civ / 28 mil / 10 dockyards" in brief
     assert "4 SLOT(S) FREE" in brief
     assert "30 divisions" in brief

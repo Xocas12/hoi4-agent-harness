@@ -102,7 +102,8 @@ def test_tier_a_stays_under_6000_with_a_world_war(tmp_path):
     assert cursor == reader.snapshot().seq and len(reader.snapshot().changes_since(0)) == 200
     assert text.startswith("NOW, live from the game (1941-05-13). The save is from 1941-05-01 "
                            "(12 days older; look \"everything\").")
-    assert ("PP 152 | stability 64% | war support 88% | manpower 1,204k | fuel 21k/48k | convoys 310 "
+    assert ("political power 152 | stability 64% | war support 88% | manpower 1,204k | fuel 21k/48k | "
+            "convoys 310 "
             "(threat 12%) | factories 120 civ (34 free) / 210 mil | 546 divisions | casualties 410k | "
             "command power 120 | controlled 312 states (88 occupied)") in text
     # Every section is there and each long one is cut with where to look.

@@ -137,7 +137,8 @@ def test_the_situation_counts_game_hours_and_own_numbers_since_the_last_look():
     lines = text.splitlines()
     assert "GER took Minsk - your core state" in lines[1]          # urgent first
     assert "lost 1 state to GER: 300 (yours)" in lines[2]
-    assert lines[-1] == ("Your numbers: PP 121 -> 99; stability 77% -> 70%; manpower 739k -> 700k; "
+    assert lines[-1] == ("Your numbers: political power 121 -> 99; stability 77% -> 70%; "
+                         "manpower 739k -> 700k; "
                          "states controlled 40 -> 39")
     assert p.situation_text("chat").count("\n- ") == 2              # chat never looked: all of it
     p.mark("plan")

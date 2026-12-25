@@ -153,6 +153,18 @@ SAME_SIDE = ("{a} and {b} are on the same side now (allies or co-belligerents ag
 #: States going to their owner between two countries not at war (rehearsal 7).
 HANDED = ("{frm} handed {n} state{s} over to {to} ({to}'s own now; no war between them in the log: "
           "a handover, a deal or an award, not a battle)")
+#: Our states going to their owner (#494): the fact-check's partition of Poland, GER handing
+#: SOV seven states on 1939-10-09, reached no prompt, and the guard cut "soviets took the eastern
+#: half" as unsupported.
+HANDED_OURS = ("you handed {n} state{s} over to {to} ({to}'s own now; you are not at war with them: "
+               "a deal, a partition or an award, not a battle)")
+TOOK_BACK = "{to} took back {n} of its own state{s} that you held"
+#: Ownership moving between two other countries from one map reading to the next (#494): what a
+#: player sees on the political map. "took over" backs a claim that one took the other's land.
+OWNED = "{to} took over {n} state{s} {frm} owned (the political map, {since} to {day})"
+#: The same, to a country that owned nothing before: released or created, not a conquest.
+OWNED_NEW = ("{to} now owns {n} state{s} that {frm} owned before ({to} owned none: a country released "
+             "or created; the political map, {since} to {day})")
 
 
 #: News windows that say who joined which faction with the tags in their own title
@@ -600,6 +612,14 @@ class WorldNews:
         self._flows: dict[tuple[str, str], str] = {}
         #: Pairs whose states moved both ways: a front the log never declared (``_flow``).
         self._fronts: set[frozenset] = set()
+        #: The map's ownership from the last full ``own`` reading, and its day; the one being
+        #: read (``ownbegin`` .. ``ownend``) (#494).
+        self._owners: dict[str, str] | None = None
+        self._owners_day = ""
+        self._reading: dict[str, str] | None = None
+        #: Whether we are at war with a tag (war_ledger.WarLedger.at_war_with): True, False, or
+        #: None when not known. Set by perception.Perception; None: no handover is told (#494).
+        self.at_war_with = None
 
     def _events(self):
         if self.events is None and self.events_fn is not None:
@@ -617,6 +637,12 @@ class WorldNews:
             with self._lock:
                 self._ctl(line)
             return []
+        if "|own" in line:
+            m = _KIND.search(line)
+            if m and m["k"] in ("own", "ownbegin", "ownend"):
+                with self._lock:
+                    self._own(m["k"], _fields(m["rest"]), line_day(line) or self.day)
+                return []
         items = parse(line, self.tag, self._events())
         if not items:
             return []
@@ -792,6 +818,8 @@ class WorldNews:
             if owner == to:
                 self._elsewhere(frm, to, state, day)
             return
+        if frm == self.tag and to and owner == to:
+            self._ours_handed(to, state, line_day(line) or self.day)
         if f.get("from", "").upper() == self.tag:
             for held in self._occupied.values():
                 held.discard(state)
@@ -838,6 +866,73 @@ class WorldNews:
         self._xfer[key] = {state}
         rank = R_FACTION if _major(frm, to) else R_TREATY
         self._add(Item(day, "transfer", self._handed(frm, to, 1), rank, key, (frm, to)))
+
+    def _ours_handed(self, to: str, state: str, day: str) -> None:
+        """A state of ``to``'s own that we held going back to it while we are at peace with
+        ``to``: a handover (the partition of Poland, #494). Only when ``at_war_with`` (the war
+        ledger's, which reads the daily war lines) says False: a game loaded mid-war has no
+        declaration in this game.log, and an enemy retaking its own state is the front, which
+        the control alerts tell."""
+        known = self.at_war_with(to) if self.at_war_with is not None else None
+        if known is not False:
+            return
+        at_war = False
+        for it in self.items.values():
+            if it.key.startswith(f"xfer|{self.tag}|{to}|") and abs(_days(it.day, day)) <= SAME_DAYS:
+                states = self._xfer.setdefault(it.key, set())
+                if state in states:
+                    return
+                states.add(state)
+                it.text = self._ours_text(to, len(states), at_war)
+                return
+        key = f"xfer|{self.tag}|{to}|{day}"
+        self._xfer[key] = {state}
+        self._add(Item(day, "transfer", self._ours_text(to, 1, at_war), R_FACTION, key, (self.tag, to)))
+
+    @staticmethod
+    def _ours_text(to: str, n: int, at_war: bool) -> str:
+        return (TOOK_BACK if at_war else HANDED_OURS).format(to=to, n=n, s="s" if n > 1 else "")
+
+    def _own(self, kind: str, f: dict[str, str], day: str) -> None:
+        """The map's ownership readings (``ownbegin``, one ``own`` per state, ``ownend``): at each
+        end, the states whose owner changed since the last reading between two other countries
+        become news (#494). The first reading only sets the baseline; an unfinished one is
+        dropped."""
+        if kind == "ownbegin":
+            self._reading = {}
+            return
+        if self._reading is None:
+            return
+        if kind == "own":
+            if f.get("state") and f.get("owner"):
+                self._reading[f["state"]] = f["owner"].upper()
+            return
+        reading, self._reading = self._reading, None
+        try:
+            count = int(f.get("n", ""))
+        except ValueError:
+            count = None
+        if count is not None and count != len(reading):
+            return                              # lines lost: not a whole map (the mod's n=)
+        before, since = self._owners, self._owners_day
+        self._owners, self._owners_day = reading, day
+        if before is None or not since or day < since:
+            return
+        moved: dict[tuple[str, str], int] = {}
+        for state, owner in reading.items():
+            was = before.get(state)
+            if was and was != owner and self.tag not in (was, owner):
+                moved[(was, owner)] = moved.get((was, owner), 0) + 1
+        for (frm, to), n in moved.items():
+            if any(it.key.startswith(f"xfer|{frm}|{to}|") and it.day >= since for it in self.items.values()):
+                continue                        # the ctl lines told it already
+            if any(c["loser"] == frm and c["day"] >= since for c in self._confs.values()):
+                continue                        # a peace conference's item tells it
+            new = to not in set(before.values())
+            text = (OWNED_NEW if new else OWNED).format(to=to, frm=frm, n=n, s="s" if n > 1 else "",
+                                                       since=since, day=day)
+            self._add(Item(day, "transfer", text, R_FACTION if _major(frm, to) else R_TREATY,
+                           f"own|{frm}|{to}|{day}", (frm, to)))
 
     def _flow(self, frm: str, to: str, day: str) -> None:
         """States moving both ways between two countries within FRONT_DAYS are a front: a war
@@ -973,6 +1068,8 @@ class WorldNews:
                 del self.items[k]
 
     def _rewind(self, day: str) -> None:
+        # The map readings after ``day`` are another timeline's: the next one is a new baseline.
+        self._owners, self._owners_day, self._reading = None, "", None
         self.items = {k: it for k, it in self.items.items() if not it.day or it.day <= day}
         self._confs = {k: c for k, c in self._confs.items() if k in self.items}
         self.day = day
