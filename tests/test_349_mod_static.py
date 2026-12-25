@@ -79,6 +79,8 @@ def test_349_the_largest_per_country_file_is_within_the_budget(installed, tmp_pa
         baked.use_channel(tag, channel)
         mb_ops.install_live(mod, [tag], channel, plan=PLAN, person="GER", first=["GER"])
         sizes[tag] = json.loads((mod / mb_ops.SIZES_FILE).read_text(encoding="utf-8"))[tag]
+    for tag in SIZE_TAGS[1:]:
+        baked._CHANNELS.pop(tag, None)          # leave the compiler registry as the fixture had it
     baked.use_channel("GER", installed.channel)
     print("live op tables, MB: " + ", ".join(f"{t} {sizes[t] / 1e6:.2f}" for t in SIZE_TAGS))
     largest = max(SIZE_TAGS, key=lambda t: sizes[t])

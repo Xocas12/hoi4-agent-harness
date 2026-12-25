@@ -886,6 +886,18 @@ def mailbox_config(enabled: bool = False) -> str:
     ])
 
 
+def ok_set_effects() -> list[str]:
+    """``llmb_r1`` / ``llmb_r2``: set the op's answer (the ack's ok=) to 1 / 2 (#438). Every leaf
+    of the generated op tables calls one (13 bytes where the set_variable was 33, at ~40k
+    leaves). Written in the tag dispatch file, which every install rewrites together with the op
+    files (mb_ops.install) and the stub carries too, so an installed mod never has op files that
+    call them without them. Same variable the mailbox zeroes and the ack line prints."""
+    out = []
+    for ok in (1, 2):
+        out += [f"{OK_SET_EFFECT}{ok} = {{", f"\tset_variable = {{ llmb_mb_ok = {ok} }}", "}", ""]
+    return out
+
+
 def mailbox_dispatch_stub() -> str:
     """The empty tag dispatch: the generated ops (mb_ops.install) replace it at install."""
     return "\n".join([
@@ -894,6 +906,7 @@ def mailbox_dispatch_stub() -> str:
         "llm_bridge_mb_dispatch_tags = {",
         "}",
         "",
+        *ok_set_effects(),
     ])
 
 
@@ -978,11 +991,6 @@ def _mailbox() -> str:
         '|dh=[?llmb_mb_dh]"',
         "}",
         "",
-        "# The op's answer (the ack's ok=), set by every leaf of the generated tables (mb_ops.py):",
-        "# a call there is 13 bytes where the set_variable was 33, at every one of ~40k leaves.",
-        "# The variable is the same llmb_mb_ok the dispatch zeroes below and the ack line prints.",
-        *(line for ok in (1, 2) for line in (f"{OK_SET_EFFECT}{ok} = {{",
-                                              f"\tset_variable = {{ llmb_mb_ok = {ok} }}", "}", "")),
         "# The fixed ops; 10 and up go to the generated per-country tables (mb_ops.py).",
         "llm_bridge_mb_dispatch = {",
         "\tset_variable = { llmb_mb_ok = 0 }",

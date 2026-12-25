@@ -1015,8 +1015,9 @@ _OK_SET = re.compile(r"set_variable = \{ llmb_mb_ok = ([12]) \}")
 
 
 def ok_call(ok: int) -> str:
-    """The call that sets ``llmb_mb_ok`` to ``ok`` (1 or 2): the mailbox's ``llmb_r1`` /
-    ``llmb_r2`` (modgen._mailbox). Same variable, same scope as the set_variable it stands for."""
+    """The call that sets ``llmb_mb_ok`` to ``ok`` (1 or 2): ``llmb_r1`` / ``llmb_r2``, written
+    in the tag dispatch file (modgen.ok_set_effects). Same variable, same scope as the
+    set_variable it stands for."""
     from .modgen import OK_SET_EFFECT
 
     return f"{OK_SET_EFFECT}{int(ok)} = yes"
@@ -1047,7 +1048,9 @@ def dispatch_tags_text(tags: Iterable[str]) -> str:
     for i, tag in enumerate(sorted({t.upper() for t in tags})):
         word = "if" if i == 0 else "else_if"
         out.append(f"\t{word} = {{ limit = {{ tag = {tag} }} llm_bridge_mb_ops_{tag} = yes }}")
-    return "\n".join(out + ["}", ""])
+    from .modgen import ok_set_effects
+
+    return "\n".join(out + ["}", ""] + ok_set_effects())
 
 
 DISPATCH_TAGS_FILE = "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt"

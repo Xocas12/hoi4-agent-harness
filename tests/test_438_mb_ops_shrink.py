@@ -69,7 +69,7 @@ class TraceVM(ScriptVM):
         super()._effect(country, key, op, value)
 
 
-_R = {ok: (repr(parse(mb_ops.ok_call(ok))[0]), repr(parse(f"set_variable = {{ llmb_mb_ok = {ok} }}")[0]))
+_R = {ok: (repr(parse(f"llmb_r{ok} = yes")[0]), repr(parse(f"set_variable = {{ llmb_mb_ok = {ok} }}")[0]))
       for ok in (1, 2)}
 
 
@@ -100,7 +100,7 @@ def _run(vm: TraceVM, tag: str, cells: dict[str, int], call=None, nodes=None):
 def walk(tag: str, text: str, grids: dict, ops) -> tuple[int, list]:
     """Every combination in each op's grid, and each branching argument one past either end of
     its range: the dispatch's run against the leaf's own. Returns (posts checked, mismatches)."""
-    vm = TraceVM([(MOD / modgen.MAILBOX_PATH).read_text(encoding="utf-8"), text])
+    vm = TraceVM([mb_ops.dispatch_tags_text([tag]), text])
     by_op = {op.op: op for op in ops}
     checked, bad = 0, []
     for number, (slots, grid) in sorted(grids.items()):
@@ -199,8 +199,12 @@ def synthetic():
     ops = _synthetic_ops()
     tables = mb_ops.with_op_tables(_tables(), ops)
     subs: dict[str, str] = {}
-    grids: dict = {}
-    text = mb_ops.dispatch_text("GER", ops, tables, subs=subs, grids=grids)
+    grids: dict | None = {}
+    try:
+        text = mb_ops.dispatch_text("GER", ops, tables, subs=subs, grids=grids)
+    except TypeError:                # before #438 (the negative control): no leaf grids to walk
+        grids = None
+        text = mb_ops.dispatch_text("GER", ops, tables, subs=subs)
     return ops, tables, text, mb_ops.sub_text("GER", subs), grids
 
 
@@ -218,12 +222,16 @@ def test_438_ok_is_set_through_llmb_r1_and_llmb_r2(synthetic):
         assert "set_variable = { llmb_mb_ok = 1 }" not in body
         assert "set_variable = { llmb_mb_ok = 2 }" not in body
     assert "llmb_r1 = yes" in text and "llmb_r2 = yes" in text
-    # defined once, in the mailbox the mod ships, and setting the ack's own variable
+    # defined once, in the tag dispatch file every install rewrites with the op files (and in its
+    # committed stub, which the fake game loads), setting the ack's own variable
+    written = mb_ops.dispatch_tags_text(["GER", "SOV"])
+    stub = (MOD / mb_ops.DISPATCH_TAGS_FILE).read_text(encoding="utf-8")
     mailbox = (MOD / modgen.MAILBOX_PATH).read_text(encoding="utf-8")
-    vm = ScriptVM(FakeMemory(), [mailbox])
+    vm = ScriptVM(FakeMemory(), [written])
     ger = vm.countries["GER"] = Country("GER")
     for ok in (1, 2):
-        assert mailbox.count(f"llmb_r{ok} = {{") == 1
+        assert written.count(f"llmb_r{ok} = {{") == 1 and stub.count(f"llmb_r{ok} = {{") == 1
+        assert f"llmb_r{ok} = {{" not in mailbox
         vm.run("GER", f"llmb_r{ok}")
         assert vm.get(ger, "llmb_mb_ok") == ok
     assert vm.unknown == []
@@ -252,6 +260,7 @@ def test_438_a_head_tail_op_is_two_trees_in_sequence(synthetic):
 
 def test_438_every_post_runs_the_body_the_compiler_built_synthetic(synthetic):
     ops, _tables_, text, _sub, grids = synthetic
+    assert grids is not None, "dispatch_text gives no leaf grids"
     checked, bad = walk("GER", text, grids, ops)
     assert bad == [], bad[:3]
     assert checked > 200
@@ -261,6 +270,7 @@ def test_438_every_post_runs_the_body_the_compiler_built_synthetic(synthetic):
 def test_438_the_walk_detects_a_wrong_body(synthetic):
     """The equivalence check can fail: one leaf's body changed in the text is found."""
     ops, _tables_, text, _sub, grids = synthetic
+    assert grids is not None, "dispatch_text gives no leaf grids"
     broken = text.replace("llm_bridge_raise_k3 = yes", "llm_bridge_raise_k4 = yes", 1)
     assert broken != text
     _checked, bad = walk("GER", broken, grids, ops)
@@ -294,14 +304,19 @@ def ger_real():
     tables, domains = mb_ops.live_tables(channel.index, "GER", plan=PLAN, person="POL", first=["POL"])
     ops = mb_ops.all_ops(mb_ops.baked_body_fn(channel))
     subs: dict[str, str] = {}
-    grids: dict = {}
-    text = mb_ops.dispatch_text("GER", ops, mb_ops.with_op_tables(tables, ops),
-                                domains={"province": domains["province"]}, subs=subs, grids=grids)
+    grids: dict | None = {}
+    kwargs = {"domains": {"province": domains["province"]}, "subs": subs}
+    try:
+        text = mb_ops.dispatch_text("GER", ops, mb_ops.with_op_tables(tables, ops), grids=grids, **kwargs)
+    except TypeError:                # before #438 (the negative control)
+        grids = None
+        text = mb_ops.dispatch_text("GER", ops, mb_ops.with_op_tables(tables, ops), **kwargs)
     return ops, text, grids
 
 
 def test_438_every_post_runs_the_body_the_compiler_built_ger(ger_real):
     ops, text, grids = ger_real
+    assert grids is not None, "dispatch_text gives no leaf grids"
     checked, bad = walk("GER", text, grids, ops)
     assert bad == [], bad[:3]
     assert checked > 40_000

@@ -220,9 +220,10 @@ About 70% is ops 13, 14 and 24, one leaf per state or province. Three changes th
 post running the same body:
 
 - no indentation: `mb_ops.tree` writes every line from column 0 (GER: 2.1 MB of tabs);
-- the ack's ok is set by `llmb_r1 = yes` / `llmb_r2 = yes`, two scripted effects in
-  `llm_bridge_mailbox.txt` that set the same `llmb_mb_ok`, instead of a 33-byte `set_variable`
-  at every leaf (GER: 1.9 MB);
+- the ack's ok is set by `llmb_r1 = yes` / `llmb_r2 = yes`, two scripted effects that set the
+  same `llmb_mb_ok`, instead of a 33-byte `set_variable` at every leaf (GER: 1.9 MB). They are
+  written in `llm_bridge_mb_dispatch_tags.txt`, which every install rewrites with the op files
+  (and its committed stub), so an installed mod cannot have op files calling them without them;
 - a two-argument op whose every leaf is `head(one argument)` then `tail(the other)` is written
   as two trees in sequence behind a range guard (`mb_ops.sequence_tree`), n + m leaves instead
   of n x m. Only ai_directive (17) has that shape: 2800 leaves, 629 KB, became 137 and 19 KB.
