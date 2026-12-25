@@ -170,7 +170,7 @@ def test_439_no_steer_install_or_no_weighable_focus_falls_back_to_the_plan(tmp_p
     focus_steer.deliver_live(session, "GER", {"name": "set_focus_path", "arguments": {"focuses": ["a"]}})
     session.posts.clear()
     got = focus_steer.deliver_live(session, "GER", _path("x"))
-    assert isinstance(got, memchannel.NotReady) and not got.transient and "ai_will_do" in got.reason
+    assert isinstance(got, memchannel.NotReady) and not got.transient and "no row" in got.reason
     assert _steps(session) == [(11, 0)]           # the old live path does not outlast the order
     assert focus_steer.state("GER", session.run_dir) == {}
 

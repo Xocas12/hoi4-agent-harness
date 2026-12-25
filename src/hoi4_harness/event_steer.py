@@ -16,7 +16,8 @@ copies where:
 
 A plan answers in advance (the mod is read at launch); a revised answer applies from the next
 launch. While the game runs an answer goes live instead (parity 2c, docs/events.md): the same
-copies carry steer_patch's variable gate on every option's ``ai_chance`` (:func:`compose`), the
+copies carry steer_patch's variable gate on every option's ``ai_chance`` (:func:`compose`; an
+option without one gets ``ai_chance = { factor = 1 <gate> }``, the game's default, #451), the
 harness posts ``steer_patch.want`` on the option rows (:func:`live_orders`), taking an option
 clears them (:func:`live_patch`), and the alerts list the windows open and the events announced
 (:func:`alert_lines`). An option whose own ``trigger`` fails cannot be taken, and the game's AI
@@ -732,25 +733,28 @@ def _own_level(doc: _Doc, script: str, pos: int) -> bool:
 
 def ai_default(event: Event) -> str:
     """What the game's AI leans to without an answer, from each option's ``ai_chance`` base
-    (``factor``/``base``); its modifiers depend on the moment and are not evaluated here."""
+    (``factor``/``base``); its modifiers depend on the moment and are not evaluated here. An
+    option without ``ai_chance`` weighs the game's default, 1 (docs/steer-patch.md, #451)."""
     weights: list[float | None] = []
-    conditional = False
+    conditional = written = False
     for option in event.options:
         doc = _Doc(option.whole, strict=False)
         found = doc.blocks(0, len(option.whole), "ai_chance")
         if not found:
-            weights.append(None)
+            weights.append(1.0)
             continue
         a, b = found[0]
         base = doc.value(a + 1, b, "base") or doc.value(a + 1, b, "factor")
         conditional = conditional or "modifier" in option.whole[a:b]
         try:
             weights.append(float(base) if base is not None else 1.0)
+            written = True
         except ValueError:
             weights.append(None)
     known = [(w, i + 1) for i, w in enumerate(weights) if w is not None]
-    if not known:
-        return "the game's AI: no weights written, it picks among the options it can take"
+    if not written or not known:
+        return ("the game's AI: no weights written, so each option it can take weighs the default "
+                "1 and it picks among them")
     if len(event.options) == 1:
         return "the game's AI: option 1 (the only one)"
     best = max(known)[1]
@@ -892,8 +896,9 @@ def plan_wants(index, event: Event, choice) -> tuple[list[tuple[object, str]], s
     items = [steer_patch.lookup(index, "event", f"{event.id}#{o.n}") for o in event.options]
     steerable = [i for i in items if i is not None and i.steerable]
     if not steerable:
-        raise LiveRefused(f"{event.id}: none of its options has a weight (ai_chance) the harness "
-                          "can move, so the game's AI answers it")
+        why = next((i.why for i in items if i is not None and i.why), "its file was not read")
+        raise LiveRefused(f"{event.id}: none of its options can be weighed live ({why}), so the "
+                          "game's AI answers it")
     missing = [i for i in steerable if not _gated(i)]
     if missing:
         raise LiveRefused(f"{event.id}: the event weights in this game's mod do not answer to live "
@@ -914,11 +919,13 @@ def plan_wants(index, event: Event, choice) -> tuple[list[tuple[object, str]], s
                     f"option {n} has a condition: while it fails the button is greyed out and the "
                     "game's AI picks among the rest by its own weights")
         return [(chosen, "only")] + [(i, "forbid") for i in others], ""
-    # The chosen option has no ai_chance: the game's weight for it is documented nowhere (the
-    # reason steer_patch adds no block, docs/steer-patch.md), so forbidding the others could leave
-    # every option at 0 and the AI on the first one it can take (review of #441).
-    raise LiveRefused(f"{event.id} option {n} has no weight (ai_chance) the harness can raise, so "
-                      "it cannot be answered live; the plan carries it from the next launch")
+    # The chosen option has no row: since #451 an option without ai_chance gets one (the game's
+    # default, docs/steer-patch.md), so this is a single-value ai_chance or an unread file.
+    # Forbidding the others could leave every option at 0 and the AI on the first one it can take
+    # (review of #441), so nothing is posted.
+    why = chosen.why if chosen is not None and chosen.why else "it has no row in the weight table"
+    raise LiveRefused(f"{event.id} option {n} cannot be weighed live ({why}), so it cannot be "
+                      "answered live; the plan carries it from the next launch")
 
 
 def live_orders(order: dict, index, tag: str) -> tuple[list[dict], list[str]]:
