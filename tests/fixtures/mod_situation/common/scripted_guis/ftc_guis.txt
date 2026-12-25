@@ -1,0 +1,18 @@
+scripted_gui = {
+	GER_succession_window = {
+		context_type = player_context
+		window_name = "GER_succession_window"
+		visible = { tag = GER }
+		effects = {
+			GER_rally_button_click = { add_political_power = 1 }
+		}
+	}
+	FIN_winter_window = {
+		context_type = player_context
+		window_name = "FIN_winter_window"
+		visible = { tag = FIN }
+		effects = {
+			FIN_snow_button_click = { add_political_power = 1 }
+		}
+	}
+}

@@ -5,6 +5,10 @@ single-player game. Nothing of it shows in the game except a chat panel, where y
 it and it may write first. Nothing is typed into the console. It has only the choices a human
 player has, at the same costs.
 
+**It never clicks or types.** The game may be the one you are playing, so no agent and no code
+here sends mouse or keyboard input to the game or to any window ([docs/no-input.md](docs/no-input.md)).
+Game actions go through the game's own commands or the mod; anything else is yours to do.
+
 The model writes a plan before the game starts. The plan is compiled into the `llm_bridge` mod
 and carried out by the game's own AI, steered by weights the model sets. Orders it revises
 mid-game are written into mod variables in the game's memory. Battle plans and single-division
@@ -39,7 +43,8 @@ It backs up your game settings, adds the mod to your playset after your own mods
 write its plan (a few minutes) and starts the game with the chat panel. Pick the 1936
 bookmark and Germany, and leave Ironman off. When you quit the game, your settings are
 restored. To continue, run the same command again and click Continue in
-the game; add `--new` for a fresh game.
+the game (or add `--continue-save` and the game loads your last save by itself); add `--new` for
+a fresh game. play-ai tells you what to click and clicks nothing itself.
 
 `hoi4-harness play --turns 20` runs the agent loop against a mock game with a scripted
 model. It needs no game and no account.
@@ -53,6 +58,7 @@ See [docs/roadmap.md](docs/roadmap.md).
 ## Docs
 
 - [docs/play-ai.md](docs/play-ai.md): options for `play-ai`
+- [docs/no-input.md](docs/no-input.md): the no-input rule, and how a rehearsal starts
 - [docs/play-vs-llm.md](docs/play-vs-llm.md): runbook for one evening, and what to do when it breaks
 - [docs/setup.md](docs/setup.md): other model providers (API keys, local models) through the setup window
 - [docs/architecture.md](docs/architecture.md): how the code is laid out

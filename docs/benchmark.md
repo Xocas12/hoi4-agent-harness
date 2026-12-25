@@ -9,8 +9,10 @@ from its command line (`--continue-save`, `-continuelastsave`), the harness owns
 the command DLL (`--clock harness`), and a run ends with a DLL autosave and the game process ended
 by its pid. Run it on the rig only (`C:/dev/hoi4-rehearse`), never on a game a person is playing.
 
-The older `bench.py` (#296) plays through `play --campaign` and loads by a menu walk, which is
-retired with #568; this replaces it for the play-ai path.
+The older `hoi4-harness bench` (`bench.py`, #296) loaded each save by a menu walk and played it
+through the `play --campaign` route, whose senders stop on a real game since #568/#586; it keeps
+only `--report` for its old results. This benchmark replaces it: play-ai loads the save from its
+command line and the command DLL runs the clock. `scripts/bench_live.py` is the same command.
 
 ## What one run does
 
@@ -28,7 +30,8 @@ retired with #568; this replaces it for the play-ai path.
    - `reflex`: an empty plan is installed (the mod marks the country as harness-run and its
      reflexes run), with no model and no responder.
 3. Waits for the game's pid in the session's `pids.json`, then 90 s for the DLL's 60 s gate and
-   the load, then posts `clock resume` and `clock speed <n>` (`scripts/cmdpost.py`).
+   the load, then posts `clock resume` and `clock speed <n>` (`hoi4-harness clock ... --run
+   <session>`, the command DLL).
 4. Each minute posts `clock save`, waits until `autosave.hoi4` has been written again (the ack
    comes before the write), and reads its date and its `war_relation` blocks. A date that does not
    move for 15 minutes gets one `clock resume` (counted as `nudges` in the row). Within 45 game
@@ -66,13 +69,13 @@ marks, which the plain arm never is.
 - Check the commands first, which writes nothing:
 
 ```
-python scripts/bench_live.py plan --rig C:/dev/hoi4-rehearse
+hoi4-harness bench-live plan --rig C:/dev/hoi4-rehearse
 ```
 
 ## Run it unattended
 
 ```
-python scripts/bench_live.py run --rig C:/dev/hoi4-rehearse \
+hoi4-harness bench-live run --rig C:/dev/hoi4-rehearse \
     --dll C:/dev/hoi4-rehearse/rehearsal10/dll/llmb_cmd.dll [--only ger_1939]
 ```
 
@@ -85,7 +88,7 @@ minute with holds). Plan for more than one night, or run `--only` one scenario a
 ## Read the report
 
 ```
-python scripts/bench_live.py report --rig C:/dev/hoi4-rehearse [--md report.md]
+hoi4-harness bench-live report --rig C:/dev/hoi4-rehearse [--md report.md]
 ```
 
 Per scenario: each arm's mean, standard deviation, [min..max] and n for every metric, then the
@@ -102,8 +105,8 @@ when they differ: rows from different code are not one sample.
   different start day per seed).
 - The edited save's `checksum`: the game has loaded hand-edited text saves before, but these two
   lines have not been tried.
-- `--continue-save` (PR #569, #568) loading the save with no menu, and `cmdpost.py clock` resuming
-  a game the llm arm's responder may be holding: in the llm arm the runner resumes only at the
+- `--continue-save` (#586) loading the save with no menu, and `hoi4-harness clock resume`
+  on a game the llm arm's responder may be holding: in the llm arm the runner resumes only at the
   start and after a 15-minute stall.
 - The game writes the DLL autosave as `autosave.hoi4` in text (the rig's settings); a binary autosave
   cannot be dated or scored.

@@ -57,7 +57,7 @@ from .agent.llm import PROVIDERS, build_llm
 from .agent.loop import AgentLoop
 from .agent.memory import Memory
 from .calibration import DEFAULT_FILENAME, DEFAULT_TARGETS
-from .config import HarnessConfig
+from .config import HarnessConfig, RetiredConfigKey
 from .confirm import TerminalConfirmer
 from .control import ALIASES, ControlError
 from .env import HOI4Env
@@ -138,6 +138,36 @@ def _apply_player_flags(config: HarnessConfig, args: argparse.Namespace) -> None
                     row[key] = value
             except ValueError:
                 raise SystemExit(f"--{attr.replace('_', '-')} {item!r}: not a number") from None
+
+
+#: Flags deleted in #586 with the menu walks they started (an agent does not click, #568). Each
+#: still parses, so its user gets this sentence instead of argparse's "unrecognized arguments".
+RETIRED_FLAGS: dict[str, str] = {
+    "--lobby-rule": "the harness no longer clicks the path's rule into the lobby",
+    "--lobby-scan": "the harness no longer reads and clicks the Custom Game Rules window",
+    "--lobby-calibrate": "the harness no longer reads and clicks the Custom Game Rules window",
+    "--new-game": "the harness no longer walks from the main menu to the lobby",
+}
+
+
+class _RetiredFlag(argparse.Action):
+    """A flag deleted in #586: using it stops with what replaced it (no input is sent)."""
+
+    def __init__(self, option_strings, dest, why: str = "", **kwargs):
+        kwargs.update(nargs=0, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        super().__init__(option_strings, dest, **kwargs)
+        self.why = why
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser.exit(2, f"{option_string} was removed in #586: {self.why}, because an agent does "
+                       "not click (#568). Set the lobby yourself, or load a save with no input: "
+                       "`play-ai --continue-save [SAVE]`. See docs/no-input.md\n")
+
+
+def _retired_flags(parser: argparse.ArgumentParser, flags: dict[str, str]) -> None:
+    for flag, why in flags.items():
+        parser.add_argument(flag, dest=f"_retired_{flag.strip('-').replace('-', '_')}",
+                            action=_RetiredFlag, why=why)
 
 
 def _config_from_args(args: argparse.Namespace) -> HarnessConfig:
@@ -269,15 +299,6 @@ def _config_from_args(args: argparse.Namespace) -> HarnessConfig:
         config.campaign_briefing = True
     if getattr(args, "briefing_web", False):
         config.briefing_web_search = True
-    if getattr(args, "lobby_rule", False):
-        config.campaign_lobby_rule = True
-    if getattr(args, "lobby_scan", False):
-        config.campaign_lobby_rule = config.campaign_lobby_scan = True
-    if getattr(args, "new_game", False):
-        config.campaign_new_game = True
-    if getattr(args, "lobby_calibrate", False):
-        config.campaign_lobby_rule = config.campaign_lobby_scan = True
-        config.campaign_lobby_calibrate = True
     spec = getattr(args, "control", None)
     if spec:
         if "=" in spec or spec in ALIASES:
@@ -409,8 +430,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         ("anthropic", "anthropic"),
         ("openai", "openai"),
         ("google.genai", "google"),
-        ("pyautogui", "input"),
-        ("mss", "input"),
+        ("mss", "screen"),
     ):
         try:
             __import__(module)
@@ -589,59 +609,34 @@ def cmd_sensing_audit(args: argparse.Namespace) -> int:
 
 def cmd_bench(args: argparse.Namespace) -> int:
     """Step 1 of the plan: fixed saves, the model against the game's AI alone (bench.py)."""
-    import json as _json
-
     from . import bench as BN
 
     runs = Path(args.runs)
     if args.report:
         print(BN.report(BN.read_results(runs)))
         return 0
-    base = _json.loads(Path(args.profile).read_text(encoding="utf-8"))
-    # the bench's own keys are not campaign settings: the arms are read from ``base``
-    config = HarnessConfig.from_env().merge(BN.config_keys(base))
-    config.dry_run = False
-    if args.game_dir:
-        config.game_dir = Path(args.game_dir)
-    from .adapters.savegame import find_save_dir
-    from .campaign.restart import build_for_run
+    # #586: each scenario relaunched the game and loaded its save by click (GameRestarter.load),
+    # which is gone with the rest of the menu walks: an agent does not click (docs/no-input.md).
+    print("bench: the game is no longer relaunched and loaded by click (an agent does not click, "
+          "#568), and the campaign route it drove needs input on a real game; nothing run. The "
+          "runnable benchmark is `hoi4-harness bench-live` (#572, docs/benchmark.md): play-ai "
+          "--continue-save loads each save, the command DLL runs the clock")
+    return 2
 
-    save_dir = Path(config.save_dir) if config.save_dir else find_save_dir()
-    scenarios = BN.load_scenarios(Path(args.scenarios))
-    if args.only:
-        wanted = {k.strip() for k in args.only.split(",")}
-        scenarios = [s for s in scenarios if s.key in wanted]
-    env = _env_from_config(config)
-    state: dict = {}
-    restarter = build_for_run(config, env.adapter, print, lambda: state,
-                              lambda **kw: state.update(kw), save_dir)
-    if restarter is None:
-        print("bench: no live game driver (a fake game or no input driver); nothing run")
-        return 2
-    known = BN.arm_names(base)
-    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
-    unknown = [a for a in arms if a not in known]
-    if unknown:
-        print(f"bench: unknown arm(s) {', '.join(unknown)}; known: {', '.join(known)}")
-        return 2
-    for scn in scenarios:
-        for _ in range(args.repeats):
-            for arm in arms:
-                rep = BN.next_rep(runs, scn.key, arm)
-                BN.run_one(scn, arm, rep, base=base, save_dir=save_dir, game_dir=config.game_dir,
-                           runs_root=runs, load_game=restarter.load)
-    print(BN.report(BN.read_results(runs)))
-    return 0
+
+def cmd_bench_live(args: argparse.Namespace) -> int:
+    """``bench-live``: the LLM against the plain game AI over seeds, with no input (#572)."""
+    from . import bench_live
+
+    return bench_live.main(args.rest)
 
 
 def cmd_night(args: argparse.Namespace) -> int:
     """Step 5 of the plan: keep a campaign going overnight (night.py)."""
-    import os as _os
     import subprocess as _sp
 
     from . import night as NT
     from .adapters.savegame import find_save_dir
-    from .campaign.restart import build_for_run
     from .campaign.watch import process_pids
     from .rival.safety import system_input_watch
 
@@ -660,20 +655,11 @@ def cmd_night(args: argparse.Namespace) -> int:
         with open(log_path, "a", encoding="utf-8") as handle:
             handle.write(line + "\n")
 
-    state: dict = {}
-    restarter = None
-
     def relaunch(save: Path):
-        nonlocal restarter
-        if restarter is None:
-            env = _env_from_config(config)
-            restarter = build_for_run(config, env.adapter, log, lambda: state,
-                                      lambda **kw: state.update(kw), save_dir)
-            if restarter is None:
-                raise RuntimeError("no live game driver to relaunch the game with")
-        now = time.time()
-        _os.utime(save, (now, now))            # the newest file: the top of the Load list
-        return restarter.load(save)
+        # #586: the relaunch walked the Load menu by click (GameRestarter, deleted).
+        raise RuntimeError(f"the game is no longer relaunched and loaded by click (an agent does "
+                           f"not click, #568): load {save.name} yourself, or start the game with "
+                           "`play-ai --continue-save`; see docs/no-input.md")
 
     night = NT.Night(Path(args.profile), run_dir, save_dir, config.game_dir,
                      max_rounds=args.max_rounds, idle_needed=args.idle_minutes * 60)
@@ -995,6 +981,9 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, getattr(channel, "index", None),
                                                  run_dir, user, say))
+    listeners = getattr(delivery, "listeners", None)
+    if isinstance(listeners, list):
+        listeners.append(desk.settled)  # a queued order that ends in the plan leaves the mix (#578)
     return desk.start(decisions.LogTail(game_log))
 
 
@@ -1086,7 +1075,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                                                                   tag=tag),
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
-                          clock_hold=held.plan, clock_tool=held.tool,
+                          clock_hold=held.plan, clock_tool=held.tool, clock_peek=held.peek,
                           front_command=front_command, front_pair=front_pair,
                           front_no_route=front_no_route)
     responder.clock_sweep = held.sweep
@@ -1156,7 +1145,8 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     from . import clock as game_clock
 
     parts = _clock_parts(args, tag, person, run_dir, user, say)
-    none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None)
+    none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None,
+                           peek=None)
     if parts is None:
         say("clock: no command DLL in this session; the game runs while the model decides")
         return none
@@ -1171,13 +1161,16 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         # no hold, but the tool can pause: its pause is still lifted if this process dies
         sweeper = game_clock.ClockHold(game, f"{name}-sweep", folder, log=say)
         return SimpleNamespace(plan=None, tool=game_clock.ClockTool(game, tag, folder, log=say),
-                               sweep=sweeper.sweep, desk=lambda mark=None: None, game=game)
+                               sweep=sweeper.sweep, desk=lambda mark=None: None, game=game, peek=None)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
     if mode == game_clock.PAUSE:
         game_clock.quick_threads()         # the pause is posted between this process's other work
     plan = game_clock.ClockHold(game, f"{name}-plan", folder, mode=mode, log=say)
+    # A look made while the game is held paused lets it run for the hours it needs (#545).
+    peek = game_clock.ClockPeek(game, f"{name}-peek", folder, log=say) if mode == "pause" else None
     return SimpleNamespace(
         plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep, game=game,
+        peek=peek,
         desk=lambda mark=None: game_clock.ClockHold(game, f"{name}-desk", folder, mode=mode, log=say,
                                                     mark=mark))
 
@@ -1436,11 +1429,45 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    decide=decide, clock_owner=owner, command_dll=command_dll,
                                    clock_hold=args.clock_hold,
                                    command_route=getattr(args, "command_route", None),
+                                   continue_save=getattr(args, "continue_save", None),
                                    arm=getattr(args, "arm", None) or "llm")
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
     return code
+
+
+def cmd_clock(args: argparse.Namespace) -> int:
+    """``clock``: pause, resume, set the speed of, or save a play-ai session's game through the
+    command DLL. Nothing is typed or clicked; a clock a person owns is refused."""
+    from . import clock as game_clock
+
+    def say(text: str) -> None:
+        print(text, file=sys.stderr)
+
+    try:
+        clock = game_clock.for_session(Path(args.run), dll=args.command_dll, user_dir=args.user_dir,
+                                       log=say)
+        if args.speed is not None and args.what != "speed":
+            raise game_clock.ClockRefused(f"{args.what} takes no number")
+        if args.what == "pause":
+            print("paused" if clock.pause() else "already paused")
+        elif args.what == "resume":
+            print("resumed" if clock.resume() else "already running")
+        elif args.what == "speed":
+            if args.speed is None:
+                raise game_clock.ClockRefused("speed needs a number, 1 to 5")
+            clock.set_speed(args.speed)
+            print(f"speed {args.speed}")
+        elif args.what == "save":
+            clock.save()
+            print("autosave asked for (save games/autosave.hoi4)")
+        if args.what in ("state", "pause", "resume", "speed"):
+            print(clock.state().text())
+    except (game_clock.ClockRefused, ValueError) as exc:   # ValueError: a layout not confirmed
+        print(f"clock: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def cmd_debrief(args: argparse.Namespace) -> int:
@@ -1453,6 +1480,27 @@ def cmd_debrief(args: argparse.Namespace) -> int:
         return 1
     path = debrief.run(run, model=args.model, cap_s=args.cap)
     return 0 if path else 1
+
+
+def cmd_production_ledger(args: argparse.Namespace) -> int:
+    """``production-ledger``: the production ledger of a session after the fact (#570): what each
+    production order did, from the session's rows, its game.log and any saves."""
+    from . import prod_ledger
+
+    run = Path(args.run)
+    folder = run / args.tag.lower() if (run / args.tag.lower()).is_dir() else run
+    if not (folder / "deliver.jsonl").exists() and not args.log:
+        print(f"production-ledger: no deliver.jsonl in {folder} and no --log", file=sys.stderr)
+        return 1
+    led = prod_ledger.build(folder, args.tag, Path(args.log) if args.log else None,
+                            [Path(p) for p in args.save or []])
+    text = led.page() + "\n" + led.section()
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+        print(f"production ledger written to {args.out}")
+    else:
+        print(text)
+    return 0
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
@@ -2887,8 +2935,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--user-dir", dest="user_dir", metavar="PATH",
                        help="the game's user folder, where dlc_load.json is (default: found)")
         p.add_argument("--headless", action="store_true",
-                       help="read the game's log, act through the console and the keyboard: "
-                            "no mouse, no screen (docs/headless.md)")
+                       help="read the game's log, act through the console and the keyboard of "
+                            "the FAKE game (no real key is ever sent): docs/headless.md")
         p.add_argument("--headless-clock", dest="headless_clock",
                        choices=["auto", "console", "keys", "exact"],
                        help="with --headless: how the clock is driven (docs/headless.md)")
@@ -3025,20 +3073,8 @@ def build_parser() -> argparse.ArgumentParser:
                            "war, capitulation, faction (comma list)")
     play.add_argument("--briefing-web", dest="briefing_web", action="store_true",
                       help="with --briefing: let the briefing model search the web for mods")
-    play.add_argument("--lobby-rule", dest="lobby_rule", action="store_true",
-                      help="with --choose-path: click the rule and Historical AI Focuses off into "
-                           "the new-game lobby before starting (needs calibration; see "
-                           "docs/campaign.md)")
-    play.add_argument("--new-game", dest="new_game", action="store_true",
-                      help="with --lobby-scan or --lobby-rule: first walk from the main menu to "
-                           "the lobby with the country selected (OCR; the majors by name)")
-    play.add_argument("--lobby-scan", dest="lobby_scan", action="store_true",
-                      help="with --choose-path: set the rule by reading the Custom Game Rules "
-                           "window (OCR: collapse sections, find the row, pick the option) "
-                           "instead of recorded points (#160; implies --lobby-rule)")
-    play.add_argument("--lobby-calibrate", dest="lobby_calibrate", action="store_true",
-                      help="read the open Custom Game Rules window once, log every line, click "
-                           "nothing and stop (open the window by hand first; #160)")
+    # #586: the lobby and menu walks are deleted; the flags stay only to say what replaced them.
+    _retired_flags(play, RETIRED_FLAGS)
     play.add_argument("--control", metavar="game_ai|llm|economy|sovereign|DOMAIN=CONTROLLER,...",
                       help="campaign: who plays the country. game_ai (default): the game's AI "
                            "runs it, the model steers. llm: independent mode, the model plays "
@@ -3207,6 +3243,12 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--hook-docs", dest="hook_docs", action="store_true",
                          help="test mode, with --user-dir: launch the game under the Frida Documents hook "
                               "so it uses --user-dir, not the real Documents folder")
+    play_ai.add_argument("--continue-save", dest="continue_save", nargs="?", const="", default=None,
+                         metavar="SAVE",
+                         help="have the game load a save from its command line (-continuelastsave), "
+                              "so nobody walks the menus: SAVE as the game lists it, or no name for "
+                              "the save its own Continue button names. Without this flag you load "
+                              "or start the game yourself; play-ai never clicks")
     play_ai.add_argument("--no-launch", dest="no_launch", action="store_true",
                          help="every step but launching the game (a dry run)")
     play_ai.add_argument("--shortcut", action="store_true",
@@ -3217,6 +3259,19 @@ def build_parser() -> argparse.ArgumentParser:
                          help="no post-game debrief from the AI (it runs by default, capped at 90 s)")
     play_ai.set_defaults(func=cmd_play_ai)
 
+    clock_p = sub.add_parser(
+        "clock", help="a play-ai session's game clock from a terminal, through the command DLL: "
+                      "state, pause, resume, speed N, save. No key is sent; a clock a person owns "
+                      "is refused")
+    clock_p.add_argument("what", choices=("state", "pause", "resume", "speed", "save"))
+    clock_p.add_argument("speed", nargs="?", type=int, help="with speed: 1 (slowest) to 5")
+    clock_p.add_argument("--run", required=True, help="the session folder (play-<you>-vs-<ais>)")
+    clock_p.add_argument("--command-dll", dest="command_dll", default=None,
+                         help="the built llmb_cmd.dll (default: the one the session was started with)")
+    clock_p.add_argument("--user-dir", dest="user_dir", default=None,
+                         help="the game's user folder (default: the session's)")
+    clock_p.set_defaults(func=cmd_clock)
+
     debrief_p = sub.add_parser(
         "debrief", help="after a play-ai game: each AI country says what it was really doing "
                         "(writes <run>/debrief.md)")
@@ -3225,6 +3280,16 @@ def build_parser() -> argparse.ArgumentParser:
     debrief_p.add_argument("--model", default="sonnet", help="the plan model (sonnet)")
     debrief_p.add_argument("--cap", type=float, default=90.0, help="seconds to wait at most (90)")
     debrief_p.set_defaults(func=cmd_debrief)
+
+    ledger_p = sub.add_parser(
+        "production-ledger", help="after a game: each production order, whether the lines took it, "
+                                  "and the stock and fill month by month (#570)")
+    ledger_p.add_argument("--run", required=True, help="the session folder or the country's folder in it")
+    ledger_p.add_argument("--tag", required=True, help="the LLM's country, e.g. GER")
+    ledger_p.add_argument("--log", help="the session's game.log (the equip, res and ack lines)")
+    ledger_p.add_argument("--save", action="append", help="a text save of the session (repeat)")
+    ledger_p.add_argument("--out", help="write the page and the debrief section here")
+    ledger_p.set_defaults(func=cmd_production_ledger)
 
     baked = sub.add_parser(
         "baked", help="an LLM country with no console: its plan is compiled into the mod before the "
@@ -3332,7 +3397,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     bn = sub.add_parser(
         "bench", help="the benchmark: fixed saves played by the model and by the game's AI alone, "
-                      "scored on the outcome (bench.py)")
+                      "scored on the outcome (bench.py). Report-only since #586: each scenario "
+                      "was loaded by a menu walk; only --report runs")
     bn.add_argument("--scenarios", default="bench/scenarios.json", metavar="PATH")
     bn.add_argument("--profile", default="bench/profile.json", metavar="PATH",
                     help="the base campaign profile (the model arm as it is)")
@@ -3344,6 +3410,14 @@ def build_parser() -> argparse.ArgumentParser:
     bn.add_argument("--game-dir", dest="game_dir", metavar="PATH")
     bn.add_argument("--report", action="store_true", help="print the table of results and stop")
     bn.set_defaults(func=cmd_bench)
+
+    bl = sub.add_parser(
+        "bench-live", add_help=False,
+        help="the live benchmark (#572): scenarios x arms (llm, plain, reflex) x seeds, loaded by "
+             "play-ai --continue-save, clock through the command DLL, no input: plan, run, report "
+             "(docs/benchmark.md)")
+    bl.add_argument("rest", nargs=argparse.REMAINDER)
+    bl.set_defaults(func=cmd_bench_live)
 
     nt = sub.add_parser(
         "night", help="keep a campaign going unattended: resume after every recoverable stop, "
@@ -3778,6 +3852,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except PlaysetMismatch as exc:
         # A scenario run against the wrong playset is a usage error, not a crash.
+        print(f"{args.command}: {exc}", file=sys.stderr)
+        return 2
+    except RetiredConfigKey as exc:
+        # A profile that still names a setting deleted in #586.
         print(f"{args.command}: {exc}", file=sys.stderr)
         return 2
 

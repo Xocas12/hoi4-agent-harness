@@ -1,0 +1,22 @@
+on_actions = {
+	on_startup = {
+		effect = {
+			news_event = { id = ftc_news.1 }
+			GER = { country_event = { id = ftc_intro.1 days = 1 } }
+			FIN = { country_event = ftc_fin.1 }
+			every_country = {
+				limit = { tag = GER }
+				country_event = ftc_intro.2
+			}
+			if = {
+				limit = { tag = FIN }
+				country_event = ftc_fin.2
+			}
+			if = {
+				limit = { has_game_rule = { rule = ftc_nuclear_war_rule option = OFF } }
+				country_event = ftc_rule.1
+			}
+			ftc_setup_effect = yes
+		}
+	}
+}

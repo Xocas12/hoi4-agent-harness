@@ -1,5 +1,10 @@
 # Division orders (#85)
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 The loop for orders at division level: **observe** the front, **decide**, **act** with
 as little clicking as the game allows, and **verify** from telemetry. Everything here
 was built and tested against the fake game (`fakearmy.py`); nothing has run in the

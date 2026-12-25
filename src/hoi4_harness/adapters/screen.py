@@ -58,7 +58,7 @@ class ScreenAdapter(GameAdapter):
             readable=True,
             writable=False,
             clock_control=False,
-            notes="Requires the 'input' extra (mss). Vision-model call per observation.",
+            notes="Requires the 'screen' extra (mss). Vision-model call per observation.",
         )
 
     def capture(self, region: Region | None = None) -> bytes:
@@ -67,7 +67,7 @@ class ScreenAdapter(GameAdapter):
             import mss
             import mss.tools
         except ImportError as exc:  # pragma: no cover - optional dependency
-            raise RuntimeError("pip install 'hoi4-agent-harness[input]' for screen capture") from exc
+            raise RuntimeError("pip install 'hoi4-agent-harness[screen]' for screen capture") from exc
 
         with mss.mss() as sct:
             monitor = sct.monitors[1]

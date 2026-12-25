@@ -9,8 +9,9 @@ harness asks this package instead of testing ``sys.platform`` itself:
 * ``process``    the running game (pid and creation time), launching and ending it, the helper
   processes, the desktop shortcut and the test mode's user-folder isolation (#469);
 * ``memory``     another process's memory: /proc/<pid>/mem on Linux, mach_vm on macOS (#470);
-* ``windowing``, ``x11``, ``quartz`` and ``keysend``  what the chat overlay asks of the window
-  system, per session, and key input (#471).
+* ``windowing``, ``x11`` and ``quartz``  what the chat overlay asks of the window system, per
+  session (#471). It reads the keyboard (the person's own Ctrl+Enter) and never writes to it:
+  the key senders this package had were deleted (no_input.py).
 
 Windows keeps the code it had (memchannel.WinProcess, chat_overlay.Win, session_pids): this
 package dispatches to it and adds nothing to it. Linux and macOS are **experimental**: the code is

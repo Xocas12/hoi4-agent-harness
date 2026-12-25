@@ -1,5 +1,10 @@
 # Modular control: pick who runs each part of the country
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 Control used to be a ladder of levels: `operational_control` `llm` / `ai` / `game_ai`, and for a
 campaign `campaign_control` `game_ai` / `llm`. It is now a **map**: each domain of the game is run
 by exactly one controller, chosen independently, and the old levels are presets of the map. Any
@@ -195,8 +200,9 @@ army with divisions and no front a balanced front each turn at war (`auto_fronts
 largest first, paired in turn with the bordering enemies heaviest first (the save gives an army no
 location, so the pairing is by size). A front the model gave is never touched, an army still idle
 after a try is tried again after 14 days (`auto_fronts.json`), and an idle army no longer wakes the
-model. The bench has it as a built-in arm: `hoi4-harness bench --arms ai,model,sovereign` plays
-this mode with contested production and the micro controller off. Before its first live run it
+model. The bench has it as a built-in arm: `hoi4-harness bench --arms ai,model,sovereign` played
+this mode (the bench is report-only since #586: it loaded each scenario by a menu walk, and that
+load has to be ported to `play-ai --continue-save` before it plays again) with contested production and the micro controller off. Before its first live run it
 needs a calibration of the scenario's own army cards (`army.<name>` per army) and production rows;
 the start check names each missing point.
 

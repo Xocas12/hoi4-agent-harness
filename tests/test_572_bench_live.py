@@ -82,7 +82,7 @@ class FakeRig:
         wars += [("GER", "FRA", 300, 200)] if (d.year, d.month) >= (1940, 1) else []
         make_save(self.user / "save games" / BL.AUTOSAVE, date=f"{d.year}.{d.month}.{d.day}.12", wars=wars)
 
-    def clock(self, *, pid, pids, save, dll, args):
+    def clock(self, *, session, dll, user_dir, args):
         self.posts.append(list(args))
         if not self.clock_ok:
             return False
@@ -374,7 +374,7 @@ def test_572_fresh_save_returns_only_once_the_new_file_is_there(tmp_path):
     rig = FakeRig(paths.user_dir, late_write=True)
     rig._write()                                              # an older autosave, 1939-08-15
     rig.day = 100                                             # the game is now at 1939-11-23
-    clock = dict(pid=1, pids=tmp_path / "p.json", save=tmp_path / "s.hoi4", dll=tmp_path / "d.dll")
+    clock = dict(session=tmp_path / "run", dll=tmp_path / "d.dll", user_dir=paths.user_dir)
     assert BL.fresh_save(rig, clock, paths.save_dir / BL.AUTOSAVE, wait_s=30)
     assert BL._date_of(paths.save_dir / BL.AUTOSAVE) == "1939-11-23"
     rig.clock_ok = False
@@ -413,3 +413,25 @@ def test_572_a_bug_in_a_run_is_not_hidden_behind_the_stop(tmp_path):
     with pytest.raises(RuntimeError, match="a bug"):
         BL.run_one(SCN, "plain", 1, rig=paths, runs_root=tmp_path / "runs", driver=rig, timing=FAST,
                    scorer=fake_score, log=lambda s: None)
+
+
+def test_572_the_real_clock_is_hoi4_harness_clock_on_the_session(monkeypatch, tmp_path):
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append(cmd)
+        return type("R", (), {"returncode": 0})()
+
+    monkeypatch.setattr(BL.subprocess, "run", run)
+    assert BL.RealRig().clock(session=tmp_path / "s", dll=tmp_path / "d.dll", user_dir=tmp_path / "u",
+                              args=["speed", "3"])
+    cmd = seen[0]
+    assert cmd[1:6] == ["-m", "hoi4_harness.cli", "clock", "speed", "3"]
+    assert cmd[cmd.index("--run") + 1] == str(tmp_path / "s")
+
+
+def test_572_hoi4_harness_bench_live_reaches_the_module(capsys, tmp_path):
+    from hoi4_harness import cli
+
+    code = cli.main(["bench-live", "report", "--runs", str(tmp_path)])
+    assert code == 0 and "# Live benchmark" in capsys.readouterr().out

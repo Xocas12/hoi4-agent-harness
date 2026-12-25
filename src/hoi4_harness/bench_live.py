@@ -10,8 +10,8 @@
    country), ``plain`` (no model and no plan: the game's own AI) or ``reflex`` (an empty plan:
    the mod's reflexes, no model);
 3. once the game's pid is in the session's pids.json and the DLL gate has passed, the runner
-   resumes the clock and sets the speed through the command DLL, then polls the game date by a
-   DLL autosave and the autosave's header;
+   resumes the clock and sets the speed with ``hoi4-harness clock`` (the command DLL), then polls
+   the game date by a DLL autosave and the autosave's header;
 4. at the scenario's end date: the clock is paused, one more autosave is taken and copied into
    the run folder, and the game process is ended by its pid (play-ai then tidies the playset);
 5. the start and end saves are scored (territory, divisions, factories, casualties, own and
@@ -20,7 +20,7 @@
    llm and reflex arms' difference from plain with an interval.
 
 Nothing here sends a key or a click: the game is started by play-ai, driven by the command
-DLL (scripts/cmdpost.py ``clock``), and stopped by its pid. docs/benchmark.md is the runbook.
+DLL (``hoi4-harness clock``), and stopped by its pid. docs/benchmark.md is the runbook.
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ class Proc(Protocol):
 
 class Rig(Protocol):
     def spawn(self, argv: list[str], log: Path) -> Proc: ...
-    def clock(self, *, pid: int, pids: Path, save: Path, dll: Path, args: list[str]) -> bool: ...
+    def clock(self, *, session: Path, dll: Path, user_dir: Path, args: list[str]) -> bool: ...
     def alive(self, pid: int) -> bool: ...
     def games_since(self, wall: float) -> list[int]: ...
     def kill(self, pid: int) -> None: ...
@@ -133,11 +133,14 @@ class RealRig:
         return subprocess.Popen(argv, stdout=handle, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 cwd=str(REPO), creationflags=flags)
 
-    def clock(self, *, pid: int, pids: Path, save: Path, dll: Path, args: list[str]) -> bool:
-        cmd = [sys.executable, str(REPO / "scripts" / "cmdpost.py"), "--pid", str(pid), "--pids",
-               str(pids), "--save", str(save), "--dll", str(dll), "clock", *args]
+    def clock(self, *, session: Path, dll: Path, user_dir: Path, args: list[str]) -> bool:
+        """``hoi4-harness clock <args> --run <session>``: the engine's own command through the
+        command DLL (clock.for_session), never a key."""
+        cmd = [sys.executable, "-m", "hoi4_harness.cli", "clock", *args, "--run", str(session),
+               "--command-dll", str(dll), "--user-dir", str(user_dir)]
         try:
-            return subprocess.run(cmd, capture_output=True, text=True, timeout=120).returncode == 0
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=120,
+                                  cwd=str(REPO)).returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
 
@@ -313,7 +316,7 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
                 driver.sleep(5.0)
         row["game_pid"] = pid
         driver.sleep(timing.gate_s)
-        clock = dict(pid=pid, pids=session / "pids.json", save=start_save, dll=rig.dll)
+        clock = dict(session=session, dll=Path(rig.dll).resolve(), user_dir=Path(rig.user_dir).resolve())
         started = driver.clock(**clock, args=["resume"])
         if not (started and driver.clock(**clock, args=["speed", str(scn.speed)])):
             return _finish(row, run_dir, "the command DLL did not take resume/speed", log, kill=(driver, pid))
@@ -646,3 +649,67 @@ def report(rows: list[dict]) -> str:
             out.append(f"| {m} | " + " | ".join(cells) + " |")
         out.append("")
     return "\n".join(out)
+
+
+# --- the command line --------------------------------------------------------------------------------
+
+USAGE = """The live benchmark (#572): scenarios x arms x seeds, unattended, with no input.
+
+    hoi4-harness bench-live plan   --rig C:/dev/hoi4-rehearse [--scenarios FILE]
+    hoi4-harness bench-live run    --rig C:/dev/hoi4-rehearse --dll <built llmb_cmd.dll>
+                                        [--runs DIR] [--only ger_1939] [--source DIR]
+    hoi4-harness bench-live report [--runs DIR] [--md FILE]
+
+``plan`` prints every run's play-ai command and writes nothing. ``run`` plays each scenario x arm
+x seed not yet scored in ``<runs>/results.jsonl`` (seeds outermost), one after the other, and can
+be stopped and started again. ``report`` prints the per-arm statistics and the differences from
+the plain AI. docs/benchmark.md is the runbook. Never run against a game a person is playing.
+"""
+
+DEFAULT_RUNS = "bench-live"
+
+
+def main(argv=None) -> int:
+    """``hoi4-harness bench-live`` and ``scripts/bench_live.py``: plan, run, report."""
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="hoi4-harness bench-live", description=USAGE.split("\n\n")[0])
+    ap.add_argument("step", choices=("plan", "run", "report"))
+    ap.add_argument("--rig", type=Path, default=Path("C:/dev/hoi4-rehearse"))
+    ap.add_argument("--scenarios", type=Path, default=SCENARIOS_FILE)
+    ap.add_argument("--runs", type=Path, default=None, help=f"default <rig>/{DEFAULT_RUNS}")
+    ap.add_argument("--dll", type=Path, default=None, help="the built llmb_cmd.dll")
+    ap.add_argument("--game-dir", type=Path, default=None)
+    ap.add_argument("--source", type=Path, default=None,
+                    help="where scenario saves named without a path are (default: the rig's save games)")
+    ap.add_argument("--only", action="append", default=[], help="a scenario key (repeatable)")
+    ap.add_argument("--md", type=Path, default=None, help="report: also write it here")
+    args = ap.parse_args(argv)
+    runs = args.runs or args.rig / DEFAULT_RUNS
+    if args.step == "report":
+        text = report(read_results(runs))
+        print(text)
+        if args.md:
+            args.md.write_text(text + "\n", encoding="utf-8")
+        return 0
+    plan = load_plan(args.scenarios)
+    rig = RigPaths(user_dir=args.rig / "user", dll=args.dll or Path("<llmb_cmd.dll>"),
+                   game_dir=args.game_dir, source_dir=args.source)
+    if args.step == "plan":
+        for seed in plan.seeds:
+            for scn in plan.scenarios:
+                if args.only and scn.key not in args.only:
+                    continue
+                head = save_prep.header(save_prep.read_text_save(rig.source(scn))[:save_prep.HEAD_SCAN])
+                for arm in plan.arms:
+                    name = run_name(scn, arm, seed)
+                    cmd = play_ai_argv(scn, arm, seat=head.get("player", "?"),
+                                       save_name=f"BENCH_{scn.key}_s{seed}.hoi4", rig=rig,
+                                       runs=runs / name / "session")
+                    print(f"{name}: to {scn.end_date}\n  " + " ".join(cmd))
+        return 0
+    if args.dll is None or not args.dll.is_file():
+        ap.error("run needs --dll, a built llmb_cmd.dll")
+    rows = run_all(plan, rig=rig, runs_root=runs, only=args.only)
+    print(report(read_results(runs)))
+    return 0 if all(r.get("status") == "ok" for r in rows) else 1
