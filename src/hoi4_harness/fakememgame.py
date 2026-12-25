@@ -287,6 +287,8 @@ class ScriptVM:
         try:
             return float(raw)
         except ValueError:
+            if raw == "political_power":          # the game variable (#459's guarantee price)
+                return country.pp
             return self.get(country, raw)
 
     def _block(self, country: Country, nodes: list) -> None:
@@ -347,7 +349,7 @@ class ScriptVM:
                 i += float(fields.get("add", 1))
             return
         if key == "add_political_power":
-            country.pp += float(value)
+            country.pp += self._value(country, str(value))
             return
         if key in ("army_experience", "navy_experience", "air_experience"):
             country.xp[key.split("_")[0]] += float(value)

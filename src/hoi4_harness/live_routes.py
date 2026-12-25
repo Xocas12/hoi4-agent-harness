@@ -70,7 +70,6 @@ HIDDEN: dict[str, Hidden] = {
     "faction_initiative_priority": Hidden(_PER_TAG),
     "trade_embargo": Hidden(_PER_TAG),
     "recall_volunteers": Hidden(_PER_TAG),
-    "release_subject": Hidden(_PER_TAG),
     "kick_from_faction": Hidden(_PER_TAG),
     "dismantle_faction": Hidden(_PER_TAG),
     "grant_license": Hidden(_PER_TAG),

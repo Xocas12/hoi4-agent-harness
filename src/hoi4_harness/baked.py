@@ -106,6 +106,10 @@ INSTEAD = {
                        "production keeps that many factories on the equipment's family. "
                        "set_production edits a line on the production screen, which a plan has no "
                        "access to"),
+    "release_subject": ("no 1.20 button frees a subject: the diplomacy screen only reduces your "
+                        "subject's autonomy (reduce_autonomy, diplomacy_steer) and the subject "
+                        "raises its own until it is free, so end_puppet would do what no player "
+                        "can click (#459)"),
 }
 #: Orders the plan adds itself (no console form): the national focus path (focus_steer.py).
 FOCUS_ORDER = "set_focus_path"

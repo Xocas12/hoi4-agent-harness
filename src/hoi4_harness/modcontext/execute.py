@@ -132,22 +132,49 @@ def _plan_targeted(decision, country, target, conditions, cost, unchecked, effec
         return _refuse(decision, f"{target!r} is not one of its targets ({', '.join(decision.targets)})")
     if not (_TAG.match(target) or target.isdigit()):
         return _refuse(decision, f"target {target!r} is neither a country tag nor a state id")
-    every = [n for _l, nodes in conditions for n in nodes] + list(decision.target_trigger)
-    if S.mentions(every, {"FROM", "PREV"}):
-        return _refuse(decision, "its conditions or target_trigger read FROM/PREV, which have no "
-                                 "value in a console scope, so the guard cannot be written")
-    guard = " ".join(S.inline(nodes) for _l, nodes in conditions)
+    # The decisions screen tests a targeted decision's triggers (its allowed, visible, available
+    # and target_trigger) in the country's own scope, with FROM the target
+    # (common/decisions/_documentation.md; surface_ops' press does the same, #430): FROM is
+    # written as the target, and nothing else moves the scope (#459).
+    clauses = [nodes for _l, nodes in conditions] + [list(decision.target_trigger)]
+    rewritten = []
+    for nodes in clauses:
+        nodes, ok = _from_as(nodes, target)
+        if not ok:
+            return _refuse(decision, "its conditions or target_trigger read FROM through another "
+                                     "scope (FROM.owner, FROM.FROM) or PREV, which the guard "
+                                     "cannot name")
+        rewritten.append(nodes)
+    guard = " ".join(S.inline(nodes) for nodes in rewritten if nodes)
     if cost:
         guard += f" has_political_power > {cost - 0.01:g}"
-    inner = (f"activate_targeted_decision = {{ target = {target} decision = {decision.id} }}"
-             + (f" add_political_power = -{cost:g}" if cost else ""))
-    if decision.target_trigger:
-        # The target_trigger runs in the target's scope; ROOT is still the country.
-        check = S.inline(decision.target_trigger)
-        inner = f"{target} = {{ if = {{ limit = {{ {check} }} ROOT = {{ {inner} }} }} }}"
-        unchecked.append("ROOT inside the target scope is assumed to be the acting country")
-    return _finish(decision, country, f"if = {{ limit = {{ {guard.strip() or 'always = yes'} }} {inner} }}",
+    body = (f"activate_targeted_decision = {{ target = {target} decision = {decision.id} }}"
+            + (f" add_political_power = -{cost:g}" if cost else ""))
+    return _finish(decision, country, f"if = {{ limit = {{ {guard.strip() or 'always = yes'} }} {body} }}",
                    cost, unchecked, effect_command)
+
+
+def _from_as(nodes: list, target: str) -> tuple[list, bool]:
+    """``nodes`` with FROM written as ``target``; False when FROM is reached through another
+    scope (``FROM.owner``) or PREV is read, which have no name here."""
+    ok = True
+
+    def walk(items) -> list:
+        nonlocal ok
+        out = []
+        for key, op, value in items:
+            if isinstance(key, str) and (key.startswith("FROM.") or key == "PREV"
+                                         or key.startswith("PREV.")):
+                ok = False
+            if isinstance(value, str) and (value.startswith("FROM.") or value == "PREV"
+                                           or value.startswith("PREV.")):
+                ok = False
+            new_key = target if key == "FROM" else key
+            new_value = walk(value) if isinstance(value, list) else (target if value == "FROM" else value)
+            out.append((new_key, op, new_value))
+        return out
+
+    return walk(nodes), ok
 
 
 def _finish(decision, country, body, cost, unchecked, effect_command):
