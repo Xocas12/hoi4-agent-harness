@@ -99,8 +99,9 @@ class DecisionError(ValueError):
 #   ai_strategy). Works without anything injected, so it is the route on Linux and macOS too.
 # * ``command``: the command DLL (#479, docs/llm-control-design.md) posting the command object
 #   the UI posts for the same choice. Built for production (prodcmd.ProductionRoute, #502:
-#   ``--command-route production``); COMMAND_CLASSES says which class each other kind would
-#   post, from the 1.20.2.1 command map (scripts/hoi4_command_map.py).
+#   ``--command-route production``) and for the front intents (``--command-route fronts``,
+#   below); COMMAND_CLASSES says which class each other kind would post, from the 1.20.2.1
+#   command map (scripts/hoi4_command_map.py).
 MOD_ROUTE, COMMAND_ROUTE = "mod", "command"
 ROUTES = (MOD_ROUTE, COMMAND_ROUTE)
 COMMAND_CLASSES: dict[str, tuple[str, ...]] = {

@@ -212,6 +212,14 @@ TIMELINE_FILE = "timeline.jsonl"
 #: ``<run_dir>/probe-ops.jsonl``: harmless ops (``echo``) the rig asks this responder to post
 #: through its live channel, one JSON object per line with an ``id``; answered in the timeline.
 PROBE_OPS_FILE = "probe-ops.jsonl"
+#: The rig's way to state a front intent in a running session without a model (#540, the
+#: pairing check of docs/front-intent.md): one JSON object a line, ``{"id": ..., "front_intent":
+#: {<the tool's arguments>}}``. Each row is given to the front desk once, as a tool call would
+#: be, and its answer is a row of FRONT_PROBE_OUT. Read only where the desk exists (the live
+#: channel is on); how far it was read is kept in FRONT_PROBE_SEEN, so a restart replays nothing.
+FRONT_PROBE_FILE = "front-intent-probe.jsonl"
+FRONT_PROBE_OUT = "front-intent-probe.out.jsonl"
+FRONT_PROBE_SEEN = "front-intent-probe.seen"
 #: The only ops a probe may ask for: they change nothing in the game.
 PROBE_OPS = ("echo", "noop")
 #: What the chat is, as a fact (#467: no persona, no tone; it was VOICE, #333/#338). Whether it
@@ -498,7 +506,8 @@ class Responder:
                  threaded: bool = True, live: bool = False, log: Callable[[str], None] | None = None,
                  clock: Callable[[], float] = time.time, perception=None, talk: str | None = None,
                  clock_hold=None, clock_tool=None,
-                 front_command: Callable[[dict], object] | None = None):
+                 front_command: Callable[[dict], object] | None = None,
+                 front_pair: bool = True):
         self.tag = tag.upper()
         #: clock.ClockHold (#481): the game clock is held while a plan job decides, when the
         #: harness owns the clock and the command DLL is attached. None: the clock is never touched.
@@ -665,7 +674,8 @@ class Responder:
         #: The front intents (#530): the model's hold / attack / pull back / reserve / move, kept
         #: in <run_dir>/front_intents.json. ``front_command`` is the command route of the
         #: ``fronts`` kind (micro/tactical.command_route); without it the intents steer the
-        #: game's AI through set_front_order only.
+        #: game's AI through set_front_order only. ``front_pair`` False posts the unit orders
+        #: without that steering: the control arm of the pairing check, never a session's default.
         self.fronts = None
         self._fronts_thread: threading.Thread | None = None
         if live:
@@ -674,7 +684,8 @@ class Responder:
             self.fronts = front_intent.FrontDesk(
                 self.tag, self.run_dir, deliver=self.delivery.deliver, command=front_command,
                 divisions=self._own_divisions, layer=self._map_layer,
-                standing=self._front_standing, now=self._front_now, log=self._log)
+                standing=self._front_standing, now=self._front_now, log=self._log,
+                pair=front_pair)
         if look is not None or self.live_sight is not None:
             screens = look
 
@@ -1216,6 +1227,53 @@ class Responder:
         if log:
             return date, watch_mod.log_hour(log)
         return date, watch_mod.game_hour(date)
+
+    def front_probe(self) -> list[dict]:
+        """New rows of FRONT_PROBE_FILE, each given to the front desk as one ``front_intent``
+        call; the answers, appended to FRONT_PROBE_OUT. Nothing without the desk. A row that is
+        not a front intent call is answered as refused, never run as anything else."""
+        fronts = getattr(self, "fronts", None)
+        if fronts is None:
+            return []
+        path, seen = self.run_dir / FRONT_PROBE_FILE, self.run_dir / FRONT_PROBE_SEEN
+        try:
+            offset = int(seen.read_text(encoding="utf-8").strip() or 0)
+        except (OSError, ValueError):
+            offset = 0
+        try:
+            with path.open("rb") as handle:
+                handle.seek(offset)
+                data = handle.read()
+        except OSError:
+            return []
+        end = data.rfind(b"\n")
+        if end < 0:
+            return []
+        # the mark first: a crash mid-call must not state the same intent again at the restart
+        seen.write_text(str(offset + end + 1), encoding="utf-8")
+        answers = []
+        for line in data[:end].decode("utf-8", "replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = None
+            args = row.get("front_intent") if isinstance(row, dict) else None
+            if not isinstance(args, dict):
+                ok, text = False, "not a front_intent row"
+            elif str(row.get("tag", self.tag)).upper() != self.tag:
+                continue
+            else:
+                ok, text = fronts.call(args)
+            answer = {"id": row.get("id") if isinstance(row, dict) else None, "tag": self.tag,
+                      "ok": bool(ok), "text": text}
+            answers.append(answer)
+            self._log(f"responder {self.tag}: front intent probe: "
+                      f"{'ok' if ok else 'refused'}: {text.splitlines()[0] if text else ''}")
+            with (self.run_dir / FRONT_PROBE_OUT).open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(answer, sort_keys=True) + "\n")
+        return answers
 
     def fronts_tick(self) -> threading.Thread | None:
         """The tactical controller's pass, on a side thread (it may read a new save): one at a
@@ -3531,6 +3589,10 @@ class Responder:
         if woke:
             self.mark("wake", idents=[a.ident for a in woke][:20])
         self.probe_ops()
+        try:
+            self.front_probe()
+        except Exception as exc:  # noqa: BLE001 - a rig file must never stop the tick
+            self._log(f"responder {self.tag}: front intent probe: {type(exc).__name__}: {exc}")
         try:
             self.watch_tick()
         except Exception as exc:  # noqa: BLE001 - the watch list must never stop the tick

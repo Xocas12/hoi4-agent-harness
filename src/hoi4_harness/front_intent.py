@@ -12,10 +12,10 @@ landed, because nothing said how many divisions a front gets and nothing moved o
     pull_back   take the divisions off ``state``, to         withdraw at ``state``
                 ``to_state`` when given
     reserve     form a reserve in ``state``                  reserve
-    move        ``divisions`` divisions from the front at    reinforce at ``to_state`` (a posture
-                ``state`` to the one at ``to_state``         standing there is left alone: it asks
-                                                             for divisions already), and thin at
-                                                             ``state`` when no unit commands go out
+    move        ``divisions`` divisions from the front at    thin at ``state`` and reinforce at
+                ``state`` to the one at ``to_state``         ``to_state`` (a posture standing there
+                                                             is left alone: it asks for divisions
+                                                             already)
     clear       drop the intent, the AI takes it back        clear
 
 Two routes (decisions.routes_for, kind ``fronts``). The mod route is the table above: state
@@ -24,8 +24,13 @@ plan. It works everywhere and it cannot count: ``thin`` and ``reinforce`` shift 
 allocation, they do not move exactly N. The command route adds unit commands for ``move`` and
 ``pull_back`` (micro/tactical.py): the divisions are picked from the newest save and ordered
 through the command DLL, inside the caps (10 unit orders per in-game hour, one per division per
-hour, no pause). The mod-route orders are posted on both routes: the country is run by the
-game's AI, and a division moved against the allocator's wishes is marched back.
+hour, no pause). The mod-route orders are posted on both routes, and before the unit orders:
+the country is run by the game's AI, and a division moved against the allocator's wishes is
+marched back (the rig session of 2026-12-25: 1 of 15 was at the destination after 16 game days
+with no steering beside the unit orders). So a "move N from A to B" is ``thin`` at A, ``reinforce``
+at B and N unit orders, and when the steering is not taken no unit order goes out. The one way
+to post unit orders alone is ``FrontDesk(pair=False)``, the control arm of the live comparison
+(docs/front-intent.md, "The pairing check"); a session never runs that way by default.
 
 One intent stands per state: a new one for the same ``state`` replaces the old (the flags the
 old one left elsewhere are cleared), and the same one given again changes nothing. The book is
@@ -94,6 +99,8 @@ class Intent:
     #: The route its unit orders go by: "command", or "mod" with ``route_why``.
     route: str = "mod"
     route_why: str = ""
+    #: Whether the mod steering goes out beside its unit orders (False: the control arm only).
+    paired: bool = True
     #: Division keys ("<id>:<type>") the controller has ordered for it.
     ordered: list[str] = field(default_factory=list)
     #: The divisions that stood at ``state`` when the intent was given (the command route): the
@@ -158,12 +165,15 @@ def parse(args: dict) -> dict:
 
 
 def mod_orders(intent: Intent, standing: dict[str, str] | None = None,
-               unit_orders: bool = False) -> list[dict]:
-    """The ``set_front_order`` orders that carry ``intent`` on the mod route (the table in the
-    module docstring). ``standing``: the front orders in force (state -> order), so a posture at
-    a move's destination is left alone. ``unit_orders``: unit commands go out for it, so the
-    source of a move is not thinned by flag as well (the commands take exactly N)."""
+               unit_orders: bool = False, pair: bool = True) -> list[dict]:
+    """The ``set_front_order`` orders that carry ``intent`` (the table in the module docstring),
+    the same on both routes: unit commands move the divisions, these make the game's allocator
+    want them where they went. ``standing``: the front orders in force (state -> order), so a
+    posture at a move's destination is left alone. ``unit_orders`` with ``pair=False``: the
+    control arm of the live comparison, unit commands and no steering at all."""
     standing = standing or {}
+    if unit_orders and not pair and intent.action in tactical.UNIT_ACTIONS:
+        return []
 
     def order(state: int, what: str) -> dict:
         return {"name": "set_front_order", "arguments": {"state": int(state), "order": what}}
@@ -179,9 +189,7 @@ def mod_orders(intent: Intent, standing: dict[str, str] | None = None,
     if intent.action == "clear":
         return [order(intent.state, "clear")]
     if intent.action == "move":
-        out = []
-        if not unit_orders:
-            out.append(order(intent.state, "thin"))
+        out = [order(intent.state, "thin")]
         there = standing.get(str(intent.to_state))
         if there in (None, "thin", "withdraw", "reinforce", "clear"):
             out.append(order(intent.to_state, "reinforce"))
@@ -262,10 +270,16 @@ class FrontDesk:
                  per_hour: int = tactical.PER_HOUR,
                  standing: Callable[[], dict] | None = None,
                  now: Callable[[], tuple[str | None, int | None]] | None = None,
-                 log: Callable[[str], None] | None = None):
+                 log: Callable[[str], None] | None = None, pair: bool = True):
         self.tag = tag.upper()
         self.run_dir = Path(run_dir) if run_dir else None
         self.deliver = deliver
+        #: The mod steering goes out beside the unit orders. False is the control arm of the
+        #: live comparison only: unit orders alone, which the game's AI undoes.
+        self.pair = bool(pair)
+        #: ``why_not()`` of the command route (tactical.command_route): why no unit order can go
+        #: out now, asked when an intent is given.
+        self._why_not = getattr(command, "why_not", None)
         self.standing = standing or (lambda: {})
         self.now = now or (lambda: (None, None))
         self.log = log or (lambda text: None)
@@ -298,6 +312,13 @@ class FrontDesk:
             return decisions.MOD_ROUTE, "no to_state: the game's AI decides where they go"
         if not self.controller.available():
             return decisions.MOD_ROUTE, "the command DLL is not attached"
+        if self._why_not is not None:
+            try:
+                why = self._why_not()
+            except Exception as exc:  # noqa: BLE001 - a route that cannot say is not ready
+                why = f"{type(exc).__name__}: {exc}"
+            if why:
+                return decisions.MOD_ROUTE, why
         divisions = self.controller.divisions()
         if divisions is None:
             return decisions.MOD_ROUTE, "no fresh save, so no division can be named"
@@ -338,7 +359,10 @@ class FrontDesk:
                 return True, f"that intent already stands ({old.id}); nothing changed.\n{self.listing()}"
             intent = self.book.put(checked, date, hour)
             intent.route, intent.route_why = self.route(intent)
-            lines = self._post_mod(intent) + self._tidy(old, intent)
+            intent.paired = self.pair or intent.route != "command"
+            lines = self._post_mod(intent)
+            self._steered(intent)
+            lines += self._tidy(old, intent)
             self.book.save()
             self._record(intent)
             head = f"intent {intent.id}: {intent.words()}."
@@ -389,11 +413,28 @@ class FrontDesk:
         return f"  set_front_order state {args['state']} {args['order']}: {how}"
 
     def _post_mod(self, intent: Intent) -> list[str]:
-        orders = mod_orders(intent, self._postures(intent), unit_orders=intent.route == "command")
+        orders = mod_orders(intent, self._postures(intent), unit_orders=intent.route == "command",
+                            pair=self.pair)
         # on a fallback the intent has posted some already (the destination's reinforce)
         have = {(p["state"], p["order"]) for p in intent.posts if p.get("ok")}
         return [self._post(intent, order) for order in orders
                 if (order["arguments"]["state"], order["arguments"]["order"]) not in have]
+
+    def _steered(self, intent: Intent) -> None:
+        """Unit orders go out only beside their steering. An intent on the command route whose
+        ``set_front_order`` posts were not all taken (the live channel sent one to the plan, the
+        game's guard refused it) gives no unit orders: alone they are marched back within two
+        weeks. It stays on the mod route, with the reason. Not asked of the control arm."""
+        if intent.route != "command" or not intent.paired:
+            return
+        lost = [p for p in intent.posts if not p.get("ok") and p.get("order") != "clear"]
+        if not lost:
+            return
+        what = ", ".join(f"{p['order']} at state {p['state']}" for p in lost)
+        intent.route = "mod"
+        intent.route_why = (f"the steering was not taken ({what}), and unit orders without it "
+                            "are marched back")
+        intent.source = None
 
     def _tidy(self, old: Intent | None, new: Intent) -> list[str]:
         """Clear the flags ``old`` left on states ``new`` did not post to (a move's ``reinforce``
@@ -414,7 +455,9 @@ class FrontDesk:
     def _record(self, intent: Intent) -> None:
         self.controller._row(intent.hour, "intent", intent=intent.id, words=intent.words(),
                              route=intent.route, route_why=intent.route_why,
-                             source=len(intent.source or ()))
+                             source=len(intent.source or ()), paired=intent.paired,
+                             steering=[[p["state"], p["order"], bool(p.get("ok"))]
+                                       for p in intent.posts])
 
     # --- the controller's tick -------------------------------------------------------------------
 
@@ -441,6 +484,7 @@ class FrontDesk:
                         if intent.status != "standing":
                             continue
                         intent.route, intent.route_why = "mod", str(row["reason"])
+                        intent.paired = True
                         self._post_mod(intent)
                         self._record(intent)
             if rows:

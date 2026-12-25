@@ -197,9 +197,9 @@ def test_530_a_move_leaves_a_posture_standing_at_the_destination(tmp_path):
     intent = front_intent.Intent("x", "move", 1, 3, 5)
     assert front_intent.mod_orders(intent, {"3": "withdraw"})[-1]["arguments"] == {
         "state": 3, "order": "reinforce"}
-    # with unit commands going out the source is not thinned by flag: the commands take exactly N
+    # with unit commands going out the steering is the same (#540): alone, the commands are undone
     assert [o["arguments"]["order"] for o in front_intent.mod_orders(intent, {}, unit_orders=True)] == [
-        "reinforce"]
+        "thin", "reinforce"]
 
 
 def test_530_the_mod_file_carries_the_allocation_orders_with_their_signs():
@@ -234,7 +234,8 @@ def test_530_a_move_posts_exactly_n_commands_for_divisions_at_the_source(tmp_pat
     desk, posted, _ = make_desk(tmp_path, divisions, transport=t)
     ok, text = desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 3})
     assert ok and "ordered directly, at most 10 per game hour" in text
-    assert flags(posted) == [(3, "reinforce")]      # the AI is told to want them there
+    # the AI is told to want fewer at the source and more at the destination (#540)
+    assert flags(posted) == [(1, "thin"), (3, "reinforce")]
     out = desk.tick()
     sent = [decode(m) for m in t.sent]
     assert len(sent) == 3
@@ -399,13 +400,12 @@ def test_530_without_a_dll_a_confirmed_layout_or_a_save_the_mod_route_carries_it
     desk, posted, _ = make_desk(tmp_path / "c", divisions, transport=t, allow_static=False,
                                 layouts=unproven)
     ok, text = desk.call(move)
-    assert flags(posted) == [(3, "reinforce")] and "ordered directly" in text
-    out = desk.tick()
-    assert t.sent == []
-    assert [r["what"] for r in out] == ["skipped"] and "not confirmed in the rig" in out[0]["reason"]
-    assert flags(posted) == [(3, "reinforce"), (1, "thin")]         # the fallback thins the source
+    # the route says so when the intent is given (#540): the mod route from the start
+    assert flags(posted) == [(1, "thin"), (3, "reinforce")] and "No direct unit orders" in text
+    assert desk.tick() == [] and t.sent == []
     intent = desk.book.at(1)
     assert intent.route == "mod" and "not confirmed in the rig" in intent.route_why
+    assert "not confirmed in the rig" in rows(tmp_path / "c", "intent")[0]["route_why"]
     assert desk.tick(2000) == []                    # it stays on the mod route
     # the rig has confirmed both unit commands (2026-12-25): the shipped layouts post with no flag
     t = Transport()
@@ -417,7 +417,8 @@ def test_530_without_a_dll_a_confirmed_layout_or_a_save_the_mod_route_carries_it
     t = Transport(matched=False)
     desk, posted, _ = make_desk(tmp_path / "d", divisions, transport=t)
     desk.call(move)
-    assert "signatures did not match" in desk.tick()[0]["reason"] and t.sent == []
+    assert desk.tick() == [] and t.sent == []
+    assert desk.book.at(1).route == "mod" and "not ready" in desk.book.at(1).route_why
 
 
 def test_530_outcomes_count_arrived_on_the_way_and_sent_back():
@@ -618,7 +619,8 @@ def test_530_the_same_intent_again_changes_nothing(tmp_path):
         clock["hour"] += 1
     assert "already stands (i1); nothing changed" in text
     assert [decode(m)["unit_id"] for m in t.sent] == [12, 11, 10]
-    assert flags(posted) == [(3, "reinforce")] and [i.id for i in desk.book.intents] == ["i1"]
+    assert flags(posted) == [(1, "thin"), (3, "reinforce")]
+    assert [i.id for i in desk.book.intents] == ["i1"]
     desk.call({**move, "divisions": 4})             # a different count is a new intent
     assert [i.id for i in desk.book.intents] == ["i2"]
 
@@ -639,12 +641,12 @@ def test_530_clearing_or_replacing_an_intent_clears_the_flags_it_left_elsewhere(
     desk2.call({"action": "attack", "state": 3})
     desk2.call({"action": "clear", "state": 1})
     assert flags(posted2) == [(1, "thin"), (3, "reinforce"), (3, "attack"), (1, "clear")]
-    # a pull back replaced by a command-route move: the withdraw does not stay on the source
+    # a pull back replaced by a command-route move: the move's thin takes the withdraw's place
     t = Transport()
     desk3, posted3, _ = make_desk(tmp_path / "c", [div(1, 10)], transport=t)
     desk3.call({"action": "pull_back", "state": 1})
     desk3.call({"action": "move", "state": 1, "to_state": 3, "divisions": 1})
-    assert flags(posted3) == [(1, "withdraw"), (3, "reinforce"), (1, "clear")]
+    assert flags(posted3) == [(1, "withdraw"), (1, "thin"), (3, "reinforce")]
 
 
 def test_530_an_order_the_delivery_sends_to_the_plan_is_reported_as_not_in_force(tmp_path):
@@ -672,7 +674,7 @@ def test_530_a_route_that_goes_down_mid_intent_is_logged_once_and_falls_back(tmp
     assert len(rows(tmp_path, "skipped")) == 1 and len(t.sent) == 10
     intent = desk.book.at(1)
     assert intent.route == "mod" and len(intent.ordered) == 10
-    assert flags(posted) == [(3, "reinforce"), (1, "thin")]         # the rest by steering
+    assert flags(posted) == [(1, "thin"), (3, "reinforce")]         # posted once, not again
     assert "10 of 20 ordered" in desk.listing() and "by steering the game's AI" in desk.listing()
 
 

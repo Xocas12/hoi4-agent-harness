@@ -294,20 +294,34 @@ def from_order(order: dict) -> UnitOrder:
 def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
                   layouts: dict | None = None,
                   sleep: Callable[[float], None] = time.sleep,
-                  clock: Callable[[], float] = time.monotonic) -> Callable[[dict], object]:
+                  clock: Callable[[], float] = time.monotonic,
+                  why: Callable[[], str | None] | None = None) -> Callable[[dict], object]:
     """The command route of the ``fronts`` kind: ``route(order) -> baked.Delivered`` over a
     cmdchannel.CommandChannel. ``live`` and ok: the session took the command; ``guard``: the
     command's own validity check refused it; ``plan``: the route cannot carry it (not ready, a
     layout the rig has not confirmed), nothing was sent. A move the injected DLL cannot carry
-    (CMoveCommand needs recipe v3) is sent as a strategic redeployment, which fits v2."""
+    (CMoveCommand needs recipe v3) is sent as a strategic redeployment, which fits v2.
+
+    ``channel`` is a CommandChannel, or a callable returning one or None (cmdchannel.Link.channel,
+    what a play-ai session has: the DLL is attached when the game has settled, and again after a
+    relaunch). ``why()`` says why that callable gave None. ``route.why_not()`` is the reason no
+    unit order can go out now (None when one can), asked by the front desk before it promises
+    the model direct orders."""
     from .. import cmdchannel
     from ..baked import Delivered
 
-    def ack(seq: int) -> str | None:
+    def resolve():
+        found = channel() if callable(channel) else channel
+        if found is None:
+            reason = (why() if why is not None else None) or "no game to attach to yet"
+            raise cmdchannel.NotReady(f"the command DLL is not in the game ({reason})")
+        return found
+
+    def ack(live, seq: int) -> str | None:
         end = clock() + wait_s
         mark = f"|seq={seq}|"
         while True:
-            for line in channel.deliver():
+            for line in live.deliver():
                 if mark in line:
                     return line
             if clock() >= end:
@@ -318,15 +332,16 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
         note = ""
         try:
             unit = from_order(order)
+            live = resolve()
             built = recipe(unit, allow_static=allow_static, layouts=layouts)
-            if built.wire > cmdchannel.recipe_version(channel.transport) and unit.kind == MOVE:
+            if built.wire > cmdchannel.recipe_version(live.transport) and unit.kind == MOVE:
                 built = recipe(UnitOrder(unit.division, unit.province, REDEPLOY),
                                allow_static=allow_static, layouts=layouts)
                 note = " (as a strategic redeployment: the injected DLL takes recipe v2)"
-            seq = channel.post(built)
+            seq = live.post(built)
         except (ValueError, cmdchannel.NotReady) as exc:
             return Delivered("plan", False, text=str(exc))
-        line = ack(seq)
+        line = ack(live, seq)
         if line is None:
             return Delivered("live", False, pending=True,
                              text=f"no ack for seq {seq} within {wait_s:g}s{note}")
@@ -335,6 +350,19 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
                              text=f"the game's own check refused it{note}")
         return Delivered("live", "|posted=1" in line, text=line.rsplit("LLMB|", 1)[-1] + note)
 
+    def why_not() -> str | None:
+        try:
+            live = resolve()
+            # the redeployment is the command every DLL build carries: its layout decides
+            recipe(UnitOrder("0:0", 0, REDEPLOY), allow_static=allow_static, layouts=layouts)
+        except (ValueError, cmdchannel.NotReady) as exc:
+            return str(exc)
+        ready = getattr(live, "ready", None)
+        if callable(ready) and not ready():
+            return "the command DLL in the game is not ready (signatures unmatched or no ready line)"
+        return None
+
+    route.why_not = why_not
     return route
 
 

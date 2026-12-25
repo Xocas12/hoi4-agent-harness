@@ -35,7 +35,7 @@ posts:
 | attack | the pace |
 | pull_back | `withdraw` |
 | reserve | `reserve` |
-| move | `reinforce` at the destination (a posture standing there is left alone: it asks for divisions already), and `thin` at the source when no unit commands go out |
+| move | `thin` at the source and `reinforce` at the destination (a posture standing there is left alone: it asks for divisions already) |
 | clear | `clear` |
 
 `withdraw`, `thin` and `reinforce` are new (front_orders.ALLOCATION). They change how many
@@ -67,15 +67,39 @@ posts one command each through the command DLL: `CMoveCommand` into a neighbouri
 are the `{type, id}` pairs the save writes; nothing is read from the game's memory, and a handle
 that no longer exists is refused by the command's own check.
 
-The mod-route orders are posted on the command route too. The country is run by the game's AI,
-and a division moved against the allocator's wishes is marched back.
+**Unit orders never go out alone (#540).** The country is run by the game's AI, and a division
+moved against the allocator's wishes is marched back: that is what the rig showed (below). So
+the mod-route orders of the table are posted on the command route too, when the intent is given
+and before its first unit command:
 
-The command route is used when a command route was given for `fronts`, a fresh save names
-divisions at the source, and the intent names a destination. If the DLL then refuses (not ready, signatures unmatched, a layout
-the rig has not confirmed), the intent falls back to the mod route and the reason is logged. Both
-unit commands are `status: confirmed` since the rig session of 2026-12-25
-([unit-commands.md](unit-commands.md#what-the-rig-showed-2026-12-25)); `play-ai` passes no
-command route for `fronts` yet, so a session still carries intents by the mod route alone.
+| intent | steering | then |
+|---|---|---|
+| move N from A to B | `thin` at A, `reinforce` at B | N unit commands |
+| pull_back from A to B | `withdraw` at A | its unit commands |
+
+If a steering post is not taken (the live channel sends it to the plan, the game's guard refuses
+it), the intent gives no unit orders at all: it stays on the mod route, and the `intent` row in
+`micro_decisions.jsonl` says which post was lost (`route_why`, and `steering` with each post and
+whether it was taken). A posture already standing at a move's destination counts as its steering
+there.
+
+The command route is used when a command route was given for `fronts`, the DLL is in the game
+and ready, the redeployment's layout is confirmed, a fresh save names divisions at the source,
+and the intent names a destination. Each of those is asked when the intent is given; when one
+fails the intent goes by the mod route from the start, with the reason in the answer to the
+model and in the log. If the route goes down later (the game relaunched without the DLL), what
+is left of the intent falls back the same way. Both unit commands are `status: confirmed` since
+the rig session of 2026-12-25 ([unit-commands.md](unit-commands.md#what-the-rig-showed-2026-12-25)).
+
+`play-ai` gives the route with `--command-route fronts` (it can stand beside `production`:
+`--command-route production,fronts`). It needs `--command-dll` and the live channel; without
+either a line says so and the intents go by the mod route. The front desk shares the session's
+one command link with the clock and the production route, and asks it at every order, so a DLL
+that attaches after the game has settled, or again after a relaunch, serves the next intent.
+
+One limit is unchanged: the responder names divisions only from a save at most 10 game days
+behind the game. Between monthly autosaves an intent therefore goes by the mod route ("no fresh
+save"); the front desk does not ask the game for a save as the production route does.
 
 What that session showed of the controller, run by `scripts/front_intent_probe.py` on ENG in an
 observer game:
@@ -89,8 +113,8 @@ observer game:
   days 1 of the 15 was at the destination, 3 were elsewhere on the AI's own orders and 11 were in
   the source state, sent back or never left. The probe posted
   no mod-route orders, so nothing told the game's allocator to want fewer divisions at the source.
-  Whether `thin` plus `reinforce` beside the unit orders keeps them there is not measured yet, and
-  neither is the controller against the plain AI (#304).
+  Whether `thin` plus `reinforce` beside the unit orders keeps them there is not measured yet
+  (the pairing check below is how), and neither is the controller against the plain AI (#304).
 
 ## Limits
 
@@ -124,6 +148,53 @@ is claimed until it is measured:
   `front_intent action=list` prints it.
 - Whether the country does better is the S11 comparison (`front_eval.compare`,
   docs/s11-front-eval.md): the same save run with and without the controller.
+
+## The pairing check (#540, not run yet)
+
+The question: does the mod steering beside the unit orders keep the divisions where they were
+sent? Two arms from the same save, the same move, read at the same two moments.
+
+`--command-route fronts-unpaired` is the control arm: the unit orders with no steering, which is
+what the 2026-12-25 probe posted. It says so at start-up, and nothing else turns the steering
+off. It is not for a session anyone means to play.
+
+`scripts/front_move_eval.py state` states the move without a model. It appends one
+`front_intent` call to `<run>/front-intent-probe.jsonl`; the country's responder reads the file
+at its next tick, gives the call to its front desk exactly as a tool call, and writes the desk's
+answer to `front-intent-probe.out.jsonl`. How far the file was read is kept beside it, so a
+restarted responder states nothing twice.
+
+Per arm, in the rig (a throwaway observer game, never a rehearsal that is running):
+
+1. Start from the same text save both times, with the country run by the game's AI and at least
+   15 of its divisions in one rear state A, and a second state B it holds on another front:
+   `hoi4-harness play-ai --me HAI --ai ENG --clock harness --live-channel --command-dll <dll>
+   --command-route fronts` (the second arm: `fronts-unpaired`). Wait for the responder's line
+   `front intents ENG: unit orders go through the command route, beside the mod steering`
+   (the second arm: `WITHOUT the mod steering`) and for `command channel: attached to PID`.
+2. Take a named save, `<arm>-0`. Within the first game day:
+   `python scripts/front_move_eval.py state --run-dir <session>/eng move state=A to_state=B divisions=15`.
+   The answer must say `15 are ordered directly`. If it says `No direct unit orders (...)`, the
+   reason is in the brackets and the arm has not started: fix that first.
+3. Check `<session>/eng/micro_decisions.jsonl`: the `intent` row has `route: command`, `paired:
+   true` and `steering: [[A, "thin", true], [B, "reinforce", true]]` (the control arm: `paired:
+   false`, `steering: []`); then 10 `posted` rows in the first game hour, a `deferred` row, 5 in
+   the next, `done`.
+4. Save again about 1 game day after the intent (`<arm>-1`) and about 14 game days after
+   (`<arm>-14`).
+5. `python scripts/front_move_eval.py report --tag ENG --game-dir <install> --run-dir <session>/eng
+   --save <arm>-0.hoi4 --save <arm>-1.hoi4 --save <arm>-14.hoi4 --label <arm> --json <arm>.json`.
+
+Then `python scripts/front_move_eval.py compare paired.json unpaired.json --out compare.md`.
+Per moment it gives, for each arm, how many of the ordered divisions are at the destination and
+how many are back at the source, and the change in the country's division count at the source
+and at the destination since the first save. The numbers go here whichever way they come out.
+A third arm with no `--command-route` at all (the mod route alone) says what the steering does
+without any unit order; `report` counts the source and the destination for it too.
+
+What would count: at day 14 the paired arm has clearly more of the 15 at B than the unpaired
+arm (which had 1 of 15 on 12-25). If the two arms look alike, the steering does not hold a
+moved division and the command route is not worth its unit orders on an AI-run country.
 
 ## The rig run (#530 live clauses)
 
