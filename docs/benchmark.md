@@ -29,20 +29,29 @@ retired with #568; this replaces it for the play-ai path.
      reflexes run), with no model and no responder.
 3. Waits for the game's pid in the session's `pids.json`, then 90 s for the DLL's 60 s gate and
    the load, then posts `clock resume` and `clock speed <n>` (`scripts/cmdpost.py`).
-4. Each minute posts `clock save` and reads the date in `autosave.hoi4`'s header. A date that
-   does not move for 15 minutes gets one `clock resume` (counted as `nudges` in the row).
-5. At the end date: `clock pause`, `clock save`, the autosave is copied to `end.hoi4`, the game is
-   ended by pid, and play-ai's own tidy-up puts the playset back. `game.log` and `error.log` are
-   copied into the run folder.
+4. Each minute posts `clock save`, waits until `autosave.hoi4` has been written again (the ack
+   comes before the write), and reads its date and its `war_relation` blocks. A date that does not
+   move for 15 minutes gets one `clock resume` (counted as `nudges` in the row). Within 45 game
+   days of the end date the speed drops to 3 and the poll to 15 s, so every run stops within a
+   few game days of the date; the row's `overshoot_days` says how far past it the end save is.
+5. At the end date: `clock pause`, `clock save` (waited for), the autosave is copied to
+   `end.hoi4`, the game is ended by pid, and play-ai's own tidy-up puts the playset back.
+   `game.log` and `error.log` are copied into the run folder. If play-ai does not exit within 3
+   minutes it is terminated, its tidy-up did not run, and the whole night stops with a
+   `stopped:` row: the next run would find a modded playset.
 6. Scores `start.hoi4` and `end.hoi4` and appends one row to `<runs>/results.jsonl`. A run that
-   does not reach its date (the game exited, no pid, the DLL refused the clock, the 12 h wall
-   cap) is a row with that `status` and no score, and the report lists it.
+   does not reach its date (the start save refused, play-ai exited, no pid, the DLL refused the
+   clock, the game exited, the 12 h wall cap, a save that cannot be scored) is a row with that
+   `status` and no score, the report lists it, and the night goes on. A game play-ai started
+   but never recorded in pids.json is found by its start time and ended.
 
-Metrics, from the saves unless said: owned and controlled states, divisions, military and civilian
-factories (each as the change from the start), own and enemy casualties over the run (the
-`war_relation` blocks), enemy capitulations (game.log `LLMB|v5|evt|...|kind=2` lines of countries
-at war with it at the start or the end), own capitulation, and wars won (start enemies that
-capitulated).
+Metrics: owned and controlled states, divisions, military and civilian factories (each as the
+change from the start save); every country it was at war with at any poll; own and enemy
+casualties (each war's highest reading over the run, summed, so a war that ended in a peace
+still counts); enemy capitulations (countries it fought that are capitulated or gone in the end
+save); wars won (those of them it is no longer at war with, while it stands); own capitulation.
+These come from the saves, not game.log: the mod logs a capitulation only for a country it
+marks, which the plain arm never is.
 
 ## Prepare
 
@@ -95,7 +104,7 @@ when they differ: rows from different code are not one sample.
 - `--continue-save` (PR #569, #568) loading the save with no menu, and `cmdpost.py clock` resuming
   a game the llm arm's responder may be holding: in the llm arm the runner resumes only at the
   start and after a 15-minute stall.
-- The autosave the DLL writes is `autosave.hoi4` in text (the rig's settings); a binary autosave
+- The game writes the DLL autosave as `autosave.hoi4` in text (the rig's settings); a binary autosave
   cannot be dated or scored.
 - `plain` with the mod loaded but no plan files: the country is not marked, so the game's AI runs
   it as in an unmodded game, apart from the mod's always-on files. `reflex`: what the empty plan's

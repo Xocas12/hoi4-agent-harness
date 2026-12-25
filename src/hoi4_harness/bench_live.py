@@ -49,7 +49,7 @@ AUTOSAVE = "autosave.hoi4"
 #: the rest (casualties and capitulations are counted from the start of the run).
 DELTA_METRICS = ("owned_states", "controlled_states", "divisions", "mil", "civ")
 END_METRICS = ("own_casualties", "enemy_casualties", "enemy_capitulations", "own_capitulated",
-               "wars_won")
+               "wars_won")   # over the run (outcome())
 
 
 @dataclass
@@ -116,6 +116,7 @@ class Rig(Protocol):
     def spawn(self, argv: list[str], log: Path) -> Proc: ...
     def clock(self, *, pid: int, pids: Path, save: Path, dll: Path, args: list[str]) -> bool: ...
     def alive(self, pid: int) -> bool: ...
+    def games_since(self, wall: float) -> list[int]: ...
     def kill(self, pid: int) -> None: ...
     def now(self) -> float: ...
     def sleep(self, seconds: float) -> None: ...
@@ -144,9 +145,19 @@ class RealRig:
         from .session_pids import list_processes
 
         try:
-            return any(getattr(p, "pid", None) == pid for p in list_processes())
+            return any(p == pid for p, _created in list_processes())
         except Exception:  # noqa: BLE001 - unknown is treated as alive; the date poll decides
             return True
+
+    def games_since(self, wall: float) -> list[int]:
+        """hoi4.exe processes created at or after ``wall`` (a game play-ai started but never
+        recorded in pids.json)."""
+        from .session_pids import list_processes
+
+        try:
+            return [p for p, created in list_processes() if created >= wall - 5]
+        except Exception:  # noqa: BLE001
+            return []
 
     def kill(self, pid: int) -> None:
         from .play_session import kill_pid
@@ -168,6 +179,10 @@ class Timing:
     gate_s: float = 90.0          # after the game's pid appears: the DLL's 60 s gate and the load
     pid_wait_s: float = 600.0     # play-ai's setup (plans for llm) and the game's start
     poll_s: float = 60.0          # one DLL autosave per poll to read the date
+    near_days: int = 45           # this close to the end date: speed 3 and short polls
+    near_speed: int = 3
+    near_poll_s: float = 15.0
+    save_wait_s: float = 30.0     # the autosave is written after the ack: wait for the new file
     stall_s: float = 900.0        # no date change this long: one resume is posted (logged)
     run_cap_s: float = 12 * 3600.0
     exit_wait_s: float = 180.0    # play-ai's tidy-up after the game ends
@@ -181,11 +196,12 @@ def play_ai_argv(scn: Scenario, arm: str, *, seat: str, save_name: str, rig: Rig
                  runs: Path) -> list[str]:
     argv = [sys.executable, "-m", "hoi4_harness.cli", "play-ai", "--me", seat, "--ai", scn.llm,
             "--arm", arm, "--new", "--start", scn.start, "--clock", "harness",
-            "--command-dll", str(rig.dll), "--continue-save", save_name,
-            "--user-dir", str(rig.user_dir), "--hook-docs", "--vanilla", "--runs", str(runs),
+            "--command-dll", str(Path(rig.dll).resolve()), "--continue-save", save_name,
+            "--user-dir", str(Path(rig.user_dir).resolve()), "--hook-docs", "--vanilla",
+            "--runs", str(Path(runs).resolve()),
             "--talk", "quiet", "--no-debrief"]
     if rig.game_dir:
-        argv += ["--game-dir", str(rig.game_dir)]
+        argv += ["--game-dir", str(Path(rig.game_dir).resolve())]
     return argv
 
 
@@ -206,40 +222,84 @@ def _date_of(path: Path) -> str | None:
     return save_date(path) if Path(path).is_file() else None
 
 
+class Unfinished(RuntimeError):
+    """play-ai did not exit after its game ended, so its tidy-up (the playset put back) did not
+    run: later runs would find a modded playset and a game maybe still running. The night stops."""
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def fresh_save(driver: Rig, clock: dict, autosave: Path, wait_s: float) -> bool:
+    """Post a DLL autosave and wait until the file has been written again (the ack comes before
+    the write). False when no new file came within ``wait_s``."""
+    before = _stamp(autosave)
+    if not driver.clock(**clock, args=["save"]):
+        return False
+    waited = 0.0
+    while waited <= wait_s:
+        now = _stamp(autosave)
+        if now is not None and now != before:
+            driver.sleep(2.0)                  # the game writes a temp file and renames it
+            return _stamp(autosave) is not None
+        driver.sleep(1.0)
+        waited += 1.0
+    return False
+
+
+def _days_between(a: str, b: str) -> int:
+    import datetime as dt
+
+    return (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days
+
+
 def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Path, driver: Rig,
-            timing: Timing | None = None, scorer: Callable[[Path, str], dict] | None = None,
+            timing: Timing | None = None, scorer: Callable[..., dict] | None = None,
             log: Callable[[str], None] = print) -> dict:
     """One scenario, one arm, one seed. Returns the result row, also appended to results.jsonl.
-    A run that does not reach its end date is a row with ``status`` saying why and no score."""
+    A run that does not reach its end date is a row with ``status`` saying why and no score.
+    Raises Unfinished when play-ai had to be terminated (its tidy-up did not run)."""
     timing = timing or Timing()
     scorer = scorer or score_save
     name = run_name(scn, arm, seed)
-    run_dir = Path(runs_root) / name
+    runs_root = Path(runs_root).resolve()
+    run_dir = runs_root / name
     run_dir.mkdir(parents=True, exist_ok=True)
+    row: dict = {"key": scn.key, "arm": arm, "seed": seed, "country": scn.llm, "end_date": scn.end_date,
+                 "run": name, "started": time.strftime("%Y-%m-%d %H:%M"), "commit": _commit(), "nudges": 0}
     source = rig.source(scn)
-    head = save_prep.header(save_prep.read_text_save(source)[:save_prep.HEAD_SCAN])
-    seat = head.get("player") or ""
-    if not seat or seat == scn.llm:
-        raise save_prep.SaveRefused(f"{source.name}: its player seat is {seat or 'unknown'}; the arm's "
-                                    f"country {scn.llm} must be another (a player seat is never AI-run)")
-    save_name = f"BENCH_{scn.key}_s{seed}.hoi4"
-    start_save = rig.save_dir / save_name
-    save_prep.prepare(source, start_save, historical=scn.historical, seed=seed)
-    shutil.copyfile(start_save, run_dir / "start.hoi4")
+    try:
+        head = save_prep.header(save_prep.read_text_save(source)[:save_prep.HEAD_SCAN])
+        seat = head.get("player") or ""
+        if not seat or seat == scn.llm:
+            raise save_prep.SaveRefused(f"{source.name}: its player seat is {seat or 'unknown'}; the "
+                                        f"arm's country {scn.llm} must be another (a player seat is "
+                                        "never AI-run)")
+        save_name = f"BENCH_{scn.key}_s{seed}.hoi4"
+        start_save = rig.save_dir / save_name
+        save_prep.prepare(source, start_save, historical=scn.historical, seed=seed)
+        shutil.copyfile(start_save, run_dir / "start.hoi4")
+    except (OSError, save_prep.SaveRefused) as exc:
+        return _finish(row, run_dir, f"start save: {exc}", log)
+    row["seat"] = seat
     argv = play_ai_argv(scn, arm, seat=seat, save_name=save_name, rig=rig, runs=run_dir / "session")
     (run_dir / "argv.json").write_text(json.dumps(argv, indent=1), encoding="utf-8")
     session = run_dir / "session" / f"play-{seat.lower()}-vs-{scn.llm.lower()}"
     autosave = rig.save_dir / AUTOSAVE
-    row: dict = {"key": scn.key, "arm": arm, "seed": seed, "country": scn.llm, "seat": seat,
-                 "end_date": scn.end_date, "run": name, "started": time.strftime("%Y-%m-%d %H:%M"),
-                 "commit": _commit(), "nudges": 0}
     if autosave.is_file():
         # The last game's autosave would read as this run's date: kept aside in the run folder.
         shutil.move(str(autosave), str(run_dir / "autosave.before.hoi4"))
     log(f"bench-live {name}: starting play-ai ({save_name}, to {scn.end_date})")
+    wall0 = time.time()
     proc = driver.spawn(argv, run_dir / "play-ai.out")
     t0 = driver.now()
     pid = None
+    wars = WarTracker(scn.llm)
     try:
         while pid is None:
             pid = _pid_from(session / "pids.json")
@@ -247,6 +307,8 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
                 if proc.poll() is not None:
                     return _finish(row, run_dir, "play-ai exited before the game started", log)
                 if driver.now() - t0 > timing.pid_wait_s:
+                    for stray in driver.games_since(wall0):
+                        driver.kill(stray)
                     return _finish(row, run_dir, "no game pid in pids.json", log)
                 driver.sleep(5.0)
         row["game_pid"] = pid
@@ -255,14 +317,15 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
         started = driver.clock(**clock, args=["resume"])
         if not (started and driver.clock(**clock, args=["speed", str(scn.speed)])):
             return _finish(row, run_dir, "the command DLL did not take resume/speed", log, kill=(driver, pid))
-        date, changed = None, driver.now()
+        date, changed, near = None, driver.now(), False
         while True:
             if not driver.alive(pid):
                 return _finish(row, run_dir, f"the game exited at {date}", log)
             if driver.now() - t0 > timing.run_cap_s:
                 return _finish(row, run_dir, f"wall cap reached at {date}", log, kill=(driver, pid))
-            driver.clock(**clock, args=["save"])
-            got = _date_of(autosave)
+            got = _date_of(autosave) if fresh_save(driver, clock, autosave, timing.save_wait_s) else None
+            if got:
+                wars.update(autosave)
             if got and got != date:
                 date, changed = got, driver.now()
             elif driver.now() - changed > timing.stall_s:
@@ -272,17 +335,29 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
                 changed = driver.now()
             if date and date >= scn.end_date:
                 break
-            driver.sleep(timing.poll_s)
+            if date and not near and _days_between(date, scn.end_date) <= timing.near_days:
+                # Close to the end: slower, polled often, so every run stops within a few days of it.
+                near = driver.clock(**clock, args=["speed", str(timing.near_speed)])
+            driver.sleep(timing.near_poll_s if near else timing.poll_s)
         driver.clock(**clock, args=["pause"])
-        driver.clock(**clock, args=["save"])
         end = run_dir / "end.hoi4"
-        shutil.copyfile(autosave, end)
+        if fresh_save(driver, clock, autosave, timing.save_wait_s):
+            shutil.copyfile(autosave, end)
+        else:
+            shutil.copyfile(autosave, end)     # the last poll's save, already past the end date
+            row["end_save_note"] = "no fresh save after the pause: the last poll's"
         row["end_save_date"] = _date_of(end)
+        row["overshoot_days"] = _days_between(scn.end_date, row["end_save_date"]) \
+            if row["end_save_date"] else None
         driver.kill(pid)
         _copy_logs(rig, run_dir)
-        row["start"] = scorer(run_dir / "start.hoi4", scn.llm)
-        row["end"] = scorer(end, scn.llm)
-        row.update(events_from_log(run_dir / "game.log", scn.llm, row["start"], row["end"]))
+        try:
+            wars.update(end)
+            row["start"] = scorer(run_dir / "start.hoi4", scn.llm)
+            row["end"] = scorer(end, scn.llm, also=tuple(sorted(wars.ever)))
+            row.update(outcome(scn.llm, row["start"], row["end"], wars))
+        except Exception as exc:  # noqa: BLE001 - an unreadable save costs this run, not the night
+            return _finish(row, run_dir, f"scoring failed: {type(exc).__name__}: {exc}", log)
         row["status"] = "ok"
         row["wall_s"] = round(driver.now() - t0, 1)
         _append(runs_root, row)
@@ -294,6 +369,8 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
             driver.sleep(5.0)
         if proc.poll() is None:
             proc.terminate()
+            raise Unfinished(f"{name}: play-ai did not exit within {timing.exit_wait_s:.0f} s of its "
+                             "game ending and was terminated, so the playset was not put back")
 
 
 def _finish(row: dict, run_dir: Path, why: str, log, *, kill=None) -> dict:
@@ -334,6 +411,7 @@ def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = 
     a night cut short still has every arm of the first seeds."""
     driver = driver or RealRig()
     done = {(r["key"], r["arm"], r["seed"]) for r in read_results(runs_root) if r.get("status") == "ok"}
+    # A run that raises anything else (a bug) is not caught: it is not a result to record.
     keys = set(only)
     rows = []
     for seed in plan.seeds:
@@ -343,26 +421,62 @@ def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = 
             for arm in plan.arms:
                 if (scn.key, arm, seed) in done:
                     continue
-                rows.append(run_one(scn, arm, seed, rig=rig, runs_root=runs_root, driver=driver,
-                                    timing=timing, scorer=scorer, log=log))
+                try:
+                    rows.append(run_one(scn, arm, seed, rig=rig, runs_root=runs_root, driver=driver,
+                                        timing=timing, scorer=scorer, log=log))
+                except Unfinished as exc:
+                    # The playset was not put back: the next run would refuse to start or start
+                    # on a modded playset. Stop the night and say so.
+                    log(f"bench-live: STOPPED: {exc}. Put the playset back (play-ai's restore "
+                        "command in its output) before running again.")
+                    row = {"key": scn.key, "arm": arm, "seed": seed, "run": run_name(scn, arm, seed),
+                           "status": f"stopped: {exc}"}
+                    _append(Path(runs_root).resolve(), row)
+                    rows.append(row)
+                    return rows
     return rows
 
 
 # --- scoring --------------------------------------------------------------------------------------------
 
 
-def score_save(path: Path, tag: str) -> dict:
+class WarTracker:
+    """The country's wars as the run's autosaves show them, one read per poll: every country it
+    was at war with at any poll, and each war's casualties at their highest. A war ended by peace
+    leaves the end save's ``war_relation`` blocks, so the end save alone would lose its dead."""
+
+    def __init__(self, tag: str):
+        self.tag = tag.upper()
+        self.ever: set[str] = set()
+        self.casualties: dict[str, tuple[float, float]] = {}
+        self.last: set[str] = set()
+
+    def update(self, save: Path) -> None:
+        from .front_eval import war_casualties
+
+        try:
+            text = Path(save).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        now = war_casualties(text, self.tag)
+        self.last = set(now)
+        self.ever |= self.last
+        for enemy, (own, theirs) in now.items():
+            old = self.casualties.get(enemy, (0.0, 0.0))
+            self.casualties[enemy] = (max(old[0], own), max(old[1], theirs))
+
+
+def score_save(path: Path, tag: str, also: tuple[str, ...] = ()) -> dict:
     """What decides a war, from one text save: states owned and controlled, divisions, factories,
-    the enemies at war, own capitulation, and casualties of every war the country is in."""
-    from .front_eval import war_casualties
+    the enemies at war, own capitulation, and which of ``also`` (the countries it fought) exist
+    and have capitulated."""
     from .world import read_world
 
     tag = tag.upper()
-    world = read_world(Path(path), tag)
+    world = read_world(Path(path), tag, also=tuple(also))
     own = world.countries.get(tag)
     factories = world.factories(tag)
-    text = Path(path).read_text(encoding="utf-8", errors="replace")
-    cas = war_casualties(text, tag)
+    others = {t: world.countries.get(t) for t in also}
     return {
         "date": world.date,
         "owned_states": sum(1 for st in world.states.values() if st.owner == tag),
@@ -371,34 +485,32 @@ def score_save(path: Path, tag: str) -> dict:
         "civ": factories.get("civ", 0), "mil": factories.get("mil", 0),
         "capitulated": bool(getattr(own, "capitulated", False)),
         "enemies": sorted(world.enemies),
-        "own_casualties": round(sum(a for a, _b in cas.values())),
-        "enemy_casualties": round(sum(b for _a, b in cas.values())),
+        "fought": {t: ("gone" if c is None else "capitulated" if getattr(c, "capitulated", False)
+                       else "standing") for t, c in others.items()},
     }
 
 
-def events_from_log(game_log: Path, tag: str, start: dict, end: dict) -> dict:
-    """Capitulations in the run's game.log (``LLMB|v5|evt|tag=X|kind=2``, logged in the
-    capitulating country): the arm's own, and those of countries it was at war with at the
-    start or the end; wars won = enemies at the start that capitulated, plus 1 when it ends at
-    peace with every start enemy beaten (a white peace counts there too)."""
-    import re
+def outcome(tag: str, start: dict, end: dict, wars: WarTracker) -> dict:
+    """From the saves and the run's war record (not game.log, whose capitulation lines the mod
+    writes only for a country it marks, so never in the plain arm):
 
-    caps: list[str] = []
-    try:
-        for line in Path(game_log).read_text(encoding="utf-8", errors="replace").splitlines():
-            m = re.search(r"LLMB\|v5\|evt\|tag=(\w+)\|kind=2\|", line)
-            if m:
-                caps.append(m[1])
-    except OSError:
-        return {"log_read": False, "enemy_capitulations": None, "own_capitulated": None,
-                "wars_won": None}
-    enemies = set(start.get("enemies") or ()) | set(end.get("enemies") or ())
-    beaten = sorted({c for c in caps if c in enemies})
-    start_enemies = set(start.get("enemies") or ())
-    won = len(start_enemies & set(beaten))
-    return {"log_read": True, "enemy_capitulations": len(beaten), "capitulated_enemies": beaten,
-            "own_capitulated": int(tag.upper() in caps or bool(end.get("capitulated"))),
-            "wars_won": won}
+    * ``enemy_capitulations``: countries it fought that ended capitulated or gone (annexed);
+    * ``wars_won``: those of them it is no longer at war with, while it stands itself;
+    * ``own_capitulated``; ``own_casualties`` / ``enemy_casualties``: each war's highest reading
+      over the run, summed."""
+    fought = end.get("fought") or {}
+    beaten = sorted(t for t, how in fought.items() if how in ("capitulated", "gone"))
+    standing = not end.get("capitulated")
+    at_war = set(end.get("enemies") or ())
+    return {
+        "enemies_fought": sorted(wars.ever),
+        "capitulated_enemies": beaten,
+        "enemy_capitulations": len(beaten),
+        "wars_won": len([t for t in beaten if t not in at_war]) if standing else 0,
+        "own_capitulated": int(not standing),
+        "own_casualties": round(sum(a for a, _b in wars.casualties.values())),
+        "enemy_casualties": round(sum(b for _a, b in wars.casualties.values())),
+    }
 
 
 # --- the report -----------------------------------------------------------------------------------------
@@ -414,10 +526,6 @@ def read_results(runs_root: Path) -> list[dict]:
 def metric(row: dict, name: str) -> float | None:
     start, end = row.get("start") or {}, row.get("end") or {}
     if name in DELTA_METRICS:
-        if name in start and name in end:
-            return float(end[name]) - float(start[name])
-        return None
-    if name in ("own_casualties", "enemy_casualties"):
         if name in start and name in end:
             return float(end[name]) - float(start[name])
         return None
@@ -442,18 +550,19 @@ def stats(values: list[float]) -> Stats | None:
     return Stats(len(values), statistics.fmean(values), sd, min(values), max(values), list(values))
 
 
-#: Two-sided 95% t quantiles by degrees of freedom; 1.96 past the table.
+#: Two-sided 95% t quantiles by whole degrees of freedom.
 _T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262,
-        10: 2.228, 12: 2.179, 15: 2.131, 20: 2.086, 25: 2.060, 30: 2.042}
+        10: 2.228, 11: 2.201, 12: 2.179, 13: 2.160, 14: 2.145, 15: 2.131, 16: 2.120, 17: 2.110,
+        18: 2.101, 19: 2.093, 20: 2.086, 25: 2.060, 30: 2.042, 40: 2.021, 60: 2.000, 120: 1.980}
 
 
 def t95(df: float) -> float:
+    """The quantile for the whole df at or below ``df`` (a Welch df is fractional): rounding down
+    widens the interval, never narrows it."""
     if df < 1:
         return float("inf")
-    for k in sorted(_T95):
-        if df <= k:
-            return _T95[k]
-    return 1.96
+    below = [k for k in _T95 if k <= df]
+    return _T95[max(below)] if df < 200 else 1.96
 
 
 def difference(a: Stats, b: Stats) -> tuple[float, float, float] | None:
@@ -465,7 +574,7 @@ def difference(a: Stats, b: Stats) -> tuple[float, float, float] | None:
     d = a.mean - b.mean
     se = math.sqrt(va + vb)
     if se == 0:
-        return d, d, d
+        return None                        # no spread on either side: no interval to claim
     df = (va + vb) ** 2 / ((va ** 2) / (a.n - 1) + (vb ** 2) / (b.n - 1))
     h = t95(df) * se
     return d, d - h, d + h
@@ -495,7 +604,8 @@ def report(rows: list[dict]) -> str:
                 cells.append("-" if st is None else
                              f"{st.mean:+.1f}, sd {st.sd:.1f}, [{st.lo:+.0f}..{st.hi:+.0f}], n={st.n}")
             out.append(f"| {m} | " + " | ".join(cells) + " |")
-        out += ["", f"Difference from {BASE_ARM} (mean, Welch 95% interval; '-' with fewer than 2 runs):",
+        out += ["", f"Difference from {BASE_ARM} (mean, Welch 95% interval; '-' with under 2 runs a side "
+                "or no spread on either):",
                 "", "| metric | " + " | ".join(a for a in arms if a != BASE_ARM) + " |",
                 "|---|" + "---|" * len([a for a in arms if a != BASE_ARM])]
         for m in metrics:
