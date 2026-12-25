@@ -439,7 +439,9 @@ class Session:
 
     def check(self) -> list[str]:
         problems = self.check_disk()
-        if not (self.game_dir / GAME_EXE).exists():
+        from .plat import gamepaths
+
+        if not gamepaths.game_executable(self.game_dir).exists():
             problems.append(f"Hearts of Iron IV was not found in {self.game_dir}")
         if self.running():
             problems.append("Hearts of Iron IV is running: close it first")
