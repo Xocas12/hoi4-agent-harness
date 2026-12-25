@@ -149,7 +149,7 @@ Two things are outside that clause, and the rows show both:
   is then running at speed 1 so the mod can take those orders, one an hour. It stays at speed 1
   until they are in and is paused again without going back to its own speed in between; in
   rehearsal 9 it ran at full speed there, 413 ms at the median.
-- The hours a live look costs under the hold (`step: peek`, below).
+- The hours a live look costs under the hold (a peek: #545).
 
 `plan_start` and `decided` carry `hour`, the newest hour stamp in `game.log` once the log stands
 still, so the two can be compared: in rehearsal 9 their `date` came from the last tick and
