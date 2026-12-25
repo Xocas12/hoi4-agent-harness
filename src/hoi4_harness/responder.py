@@ -455,21 +455,26 @@ def _parse_answer(reply) -> dict | None:
 
 
 def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet", log=None,
-                            tag: str = ""):
+                            tag: str = "", role_models: dict | None = None, usage=None):
     """``factory(role, system_file, cwd, schema, mcp_config)`` -> a ClaudeSession. The models go
     by role, never by country: every responder's chat and speak-first turns run on ``chat_model``
-    and its plan jobs on ``plan_model``. ``tag`` names the session in its log lines ("GER chat")."""
+    and its plan jobs on ``plan_model``, unless ``role_models`` (role_models.py) names another
+    model for the role. ``tag`` names the session in its log lines ("GER chat"); ``usage`` (a
+    usage_ledger.Recorder) gets each answered turn's tokens, booked to the role."""
+    from . import role_models as RM
+    from .usage_ledger import session_hook
 
     def make(role: str, system_file: Path, cwd: Path, schema: dict, mcp_config: Path | None):
         from .agent.llm.claude_session import READ_TOOLS, ClaudeSession
 
-        chat = role in ("chat", "speak", "quick")
+        model = RM.resolve(role, plan_model, chat_model, role_models)
+        chat = role in ("chat", "speak", "quick", "fact_guard")
         # The quick session answers from its prompt alone: no file tools, no MCP, one turn, so it
         # opens in seconds and cannot wander off reading the folder. The chat roles answer
         # without extended thinking: haiku thought 10 to 20 s per call before a one-line reply,
         # and a chat turn makes a call per file it opens (#338).
-        quick = role in ("quick", "decide")
-        return ClaudeSession(chat_model if chat else plan_model, system_file, cwd,
+        quick = role in ("quick", "decide", "fact_guard")
+        return ClaudeSession(model, system_file, cwd,
                              tools=() if quick else READ_TOOLS,
                              # --json-schema answers through a tool call, a second turn: the quick
                              # session writes the JSON in its text instead (_parse_answer).
@@ -479,7 +484,9 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
                              mcp_config=None if quick else mcp_config,
                              effort="low" if chat else "medium", log=log,
                              label=f"{tag} {role}".strip(), thinking=not chat,
-                             interrupt_grace_s=CHAT_INTERRUPT_GRACE_S if chat else 3.0)
+                             interrupt_grace_s=CHAT_INTERRUPT_GRACE_S if chat else 3.0,
+                             role=RM.SESSION_ROLE.get(role, role),
+                             on_usage=session_hook(usage, model))
 
     return make
 
@@ -505,6 +512,26 @@ def _turn_measures(reply, prompt: str, rules_text: str, starts, session) -> dict
     if isinstance(starts, int) and isinstance(after, int):
         out["cold"] = after != starts
     return {k: v for k, v in out.items() if v is not None}
+
+
+def _review_only(job) -> bool:
+    """A job that only goal reviews woke: reviews, every reason a review's, no alert, nobody
+    waiting for an answer (#573). A war alert that picked up a due review stays a plan job."""
+    reasons = list(getattr(job, "reasons", ()) or ())
+    return (bool(getattr(job, "reviews", None)) and not getattr(job, "alerts", None)
+            and not getattr(job, "reply_to", None) and not getattr(job, "more", 0)
+            and all(str(r).startswith("the goal review you scheduled") for r in reasons))
+
+
+def _booked_as(session, role: str) -> dict:
+    """``usage_role=role`` for a session whose ``ask`` takes it (a test double may not)."""
+    import inspect
+
+    try:
+        params = inspect.signature(session.ask).parameters
+    except (TypeError, ValueError):
+        return {}
+    return {"usage_role": role} if "usage_role" in params else {}
 
 
 class _ReservedCredit:
@@ -542,7 +569,8 @@ class Responder:
                  clock: Callable[[], float] = time.time, perception=None, talk: str | None = None,
                  clock_hold=None, clock_tool=None, clock_peek=None,
                  front_command: Callable[[dict], object] | None = None,
-                 front_pair: bool = True, front_no_route: str | None = None):
+                 front_pair: bool = True, front_no_route: str | None = None,
+                 split_roles=()):
         self.tag = tag.upper()
         #: clock.ClockHold (#481): the game clock is held while a plan job decides, when the
         #: harness owns the clock and the command DLL is attached. None: the clock is never touched.
@@ -791,6 +819,16 @@ class Responder:
         # The fallback that keeps a reply to the person inside REPLY_BOUND_S (#338).
         self.quick_session = factory("quick", self._write_system("quick"), self.tree_dir,
                                      tools.SPEAK_SCHEMA, None)
+        # Roles with a model of their own (role_models.py): a goal review's plan job, and the
+        # resend of a line the fact guard held back. Without one they ride on the plan session
+        # and on the session that wrote the line, as before.
+        split = {str(r) for r in split_roles or ()}
+        self.review_session = (factory("goal_review", self._write_system("plan"), self.tree_dir,
+                                       tools.PLAN_SCHEMA, configs["plan"])
+                               if "goal_review" in split else None)
+        self.fact_guard_session = (factory("fact_guard", self._write_system("quick"), self.tree_dir,
+                                           tools.SPEAK_SCHEMA, None)
+                                   if "fact_guard" in split else None)
 
     # --- the system prompts ------------------------------------------------------------------
 
@@ -1660,7 +1698,8 @@ class Responder:
             # Built now, in this thread, from the perception thread's ledger (#371): a stalled tick
             # froze the INDEX for 40-60 game days on 12-18, and GER filled the gap from history.
             war = self.perception.war_text()
-            if war and role != "plan" and hasattr(self, "_fronts"):   # the plan brief has the report
+            # the plan brief has the report
+            if war and role not in ("plan", "goal_review") and hasattr(self, "_fronts"):
                 war = war_ledger.with_fronts(war, self._front_lines())
             shown.append(war)
         # The World news (world_news.py): every prompt kind, not only the speak turn's (rehearsal
@@ -1682,7 +1721,7 @@ class Responder:
         if world:
             shown.append(war)
         fronts = getattr(self, "fronts", None)
-        if fronts is not None and role == "plan" and fronts.book.standing():
+        if fronts is not None and role in ("plan", "goal_review") and fronts.book.standing():
             parts.append(fronts.listing())        # the intents in force (#530), so none is re-given
         if tree is not None:
             try:
@@ -1824,7 +1863,19 @@ class Responder:
 
     def _session_for(self, role: str):
         return {"chat": self.chat_session, "speak": self.speak_session,
-                "quick": self.quick_session}.get(role, self.plan_session)
+                "quick": self.quick_session,
+                "goal_review": getattr(self, "review_session", None) or self.plan_session,
+                }.get(role, self.plan_session)
+
+    def _sessions(self) -> list[tuple[str, object]]:
+        """Every model session of this responder, by role (the extra ones only when made)."""
+        out = [("chat", self.chat_session), ("plan", self.plan_session),
+               ("speak", self.speak_session), ("quick", self.quick_session)]
+        for role, attr in (("goal_review", "review_session"), ("fact_guard", "fact_guard_session")):
+            session = getattr(self, attr, None)
+            if session is not None:
+                out.append((role, session))
+        return out
 
     def _turn_lock(self, role: str):
         """The session's ``turn()`` (held across building the prompt and ``ask``, so the process
@@ -1854,14 +1905,14 @@ class Responder:
         self._tier_sid[role] = sid
         return sid
 
-    def _rules_after(self, used, reply) -> None:
+    def _rules_after(self, role: str, used, reply) -> None:
         """The plan in force as sent this turn: keyed on the process that answered, or sent whole
         next time (rules_diff.RulesDiff.after)."""
-        session = self.plan_session
+        session = self._session_for(role)
         alive = getattr(session, "alive", False) is True
         now = (id(session), getattr(session, "starts", 0)) if alive else None
         failed = bool(getattr(reply, "timed_out", False) or getattr(reply, "is_error", False))
-        self._rules_diff.after("plan", used, now, failed)
+        self._rules_diff.after(role, used, now, failed)
 
     def _late_refused_text(self) -> str:
         """What the background write of the launch files left out since the last plan prompt
@@ -3056,11 +3107,23 @@ class Responder:
                    and not r.reason.startswith("not sent:")]
         if not fixable:
             return
-        again = session.ask(
-            "These messages were not sent:\n- " + "\n- ".join(
-                f"to {r.to or '?'}: {r.reason}" for r in fixable)
-            + "\nReply with the JSON object again: the messages fixed, or [] to drop them.",
-            deadline_s=deadline())
+        guard = getattr(self, "fact_guard_session", None)
+        if guard is not None:
+            # The fact_guard role has a model of its own (role_models.py): that session never saw
+            # the turn, so the lines themselves go with the reasons.
+            again = guard.ask(
+                f"You play {self.tag}. These chat messages you wrote were not sent:\n- "
+                + "\n- ".join(f"to {r.to or '?'}: {getattr(r, 'text', '')!r} ({r.reason})"
+                               for r in fixable)
+                + "\nReply with a JSON object {\"messages\": [{\"to\": ..., \"text\": ...}]}: "
+                  "the messages fixed, or [] to drop them.",
+                deadline_s=deadline())
+        else:
+            again = session.ask(
+                "These messages were not sent:\n- " + "\n- ".join(
+                    f"to {r.to or '?'}: {r.reason}" for r in fixable)
+                + "\nReply with the JSON object again: the messages fixed, or [] to drop them.",
+                deadline_s=deadline(), **_booked_as(session, "fact_guard"))
         fixed = _parse_answer(again)
         if fixed:
             messages = fixed.get("messages")
@@ -3186,6 +3249,9 @@ class Responder:
 
     def _plan_job(self, job: Job) -> TurnResult:
         result = TurnResult()
+        # A job only goal reviews woke goes to the goal_review session when that role has a model
+        # of its own (role_models.py); its tree marks and tier A diffs are keyed to that session.
+        role = ("goal_review" if self.review_session is not None and _review_only(job) else "plan")
         with self._wake_lock:
             held, self.held_back = list(self.held_back), []
         if held:
@@ -3218,11 +3284,11 @@ class Responder:
         try:
             # Tier A is cut for the process that answers: a month change between building it and
             # ask would otherwise start a fresh process and hand it only the diff.
-            with self._turn_lock("plan"):
-                tree = self._tree_text("plan")
-                rules_sid = self._session_id("plan")
-                rules_text = self._rules_diff.push("plan", rules, rules_sid)
-                starts = getattr(self.plan_session, "starts", None)
+            with self._turn_lock(role):
+                tree = self._tree_text(role)
+                rules_sid = self._session_id(role)
+                rules_text = self._rules_diff.push(role, rules, rules_sid)
+                starts = getattr(self._session_for(role), "starts", None)
                 prompt = (head.replace(_RULES_MARK, rules_text, 1) + ("\n\n" + tree if tree else "")
                           + ("\n\n" + self._review_text(job.reviews) if job.reviews else "")
                           + "\n\nRead what you need, check and stage your rules, and reply with the "
@@ -3233,16 +3299,16 @@ class Responder:
                              if self.person and "person" not in job.reply_to else
                              "; a line to the person only answers what they asked for this turn."
                              if self.person else "."))
-                reply = self.plan_session.ask(prompt, images, deadline_s=self.plan_deadline_s)
+                reply = self._session_for(role).ask(prompt, images, deadline_s=self.plan_deadline_s)
         except BaseException:
-            self._tier_after("plan", None, failed=True)
-            self._rules_diff.forget("plan")
+            self._tier_after(role, None, failed=True)
+            self._rules_diff.forget(role)
             raise
-        self._tier_after("plan", reply)
-        self._rules_after(rules_sid, reply)
+        self._tier_after(role, reply)
+        self._rules_after(role, rules_sid, reply)
         self.mark("decided", timed_out=bool(getattr(reply, "timed_out", False)),
                   error=bool(getattr(reply, "is_error", False)), seconds=getattr(reply, "elapsed_s", None),
-                  **_turn_measures(reply, prompt, rules_text, starts, self.plan_session))
+                  **_turn_measures(reply, prompt, rules_text, starts, self._session_for(role)))
         self.turns.append({"role": "plan", "prompt": prompt, "reasons": list(job.reasons),
                            "timed_out": getattr(reply, "timed_out", False)})
         if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
@@ -3269,7 +3335,7 @@ class Responder:
                 self.plan = {**self.plan, "summary": str(answer["summary"])}
         self._take_goals(answer, job)
         self.plan_host.reset()
-        self._mark_read("plan")
+        self._mark_read(role)
         # The plan job may speak first too (#323): through the initiative's budget, except a
         # line to whoever asked for the job. Its lines are the country's own (reply_ids={}):
         # none of them is ever taken for the answer the person is owed (#363).
@@ -3277,7 +3343,7 @@ class Responder:
         messages = self._plan_lines_fresh(messages, job, job_date)
         # What the job's prompt showed backs its lines, as a speak turn's does (rehearsal 6: its
         # lines skipped the fact check).
-        facts = self._facts.get("plan")
+        facts = self._facts.get(role)
         if facts is not None:
             facts = "\n".join([facts, *(str(r) for r in job.reasons),
                                *(a.line() for a in job.alerts[:20])])
@@ -3777,8 +3843,7 @@ class Responder:
             if self.news.month and self.news.month != self.month:
                 self.month = self.news.month
                 label = f"{self.month[0]}-{self.month[1]:02d}"
-                for role, session in (("chat", self.chat_session), ("plan", self.plan_session),
-                                      ("speak", self.speak_session), ("quick", self.quick_session)):
+                for role, session in self._sessions():
                     if not self._may_rebuild(role):
                         continue
                     try:
@@ -4047,7 +4112,7 @@ class Responder:
             self.delivery.close()
         except Exception:  # noqa: BLE001
             pass
-        for session in (self.chat_session, self.plan_session, self.speak_session, self.quick_session):
+        for _role, session in self._sessions():
             try:
                 session.close()
             except Exception:  # noqa: BLE001

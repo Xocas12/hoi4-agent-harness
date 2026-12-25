@@ -77,3 +77,74 @@ and political power, and says so in a `note:` line; keep the output. No `confirm
 check the save is of the paused moment (the script prints its age) and that the two reads of the
 pause check did not race a day tick. A scan longer than ten minutes: the PC is loaded; run it again
 with the other sessions idle.
+
+### The first start with no input: `--continue-save` and `clock resume` (#586)
+
+The live clause of #586, and the first time either command runs against a game (both are tested
+offline only). It is how every session of this rehearsal starts, so it is done once, at the start
+of the first one, and its log is quoted on #586. Nobody and nothing clicks or types: no helper
+script, no computer-use tool, no person at the menus for this check (docs/no-input.md).
+
+1. **Launch.** In the rig, with the save chosen for the session in its `save games`:
+
+   ```
+   hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll ^
+       --user-dir C:/dev/hoi4-rehearse/user --hook-docs --continue-save <SAVE>
+   ```
+
+   Pass: the session folder has `continue_game.json.before`, `pids.json` names the new hoi4.exe,
+   and the game reaches the map on `<SAVE>`'s date with no input (game.log shows the save loaded;
+   expect about 80 s, as on 12-17). Fail: it stops at the main menu or on a question (checksum,
+   another playset). Then the person loads the save, the failure and the screen it stopped on go
+   on #586, and the session carries on from there.
+2. **Resume.** The game opens paused. From a second shell:
+
+   ```
+   hoi4-harness clock state --run <session folder>
+   hoi4-harness clock resume --run <session folder>
+   hoi4-harness clock state --run <session folder>
+   ```
+
+   Pass: the first `state` says paused, `resume` prints `resumed`, and the second `state` shows
+   the game running, with the date in game.log moving within a minute. Fail: an error, or a date
+   that does not move.
+3. **Refusal.** Optional, one line: `hoi4-harness clock pause --run <a session started with --me
+   and no --clock harness>` is refused because a person owns that clock.
+4. **Record.** Quote the session log lines of steps 1 and 2 (the launch command line with
+   `-continuelastsave`, the load, `resumed`, the two `state` lines) on #586. That closes its last
+   clause.
+
+## Shorter plan cycles (#595)
+
+Offline baseline (rehearsal 9, `python -m hoi4_harness.cycle_report
+C:/dev/hoi4-rehearse/rehearsal9/scored/run/ger/timeline.jsonl --chat-out .../chat.out`): 233 cycles;
+model median 17.7 s (71% of cycle time); apply median 16.8 s on the 124 turns that changed the plan;
+34.8 new model processes per 100 cycles (median 33.0 s on a new process, 10.7 s warm).
+
+1. **The report runs on this run.** After the session:
+   `python -m hoi4_harness.cycle_report <session>/ger/timeline.jsonl`.
+   Pass: it prints the build/model/apply/total lines, the model time by tool calls, round trips per
+   turn, and the new-process line, with no `--chat-out` (the `decided` marks carry `tools`,
+   `turns`, `cold`, `prompt_chars`). Fail: any of those lines missing.
+2. **Apply is off the turn.** Same report. Pass: `apply, turns that changed the plan` median under
+   2 s (rehearsal 9: 16.8 s). Fail: 2 s or more. Then check the next-launch files were still
+   written: `<session>/ger/baked_plan.json` has every rule id that `plan` shows at the end, and
+   the session log has no `plan files not written` line and no `still being written at close`.
+3. **Fewer new processes.** Same report. Pass: `new processes per 100 cycles` under 34.8, and
+   `prompt characters` median lower than the first planning prompt's. Record both numbers on #595
+   whatever they are: this is the measured effect of sending the plan in force as a diff.
+4. **The diff reaches the model as meant.** In chat.out or the session transcript, find two plan
+   prompts in a row to the same process (no `claude session started (GER plan` between them).
+   Pass: the second says `Your plan in force: as in your last planning prompt` and lists only
+   rules added or changed (or none); the first prompt after a `claude session started` line has
+   the whole `Your plan in force: [` list. Fail: a diff right after a new process.
+5. **A compile refusal still reaches the model.** Only if one happens: grep chat.out for
+   `Left out of the plan files for the next launch`. Pass: it appears in the plan prompt after the
+   turn that caused it, once.
+6. **game_clock is offered.** Pass: `<session>/ger/system_GER_plan.md` contains `game_clock pauses the game or sets its speed` when the session
+   ran with `--clock harness --command-dll`, and not when a person owns the clock. Record whether
+   the model called it (`tool game_clock:` in chat.out) and what it asked for; the harness does
+   not suggest when to.
+7. **drop_rule with ids.** If the model drops several rules in one call, chat.out shows one
+   `tool drop_rule:` line followed by one result line per id. Record the count of drop_rule calls
+   per plan turn against rehearsal 9's 66 in 233 turns.

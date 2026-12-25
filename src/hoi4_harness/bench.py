@@ -6,8 +6,9 @@ better or worse than the game's AI left alone. This answers that, one scenario a
 
 1. the scenario's save is copied into the save folder as ``BENCH_<key>.hoi4`` with a fresh
    timestamp, so it is the top of the game's Load list;
-2. the game is (re)started and that save loaded (``GameRestarter.load``: the same menu walk the
-   memory guard uses);
+2. the game is (re)started and that save loaded. That was ``GameRestarter.load``, a menu walk by
+   click, deleted in #586 (an agent does not click, docs/no-input.md): ``hoi4-harness bench`` now
+   runs only ``--report``, and ``run_one`` takes its ``load_game`` from the caller;
 3. a campaign runs for the scenario's months, under the arm's profile: ``model`` is the base
    profile as it is, ``ai`` the same with ``planner_enabled = false`` (the game's AI runs the
    country through ``human_ai``, the harness never wakes a model);

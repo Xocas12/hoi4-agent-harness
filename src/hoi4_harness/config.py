@@ -150,6 +150,40 @@ class BudgetConfig:
         )
 
 
+#: Settings deleted in #586 with the menu walks they drove (an agent does not click, #568). A
+#: profile that still names one is refused with this sentence, not "unknown key", so the reader
+#: learns what replaced it.
+_NO_INPUT_HINT = ("an agent does not click (#568), so the harness no longer walks the menus, the "
+                  "lobby or the restart, or brings a window to the front. Load a save with "
+                  "`play-ai --continue-save [SAVE]`, or do the step yourself; see docs/no-input.md")
+RETIRED_KEYS: dict[str, str] = {
+    **{key: "the lobby step (rule, Historical AI Focuses, START) is the person's" for key in (
+        "campaign_lobby_rule", "campaign_lobby_points", "campaign_lobby_scan",
+        "campaign_lobby_calibrate", "campaign_lobby_dump")},
+    **{key: "the walk from the main menu to the lobby is the person's" for key in (
+        "campaign_new_game", "campaign_new_game_label")},
+    **{key: "nothing takes the focus" for key in (
+        "campaign_take_focus", "campaign_take_focus_idle_seconds")},
+    **{key: "the automatic restart (relaunch, then the load walk by click) is gone" for key in (
+        "campaign_restart_max", "campaign_restart_save_wait_seconds",
+        "campaign_restart_window_wait_seconds", "campaign_restart_menu_settle_seconds",
+        "campaign_restart_load_wait_seconds", "campaign_restart_focus_wait_seconds")},
+}
+
+
+class RetiredConfigKey(KeyError):
+    """A profile names a setting deleted in #586. A KeyError, as an unknown key is, so callers
+    that catch one catch both; ``str()`` is the sentence, not its repr."""
+
+    def __init__(self, key: str):
+        self.key = key
+        super().__init__(f"configuration key {key!r} was removed in #586: {RETIRED_KEYS[key]}; "
+                         + _NO_INPUT_HINT)
+
+    def __str__(self) -> str:
+        return self.args[0]
+
+
 @dataclass
 class HarnessConfig:
     adapter: str = "mock"
@@ -379,16 +413,9 @@ class HarnessConfig:
     #: How long the focus guard waits for the game to come back to the front, in all,
     #: before it gives up and stops the run.
     campaign_focus_wait_minutes: float = 360.0
-    #: Opt in to bringing the game window to the front when it is not there (Windows
-    #: ``SetForegroundWindow``). Off by default: the harness waits and never takes the
-    #: keyboard from whatever the person is doing.
-    campaign_take_focus: bool = False
     #: Sovereign mode (#307, auto_fronts.py): each turn at war the harness gives every army with
     #: divisions and no front a front against a bordering enemy, before the model is asked.
     sovereign_auto_fronts: bool = False
-    #: ...and only once the keyboard and mouse have been idle this long, so it never pulls
-    #: the game over a window someone is using (a relaunch left VS Code in front, 2026-11-22).
-    campaign_take_focus_idle_seconds: float = 120.0
     #: The game's process name, for the death check (empty: no check).
     campaign_game_process: str = "hoi4.exe"
     #: What an exhausted budget does: ``stop`` (leave the game paused, resumable) or
@@ -398,25 +425,11 @@ class HarnessConfig:
     #: run before crashed in 1944 at the same point). Past this many GB of the game's private
     #: memory, a recovery save is taken at the next turn and then ``campaign_on_memory``
     #: applies: ``stop`` (a clean, resumable stop: restart the game, load the save, --resume)
-    #: or ``warn`` (a log line each turn). 0 turns the check off.
+    #: or ``warn`` (a log line each turn). 0 turns the check off. ``restart`` (#157) relaunched
+    #: the game and loaded the save by click; it was deleted in #586 and now fails the campaign
+    #: check and stops as ``stop`` does.
     campaign_memory_limit_gb: float = 48.0
     campaign_on_memory: str = "stop"
-    #: ``campaign_on_memory = "restart"`` (issue #157; off unless chosen): past the limit the run
-    #: takes the recovery save, waits for it to be complete, kills the game it knows, relaunches
-    #: it with -debug_mode outside its own process tree, loads the newest save by the menu and
-    #: carries on in the same process (campaign/restart.py). At most this many restarts in a run;
-    #: after that the guard stops the run as ``stop`` does.
-    campaign_restart_max: int = 10
-    #: Seconds to wait for the recovery save to be complete on disk.
-    campaign_restart_save_wait_seconds: float = 300.0
-    #: Seconds to wait for the relaunched game's window.
-    campaign_restart_window_wait_seconds: float = 300.0
-    #: Seconds the main menu gets to draw after its window exists.
-    campaign_restart_menu_settle_seconds: float = 20.0
-    #: Seconds to wait for the loaded save (game.log goes quiet) before START.
-    campaign_restart_load_wait_seconds: float = 900.0
-    #: Seconds to get the game window in front before a menu click, in all.
-    campaign_restart_focus_wait_seconds: float = 360.0
     #: Stop, with a reason, at the next turn boundary once the PLAYER's own country
     #: capitulates. Off (the default): play on in exile. A capitulated country lives on in
     #: HOI4 (government in exile, whatever states it still holds), so the run wakes the
@@ -472,31 +485,9 @@ class HarnessConfig:
     #: Before the start, show the model the paths open to its country (the AI behaviour game
     #: rule's options and a focus tree summary), ask it once to choose one with a reason, record
     #: it in the run state and build the guidance around it (#160). The choice is kept across
-    #: ``--resume``. Costs one model call.
+    #: ``--resume``. Costs one model call. The rule itself is set in the lobby by the person; the
+    #: log says which one (the harness does not click, docs/no-input.md).
     campaign_choose_path: bool = False
-    #: With ``campaign_choose_path``: click the choice into the new-game lobby (Custom Game
-    #: Rules, Historical AI Focuses off, Start) before the campaign begins. Sends real mouse
-    #: clicks and needs ``campaign_lobby_points`` (docs/campaign.md); off, the choice only
-    #: steers the guidance and the log says which rule to set by hand.
-    campaign_lobby_rule: bool = False
-    #: Screen points for the lobby steps nobody has recorded yet (campaign/lobby.py):
-    #: ``{"rule_row": [x, y], "option:FASCIST": [x, y], "rules_close": [x, y]}``.
-    campaign_lobby_points: dict = field(default_factory=dict)
-    #: With ``campaign_lobby_rule``: find the rule row and the option by reading the Custom Game
-    #: Rules window (OCR) instead of fixed points: collapse every section, expand the AI
-    #: behaviour one, scroll to the row, choose (campaign/lobby_scan.py). Needs Windows OCR.
-    campaign_lobby_scan: bool = False
-    #: With ``campaign_lobby_scan``: read the open window once, log every line with its box and
-    #: what the scan recognised, click nothing, and stop the start. Open Custom Game Rules by
-    #: hand first. ``campaign_lobby_dump`` names a JSON file the lines are also written to.
-    campaign_lobby_calibrate: bool = False
-    campaign_lobby_dump: str = ""
-    #: Before the lobby step, walk from the main menu to the lobby with the country selected
-    #: (campaign/new_game.py, OCR): Single Player, New Game, Select Scenario, the country,
-    #: Select Country. Already at the lobby: nothing is clicked. Majors only by name;
-    #: ``campaign_new_game_label`` gives the name the Select Country screen shows otherwise.
-    campaign_new_game: bool = False
-    campaign_new_game_label: str = ""
     #: A briefing agent (#165, docs/briefing.md): before the first turn a separately configured
     #: model reads a dossier of the world and the country and writes an orientation (the
     #: situation and the viable paths, no plan), saved in the run dir, shown to the person and
@@ -761,6 +752,8 @@ class HarnessConfig:
                 setattr(self, key, [Path(v) for v in value])
             elif hasattr(self, key):
                 setattr(self, key, value)
+            elif key in RETIRED_KEYS:
+                raise RetiredConfigKey(key)
             else:
                 raise KeyError(f"Unknown configuration key {key!r}")
         return self

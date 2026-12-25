@@ -136,11 +136,10 @@ def path_rule_lines(choice: dict, found: str | None) -> list[str]:
 
 
 def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, log: CampaignLog,
-                 clicker=None, pause: Callable[[float], None] = time.sleep,
                  briefing: str | None = None, resume: bool = False) -> None:
-    """#160: before the start, show the model its country's paths, record its choice, set the
-    rule in the lobby (when asked) and add the choice to the guidance. Asked once per run:
-    a resumed run keeps the recorded choice."""
+    """#160: before the start, show the model its country's paths, record its choice and add it
+    to the guidance. Asked once per run: a resumed run keeps the recorded choice. The rule is
+    set in the lobby by the person: the harness does not click (#568, #586; docs/no-input.md)."""
     from .. import pathchoice
     from ..agent.llm import build_llm
 
@@ -148,21 +147,15 @@ def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, lo
         return
     state = load_state(run_dir)
     recorded = state.get("path_choice")
-    menu_rule = None
     if recorded:
         choice = pathchoice.PathChoice(**recorded)
         log.line(f"path already chosen by an earlier run, kept: {choice.option} ({choice.reason})")
-        # Live 11-29: the first start chose the path, then its lobby step failed (the game was
-        # not at the lobby yet). The second start kept the choice and skipped the lobby, so
-        # nothing would have set the rule or pressed START. A fresh start (not --resume) whose
-        # lobby never completed runs it again.
-        if (not resume and choice.rule is not None and config.campaign_lobby_rule
-                and not state.get("lobby_set")):
-            tag = (config.country or "").upper()
-            if config.campaign_lobby_scan and env.index is not None and tag:
-                menu_rule = pathchoice.build_menu(env.index, tag).rule
-            log.line("the lobby step of the earlier start did not complete: running it again")
-            _run_lobby(config, menu_rule, choice, clicker, log, pause, run_dir)
+        if choice.rule is not None and not resume:
+            # A fresh start on a kept choice (the first start failed before the game ran): the
+            # person still sets the rule, so say which again.
+            log.line(f"the rule is not set for you (the harness does not click): set "
+                     f"{choice.rule}={choice.option} and Historical AI Focuses off in the lobby "
+                     "before the game starts")
     else:
         tag = (config.country or "").upper()
         if env.index is None or not tag:
@@ -175,7 +168,6 @@ def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, lo
             return
         menu = pathchoice.build_menu(env.index, tag)
         choice = pathchoice.choose_path(client, menu, briefing=briefing)
-        menu_rule = menu.rule
         save_state(run_dir, path_choice=choice.to_dict(), path_menu_branches=len(menu.branches))
         if choice.source == "default":
             log.line(f"WARNING: {choice.reason}")
@@ -184,86 +176,11 @@ def _choose_path(config: HarnessConfig, planner, env: HOI4Env, run_dir: Path, lo
         if choice.rule is None:
             log.line(f"no AI behaviour rule for {tag} in this playset: the choice steers the "
                      "guidance only; no lobby step")
-        elif config.campaign_lobby_rule:
-            _run_lobby(config, menu_rule, choice, clicker, log, pause, run_dir)
         else:
-            log.line(f"the rule is NOT set in the lobby (campaign_lobby_rule is off): set "
-                     f"{choice.rule}={choice.option} and Historical AI Focuses off by hand "
+            log.line(f"the rule is not set for you (the harness does not click): set "
+                     f"{choice.rule}={choice.option} and Historical AI Focuses off in the lobby "
                      "before the game starts")
     config.objective = config.objective.rstrip() + _PARA + pathchoice.guidance_text(choice)
-
-
-def _run_lobby(config, menu_rule, choice, clicker, log: CampaignLog, pause, run_dir: Path) -> None:
-    """Set the chosen rule in the lobby and press START; record it so a later start does not
-    run it twice."""
-    from . import lobby
-
-    try:
-        if config.campaign_new_game:
-            clicker = clicker or _lobby_clicker(config)
-            _walk_to_lobby(config, clicker, log, pause)
-        if config.campaign_lobby_scan:
-            _scan_lobby(config, menu_rule, choice, clicker, log, pause)
-        else:
-            steps = lobby.steps_for(choice.rule, choice.option, config.campaign_lobby_points)
-            lobby.run_steps(steps, clicker or _lobby_clicker(config), log.line, pause=pause)
-    except lobby.LobbyError as exc:
-        log.line(f"cannot start: the lobby step failed: {exc}")
-        raise CampaignStartError(f"the lobby step failed: {exc}") from exc
-    save_state(run_dir, lobby_set=True)
-    log.line(f"lobby: {choice.rule}={choice.option} and Historical AI Focuses off set "
-             "(see the lines above for what was clicked); the first save is read back "
-             "to confirm")
-
-
-def _walk_to_lobby(config, clicker, log: CampaignLog, pause, ocr=None, window_rect=None) -> None:
-    """campaign/new_game.py: from the main menu to the lobby with the country selected."""
-    from .new_game import NewGameWalker
-
-    if ocr is None:
-        from ..adapters.ocr import WindowsOcr
-
-        ocr = WindowsOcr()
-    if window_rect is None:
-        from ..adapters.window import client_rect as window_rect
-    NewGameWalker(ocr, clicker, window_rect, log.line, tag=config.country or "",
-                  label=config.campaign_new_game_label or None, pause=pause).run()
-
-
-def _lobby_clicker(config):
-    """There is no real lobby clicker (no_input.py): the lobby step is the person's. Tests and
-    the fake game pass their own ``lobby_clicker`` and never get here."""
-    from ..no_input import RULE
-    from . import lobby
-
-    raise lobby.LobbyError(
-        f"the lobby is not clicked for you any more: {RULE}. Set the rule and Historical AI "
-        "Focuses in the lobby yourself and press START, then start the campaign without "
-        "--lobby-rule, --lobby-scan or --new-game")
-
-
-def _scan_lobby(config, rule, choice, clicker, log: CampaignLog, pause) -> None:
-    """The lobby by reading the window (campaign/lobby_scan.py): Custom Game Rules, the scan,
-    the Historical box, START. In calibration only the read-only report runs, then the start
-    is ended on purpose."""
-    from ..adapters.ocr import WindowsOcr
-    from ..adapters.window import client_rect
-    from . import lobby, lobby_scan
-
-    clicker = clicker or _lobby_clicker(config)
-    scanner = lobby_scan.RuleScanner(
-        WindowsOcr(), clicker, client_rect, log.line,
-        layout=lobby_scan.layout_from(config.campaign_lobby_points), pause=pause,
-        calibrate=config.campaign_lobby_calibrate, dump=config.campaign_lobby_dump or None)
-    labels = [rule.title, rule.token] if rule else [choice.rule]
-    opt = rule.option(choice.option) if rule else None
-    wanted = [opt.text, opt.name] if opt else [choice.option]
-    lobby_scan.run_scan_path(scanner, lobby.steps_for(choice.rule, choice.option,
-                                                      config.campaign_lobby_points, scan=True),
-                             labels, wanted, clicker, log.line, pause)
-    if config.campaign_lobby_calibrate:
-        raise CampaignStartError("lobby calibration done: the window was read and logged, "
-                                 "nothing was clicked and the campaign did not start")
 
 
 def _start_briefing(config, planner, briefer, env, run_dir: Path, log: CampaignLog, resume: bool,
@@ -325,14 +242,10 @@ class CampaignSupervisor(Supervisor):
         self.support = None
         self._rule_misses = 0
         self._path_misses = 0
-        #: The automatic restart (campaign/restart.py), when ``campaign_on_memory = "restart"``
-        #: and the run is live; None otherwise. ``resume_game`` marks the country and sets
-        #: ``human_ai`` again once the game is back.
-        self.restarter = None
+        #: Marks the country and sets ``human_ai`` again once the game is back (a country
+        #: switch). The automatic restart that also used it was deleted in #586.
         self.resume_game: Callable[[], None] = self._resume_game
-        self.restarts = 0                 # automatic restarts made by this process
         self.sleep: Callable[[float], None] = time.sleep
-        self.wall: Callable[[], float] = time.time
         #: The person's guidance (``hoi4-harness guide``): the board the brief reads from.
         self._logged_guidance: set[int] = set(load_state(run_dir).get("guidance_seen") or [])
         self.guidance = GuidanceBoard(run_dir, load_state(run_dir).get("guidance_seen"))
@@ -722,9 +635,6 @@ class CampaignSupervisor(Supervisor):
             from .watch import process_private_gb
             read = process_private_gb
         used = read(self.config.campaign_game_process or "hoi4.exe")
-        restarting = self.config.campaign_on_memory == "restart" and self.restarter is not None
-        if restarting:
-            self.restarter.remember_pid()          # the pid this run knows, while one game runs
         if used is None or used < limit:
             return None
         self.log.line(f"HOI4 holds {used:.0f} GB of private memory (limit {limit:g} GB): it "
@@ -732,50 +642,15 @@ class CampaignSupervisor(Supervisor):
         if self.config.campaign_on_memory not in ("stop", "restart"):
             return None
         self.last_save = None                     # a save now, not in N months
-        asked_at = self.wall()
-        saves_before = self.saves_taken
         self._recovery_save(state)
-        if restarting and self.restarts < self.config.campaign_restart_max:
-            if self.saves_taken == saves_before:
-                return (f"HOI4 holds {used:.0f} GB of private memory and the recovery save could "
-                        "not be asked for, so the game was not restarted. Restart it by hand "
-                        "and run the same command with --resume")
-            return self._restart_game(state, asked_at)
         if self.config.campaign_on_memory == "restart":
-            why = ("no live game to restart (a fake game, or no input driver)"
-                   if self.restarter is None else
-                   f"{self.restarts} automatic restarts already made (campaign_restart_max)")
-            self.log.line(f"restart not done: {why}; stopping as campaign_on_memory = stop would")
+            # #586: the restart relaunched the game and loaded the save by click; it is gone.
+            self.log.line("restart not done: the harness does not relaunch and load the game by "
+                          "click (docs/no-input.md); stopping as campaign_on_memory = stop would")
         return (f"HOI4 holds {used:.0f} GB of private memory (limit {limit:g} GB). A recovery "
                 f"save was asked for at {state.date}. Restart the game with -debug_mode, load "
                 "that save, and run the same command with --resume: the run marks the country, "
                 "turns human_ai on and carries on")
-
-    def _restart_game(self, state: GameState, asked_at: float) -> str | None:
-        """The game restarts itself (campaign/restart.py), then the country is marked and
-        ``human_ai`` turned on again in this process. None: carry on; a string: stop, resumably."""
-        from .restart import RestartFailed
-
-        self.log.line(f"restarting the game at {state.date} (campaign_on_memory = restart)")
-        try:
-            result = self.restarter.restart(asked_at)
-        except RestartFailed as exc:
-            self.log.line(f"restart failed: {exc}")
-            return str(exc)
-        self.restarts += 1
-        save_state(self.run_dir, game_restarts=self.restarts)
-        self.log.line(f"game restarted from {result.save.name}; marking the country and "
-                      "handing it to the AI again")
-        try:
-            self.resume_game()
-        except (CampaignStartError, GameLost, RuntimeError) as exc:
-            self.log.line(f"after the restart the run could not continue: {exc}")
-            return (f"the game was restarted and {result.save.name} is loading, but the run could "
-                    f"not pick it up: {exc}. Run the same command with --resume")
-        if self.watchdog is not None:
-            self.watchdog.reset()
-        self.log.line(f"restart #{self.restarts} done; the campaign goes on")
-        return None
 
     def _resume_game(self) -> None:
         begin(self.env, self.config, self.log, sleep=self.sleep, run_dir=self.run_dir)
@@ -1271,7 +1146,6 @@ def run_campaign(
     env: HOI4Env | None = None,
     until: str | None = None,
     profile: str | Path | None = None,
-    lobby_clicker=None,
     briefer: LLMClient | None = None,
     briefing_opener=None,
 ) -> tuple[RunReport, dict]:
@@ -1292,13 +1166,13 @@ def run_campaign(
     # A sleeping or locked PC types into nothing: hold it awake for the whole run (a no-op
     # for a dry run or the fake game), and let go however the run ends.
     with keep_awake_for(config, log.line):
-        return _run(config, planner, resume, env, until, run_dir, log, lobby_clicker,
-                    briefer, briefing_opener)
+        return _run(config, planner, resume, env, until, run_dir, log, briefer,
+                    briefing_opener)
 
 
 def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HOI4Env | None,
          until: str | None, run_dir: Path, log: CampaignLog,
-         lobby_clicker=None, briefer: LLMClient | None = None,
+         briefer: LLMClient | None = None,
          briefing_opener=None) -> tuple[RunReport, dict]:
     from ..agent.llm import build_llm
     from ..cli import _env_from_config
@@ -1348,8 +1222,8 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
              f"cap {cap}, model {config.planner.model}")
     brief_run, first = _start_briefing(config, planner, briefer, env, run_dir, log, resume,
                                        briefing_opener)
-    _choose_path(config, planner, env, run_dir, log, clicker=lobby_clicker, pause=sleep,
-                 briefing=first[0] if first else None, resume=resume)
+    _choose_path(config, planner, env, run_dir, log, briefing=first[0] if first else None,
+                 resume=resume)
     try:
         begin(env, config, log, sleep=sleep, run_dir=run_dir)
     except (CampaignStartError, GameLost) as exc:
@@ -1364,14 +1238,8 @@ def _run(config: HarnessConfig, planner: LLMClient | None, resume: bool, env: HO
     supervisor.briefing = brief_run
     supervisor.sleep = sleep
     if config.campaign_on_memory == "restart":
-        from .restart import build_for_run
-
-        supervisor.restarter = build_for_run(
-            config, adapter, log.line, lambda: load_state(run_dir),
-            lambda **kw: save_state(run_dir, **kw), _save_dir(config))
-        if supervisor.restarter is None:
-            log.line("campaign_on_memory = restart, but the harness no longer clicks through the "
-                     "menus (an agent does not click): the guard will stop the run as `stop` does")
+        log.line("campaign_on_memory = restart, but the harness no longer clicks through the "
+                 "menus (an agent does not click): the guard will stop the run as `stop` does")
     loop = AgentLoop(
         env=env,
         planner=planner if planner is not None

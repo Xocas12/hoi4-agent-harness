@@ -280,7 +280,8 @@ def test_528_the_dll_decodes_both_recipes_and_appends_through_the_arrays_allocat
         "#define LLMB_OPERATOR_NEW_RVA 0x1000u\nstatic const unsigned char LLMB_OPERATOR_NEW_SIG[] = {0};\n"
         "#define LLMB_LOCAL_USER_RVA 0x1000u\nstatic const unsigned char LLMB_LOCAL_USER_SIG[] = {0};\n"
         "#define LLMB_GAME_GLOBAL_RVA 0x1000u\n#define LLMB_SINK_SINGLETON_RVA 0x1000u\n"
-        "#define LLMB_SINK_VTABLE_OFFSET 0x88u\n#define LLMB_VALID_VTABLE_OFFSET 0x48u\n", encoding="utf-8")
+        "#define LLMB_SINK_VTABLE_OFFSET 0x88u\n#define LLMB_VALID_VTABLE_OFFSET 0x48u\n"
+        "#define LLMB_INGAME_IDLER_VTABLE_RVA 0x1000u\n", encoding="utf-8")
     v2 = cmdchannel.recipe_for("CStrategicRedeploymentCommand", allow_static=True, **UNIT, province=2493)
     v3 = cmdchannel.recipe_for("CMoveCommand", allow_static=True, **UNIT, province=2493)
     fac = _group_recipe(**BUILDS["COrderGroupCommand"])
