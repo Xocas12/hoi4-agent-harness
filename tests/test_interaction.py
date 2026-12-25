@@ -68,15 +68,15 @@ def _do(channel, name, **arguments):
 
 # --- the vocabulary ------------------------------------------------------------------------
 
-NEW = {"change_law", "fire_advisor", "steer_navy", "steer_air", "set_occupation_law",
+NEW = {"change_law", "fire_advisor", "steer_navy", "set_occupation_law",
        "diplomacy_act", "steer_production", "steer_intelligence", "steer_research"}
 
 
 def test_the_new_actions_are_in_the_catalog_the_console_and_the_control_map():
     assert NEW <= set(catalog.names()) and NEW <= CONSOLE_ACTIONS
     assert {"change_law", "set_occupation_law", "diplomacy_act"} <= DOMAIN_ACTIONS["politics"]
-    assert {"steer_production", "steer_intelligence", "steer_research", "steer_navy",
-            "steer_air"} <= STEER_ACTIONS
+    assert {"steer_production", "steer_intelligence", "steer_research",
+            "steer_navy"} <= STEER_ACTIONS
 
 
 def test_the_directives_cover_diplomacy_and_intelligence_the_ai_carries_out_itself():
@@ -321,19 +321,14 @@ def test_intelligence_and_research_steers_and_the_brief_lists_what_stands(tmp_pa
     assert "branch_crypto" not in line
 
 
-def test_navy_and_air_steers_name_a_region_or_a_country(tmp_path):
+def test_navy_steers_name_a_region_or_a_country(tmp_path):
     game, channel, _ = _rig(tmp_path)
     assert _do(channel, "steer_navy", kind="dominance", id="81", level="more").ok
     assert _do(channel, "steer_navy", kind="raiding", id="GER", level="much_more").ok
-    assert _do(channel, "steer_air", region="3", level="more").ok
-    assert game.flags >= {"llmb_steer_navy_dominance_81_more", "llmb_steer_navy_raiding_GER_much_more",
-                          "llmb_steer_air_importance_3_more"}
-    assert _do(channel, "steer_air", region="3", level="much_more").ok
-    assert "llmb_steer_air_importance_3_more" not in game.flags
+    assert game.flags >= {"llmb_steer_navy_dominance_81_more", "llmb_steer_navy_raiding_GER_much_more"}
     for name, arguments, why in (
             ("steer_navy", {"kind": "dominance", "id": "Atlantic", "level": "more"}, "sea region id"),
             ("steer_navy", {"kind": "raiding", "id": "XXX", "level": "more"}, "not a country tag"),
-            ("steer_air", {"region": "x1", "level": "more"}, "strategic region id"),
             ("steer_navy", {"kind": "raiding", "id": "GER", "level": "less"}, "no level")):
         result = _do(channel, name, **arguments)
         assert not result.ok and why in result.message, (arguments, result.message)

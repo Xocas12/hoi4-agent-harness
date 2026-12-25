@@ -315,9 +315,10 @@ def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
     take_decision" reached the model unfiltered."""
     pages = _rendered_pages(monkeypatch)
     raw = {name: _offered(page) for name, page in pages.items()}
-    # spy_mission/spy_operation (#413) and take_decision (#428) are live: none is filtered
+    # spy_mission/spy_operation (#413) and take_decision (#428) are live: none is filtered; the
+    # air page's steer_air line is gone (#412)
     assert not {"spy_mission", "spy_operation", "take_decision"} & raw["espionage"]
-    assert "steer_air" in raw["air"] and "take_decision" not in raw["decisions"]
+    assert "take_decision" not in raw["decisions"] and raw["air"] == set()
     for name, page in pages.items():
         out = live_routes.filter_levers(page)
         assert _offered(out) == set(), (name, _offered(out))
@@ -326,7 +327,7 @@ def test_349_rendered_pages_offer_no_hidden_kind_when_filtered(monkeypatch):
     assert "not while the game runs: take_decision" not in spy                # live since #428
     assert "- recruit_operative: recruit as soon as" in spy
     air = live_routes.filter_levers(pages["air"])
-    assert "- set_region_order air_superiority (not while the game runs: steer_air; no live route)" in air
+    assert "- set_region_order air_superiority {region}: the standing order" in air     # #412
     assert "- air_mission {mission, region, level more|much_more|avoid|clear}: raises" in air
     navy = live_routes.filter_levers(pages["navy"])
     assert "- coast_defense {region, level} (not while the game runs: naval_blockade" in navy

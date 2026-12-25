@@ -386,10 +386,6 @@
    "Live",
    "espionage.spy_operation"
   ],
-  "steer_air": [
-   "Hidden",
-   "a region steer has no live table; air_mission (or set_region_order air_superiority) sets the same strategic_air_importance live"
-  ],
   "steer_army": [
    "Live",
    "steer"

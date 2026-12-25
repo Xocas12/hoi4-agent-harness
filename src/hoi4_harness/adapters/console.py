@@ -64,7 +64,7 @@ CONSOLE_ACTIONS = frozenset({
     "set_ai_directive", "set_ai_posture", "clear_ai_directives", "take_decision",
     "click_gui_button", "set_front_order", "set_region_order",
     "change_law", "set_occupation_law", "diplomacy_act", "fire_advisor",
-    "steer_production", "steer_intelligence", "steer_research", "steer_navy", "steer_air",
+    "steer_production", "steer_intelligence", "steer_research", "steer_navy",
     "steer_spending", "steer_market", "steer_army",
 })
 #: The actions whose effect logs a marker inside its guard: the line in the game's log is the
@@ -73,7 +73,7 @@ MARKED_ACTIONS = frozenset({
     "click_gui_button", "set_front_order", "set_region_order", "change_law", "set_occupation_law",
     "diplomacy_act", "hire_advisor", "queue_province_building", "design_division_template",
     "design_equipment", "fire_advisor", "steer_production", "steer_intelligence", "steer_research",
-    "steer_navy", "steer_air", "steer_spending", "steer_market", "steer_army",
+    "steer_navy", "steer_spending", "steer_market", "steer_army",
     "add_production_line",
 })
 #: Where ``add_production_line`` records each line the game confirmed (one JSON object per line),
@@ -132,7 +132,7 @@ COASTAL_PROVINCE_BUILDINGS = frozenset({"coastal_bunker", "naval_base"})
 
 #: The steering actions (``steering.py``): country flags the mod's ``ai_strategy`` blocks key on.
 STEER_CALLS = frozenset({"steer_production", "steer_intelligence", "steer_research", "steer_navy",
-                        "steer_air", "steer_spending", "steer_market", "steer_army"})
+                        "steer_spending", "steer_market", "steer_army"})
 
 _TAG = re.compile(r"^[A-Z0-9]{3}$")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.\-]+$")
@@ -1010,10 +1010,7 @@ class ConsoleChannel:
                     if level != steering.CLEAR else f"the research preference for {tech} is dropped")
         else:
             area = call.name.removeprefix("steer_")
-            if call.name == "steer_air":
-                kind, ident = "importance", args.get("region")
-            else:
-                kind, ident = str(args["kind"]), args.get("id")
+            kind, ident = str(args["kind"]), args.get("id")
             known = steering.known_ids(self.index) if self.index is not None else None
             ident = steering.normalise(area, kind, ident)
             why = steering.refusal(area, kind, ident, level, known)

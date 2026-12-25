@@ -886,14 +886,13 @@ class IdentifierIndex:
             if known and law not in known:
                 return self._reject(call, f"There is no occupation law '{law}' in this playset",
                                     law, known)
-        if call.name in ("steer_production", "steer_intelligence", "steer_navy", "steer_air",
+        if call.name in ("steer_production", "steer_intelligence", "steer_navy",
                          "steer_spending", "steer_market", "steer_army"):
             from . import steering
 
             area = call.name.removeprefix("steer_")
-            kind, ident = (("importance", args.get("region")) if call.name == "steer_air"
-                           else (str(args.get("kind", "")), args.get("id")))
-            if call.name != "steer_air" and ident:
+            kind, ident = str(args.get("kind", "")), args.get("id")
+            if ident:
                 # The alias step ran only in the console's planner, after this check had
                 # already refused "motorized_equipment" (overnight campaign, 2026-11-22).
                 fixed = steering.normalise(area, kind, str(ident))

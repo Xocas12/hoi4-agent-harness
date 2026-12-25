@@ -86,7 +86,7 @@ DOMAIN_ACTIONS: dict[str, frozenset[str]] = {
 #: The steering vocabulary of the game's AI.
 STEER_ACTIONS = frozenset({"set_ai_directive", "set_ai_posture", "clear_ai_directives",
                            "set_front_order", "set_region_order", "steer_production", "steer_intelligence",
-                           "steer_research", "steer_navy", "steer_air", "steer_spending",
+                           "steer_research", "steer_navy", "steer_spending",
                            "steer_market", "steer_army"})
 PRODUCTION_LINE_ACTION = "add_production_line"
 #: Issue #161 step 1: what ``campaign_contested_production`` opens under ``human_ai``, knowing the
