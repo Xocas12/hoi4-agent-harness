@@ -808,9 +808,10 @@ class Responder:
         rid = str(rule.get("id"))
         if rule.get("goal_review"):
             # A goal review's condition held (#510): it wakes the model, it sends no order.
-            if getattr(self, "live_rules", None) is not None:
-                self.live_rules.drop(rid)       # it ran once: the judge holds it no longer
-            review = self.reviews.fired(str(rule["goal_review"]), self._now_date())
+            with self.reviews._lock:
+                review = self.reviews.fired(str(rule["goal_review"]), self._now_date())
+                if getattr(self, "live_rules", None) is not None:
+                    self.live_rules.drop(rid)   # it ran once: the judge holds it no longer
             if review is not None:
                 self._review_due(review, f"its condition {json.dumps(review.get('when'))} holds")
             return
@@ -2516,6 +2517,7 @@ class Responder:
                 self.plan_job(job)
             except Exception as exc:  # noqa: BLE001 - a failed job must not end the responder
                 self._log(f"responder {self.tag}: plan job failed: {type(exc).__name__}: {exc}")
+                self._review_unanswered(job, f"{type(exc).__name__}: {exc}")
 
     def run_pending_job(self) -> TurnResult | None:
         """Run the queued plan job in this thread (threaded=False, the tests)."""
@@ -2585,11 +2587,7 @@ class Responder:
             self.plan_host.reset()
             self._log(f"responder {self.tag}: plan job: {result.error}")
             self._report(job, ["the planning turn did not finish; nothing changed"])
-            for review in job.reviews:
-                self.mark("goal_review", reviews=[review.get("id")], decision="not answered",
-                          why=result.error)
-                goal_review.record(self.run_dir, self.tag, self._now_date(),
-                                   f"review {review.get('id')}: not answered ({result.error})")
+            self._review_unanswered(job, result.error)
             return result
         answer = _parse_answer(reply) or {"rules": [], "summary": ""}
         self.plan_host.stage(answer)
@@ -2708,9 +2706,14 @@ class Responder:
             self.mark("goal_review_dropped", review=review["id"])
             goal_review.record(self.run_dir, self.tag, today, f"review {review['id']} dropped")
             return True, f"goal review {review['id']} dropped."
+        before = self.reviews.scheduled.get(str(args.get("id")))
         ok, text, review = self.reviews.schedule(args, today, self._review_check_when)
         if not ok:
             return False, text
+        if (before is not None and before.get("trigger") == "when" and review["trigger"] != "when"
+                and getattr(self, "live_rules", None) is not None):
+            # replaced by another trigger: the judge stops holding the old condition
+            self.live_rules.drop(goal_review.RULE_PREFIX + review["id"])
         self.mark("goal_review_set", review=review["id"], trigger=review.get("trigger"),
                   due=review.get("due"), when=review.get("when"), note=review.get("note"))
         goal_review.record(self.run_dir, self.tag, today,
@@ -2739,9 +2742,10 @@ class Responder:
             return
         live = getattr(self, "live_rules", None)
         if live is not None:
-            for review in reviews.conditional():
-                if not live.held(goal_review.RULE_PREFIX + review["id"]):
-                    self._hold_review(review)
+            with reviews._lock:         # _fire_rule takes it too: no re-hold of a review just run
+                for review in reviews.conditional():
+                    if review.get("id") and not live.held(goal_review.RULE_PREFIX + review["id"]):
+                        self._hold_review(review)
         for review in reviews.due(self._now_date()):
             why = (f"the game date passed {review.get('after')}" if review.get("trigger") == "after"
                    else f"every {review.get('every_months')} game month(s)")
@@ -2756,6 +2760,23 @@ class Responder:
                            f"review {review.get('id')} due: {why}", note=review.get("note"))
         self.queue_plan(f"the goal review you scheduled: {review.get('id')} ({why})",
                         reviews=[review])
+
+    def _review_unanswered(self, job: Job, why: str) -> None:
+        """A review whose planning turn did not finish: recorded, shown at the next review, and an
+        after or when review put back once (an every_months one comes round again anyway)."""
+        for review in job.reviews:
+            back = review.get("trigger") in ("after", "when") and not review.get("retried")
+            self.reviews.add_outcome({"date": self._now_date(), "source": f"review {review.get('id')}",
+                                      "decision": "not answered", "goals": list(self.plan.get("goals") or []),
+                                      "why": f"the planning turn did not finish ({why})"})
+            if back:
+                self.reviews.restore({k: v for k, v in review.items() if k not in ("due_on", "why_due")}
+                                     | {"retried": True})
+            self.mark("goal_review", reviews=[review.get("id")], decision="not answered", why=why,
+                      put_back=back)
+            goal_review.record(self.run_dir, self.tag, self._now_date(),
+                               f"review {review.get('id')}: not answered ({why})"
+                               + ("; put back once" if back else ""))
 
     def _review_text(self, reviews: list[dict]) -> str:
         """The goal review section of a planning turn: the model's note, its goals, its reasoning
@@ -2810,7 +2831,7 @@ class Responder:
             goals = new
         else:
             goals = before            # an empty list, or keep, changes nothing (#467)
-        if decision is None:
+        if decision is None or (decision == "change" and goals == before):
             decision = "change" if goals != before else "keep"
         changed = goals != before
         if changed:
@@ -3056,7 +3077,10 @@ class Responder:
             except Exception as exc:  # noqa: BLE001 - a rule's check must never stop the tick
                 self._log(f"responder {self.tag}: live rules: {type(exc).__name__}: {exc}")
         self.apply_live_updates()
-        self._reviews_tick()
+        try:
+            self._reviews_tick()
+        except Exception as exc:  # noqa: BLE001 - a bad review entry must never stop the tick
+            self._log(f"responder {self.tag}: goal reviews: {type(exc).__name__}: {exc}")
         lines: list[str] = []
         news: list[tuple] = []          # (game date, text): the news lines of this pass (#362)
         if self.news is not None:

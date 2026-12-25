@@ -164,6 +164,9 @@ class Reviews:
         day = parse_date(today)
         review = {"id": rid, "note": note, "set_on": fmt(day) if day else None}
         if kind == "now":
+            with self._lock:            # the same id replaces the earlier review
+                if self.scheduled.pop(rid, None) is not None:
+                    self.save()
             return True, f"goal review {rid} starts now: a planning turn for it follows this turn.", \
                 {**review, "trigger": "now"}
         if kind == "after":
@@ -200,6 +203,12 @@ class Reviews:
             self.save()
         return True, (f"goal review {rid} scheduled{' (replaces the earlier one)' if replaced else ''}: "
                       f"{when_text}."), review
+
+    def restore(self, review: dict) -> None:
+        """Put back a review whose turn did not finish (the caller decides it may)."""
+        with self._lock:
+            self.scheduled.setdefault(str(review["id"]), dict(review))
+            self.save()
 
     def drop(self, rid: str) -> dict | None:
         with self._lock:

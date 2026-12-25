@@ -771,6 +771,11 @@ class ToolHost:
 
     def _add_rule(self, args: dict) -> Outcome:
         rid = args["id"]
+        if str(rid).startswith("goal_review__"):
+            # the id the live-rule judge holds a goal review under (goal_review.RULE_PREFIX)
+            return Outcome(f"rule {rid} refused: ids starting goal_review__ are the harness's "
+                           "own for goal reviews; pick another id", True,
+                           {"refused": True, "problems": ["reserved id"]})
         when = args.get("when", {"always": True})
         problems: list[str] = []
         try:

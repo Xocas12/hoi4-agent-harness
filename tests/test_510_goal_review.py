@@ -239,3 +239,58 @@ def test_510_d_reviews_go_to_the_timeline_decisions_and_the_debrief(tmp_path, mo
     assert "scheduled review spring (after): check the east" in text
     assert "review spring: change; goals now: Neutrality first; why: Germany is too strong" in text
     assert "planning turn: change; goals now: Bofors first" in text
+
+
+# --- review follow-ups -------------------------------------------------------------------------------
+
+
+def test_510_c_a_review_whose_turn_times_out_is_recorded_and_put_back_once(tmp_path, monkeypatch):
+    from hoi4_harness.agent.llm.claude_session import Reply
+
+    _w, r, news = _responder(tmp_path, monkeypatch, lambda text, session, **_: Reply(timed_out=True))
+    r.plan_host.call("schedule_goal_review", {"id": "spring", "note": "look", "after": "1937.4.1"})
+    news.date = "1937-04-02"
+    for _ in range(3):
+        r.tick()
+        if r._job is not None:
+            r.run_pending_job()
+    outcomes = _timeline(r, "goal_review")
+    assert [o["decision"] for o in outcomes] == ["not answered", "not answered"]
+    assert [o["put_back"] for o in outcomes] == [True, False]      # once, not for ever
+    assert "spring" not in r.reviews.scheduled
+    assert "not answered" in r.reviews.history_text()
+
+
+def test_510_c_replacing_a_condition_review_drops_its_live_rule_and_ids_are_reserved(
+        tmp_path, monkeypatch):
+    from test_349_queue import Sess
+
+    _w, r, _news = _responder(tmp_path, monkeypatch, _keep)
+    r.delivery = baked.Delivery("SWE", Sess(ready=False), enabled=True, run_dir=tmp_path / "run",
+                                queue=True, start=False)
+    r.live = True
+    r._wire_live()
+    r.plan_host.call("schedule_goal_review", {"id": "w", "note": "n", "when": {"stability_over": 50}})
+    assert r.live_rules.held(goal_review.RULE_PREFIX + "w")
+    r.plan_host.call("schedule_goal_review", {"id": "w", "note": "n", "after": "1938.1.1"})
+    assert not r.live_rules.held(goal_review.RULE_PREFIX + "w")
+    r.tick()
+    assert not r.live_rules.held(goal_review.RULE_PREFIX + "w")
+    bad = r.plan_host.call("add_rule", {"id": goal_review.RULE_PREFIX + "w",
+                                        "do": [{"name": "set_ai_posture",
+                                                "arguments": {"posture": "offensive"}}]})
+    assert bad.is_error and "goal_review__" in bad.text
+
+
+def test_510_c_an_empty_goals_list_in_a_planning_turn_does_not_wipe_and_change_without_goals_is_keep(
+        tmp_path, monkeypatch):
+    answers = [{"rules": [], "summary": "s", "goals": []},
+               {"rules": [], "summary": "s", "goals_decision": "change", "goals": []}]
+    _w, r, _news = _responder(tmp_path, monkeypatch, lambda text, session, **_: answers.pop(0))
+    r.queue_plan("the person asked")
+    r.run_pending_job()
+    assert r.plan["goals"] == ["Take Finland"] and not _timeline(r, "goals_changed")
+    r.plan_host.call("schedule_goal_review", {"id": "n", "note": "n", "now": True})
+    r.run_pending_job()
+    assert r.plan["goals"] == ["Take Finland"]
+    assert _timeline(r, "goal_review")[-1]["decision"] == "keep"
