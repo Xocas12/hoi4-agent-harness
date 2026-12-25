@@ -66,13 +66,23 @@ def lines(state: GameState) -> list[str]:
     if "need" in garrison:
         text = (f"garrison need {_n(garrison['need'])} manpower"
                 + (f" in {_n(garrison['occupied'])} occupied states" if "occupied" in garrison else ""))
-        free = state.manpower if state.known("manpower") else None
-        if free is not None and garrison["need"] > 0:
-            # #246 item 21: the need beside what is free, so a shortfall is a number, not a guess.
-            text += f" against {_n(free)} free"
-            if free < garrison["need"]:
-                text += (f" (SHORT {_n(garrison['need'] - free)}: garrisons go unfilled, resistance "
-                         "rises; a lighter occupation law or fewer new divisions frees manpower)")
+        mp = state.manpower if state.known("manpower") else None
+        source = getattr(state, "manpower_source", "") or ""
+        if mp is not None and garrison["need"] > 0:
+            # #246 item 21, #517: garrisons are drawn from the pool and counted in its used part
+            # (the top bar's tooltip), so the need is not compared with the free figure: in
+            # rehearsal 8 that read "SHORT 316,075" while the garrisons stood. Only no free
+            # manpower at all means a garrison cannot be filled.
+            if source in ("free", "free_over"):
+                text += f", already drawn from the pool ({_n(mp)} free manpower left)"
+                if mp <= 0:
+                    text += (" (NO FREE MANPOWER: garrisons and reinforcements go unfilled, "
+                             "resistance rises; a lighter occupation law or fewer new divisions "
+                             "frees manpower)")
+            elif source == "pool":
+                text += f", drawn from the manpower pool of {_n(mp)}"
+            else:
+                text += f" (manpower {_n(mp)})"
         bits.append(text)
     # The peace, faction, volunteer and collaboration branches below have no emitter since 11-22
     # (llm_bridge_observe.txt: removed after a crash). They stay for when one comes back; with

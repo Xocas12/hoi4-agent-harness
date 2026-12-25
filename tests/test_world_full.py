@@ -550,6 +550,8 @@ def test_own_air_wings_by_type_base_and_mission(save, grid):
 def test_economy_stockpile_what_divisions_hold_and_trade(save, grid):
     economy = ask(world_of(save, grid), grid, "economy")
     assert economy["fuel"] == {"stock": 1200, "max": 5000}          # the save's gain/cost are wrong
+    note = economy["manpower"].pop("note")
+    assert "not the top bar's free figure" in note    # #517: the pool is not the top bar
     assert economy["manpower"] == {"available": 1500, "population_not_yet_recruitable": 15000}
     assert economy["convoys"] == 40 and economy["command_power"] == 14.2
     assert economy["stockpile"] == {"infantry_equipment_1": 3200, "artillery_equipment_1": 40}

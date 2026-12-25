@@ -246,6 +246,9 @@ class CombinedReader(GameAdapter):
             if not merged.known(name) and saved.known(name):
                 setattr(merged, name, copy.deepcopy(getattr(saved, name)))
                 self._known(merged, name)
+                if name == "manpower":          # what it is goes with it (#517)
+                    merged.manpower_source = saved.manpower_source
+                    merged.manpower_pool = saved.manpower_pool
         if self._cache_date and self.index is not None:
             for item in merged.construction:
                 info = self.index.states.get(item.state)

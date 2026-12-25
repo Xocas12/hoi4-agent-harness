@@ -112,8 +112,7 @@ def test_the_brief_says_what_is_short_and_where(tmp_path):
     assert out[1] == ("Equipment gap: infantry_equipment short 4,200 (armies hold 8,000 of 12,200, "
                       "stock 1,100); light_tank_chassis short 20 (armies hold 10 of 30)")
     assert out[2] == ("World and war: world tension 44%; garrison need 12,000 manpower in 14 occupied "
-                      "states against 1 free (SHORT 11,999: garrisons go unfilled, resistance rises; "
-                      "a lighter occupation law or fewer new divisions frees manpower); "
+                      "states, drawn from the manpower pool of 1; "
                       "IN A PEACE CONFERENCE (score 120 of 400); faction influence rank 2 "
                       "(28% of it); collaboration POL 35%; volunteers you send ITA >=5, "
                       "SPR sends you >=10")
@@ -239,5 +238,7 @@ def test_246_garrison_need_beside_free_manpower(tmp_path):
     rich = STATE.replace("mp=1", "mp=96869")
     out = mechanics.lines(read(tmp_path, rich + WEEK))
     world = next(line for line in out if line.startswith("World and war"))
-    assert "garrison need 12,000 manpower in 14 occupied states against 96,869 free;" in world
-    assert "SHORT" not in world
+    # #517: an older line has only the pool; the need is not set against it as "free"
+    assert "garrison need 12,000 manpower in 14 occupied states, drawn from the manpower pool of " \
+        "96,869;" in world
+    assert "SHORT" not in world and "free" not in world

@@ -633,7 +633,11 @@ def read_economy(block: dict, states_owned: list) -> dict:
            "command_power": round(_num(block.get("command_power")), 1),
            "fuel": {"stock": round(_num(fuel.get("fuel"))), "max": round(_num(fuel.get("max_fuel"))),
                     "gain": _num(fuel.get("fuel_gain")), "cost": _num(fuel.get("fuel_cost"))},
-           "manpower": {"available": mp_free, "population_not_yet_recruitable": mp_locked},
+           # #517: the states' ``available`` summed is the POOL; the top bar shows what garrisons,
+           # training, the air force and the navy leave of it
+           "manpower": {"available": mp_free, "population_not_yet_recruitable": mp_locked,
+                        "note": "available = the manpower pool, not the top bar's free figure "
+                                "(garrisons, training, air and navy draw on it)"},
            "convoys": convoys, "nukes": nukes, "ships": _int(block.get("num_ships")),
            "occupation_law": _dig(block, "occupation_status", "default_law"),
            "stability_base": round(_num(block.get("stability")) * 100, 1),

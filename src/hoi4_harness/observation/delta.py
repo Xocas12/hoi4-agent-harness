@@ -11,6 +11,7 @@ they are the reason the turn is happening.
 
 from __future__ import annotations
 
+from .. import manpower_words
 from ..types import GameState
 from .forces import forces_changes, order_lines
 from .fronts import front_changes
@@ -79,9 +80,10 @@ def trend_text(state: GameState) -> str:
         # The last 30 days beside the whole window (#493): a 90-day fall said "bleeding" while
         # the last month had manpower rising.
         rate = recent if recent is not None else mp_rate
-        bit = f"manpower {rate:+,.0f}/month"
+        name = manpower_words.label(state)
+        bit = f"{name} {rate:+,.0f}/month"
         if recent is not None and mp_rate is not None:
-            bit = (f"manpower {recent:+,.0f}/month over the last {recent_days:.0f} days "
+            bit = (f"{name} {recent:+,.0f}/month over the last {recent_days:.0f} days "
                    f"({mp_rate:+,.0f}/month over {days} days)")
         if rate < 0:
             bit += (f" (about {mp / -rate:.0f} months to zero at the recent rate)"
@@ -95,6 +97,11 @@ def trend_text(state: GameState) -> str:
     if not bits:
         return ""
     return f"Trends (last {days} days): " + "; ".join(bits)
+
+
+def _label(state: GameState, field: str, label: str) -> str:
+    """The manpower figure by what it is (#517: the top bar's free figure or the pool)."""
+    return manpower_words.label(state) if field == "manpower" else label
 
 
 def _fmt(field: str, value) -> str:
@@ -118,8 +125,8 @@ def render_delta(previous: GameState, current: GameState) -> str:
     lines = [f"## {current.country} -- {current.date} (changes since {previous.date})"]
     # The numbers a decision turns on, every time, changed or not. Live 11-28 a model wrote "war
     # support unknown" in its plan: the delta had left it out because it moved under 2 points.
-    status = [f"{label} {_fmt(field, getattr(current, field))}" for field, label in STATUS
-              if current.known(field)]
+    status = [f"{_label(current, field, label)} {_fmt(field, getattr(current, field))}"
+              for field, label in STATUS if current.known(field)]
     surrender = own_surrender_text(current)
     if surrender:
         status.append(surrender)
@@ -143,9 +150,13 @@ def render_delta(previous: GameState, current: GameState) -> str:
             continue
         if not is_known:
             continue
+        if field == "manpower" and (getattr(previous, "manpower_source", "")
+                                    != getattr(current, "manpower_source", "")):
+            continue        # the pool before, the top bar's free figure now (#517): no change to say
         before, after = getattr(previous, field), getattr(current, field)
         if abs(after - before) >= threshold:
-            lines.append(_change(label, _fmt(field, before), _fmt(field, after)))
+            lines.append(_change(_label(current, field, label), _fmt(field, before),
+                                 _fmt(field, after)))
 
     if previous.national_focus != current.national_focus and current.known("national_focus"):
         was = previous.national_focus or "none"
