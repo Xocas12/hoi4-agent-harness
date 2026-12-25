@@ -95,6 +95,8 @@ def queue(scan: S.SaveScan, tag: str) -> list[dict]:
 def view(scan: S.SaveScan, me: str, ident: str | None) -> dict:
     me = me.upper()
     if ident and ident.upper() != me:
+        if not scan.has_country(ident.upper()):
+            return {"error": f"{ident!r} is not a country: this view takes no id (or your own tag)"}
         return {"error": OTHER}
     rows = queue(scan, me)
     lines = [line for row in rows for line in row["in_training"]]

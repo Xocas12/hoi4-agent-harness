@@ -134,7 +134,7 @@ def officers(scan: S.SaveScan, index, tag: str) -> list[dict]:
                    **{k.replace("_skill", ""): int(S.num(block.get(k))) for k in SKILLS if k in block},
                    "experience": round(S.num(block.get("experience")), 1),
                    "traits": [S.name_of(index, t, t) if index is not None else t for t in traits],
-                   "traits_in_progress": progress[:3],
+                   "traits_in_progress": progress,
                    "commands": leading.get(leader_id) or []}
             out.append(one)
             break
@@ -144,6 +144,8 @@ def officers(scan: S.SaveScan, index, tag: str) -> list[dict]:
 
 def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     if ident and ident.upper() != me.upper():
+        if not scan.has_country(ident.upper()):
+            return {"error": f"{ident!r} is not a country: this view takes no id (or your own tag)"}
         return {"error": OTHER}
     found = officers(scan, index, me.upper())
     command_power = scan.country_value(me.upper(), "command_power")

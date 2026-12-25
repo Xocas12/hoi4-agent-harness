@@ -15,8 +15,11 @@ plan reading is armies.py's, #8):
 * ``field_marshal_group``: an army group, ``name``, ``leader`` (a unit leader id, officer_view),
   its armies as ``orders_group={ id }`` references, ``execution_type``;
 * ``orders_group``: an army, ``name``, ``leader``, ``member={ unit={...} }`` for each division and
-  ``order_instance`` for each plan. A front order's ``root_front`` names a ``front`` of the theatre,
-  whose ``enemies`` list whom the line faces. An offensive carries ``operation`` (o_fall_braun);
+  ``order_instance`` for each plan. ``type`` is the kind (5 garrison, 1 offensive arrow, 2 a line;
+  ``fallback=yes`` a fallback line). A front order's ``root_front`` names a ``front`` of the
+  theatre, whose ``enemies`` list whom the line faces. An offensive's target line is the
+  ``type=2`` order its ``order_children`` names (one with ``virtual_creator``); an order may carry
+  ``operation`` (o_fall_braun);
 * ``units.railway_gun``: ``army`` is the army it is assigned to (world_full.read_railway_guns).
 """
 
@@ -53,10 +56,25 @@ def _railway_guns(scan: S.SaveScan, tag: str) -> list[dict]:
     return read_railway_guns({"units": {"railway_gun": guns}})
 
 
-def _plan(raw: dict, fronts: dict[str, list[str]]) -> dict:
+def _kind(raw: dict) -> str:
+    """The order's kind by its ``type`` (checked on 1.20 saves of 1942-09 and 1947-07, 12-25): 5 a
+    garrison, 1 an offensive arrow, 2 a line (a front line when it has ``root_front``, a fallback
+    line with ``fallback=yes``). ``postfix`` (``o_strat_offensive_*``) is the AI's plan name and sits
+    on plain front lines too, so it says nothing about the kind."""
+    kind = int(S.num(raw.get("type"), -1))
+    if kind == A.GARRISON_TYPE or "area_defense_settings" in raw:
+        return "garrison"
+    if kind == 1:
+        return "offensive"
+    if raw.get("fallback") == "yes":
+        return "fallback"
+    return "line"
+
+
+def _plan(raw: dict, fronts: dict[str, list[str]], children: dict[str, dict] | None = None) -> dict:
     plan = A.read_plan(raw)
-    out: dict = {"order": plan.kind, "divisions_assigned": plan.assigned}
-    if plan.kind == "garrison":
+    out: dict = {"order": _kind(raw), "divisions_assigned": plan.assigned}
+    if out["order"] == "garrison":
         out["states"] = plan.states
     else:
         out["provinces"] = len(plan.path)
@@ -67,9 +85,22 @@ def _plan(raw: dict, fronts: dict[str, list[str]]) -> dict:
         out["against"] = fronts[front]
         if out["order"] == "line":
             out["order"] = "front"
+    target = (children or {}).get(S.ident(raw.get("order_children")))
+    if out["order"] == "offensive" and target is not None:
+        out["target_line"] = A.read_plan(target).path
     if isinstance(raw.get("operation"), str):
         out["operation"] = raw["operation"]
     return out
+
+
+def _plans(block: dict, fronts: dict[str, list[str]]) -> list[dict]:
+    """A group's plans as the map draws them: an offensive's target line (the ``type=2`` order
+    its ``order_children`` names, which has a ``virtual_creator``) is part of its arrow, not a
+    plan of its own (GER 1942-09, Army 7: offensive 3868 -> child 3867, virtual_creator=3866)."""
+    orders = [o for o in S.items(block.get("order_instance"))
+              if isinstance(o, dict) and o.get("virtual_order") != "yes"]
+    children = {S.ident(o.get("instance_id")): o for o in orders if o.get("virtual_creator")}
+    return [_plan(o, fronts, children) for o in orders if not o.get("virtual_creator")]
 
 
 def armies(scan: S.SaveScan, index, tag: str) -> dict:
@@ -113,16 +144,14 @@ def armies(scan: S.SaveScan, index, tag: str) -> dict:
             groups_out.append({"name": group["name"], "commander": commander(group.get("leader")),
                                "armies": [], "executes": A.EXECUTION.get(
                                    int(S.num(group.get("execution_type"), -1)), None),
-                               "plans": [_plan(o, fronts) for o in S.items(group.get("order_instance"))
-                                         if isinstance(o, dict) and o.get("virtual_order") != "yes"]})
+                               "plans": _plans(group, fronts)})
         for raw in S.items(theatre.get("orders_group")):
             if not isinstance(raw, dict) or not isinstance(raw.get("name"), str):
                 continue
             ident = S.ident(raw.get("id"))
             names[ident] = raw["name"]
             divisions = sum(1 for m in S.items(raw.get("member")) if isinstance(m, dict) and "unit" in m)
-            plans = [_plan(o, fronts) for o in S.items(raw.get("order_instance"))
-                     if isinstance(o, dict) and o.get("virtual_order") != "yes"]
+            plans = _plans(raw, fronts)
             if raw.get("fallback") and isinstance(raw.get("fallback"), dict):
                 plans.append({**_plan(raw["fallback"], fronts), "order": "fallback"})
             army = {"name": raw["name"], "commander": commander(raw.get("leader")),
@@ -135,6 +164,9 @@ def armies(scan: S.SaveScan, index, tag: str) -> dict:
         for group in groups_out:
             if not group["armies"]:
                 group["armies"] = [a["name"] for a in armies_out if a["army_group"] == group["name"]]
+            for army in armies_out:
+                if army["army_group"] == group["name"] and group["plans"] and isinstance(army["orders"], str):
+                    army["orders"] = "no plan of its own: it carries out its army group's plans"
         for tg in S.items(theatre.get("theater_group")):
             if isinstance(tg, dict) and isinstance(tg.get("name"), str):
                 theaters_out.append({"theater": tg["name"], "holds": [

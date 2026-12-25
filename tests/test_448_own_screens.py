@@ -33,13 +33,22 @@ THEATRES = """\t\ttheatres={
 \t\t\t\t}
 \t\t\t\tfield_marshal_group={
 \t\t\t\t\torders_group={ id=11 type=53 }
+\t\t\t\t\torders_group={ id=13 type=53 }
 \t\t\t\t\tid={ id=10 type=53 }
 \t\t\t\t\tname="Army Group North"
 \t\t\t\t\torder_instance={
-\t\t\t\t\t\ttype=2
+\t\t\t\t\t\ttype=1
 \t\t\t\t\t\tpath={ 300 301 302 303 }
-\t\t\t\t\t\tpostfix="o_strat_offensive_default"
 \t\t\t\t\t\tinstance_id=9
+\t\t\t\t\t\tscheduled_member={ id=604 type=51 }
+\t\t\t\t\t\torder_children=19
+\t\t\t\t\t}
+\t\t\t\t\torder_instance={
+\t\t\t\t\t\ttype=2
+\t\t\t\t\t\tpath={ 303 }
+\t\t\t\t\t\tinstance_id=19
+\t\t\t\t\t\tvirtual_creator=18
+\t\t\t\t\t\toperation="o_fall_braun"
 \t\t\t\t\t\tscheduled_member={ id=604 type=51 }
 \t\t\t\t\t}
 \t\t\t\t\tleader={ id=900 type=4713 }
@@ -53,6 +62,7 @@ THEATRES = """\t\ttheatres={
 \t\t\t\t\t\ttype=2
 \t\t\t\t\t\tpath={ 100 101 102 }
 \t\t\t\t\t\troot_front={ id=77 type=66 }
+\t\t\t\t\t\tpostfix="o_strat_offensive_default"
 \t\t\t\t\t\tinstance_id=5
 \t\t\t\t\t\tscheduled_member={ id=604 type=51 }
 \t\t\t\t\t\tscheduled_member={ id=605 type=51 }
@@ -93,6 +103,11 @@ THEATRES = """\t\ttheatres={
 \t\t\t\t\tmember={
 \t\t\t\t\t\tunit={ id=606 type=51 }
 \t\t\t\t\t}
+\t\t\t\t\texecution_type=1
+\t\t\t\t}
+\t\t\t\torders_group={
+\t\t\t\t\tid={ id=13 type=53 }
+\t\t\t\t\tname="2nd Army"
 \t\t\t\t\texecution_type=1
 \t\t\t\t}
 \t\t\t\ttheater_group={
@@ -207,6 +222,13 @@ BONUSES = """\t\t\tlimited_use_bonus={
 \t\t\t\tcategory=electronics
 \t\t\t}
 \t\t\tlimited_use_bonus={
+\t\t\t\tbonus=0.3
+\t\t\t\tclaim=1
+\t\t\t\tid=4
+\t\t\t\tname="SWE_rifle_trials"
+\t\t\t\tcategory=infantry_weapons
+\t\t\t}
+\t\t\tlimited_use_bonus={
 \t\t\t\tbonus=0.25
 \t\t\t\tid=3
 \t\t\t\tname="SWE_rifle_trials"
@@ -231,7 +253,8 @@ def leader(ident: int, token: str, rank: str, leader_id: int, skill: int, traits
 CHARACTER_MANAGER = ("character_manager={\n\tcharacters={\n"
                      + leader(500, "SWE_olof_thornell", "field_marshal", 900, 4, "organizer",
                               "\t\t\t\t\tskilled_staffer=0\n\t\t\t\t\torganizer=650\n"
-                              "\t\t\t\t\ttrickster=40\n\t\t\t\t\tlogistics_wizard=900\n",
+                              "\t\t\t\t\ttrickster=40\n\t\t\t\t\tlogistics_wizard=900\n"
+                              "\t\t\t\t\tinfantry_leader=60\n\t\t\t\t\tcommando=5\n",
                               "\t\t\t\texperience=12.5\n")
                      + leader(501, "SWE_archibald_douglas", "corps_commander", 901, 3, "infantry_officer",
                               "\t\t\t\t\tinfantry_leader=300\n")
@@ -281,6 +304,7 @@ technologies = {
 \t\tstart_year = 1936
 \t\tresearch_cost = 1
 \t\tfolder = { name = support_folder position = { x = 2 y = 0 } }
+\t\tfolder = { name = infantry_folder position = { x = 4 y = 0 } }
 \t\txor = { tech_engineers } # the alternative
 \t\tcategories = { support_tech }
 \t}
@@ -320,9 +344,13 @@ def save_text() -> str:
     text = FIXTURE.read_text(encoding="utf-8")
     for old, new in (
         ("\t\tcommand_power=38.24\n", THEATRES + CHARACTERS + "\t\tcommand_power=38.24\n"),
-        ("\t\tdeployment={\n\t\t\tinitial_carrier", "\t\tdeployment={\n" + CONVEYOR + "\t\t\tinitial_carrier"),
+        ("\t\tdeployment={\n\t\t\tinitial_carrier",
+         "\t\tdeployment={\n" + CONVEYOR + "\t\t\tinitial_carrier"),
         ("\t\tunits={\n\t\t\tdivision={", "\t\tunits={\n" + GUNS + "\t\t\tdivision={"),
-        ("\t\t\tnext_bonus_id=1\n", BONUSES + "\t\t\tnext_bonus_id=4\n"),
+        ("\t\t\tnext_bonus_id=1\n", BONUSES + "\t\t\tnext_bonus_id=5\n"),
+        ("\t\t\t\t\tresearch_points=17.6605\n",
+         "\t\t\t\t\tresearch_points=17.6605\n\t\t\t\t\tbonus=0.3\n"
+         "\t\t\t\t\tlimited_use_bonus={\n\t\t\t\t\t\t4 \n\t\t\t\t\t}\n"),
     ):
         assert text.count(old) == 1, old
         text = text.replace(old, new, 1)
@@ -360,17 +388,20 @@ def test_448_armies_with_commander_divisions_army_group_and_orders(ctx):
     assert out["theaters"] == [{"theater": "Swedish Theater 1",
                                 "holds": ["Army Group North", "1st Army", "Home Guard"]}]
     group = out["army_groups"][0]
-    assert group["name"] == "Army Group North" and group["armies"] == ["1st Army"]
+    assert group["name"] == "Army Group North" and group["armies"] == ["1st Army", "2nd Army"]
     assert group["commander"] == {"name": "Olof Thörnell", "rank": "field marshal", "skill": 4}
     assert group["executes"] == "careful"
+    # type=1 is the arrow; the type=2 order its order_children names is the arrow's end
     assert group["plans"] == [{"order": "offensive", "divisions_assigned": 1, "provinces": 4,
-                               "from_to": [300, 303]}]
-    first, guard = out["armies"]
+                               "from_to": [300, 303], "target_line": [303]}]
+    first, guard, second = out["armies"]
+    assert second["orders"] == "no plan of its own: it carries out its army group's plans"
     assert first["name"] == "1st Army" and first["army_group"] == "Army Group North"
     assert first["commander"] == {"name": "Archibald Douglas", "rank": "general", "skill": 3}
     assert first["divisions"] == 2           # the reinforcement request is not a division
     assert first["executes"] == "rush"
     front, fallback = first["orders"]        # the virtual fallback is the game's bookkeeping
+    # the AI's postfix o_strat_offensive_* on a front line does not make it an offensive
     assert front == {"order": "front", "divisions_assigned": 2, "provinces": 3, "from_to": [100, 102],
                      "against": ["GER"]}
     assert fallback["order"] == "fallback" and fallback["from_to"] == [200, 201]
@@ -427,7 +458,9 @@ def test_448_officers_with_trait_xp_against_cost_commands_unassigned_and_command
     assert fm["traits_in_progress"] == [
         {"trait": "Logistics Wizard", "id": "logistics_wizard", "xp": 900.0, "of": 1000.0, "percent": 90},
         {"trait": "Organizer", "id": "organizer", "xp": 650.0, "of": 1000.0, "percent": 65},
-        {"trait": "trickster", "id": "trickster", "xp": 40.0}]
+        {"trait": "Infantry Leader", "id": "infantry_leader", "xp": 60.0, "of": 600.0, "percent": 10},
+        {"trait": "trickster", "id": "trickster", "xp": 40.0},
+        {"trait": "commando", "id": "commando", "xp": 5.0}]          # every trait, not the first 3
     assert fm["commands"] == ["Army Group North (army group)"]
     assert douglas["commands"] == ["1st Army (army)"]
     assert douglas["traits_in_progress"] == [
@@ -447,9 +480,12 @@ def test_448_tech_bonuses_and_researched_per_folder(ctx):
         {"from": "Arms Programme", "percent": 50, "uses": 2, "categories": ["infantry_weapons"],
          "years_ahead_reduction": 1.0},
         {"from": "Industry Drive", "percent": 100, "uses": 1, "categories": ["industry", "electronics"]},
+        {"from": "Rifle Trials", "percent": 30, "uses": 1, "applied_to": "infantry_weapons2",
+         "categories": ["infantry_weapons"]},
         {"from": "Rifle Trials", "percent": 25, "uses": 1, "technologies": ["improved_infantry_weapons"]}]
     assert out["researching"] == ["infantry_weapons2"]
-    assert out["researched_by_folder"] == {"infantry_folder": "2 of 4", "support_folder": "1 of 2"}
+    assert out["researched_by_folder"] == {"infantry_folder": "2 of 5", "support_folder": "1 of 2"}
+    assert ask(ctx, "tech", "SWE")["research_bonuses"] == out["research_bonuses"]   # your own tag
 
 
 def test_448_tech_one_technology_and_one_folder(ctx):
@@ -458,19 +494,24 @@ def test_448_tech_one_technology_and_one_folder(ctx):
                                 "years_ahead")} == {
         "year": 1939, "cost": 1.5, "folder": "infantry_folder", "prerequisites": ["infantry_weapons1"],
         "leads_to": ["improved_infantry_weapons"], "state": "researching", "years_ahead": 2}
-    assert [b["from"] for b in two["bonuses_that_apply"]] == ["Arms Programme"]
+    assert [(b["from"], b["percent"]) for b in two["bonuses_that_apply"]] == [
+        ("Arms Programme", 50), ("Rifle Trials", 30)]        # its own claim applies to it
     improved = ask(ctx, "tech", "improved_infantry_weapons")
     assert improved["state"].startswith("locked") and improved["years_ahead"] == 3
-    assert [b["from"] for b in improved["bonuses_that_apply"]] == ["Arms Programme", "Rifle Trials"]
+    assert [(b["from"], b["percent"]) for b in improved["bonuses_that_apply"]] == [
+        ("Arms Programme", 50), ("Rifle Trials", 25)]        # not the one taken by infantry_weapons2
     assert ask(ctx, "tech", "infantry_weapons")["year"] == 1918          # @1918 resolved
     mountain = ask(ctx, "tech", "tech_mountaineers")
     assert mountain["excludes"] == ["tech_engineers"] and mountain["state"].startswith("excluded")
+    assert mountain["folder"] == "support_folder" and mountain["also_in_folders"] == ["infantry_folder"]
     folder = ask(ctx, "tech", "infantry_folder")
     assert folder["technologies"] == [
         {"technology": "infantry_weapons", "year": 1918, "state": "researched"},
         {"technology": "infantry_weapons1", "year": 1936, "state": "researched"},
+        {"technology": "tech_mountaineers", "year": 1936, "state": "excluded by an alternative you took"},
         {"technology": "infantry_weapons2", "year": 1939, "state": "researching"},
-        {"technology": "improved_infantry_weapons", "year": 1940, "state": "locked: research a prerequisite first"}]
+        {"technology": "improved_infantry_weapons", "year": 1940,
+         "state": "locked: research a prerequisite first"}]
 
 
 # --- (5) another country ------------------------------------------------------------------------
@@ -482,6 +523,8 @@ def test_448_each_view_refuses_another_country_and_says_why(ctx):
         assert set(out) == {"error"}, name
         assert "another country" in out["error"] and "screen" in out["error"], name
     assert ask(ctx, "armies", "SWE")["armies"]                   # your own tag is your screen
+    for name in ("training", "officers"):
+        assert "not a country" in ask(ctx, name, "Infantry")["error"], name
     assert "error" in ask(ctx, "armies", "9th Army") and "no army" in ask(ctx, "armies", "9th Army")["error"]
 
 

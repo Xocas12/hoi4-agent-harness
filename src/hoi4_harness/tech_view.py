@@ -22,6 +22,8 @@ Where it comes from: ``common/technologies`` (``start_year``, ``research_cost``,
 * ``slots.<tech>``: being researched now;
 * ``limited_use_bonus={ bonus uses id name category technology ahead_reduction }``: a bonus,
   ``uses`` 1 when absent; ``category`` may repeat;
+* a technology under way lists the bonuses it took in its own ``limited_use_bonus={ id }``
+  (and the bonus then has ``claim``): shown as ``applied_to``;
 * ``limited_use_cost_reduction_bonus={ cost_reduction uses id name }``.
 """
 
@@ -64,10 +66,11 @@ def tree(index) -> dict[str, dict]:
                 leads = []
                 for x, y in doc.blocks(ta + 1, tb, "path"):
                     leads += re.findall(r"leads_to_tech\s*=\s*([A-Za-z0-9_]+)", text[x + 1:y])
-                folder = None
+                folders = []
                 for x, y in doc.blocks(ta + 1, tb, "folder"):
                     found = re.search(r"\bname\s*=\s*([A-Za-z0-9_]+)", text[x + 1:y])
-                    folder = folder or (found.group(1) if found else None)
+                    if found and found.group(1) not in folders:
+                        folders.append(found.group(1))
                 xor, categories = [], []
                 for x, y in doc.blocks(ta + 1, tb, "xor"):
                     xor += re.findall(r"[A-Za-z0-9_]+", re.sub(r"#[^\n]*", "", text[x + 1:y]))
@@ -81,7 +84,8 @@ def tree(index) -> dict[str, dict]:
                     cost = float(value("research_cost")) if value("research_cost") else None
                 except ValueError:
                     cost = None
-                out[tech] = {"year": year, "cost": cost, "folder": folder, "leads_to": leads,
+                out[tech] = {"year": year, "cost": cost, "folder": folders[0] if folders else None,
+                             "folders": folders, "leads_to": leads,
                              "xor": [t for t in xor if t != tech], "categories": categories,
                              "prerequisites": []}
     for tech, spec in out.items():
@@ -91,14 +95,31 @@ def tree(index) -> dict[str, dict]:
     return out
 
 
+def claims(block: dict) -> dict[str, str]:
+    """bonus id -> the technology it is already applied to: a technology under way lists the
+    bonuses it took in its own ``limited_use_bonus={ id ... }`` (and the bonus has ``claim``)."""
+    out: dict[str, str] = {}
+    entries = block.get("technologies") if isinstance(block.get("technologies"), dict) else {}
+    for tech, entry in entries.items():
+        if isinstance(entry, dict) and "level" not in entry:
+            for ident in S.items(entry.get("limited_use_bonus")):
+                if isinstance(ident, str):
+                    out[ident] = tech
+    return out
+
+
 def bonuses(block: dict, index) -> list[dict]:
     out = []
+    taken = claims(block)
     for b in S.items(block.get("limited_use_bonus")):
         if not isinstance(b, dict):
             continue
         name = str(b.get("name") or "")
         row = {"from": (S.clean(S.name_of(index, name, name)) if index is not None else name) or "(unnamed)",
                "percent": round(100 * S.num(b.get("bonus"))), "uses": int(S.num(b.get("uses"), 1))}
+        tech = taken.get(S.ident(b.get("id")))
+        if tech or b.get("claim") is not None:
+            row["applied_to"] = tech or "a technology under way"
         cats = [str(c) for c in S.items(b.get("category")) if isinstance(c, str)]
         if cats:
             row["categories"] = cats
@@ -148,21 +169,25 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     done, busy = _states(block)
     techs = S.cached(index, "tech_tree", tree) if index is not None else {}
     own_bonuses = bonuses(block, index)
+    if ident and ident.strip().upper() == me:
+        ident = None                   # your own tag: your own research screen
     if ident:
         key = ident.strip()
         if key in techs:
             spec = techs[key]
             year = _year(scan)
             ahead = max(0, spec["year"] - year) if spec.get("year") and year else 0
-            applies = [b for b in own_bonuses if set(b.get("categories", [])) & set(spec["categories"])
-                       or key in b.get("technologies", [])]
+            applies = [b for b in own_bonuses if (set(b.get("categories", [])) & set(spec["categories"])
+                                                  or key in b.get("technologies", []))
+                       and b.get("applied_to") in (None, key)]
             return {"view": "tech", "technology": key, "name": S.clean(S.name_of(index, key, key)),
                     "year": spec["year"], "cost": spec["cost"], "folder": spec["folder"],
+                    **({"also_in_folders": spec["folders"][1:]} if spec.get("folders", [])[1:] else {}),
                     "prerequisites": spec["prerequisites"], "leads_to": spec["leads_to"],
                     "excludes": spec["xor"], "categories": spec["categories"],
                     "state": _state(key, spec, done, busy), "years_ahead": ahead,
                     "bonuses_that_apply": applies}
-        folder = {t: s for t, s in techs.items() if s.get("folder") == key}
+        folder = {t: s for t, s in techs.items() if key in s.get("folders", [])}
         if folder:
             rows = sorted(folder.items(), key=lambda kv: (kv[1].get("year") or 0, kv[0]))
             return {"view": "tech", "folder": key, "technologies": [
@@ -172,16 +197,20 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
         return {"error": f"no technology or folder {ident!r} in the playset"}
     by_folder: dict[str, list[int]] = {}
     for tech, spec in techs.items():
-        counts = by_folder.setdefault(spec.get("folder") or "(no folder)", [0, 0])
-        counts[1] += 1
-        if tech in done:
-            counts[0] += 1
+        for name in spec.get("folders", []):  # a technology in no folder is on no screen
+            counts = by_folder.setdefault(name, [0, 0])
+            counts[1] += 1
+            if tech in done:
+                counts[0] += 1
     return {"view": "tech", "country": me, "research_bonuses": own_bonuses,
             "researching": sorted(busy),
             "researched_by_folder": {f: f"{d} of {n}" for f, (d, n) in sorted(by_folder.items())},
             "note": "id=<technology> for its year, prerequisites, what it leads to and excludes, and "
                     "which bonuses apply; id=<folder> for a folder's tree by year. Researching ahead "
-                    "of a technology's year costs more for each year ahead."}
+                    "of a technology's year costs more for each year ahead. applied_to: the bonus "
+                    "is already taken by that technology under way. With some DLC the screen shows "
+                    "one folder of a pair (air_techs_folder or bba_air_techs_folder, naval_folder or "
+                    "mtgnavalfolder, armour_folder or nsb_armour_folder): the other stays at 0."}
 
 
 @hooks.view("tech", "the research tree and your research bonuses: no id: bonuses (percent, what for, "
