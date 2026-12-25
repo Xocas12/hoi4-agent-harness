@@ -3,6 +3,7 @@ constructor arguments, and array appends in factory mode). What is checked here 
 and the DLL's own handling of it; whether the engine takes each command is the rig's to show."""
 
 import copy
+import hashlib
 import os
 import shutil
 import struct
@@ -72,6 +73,14 @@ def test_528_a_recipe_that_fits_v2_is_still_sent_as_v2():
         assert len(message) == 128 and message[:4] == b"LLM2", name
     r = Recipe(0x1000, 0x40, (1, 2, 3, 4), bytes(64))
     assert r.wire == 2 and len(r.pack()) == cmdchannel.RECIPE_BYTES
+    # the bytes origin/main (655e830) sent for the confirmed commands and a factory recipe
+    sent = [cmdchannel.recipe_for("CPauseGame").pack(3),
+            cmdchannel.recipe_for("CRemoveProductionLineCommand", line_type=56, line_id=141).pack(4),
+            cmdchannel.recipe_for("CSetProductionLineAmountToProduceCommand", line_type=56,
+                                  line_id=141, amount=500).pack(5),
+            Recipe.from_factory(0xA5C350, 0xF0, {0x28: (4, 2), 0x34: (4, 1234)}).pack(6)]
+    assert hashlib.sha256(b"".join(sent)).hexdigest() == (
+        "8b097baf76e0c5422c52e701536bb29a318239dea9bc2841745f3dc240813060")
 
 
 def test_528_nine_arguments_go_as_v3_in_order():
