@@ -124,8 +124,11 @@ PATIENT_CAP_S = 90.0
 #: The world tree's last build may trail the game's date by this many game days before the
 #: prompt opens with a banner saying its files are stale (#482).
 TREE_LAG_DAYS = 30
+#: The harness's own lines (the model did not answer) are marked as the harness's status, not
+#: the country speaking (#488: no persona; the harness gives facts, plainly).
+HARNESS_MARK = "[harness status]"
 #: The line that tells the person, once per wait, that the answer is coming (#423).
-THINKING_LINE = "still thinking, one sec"
+THINKING_LINE = HARNESS_MARK + " the model is still working on an answer."
 #: How long the chat and quick sessions get to answer an interrupt before the process is
 #: killed (ClaudeSession.interrupt_grace_s). A kill leaves the next turn a cold process: on a
 #: loaded PC the default 3 s killed the chat and quick processes at almost every timeout.
@@ -144,12 +147,10 @@ REPLY_TRIES = 3
 #: After this many tries in a row that sent the person nothing, each owed line gets an honest
 #: short answer from the harness instead of another wait (rehearsal 7).
 HONEST_AFTER = 2
-HONEST = ("honestly not sure what's going on with {what} right now",
-          "no idea about {what} at the moment, haven't been watching",
-          "can't really tell you about {what} right now")
+HONEST = HARNESS_MARK + " no model answer in time. no harness facts on {what}."
 #: The honest answer to a line whose facts the previous honest line already gave (#482).
-HONEST_SAME = "nothing new on that since my last line"
-HONEST_PLAIN = ("honestly not sure on that one right now", "no idea on that one at the moment")
+HONEST_SAME = HARNESS_MARK + " no change since the previous status line."
+HONEST_PLAIN = HARNESS_MARK + " no model answer in time."
 #: A line that asks about the war or the front without naming a country (#423).
 _WAR_ASK = re.compile(r"\b(?:war|front|fighting|offensive|push|line|campaign|how'?s it going)\b", re.I)
 #: Names for the war facts line when neither the person's words nor the game's names give one.
@@ -1595,20 +1596,43 @@ class Responder:
                 and not named & set(tags)]
 
     def _honest(self, line, n: int = 0) -> str:
-        """A short honest answer for a line the models could not answer in time: no claim, no
-        promise, no holding line. ``n`` picks the wording (several in one turn differ). A line
-        about a war this country fights gets what the game's lines say of it (#423: "how's
-        russia going" got "honestly not sure what's going on with russia right now")."""
-        facts = self._war_facts(getattr(line, "text", "") or "")
+        """The harness's status line for a line the model could not answer in time (#488: the
+        harness speaking, marked as such, plain facts, no persona). A line about a war this
+        country fights gets the game's facts on it (#423); any other gets the country's own
+        figures, and names what it asked about when the harness has nothing on it. ``n`` is
+        kept for the callers."""
+        del n
+        text = getattr(line, "text", "") or ""
+        facts = self._war_facts(text)
         if facts:
-            return facts
-        tags = chat_facts.named_tags(getattr(line, "text", "") or "", self.tag)
-        names = [w for w, ts in chat_facts.mentions(line.text or "") if any(t in tags for t in ts)]
-        pick = (n + len(self._own_recent())) % len(HONEST)
-        if names:
-            what = " and ".join(dict.fromkeys(n.lower() for n in names[:2]))
-            return HONEST[pick].format(what=what)
-        return HONEST_PLAIN[pick % len(HONEST_PLAIN)]
+            return f"{HARNESS_MARK} no model answer in time. {facts}"
+        tags = chat_facts.named_tags(text, self.tag)
+        names = [w for w, ts in chat_facts.mentions(text) if any(t in tags for t in ts)]
+        own = self._own_facts(self._live_state())
+        head = (HONEST.format(what=" and ".join(dict.fromkeys(x.lower() for x in names[:2])))
+                if names else HONEST_PLAIN)
+        return head + (f" {own}" if own else "")
+
+    def _own_facts(self, state) -> str:
+        """The country's own figures from the game's lines ('' with none): date, states,
+        divisions, manpower, wars."""
+        if state is None:
+            return ""
+        bits = []
+        camp = getattr(state, "campaign", None)
+        if camp is not None and getattr(camp, "controlled_states", 0):
+            bits.append(f"{camp.controlled_states} states controlled")
+        if camp is not None and getattr(camp, "divisions", 0):
+            bits.append(f"{camp.divisions} divisions")
+        if getattr(state, "manpower", 0):
+            bits.append(f"{state.manpower:,} manpower")
+        wars = [w.against for w in getattr(state, "wars", None) or () if getattr(w, "against", None)]
+        if wars:
+            bits.append("at war with " + ", ".join(wars[:4]))
+        date = getattr(state, "date", "") or ""
+        if not bits:
+            return ""
+        return f"{self.tag}" + (f" on {date[:10]}" if date else "") + ": " + ", ".join(bits) + "."
 
     def _live_state(self):
         """The game state the log reader last read (no new read), or None."""
@@ -1646,20 +1670,20 @@ class Responder:
                     or _WAR_NAMES.get(w.against) or w.against).lower()
             bits = [f"at war with {name}" + (f" since {w.since[:7]}" if w.since else "")]
             if w.enemy_divisions:
-                bits.append(f"about {w.enemy_divisions} of their divisions by my intel")
+                bits.append(f"{w.enemy_divisions} enemy divisions known to {self.tag} intel")
             if w.surrender_progress is not None:
-                bits.append(f"they're at {round(w.surrender_progress * 100)}% surrender")
+                bits.append(f"enemy surrender progress {round(w.surrender_progress * 100)}%")
             parts.append(", ".join(bits))
         camp = getattr(state, "campaign", None)
         mine = []
         if camp is not None and camp.controlled_states:
-            mine.append(f"{camp.controlled_states} states under my control")
+            mine.append(f"{camp.controlled_states} states controlled")
         if camp is not None and camp.divisions:
             mine.append(f"{camp.divisions} divisions")
         if getattr(state, "manpower", 0):
-            mine.append(f"{state.manpower:,} manpower left")
-        line = "; ".join(parts)
-        return line + (". i've got " + ", ".join(mine) if mine else "")
+            mine.append(f"{state.manpower:,} manpower")
+        line = f"{self.tag}: " + "; ".join(parts) + "."
+        return line + (f" {self.tag} has " + ", ".join(mine) + "." if mine else "")
 
     @staticmethod
     def _reply_ids(waking) -> dict[str, int]:

@@ -194,13 +194,16 @@ def test_482_an_honest_line_about_our_war_gives_the_facts(tmp_path, monkeypatch)
     _with_war(ger)
     line = SimpleNamespace(text="how's russia going?", id=1)
     text = ger._honest(line)
-    assert "russia" in text and "since 1941-05" in text and "16% surrender" in text
-    assert "335" in text and "71 states" in text and "not sure" not in text
+    assert text.startswith(R.HARNESS_MARK)                       # the harness, not the country
+    assert "russia" in text and "since 1941-05" in text and "surrender progress 16%" in text
+    assert "335" in text and "71 states" in text and "1,091,599" in text
+    assert "not sure" not in text and " my " not in text and "i've" not in text
     war = ger._honest(SimpleNamespace(text="how's the war going?", id=2))
     assert "at war with" in war and "16%" in war                 # no country named: the big front
-    assert "not sure" in ger._honest(SimpleNamespace(text="what's italy doing?", id=3)) \
-        or "no idea" in ger._honest(SimpleNamespace(text="what's italy doing?", id=3)) \
-        or "can't really tell" in ger._honest(SimpleNamespace(text="what's italy doing?", id=3))
+    other = ger._honest(SimpleNamespace(text="what's italy doing?", id=3))
+    # #488: plain, marked, the harness's own figures; no casual player's "not sure"
+    assert other.startswith(R.HARNESS_MARK) and "italy" in other and "not sure" not in other
+    assert "212 divisions" in other and "SOV" in other
 
 
 # --- 4: stale world-tree pages ------------------------------------------------------------------------

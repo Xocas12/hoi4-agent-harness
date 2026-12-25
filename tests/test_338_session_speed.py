@@ -150,7 +150,7 @@ def test_338_a_turn_with_no_answer_at_all_retries_then_gives_up(tmp_path, monkey
         assert ger.tick()["chat"] is not None
     # #410: a try with nothing for the person answers it honestly, and it is read; #423: the
     # second try does so only past PATIENT_CAP_S of waiting, the last try always.
-    assert w.lines()[-1][:2] == ("GER", "person") and w.lines()[-1][2] in R.HONEST_PLAIN
+    assert w.lines()[-1][:2] == ("GER", "person") and w.lines()[-1][2].startswith(R.HONEST_PLAIN)
     now["t"] += R.RETRY_S + 1
     assert ger.tick()["chat"] is None
     assert Path(ger.run_dir).exists()
