@@ -135,6 +135,41 @@ def test_542_the_dll_log_says_which_validation_this_game_has(tmp_path):
     assert other.validation() == "raw"
 
 
+def test_542_class_tests_are_on_only_when_a_state_read_says_wrapper():
+    """The gate is the DLL's answer for this thread now, not the line it logged at load."""
+    class T:
+        def __init__(self, word):
+            self.word, self.lines = word, []
+
+        def inject(self, dll): ...
+
+        def signatures_matched(self):
+            return True
+
+        def validation(self):
+            return "wrapper"                         # compiled in, in every case below
+
+        def send(self, message):
+            seq = struct.unpack_from("<I", message, 4)[0]
+            if self.word is not None:
+                self.lines.append(f"LLMB|v5|dll|ack|seq={seq}|ctor=0x0|posted=0|guard=0|state=1"
+                                  f"{self.word}|us=0|paused=1|speed=2")
+
+        def acks(self):
+            out, self.lines = self.lines, []
+            return out
+
+    def on(word):
+        ch = cmdchannel.CommandChannel(T(word), Path("x.dll"))
+        ch.adopt()
+        return ch.class_tests_on(0.05, sleep=lambda s: None)
+
+    assert on("|check=wrapper|lax=1") is True
+    assert on("|check=raw|lax=1") is False           # Present is not on the main thread
+    assert on("") is False                           # a DLL from before #542
+    assert on(None) is False                         # no answer
+
+
 def test_542_a_transport_that_says_nothing_is_raw():
     class Silent: ...
 
@@ -199,7 +234,7 @@ def test_542_a_wrong_class_handle_is_acked_guard_1_through_the_wrapper(tmp_path)
         pytest.skip("no C compiler (set LLMB_CC to the llvm-mingw clang)")
     run = _host(cc, tmp_path / "wrapper", _SIGNATURES + _WRAPPER)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert run.stdout.strip() == "ok 5", run.stdout          # every CHECK ran
+    assert run.stdout.strip() == "ok 6", run.stdout          # every CHECK ran
     acks = [cmdchannel.parse_ack(line) for line in
             (tmp_path / "wrapper" / "acks.log").read_text().splitlines()]
     got = [(a.seq, a.posted, a.guard, a.check, a.lax) for a in acks]
@@ -209,8 +244,10 @@ def test_542_a_wrong_class_handle_is_acked_guard_1_through_the_wrapper(tmp_path)
         (3, False, True, "wrapper", 1),     # resolves to nothing: refused, as before
         (4, True, False, "raw", 1),         # negative control: off the main thread, the raw slot
         (5, False, True, "raw", 1),         # lets the wrong class through and stops only this
+        (6, False, False, "raw", 1),        # a state read off the main thread: nothing posted
+        (7, False, False, "wrapper", 1),    # and on it: the gate a caller reads first
     ]
-    assert all(a.paused is True and a.speed == 2 for a in acks)
+    assert all(a.paused is True and a.speed == 2 for a in acks[:5])
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the DLL is a Windows build")

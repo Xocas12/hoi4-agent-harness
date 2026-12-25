@@ -547,7 +547,8 @@ def validity_guard(data: bytes) -> dict | None:
     (``rva``, ``prologue``), the slot it calls (``valid_vtable_offset``), the byte (``byte_rva``
     and ``byte_at_rest``, its value in the file), and the engine's main-thread predicate
     (``main_thread_rva``, ``main_thread_prologue``), which the DLL asks before it takes the wrapper:
-    the byte is a plain global, and every engine caller of the wrapper is on the main thread.
+    the byte is a plain global, and the engine callers of the wrapper whose owner was found are
+    on the main thread (docs/unit-commands.md).
 
     None unless all of it is found and agrees: exactly one function of the wrapper's shape, its
     save and restore callees of theirs and naming one byte, that byte 1 in the file, the slot the
@@ -572,7 +573,7 @@ def validity_guard(data: bytes) -> dict | None:
         back = restore + 9 + struct.unpack("<i", r.group(1))[0]
         if read == clear == back:
             found.append((fn[0], m.group(2)[0], read))
-    if len({f[0] for f in found}) != 1:
+    if len(set(found)) != 1:
         return None
     rva, slot, byte = found[0]
     full = command_map(data)

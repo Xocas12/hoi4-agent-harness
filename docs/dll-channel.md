@@ -114,7 +114,8 @@ saves and restores a plain global byte and the engine's own callers are on that 
 other thread, or for an image where the wrapper's shape was not found, it calls the validity slot
 directly: that guard refuses only a handle that resolves to nothing, and a handle of the wrong
 class can crash the game inside the check (#537). Each ack says which it was
-(`check=wrapper|lax=1` or `check=raw`), and the DLL's log has one `llmb_cmd validation wrapper`
-or `raw` line per game. The threads and the reading are in
+(`check=wrapper|lax=1` or `check=raw`), as does a state read, which posts nothing. The DLL's log
+has one `llmb_cmd validation wrapper` or `raw` line per game, which says only what was compiled
+in. The threads and the reading are in
 [unit-commands.md](unit-commands.md#the-dlls-guard-542). Built and tested offline; the live check
-is in `docs/rehearsal10.md`.
+belongs to rehearsal 10 (#571).

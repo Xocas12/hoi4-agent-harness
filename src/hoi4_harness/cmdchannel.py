@@ -228,7 +228,8 @@ class Ack:
     ``check`` (#542): how the validity check was asked, ``wrapper`` (the engine's own, class tests
     on: a handle of the wrong class is refused) or ``raw`` (the slot itself: only a handle that
     resolves to nothing is); empty from a DLL built before it said. ``lax``: the engine's
-    class-test byte after the check, 1 at rest; None when the DLL did not say."""
+    class-test byte read after the check, 1 at rest (on the raw path, off the main thread, it
+    can catch the engine's own window and read 0); None when the DLL did not say."""
     seq: int
     posted: bool = False
     guard: bool = False
@@ -310,12 +311,14 @@ def recipe_version(transport) -> int:
 
 
 def validation(transport) -> str:
-    """How the DLL behind ``transport`` validates a command before it posts it (#542):
-    ``wrapper`` when it logged that it goes through the engine's own validity wrapper (a handle
-    of the wrong class is then refused, ``guard=1``), else ``raw`` (a DLL built before #542, one
-    for an image where the wrapper was not found, or a transport that says nothing): the raw
-    check refuses only a handle that resolves to nothing, and a wrong-class handle can crash the
-    game inside the check (#537)."""
+    """What the DLL behind ``transport`` was built with (#542): ``wrapper`` when it logged that
+    the engine's own validity wrapper is compiled in, else ``raw`` (a DLL built before #542, one
+    for an image where the wrapper was not found, or a transport that says nothing). ``wrapper``
+    here is necessary, not sufficient: the DLL takes the wrapper only on the engine's main
+    thread, decided per post. What tells that a wrong-class handle is refused is an ack with
+    ``check == "wrapper"``, which a state read gives without posting
+    (:meth:`CommandChannel.class_tests_on`). The raw check refuses only a handle that resolves
+    to nothing, and a wrong-class handle can crash the game inside it (#537)."""
     ask = getattr(transport, "validation", None)
     got = ask() if callable(ask) else "raw"
     return got if got in VALIDATION_PATHS else "raw"
@@ -417,6 +420,13 @@ class CommandChannel:
         """The clock as the DLL reads it now (``paused``, ``speed``); nothing is posted."""
         return self.post_wait(STATE, timeout, **kw)
 
+    def class_tests_on(self, timeout: float = 5.0, **kw) -> bool:
+        """Whether a post made now is validated through the engine's wrapper, so a handle of the
+        wrong class is refused (#542): the DLL's own answer to a state read, which posts nothing.
+        False for a DLL that does not say, one on the raw path, and no answer."""
+        ack = self.state(timeout, **kw)
+        return bool(ack) and ack.check == "wrapper"
+
 
 # --- the live Windows transport (CreateRemoteThread + named pipe + the DLL log) -------------------
 #
@@ -474,8 +484,9 @@ class DllLog:
         return 3 if any(want in line for line in text.splitlines()) else 2
 
     def validation(self) -> str:
-        """``wrapper`` when this game's DLL logged ``llmb_cmd validation wrapper (pid N)``, else
-        ``raw`` (it said raw, or it is a build from before #542 and said nothing)."""
+        """``wrapper`` when this game's DLL logged ``llmb_cmd validation wrapper (pid N)`` (the
+        wrapper is compiled in; whether a post takes it is in each ack), else ``raw`` (it said
+        raw, or it is a build from before #542 and said nothing)."""
         if not self.path.exists():
             return "raw"
         with open(self.path, "rb") as fh:

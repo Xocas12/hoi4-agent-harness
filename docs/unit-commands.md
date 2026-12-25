@@ -288,11 +288,12 @@ read and test, after this one.
 a save again, then one division into a new army in its own theatre. No division of another
 theatre is posted on purpose: the engine's check skips that test for an AI-run country. A
 wrong-class handle is posted on purpose only in the #542 check below, on a `confirmed` command
-and only after the DLL's log says `validation wrapper`.
+and only after a state read and a valid post have both been acked `check=wrapper`.
 
 ## The DLL's guard (#542)
 
-Built and tested offline; not yet posted into a game. The live check is in `docs/rehearsal10.md`.
+Built and tested offline; not yet posted into a game. The live check belongs to rehearsal 10
+(#571) and is written out on #542.
 
 **What the DLL does now.** Before it posts a command it asks the command whether it is valid
 through the engine's wrapper, 0x22e2ef0, not through the vtable slot. The wrapper saves the byte
@@ -300,8 +301,13 @@ at 0x143146920, writes 0, calls slot 9 and restores the byte, so the typed handl
 the check cast the object to the class they name. A handle of the wrong class is then refused
 like one that resolves to nothing: destroyed, not posted, `posted=0|guard=1`. Every ack names the
 path it took and the byte after it: `check=wrapper|lax=1`, or `check=raw` when the slot was called
-directly. The DLL also logs `llmb_cmd validation wrapper (pid N)` (or `raw`) once, before its
-ready line; `cmdchannel.validation(transport)` reads it.
+directly. A state read (which posts nothing) names the path a post would take now;
+`CommandChannel.class_tests_on()` asks it. The DLL also logs `llmb_cmd validation wrapper (pid N)`
+(or `raw`) once, before its ready line, and `cmdchannel.validation(transport)` reads it, but that
+line only says the wrapper is compiled in. **The gate for anything that leans on the class tests
+is an ack with `check=wrapper`, never the log line.** If the wrapper is compiled in and either of
+its two signatures does not match at load, the DLL does nothing at all, as for its other
+addresses.
 
 **The threads, as read from the executable.**
 
@@ -324,7 +330,8 @@ ready line; `cmdchannel.validation(transport)` reads it.
   site's function (0x209a450, called from 0x209d4b5) has no owner found; it sits between the
   trait tree's functions.
 - The engine has its own "is this the main thread": 0x2561120 reads a thread-local flag that
-  0x2561140 sets once, in the program's start-up function (0x128680). The functions that hand
+  0x2561140 sets, from two call sites, both on the start-up path (0x128680 and 0x210e6d0, which
+  only 0x128680 calls). The functions that hand
   out a new object id (0x228e8b0 and its neighbours, beside the handle lookup at 0x228e830)
   assert it, with the text `ThreadIsMainThread() && "You are probably not allowed to do this here"`.
   A command's execute makes objects with new ids, and the pump calls execute straight after the
@@ -343,11 +350,21 @@ check. On any other thread the DLL calls the slot directly and the ack says `che
 guard it had before, which refuses only a handle that resolves to nothing.
 
 What is left is a reader on another thread (a worker running a typed test) seeing 0 during the
-DLL's window. It then casts instead of only resolving: a handle of the right class still passes.
-The engine's own wrapper calls from the interface and the pump expose a worker to exactly that
-already, so the DLL adds windows, not a new condition. Not shown from the file: that the main
-thread is the one `Present` runs on. If it is not, every ack will say `check=raw`, the rehearsal
-check fails at its first step, and the class check has to be done on our side from the save.
+DLL's window. It then casts instead of only resolving: a handle of the right class still passes,
+and only a wrong-class handle changes outcome, from being read as the wrong class to being
+refused. Assumed, not read: that the engine's own wrapper calls from the interface and the pump
+already expose a worker to the same thing, so that the DLL adds windows and not a new condition.
+Whether workers run during those windows, or at `Present`, was not established.
+
+Not shown from the file: that the main thread is the one `Present` runs on. If it is not, the
+state read and every ack say `check=raw`, the rehearsal check stops at its first step (a state
+read, before anything is posted), and the class check has to be done on our side from the save.
+On the raw path `lax` is read off the main thread and can catch the engine's own window, so
+`lax=1` is only an invariant beside `check=wrapper`.
+
+Single-player only. `CNetworkServer`'s writer and the transfer classes were not followed to a
+thread, and the DLL does not check that the game is single-player: when the game hosts, the
+one-thread argument is unproven.
 
 **How it is found.** `cmdmap.validity_guard` finds the wrapper by its shape (the two calls
 around `call [rax+0x48]`), checks that both callees name one byte, that the byte is 1 in the

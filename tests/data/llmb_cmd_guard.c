@@ -70,6 +70,12 @@ int main(int argc, char **argv) {
     /* 5: there too, a handle that resolves to nothing is still refused */
     run(0, 5);
     CHECK(g_posts == 2 && g_dtors == 3 && g_seen_byte == 1);
+    /* 6: a state read names the path a post would take on this thread, and posts nothing */
+    cmd_t st; memset(&st, 0, sizeof st); st.wire = 2; st.r.seq = 6; st.r.flags = FLAG_STATE;
+    post_command(&st);
+    t_main = 1; st.r.seq = 7;
+    post_command(&st);
+    CHECK(g_posts == 2 && g_dtors == 3 && t_class_byte == 1);
     fclose(g_log);
     printf("ok %d\n", g_checks);
     return 0;
