@@ -44,6 +44,7 @@ for each thing a person does on the production screen, which route it has and wh
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from . import hooks
 from . import industry_files as files
@@ -438,11 +439,25 @@ SHIP_TYPES = frozenset({"screen_ship", "capital_ship", "submarine", "carrier", "
 #: naval and air entries, plus the carrier-plane ``ai_type`` values of plane_airframes.txt and
 #: x_plane_airframes.txt (vanilla ENG.txt keeps factories on cv_fighter and cv_naval_bomber).
 #: Each compiles to ``equipment_production_min_factories id = <role>``: "at least N factories
-#: (dockyards, for ships) on equipment of that type".
-ROLES = ("convoy", "screen_ship", "capital_ship", "submarine", "carrier", "support_ship",
+#: (dockyards, for ships) on equipment of that type". support_ship is not one (#483): see
+#: :data:`MALFORMED_TYPE_IDS`.
+ROLES = ("convoy", "screen_ship", "capital_ship", "submarine", "carrier",
          "fighter", "heavy_fighter", "interceptor", "cas", "tactical_bomber", "strategic_bomber",
          "naval_bomber", "scout_plane", "maritime_patrol_plane", "suicide",
          "cv_fighter", "cv_cas", "cv_naval_bomber", "cv_suicide", "cv_interceptor")
+#: Ids that 1.20's script_enum_equipment_category lists but the engine rejects as an
+#: ``equipment_production_min_factories`` id: rehearsal 8's error.log has one
+#: ``Malformed token: support_ship`` per block of ``id = support_ship`` in llmb_GER_production.txt
+#: (27 lines, #483), and no vanilla ai_strategy keys any category strategy by support_ship.
+#: :func:`install_strategy_ids` takes these out of what the install offers.
+MALFORMED_TYPE_IDS = frozenset({"support_ship"})
+#: Roles production_target refuses, with the reason the model reads.
+REFUSED_ROLES = {
+    "support_ship": ("support_ship is not a role the game takes for a production target: 1.20 rejects "
+                     "it as an equipment_production_min_factories id (Malformed token in error.log, "
+                     "#483). Name the hull instead: support_ship_hull (support ships) or "
+                     "repair_ship_hull (repair ships) keeps dockyards on that archetype"),
+}
 #: Words a model writes for a role. Cruisers are left out on purpose: a light cruiser is a screen
 #: and a heavy-battery cruiser a capital ship (00_ship_modules.txt add_equipment_type), so the
 #: word alone does not say which; name the role, or the hull (ship_hull_cruiser).
@@ -456,7 +471,7 @@ ROLE_ALIASES = {"destroyer": "screen_ship", "destroyers": "screen_ship", "screen
                 "tactical_bombers": "tactical_bomber", "strategic_bombers": "strategic_bomber",
                 "heavy_fighters": "heavy_fighter", "interceptors": "interceptor",
                 "carrier_fighter": "cv_fighter", "carrier_naval_bomber": "cv_naval_bomber",
-                "carrier_cas": "cv_cas"}
+                "carrier_cas": "cv_cas", "support_ships": "support_ship"}
 #: What a target's id is: a land family or a ship hull (the archetype strategy), or a role
 #: (the type strategy).
 FAMILY, HULL, ROLE = "family", "hull", "role"
@@ -489,6 +504,8 @@ def target_id(ident: str, index) -> tuple[str, str]:
                                "medium_tank_chassis_2, ship_hull_light_2, a family such as "
                                "artillery_equipment, or a role such as fighter or screen_ship)")
     role = ROLE_ALIASES.get(ident.lower(), ident.lower())
+    if role in REFUSED_ROLES:
+        raise hooks.OrderError(REFUSED_ROLES[role])
     if role in ROLES:
         return role, ROLE
     lookup = getattr(index, "equipment_archetype", None)
@@ -531,6 +548,80 @@ def target_strategy(ident: str, value: int | None = None) -> str:
     return text if value is None else f"{text} value = {value}"
 
 
+TYPE_STRATEGY = "equipment_production_min_factories"
+ARCHETYPE_STRATEGY = "equipment_production_min_factories_archetype"
+_STRATEGY = re.compile(r"\btype\s*=\s*(equipment_production_min_factories(?:_archetype)?)\s+"
+                       r"id\s*=\s*([A-Za-z0-9_]+)")
+
+
+def strategy_ids(text: str) -> set[tuple[str, str]]:
+    """``(strategy type, id)`` of every min_factories strategy in a generated strategy file."""
+    return set(_STRATEGY.findall(text))
+
+
+def _uncommented(path) -> str:
+    return "\n".join(line.split("#", 1)[0] for line in
+                     path.read_text(encoding="utf-8-sig", errors="replace").splitlines())
+
+
+def install_strategy_ids(game_dir) -> dict[str, set[str]]:
+    """The ids an install takes for the two min_factories strategies (#483), read from its files.
+
+    * the type strategy (``id`` is "type = ..." of the equipment database, _documentation.md):
+      common/script_enums.txt's ``script_enum_equipment_category``, plus the ``ai_type`` values
+      the equipment files declare or common/units/equipment/_documentation.md lists (cv_fighter,
+      cv_cas, ...; vanilla ENG.txt keys this strategy by cv_fighter), less
+      :data:`MALFORMED_TYPE_IDS`, which the engine rejects although the enum lists them;
+    * the archetype strategy: every archetype of common/units/equipment, ``is_archetype = yes``
+      or a ``duplicate_archetypes`` entry.
+    """
+    game = Path(game_dir)
+    types: set[str] = set()
+    enums = game / "common" / "script_enums.txt"
+    match = re.search(r"script_enum_equipment_category\s*=\s*\{([^{}]*)\}", _uncommented(enums))
+    if match:
+        types |= set(re.findall(r"[A-Za-z0-9_]+", match.group(1)))
+    equipment_dir = game / "common" / "units" / "equipment"
+    doc = equipment_dir / "_documentation.md"
+    if doc.is_file():
+        for listed in re.findall(r"ai_type\s*=\s*<([^>]*)>", doc.read_text(encoding="utf-8-sig",
+                                                                           errors="replace")):
+            types |= {t.strip() for t in listed.split("|") if _ID.match(t.strip())}
+    archetypes: set[str] = set()
+    for path in sorted(equipment_dir.glob("*.txt")):
+        text = _uncommented(path)
+        types |= set(re.findall(r"\bai_type\s*=\s*([A-Za-z0-9_]+)", text))
+        archetypes |= _archetypes_in(text)
+    return {TYPE_STRATEGY: types - MALFORMED_TYPE_IDS, ARCHETYPE_STRATEGY: archetypes}
+
+
+def _archetypes_in(text: str) -> set[str]:
+    """Archetype names of one equipment file: ``x = { ... is_archetype = yes ... }`` inside
+    ``equipments``, and the keys of ``duplicate_archetypes``."""
+    out: set[str] = set()
+    for section in re.finditer(r"\b(equipments|duplicate_archetypes)\s*=\s*\{", text):
+        depth, i, key, start = 1, section.end(), None, None
+        token = re.compile(r"([A-Za-z0-9_]+)\s*=\s*\{|\{|\}")
+        while depth and i < len(text):
+            m = token.search(text, i)
+            if not m:
+                break
+            if m.group(0) == "}":
+                depth -= 1
+                if depth == 1 and key:
+                    body = text[start:m.start()]
+                    if section.group(1) == "duplicate_archetypes" or re.search(
+                            r"\bis_archetype\s*=\s*yes\b", body):
+                        out.add(key)
+                    key = None
+            else:
+                if depth == 1 and m.group(1):
+                    key, start = m.group(1), m.end()
+                depth += 1
+            i = m.end()
+    return out
+
+
 @hooks.order("production_target",
              "Keep at least `factories` factories producing something, as the production screen's lines do: "
              "the game's AI, which runs your production, assigns them itself and keeps them there, opening a"
@@ -538,7 +629,8 @@ def target_strategy(ident: str, value: int | None = None) -> str:
              "what is not researched). Name one of: a land equipment family or any equipment of it "
              "(infantry_equipment_1 and infantry_equipment are the same target; tanks, tank "
              "destroyer/SPG/SPAA chassis, missiles, transport planes too); a ship hull or any ship of it "
-             "(ship_hull_light, ship_hull_cruiser_2, ship_hull_submarine_1: dockyards on that hull); a ship "
+             "(ship_hull_light, ship_hull_cruiser_2, ship_hull_submarine_1: dockyards on that hull; support "
+             "and repair ships only by hull, support_ship_hull and repair_ship_hull); a ship "
              "role (screen_ship, capital_ship, submarine, carrier, convoy: dockyards on every hull built for"
              " it); a plane role (fighter, heavy_fighter, interceptor, cas, tactical_bomber, "
              "strategic_bomber, naval_bomber, scout_plane, maritime_patrol_plane, cv_fighter, cv_cas, "
