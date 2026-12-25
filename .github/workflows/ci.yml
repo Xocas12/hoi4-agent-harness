@@ -48,7 +48,7 @@ jobs:
       # nobody has run them on a Mac. Then the task port once more as root, which is the only
       # way the read and write calls get exercised at all.
       - name: what macOS answered
-        run: pytest -q -s -p no:cacheprovider -k real_macos tests/test_470_platform_memory.py tests/test_471_platform_overlay.py
+        run: pytest -q -s -p no:cacheprovider -k real_macos
       - name: the task port as root
         run: sudo "$(which python)" -m pytest -q -s -p no:cacheprovider -k real_macos_the_task_port tests/test_470_platform_memory.py
 
