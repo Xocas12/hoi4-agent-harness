@@ -1,4 +1,0 @@
-tests (py3.12)	fail	6m26s	https://github.com/Xocas12/hoi4-agent-harness/actions/runs/51727376890/job/159908103747	
-agent smoke run	pass	16s	https://github.com/Xocas12/hoi4-agent-harness/actions/runs/51727376890/job/159908103262	
-mod static checks	pass	21s	https://github.com/Xocas12/hoi4-agent-harness/actions/runs/51727376890/job/159908103601	
-tests (py3.10)	pass	6m40s	https://github.com/Xocas12/hoi4-agent-harness/actions/runs/51727376890/job/159908103626	
