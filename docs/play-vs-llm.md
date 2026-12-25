@@ -241,6 +241,12 @@ hoi4-harness play-ai --me POL --ai GER --start 1939 --model haiku --user-dir "%T
 
 Replace `--no-launch` with `--hook-docs` for the full flow with the game window.
 
+A rehearsal never clicks ([no-input.md](no-input.md)). To load a save without walking the menus,
+add `--continue-save <SAVE>` (the game starts with `-continuelastsave`), and resume the paused
+game with `hoi4-harness clock resume --run <session folder>` when the session was started with
+`--clock harness --command-dll`. Otherwise the person loads the save. The click helpers earlier
+rehearsals used are retired.
+
 ## What was checked (12-18, without the game)
 
 - `play-ai`, `baked`, `chat` and `chat-overlay` start and show their help.

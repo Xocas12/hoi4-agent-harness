@@ -1,14 +1,10 @@
-"""Keyboard input as hardware scan codes.
+"""Keys as hardware scan codes, for the fake game only.
 
-HOI4 1.19 ignores the synthetic key events pyautogui sends (it posts virtual-key
-codes); a SendInput keystroke carrying a hardware scan code with
-``KEYEVENTF_SCANCODE`` and ``wVk=0`` is what the game's own input layer sees as a
-real key. Mouse clicks through pyautogui are unaffected and stay where they are.
-
-Everything here goes through one injectable function, ``send(scan_code, up)``, so
-the key tables, chord ordering and text typing are unit-testable without a
-keyboard. The default sender is SendInput on Windows; off Windows the platform layer has
-one for X11 and macOS (plat/keysend.py) and refuses in words elsewhere.
+No key reaches a real game or any window from here (``no_input.py``, the owner's rule of
+2026-12-25): the operating-system sender this module had was deleted. What is left is the key
+tables, the chord order and the text typing, all through one injected function,
+``send(scan_code, up)``, which the fake game supplies (``fakegame.FakeHOI4.send``, ``FileKeys``).
+``ScanCodeKeys()`` without one refuses.
 
 Typing text: lowercase letters, digits, space, ``-``, ``'``, ``,`` and ``.`` map to
 a scan code; uppercase letters and ``_`` go with shift. Anything else (``ö``, say)
@@ -18,13 +14,11 @@ whole string before sending a single key, so a half-typed search never happens.
 
 from __future__ import annotations
 
-import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
-KEYEVENTF_SCANCODE = 0x0008
-KEYEVENTF_KEYUP = 0x0002
+from ..no_input import removed
 
 _ROWS = {
     "q": 0x10, "w": 0x11, "e": 0x12, "r": 0x13, "t": 0x14, "y": 0x15, "u": 0x16, "i": 0x17,
@@ -52,11 +46,6 @@ _NAMES: dict[int, str] = {code: name for name, code in SCAN_CODES.items()}
 SHIFTED = {"_": "-"}
 
 SendFn = Callable[[int, bool], None]
-
-
-class UnsupportedPlatform(RuntimeError):
-    """No way to send scan-code input here (Windows: SendInput; X11: XTest; macOS: CGEvent with
-    the Accessibility permission; Wayland: none)."""
 
 
 def scan_code(key: str) -> int:
@@ -107,46 +96,15 @@ def text_chords(text: str) -> list[list[int]]:
     return chords
 
 
-def _sendinput(scan: int, up: bool) -> None:  # pragma: no cover - needs a keyboard
-    if sys.platform != "win32":
-        # Off Windows the platform layer sends (XTest on X11, CGEvent on macOS) or refuses in
-        # words with UnsupportedPlatform (Wayland, no display, no permission) (#471).
-        from ..plat import keysend
-
-        return keysend.send(scan, up)
-    import ctypes
-    from ctypes import wintypes
-
-    ulong_ptr = ctypes.c_size_t
-
-    class KEYBDINPUT(ctypes.Structure):
-        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
-                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
-                    ("dwExtraInfo", ulong_ptr)]
-
-    class MOUSEINPUT(ctypes.Structure):
-        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
-                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
-                    ("dwExtraInfo", ulong_ptr)]
-
-    class _Union(ctypes.Union):
-        _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
-
-    class INPUT(ctypes.Structure):
-        _fields_ = [("type", wintypes.DWORD), ("u", _Union)]
-
-    flags = KEYEVENTF_SCANCODE | (KEYEVENTF_KEYUP if up else 0)
-    event = INPUT(type=1, u=_Union(ki=KEYBDINPUT(0, scan, flags, 0, 0)))
-    if ctypes.windll.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)) != 1:
-        raise OSError("SendInput did not accept the key event")
-
-
 class ScanCodeKeys:
-    """Presses chords and types text as hardware scan codes."""
+    """Presses chords and types text as scan codes, into the sender it was given (the fake game's)."""
 
     def __init__(self, send: SendFn | None = None, sleep: Callable[[float], None] = time.sleep,
                  key_gap: float = 0.03, hold: float = 0.06, char_gap: float = 0.02):
-        self._send = send or _sendinput
+        if send is None:
+            raise removed("a keyboard with no injected sender (ScanCodeKeys without send=)",
+                          "Only the fake game has one.")
+        self._send = send
         self._sleep = sleep
         self.key_gap, self.hold, self.char_gap = key_gap, hold, char_gap
         #: Called right after every key event goes out. Rival mode uses it to take the
@@ -198,8 +156,8 @@ class ScanCodeKeys:
 
 
 class GuiKeys:
-    """Keys through a pyautogui-shaped object. Not what reaches HOI4 (see the
-    module docstring); it is what a test double and non-game windows use."""
+    """Keys through an injected mouse-and-keyboard double (what a test hands the driver as
+    ``gui=``). Nothing real is behind it."""
 
     def __init__(self, gui):
         self._gui = gui

@@ -1,5 +1,10 @@
 # Interaction: can an LLM do what a human does, faithfully?
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 `docs/observation.md` answers the seeing half: an LLM country sees nearly every panel. This
 file answers the acting half, one row per action a player takes on a panel (HOI4 1.20), with the
 route that does it and whether that route is faithful.
