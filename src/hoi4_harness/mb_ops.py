@@ -33,6 +33,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import os
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
@@ -119,6 +120,22 @@ ID_TABLES = ("state", "region", "sea_region", "province")
 #: Argument tables that are carried as a number and never branched on: the leaf copies the cell.
 VALUE_TABLE = "value"
 
+#: The switch for scope arguments (#456): ``HOI4_MB_SCOPE_ARGS=1`` at install makes ops 13 and 14
+#: carry their state, and op 24 its province and that province's state, as numbers the leaf
+#: reads as a scope (``var:llmb_mb_a0 = { ... }``) instead of one leaf per id. Off (the default)
+#: until the live probe in docs/live-channel.md ("Scope arguments") has passed on a running game.
+SCOPE_ARGS_ENV = "HOI4_MB_SCOPE_ARGS"
+#: The table of a derived argument: the state of the post's province, filled in by :func:`encode`
+#: from the ``province.state`` table (op 24 with the switch on), never given by the caller.
+PROVINCE_STATE = "province_state"
+PROVINCE_STATE_TABLE = "province.state"
+
+
+def scope_args_on() -> bool:
+    """Whether this install writes scope arguments (:data:`SCOPE_ARGS_ENV`)."""
+    return os.environ.get(SCOPE_ARGS_ENV, "").strip() == "1"
+
+
 #: The fixed opcodes of #349 (16-27; 23 and 27 stay reserved for the focus path).
 OP_STEER, OP_DIRECTIVE, OP_POSTURE, OP_CLEAR_DIRECTIVES = 16, 17, 18, 19
 OP_REGION_ORDER, OP_PROD_TARGET, OP_BUILD_TARGET = 20, 21, 22
@@ -147,6 +164,11 @@ class Arg:
     #: For an argument the body does not depend on beyond a check the harness makes before
     #: posting (air_mission's mission: the region's weight is the lever, #349).
     carry: bool = False
+    #: An id (state or province) the leaf reads from its cell as a scope or a value, with the
+    #: switch on (:func:`scope_args_on`): one leaf for every id instead of one per id, when every
+    #: id's compiled body is the same but for the id (:func:`scope_tree`). Encoded against its id
+    #: table as before, so the harness still refuses an id outside the live table.
+    scope: bool = False
 
 
 @dataclass(frozen=True)
@@ -268,9 +290,21 @@ class Tables:
         except ValueError:
             raise OpError(f"{value!r} is not in the {table} table ({len(items)} entries)") from None
 
+    def province_state(self, province) -> int:
+        """The state of ``province`` (``province.state`` table, written with the switch on)."""
+        try:
+            wanted = str(int(province))
+        except (TypeError, ValueError):
+            raise OpError(f"{province!r} is not a province id") from None
+        for row in self.extra.get(PROVINCE_STATE_TABLE, ()):
+            pid, _, sid = str(row).partition("\t")
+            if pid == wanted:
+                return int(sid)
+        raise OpError(f"province {wanted} has no state in the live table")
+
     def value(self, table: str, number: int):
         """The inverse of :meth:`number`."""
-        if table in (*ID_TABLES, "count", VALUE_TABLE):
+        if table in (*ID_TABLES, "count", VALUE_TABLE, PROVINCE_STATE):
             return int(number)
         items = self.table(table)
         if not 1 <= number <= len(items):
@@ -347,6 +381,7 @@ STEER_ROUTES = ("steer_production", "steer_army", "steer_spending", "steer_navy"
 
 
 def _core_ops() -> list[LiveOp]:
+    scope = scope_args_on()
     return [
         LiveOp("echo", (), op=OP_ECHO),
         LiveOp("noop", (), op=OP_NOOP),
@@ -356,9 +391,9 @@ def _core_ops() -> list[LiveOp]:
         # the v1 production steer; op 16 is the route for steer_production now (routes=())
         LiveOp("steer_production", (Arg("id", "equipment"), Arg("level", "steer_levels")),
                op=12, order="steer_production", routes=()),
-        LiveOp("front_order", (Arg("state", "state"), Arg("order", "front_orders")),
+        LiveOp("front_order", (Arg("state", "state", scope=scope), Arg("order", "front_orders")),
                op=13, order="set_front_order"),
-        LiveOp("construction", (Arg("state", "state"), Arg("building", "buildings"),
+        LiveOp("construction", (Arg("state", "state", scope=scope), Arg("building", "buildings"),
                                 Arg("count", "count", limit=20)),
                op=14, order="queue_construction", repeat="count"),
         LiveOp("diplomacy", (Arg("action", "diplomacy"), Arg("target", "tags")),
@@ -381,9 +416,12 @@ def _core_ops() -> list[LiveOp]:
                _prod_target_body, op=OP_PROD_TARGET, order="production_target"),
         LiveOp("build_target", (Arg("building", "build.buildings"), Arg("count", VALUE_TABLE, 2000)),
                _build_target_body, op=OP_BUILD_TARGET, order="construction_target"),
-        LiveOp("province_building", (Arg("province", "province"),
+        LiveOp("province_building", (Arg("province", "province", scope=scope),
                                      Arg("building", "province.buildings"),
-                                     Arg("count", "count", limit=10)),
+                                     Arg("count", "count", limit=10),
+                                     # a3: the province's state, the scope the body runs in (#456)
+                                     *((Arg("state", PROVINCE_STATE, optional=True, scope=True),)
+                                       if scope else ())),
                op=OP_PROVINCE_BUILDING, order="queue_province_building", repeat="count"),
         LiveOp("cond", (Arg("item", "cond.items"),), _cond_body, op=OP_COND, raw=True),
         LiveOp("plan_off", (Arg("rule", "plan_rules"),), _plan_off_body, op=OP_PLAN_OFF),
@@ -622,10 +660,13 @@ def encode(op_name: str, args: dict, ops: Iterable[LiveOp], tables: Tables) -> t
         for i, v in enumerate(values):
             numbers[i] = int(v)
     else:
-        unknown = set(args) - {a.name for a in op.args_schema}
+        unknown = set(args) - {a.name for a in op.args_schema if a.table != PROVINCE_STATE}
         if unknown:
             raise OpError(f"{op_name}: unknown argument(s) {', '.join(sorted(unknown))}")
         for i, arg in enumerate(op.args_schema):
+            if arg.table == PROVINCE_STATE:
+                numbers[i] = tables.province_state(args.get("province"))
+                continue
             if _empty(args.get(arg.name)):
                 if arg.optional:
                     continue            # 0: the leaf without this argument
@@ -811,7 +852,7 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
     in slot order (None where the compiler refused): what a post with those numbers must run
     (the equivalence test walks the dispatch against it)."""
     branch = [(i, a) for i, a in enumerate(op.args_schema)
-              if a.name != op.repeat and a.table != VALUE_TABLE and not a.carry]
+              if a.name != op.repeat and a.table not in (VALUE_TABLE, PROVINCE_STATE) and not a.carry]
     carried = [(i, a) for i, a in enumerate(op.args_schema) if a.carry]
     given = dict(domains or {})
     if states is not None:
@@ -866,6 +907,12 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
         return "\n".join(tree(f"llmb_mb_a{i}", leaves, "")) if leaves else None
 
     nested = (build(0, {}) or "").splitlines()
+    if any(a.scope for _i, a in branch):
+        scoped = scope_tree(op, grid, branch)
+        if scoped is not None:
+            return scoped
+        _log.warning("%s: the scope form does not fit (a body differs beyond its id): one leaf "
+                     "per id, as without the switch", op.name)
     if len(branch) == 2:
         seq = sequence_tree(grid, (f"llmb_mb_a{branch[0][0]}", f"llmb_mb_a{branch[1][0]}"))
         if seq is not None and len("\n".join(seq)) < len("\n".join(nested)):
@@ -876,7 +923,74 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
 def branch_slots(op: LiveOp) -> tuple[int, ...]:
     """The a-cells of the arguments the dispatch branches on, in order (op_tree's ``grid`` keys)."""
     return tuple(i for i, a in enumerate(op.args_schema)
-                 if a.name != op.repeat and a.table != VALUE_TABLE and not a.carry)
+                 if a.name != op.repeat and a.table not in (VALUE_TABLE, PROVINCE_STATE) and not a.carry)
+
+
+_SCOPE_KEY = re.compile(r"(?<![\w.:])(\d+) = \{")
+
+
+def _scoped_leaf(op: LiveOp, leaf: str, ident: int, slot: int, derived: int | None) -> str | None:
+    """``leaf`` (compiled for ``ident``) with the id read from cell ``slot``: the state scope
+    ``<id> = {`` as ``var:llmb_mb_aN = {``, a province as ``province = var:ROOT.llmb_mb_aN`` and
+    its state's scope as ``var:llmb_mb_a<derived>``; the click marker's nonce replaced by the
+    op and the cell (``click|o13|a0=[?llmb_mb_a0]``). None when the id's scope is not there.
+    Whether the id appears anywhere else is decided by comparing the ids' results
+    (:func:`scope_tree`): a body that names its id elsewhere differs from the next id's."""
+    var = f"llmb_mb_a{slot}"
+    text = CLICK_MARKER.sub(f'log = "LLMB|v5|click|o{op.op}|a{slot}=[?{var}]"', leaf)
+    if derived is None:
+        text, n = re.subn(rf"(?<![\w.:]){ident} = \{{", f"var:{var} = {{", text)
+    else:
+        text, n = re.subn(rf"\bprovince = {ident}\b", f"province = var:ROOT.{var}", text)
+        text, m = _SCOPE_KEY.subn(f"var:llmb_mb_a{derived} = {{", text)
+        n = n and m
+    return text if n else None
+
+
+def scope_tree(op: LiveOp, grid: dict[tuple[int, ...], str | None],
+               branch: Sequence[tuple[int, Arg]]) -> list[str] | None:
+    """The op with its scope argument read from the cell (#456, switch :func:`scope_args_on`):
+    a tree over the other arguments whose leaf runs in ``var:llmb_mb_aN``'s scope, guarded by
+    ``llmb_mb_aN > 0``. Only when, for every value of the other arguments, every id of the
+    domain compiled and the bodies are the same but for the id (``_scoped_leaf``); else None
+    and the op keeps one leaf per id. The harness's table check still decides which ids a post
+    may carry (encode), so what can be ordered does not change."""
+    at = [j for j, (_i, a) in enumerate(branch) if a.scope]
+    if len(at) != 1:
+        return None
+    j = at[0]
+    slot = branch[j][0]
+    derived = next((i for i, a in enumerate(op.args_schema) if a.table == PROVINCE_STATE), None)
+    groups: dict[tuple[int, ...], set[str | None]] = {}
+    ids: dict[tuple[int, ...], set[int]] = {}
+    for key, leaf in grid.items():
+        rest = key[:j] + key[j + 1:]
+        got = _scoped_leaf(op, leaf, key[j], slot, derived) if leaf else None
+        groups.setdefault(rest, set()).add(got)
+        ids.setdefault(rest, set()).add(key[j])
+    if any(len(v) < 2 for v in ids.values()):
+        return None                     # one id cannot show the body does not depend on it
+    leaves = {}
+    for rest, bodies in groups.items():
+        if None in bodies and len(bodies) > 1:
+            return None                 # an id refused or different: not one body for every id
+        if bodies != {None}:
+            if len(bodies) != 1:
+                return None
+            leaves[rest] = bodies.pop()
+    if not leaves:
+        return None
+    guard = " ".join(_check(f"llmb_mb_a{s}", ">", 0) for s in (slot, derived) if s is not None)
+    others = [i for k, (i, _a) in enumerate(branch) if k != j]
+
+    def nest(level: int, prefix: tuple[int, ...]) -> list[str]:
+        if level == len(others):
+            return [f"if = {{ limit = {{ {guard} }}", leaves[prefix], "}"]
+        values = sorted({k[level] for k in leaves if k[:level] == prefix})
+        return tree(f"llmb_mb_a{others[level]}",
+                    [(v, "\n".join(nest(level + 1, prefix + (v,)))) for v in values])
+
+    return nest(0, ())
 
 
 def _balanced(lines: Sequence[str]) -> bool:
@@ -1198,8 +1312,23 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
         "cond.items": tuple(live_rules.cond_items(index, tag, targets, first)),
         "plan_rules": rules,
     })
+    if scope_args_on():
+        extra[PROVINCE_STATE_TABLE] = province_states(index, provinces)
     tables = replace(base, provinces=tuple(sorted(provinces)), extra=extra)
     return tables, {"province": sorted(provinces)}
+
+
+def province_states(index, provinces: Iterable[int]) -> tuple[str, ...]:
+    """``"<province>\t<state>"`` for each of ``provinces`` the playset puts in a state (#456)."""
+    wanted = {int(p) for p in provinces}
+    out = []
+    for sid, state in (getattr(index, "states", None) or {}).items():
+        if not str(sid).isdigit():
+            continue
+        for p in getattr(state, "provinces", ()) or ():
+            if str(p).isdigit() and int(p) in wanted:
+                out.append(f"{int(p)}\t{int(sid)}")
+    return tuple(sorted(out, key=lambda row: int(row.split("\t")[0])))
 
 
 def _land_families(index) -> set[str]:

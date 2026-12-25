@@ -243,6 +243,46 @@ alone (a round number above GER's 11.2 MB then), and #438 kept the number and me
 Raise it on purpose, with the new sizes here. `llmb_mb_sizes.json` in the mod folder records
 each install.
 
+**Scope arguments (#456, off by default).** With `HOI4_MB_SCOPE_ARGS=1` in the environment of
+the process that installs the op tables, ops 13, 14 and 24 stop writing one leaf per id. The
+state (op 24: the province) travels in its cell as before, and the leaf reads it:
+`var:llmb_mb_a0 = { ... }` for 13 and 14. Op 24 runs in `var:llmb_mb_a3 = { ... }` with
+`province = var:ROOT.llmb_mb_a0`, where a3 is the province's state, filled in by `encode` from
+the `province.state` table the install writes. Each leaf is guarded by its cells being > 0, and
+the click marker reads `click|o<op>|a0=<id>`. The form is written only when every id of the
+domain compiled to the same body but for the id (`mb_ops.scope_tree`); otherwise the op keeps
+one leaf per id. `encode` still checks the id against the live table, so the ids a post may
+carry do not change. Measured for GER and SOV on 1.20: 8.32 to 3.27 MB and 11.67 to 3.22 MB.
+`tests/test_456_scope_args.py` runs every (id, other arguments) pair of GER's install through
+the scope dispatch in the fake game's VM against the per-id leaf.
+
+What the fake VM cannot show is whether the game accepts a variable as a state scope, and a
+variable as `province =` inside `free_building_slots` and `add_building_construction`. Until a
+running game has shown it, the switch stays off. The probe (not run yet):
+
+1. In the rehearsal rig only (`C:/dev/hoi4-rehearse`, `--user-dir C:/dev/hoi4-rehearse/user
+   --hook-docs`; never the real playset or Documents). Start the session with the switch on:
+   `set HOI4_MB_SCOPE_ARGS=1` in the shell, then `hoi4-harness play-ai ... --user-dir
+   C:/dev/hoi4-rehearse/user --hook-docs` with GER as an LLM country. Check that
+   `user/mod/llm_bridge/llmb_mb_tables_GER.json` lists four arguments for `province_building`.
+2. Once the install is written, stop GER's responder process, so that the probe is the only
+   writer to GER's mailbox. The probe finds the cells itself (`memchannel.Session.start`, as
+   `python -m hoi4_harness.memchannel order` does).
+3. Pick a state GER owns (`HOI4_PROBE_STATE`, e.g. 64) and one of its provinces with a free
+   bunker slot (`HOI4_PROBE_PROVINCE`). Run:
+   `set HOI4_SCOPE_PROBE=1` and set `HOI4_PROBE_PID`, `HOI4_PROBE_PIDS` (the session's pids.json),
+   `HOI4_PROBE_SAVE` (the session's text save), `HOI4_PROBE_LOG` (`user/logs/game.log`),
+   `HOI4_PROBE_MOD` (`user/mod/llm_bridge`), `HOI4_PROBE_RUN` (a new folder), then
+   `python -m pytest tests/live/test_456_scope_probe.py -s`.
+4. Pass: both tests pass. Each ack is ok=1; op 24's ok=1 is set inside `var:llmb_mb_a3` past
+   the province guard, so it proves both forms resolved. The click lines read `click|o13|a0=<state>`
+   and `click|o24|a0=<province>`, and `error.log` gained no line naming the op file or a
+   `var:llmb_mb_a` scope. Then, in the next autosave (`user/save games`, text), the state's block
+   has the flag `llmb_front_hold_own` and GER's construction queue has a bunker in that province.
+   A fail on any of these leaves the switch off. Note what error.log said.
+5. After a pass, the default can change to on (`scope_args_on`) in its own PR, with the probe's
+   output attached.
+
 **Production bands.** ai_strategy files are read at launch, so a live country's production and
 construction targets are written as range bands: for each family (and building), one block per
 edge {1,2,3,4,5,6,8,10,12,15,20,25,30,40,50,60,80,100,125,150,200,250,300} plus the launch
