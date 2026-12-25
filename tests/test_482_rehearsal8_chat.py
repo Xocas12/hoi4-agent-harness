@@ -8,6 +8,7 @@ from __future__ import annotations
 import inspect
 import io
 import json
+import time
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -410,3 +411,69 @@ def test_482_a_war_facts_line_asked_twice_still_goes_out(tmp_path, monkeypatch):
     b = w.log.post("person", "GER", "and russia now?", "1943-01-07")
     sent = ger._send_honest([a, b])
     assert [s.message.reply_to for s in sent] == [a.id, b.id]
+
+
+# --- the fact-check (factcheck/, 12-25): the tree stopped at 1942-12-11 for seven game months ----------
+
+
+def test_482_a_slow_save_read_does_not_hold_the_build(tmp_path, monkeypatch):
+    import threading as th
+    monkeypatch.setattr(WF, "SAVE_READ_TIMEOUT_S", 0.05)
+    w = _tree(tmp_path)
+    save = tmp_path / "autosave.hoi4"
+    save.write_text("x", encoding="utf-8")
+    release = th.Event()
+    reads = []
+
+    def slow(path):                                          # rehearsal 8: 72 s on 86 MB
+        reads.append(path)
+        release.wait(5)
+        return "the 1943 world"
+
+    t0 = time.monotonic()
+    assert w._read_public(save, slow) is WF.STILL_READING
+    assert w._read_public(save, slow) is WF.STILL_READING   # no second parse of the same save
+    assert time.monotonic() - t0 < 1.0 and len(reads) == 1
+    release.set()
+    w._pending_public["thread"].join(2)
+    assert w._read_public(save, slow) == "the 1943 world"
+
+
+def test_482_the_live_state_replaces_a_stale_index_now(tmp_path, monkeypatch):
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _answers("ok"), start=1_798_169_414.0)
+    state = _with_war(ger)
+    state.date = "1943-07-01"
+    index = ("# World file\nbuild 26 | game date 1942-12-11\n\n## Now (log 1942-12-11)\nPP 6 | fuel <25%\n\n"
+             "## Alerts\n- out of supply in Kaluga\n- rifles 0\n\n## Files\nyou/now.md | ...\n")
+    monkeypatch.setattr("hoi4_harness.observation.render.render_full",
+                        lambda st, max_events=0: "## GER -- 1943-07-01\nPP 180 | fuel 61%\nFactories: 200")
+    got = ger._live_now(index)
+    assert "PP 6" not in got and "Kaluga" not in got and "PP 180 | fuel 61%" in got
+    assert "## Now (live, log 1943-07-01" in got and "## Files" in got
+    state.date = "1942-12-11"
+    assert ger._live_now(index) == index                     # not newer: the tree's stays
+
+
+def test_482_the_stale_tree_banner_opens_the_tree_text_past_30_days(tmp_path, monkeypatch):
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _answers("ok"), start=1_798_169_414.0)
+    news.set("1943-01-20")
+    ger.tick()
+    tree = SimpleNamespace(read_point=lambda: {"date": "1942-12-11"})
+    assert ger._tree_lag(tree).startswith("STALE WORLD TREE: its files were last built for 1942-12-11, 40")
+    news.set("1943-01-05")
+    ger.tick()
+    assert ger._tree_lag(tree) == ""
+    src = inspect.getsource(R.Responder._tree_text)
+    assert "parts.insert(0, lag)" in src
+
+
+def test_482_each_build_is_logged_with_its_time(tmp_path, monkeypatch):
+    logged = []
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _answers("ok"), start=1_798_168_900.0)
+    ger._log = logged.append
+    last = WF.Report(26, "1942-12-11", 150, 140, 0, 0, 0, {"log": 0.5, "render": 2.0, "write": 23.0})
+    ger.sight = SimpleNamespace(tree=SimpleNamespace(last=last, error=None), tree_error=None)
+    ger._tree_health()
+    ger._tree_health()
+    assert [m for m in logged if "build 26" in m] == [
+        "responder GER: world tree: build 26 for 1942-12-11 in 25.5 s (140 files written)"]

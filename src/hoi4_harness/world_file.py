@@ -109,6 +109,11 @@ def stale_note(text: str, today: str) -> str:
             "and hedge what you take from it.")
 
 
+#: The longest a build waits for its own parse of the save (#482); past it the build goes on
+#: with the last save's public half and the parse finishes in the background.
+SAVE_READ_TIMEOUT_S = 10.0
+#: What ``WorldFile._read_public`` answers while its parse is still running.
+STILL_READING = object()
 #: The INDEX's war section title (war_ledger.block); the responder drops it when its live block
 #: from the perception thread is in the same prompt.
 WAR_TITLE = war_ledger.SECTION
@@ -2229,8 +2234,42 @@ class WorldFile:
                     world is None
                     or fog.day(getattr(got, "date", "")) == fog.day(getattr(world, "date", ""))):
                 return got
-        self.save_reads += 1
-        return WP.read(Path(path))
+        return self._read_public(Path(path), WP.read)
+
+    def _read_public(self, path: Path, reader):
+        """``reader(path)`` (a full parse of the save, 72 s on rehearsal 8's 86 MB one) in a
+        thread of its own, waited for at most SAVE_READ_TIMEOUT_S (#482). STILL_READING while it runs:
+        the build goes on with the previous public half and the log sections, and a later
+        build takes the result once it is there. The game rewrites autosave.hoi4 every few
+        real minutes at high speed, so a build that waited for each parse never caught up."""
+        try:
+            stat = path.stat()
+            key = (str(path), stat.st_mtime, stat.st_size)
+        except OSError:
+            key = (str(path), None, None)
+        pending = getattr(self, "_pending_public", None)
+        if pending is None or pending["key"] != key:
+            if pending is not None and pending["thread"].is_alive():
+                return STILL_READING           # one parse at a time: the older one finishes first
+            box: dict = {"key": key}
+
+            def run() -> None:
+                try:
+                    box["world"] = reader(path)
+                except Exception as exc:  # noqa: BLE001 - reported by the build that takes it
+                    box["error"] = exc
+
+            box["thread"] = threading.Thread(target=run, name="world-file-save-read", daemon=True)
+            self._pending_public = pending = box
+            self.save_reads += 1
+            box["thread"].start()
+        pending["thread"].join(SAVE_READ_TIMEOUT_S)
+        if pending["thread"].is_alive():
+            return STILL_READING
+        self._pending_public = None
+        if "error" in pending:
+            raise pending["error"]
+        return pending.get("world")
 
     def _shared_save_text(self, key) -> str | None:
         """The save's text from the session's reader (``public``, a WorldWatch) when it holds the
@@ -2350,8 +2389,14 @@ class WorldFile:
             try:
                 stat = Path(path).stat()
                 key = (str(path), stat.st_mtime, stat.st_size)
-                if key != self._save_key and (held is None or held[1] == stat.st_mtime):
-                    self._public = self._public_world(Path(path))
+                due = key != self._save_key and (held is None or held[1] == stat.st_mtime)
+                fresh = self._public_world(Path(path)) if due else STILL_READING
+                if due and fresh is STILL_READING:
+                    src.notes.append(f"public world: the save is still being read (over "
+                                     f"{SAVE_READ_TIMEOUT_S:.0f} s); the save sections are the "
+                                     "last save's until it is done")
+                if fresh is not STILL_READING:
+                    self._public = fresh
                     seconds["public read"] = time.time() - started
                     got = getattr(observer, "ledger", None)
                     if got:

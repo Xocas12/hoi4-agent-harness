@@ -131,6 +131,9 @@ REBUILD_MIN_S = 1800.0
 #: (#423): a slow turn on a loaded PC is waited for, not cut at REPLY_BOUND_S and replaced
 #: with "not sure". Past REPLY_BOUND_S the person is told once that the answer is coming.
 PATIENT_CAP_S = 90.0
+#: The world tree's last build may trail the game's date by this many game days before the
+#: prompt opens with a banner saying its files are stale (#482).
+TREE_LAG_DAYS = 30
 #: The line that tells the person, once per wait, that the answer is coming (#423).
 THINKING_LINE = "still thinking, one sec"
 #: How long the chat and quick sessions get to answer an interrupt before the process is
@@ -1303,7 +1306,8 @@ class Responder:
             shown.append(index)
             lag = self._tree_lag(tree)
             if lag:
-                parts.append(lag)
+                parts.insert(0, lag)              # the top of the tree text: read first (#482)
+            index = self._live_now(index)
             changed = tree.changes_since(role)
             if changed:
                 parts.append("Changed since you last looked:\n" + changed)
@@ -2908,6 +2912,13 @@ class Responder:
                 tree.today = self._now_date() or ""
             except Exception:  # noqa: BLE001 - a date hint is a help
                 pass
+        last = getattr(tree, "last", None)
+        gen = getattr(last, "generation", None)
+        if gen is not None and gen != getattr(self, "_tree_gen_said", None):
+            self._tree_gen_said = gen
+            took = sum((getattr(last, "seconds", None) or {}).values())
+            self._log(f"responder {self.tag}: world tree: build {gen} for {getattr(last, 'date', '?')} "
+                      f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)")
         errors = [getattr(self.sight, "tree_error", None), getattr(tree, "error", None)]
         text = "; ".join(str(e) for e in errors if e)
         if text != getattr(self, "_tree_error_said", ""):
@@ -2915,11 +2926,34 @@ class Responder:
             if text:
                 self._log(f"responder {self.tag}: world tree: {text[:300]}")
 
+    def _live_now(self, index: str) -> str:
+        """The INDEX with its "Now" and "Alerts" sections replaced by the log reader's live state
+        when that is newer (#482: the tree stopped building at 1942-12-11 and every chat turn
+        for seven game months got December's PP 6, fuel under 25% and rifles 0)."""
+        from .world_file import iso
+
+        found = re.search(r"^## Now \(log (\d{4}-\d{2}-\d{2})\)", index or "", re.M)
+        state = self._live_state()
+        live = iso(getattr(state, "date", "") or "") if state is not None else ""
+        if not found or not live or live <= found.group(1):
+            return index
+        try:
+            from .observation.render import render_full
+
+            lines = [ln for ln in render_full(state, max_events=0).splitlines()[1:9]
+                     if ln.strip() and not ln.startswith(("Since last turn", "AT WAR ", "  "))]
+        except Exception:  # noqa: BLE001 - without it the stale block goes, marked
+            lines = []
+        index = _drop_section(_drop_section(index, "## Now"), "## Alerts")
+        block = [f"## Now (live, log {live}; the tree's Now of {found.group(1)} is replaced)"] + lines
+        head, sep, rest = index.partition("\n## ")
+        return head.rstrip("\n") + "\n\n" + "\n".join(block) + ("\n\n## " + rest if sep else "\n")
+
     def _tree_lag(self, tree) -> str:
-        """A line for the prompt when the tree was last built more than STALE_DAYS game days
-        before today (a restart serves the last run's tree until its first save is read; a
-        build that fails keeps the old pages), '' otherwise."""
-        from .world_file import STALE_DAYS, days_between
+        """A banner for the top of the prompt when the tree was last built more than
+        TREE_LAG_DAYS game days before today (a restart serves the last run's tree until its
+        first save is read; a build that fails keeps the old pages), '' otherwise."""
+        from .world_file import days_between
 
         try:
             built = str(tree.read_point().get("date") or "")
@@ -2927,9 +2961,9 @@ class Responder:
             return ""
         today = self._now_date() or ""
         age = days_between(built[:10], today[:10]) if built and today else None
-        if age is None or age <= STALE_DAYS:
+        if age is None or age <= TREE_LAG_DAYS:
             return ""
-        return (f"The world tree's files were last built for {built[:10]}, {age} game days before "
+        return (f"STALE WORLD TREE: its files were last built for {built[:10]}, {age} game days before "
                 f"today ({today[:10]}): their numbers and lists are stale. Trust the live blocks "
                 "here over them, and hedge what you take from a file.")
 
