@@ -162,14 +162,14 @@ def launch_isolated(game_dir: Path, user_dir: Path, extra: Sequence[str] = (), *
     """Start hoi4.exe with ``-userdir=<user_dir>`` (plus ``extra``) outside this process tree.
 
     Returns the new process id (record it: it is the only thing the rig may kill), or None
-    when Windows did not start it. ``launch`` defaults to ``campaign.restart.wmi_launch``;
+    when Windows did not start it. ``launch`` defaults to ``campaign.launch.wmi_launch``;
     tests pass a fake. Nothing is sent to the game: no keys, no clicks, no focus change.
     """
     args = isolated_args(user_dir, extra, debug=debug, real_user_dirs=real_user_dirs)
     if not (Path(user_dir) / "dlc_load.json").is_file():
         raise IsolationError(f"{user_dir} has no dlc_load.json: build the rig folder first")
     if launch is None:
-        from .campaign.restart import wmi_launch as launch
+        from .campaign.launch import wmi_launch as launch
     return launch(Path(game_dir), args)
 
 

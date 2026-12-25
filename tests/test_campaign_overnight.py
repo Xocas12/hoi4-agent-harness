@@ -120,20 +120,12 @@ class Window:
 
 
 def test_by_default_the_harness_waits_and_never_takes_the_focus():
-    assert HarnessConfig().campaign_take_focus is False
+    assert not hasattr(HarnessConfig(), "campaign_take_focus")       # #586: no opt-in either
     window, slept, said = Window(come_back_after=3), [], []
     patient = PatientFocus(window.check, sleep=slept.append, retry_seconds=60, log=said.append)
     assert patient("Hearts of Iron IV").focused
     assert window.taken == 0 and slept == [60, 60, 60]
     assert any("waiting for the game window" in line for line in said)
-
-
-def test_with_the_opt_in_it_asks_for_the_window_and_logs_that_it_did():
-    window, slept, said = Window(come_back_after=50), [], []
-    patient = PatientFocus(window.check, sleep=slept.append, log=said.append, take=window.take)
-    assert patient("Hearts of Iron IV").focused
-    assert window.taken == 1 and slept == []
-    assert any("campaign_take_focus is on" in line for line in said)
 
 
 def test_the_wait_is_bounded_and_ends_in_a_stop(tmp_path):
