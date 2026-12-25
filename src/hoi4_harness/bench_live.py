@@ -123,7 +123,7 @@ class Rig(Protocol):
 
 
 class RealRig:
-    """play-ai as a child process, the clock through scripts/cmdpost.py (the command DLL), the
+    """play-ai as a child process, the clock through hoi4-harness clock (the command DLL), the
     game stopped by pid. No window is touched."""
 
     def spawn(self, argv: list[str], log: Path) -> Proc:
