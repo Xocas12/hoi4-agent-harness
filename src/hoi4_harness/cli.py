@@ -1435,7 +1435,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    vanilla=bool(getattr(args, "vanilla", False)),
                                    decide=decide, clock_owner=owner, command_dll=command_dll,
                                    clock_hold=args.clock_hold,
-                                   command_route=getattr(args, "command_route", None))
+                                   command_route=getattr(args, "command_route", None),
+                                   arm=getattr(args, "arm", None) or "llm")
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -3188,6 +3189,10 @@ def build_parser() -> argparse.ArgumentParser:
                               "production, prototypes = llm (the default for all five) or game_ai, "
                               "e.g. --decide events=game_ai,production=game_ai, or all=game_ai "
                               "(docs/llm-decisions.md; default from HOI4_DECISIONS)")
+    play_ai.add_argument("--arm", choices=("llm", "plain", "reflex"), default="llm",
+                         help="who plays the AI countries, for the benchmark (#572, docs/benchmark.md): "
+                              "llm (the default), plain (no model, no plan: the game's own AI) or "
+                              "reflex (an empty plan, the mod's reflexes, no model)")
     play_ai.add_argument("--vanilla", action="store_true",
                          help="play vanilla plus the AI mod instead of your own playset (your mods "
                               "come back afterwards); by default your mods load, the AI mod last")

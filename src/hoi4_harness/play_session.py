@@ -73,6 +73,10 @@ def default_runs_root() -> Path:
     return home_dir() / "play" / "runs"
 
 
+#: play-ai --arm (#572): who plays the AI countries in a benchmark run.
+ARMS = ("llm", "plain", "reflex")
+
+
 def matchup_name(me: str | None, ais: list[str]) -> str:
     """The session folder's name for this matchup: ``play-<you>-vs-<ais>``."""
     mine = me.lower() if me else "none"
@@ -354,8 +358,15 @@ class Session:
                  debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None,
                  vanilla: bool = False, decide: dict | None = None,
                  clock_owner: str | None = None, command_dll: Path | None = None,
-                 clock_hold: str = "pause", command_route: str | None = None):
+                 clock_hold: str = "pause", command_route: str | None = None, arm: str = "llm"):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
+        if arm not in ARMS:
+            raise ValueError(f"arm {arm!r}: one of {', '.join(ARMS)}")
+        #: play-ai --arm (#572, the benchmark): llm, the model plays (the default); plain, no model
+        #: and no plan, the game's own AI runs the countries; reflex, an empty plan installed (the
+        #: mod marks the country and runs its reflexes) and no model. plain and reflex start no
+        #: responder, no chat panel and no debrief.
+        self.arm = arm
         #: play-ai --vanilla: the game runs vanilla plus llm_bridge (#332), not the person's mods.
         self.vanilla = vanilla
         #: play-ai --decide (decisions.py, #477): who makes each of the five choices.
@@ -537,7 +548,7 @@ class Session:
         (self.dir / "session.json").write_text(json.dumps(
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
-             "decide": self.decide,
+             "decide": self.decide, "arm": self.arm,
              "started": time.time()}, indent=2),
             encoding="utf-8")
         if self.vanilla:
@@ -572,6 +583,9 @@ class Session:
 
     def plans(self) -> None:
         from . import baked
+
+        if self.arm != "llm":
+            return self.arm_plans()
 
         watch = (self.me,) if self.me else ()
 
@@ -669,8 +683,33 @@ class Session:
             for line in pool.map(one, self.ais):
                 self.out(line)
 
+    def arm_plans(self) -> None:
+        """--arm plain or reflex: no model is asked. plain takes every plan file of these countries
+        out of the mod, so the game's AI runs them unmarked; reflex installs an empty plan, so the
+        mod marks them and its reflexes run with no rule of the model's."""
+        from . import baked
+
+        for tag in self.ais:
+            if self.arm == "plain":
+                gone = baked.uninstall(self.mod_dir, tag)
+                self.out(f"{tag}: plain arm, no model and no plan ({len(gone)} plan file(s) removed).")
+                continue
+            channel = (baked.offline_channel(self.game_dir, tag, self.mod_folders) if self.mod_folders
+                       else baked.offline_channel(self.game_dir, tag))
+            plan = {"rules": [], "summary": "reflex arm: no model, an empty plan"}
+            compiled = baked.compile_plan(plan, tag, channel, (self.me,) if self.me else ())
+            baked.install(compiled, self.mod_dir, tag)
+            self.out(f"{tag}: reflex arm, an empty plan installed and no model.")
+
     def start_helpers(self) -> None:
         from .plat import process
+
+        if self.arm != "llm":
+            # No responder and no panel: only the game's pids are followed (launch starts that).
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self.game_pids.since = time.time()
+            self.game_pids.reset()
+            return
 
         python = sys.executable
         windowless = Path(python).with_name("pythonw.exe")
@@ -983,7 +1022,7 @@ class Session:
                 self.out("Your game settings and mods are back as they were.")
         self.out(f"Plans and chats are kept in {self.dir}: play the same countries again to "
                  "continue.")
-        if self.debrief and self.played:
+        if self.debrief and self.played and self.arm == "llm":
             self.run_debrief()
 
     def run_debrief(self) -> None:
