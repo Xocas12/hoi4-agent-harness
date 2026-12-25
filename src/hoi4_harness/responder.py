@@ -503,6 +503,8 @@ class Responder:
         self.clock_hold = clock_hold
         #: clock.ClockTool: the model's game_clock tool, under the same rule.
         self.clock_tool = clock_tool
+        #: ``clock_sweep() -> bool``: lifts a pause whose holder died (ClockHold.sweep).
+        self.clock_sweep = clock_hold.sweep if clock_hold is not None else None
         self._hold_swept = 0.0
         self.person = person.upper() if person else None
         self.llm_tags = [t.upper() for t in llm_tags if t and t.upper() != self.tag]
@@ -3372,11 +3374,11 @@ class Responder:
         """One pass: the log tail (tree, detectors, wakes), the chat, the turn to speak first."""
         out: dict = {"chat": None, "woke": [], "speak": None}
         self.kick.clear()
-        if self.clock_hold is not None and time.monotonic() - self._hold_swept >= 30.0:
+        if self.clock_sweep is not None and time.monotonic() - self._hold_swept >= 30.0:
             # a pause whose holder died (a responder killed mid-decision) is lifted here (#481)
             self._hold_swept = time.monotonic()
             try:
-                if self.clock_hold.sweep():
+                if self.clock_sweep():
                     self._log(f"responder {self.tag}: lifted a clock hold its process left behind")
             except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
                 self._log(f"responder {self.tag}: clock sweep: {type(exc).__name__}: {exc}")

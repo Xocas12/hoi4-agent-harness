@@ -327,6 +327,141 @@ def test_481_negative_a_hold_never_raises_into_the_decision(tmp_path):
     h.close()
 
 
+class LaggyGame(FakeGame):
+    """The session runs a command some frames after it takes it (rig: a pause shows 139 to 154 ms
+    after the post): here, ``lag`` recipes later. The ack still says what the clock was."""
+
+    def __init__(self, lag=3, **kw):
+        super().__init__(**kw)
+        self.lag, self.due = lag, []
+
+    def send(self, message):
+        self.due = [(n - 1, fn) for n, fn in self.due]
+        for _n, fn in [d for d in self.due if d[0] <= 0]:
+            fn()
+        self.due = [d for d in self.due if d[0] > 0]
+        was = (self.paused, self.speed)
+        super().send(message)
+        now = (self.paused, self.speed)
+        if now != was:                                             # the effect comes later
+            self.paused, self.speed = was
+            self.due.append((self.lag, lambda: (setattr(self, "paused", now[0]),
+                                                setattr(self, "speed", now[1]))))
+
+
+def test_481_a_command_that_lands_late_is_waited_for(tmp_path):
+    game = LaggyGame()
+    c = Clock(channel(game), clock.HARNESS, sleep=lambda s: None)
+    assert c.pause() is True and game.paused                       # back only once the game says so
+    assert c.resume() is True and not game.paused
+    # the three things the lag used to break: a hold that ends at once ...
+    h = hold(game, tmp_path, "ger-desk")
+    h.clock = c
+    h.begin()
+    h.end()
+    assert not game.paused and not game.due
+    # ... orders that are delivered in no time ...
+    h.begin()
+    h.applying()
+    h.end()
+    assert not game.paused and not game.due and game.speed == 3
+    # ... and a second hold right behind the first one's release
+    h.begin()
+    h.end()
+    other = hold(game, tmp_path, "sov-plan")
+    other.clock = c
+    assert other.begin() and game.paused
+    other.end()
+    assert not game.paused
+
+
+def test_481_negative_a_game_that_never_pauses_is_not_reported_as_held(tmp_path):
+    class Deaf(FakeGame):
+        def send(self, message):
+            was = self.paused
+            super().send(message)
+            self.paused = was                                      # takes the command, does nothing
+
+    said = []
+    h = ClockHold(Clock(channel(Deaf()), clock.HARNESS, settle_s=0.05), "ger-plan", tmp_path / "clock",
+                  timer=Timer, log=said.append)
+    assert h.begin() is False and "did not pause" in said[-1]
+
+
+def test_481_a_command_whose_ack_is_lost_is_still_undone(tmp_path):
+    class LostAck(FakeGame):
+        lose = True
+
+        def acks(self):
+            out = super().acks()
+            if self.lose and any("ctor=0xe57930|posted=1" in line for line in out):
+                self.lose = False
+                return [line for line in out if "posted=1" not in line]
+            return out
+
+    game = LostAck(speed=3)
+    c = Clock(channel(game), clock.HARNESS, timeout=0.05)
+    h = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer)
+    assert h.begin() is False and game.paused                      # the pause went out; its ack did not
+    assert json.loads((tmp_path / "clock" / "state.json").read_text())["ours"] is True
+    assert h.sweep() is True and not game.paused                   # the record was there to act on
+
+
+def test_481_a_hold_that_ends_under_a_delivering_one_lets_the_game_run(tmp_path):
+    game = FakeGame(speed=3)
+    plan, desk = hold(game, tmp_path, "ger-plan"), hold(game, tmp_path, "ger-desk")
+    plan.begin()
+    plan.applying()
+    assert not game.paused
+    desk.begin()                                                   # a desk question meanwhile
+    assert game.paused
+    desk.end()                                                     # answered, nothing to deliver
+    assert not game.paused and game.speed == 0                     # the plan's orders get their ticks
+    plan.end()
+    assert not game.paused and game.speed == 3
+
+
+def test_481_negative_a_dll_from_before_the_clock_is_not_posted_through(tmp_path):
+    class OldDll(FakeGame):
+        """Knows no flags: a state read is a malformed recipe, and every pause command toggles."""
+
+        def send(self, message):
+            seq, ctor = struct.unpack_from("<II", message, 4)
+            flags = struct.unpack_from("<I", message, 20)[0]
+            if flags & cmdchannel.FLAG_STATE:
+                self._acks.append(f"LLMB|v5|dll|refused|seq={seq}|malformed recipe")
+                return
+            self.sent.append(("pause", flags))
+            self.paused = not self.paused
+            self._acks.append(f"LLMB|v5|dll|ack|seq={seq}|ctor=0x{ctor:x}|posted=1|guard=0|us=5")
+
+    game = OldDll()
+    c = Clock(channel(game), clock.HARNESS)
+    tool = ClockTool(c, "GER", tmp_path / "clock")
+    for act in (c.pause, c.resume):
+        with pytest.raises(ClockRefused):
+            act()
+    assert not tool.call({"action": "resume"})[0] and not tool.call({"action": "pause"})[0]
+    assert hold(game, tmp_path).begin() is False
+    assert game.sent == [] and not game.paused                     # the toggle was never sent
+    with pytest.raises(cmdchannel.NotReady):                       # and connect() does not adopt it
+        cmdchannel.connect(1, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=game,
+                           wait_s=0.0)
+
+
+def test_481_the_watchdog_of_an_ended_hold_does_not_end_the_next_one(tmp_path):
+    Timer.made.clear()
+    game = FakeGame()
+    h = hold(game, tmp_path)
+    h.begin()
+    old = Timer.made[-1]
+    h.end()
+    h.begin()
+    old.fn()                                                       # fired late
+    assert h.holding and game.paused
+    h.end()
+
+
 # --- the model's tool -----------------------------------------------------------------------------
 
 def test_481_game_clock_is_offered_only_when_the_harness_owns_the_clock():
@@ -556,6 +691,34 @@ def test_481_a_responder_gets_a_clock_only_with_a_dll_and_it_is_the_persons_when
     assert cli._clock_parts(args, "GER", None, tmp_path, tmp_path, said.append) is None
 
 
+def test_481_with_a_person_at_the_clock_a_responder_has_nothing_to_touch_it_with(tmp_path):
+    from hoi4_harness import cli
+
+    said: list[str] = []
+    args = _baked_args(tmp_path, clock_hold="pause")
+    theirs = cli._clock_setup(args, "GER", "HAI", tmp_path, tmp_path, said.append)
+    assert (theirs.plan, theirs.tool, theirs.sweep, theirs.desk()) == (None, None, None, None)
+    assert "a person owns it" in said[-1]
+    # the control: the same session with nobody at the clock gets all four
+    ours = cli._clock_setup(args, "GER", None, tmp_path, tmp_path, said.append)
+    assert isinstance(ours.plan, ClockHold) and isinstance(ours.tool, ClockTool)
+    assert isinstance(ours.desk(), ClockHold) and ours.desk().name == "ger-desk" and ours.sweep
+    assert ours.plan.name == "ger-plan" and ours.plan.folder == tmp_path / "clock"
+    args.clock_hold = "off"                                        # no hold; the tool, and a sweep for it
+    off = cli._clock_setup(args, "GER", None, tmp_path, tmp_path, said.append)
+    assert off.plan is None and off.desk() is None and off.tool is not None and off.sweep is not None
+    args.command_dll = None
+    none = cli._clock_setup(args, "GER", None, tmp_path, tmp_path, said.append)
+    assert (none.plan, none.tool, none.sweep) == (None, None, None) and "no command DLL" in said[-1]
+
+
+def test_481_the_older_clock_switch_gives_the_clock_to_the_person():
+    assert clock.owner_for(None, env={"HOI4_CLOCK_OWNER": "player"}) == clock.PLAYER
+    assert clock.owner_for(None, env={"HOI4_CLOCK_OWNER": "harness"}) == clock.HARNESS
+    assert clock.owner_for("HAI", env={"HOI4_CLOCK_OWNER": "harness"}) == clock.PLAYER   # never the other way
+    assert clock.owner_for(None, "harness", env={"HOI4_CLOCK_OWNER": "player"}) == clock.HARNESS
+
+
 def test_481_command_dll_is_a_built_file_or_built_under_the_runs_folder(tmp_path, monkeypatch):
     from hoi4_harness import cli
 
@@ -601,19 +764,52 @@ def test_481_negative_no_ack_means_the_clock_is_not_known(tmp_path):
     c = Clock(channel(Silent()), clock.HARNESS, timeout=0.05)
     with pytest.raises(ClockRefused, match="did not"):
         c.state()
-    with pytest.raises(ClockRefused, match="did not acknowledge"):
+    with pytest.raises(ClockRefused, match="did not"):
         c.pause()
 
 
+class View:
+    """One process's end of a game: its own place in the DLL's log, as DllLog keeps it."""
+
+    def __init__(self, game: FakeGame, log: list):
+        self.game, self.log, self.pos = game, log, 0
+
+    def inject(self, dll):
+        self.game.inject(dll)
+
+    def signatures_matched(self):
+        return self.game.matched
+
+    def send(self, message):
+        self.game.send(message)
+        self.log.extend(self.game.acks())
+
+    def acks(self):
+        out, self.pos = self.log[self.pos:], len(self.log)
+        return out
+
+
 def test_481_two_processes_do_not_read_each_others_acks():
-    game = FakeGame()
-    one, two = channel(game), channel(game)
-    one._seq, two._seq = 0x100000, 0x200000                        # connect() gives each its own base
-    seq = one.post(cmdchannel.STATE)
-    assert two.state(0.05) is not None                             # two reads its own, and sees one's
+    game, log = FakeGame(paused=True, speed=1), []
+    one = CommandChannel(View(game, log), Path("llmb_cmd.dll"), _seq=0x100000)
+    two = CommandChannel(View(game, log), Path("llmb_cmd.dll"), _seq=0x200000)
+    one.open()
+    two.open()
+    seq = one.post(cmdchannel.STATE)                               # one asks while the game is paused
+    game.paused = False
+    mine = two.state(0.05)                                         # two reads the log: both lines
+    assert mine.seq == 0x200001 and mine.paused is False           # ... and takes only its own
     one.deliver()
-    assert seq not in two._seen or two._seen[seq].seq == seq
-    assert cmdchannel.seq_base() != 0 and cmdchannel.seq_base() < 2 ** 32
+    assert one._seen[seq].paused is True                           # one's answer is still its own
+    # the control: with the same base, two would have taken one's line for its answer
+    clash = CommandChannel(View(game, log), Path("llmb_cmd.dll"), _seq=0x100000)
+    clash.open()
+    clash.transport.pos = 0
+    clash._seq = seq - 1
+    game.acks = lambda: []                                         # its own answer never comes
+    assert clash.post_wait(cmdchannel.STATE, 0.05).paused is True  # the stale line, wrongly
+    base = cmdchannel.seq_base()
+    assert 0 < base < 2 ** 32 and base & 0xFFF == 1
 
 
 def test_481_the_link_attaches_once_per_game_and_again_after_a_relaunch(tmp_path):
@@ -657,7 +853,31 @@ def test_481_connect_loads_the_dll_once_and_a_second_process_only_attaches():
     assert first.ready() and game.injected == 1
     second = cmdchannel.connect(1, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=game)
     assert second.ready() and game.injected == 1                   # found ready: not loaded again
-    assert first._seq == second._seq != 0 or first._seq != 0
+    assert first._seq >= 1 << 12 and second._seq >= 1 << 12        # each counts from a base of its own
+
+    class Hitch(Game):
+        def acks(self):
+            return []                                              # loaded, but no frame for 2 s
+
+    slow = Hitch()
+    slow.matched = True
+    with pytest.raises(cmdchannel.NotReady, match="did not answer"):
+        cmdchannel.connect(1, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=slow,
+                           sleep=lambda s: None, clock=iter(range(0, 1000)).__next__)
+    assert slow.injected == 0                                      # never loaded a second time
+
+    class Gone(Game):
+        """The log's ready line is an earlier game's with the same PID: no pipe until it is loaded."""
+
+        def send(self, message):
+            if not self.injected:
+                raise OSError("no such pipe")
+            super().send(message)
+
+    gone = Gone()
+    gone.matched = True
+    assert cmdchannel.connect(1, pid_files=[], save=None, dll=Path("llmb_cmd.dll"), transport=gone).ready()
+    assert gone.injected == 1
 
     stale = FakeGame(matched=False)
     with pytest.raises(cmdchannel.NotReady, match="did not match"):
@@ -675,8 +895,19 @@ def test_481_file_lock_is_exclusive_and_a_dead_owners_is_taken_over(tmp_path):
             with cmdchannel.FileLock(path, wait_s=0.05):
                 pass
     assert not path.exists()
+    old = (time.time() - 120, time.time() - 120)
+    path.write_text("4242 abc")
+    os.utime(path, old)                                            # two minutes old, its owner alive
+    with pytest.raises(TimeoutError):
+        with cmdchannel.FileLock(path, stale_s=30, wait_s=0.05, alive=lambda pid: True):
+            pass
+    assert path.read_text() == "4242 abc"                          # an old lock is not a dead one
+    with cmdchannel.FileLock(path, stale_s=30, wait_s=0.05, alive=lambda pid: pid != 4242):
+        assert path.read_text().split()[0] == str(os.getpid())
+        path.write_text("777 someone-else")                        # taken over meanwhile
+    assert path.exists()                                           # only its own lock is removed
     path.write_text("")
-    os.utime(path, (time.time() - 120, time.time() - 120))         # its owner died two minutes ago
+    os.utime(path, old)                                            # made, never filled in
     with cmdchannel.FileLock(path, stale_s=30, wait_s=0.05):
         pass
 
@@ -726,3 +957,15 @@ def test_481_negative_another_shape_bakes_nothing():
 
     bare = cmdmap.clock_recipe(build({"CQuit": ("session",)}))
     assert bare["pause"] is None and bare["speed"] is None
+
+
+def test_481_the_in_game_idlers_vtable_is_found_by_its_rtti_name():
+    """The DLL calls the sink and pause getters only on an object with this vtable: in the menus
+    the same global holds another class (rig 2026-12-25: it answered "not paused" at the main menu)."""
+    from cmdmap_helpers import build
+
+    data = build({"CQuit": ("session",)})
+    classes = cmdmap.command_map(data)["classes"]
+    assert cmdmap.class_vtable(data, ".?AVCQuit@@") == classes["CQuit"]["vtable"]
+    assert cmdmap.class_vtable(data, cmdmap.INGAME_IDLER) is None      # not in this image: nothing baked
+    assert cmdmap.INGAME_IDLER == ".?AVCInGameIdler@@"

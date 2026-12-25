@@ -118,21 +118,30 @@ static const void *local_user_name(void) {
     return user ? user + 0x40 : NULL;
 }
 
-/* The command sink, or NULL in the menu / on a loading screen (Present runs there too). */
-static void *command_sink(void) {
+/* The in-game idler, or NULL in the menu, the lobby and on a loading screen (Present runs there
+ * too). The global holds "the current idler": only when its vtable is CInGameIdler's are the sink
+ * getter and the pause getter the functions the recipe means; on any other class the same slots
+ * are something else (seen in the rig: the front-end idler answered "not paused" at the main menu). */
+static void *ingame_idler(void) {
     if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) return NULL;
-    void *singleton = *(void **)RVA(LLMB_SINK_SINGLETON_RVA);
-    if (!singleton) return NULL;
-    return (*(get_sink_t **)singleton)[LLMB_SINK_VTABLE_OFFSET / 8](singleton);
+    void *idler = *(void **)RVA(LLMB_SINK_SINGLETON_RVA);
+    if (!idler || *(void **)idler != (void *)RVA(LLMB_INGAME_IDLER_VTABLE_RVA)) return NULL;
+    return idler;
+}
+
+/* The command sink, or NULL when no game is on screen. */
+static void *command_sink(void) {
+    void *idler = ingame_idler();
+    if (!idler) return NULL;
+    return (*(get_sink_t **)idler)[LLMB_SINK_VTABLE_OFFSET / 8](idler);
 }
 
 /* The clock, as the screen shows it: 1 paused, 0 running, -1 unknown (no game, or no shapes). */
 static int clock_paused(void) {
 #ifdef LLMB_HAVE_CLOCK
     typedef uint8_t (*paused_t)(void *);
-    if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) return -1;
-    void *idler = *(void **)RVA(LLMB_CLOCK_SINGLETON_RVA);
-    if (!idler) return -1;
+    void *idler = ingame_idler();
+    if (!idler || LLMB_CLOCK_SINGLETON_RVA != LLMB_SINK_SINGLETON_RVA) return -1;
     return (*(paused_t **)idler)[LLMB_PAUSED_VTABLE_OFFSET / 8](idler) ? 1 : 0;
 #else
     return -1;
@@ -143,7 +152,7 @@ static int clock_paused(void) {
 static int clock_speed(void) {
 #ifdef LLMB_HAVE_CLOCK
     const char *state = *(const char **)RVA(LLMB_SPEED_GLOBAL_RVA);
-    if (!state) return -1;
+    if (!state || !ingame_idler()) return -1;
     int speed; memcpy(&speed, state + LLMB_SPEED_OFFSET, sizeof speed);
     return speed >= 0 && speed <= 4 ? speed : -1;
 #else

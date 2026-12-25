@@ -583,7 +583,8 @@ GAME_CLOCK = ToolSpec(
     "itself after that, or on resume), action=resume, action=set_speed speed=<1 slowest .. 5>. It "
     "acts at once, not through a rule. The harness already pauses the game while you decide and "
     "runs it again when your orders are in; use this for the pace of the game itself (slower in "
-    "a battle you want to follow, faster in a quiet year).",
+    "a battle you want to follow, faster in a quiet year). While the game is paused no order "
+    "reaches it: a pause you ask for also holds your own orders until it ends.",
     {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["status", "pause", "resume", "set_speed"]},
         "speed": {"type": "integer", "minimum": 1, "maximum": 5},

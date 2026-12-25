@@ -490,6 +490,22 @@ def clock_recipe(data: bytes) -> dict:
     return out
 
 
+#: The object the command sink and the pause state are asked of is "the current idler": the
+#: in-game one while a game is on screen, another class in the menus and on a loading screen.
+INGAME_IDLER = ".?AVCInGameIdler@@"
+
+
+def class_vtable(data: bytes, rtti_name: str) -> int | None:
+    """The RVA of a class's primary vtable (the one an object's first pointer holds), by its RTTI
+    name; None when the image has no such class."""
+    img = read_image(data)
+    tds = _type_descriptors(img)
+    wanted = [td for td, name in tds.items() if name == rtti_name]
+    if len(wanted) != 1:
+        return None
+    return _vtables(img, _locators(img, tds)).get(wanted[0])
+
+
 def loaded_timestamp(head: bytes) -> int | None:
     """The PE timestamp in the first bytes of a loaded image, or None when they are not one."""
     if len(head) < 0x40 or head[:2] != b"MZ":

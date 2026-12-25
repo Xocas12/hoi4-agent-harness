@@ -217,8 +217,10 @@ for a world one to three months gone.
   tick, so the orders need the clock), and gets its speed back when the orders are applied. A
   responder per country means several processes: each hold is a file in `<session>/clock/`, the
   game resumes when the last one ends, a hold whose process died is not waited for, and a hold is
-  let go by its own watchdog after 15 minutes. A pause the harness did not make (the game's own,
-  at load or in a menu) is never undone. `--clock-hold slow` drops to speed 1 instead of pausing;
+  let go by its own watchdog after 15 minutes. A game already paused when a hold begins (the
+  game's own pause, at load or in a menu) is left paused when it ends. The record of what to put
+  back (`state.json`) is written before the command goes out, so a command whose ack is lost is
+  still undone, by the hold's end or by the responder's sweep every 30 s. `--clock-hold slow` drops to speed 1 instead of pausing;
   `off` leaves the clock alone.
 - **The tool.** `game_clock` (status, pause for up to 600 s, resume, set_speed 1 to 5), in the plan
   and chat tools. A pause the model asks for ends by itself: with nobody at the clock, a paused

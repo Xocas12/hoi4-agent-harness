@@ -48,6 +48,13 @@ def main(exe: str) -> int:
     print(f"#define LLMB_SINK_SINGLETON_RVA 0x{g['singleton_rva']:x}u")
     print(f"#define LLMB_SINK_VTABLE_OFFSET 0x{g['sink_vtable_offset']:x}u")
     print(f"#define LLMB_VALID_VTABLE_OFFSET 0x{g['valid_vtable_offset']:x}u")
+    # The in-game idler's vtable: the sink getter and the pause getter are virtual calls on "the
+    # current idler", which is another class in the menus. The DLL makes them only on this one.
+    idler = cmdmap.class_vtable(data, cmdmap.INGAME_IDLER)
+    if idler is None:
+        print("could not find the in-game idler's vtable in this image", file=sys.stderr)
+        return 1
+    print(f"#define LLMB_INGAME_IDLER_VTABLE_RVA 0x{idler:x}u")
     # The clock (#481): whether the game is paused and its speed, for the acks and the
     # only-if-paused / only-if-running posts. Left out when the shapes are not found: the DLL
     # then reports paused=-1 and speed=-1 and refuses a conditional post.

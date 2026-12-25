@@ -489,9 +489,9 @@ def build_dll(exe: Path, root: Path, *, cc: str | None = None, run=None) -> Path
 
 
 def seq_base() -> int:
-    """Where a process's sequence numbers start: 12 bits of its PID, 8 of the clock, 12 to count
-    in (a uint32 in the recipe)."""
-    return ((os.getpid() & 0xFFF) << 20) | ((int(time.time()) & 0xFF) << 12)
+    """Where a process's sequence numbers start: 12 bits of its PID (Windows PIDs are multiples
+    of 4), 8 random bits, 12 to count in (a uint32 in the recipe)."""
+    return ((os.getpid() >> 2 & 0xFFF) << 20) | (os.urandom(1)[0] << 12) | 1
 
 
 def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, transport=None,
@@ -505,18 +505,30 @@ def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, trans
     t = transport or WindowsTransport(pid, pid_files=pid_files, save=save, log_dir=dll.parent)
     channel = CommandChannel(t, dll, _seq=seq_base())
     channel.adopt()                                   # judge from the whole log first
-    if channel.ready():
+    load = not channel.ready()
+    if not load:
         # A ready line for this pid may be an earlier process's (pids are reused): the DLL is
         # here only if its pipe answers.
         try:
-            if channel.state(2.0, sleep=sleep, clock=clock) is not None:
-                return channel
+            ack = channel.state(2.0, sleep=sleep, clock=clock)
         except OSError:
-            pass
+            ack = False                               # no pipe: the ready line is an earlier game's
+        if ack:
+            if not ack.refused:
+                return channel
+            # A copy built before #481 answers a state read with "malformed recipe": it knows
+            # neither the clock nor the only-if flags. It cannot be replaced in a running game.
+            raise NotReady(f"the llmb_cmd.dll already in PID {pid} is an older build ({ack.refused}); "
+                           "it is not posted through, and a new one loads only into a new game")
+        if ack is None:
+            # The pipe took the message, so the DLL is in this game; it answers when a frame is
+            # drawn. Never a second load for that (rig: a 2 s hitch at the main menu).
+            raise NotReady(f"llmb_cmd.dll in PID {pid} did not answer within 2 s (no frame drawn?)")
         fresh = getattr(t, "fresh", None)
         if fresh is not None:
             fresh()
-    if not channel.ready():
+        load = True
+    if load:
         channel.open()
         deadline = clock() + wait_s
         while t.signatures_matched() is None and clock() < deadline:
@@ -530,37 +542,56 @@ def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, trans
 
 class FileLock:
     """A lock file made with O_EXCL, for the few things every process of a session must do one at
-    a time (load the DLL, count the clock holds). One older than ``stale_s`` is taken over: its
-    owner died. ``TimeoutError`` when it cannot be had within ``wait_s``."""
+    a time (load the DLL, count the clock holds). The file names its owner (pid and a nonce): it
+    is taken over only when older than ``stale_s`` and its process is gone, and released only by
+    the one that wrote it. ``TimeoutError`` when it cannot be had within ``wait_s``."""
 
-    def __init__(self, path: Path, stale_s: float = 30.0, wait_s: float = 10.0):
+    def __init__(self, path: Path, stale_s: float = 30.0, wait_s: float = 10.0, alive=None):
         self.path, self.stale_s, self.wait_s = Path(path), stale_s, wait_s
+        self._alive = alive
+        self._mine = ""
+
+    def _owner_gone(self) -> bool:
+        try:
+            if time.time() - self.path.stat().st_mtime <= self.stale_s:
+                return False
+            pid = int(self.path.read_text(encoding="utf-8").split()[0])
+        except OSError:
+            return False                    # being removed this instant: look again
+        except (ValueError, IndexError):
+            return True                     # old and never filled in: its maker died in between
+        if self._alive is not None:
+            return not self._alive(pid)
+        from .clock import _pid_alive
+
+        return not _pid_alive(pid)
 
     def __enter__(self):
         deadline = time.monotonic() + self.wait_s
+        self._mine = f"{os.getpid()} {os.urandom(8).hex()}"
         while True:
             try:
-                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-                return self
-            except FileExistsError:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 try:
-                    if time.time() - self.path.stat().st_mtime > self.stale_s:
-                        self.path.unlink(missing_ok=True)
-                        continue
-                except OSError:
+                    os.write(fd, self._mine.encode())
+                finally:
+                    os.close(fd)
+                return self
+            except (FileExistsError, PermissionError):
+                if self._owner_gone():
+                    try:
+                        self.path.unlink()
+                    except OSError:
+                        pass
                     continue
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"{self.path.name} is held by another process") from None
-                time.sleep(0.02)
-            except PermissionError:
-                # Windows: the holder is deleting it this instant
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"{self.path.name} cannot be made") from None
-                time.sleep(0.02)
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"{self.path.name} is held by another process")
+            time.sleep(0.02)
 
     def __exit__(self, *exc):
         try:
-            self.path.unlink(missing_ok=True)
+            if self.path.read_text(encoding="utf-8") == self._mine:
+                self.path.unlink()
         except OSError:
             pass
 

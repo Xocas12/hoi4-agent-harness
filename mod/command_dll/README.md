@@ -65,8 +65,16 @@ the shape is not there). Three recipe flags use it:
 | 8 (`FLAG_IF_RUNNING`) | post only if the game is running; otherwise the same |
 | 16 (`FLAG_STATE`) | post nothing; ack `state=1` with the clock |
 
-The check and the post happen in one frame on the render thread, so a resume (`CPauseGame`, which
-is a toggle) can never pause a game that something else resumed in between.
+The check and the post happen in one frame on the render thread. The session runs a command a
+few frames after it takes it (rig: a pause shows 139 to 154 ms after the post, a resume 30 to
+49 ms), and the pause getter changes only then, so `clock.Clock` reads the state back until it
+shows the new value before it lets the next conditional post go.
+
+The sink getter and the pause getter are virtual calls on "the current idler". That object is the
+in-game idler only while a game is on screen (in the menus it is the front-end idler, where the
+same slots are other functions), so the DLL compares its vtable with `CInGameIdler`'s
+(`LLMB_INGAME_IDLER_VTABLE_RVA`) first: no game on screen means `no game yet` for a post and
+`paused=-1|speed=-1` for the clock.
 
 Argument layouts live in `src/hoi4_harness/data/cmd_layouts.json`; `cmdchannel.recipe_for(name,
 ...)` builds a recipe from a layout and refuses one the rig has not confirmed.

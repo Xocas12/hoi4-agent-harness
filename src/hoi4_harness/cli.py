@@ -1068,24 +1068,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
-    from . import clock as game_clock
-
-    parts = _clock_parts(args, tag, person, run_dir, user, say)
-    game = parts[0] if parts else None
-    mode = getattr(args, "clock_hold", "pause") or "pause"
-    # Only a clock the harness owns is held or offered (#481): with a person at it, no hold object
-    # and no tool exist in this process at all.
-    ours = game is not None and game.owner == game_clock.HARNESS
-    plan_hold = (game_clock.ClockHold(game, f"{tag.lower()}-plan", parts[1], mode=mode, log=say)
-                 if ours and mode != "off" else None)
-    clock_tool = game_clock.ClockTool(game, tag, parts[1], log=say) if ours else None
-    if game is None:
-        say("clock: no command DLL in this session; the game runs while the model decides")
-    elif not ours:
-        say("clock: a person owns it; the harness never pauses the game or changes its speed")
-    else:
-        say(f"clock: the harness's; held ({mode}) while {tag} decides" if plan_hold is not None
-            else "clock: the harness's; not held (--clock-hold off)")
+    held = _clock_setup(args, tag, person, run_dir, user, say)
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
@@ -1093,16 +1076,16 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                                                                   tag=tag),
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
-                          clock_hold=plan_hold, clock_tool=clock_tool)
-    if clock_tool is not None:
-        clock_tool._mark = responder.mark
+                          clock_hold=held.plan, clock_tool=held.tool)
+    responder.clock_sweep = held.sweep
+    if held.tool is not None:
+        held.tool._mark = responder.mark
     if talk != "normal":
         say(f"talk: {talk}")
     desk = _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tree_dir,
                             game_log, llm_tags, person, say)
-    if desk is not None and plan_hold is not None:
-        desk.clock_hold = game_clock.ClockHold(game, f"{tag.lower()}-desk", parts[1], mode=mode, log=say,
-                                               mark=responder.mark)
+    if desk is not None:
+        desk.clock_hold = held.desk(responder.mark)
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
     responder.start_chat()
@@ -1149,6 +1132,40 @@ def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | N
         say("--command-dll: the DLL could not be built for this game (no clang on PATH or in "
             "LLMB_CC, or the build failed); the command route is off for this session")
     return dll
+
+
+def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
+    """What a responder holds the game clock with (#481): ``plan`` (the plan job's ClockHold),
+    ``desk(mark)`` (the decision desk's), ``tool`` (the model's game_clock) and ``sweep`` (lifts a
+    pause a dead holder left). Every one is None unless the harness owns the clock and the session
+    has the command DLL: with a person at the clock, no object that could touch it exists here."""
+    from types import SimpleNamespace
+
+    from . import clock as game_clock
+
+    parts = _clock_parts(args, tag, person, run_dir, user, say)
+    none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None)
+    if parts is None:
+        say("clock: no command DLL in this session; the game runs while the model decides")
+        return none
+    game, folder, _link = parts
+    if game.owner != game_clock.HARNESS:
+        say("clock: a person owns it; the harness never pauses the game or changes its speed")
+        return none
+    mode = getattr(args, "clock_hold", "pause") or "pause"
+    name = tag.lower()
+    if mode == "off":
+        say("clock: the harness's; not held (--clock-hold off)")
+        # no hold, but the tool can pause: its pause is still lifted if this process dies
+        sweeper = game_clock.ClockHold(game, f"{name}-sweep", folder, log=say)
+        return SimpleNamespace(plan=None, tool=game_clock.ClockTool(game, tag, folder, log=say),
+                               sweep=sweeper.sweep, desk=lambda mark=None: None, game=game)
+    say(f"clock: the harness's; held ({mode}) while {tag} decides")
+    plan = game_clock.ClockHold(game, f"{name}-plan", folder, mode=mode, log=say)
+    return SimpleNamespace(
+        plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep, game=game,
+        desk=lambda mark=None: game_clock.ClockHold(game, f"{name}-desk", folder, mode=mode, log=say,
+                                                    mark=mark))
 
 
 def _clock_parts(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
