@@ -13,7 +13,6 @@ import json
 import sys
 import tempfile
 import threading
-import time
 import warnings
 from pathlib import Path
 
@@ -22,37 +21,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import input_ban  # noqa: E402
+from thread_guard import ThreadLeftRunning, harness_thread, threads_left  # noqa: E402
 
 
 class RealInputInTest(AssertionError):
     pass
-
-
-#: How long, in all, a test's leftover threads get to finish after it ends before they count.
-THREAD_GRACE_S = 1.0
-
-
-class ThreadLeftRunning(UserWarning):
-    """A test ended with a harness thread of its own still running (#604)."""
-
-
-def _harness_thread(thread: threading.Thread) -> bool:
-    """A thread running harness code: its target (or the object a bound target belongs to, or the
-    Thread subclass itself) comes from hoi4_harness."""
-    target = getattr(thread, "_target", None)
-    owners = [type(thread), target, getattr(target, "__self__", None)]
-    owners.append(type(owners[-1]))
-    return any((getattr(o, "__module__", None) or "").startswith("hoi4_harness") for o in owners)
-
-
-def threads_left(before: set, grace_s: float = THREAD_GRACE_S) -> list:
-    """The threads started since ``before`` that are still running once ``grace_s`` has passed."""
-    left = [t for t in threading.enumerate() if t not in before and t.is_alive()
-            and not isinstance(t, threading._DummyThread)]       # a foreign thread; cannot be joined
-    deadline = time.monotonic() + grace_s
-    for thread in left:
-        thread.join(max(0.0, deadline - time.monotonic()))
-    return [t for t in left if t.is_alive()]
 
 
 @pytest.fixture(autouse=True)
@@ -77,7 +50,7 @@ def _a_no_thread_left_running(request):
     if blocking:
         pytest.fail(f"{request.node.nodeid} left non-daemon threads running: {names(blocking)}; "
                     "stop or join them in the test's teardown", pytrace=False)
-    harness = [t for t in left if _harness_thread(t)]
+    harness = [t for t in left if harness_thread(t)]
     if harness:
         warnings.warn(ThreadLeftRunning(f"{request.node.nodeid} left harness threads running: "
                                         f"{names(harness)}; stop them in the test's teardown"),
