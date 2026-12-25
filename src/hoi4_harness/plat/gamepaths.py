@@ -178,6 +178,17 @@ def game_executable(game_dir: Path, osname: str | None = None) -> Path:
     return game_dir / names[0]
 
 
+def native_executable(game_dir: Path, osname: str | None = None) -> Path | None:
+    """The native Linux or macOS executable in ``game_dir`` when one is there; None on Windows,
+    for the Windows build (Proton), and for a folder with no executable (the tests' fakes). The
+    Linux and macOS launch paths are taken only when this names a file."""
+    osname = osname or current()
+    if osname == WINDOWS:
+        return None
+    exe = game_executable(game_dir, osname)
+    return exe if exe.is_file() and not is_windows_build(exe) else None
+
+
 def is_windows_build(executable: Path) -> bool:
     """A ``.exe`` off Windows: the Windows build under Proton or Wine, which the Linux and
     macOS code of this package does not serve."""

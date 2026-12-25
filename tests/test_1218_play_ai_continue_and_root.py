@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -254,7 +255,8 @@ def _checked(tmp_path, free_gb):
 def test_gap4_refuses_below_3_gb_and_says_what_to_clear(tmp_path):
     problems, _ = _checked(tmp_path, 2.5)
     assert len(problems) == 1
-    assert "only 2.5 GB free" in problems[0] and "Recycle Bin" in problems[0]
+    assert "only 2.5 GB free" in problems[0]
+    assert ("Recycle Bin" if sys.platform == "win32" else "the Trash") in problems[0]
     assert "save games" in problems[0]
 
 

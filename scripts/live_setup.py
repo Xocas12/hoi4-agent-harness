@@ -377,7 +377,10 @@ def describe_backups(user_dir: Path) -> list[dict]:
 
 def prepare(user_dir: Path, *, apply: bool, expert_ai: bool, repo_mod: Path,
             lister: Callable[[], list[str]], out=print, now: dt.datetime | None = None,
-            game_dir: Path | None = None, with_mod: bool = True, record: Path | None = None) -> int:
+            game_dir: Path | None = None, with_mod: bool = True, record: Path | None = None,
+            keep_renderer: bool = False) -> int:
+    """``keep_renderer``: leave pdx_settings.txt's renderer as it is. play-ai passes it on Linux
+    and macOS, where DirectX 11 does not exist (#469)."""
     refuse_if_running(lister)
     mod_dir = user_dir / "mod"
     mods = ModPlan(repo_mod, mod_dir / MOD_NAME, mod_dir / f"{MOD_NAME}.mod")
@@ -392,14 +395,16 @@ def prepare(user_dir: Path, *, apply: bool, expert_ai: bool, repo_mod: Path,
                          "with the backup that holds your own playset, and prepare again")
     new_dlc, new_settings = edit_dlc_load(old_dlc, expert_ai, with_mod), edit_settings(old_settings)
     old_pdx = _read(user_dir / "pdx_settings.txt")
-    new_pdx = edit_pdx_settings(old_pdx)
+    new_pdx = old_pdx if keep_renderer else edit_pdx_settings(old_pdx)
 
     out(f"HOI4 user folder: {user_dir}")
     out(mods.render())
     changes = {"dlc_load.json": (old_dlc, new_dlc), "settings.txt": (old_settings, new_settings)}
     if old_pdx is not None:
         changes["pdx_settings.txt"] = (old_pdx, new_pdx)
-    if renderer_of(old_pdx) != "dx11":
+    if keep_renderer:
+        out(f"renderer: {renderer_of(old_pdx)} (left as it is)")
+    elif renderer_of(old_pdx) != "dx11":
         out(f"renderer: {renderer_of(old_pdx)} -> dx11 (OpenGL leaks 20-32 GB of memory an hour in "
             "HOI4 1.20, issue #157; DirectX 11 does not). restore puts it back.")
     else:
