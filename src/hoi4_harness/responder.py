@@ -61,7 +61,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import alerts as alerts_mod
-from . import baked, chat_facts, goal_review, plan_readback, surrender, tools, war_ledger, world_news
+from . import (
+    baked,
+    chat_facts,
+    goal_review,
+    plan_readback,
+    prelook,
+    surrender,
+    tools,
+    war_ledger,
+    world_news,
+)
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import (
     PLAYER_MAX_CHARS,
@@ -623,6 +633,36 @@ class Responder:
                     # tree, though INDEX.md and the reference already offered it.
                     return _early_lookup(self.tree_dir, view, ident, sight.lookup)
                 return sight.lookup(view, ident)
+        #: Live sight (#496): look view=now asks the game itself through the mailbox; every chat,
+        #: quick and speak turn looks first at what the conversation names (prelook.py).
+        self.live_sight = None
+        self._turn_looks = threading.local()
+        if live:
+            from . import world_sight
+
+            index = getattr(self.delivery, "index", None) or getattr(channel, "index", None)
+            self.live_sight = world_sight.for_responder(self.tag, self.delivery, index=index)
+        #: The watch list (#496): subjects the planner keeps fresh, looked at live on a cadence
+        #: by a side thread, answers in views/watch.md; the list in <run_dir>/watch.json.
+        self.watch = None
+        self._watch_thread: threading.Thread | None = None
+        self._watch_hour: int | None = None
+        if self.live_sight is not None:
+            from . import watch as watch_mod
+
+            self.watch = watch_mod.WatchList(self.run_dir, resolve=self.live_sight.resolve)
+        if look is not None or self.live_sight is not None:
+            screens = look
+
+            def look(view, ident, facets=None):
+                if str(view or "").lower() in ("now", "live"):
+                    if self.live_sight is None:
+                        return {"view": "now", "live": False,
+                                "why": "this session has no live channel (play-ai without "
+                                       "--live-channel): the screens are as of the newest save",
+                                "hint": "look view=state id=<state> or view=country id=<TAG>"}
+                    return self.live_sight.look(ident, fallback=self._screen_lookup, facets=facets)
+                return screens(view, ident) if screens is not None else {"error": "no screens yet"}
         check = self.live_rules.check if self.live_rules is not None else None
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
                                         say_fn=self._check_say, live=live_fn, log=self._log,
@@ -631,7 +671,7 @@ class Responder:
         self.plan_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
                                         say_fn=self._check_say, live=live_fn, log=self._log,
                                         channel_on=live, rule_check=check,
-                                        review_fn=self._review_tool)
+                                        review_fn=self._review_tool, watch=self.watch)
         self.chat_host.controls_fn = self.plan_host.controls_fn = self._controls     # #516
         self.servers: list = []
         configs: dict[str, Path | None] = {"chat": None, "plan": None}
@@ -1100,6 +1140,71 @@ class Responder:
         self._push(f"{self.tag}: " + "; ".join(report)[:400], "plan", audience="spectate")
         return report
 
+    # --- the watch list (#496) ------------------------------------------------------------------
+
+    def watch_tick(self, wait: bool = False) -> threading.Thread | None:
+        """Start the due watches (at most watch.PER_TICK) on a side thread, so a slow or absent
+        channel never holds the tick; none while the last batch still runs."""
+        if self.watch is None:
+            return None
+        last = self._watch_thread
+        if last is not None and last.is_alive():
+            return None
+        from . import watch as watch_mod
+
+        # The newest game.log hour; when the tail cannot be read, the last one read (never the
+        # tick's day-old date: an hour that runs back reads as a reload and makes all due).
+        hour = watch_mod.log_hour(self._game_log()) if self._game_log() else None
+        if hour is None:
+            hour = self._watch_hour
+            if hour is None:
+                hour = watch_mod.game_hour(self._date())
+        elif self._watch_hour is not None and hour < self._watch_hour \
+                and self._watch_hour - hour < 24:
+            hour = self._watch_hour              # a stale tail, not a reload
+        self._watch_hour = hour
+        due = self.watch.due(hour)
+        if not due:
+            return None
+        thread = threading.Thread(target=self._run_watches, args=(due, hour), daemon=True,
+                                  name=f"watch-{self.tag}")
+        self._watch_thread = thread
+        thread.start()
+        if wait:
+            thread.join()
+        return thread
+
+    def _run_watches(self, due, hour: int) -> None:
+        for entry in due:
+            started = self.clock()
+            try:
+                answer = self.live_sight.look(entry.subject, facets=entry.facets or None)
+            except Exception as exc:  # noqa: BLE001 - a watch must never kill its thread
+                answer = {"error": f"{type(exc).__name__}: {exc}"}
+            took = self.clock() - started
+            if not isinstance(answer, dict):
+                answer = {"error": str(answer)}
+            ok = "error" not in answer and answer.get("live") is not False
+            try:
+                if ok:
+                    self.watch.record(entry, hour, answer)
+                else:
+                    self.watch.miss(entry, hour, answer)
+            except OSError as exc:              # watch.json not written; the next entry still runs
+                self._log(f"responder {self.tag}: watch {entry.id}: list not saved: {exc}")
+            self._log(f"responder {self.tag}: watch {entry.id} ({entry.subject}): "
+                      f"{'live' if ok else 'not live'} in {took:.2f} s"
+                      + (f", as of {answer.get('as_of')}" if ok
+                         else f": {answer.get('error') or answer.get('why')}"))
+        try:
+            from . import watch as watch_mod
+
+            path = self.tree_dir / watch_mod.VIEW_FILE
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self.watch.page(), encoding="utf-8")
+        except OSError as exc:
+            self._log(f"responder {self.tag}: watch page not written: {exc}")
+
     # --- helpers -------------------------------------------------------------------------------
 
     def _date(self) -> str | None:
@@ -1564,8 +1669,11 @@ class Responder:
         today = self._now_date()
         lines = [f"- {f'[{m.date}] ' if m.date else ''}{self._label(m.frm)} wrote to "
                  f"{'you' if m.to == self.tag else self._label(m.to)}: {m.text}" for m in waking]
+        looked = self._look_first("chat", [m.text for m in visible[-prelook.THREAD_LINES:]]
+                                  + [m.text for m in waking])
         head = (
             f"New messages for {self.tag}. {_today_line(today)}\n" + "\n".join(lines)
+            + (f"\n\n{looked}" if looked else "")
             + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}"
@@ -1579,6 +1687,7 @@ class Responder:
             return self._turn(head, tail, senders, kind="reply", waking=waking, focus=focus)
         finally:
             self._in_chat, self._chat_senders = False, ()
+            self._turn_looks.now = None        # a later plan job's lines are not this turn's
 
     def _answer_first(self, waking) -> str:
         """The end of a chat or quick prompt (#363): the line to answer, quoted last, so the
@@ -1917,7 +2026,41 @@ class Responder:
         who += ["any other country by its tag", "global (everyone)"]
         return ", ".join(who)
 
+    def _screen_lookup(self, view, ident):
+        """The save-backed screen a live look falls back to (the game screens, not the tree)."""
+        sight = self.sight
+        if sight is None or not hasattr(sight, "lookup"):
+            return {"error": "no screens yet (the first save has not been read)"}
+        return sight.lookup(view, ident)
+
+    def _look_first(self, role: str, texts) -> str:
+        """Look at what ``texts`` name before the turn (#496): the live answers for the prompt.
+        The turn's lines are checked against these looks before they go out (_send_own); this
+        thread keeps them until its next turn. Logged with the seconds it added."""
+        looks = prelook.TurnLooks(self.live_sight, self.tag,
+                                  index=getattr(self.live_sight, "index", None),
+                                  fallback=self._screen_lookup)
+        self._turn_looks.now = looks
+        if self.live_sight is None:
+            return ""
+        try:
+            looks.before([t for t in texts if t])
+        except Exception as exc:  # noqa: BLE001 - a look never stops a turn
+            self._log(f"responder {self.tag}: {role} looks failed: {type(exc).__name__}: {exc}")
+            return ""
+        self._log(f"responder {self.tag}: {role} {looks.log_line()}")
+        self.mark("looks", role=role, seconds=looks.seconds,
+                  looks=[{"what": lk.what, "live": lk.live, "s": round(lk.seconds, 3), "as_of": lk.as_of}
+                         for lk in looks.looks], missed=looks.misses)
+        return looks.prompt()
+
     def speak_turn(self, reasons: list[str], notes=(), reserved=()) -> TurnResult | None:
+        try:
+            return self._speak_turn(reasons, notes, reserved)
+        finally:
+            self._turn_looks.now = None        # a later plan job's lines are not this turn's
+
+    def _speak_turn(self, reasons: list[str], notes=(), reserved=()) -> TurnResult | None:
         """Nobody wrote: the model may speak first, ask for a planning turn, or stay quiet. Runs
         on the speak session; never marks the chat read (a line that arrived meanwhile still wakes
         the chat turn). None when the initiative's message budget is spent.
@@ -1939,8 +2082,12 @@ class Responder:
         try:
             # Tier A is built under the speak session's turn lock (once: a second build would
             # already be a diff), so the process it is keyed to is the one that answers.
+            looked = self._look_first("speak", [str(r) for r in reasons] + [str(n) for n in notes]
+                                      + self._heard()[-prelook.THREAD_LINES:])
             with self._turn_lock("speak"):
                 prompt = self.speak_prompt(reasons, notes, self._tree_text("speak"))
+                if looked:
+                    prompt = looked + "\n\n" + prompt
                 reply = self.speak_session.ask(prompt, images, deadline_s=self.speak_deadline_s)
         except BaseException:
             self._tier_after("speak", None, failed=True)
@@ -2112,6 +2259,26 @@ class Responder:
                 text = tidy(item["text"])
                 to = str(item.get("to") or "")
                 own = _norm(to) not in replies
+                looks = getattr(self._turn_looks, "now", None)
+                if looks is not None:
+                    try:
+                        new, wrong = looks.check(text)
+                    except Exception as exc:  # noqa: BLE001 - a look never stops a turn
+                        self._log(f"responder {self.tag}: line check failed: {type(exc).__name__}: {exc}")
+                        new, wrong = [], []
+                    if (new or wrong) and not final:
+                        voiced.append(Refused(to, text, prelook.note(new, wrong)))
+                        self._log(f"responder {self.tag}: sent back (looked: {len(new)} new, "
+                                  f"{len(wrong)} contradicted): {text[:160]}")
+                        continue
+                    if wrong:
+                        text = prelook.drop_wrong(text, wrong)
+                        self._log(f"responder {self.tag}: dropped what the game contradicts: {wrong}")
+                        if not text:
+                            continue
+                    if facts is not None:
+                        extra = [line for line in looks.facts().splitlines() if line not in facts]
+                        facts = "\n".join([facts, *extra])
                 claims = chat_facts.unsupported(text, facts, self.tag) if facts is not None else []
                 # A yes to a question whose claim nothing shown backs (rehearsal 6, 12-19: "did
                 # the soviets just go into poland too?" - "yeah looks like it").
@@ -3235,6 +3402,10 @@ class Responder:
         if woke:
             self.mark("wake", idents=[a.ident for a in woke][:20])
         self.probe_ops()
+        try:
+            self.watch_tick()
+        except Exception as exc:  # noqa: BLE001 - the watch list must never stop the tick
+            self._log(f"responder {self.tag}: watch: {type(exc).__name__}: {exc}")
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,

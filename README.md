@@ -13,6 +13,8 @@ moves stay with the game's AI.
 ## Requirements
 
 - Windows, with Hearts of Iron IV 1.20 from Steam, set to borderless or windowed mode.
+  Linux and macOS are experimental: written and tested without a running game. See
+  [docs/platforms.md](docs/platforms.md) for what works, what it needs, and the probes to run.
 - Python 3.10 or newer.
 - [Claude Code](https://claude.com/claude-code), signed in. The models run on your Claude
   subscription, so there is no API key to set.

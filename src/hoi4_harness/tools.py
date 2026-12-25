@@ -533,10 +533,20 @@ def _meta_specs(tag: str, live: bool = False) -> list[ToolSpec]:
                          "you/army.md#2; a country: GER), find id=<word> (searches every file), "
                          "changes, events, or a screen (divisions, battles, fronts, state id=<state "
                          "number>, country id=<TAG>, odds, focus <id>, event <id>, the plugin views). "
-                         "The tree's files can also be Read directly.",
+                         "The tree's files can also be Read directly. view=now asks the running "
+                         "game itself (live, seconds old): id=<state id or name, p<province>, TAG, "
+                         "front, map, me, or a screen name>; facets narrows it. The answer gives its "
+                         "as-of and where it came from. Each turn the harness already looks up the "
+                         "states and countries the conversation names, and a line naming one is "
+                         "checked against the game before it is sent.",
                  {"type": "object", "properties": {
-                     "view": {"type": "string", "description": "file, find, changes, events, or a screen"},
-                     "id": {"type": "string", "description": "the path, word, state number or tag"}},
+                     "view": {"type": "string",
+                              "description": "file, find, changes, events, now, or a screen"},
+                     "id": {"type": "string", "description": "the path, word, state number or tag"},
+                     "facets": {"type": "array", "items": {"type": "string"},
+                                "description": "view=now only: e.g. control, divisions, buildings, "
+                                               "occupation (a state); politics, army, industry, "
+                                               "territory, war (a country)"}},
                   "required": ["view"], "additionalProperties": False}),
         ToolSpec("say", "Have a message reach a country by a game event when a condition holds "
                         "(a promise kept at the right hour, a warning). Staged like a rule.",
@@ -546,6 +556,24 @@ def _meta_specs(tag: str, live: bool = False) -> list[ToolSpec]:
                                                    "text": {"type": "string"}, "when": CONDITION},
                   "required": ["id", "to", "text"], "additionalProperties": False}),
     ]
+
+
+WATCH = ToolSpec(
+    "watch",
+    "Keep something fresh without asking (#496): the harness looks at each watched subject live "
+    "on its cadence and keeps the answers, each with its as-of, in views/watch.md. action=add "
+    "subject=<what look view=now id= takes> every_hours=<game hours> (facets narrow it; id names "
+    "it), action=remove id=<id>, action=list. The list is yours to change and is kept across "
+    "restarts; the front and your top bar are on it daily until you remove them. The budget per "
+    "game day is in every answer.",
+    {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["add", "remove", "list"]},
+        "subject": {"type": "string", "description": "a state id or name, several (comma-separated), "
+                                                     "p<province>, a TAG, front, map or me"},
+        "every_hours": {"type": "integer", "minimum": 1, "maximum": 720},
+        "facets": {"type": "array", "items": {"type": "string"}},
+        "id": {"type": "string", "pattern": "^[a-z0-9_-]{1,32}$"}},
+     "required": ["action"], "additionalProperties": False})
 
 
 CHECK_ORDER = ToolSpec(
@@ -563,7 +591,7 @@ def order_specs(tag: str, live: bool = False) -> list[ToolSpec]:
     out (live_routes)."""
     from . import goal_review, live_routes, surface_ops
 
-    specs = _meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS]
+    specs = _meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS] + ([WATCH] if live else [])
     for kind in kinds():
         if live and not live_routes.is_live(kind):
             continue
@@ -624,6 +652,7 @@ class ToolHost:
     def __init__(self, tag: str, compile_fn: Callable[[str, dict], dict], *,
                  plan: dict | None = None, plan_fn: Callable[[], dict] | None = None,
                  look_fn: Callable[[str, str | None], object] | None = None,
+                 watch=None,
                  say_fn: Callable[[str, dict], dict] | None = None,
                  condition_fn: Callable[[object], object] | None = None,
                  live: bool | Callable[[], bool] = False, look_chars: int = 40000,
@@ -635,6 +664,8 @@ class ToolHost:
         self.plan_in_force = plan or {"rules": []}
         self.plan_fn = plan_fn
         self.look_fn = look_fn
+        #: watch.WatchList (#496), when the live channel is configured.
+        self.watch = watch
         self.say_fn = say_fn
         self.condition_fn = condition_fn if condition_fn is not None else _baked_condition
         self.live = live
@@ -687,11 +718,12 @@ class ToolHost:
             return Outcome(f"{name}: arguments must be an object", True)
         name = strip_tool_prefix(name)
         handlers = {"add_rule": self._add_rule, "drop_rule": self._drop_rule, "plan": self._plan,
-                    "look": self._look, "say": self._say, "check_order": self._check_order}
+                    "look": self._look, "say": self._say, "check_order": self._check_order,
+                    "watch": self._watch}
         if name in handlers:
             # checked against the schema without the live enum, so a hidden kind is refused by
             # compile_order with its reason, not by a bare "not one of"
-            meta = {s.name: s for s in _meta_specs(self.tag) + [CHECK_ORDER]}
+            meta = {s.name: s for s in _meta_specs(self.tag) + [CHECK_ORDER, WATCH]}
             errors = check(args, meta[name].parameters)
             if errors:
                 return Outcome(f"{name} refused: " + "; ".join(errors)
@@ -904,13 +936,42 @@ class ToolHost:
         if self.look_fn is None:
             return Outcome("look is not available here; the views are files: Read views/ and "
                            "reference/", True)
-        result = self.look_fn(args["view"], args.get("id"))
+        if args.get("facets"):
+            try:
+                result = self.look_fn(args["view"], args.get("id"), facets=args["facets"])
+            except TypeError:               # a look without facets (no live channel)
+                result = self.look_fn(args["view"], args.get("id"))
+        else:
+            result = self.look_fn(args["view"], args.get("id"))
         text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False,
                                                                   indent=1, default=str)
         is_error = isinstance(result, dict) and set(result) == {"error"}
         if len(text) > self.look_chars:
             text = text[:self.look_chars] + "\n... (cut)"
         return Outcome(text, is_error)
+
+    def _watch(self, args: dict) -> Outcome:
+        if self.watch is None:
+            return Outcome("watch needs the live channel (play-ai --live-channel); without it the "
+                           "screens are as of the newest save", True)
+        action = args["action"]
+        try:
+            if action == "add":
+                if not args.get("subject"):
+                    return Outcome("watch add needs a subject", True)
+                ident = self.watch.add(args["subject"], args.get("every_hours", 24),
+                                       args.get("facets"), args.get("id"))
+                head = f"watching {ident}."
+            elif action == "remove":
+                if not args.get("id"):
+                    return Outcome("watch remove needs the id (action=list shows them)", True)
+                head = (f"stopped watching {args['id']}." if self.watch.remove(args["id"])
+                        else f"nothing watched as {args['id']}.")
+            else:
+                head = ""
+        except ValueError as exc:
+            return Outcome(f"watch {action} refused: {exc}\n{self.watch.listing()}", True)
+        return Outcome((head + "\n" if head else "") + self.watch.listing(), False)
 
     def _say(self, args: dict) -> Outcome:
         if self.say_fn is None:

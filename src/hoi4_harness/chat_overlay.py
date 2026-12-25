@@ -441,10 +441,13 @@ class Win:  # pragma: no cover - needs Windows
         state = self.user32.GetAsyncKeyState
         return bool(state(0x11) & 0x8000) and bool(state(0x0D) & 0x8001)
 
-    def own(self, widget) -> set[int]:
+    def outer(self, widget) -> int:
+        """The top-level window that carries ``widget`` on screen (Tk wraps its own in one)."""
         inner = int(widget.winfo_id())
-        outer = int(self.user32.GetParent(inner)) or inner
-        return {inner, outer}
+        return int(self.user32.GetParent(inner)) or inner
+
+    def own(self, widget) -> set[int]:
+        return {int(widget.winfo_id()), self.outer(widget)}
 
 
 # --- the panel -----------------------------------------------------------------------------
@@ -610,13 +613,21 @@ class Overlay:  # pragma: no cover - needs a display
             self.entry.delete(0, "end")
         self.entry.configure(fg=TEXT)
 
+    def _outer(self) -> int:
+        """The top-level window that carries the panel: the backend's answer, or user32's for
+        a window object that has none (the Windows one always had ``user32``)."""
+        outer = getattr(self.win, "outer", None)
+        if outer is not None:
+            return outer(self.root)
+        inner = int(self.root.winfo_id())
+        return int(self.win.user32.GetParent(inner)) or inner
+
     def open_for_typing(self) -> None:
         if self.folded:
             self.set_folded(False)
         self.root.deiconify()
         self.root.lift()
-        inner = int(self.root.winfo_id())
-        self.win.activate(int(self.win.user32.GetParent(inner)) or inner)
+        self.win.activate(self._outer())
         self.root.focus_force()
         self.entry.focus_set()
         self.start_typing()
@@ -717,11 +728,21 @@ class Overlay:  # pragma: no cover - needs a display
                 self.root.destroy()
                 return
             if game and game != getattr(self, "owner", None):
-                inner = int(self.root.winfo_id())
-                self.win.attach(int(self.win.user32.GetParent(inner)) or inner, game)
-                self.root.attributes("-topmost", False)   # owned: above the game, not above all
+                self.win.attach(self._outer(), game)
+                if not getattr(self.win, "keeps_topmost", False):
+                    self.root.attributes("-topmost", False)   # owned: above the game, not above all
+                elif not getattr(self, "_click_bound", False):
+                    # An unmanaged window gets no keyboard from a click by itself: ask for it.
+                    self.entry.bind("<Button-1>", lambda e: self.open_for_typing(), add="+")
+                    self._click_bound = True
                 self.owner = game
             front = self.win.foreground()
+            if (self.typing and getattr(self.win, "keeps_topmost", False) and front != game
+                    and front not in self.win.own(self.root)):
+                # X11, macOS: the panel is above everything, not owned by the game. Typing
+                # ends when another program comes in front, or the panel would stay over it.
+                self.typing = False
+                self._show_hint()
             show = game is not None and not self.win.iconic(game) and (
                 should_show(front, game, self.win.own(self.root)) or self.typing)
             if show and not self.visible:
@@ -732,6 +753,8 @@ class Overlay:  # pragma: no cover - needs a display
                 self.visible = False
             if show:
                 self.place()
+                if getattr(self.win, "keeps_topmost", False):
+                    self.root.lift()             # X11, macOS: nothing keeps the panel above the game
                 key = self.win.chat_key() and front == game
                 if key and not self.last_key:
                     self.open_for_typing()
@@ -754,14 +777,34 @@ def run(tag: str | None = None, chat_path: Path | None = None,
     HOI4_CHAT_SPECTATE (play_session sets it for ``--spectate``). ``parent_pid``: exit once that
     process is gone; ``pid_file``: follow only that session's game (#374). ``me``/``ais``: the
     session's countries, which the panel lists instead of the registry's (chat_gui.default_model)."""
-    if sys.platform != "win32":
-        print("chat-overlay: the overlay follows the game window with Windows calls; use "
-              "hoi4-harness chat-gui elsewhere", file=sys.stderr)
-        return 1
     from .chat_gui import default_model
 
+    if sys.platform == "win32":
+        win = Win()
+    else:
+        # Linux and macOS (#471): the backend the platform layer picks, or, where a panel on
+        # the game window is impossible (Wayland) or the backend cannot start, the chat as a
+        # separate window, said in words.
+        from .plat import windowing
+
+        mode, why = windowing.overlay_plan()
+        win = None
+        if mode == windowing.OVERLAY:
+            try:
+                win = windowing.backend()
+            except (windowing.BackendError, OSError, AttributeError) as exc:
+                # no display, a library that is not there, or one without a call this needs
+                why = f"the panel's window backend could not start ({type(exc).__name__}: {exc})"
+        if win is None:
+            if windowing.session_kind() == windowing.NO_DISPLAY:
+                print(f"chat-overlay: no chat window can open: {why}. Use `hoi4-harness chat` in "
+                      "a terminal.", file=sys.stderr)
+                return 1
+            print(f"chat-overlay: the chat opens as a separate window, not on the game: {why}",
+                  file=sys.stderr)
+            return run_window(chat_path, spectate=spectate, parent_pid=parent_pid, me=me, ais=ais,
+                              alive=windowing.Alive(), channel=start_channel(tag))
     model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais)
-    win = Win()
     parent_alive = None
     if parent_pid:
         win.process_alive(parent_pid)            # the handle is taken now, while it surely runs
@@ -770,6 +813,48 @@ def run(tag: str | None = None, chat_path: Path | None = None,
                         session_games=(lambda: read_session_games(pid_file)) if pid_file else None)
     overlay = Overlay(model, win, start_channel(tag), lifetime)
     overlay.root.mainloop()
+    return 0
+
+
+def run_window(chat_path: Path | None = None, *, spectate: bool | None = None,
+               parent_pid: int | None = None, me: str | None = None, ais=None,
+               alive: Callable[[int], bool] | None = None, window=None,
+               poll_ms: int = 1000, channel: str = GLOBAL) -> int:  # pragma: no cover - display
+    """The fallback where no panel can follow the game: the ordinary chat window (chat_gui), for
+    this session's countries, opened on ``channel``, closing once the session (``parent_pid``)
+    is gone."""
+    if window is None:
+        try:
+            import tkinter
+        except ImportError as exc:
+            print(f"chat-overlay: this Python has no tkinter ({exc}); install it (Debian and "
+                  "Ubuntu: python3-tk) or use `hoi4-harness chat` in a terminal.", file=sys.stderr)
+            return 1
+        from .chat_gui import ChatWindow, default_model
+
+        try:
+            window = ChatWindow(default_model(chat_path, spectate=spectate,
+                                              seen_name="overlay_seen.json", me=me, ais=ais))
+        except tkinter.TclError as exc:
+            print(f"chat-overlay: no display to open a window on ({exc}). Use `hoi4-harness chat` "
+                  "in a terminal.", file=sys.stderr)
+            return 1
+    if channel != GLOBAL:
+        window.current = channel                  # refresh keeps it only if it is a channel
+        window.refresh()
+    if parent_pid and alive is not None:
+        alive(parent_pid)                         # remembered now, while it surely runs
+
+        def watch() -> None:
+            if not alive(parent_pid):
+                print("chat overlay: exiting: the session that started this window has ended",
+                      file=sys.stderr)
+                window.root.destroy()
+                return
+            window.root.after(poll_ms, watch)
+
+        window.root.after(poll_ms, watch)
+    window.root.mainloop()
     return 0
 
 
