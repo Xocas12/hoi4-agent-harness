@@ -1304,10 +1304,12 @@ class Responder:
                 self._tree_seen.pop(role, None)
             index = tree.index_text(role)
             shown.append(index)
-            lag = self._tree_lag(tree)
+            # (a stand-in self in the tests of #376 has neither)
+            lag = self._tree_lag(tree) if hasattr(self, "_tree_lag") else ""
             if lag:
                 parts.insert(0, lag)              # the top of the tree text: read first (#482)
-            index = self._live_now(index)
+            if hasattr(self, "_live_now"):
+                index = self._live_now(index)
             changed = tree.changes_since(role)
             if changed:
                 parts.append("Changed since you last looked:\n" + changed)
