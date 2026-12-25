@@ -1032,7 +1032,8 @@ _order_clause("#439", "set_focus_path: the AI's next focus is on the path", "set
               "decisions.jsonl 'started' rows and the save's focus.current (run with historical=0)")
 _order_clause("#418", "diplomacy_steer improve_relation reaches the target", "diplomacy_steer",
               "<TARGET>.diplomacy.active_relations.<ME>.opinion modifier=improve_relation after the post")
-_order_clause("#415", "attach_mio_policy: the policy is attached once political power allows", "attach_mio_policy",
+_order_clause("#415", "attach_mio_policy: the policy is attached once political power allows",
+              "attach_mio_policy",
               "the MIO block's policy=<id> once political power >= cost")
 _order_clause("#416", "set_occupation_law: the default law changes", "set_occupation_law",
               "occupation_status default_law and fewer state overrides")
