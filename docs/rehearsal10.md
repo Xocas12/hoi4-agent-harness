@@ -525,3 +525,38 @@ hoi4-harness production-ledger --run C:/dev/hoi4-rehearse/rehearsal10/S1/run/ger
 | after the fact | the `production-ledger` command's verdicts for the session match the live ledger's for orders that both judged |
 
 **Grade.** The grader (`scripts/grade_run.py`) does not read the ledger yet. Grade by hand from the files above: pass when every clause holds, and say which clauses were not exercised (for example, the model set no threshold).
+
+## Shorter plan cycles (#595)
+
+Offline baseline (rehearsal 9, `python -m hoi4_harness.cycle_report
+C:/dev/hoi4-rehearse/rehearsal9/scored/run/ger/timeline.jsonl --chat-out .../chat.out`): 233 cycles;
+model median 17.7 s (71% of cycle time); apply median 16.8 s on the 124 turns that changed the plan;
+35.2 new model processes per 100 cycles (median 33.3 s on a new process, 10.3 s warm).
+
+1. **The report runs on this run.** After the session:
+   `python -m hoi4_harness.cycle_report <session>/ger/timeline.jsonl`.
+   Pass: it prints the build/model/apply/total lines, the model time by tool calls, round trips per
+   turn, and the new-process line, with no `--chat-out` (the `decided` marks carry `tools`,
+   `turns`, `cold`, `prompt_chars`). Fail: any of those lines missing.
+2. **Apply is off the turn.** Same report. Pass: `apply, turns that changed the plan` median under
+   2 s (rehearsal 9: 16.8 s). Fail: 2 s or more. Then check the next-launch files were still
+   written: `<session>/ger/baked_plan.json` has every rule id that `plan` shows at the end, and
+   the session log has no `plan files not written` line and no `still being written at close`.
+3. **Fewer new processes.** Same report. Pass: `new processes per 100 cycles` under 35.2, and
+   `prompt characters` median lower than the first planning prompt's. Record both numbers on #595
+   whatever they are: this is the measured effect of sending the plan in force as a diff.
+4. **The diff reaches the model as meant.** In chat.out or the session transcript, find two plan
+   prompts in a row to the same process (no `claude session started (GER plan` between them).
+   Pass: the second says `Your plan in force: as in your last planning prompt` and lists only
+   rules added or changed (or none); the first prompt after a `claude session started` line has
+   the whole `Your plan in force: [` list. Fail: a diff right after a new process.
+5. **A compile refusal still reaches the model.** Only if one happens: grep chat.out for
+   `Left out of the plan files for the next launch`. Pass: it appears in the plan prompt after the
+   turn that caused it, once.
+6. **game_clock is offered.** Pass: `<session>/ger/system_GER_plan.md` contains `game_clock pauses the game or sets its speed` when the session
+   ran with `--clock harness --command-dll`, and not when a person owns the clock. Record whether
+   the model called it (`tool game_clock:` in chat.out) and what it asked for; the harness does
+   not suggest when to.
+7. **drop_rule with ids.** If the model drops several rules in one call, chat.out shows one
+   `tool drop_rule:` line followed by one result line per id. Record the count of drop_rule calls
+   per plan turn against rehearsal 9's 66 in 233 turns.

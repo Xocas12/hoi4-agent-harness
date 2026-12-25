@@ -58,6 +58,7 @@ def test_516_orders_delivered_after_the_queue_settles_stay_visible_with_date_and
     compiled = baked.compile_plan(r.plan, "GER", r.channel)
     assert "production" in compiled.live
     # the saved plan carries them too
+    r._committer.flush(30)                  # the launch files are written off the turn (#595)
     assert len(baked.load(r.run_dir)["rules"][0]["done"]) == 3
 
 
