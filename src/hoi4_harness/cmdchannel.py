@@ -569,18 +569,6 @@ class DllLog:
         want = "llmb_cmd validation wrapper" + (f" (pid {self.pid})" if self.pid is not None else "")
         return "wrapper" if any(want in line for line in text.splitlines()) else "raw"
 
-    def validation(self) -> str:
-        """``wrapper`` when this game's DLL logged ``llmb_cmd validation wrapper (pid N)`` (the
-        wrapper is compiled in; whether a post takes it is in each ack), else ``raw`` (it said
-        raw, or it is a build from before #542 and said nothing)."""
-        if not self.path.exists():
-            return "raw"
-        with open(self.path, "rb") as fh:
-            fh.seek(self.start)
-            text = fh.read().decode("utf-8", errors="replace")
-        want = "llmb_cmd validation wrapper" + (f" (pid {self.pid})" if self.pid is not None else "")
-        return "wrapper" if any(want in line for line in text.splitlines()) else "raw"
-
     def acks(self) -> list[str]:
         """New complete ``|dll|ack|`` and ``|dll|refused|`` lines since the last call."""
         if not self.path.exists():
