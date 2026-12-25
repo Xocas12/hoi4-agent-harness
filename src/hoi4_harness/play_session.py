@@ -201,6 +201,12 @@ def use_user_dir(user_dir: Path, runs: Path, environ=None) -> None:
         environ.pop(name, None)
 
 
+def decisions_text(settings: dict) -> str:
+    from . import decisions
+
+    return decisions.text(settings)
+
+
 def kill_pid(pid: int) -> None:
     """End ``pid`` and its children (the hooked game, before its helper)."""
     if sys.platform != "win32":
@@ -342,10 +348,14 @@ class Session:
                  sleep: Callable[[float], None] = time.sleep, find_games=None, job=None,
                  free_bytes: Callable[[Path], int] | None = None,
                  debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None,
-                 vanilla: bool = False):
+                 vanilla: bool = False, decide: dict | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: play-ai --vanilla: the game runs vanilla plus llm_bridge (#332), not the person's mods.
         self.vanilla = vanilla
+        #: play-ai --decide (decisions.py, #477): who makes each of the five choices.
+        from . import decisions
+
+        self.decide = dict(decide) if decide is not None else decisions.default()
         #: The mod folders the game will load, in order (llm_bridge not among them), and the hash
         #: of that playset (playset_files.playset_hash); set by prepare_playset.
         self.mod_folders: list[Path] = []
@@ -489,6 +499,7 @@ class Session:
         (self.dir / "session.json").write_text(json.dumps(
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
+             "decide": self.decide,
              "started": time.time()}, indent=2),
             encoding="utf-8")
         if self.vanilla:
@@ -653,7 +664,8 @@ class Session:
                    "--chat-file", str(self.chat), "--mod-dir", str(self.mod_dir),
                    "--pid-file", str(self.game_pids.path)]
                 + (["--live-channel"] if self.live_channel else [])
-                + (["--talk", self.talk] if self.talk != "normal" else []),
+                + (["--talk", self.talk] if self.talk != "normal" else [])
+                + ["--decide", decisions_text(self.decide)],
                 stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags)
             self.children.append(child)
             self.job.add(child)

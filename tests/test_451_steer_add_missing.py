@@ -217,7 +217,7 @@ def test_451_a_mods_focuses_and_options_without_weights_are_gated_by_the_live_in
     assert ("event", "m.2#1") not in ids                    # a single-value ai_chance
     focus = (bridge / "common" / "national_focus" / "mod_tree.txt").read_text(encoding="utf-8")
     bare = sp.lookup(index, "focus", "m_bare")
-    assert f"ai_will_do = {{ factor = 1{sp.gate('focus', bare.row)} }}" in focus
+    assert f"ai_will_do = {{ factor = 1{sp.full_gate('focus', bare.row)} }}" in focus
     # event_steer's compose (the copy the live answers need) carries the added blocks too
     refused: list[str] = []
     E.install(bridge, index, "GER", {}, refused)
@@ -247,7 +247,7 @@ def test_451_the_plan_copies_carry_the_gate_on_a_focus_without_ai_will_do(tmp_pa
     vm.set(c, sp.variable("focus", rows["m_bare"]), sp.step_number("only"))
     assert weight(vm, c, block) == 110000
     # the shared focus is outside focus_steer's plan patch: steer_patch's added block gates it
-    assert f"ai_will_do = {{ factor = 1{sp.gate('focus', rows['m_shared'])} }}" in text
+    assert f"ai_will_do = {{ factor = 1{sp.full_gate('focus', rows['m_shared'])} }}" in text
     # the plan answers an event whose options have no ai_chance: the plan's block gets the gate
     events = E.compose(EVENTS, {"m.1": ["GER"]},
                        {f"m.1#{n}": sp.lookup(index, "event", f"m.1#{n}").row for n in (1, 2, 3)})[0]
