@@ -163,6 +163,9 @@ PLAN_SCHEMA = {
         "drop": {"type": "array", "items": {"type": "string"}},
         "summary": {"type": "string"},
         "goals": {"type": "array", "items": {"type": "string"}},
+        # A goal review's answer (#510): what it did with the goals, and why.
+        "goals_decision": {"type": "string", "enum": ["keep", "change", "drop"]},
+        "goals_why": {"type": "string"},
         "messages": MESSAGES},
     "required": ["rules", "summary"]}
 #: A turn to speak first (#323): what to say and to whom, and whether a plan job should run.
@@ -553,12 +556,13 @@ CHECK_ORDER = ToolSpec(
 
 
 def order_specs(tag: str, live: bool = False) -> list[ToolSpec]:
-    """The planner's tools: add_rule, drop_rule, plan, look, say, check_order, and one per order
-    kind (which checks and compiles the order; it does not stage it). ``live``: the live channel
-    is configured, so the kinds with no live route are left out (live_routes)."""
-    from . import live_routes, surface_ops
+    """The planner's tools: add_rule, drop_rule, plan, look, say, check_order, the goal reviews
+    (goal_review, #510), and one per order kind (which checks and compiles the order; it does not
+    stage it). ``live``: the live channel is configured, so the kinds with no live route are left
+    out (live_routes)."""
+    from . import goal_review, live_routes, surface_ops
 
-    specs = _meta_specs(tag, live) + [CHECK_ORDER]
+    specs = _meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS]
     for kind in kinds():
         if live and not live_routes.is_live(kind):
             continue
@@ -571,7 +575,9 @@ def order_specs(tag: str, live: bool = False) -> list[ToolSpec]:
 
 def chat_specs(tag: str, live: bool = False) -> list[ToolSpec]:
     """The chat's tools: few, so the tool block stays small and the reply fast."""
-    return _meta_specs(tag, live)[:3] + [CHECK_ORDER]
+    from . import goal_review
+
+    return _meta_specs(tag, live)[:3] + [CHECK_ORDER, *goal_review.SPECS]
 
 
 def to_mcp(specs: Iterable[ToolSpec]) -> list[dict]:
@@ -621,7 +627,8 @@ class ToolHost:
                  condition_fn: Callable[[object], object] | None = None,
                  live: bool | Callable[[], bool] = False, look_chars: int = 40000,
                  log: Callable[[str], None] | None = None, channel_on: bool | None = None,
-                 rule_check: Callable[[dict], str | None] | None = None):
+                 rule_check: Callable[[dict], str | None] | None = None,
+                 review_fn: Callable[[str, dict], tuple[bool, str]] | None = None):
         self.tag = tag.upper()
         self.compile_fn = compile_fn
         self.plan_in_force = plan or {"rules": []}
@@ -635,6 +642,8 @@ class ToolHost:
         self.channel_on = bool(channel_on)
         #: ``rule_check(rule) -> reason | None``: why a conditional rule cannot be held live.
         self.rule_check = rule_check
+        #: ``review_fn(tool, args) -> (ok, text)``: the goal review tools (goal_review, #510).
+        self.review_fn = review_fn
         self.look_chars = look_chars
         self._log = log or (lambda message: None)
         self._lock = threading.Lock()
@@ -684,6 +693,18 @@ class ToolHost:
                 return Outcome(f"{name} refused: " + "; ".join(errors)
                                + f". Expected: {name} {shape(meta[name].parameters)}", True)
             return handlers[name](args)
+        from . import goal_review
+
+        if name in goal_review.NAMES:
+            spec = {s.name: s for s in goal_review.SPECS}[name]
+            errors = check(args, spec.parameters)
+            if errors:
+                return Outcome(f"{name} refused: " + "; ".join(errors)
+                               + f". Expected: {name} {shape(spec.parameters)}", True)
+            if self.review_fn is None:
+                return Outcome(f"{name} is not available in this session", True)
+            ok, text = self.review_fn(name, args)
+            return Outcome(text if ok else f"{name} refused: {text}", not ok)
         return self._order_tool(name, args)
 
     def compile_order(self, order: dict) -> tuple[bool, str, dict]:
@@ -750,6 +771,11 @@ class ToolHost:
 
     def _add_rule(self, args: dict) -> Outcome:
         rid = args["id"]
+        if str(rid).startswith("goal_review__"):
+            # the id the live-rule judge holds a goal review under (goal_review.RULE_PREFIX)
+            return Outcome(f"rule {rid} refused: ids starting goal_review__ are the harness's "
+                           "own for goal reviews; pick another id", True,
+                           {"refused": True, "problems": ["reserved id"]})
         when = args.get("when", {"always": True})
         problems: list[str] = []
         try:
