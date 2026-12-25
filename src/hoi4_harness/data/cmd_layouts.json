@@ -393,7 +393,7 @@
       ],
       "effect": "takes one division off a plan",
       "status": "static",
-      "evidence": "ctor 0x18d36a0: [rdx+0x18] appended to the array at +0x28, [r8+8] -> +0x40. Not posted; the plan's handle is the open point"
+      "evidence": "ctor 0x18d36a0: [rdx+0x18] appended to the array at +0x28, [r8+8] -> +0x40. Not posted; the plan's handle is the open point. Read for #537, not posted: the check (0x18e8530) casts a handle to COrdersGroup, so the handle at +0x40 may be the army's"
     },
     "COrderExecuteCommand": {
       "ctor_rva": "0x18d0f40",
@@ -434,7 +434,7 @@
       ],
       "effect": "starts or stops the execution of a plan",
       "status": "static",
-      "evidence": "ctor 0x18d0f40: [rdx+8] -> +0x28. Not posted; which flag is execute and which is stop is not settled"
+      "evidence": "ctor 0x18d0f40: [rdx+8] -> +0x28. Not posted; which flag is execute and which is stop is not settled. Read for #537, not posted: the check (0x18e72a0) casts +0x28 to COrdersGroup and the execute (0x18de790) passes the int at +0x30 to 0xc44050 on that army (0 means the whole army), so +0x28 may be the army's handle and +0x30 the save's instance_id"
     },
     "CSetOrderGroupExecutionTypeCommand": {
       "ctor_rva": "0x18d4050",
@@ -480,14 +480,14 @@
           "note": "an array of CUnit pointers"
         },
         {
-          "name": "group",
+          "name": "theatre",
           "kind": "ptr_object",
-          "note": "the COrdersGroup"
+          "note": "a CTheatre (the validity check at 0x18e7340 casts the handle at +0x48 to CTheatre), NOT the army: the save's theatre id={ id type }, type 67 in the 2026-12-25 save. Proposed from the disassembly, not posted (#537)"
         },
         {
           "name": "parent",
           "kind": "ptr_object",
-          "note": "0 at the site 0x10f611a"
+          "note": "a CTheaterGroup or null (the check casts +0x50 to CTheaterGroup); 0 at the site 0x10f611a"
         }
       ],
       "fields": [
@@ -498,12 +498,12 @@
           "default": 0
         },
         {
-          "name": "group_type",
+          "name": "theatre_type",
           "offset": "0x48",
           "width": 4
         },
         {
-          "name": "group_id",
+          "name": "theatre_id",
           "offset": "0x4c",
           "width": 4
         }
@@ -518,9 +518,9 @@
           ]
         }
       ],
-      "effect": "puts divisions into an army (how a division changes army, and so front)",
+      "effect": "as read from the executable, not posted: makes a NEW army in a theatre out of the listed divisions (0x18de850 -> 0xc45550); it does not move a division into an existing army",
       "status": "unsafe",
-      "evidence": "ctor 0x18d1260 stores the group's {type, id} at +0x48 and, through 0x18e8b00, the handle of every unit that passes the unit's own check into the array at +0x30; the object carries handles only, so the factory (0x18d8430) plus those fields is what a received command holds. +0x50 takes the third argument's handle when there is one (0 at the site 0x10f611a, the form this layout gives) and +0x58 stays null; three more constructors were not read. CRASHED THE GAME in the rig, 2026-12-25 pid 25476: group {53,15318} with unit {51,276} (factory mode, one array append) gave EXCEPTION_ACCESS_VIOLATION at 0xc0c5ef, in 0xc0c530 called from 0xc0b990 called from the command's own validity check (return address 0x18e73fc). The check resolves the group handle at +0x48 through 0x228e830, calls 0xf7b240 on the object, then 0xc0b990 on object+0x48, which indexes the table at [0x1433ee030]+0x340 by a dword read there; the minidump has that index as 0xad7a88a0 (garbage), so the object the handle {53,15318} resolved to is not laid out as the check expects: the group's handle type, the kind of object at +0x48, or a field the factory leaves unset (+0x50, +0x58) is wrong in this layout. The check does not protect against it. Do not post until the cause is found offline (#537)"
+      "evidence": "ctor 0x18d1260 stores [r8+8] at +0x48 and, through 0x18e8b00, the handle of every unit that passes the unit's own check into the array at +0x30; +0x50 takes the third argument's handle when there is one and +0x58 stays null. CRASHED THE GAME in the rig, 2026-12-25 pid 25476, when +0x48 was given an army: group {53,15318} with unit {51,276} (factory mode, one array append) gave EXCEPTION_ACCESS_VIOLATION at 0xc0c5ef, in 0xc0c530 called from 0xc0b990 called from the validity check (return address 0x18e73fc). Read offline afterwards (#537), NOT yet posted again: the check (0x18e7340) passes +0x48 to 0x10f7270, which casts to CTheatre, +0x50 to 0x18e61d0 (CTheaterGroup) and +0x58 to 0x10f7150 (CArmyGroup); the second constructor (0x18d1040) fills the three from one CArmyGroup (its +0x40, 0xc49350 of it, its own handle). Those casts run only when the byte at 0x143146920 is 0. The engine's validity wrapper (0x22e2ef0) clears it around the call; the DLL calls the check directly, as the AI's wrapper does, with the byte at 1 (the frame above the check in the dump is llmb_cmd.dll+0x2484), so in the DLL's own pre-post check they were null tests and the army (vtable 0x29db3f0, COrdersGroup, {53,15318} at +8 in the dump) went through. The check then read the theatre's country tag at +0x48, where a COrdersGroup holds a pointer (0x284ad7a88a0): its low dword is the index 0xad7a88a0 of the crash. The proposed layout is the theatre's handle at +0x48 (this entry's fields); mode 0 tests that every unit is in that theatre already (0xc52e90 of the unit equal to the theatre), but skips the unit tests when 0x749210 is true of the theatre's country, which reads as a country no human plays: that the divisions are in the theatre must be enforced from the save. All of this is read from the executable, not posted. Stays unsafe until the rig test in #537 passes"
     },
     "COrderAssignCommand": {
       "mode": "factory",
@@ -583,7 +583,7 @@
       ],
       "effect": "assigns divisions to a plan",
       "status": "static",
-      "evidence": "four constructors (0x18cf8e0, 0x18cfb50, 0x18cfe10, 0x18d00e0), each taking the live plan object; the object carries the units' handles at +0x28 and the plan's at +0x40. Not posted; the plan's handle is the open point"
+      "evidence": "four constructors (0x18cf8e0, 0x18cfb50, 0x18cfe10, 0x18d00e0), each taking the live plan object; the object carries the units' handles at +0x28 and the plan's at +0x40. Not posted; the plan's handle is the open point. Read for #537, not posted: the validity check (0x18e6c60) casts the handle at +0x40 to COrdersGroup through 0xbbefe0, and the execute (0x18dc510) looks the plan up inside that army by the int at +0x48 (0xc44050), so +0x40 may be the army's {type, id} and +0x48 the save's instance_id rather than a plan handle; the UI's drop of divisions on an army (0x10f6039) posts this command with int 0 and flag 1"
     },
     "CMassMoveCommand": {
       "mode": "factory",
