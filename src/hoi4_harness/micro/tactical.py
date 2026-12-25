@@ -170,6 +170,23 @@ def standing_at(divisions: Iterable, state: int, layer=None) -> list:
     return [d for d in divs if d.province in near]
 
 
+def at_source(divisions: Iterable, state: int, layer=None, inside: bool | None = None) -> list:
+    """The divisions at an intent's source in a later save, read the way the source was read
+    when the intent was given (``Intent.source_inside``): True, those standing in the state;
+    False (the model named the enemy state its line faces), those in the provinces next to it;
+    None (not recorded), ``standing_at``. The mode is fixed so that a source a move has emptied
+    reads empty, and the divisions that left it are not counted as back."""
+    divs = list(divisions)
+    if inside is None:
+        return standing_at(divs, state, layer)
+    if inside or layer is None:
+        return [d for d in divs if d.state == int(state)]
+    near: set[int] = set()
+    for p in _provinces(layer, state):
+        near.update(layer.neighbours(p))
+    return [d for d in divs if d.province in near]
+
+
 def touching(layer, a: int, b: int) -> bool:
     """Whether states ``a`` and ``b`` share a province border."""
     there = set(_provinces(layer, b))
@@ -294,20 +311,38 @@ def from_order(order: dict) -> UnitOrder:
 def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
                   layouts: dict | None = None,
                   sleep: Callable[[float], None] = time.sleep,
-                  clock: Callable[[], float] = time.monotonic) -> Callable[[dict], object]:
+                  clock: Callable[[], float] = time.monotonic,
+                  why: Callable[[], str | None] | None = None) -> Callable[[dict], object]:
     """The command route of the ``fronts`` kind: ``route(order) -> baked.Delivered`` over a
     cmdchannel.CommandChannel. ``live`` and ok: the session took the command; ``guard``: the
     command's own validity check refused it; ``plan``: the route cannot carry it (not ready, a
     layout the rig has not confirmed), nothing was sent. A move the injected DLL cannot carry
-    (CMoveCommand needs recipe v3) is sent as a strategic redeployment, which fits v2."""
+    (CMoveCommand needs recipe v3) is sent as a strategic redeployment, which fits v2.
+
+    ``channel`` is a CommandChannel, or a callable returning one or None (cmdchannel.Link.channel,
+    what a play-ai session has: the DLL is attached when the game has settled, and again after a
+    relaunch). ``why()`` says why that callable gave None. ``route.why_not()`` is the reason no
+    unit order can go out now (None when one can), asked by the front desk before it promises
+    the model direct orders."""
     from .. import cmdchannel
     from ..baked import Delivered
 
-    def ack(seq: int) -> str | None:
+    def resolve():
+        found = channel() if callable(channel) else channel
+        if found is None:
+            reason = (why() if why is not None else None) or "no game to attach to yet"
+            raise cmdchannel.NotReady(f"the command DLL is not in the game ({reason})")
+        return found
+
+    def ack(live, seq: int) -> str | None:
+        # The session's channel is shared with the clock and the production route, on other
+        # threads: whoever calls deliver() first takes the new lines. So the ack is looked for in
+        # what the channel keeps (``_acks``, every line it has read), not only in this call's.
         end = clock() + wait_s
         mark = f"|seq={seq}|"
         while True:
-            for line in channel.deliver():
+            fresh = live.deliver()
+            for line in (*fresh, *reversed(list(getattr(live, "_acks", ())))):
                 if mark in line:
                     return line
             if clock() >= end:
@@ -318,15 +353,16 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
         note = ""
         try:
             unit = from_order(order)
+            live = resolve()
             built = recipe(unit, allow_static=allow_static, layouts=layouts)
-            if built.wire > cmdchannel.recipe_version(channel.transport) and unit.kind == MOVE:
+            if built.wire > cmdchannel.recipe_version(live.transport) and unit.kind == MOVE:
                 built = recipe(UnitOrder(unit.division, unit.province, REDEPLOY),
                                allow_static=allow_static, layouts=layouts)
                 note = " (as a strategic redeployment: the injected DLL takes recipe v2)"
-            seq = channel.post(built)
+            seq = live.post(built)
         except (ValueError, cmdchannel.NotReady) as exc:
             return Delivered("plan", False, text=str(exc))
-        line = ack(seq)
+        line = ack(live, seq)
         if line is None:
             return Delivered("live", False, pending=True,
                              text=f"no ack for seq {seq} within {wait_s:g}s{note}")
@@ -335,6 +371,19 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
                              text=f"the game's own check refused it{note}")
         return Delivered("live", "|posted=1" in line, text=line.rsplit("LLMB|", 1)[-1] + note)
 
+    def why_not() -> str | None:
+        try:
+            live = resolve()
+            # the redeployment is the command every DLL build carries: its layout decides
+            recipe(UnitOrder("0:0", 0, REDEPLOY), allow_static=allow_static, layouts=layouts)
+        except (ValueError, cmdchannel.NotReady) as exc:
+            return str(exc)
+        ready = getattr(live, "ready", None)
+        if callable(ready) and not ready():
+            return "the command DLL in the game is not ready (signatures unmatched or no ready line)"
+        return None
+
+    route.why_not = why_not
     return route
 
 
@@ -483,14 +532,20 @@ class Controller:
         return rows
 
 
-def outcomes(intent, divisions: Iterable, layer=None) -> dict:
+def outcomes(intent, divisions: Iterable, layer=None, *, by_state: bool | None = None) -> dict:
     """What became of the divisions ``intent`` ordered, from a later save: ``arrived`` (standing
     in the destination state), ``sent_back`` (standing at the source again: the game's AI took
     them back, or they never left), ``on_the_way`` (anywhere else) and ``gone`` (no longer in the
     save). The measure #304 asks for before the controller is trusted: a move the AI undoes shows
-    here, not in the ack."""
+    here, not in the ack.
+
+    The source is read as it was when the intent was given (``at_source``; ``by_state``
+    overrides the intent's own ``source_inside``). ``standing_at`` alone falls back to the
+    provinces next to a state nobody stands in, which is right for naming a front and wrong once
+    a move has emptied the source: the divisions that left would count as back."""
     by_key = {d.key: d for d in divisions}
-    at_source = {d.key for d in standing_at(by_key.values(), intent.state, layer)}
+    inside = by_state if by_state is not None else getattr(intent, "source_inside", None)
+    back = {d.key for d in at_source(by_key.values(), intent.state, layer, inside)}
     out = {"ordered": len(intent.ordered), "arrived": 0, "sent_back": 0, "on_the_way": 0, "gone": 0}
     for key in intent.ordered:
         d = by_key.get(key)
@@ -498,7 +553,7 @@ def outcomes(intent, divisions: Iterable, layer=None) -> dict:
             out["gone"] += 1
         elif intent.to_state is not None and d.state == int(intent.to_state):
             out["arrived"] += 1
-        elif key in at_source:
+        elif key in back:
             out["sent_back"] += 1
         else:
             out["on_the_way"] += 1

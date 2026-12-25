@@ -370,7 +370,8 @@ class Session:
         #: A built llmb_cmd.dll (play-ai --command-dll), or None: no command route, no clock hold.
         self.command_dll = Path(command_dll) if command_dll else None
         self.clock_hold = clock_hold
-        #: Decision kinds carried through the command DLL (``baked --command-route``, #502).
+        #: Kinds carried through the command DLL (``baked --command-route``): production (#502),
+        #: fronts (#530).
         self.command_route = command_route
         #: The mod folders the game will load, in order (llm_bridge not among them), and the hash
         #: of that playset (playset_files.playset_hash); set by prepare_playset.

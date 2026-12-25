@@ -12,7 +12,10 @@ game), states the intent, and gives the controller one pass per in-game hour for
 hours, reading the hour from ``--game-log``; without a log it gives one pass. It prints every row
 the controller logged (they are in <run-dir>/micro_decisions.jsonl too). The mod-route orders are
 printed, not delivered: this probe posts unit commands only, through a DLL that is already
-injected (scripts/cmdpost.py inject).
+injected (scripts/cmdpost.py inject). It is therefore the unpaired arm by construction
+(``FrontDesk(pair=False)``): a session posts the steering first and gives no unit order without
+it (#540). To state a move in a running play-ai session, with its steering, use
+``scripts/front_move_eval.py state``.
 
 The second form reads a later save and prints what became of the divisions each intent ordered:
 arrived, on the way, back at the source.
@@ -81,7 +84,8 @@ def main(argv: list[str]) -> int:
     desk = front_intent.FrontDesk(
         tag, a.run_dir, deliver=deliver,
         command=tactical.command_route(channel, allow_static=a.allow_static),
-        divisions=lambda: divisions, layer=layer, per_hour=a.per_hour, now=now, log=print)
+        divisions=lambda: divisions, layer=layer, per_hour=a.per_hour, now=now, log=print,
+        pair=False)
     args = {"action": a.action, **{k: int(v) if v.lstrip("-").isdigit() else v
                                    for k, v in (kv.split("=", 1) for kv in a.rest)}}
     ok, text = desk.call(args)

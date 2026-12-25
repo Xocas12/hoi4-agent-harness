@@ -1071,6 +1071,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
     held = _clock_setup(args, tag, person, run_dir, user, say)
+    front_command, front_pair = _front_command(args, tag, run_dir, user, say)
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
@@ -1078,7 +1079,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                                                                   tag=tag),
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
-                          clock_hold=held.plan, clock_tool=held.tool)
+                          clock_hold=held.plan, clock_tool=held.tool,
+                          front_command=front_command, front_pair=front_pair)
     responder.clock_sweep = held.sweep
     if held.tool is not None:
         held.tool._mark = responder.mark
@@ -1213,14 +1215,62 @@ def _command_link(args, run_dir: Path, user: Path | None, say):
     return args._command_link
 
 
+#: ``--command-route`` words for the front intents (#530): ``fronts`` posts unit orders beside
+#: the mod steering; ``fronts-unpaired`` posts them alone, the control arm of the live comparison.
+FRONT_ROUTES = {"fronts": True, "fronts-unpaired": False}
+
+
+def _asked_routes(args) -> list[str]:
+    """The words of ``--command-route``, in the order given."""
+    return [k.strip().lower() for k in (getattr(args, "command_route", None) or "").split(",")
+            if k.strip()]
+
+
+def _front_command(args, tag: str, run_dir: Path, user: Path | None, say):
+    """``(route, pair)`` for the responder's front desk (front_intent.FrontDesk): the command
+    route of the ``fronts`` kind (micro/tactical.command_route) when ``--command-route`` names
+    it and this session has the command DLL, else None, and then every intent goes by the mod
+    route alone. ``pair`` is False only for ``fronts-unpaired``.
+
+    The route is given even while the DLL is not in the game yet: it asks the session's link at
+    each order, and the desk asks it why not when an intent is given, so an intent stated before
+    the game has settled goes by the mod route with that reason."""
+    from .micro import tactical
+
+    words = [k for k in _asked_routes(args) if k in FRONT_ROUTES]
+    if not words:
+        return None, True
+    pair = any(FRONT_ROUTES[k] for k in words)       # named both ways: the paired one
+    if not getattr(args, "live_channel", False):
+        say("--command-route: fronts needs the live channel (--live-channel) for its steering; "
+            "front intents stay on the mod route")
+        return None, True
+    link = _command_link(args, run_dir, user, say) if user is not None else None
+    if link is None:
+        why = ("no Documents folder to read the game's saves from" if user is None
+               else "no command DLL in this session (--command-dll)")
+        say(f"--command-route: {why}; front intents stay on the mod route")
+        return None, True
+    route = tactical.command_route(link.channel, why=lambda: link.error)
+    if pair:
+        say(f"front intents {tag}: unit orders go through the command route, beside the mod "
+            "steering (thin, reinforce, withdraw)")
+    else:
+        say(f"front intents {tag}: unit orders go through the command route WITHOUT the mod "
+            "steering (fronts-unpaired: the control arm of the pairing check, not for a session "
+            "you mean to play)")
+    return route, pair
+
+
 def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path | None, say) -> dict:
     """The decision desk's routes (decisions.routes_for): the command route for the kinds
     ``--command-route`` names, when this session has the command DLL; the mod route otherwise.
-    Production is the one kind built (#502): prodcmd.ProductionRoute, which itself stays on the
-    mod route whenever the DLL is not in the game or a layout is not confirmed."""
+    Production is the one decision kind built (#502): prodcmd.ProductionRoute, which itself stays
+    on the mod route whenever the DLL is not in the game or a layout is not confirmed. The
+    ``fronts`` words are the front desk's (``_front_command``), not a decision kind's."""
     from . import decisions, prodcmd
 
-    asked = [k.strip() for k in (getattr(args, "command_route", None) or "").split(",") if k.strip()]
+    asked = [k for k in _asked_routes(args) if k not in FRONT_ROUTES]
     if not asked:
         return decisions.routes_for(delivery.deliver)
     built = [k for k in asked if k == "production"]
@@ -3094,9 +3144,11 @@ def build_parser() -> argparse.ArgumentParser:
                           "to build it for the installed game (needs clang). Default: "
                           "$HOI4_COMMAND_DLL, else off")
     play_ai.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
-                     help="the decision kinds carried out through the command DLL instead of the "
-                          "mod alone (docs/llm-decisions.md). Built: production (#502). Needs "
-                          "--command-dll; without it the kind stays on the mod route")
+                     help="the kinds carried out through the command DLL as well as the mod, "
+                          "comma separated: production (#502, docs/llm-decisions.md), fronts "
+                          "(#530, docs/front-intent.md: a front_intent move or pull back posts "
+                          "unit orders beside its mod steering). Needs --command-dll; without it "
+                          "the kind stays on the mod route")
     play_ai.add_argument("--decide", default=None, metavar="KIND=WHO,...",
                          help="who makes each choice for the AI countries: focus, events, diplomacy, "
                               "production, prototypes = llm (the default for all five) or game_ai, "
@@ -3191,9 +3243,11 @@ def build_parser() -> argparse.ArgumentParser:
                           "to build it for the installed game (needs clang). Default: "
                           "$HOI4_COMMAND_DLL, else off")
     baked.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
-                     help="the decision kinds carried out through the command DLL instead of the "
-                          "mod alone (docs/llm-decisions.md). Built: production (#502). Needs "
-                          "--command-dll; without it the kind stays on the mod route")
+                     help="the kinds carried out through the command DLL as well as the mod, "
+                          "comma separated: production (#502, docs/llm-decisions.md), fronts "
+                          "(#530, docs/front-intent.md: a front_intent move or pull back posts "
+                          "unit orders beside its mod steering). Needs --command-dll; without it "
+                          "the kind stays on the mod route")
     baked.add_argument("--pid-file", dest="pid_files", action="append", default=[],
                        help="pids.json naming the game this run started (the live channel attaches "
                             "only to it; repeatable)")

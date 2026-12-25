@@ -105,6 +105,12 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   production lines through that DLL, beside the mod's minimum ([llm-decisions.md](llm-decisions.md)).
   It does not depend on who owns the clock. It asks the game for an autosave when a production
   answer is carried out: in a game you play, that is a short hitch and a new `autosave.hoi4`.
+- `--command-route fronts` (or `production,fronts`) has a `front_intent` move or pull back post
+  unit orders through that DLL as well: the divisions are named from the newest save, at most 10
+  an in-game hour, and the mod steering (`thin`, `reinforce`, `withdraw`) is posted first, every
+  time ([front-intent.md](front-intent.md)). It needs the live channel. Where the DLL is not in
+  the game, or no save is fresh enough to name divisions, the intent goes by the mod steering
+  alone and the log says why. `fronts-unpaired` is a measuring arm, not a way to play.
 - `--clock harness` says nobody is at the clock although `--me` names a country. It is the
   default with `--no-person`. If you watch a `--no-person` game and want the speed buttons to
   yourself, say `--clock player` (or set `HOI4_CLOCK_OWNER=player`): then nothing is held and the
