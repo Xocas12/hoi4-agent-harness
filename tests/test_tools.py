@@ -93,7 +93,7 @@ def test_declare_war_is_not_a_diplomacy_act():
 
 
 def test_every_spec_is_a_valid_json_schema():
-    jsonschema = pytest.importorskip("jsonschema")
+    import jsonschema  # a dev dependency: a skip here hid a broken spec on CI
     for spec in tools.order_specs("SOV"):
         jsonschema.Draft202012Validator.check_schema(spec.parameters)
         assert spec.parameters.get("type") == "object"
@@ -103,7 +103,7 @@ def test_every_spec_is_a_valid_json_schema():
 
 
 def test_the_checker_agrees_with_jsonschema():
-    jsonschema = pytest.importorskip("jsonschema")
+    import jsonschema  # a dev dependency: a skip here hid a broken spec on CI
     cases = [(k, {}) for k in tools.kinds()] + [(k, a) for k, a, _ in WRONG] + [
         ("change_law", {"law": "war_economy"}),
         ("design_division_template", {"name": "T", "battalions": [{"type": "infantry", "count": 9}]}),

@@ -32,7 +32,9 @@ input = ["mss>=9.0"]  # the old name of `screen`, kept so an existing install li
 all = ["anthropic>=0.40", "openai>=1.40", "google-genai>=0.3", "mss>=9.0"]
 # The boosted micro model (docs/micro-controller.md). Needed to TRAIN it only; a saved model runs without.
 ml = ["numpy>=1.24", "scikit-learn>=1.3"]
-dev = ["pytest>=8.0", "ruff>=0.6"]
+# jsonschema: test_tools checks every tool spec against the real validator; without it in
+# the CI install the check skipped there and only failed locally.
+dev = ["pytest>=8.0", "ruff>=0.6", "jsonschema>=4.18"]
 # The world tree's map images (mapmodes.render_set, docs/world-file.md): without it the tree has
 # no maps/*.png and says so.
 maps = ["numpy>=1.24", "pillow>=10"]
