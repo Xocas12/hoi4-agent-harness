@@ -743,10 +743,9 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
     Then the domain files the live MIO and project ops need (written once: a file another
     country's install patched first is left alone)."""
     from . import mb_ops
-    from .chat import FileLock
 
     mod_dir = Path(mod_dir)
-    with _INSTALL_LOCK, FileLock(mod_dir / ".llmb_install"):
+    with _INSTALL_LOCK, install_lock(mod_dir):
         index = index if index is not None else getattr(channel, "index", None)
         # steer_patch first: its op (steer_patch.want) has a leaf only once its dispatch is in
         # the mod, and the op files are compiled next (docs/steer-patch.md, 2b)
@@ -882,9 +881,8 @@ def write_live_files(mod_dir: Path, tag: str, index, plan: dict | None = None) -
     """The domain files the live MIO and project ops need (mio / projects_raids live_mod_files).
     A plan install removes this country's hook files its plan does not name, so the responder
     calls this again after each install while the live channel is on."""
-    from .chat import FileLock
 
-    with _INSTALL_LOCK, FileLock(Path(mod_dir) / ".llmb_install"):
+    with _INSTALL_LOCK, install_lock(mod_dir):
         return (_write_live_files(Path(mod_dir), tag, index, plan)
                 + _write_surface_probe(Path(mod_dir), tag, index, only_missing=True))
 
@@ -1303,13 +1301,27 @@ def install(compiled: Compiled, mod_dir: Path, tag: str | None = None) -> list[P
     cannot both steer it), and this country's patched trees that its new plan no longer needs
     are removed. The event files are written for every AI country's answers at once
     (event_steer.install); installs are serialised, since play sessions plan AIs in threads."""
-    from .chat import FileLock
 
-    with _INSTALL_LOCK, FileLock(Path(mod_dir) / ".llmb_install"):
+    with _INSTALL_LOCK, install_lock(mod_dir):
         return _install(compiled, mod_dir, tag)
 
 
 _INSTALL_LOCK = threading.Lock()
+#: How long a responder waits for another country's install of the mod (#576): one country's live
+#: tables took 104 to 118 s offline (scripts/multi_overhead.py), and six countries install in turn.
+INSTALL_WAIT_S = 1800.0
+
+
+def install_lock(mod_dir: Path):
+    """The cross-process lock every install into the mod takes (#576). chat.FileLock broke a lock
+    older than 10 s, so a second LLM country's responder took over the first one's live install
+    (about 100 s) and both wrote the shared dispatch and sizes files at once. This one is taken
+    over only when its holder's process is gone."""
+    from .cmdchannel import FileLock as OwnedLock
+
+    path = Path(mod_dir) / ".llmb_install.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return OwnedLock(path, stale_s=30.0, wait_s=INSTALL_WAIT_S)
 
 
 def _install(compiled: Compiled, mod_dir: Path, tag: str | None) -> list[Path]:
@@ -1417,9 +1429,8 @@ def uninstall(mod_dir: Path, tag: str | None = None) -> list[Path]:
             path.unlink()
             gone.append(path)
     from . import say_rules
-    from .chat import FileLock
 
-    with _INSTALL_LOCK, FileLock(mod_dir / ".llmb_install"):
+    with _INSTALL_LOCK, install_lock(mod_dir):
         gone += event_steer.uninstall(mod_dir, tag)
         gone += say_rules.uninstall(mod_dir, tag)
         if (mod_dir / "common").is_dir():

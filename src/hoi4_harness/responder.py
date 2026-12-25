@@ -511,8 +511,11 @@ class Responder:
                  clock: Callable[[], float] = time.time, perception=None, talk: str | None = None,
                  clock_hold=None, clock_tool=None,
                  front_command: Callable[[dict], object] | None = None,
-                 front_pair: bool = True, front_no_route: str | None = None):
+                 front_pair: bool = True, front_no_route: str | None = None, slots=None):
         self.tag = tag.upper()
+        #: multi_llm.ModelSlots (#576): the session's model slots, shared by every LLM country's
+        #: background turns (plan jobs, speak turns); None: no limit.
+        self.slots = slots
         #: clock.ClockHold (#481): the game clock is held while a plan job decides, when the
         #: harness owns the clock and the command DLL is attached. None: the clock is never touched.
         self.clock_hold = clock_hold
@@ -1713,6 +1716,11 @@ class Responder:
             self._log(f"responder {self.tag}: front lines: {type(exc).__name__}: {exc}")
             return []
 
+    def _slot(self, role: str):
+        """A session-wide model slot for a background turn (multi_llm.ModelSlots), or nothing."""
+        slots = getattr(self, "slots", None)
+        return slots.hold(role) if slots is not None else contextlib.nullcontext()
+
     def _session_for(self, role: str):
         return {"chat": self.chat_session, "speak": self.speak_session,
                 "quick": self.quick_session}.get(role, self.plan_session)
@@ -2271,7 +2279,8 @@ class Responder:
                 prompt = self.speak_prompt(reasons, notes, self._tree_text("speak"))
                 if looked:
                     prompt = looked + "\n\n" + prompt
-                reply = self.speak_session.ask(prompt, images, deadline_s=self.speak_deadline_s)
+                with self._slot("speak"):
+                    reply = self.speak_session.ask(prompt, images, deadline_s=self.speak_deadline_s)
         except BaseException:
             self._tier_after("speak", None, failed=True)
             self._keep_reserved(reserved)
@@ -3093,7 +3102,8 @@ class Responder:
                              if self.person and "person" not in job.reply_to else
                              "; a line to the person only answers what they asked for this turn."
                              if self.person else "."))
-                reply = self.plan_session.ask(prompt, images, deadline_s=self.plan_deadline_s)
+                with self._slot("plan"):
+                    reply = self.plan_session.ask(prompt, images, deadline_s=self.plan_deadline_s)
         except BaseException:
             self._tier_after("plan", None, failed=True)
             raise

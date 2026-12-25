@@ -1,0 +1,302 @@
+"""Several LLM countries in one single-player game, with the person playing alongside (#576).
+
+``play-ai --ai GER,SOV,ENG`` starts one responder process per LLM country, each with its own
+plan, chat, goals, decision desk and channel ops, the way the game runs its own AI countries.
+Single player only: no multiplayer, no online service. What those processes share is kept sound
+here:
+
+* **The countries** (:func:`check_countries`): no duplicate, the person's own country not among
+  the LLM ones, a well-formed tag, at most ``MAX_LLM_COUNTRIES``.
+* **The command DLL** (:class:`CommandGate`): one DLL and one pipe per game (cmdchannel.Link loads
+  it once and every process attaches). Every post is tagged with its country in the session's
+  ``cmd-posts.jsonl`` and passes a per-country and a session-wide rate limit counted across the
+  processes in ``cmd-rate.json``. A post over the limit waits up to ``wait_s``; then it is held
+  back (cmdchannel.NotReady), so the caller stays on the route it had (the mod's).
+* **Model concurrency** (:class:`ModelSlots`): the background model turns of every LLM country
+  (plan jobs, goal reviews, speak turns, the decision desk, the start-of-game planning) take one
+  of the session's slots, lock files next to the session's pid file. A chat reply to the person
+  never waits for one (``GATED_ROLES``). ``HOI4_MODEL_SLOTS`` sets the number; the default
+  grows with the countries and is capped by the CPU count.
+* **The mod** (:func:`op_budget`): every country's op files sit in the one llm_bridge mod; each
+  country's must stay within the 12 MB budget test_349 measures one country at a time.
+* **The clock**: one owner for the session. play-ai gives every responder the same
+  ``--clock`` (the person when seated; clock.owner_for), and ClockHold counts the holds of all
+  the responders in one folder, so the game runs again only when the last decision ends.
+* **Fog**: each responder is its own process with its own tag, so its world tree, its live looks
+  (world_sight.LiveSight fogs every foreign country through intel, the other LLM countries
+  included) and its chat (ChatChannel shows a country its own lines, those to it, to everyone and
+  to its faction) are its country's alone.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import threading
+import time
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+
+#: The most LLM countries one game takes: each is a responder process and up to six model
+#: sessions (chat, plan, speak, quick, decide, and a goal review / fact guard of their own when
+#: their role has a model of its own), and the background turns share ``ModelSlots``.
+MAX_LLM_COUNTRIES = 6
+_TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
+
+#: Session roles whose turns take a model slot. Not chat, quick or fact_guard: a reply to the
+#: person (and its resend) never waits behind another country's planning.
+GATED_ROLES = frozenset({"plan", "goal_review", "speak", "decide", "planner"})
+SLOTS_ENV = "HOI4_MODEL_SLOTS"
+SLOT_FOLDER = "model-slots"
+#: A slot is held this long at most: a turn that never returned (a killed process) frees it.
+SLOT_STALE_S = 1200.0
+#: How long a turn waits for a slot before it runs anyway (and says so): a stuck slot must not
+#: stop a country for good.
+SLOT_WAIT_S = 600.0
+
+#: Command posts per second, per country and for the whole session (every country together).
+PER_COUNTRY_PER_S = 4
+SESSION_PER_S = 10
+RATE_FILE = "cmd-rate.json"
+POSTS_FILE = "cmd-posts.jsonl"
+
+#: The per-country op-file budget of the live channel (test_349, docs/live-channel.md).
+OP_FILE_BUDGET = 12_000_000
+
+
+# --- the countries ---------------------------------------------------------------------------------
+
+def check_countries(me: str | None, ais: Sequence[str]) -> list[str]:
+    """Why this list of LLM countries cannot start a game ([] when it can)."""
+    problems = []
+    tags = [str(t).strip().upper() for t in ais]
+    if not tags:
+        problems.append("no LLM country given (--ai TAG[,TAG...])")
+    bad = [t for t in tags if not _TAG.match(t)]
+    if bad:
+        problems.append(f"not a country tag: {', '.join(bad)} (three letters or digits, e.g. GER)")
+    seen, dupes = set(), []
+    for t in tags:
+        if t in seen and t not in dupes:
+            dupes.append(t)
+        seen.add(t)
+    if dupes:
+        problems.append(f"named twice: {', '.join(dupes)}")
+    if me and me.upper() in seen:
+        problems.append(f"{me.upper()} is your country: it cannot also be an LLM country")
+    if len(seen) > MAX_LLM_COUNTRIES:
+        problems.append(f"{len(seen)} LLM countries: at most {MAX_LLM_COUNTRIES} play in one game")
+    return problems
+
+
+def default_slots(countries: int, cpus: int | None = None) -> int:
+    """Model slots for ``countries`` LLM countries: one per country, at least two, at most a
+    quarter of the CPUs (each turn is a ``claude`` process and an MCP helper)."""
+    cpus = cpus if cpus is not None else (os.cpu_count() or 4)
+    return max(2, min(max(1, countries), max(2, cpus // 4)))
+
+
+def slots_from_env(countries: int, environ=None) -> int:
+    raw = (environ if environ is not None else os.environ).get(SLOTS_ENV, "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    return value if value > 0 else default_slots(countries)
+
+
+# --- model slots -----------------------------------------------------------------------------------
+
+def _pid_alive(pid: int) -> bool:
+    from .clock import _pid_alive as alive
+
+    return alive(pid)
+
+
+class ModelSlots:
+    """A session-wide count of background model turns, shared by the responder processes.
+
+    ``folder``: the session's ``model-slots`` folder; ``slots``: how many turns may run at once.
+    ``hold(role)`` is a context manager: a gated role takes a free slot (``slot-<i>.lock``, made
+    with O_EXCL and naming its pid), waiting up to ``wait_s``; any other role runs at once. A slot
+    whose process is gone, or older than ``stale_s``, is taken over."""
+
+    def __init__(self, folder: Path, slots: int, *, wait_s: float = SLOT_WAIT_S,
+                 stale_s: float = SLOT_STALE_S, log=None, alive=_pid_alive,
+                 clock=time.time, sleep=time.sleep):
+        self.folder = Path(folder)
+        self.slots = max(1, int(slots))
+        self.wait_s, self.stale_s = wait_s, stale_s
+        self._log = log or (lambda message: None)
+        self._alive, self._clock, self._sleep = alive, clock, sleep
+        self._mine = threading.local()
+        #: (role, seconds waited) of every gated turn: the overhead measure reads it.
+        self.waits: list[tuple[str, float]] = []
+
+    def _stale(self, path: Path) -> bool:
+        try:
+            pid = int(path.read_text(encoding="utf-8").split()[0])
+            age = self._clock() - path.stat().st_mtime
+        except OSError:
+            return False
+        except (ValueError, IndexError):
+            return True
+        return age > self.stale_s or not self._alive(pid)
+
+    def _try(self) -> Path | None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        stamp = f"{os.getpid()} {os.urandom(6).hex()}"
+        for i in range(self.slots):
+            path = self.folder / f"slot-{i}.lock"
+            for _ in range(2):
+                try:
+                    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                except (FileExistsError, PermissionError):
+                    if self._stale(path):
+                        with contextlib.suppress(OSError):
+                            path.unlink()
+                        continue
+                    break
+                try:
+                    os.write(fd, stamp.encode())
+                finally:
+                    os.close(fd)
+                return path
+        return None
+
+    def busy(self) -> int:
+        """Slots held now (by any process)."""
+        return sum(1 for i in range(self.slots) if (self.folder / f"slot-{i}.lock").exists())
+
+    @contextlib.contextmanager
+    def hold(self, role: str) -> Iterator[Path | None]:
+        if role not in GATED_ROLES:
+            yield None
+            return
+        start = self._clock()
+        path = self._try()
+        while path is None and self._clock() - start < self.wait_s:
+            self._sleep(0.25)
+            path = self._try()
+        waited = self._clock() - start
+        self.waits.append((role, waited))
+        if path is None:
+            self._log(f"model slots: all {self.slots} busy for {waited:.0f} s; the {role} turn runs anyway")
+        elif waited >= 1.0:
+            self._log(f"model slots: the {role} turn waited {waited:.0f} s for a slot")
+        try:
+            yield path
+        finally:
+            if path is not None:
+                with contextlib.suppress(OSError):
+                    path.unlink()
+
+
+def session_slots(run_dir: Path, countries: int, log=None, environ=None) -> ModelSlots:
+    """The slots of the session ``run_dir`` belongs to (the session folder holds the country
+    folders; a hand-started responder's folder is its own session)."""
+    folder = Path(run_dir).resolve().parent / SLOT_FOLDER
+    return ModelSlots(folder, slots_from_env(countries, environ), log=log)
+
+
+# --- the command DLL: per-country tagging and rate limits ------------------------------------------
+
+class RateLimited(RuntimeError):
+    """A post over the per-country or the session-wide rate limit."""
+
+
+class CommandGate:
+    """``take(name)`` before a post, ``record(seq, name)`` after it: the session's rate limit and
+    journal for command posts, shared by every responder process through files in ``folder``
+    (the folder of the session's pid file, where cmdchannel keeps cmd-connect.lock)."""
+
+    def __init__(self, folder: Path, tag: str, *, per_country: int = PER_COUNTRY_PER_S,
+                 per_session: int = SESSION_PER_S, wait_s: float = 2.0, window_s: float = 1.0,
+                 clock=time.time, sleep=time.sleep):
+        self.folder, self.tag = Path(folder), tag.upper()
+        self.per_country, self.per_session = per_country, per_session
+        self.wait_s, self.window_s = wait_s, window_s
+        self._clock, self._sleep = clock, sleep
+
+    def _lock(self):
+        from .cmdchannel import FileLock
+
+        self.folder.mkdir(parents=True, exist_ok=True)
+        return FileLock(self.folder / (RATE_FILE + ".lock"), stale_s=10.0, wait_s=5.0)
+
+    def _admit(self) -> str | None:
+        """Count this post in when both limits allow it; else why not."""
+        path = self.folder / RATE_FILE
+        with self._lock():
+            try:
+                seen = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                seen = {}
+            now = self._clock()
+            recent = {t: [s for s in stamps if now - s < self.window_s]
+                      for t, stamps in seen.items() if isinstance(stamps, list)}
+            mine = recent.get(self.tag, [])
+            total = sum(len(v) for v in recent.values())
+            if len(mine) >= self.per_country:
+                return f"{self.tag} posted {len(mine)} commands in the last {self.window_s:g} s"
+            if total >= self.per_session:
+                return f"the session posted {total} commands in the last {self.window_s:g} s"
+            recent[self.tag] = mine + [now]
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(recent), encoding="utf-8")
+            tmp.replace(path)
+            return None
+
+    def take(self, name: str = "") -> float:
+        """Wait for room under both limits; the seconds waited. ``RateLimited`` past ``wait_s``."""
+        start = self._clock()
+        while True:
+            why = self._admit()
+            if why is None:
+                return self._clock() - start
+            if self._clock() - start >= self.wait_s:
+                raise RateLimited(f"rate limit: {why}; {name or 'the command'} is held back")
+            self._sleep(0.05)
+
+    def record(self, seq: int, name: str = "") -> None:
+        """The post's journal line: which country sent which command with which sequence."""
+        line = json.dumps({"ts": round(self._clock(), 3), "tag": self.tag, "seq": seq, "cmd": name})
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with (self.folder / POSTS_FILE).open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+
+def journal(folder: Path) -> list[dict]:
+    """The session's command journal (``cmd-posts.jsonl``)."""
+    try:
+        lines = (Path(folder) / POSTS_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for raw in lines:
+        try:
+            out.append(json.loads(raw))
+        except ValueError:
+            continue
+    return out
+
+
+# --- the mod: the op-file budget per country --------------------------------------------------------
+
+def op_sizes(mod_dir: Path) -> dict[str, int]:
+    """``{tag: bytes}`` of every country's live op files in the mod (mb_ops.SIZES_FILE)."""
+    from .mb_ops import SIZES_FILE
+
+    try:
+        data = json.loads((Path(mod_dir) / SIZES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): int(v) for k, v in data.items() if isinstance(v, (int, float))}
+
+
+def op_budget(mod_dir: Path, budget: int = OP_FILE_BUDGET) -> list[str]:
+    """One line per country whose op files are over ``budget`` ([] when every one is within)."""
+    return [f"{tag}'s live op files are {size / 1e6:.1f} MB, over the {budget / 1e6:.0f} MB budget"
+            for tag, size in sorted(op_sizes(mod_dir).items()) if size > budget]
