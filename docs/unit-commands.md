@@ -15,7 +15,7 @@ whatever flag is passed. The rig's results are in [What the rig showed](#what-th
 | --- | --- |
 | `CStrategicRedeploymentCommand` | confirmed: posted, the division arrived |
 | `CMoveCommand` | confirmed: posted, the save shows the path as a player order |
-| `COrderGroupCommand` | unsafe: crashed the game inside its own validity check |
+| `COrderGroupCommand` | unsafe: crashed the game inside its own validity check; cause read offline, corrected layout proposed and not posted ([below](#the-crash-read-offline-537)) |
 | the other seven | static: not posted |
 
 How it was read: `scripts/hoi4_command_map.py` lists the classes and the functions that build
@@ -74,7 +74,7 @@ move a division for good it has to change army or plan; see the next table.
 
 | Command | Size | Posted by | Constructor (after `this`) | Fields | Recipe |
 |---|---|---|---|---|---|
-| `COrderGroupCommand` | 0x60 | AI, UI | 0x18d1260: array of unit pointers, army, parent (0) | mode +0x28 (0), unit handles +0x30, army +0x48, parent +0x50 (null when the argument is 0), a null handle +0x58 | v3 factory 0x18d8430: fields and one append per division |
+| `COrderGroupCommand` | 0x60 | AI, UI | 0x18d1260: array of unit pointers, theatre, theatre group (0) | mode +0x28 (0), unit handles +0x30, theatre +0x48, theatre group +0x50 (null when the argument is 0), army group +0x58 (null) | v3 factory 0x18d8430: fields and one append per division |
 | `CSetOrderGroupExecutionTypeCommand` | 0x38 | AI, UI | 0x18d4050: army, execution (0 careful, 1 balanced, 2 rush) | army +0x28, execution +0x30 | v2 |
 | `COrderUnassignCommand` | 0x50 | AI, UI | 0x18d36a0: unit, plan, flag (1), flag (0) | unit handles +0x28, plan +0x40, flags +0x48, +0x49 | v2 |
 | `COrderAssignCommand` | 0x50 | AI, UI | 0x18cf8e0: pointer to a unit handle, the live plan object, int; three more forms (0x18cfb50, 0x18cfe10, 0x18d00e0) take an array of units and a flag | unit handles +0x28, plan +0x40, int +0x48, flag +0x4c | v3 factory 0x18d8000 |
@@ -84,17 +84,18 @@ move a division for good it has to change army or plan; see the next table.
 | `COrderSetPathCommand` | 0x58 | AI, UI | 0x18d3120 | handle +0x28, int +0x30, array +0x38, flag +0x50 | not laid out |
 | `COrderDeleteCommand` | 0x38 | AI, UI | 0x18d0cc0 | handle +0x28, int +0x30 | not laid out |
 
-`COrderGroupCommand` is how a division changes army, and so front: the UI builds it when
-divisions are dropped on another army. Its constructor walks an array of live unit objects and
-keeps the handle of each one that passes the unit's own check (0x18e8b00), so the finished object
-holds handles only. The class has three more constructors (0x18d1040, 0x18d1400, 0x18d16b0;
-the last sets mode 1) that were not read; the layout is the form of the one call site at
-0x10f611a, mode 0 with no parent. The factory recipe writes those handles directly; the checks the constructor
-ran are then the engine's to make when it executes the command. The rig's answer was a crash inside
-the command's validity check (below, #537), so the layout is `unsafe` and is not built.
+`COrderGroupCommand` makes a **new army** in a theatre out of the listed divisions; it does not
+put a division into an army that exists. This file used to say the opposite, with the army's
+handle at +0x48, and a post built that way crashed the game (#537). What the executable says is in
+[The crash, read offline](#the-crash-read-offline-537): +0x48 is the theatre's handle, and the
+layout in `cmd_layouts.json` now carries it under that name. It is still `unsafe` and is not
+built, because nothing here has been posted since the crash.
 
 The plan commands need the plan's handle, which is the open point above. The army commands do
-not: an army's `{type, id}` is in the save.
+not: an army's `{type, id}` is in the save. Reading the checks for #537 suggests the plan commands
+may not need one either: `COrderAssignCommand`, `COrderUnassignCommand` and `COrderExecuteCommand`
+each cast their handle to `COrdersGroup`, the army, and find the plan inside it by an int (0xc44050),
+which would be the save's `instance_id`. That is read, not posted; their layouts are unchanged.
 
 Drawing a front or a fallback line (`COrderNewFrontCommand`, `COrderNewFallbackCommand`,
 `COrderSetPathCommand`) takes province arrays and live objects in the constructor. Their fields
@@ -153,7 +154,9 @@ process started. Every post went through the idle gate and the command's own che
    entry is `unsafe` and stays unposted until one of them is shown offline (#537). Two of the
    candidates are about the group handle, which `CSetOrderGroupExecutionTypeCommand` carries
    too, and the other army and plan layouts are as unproven: post none of them with
-   `--allow-static` before #537 has an answer.
+   `--allow-static` before #537 has an answer. Read since, and not posted: the handle at +0x48
+   is a theatre's, not an army's ([below](#the-crash-read-offline-537)); the check of
+   `CSetOrderGroupExecutionTypeCommand` (0x18e6650) does cast its handle to `COrdersGroup`.
 5. The plan's handle (`COrderExecuteCommand`): **not run**, the session ended at the crash.
 
 What the save showed beyond the layouts: **an order to a division of an AI-run country holds
@@ -165,3 +168,89 @@ order) and 11 were in state 452, sent back or never left: the save cannot tell w
 from state 126 to 130: 0 there, 2 elsewhere on other paths, 1 at the source. A unit order has to come with the mod-route steering for the
 same front (`thin` at the source, `reinforce` at the destination), which that probe did not
 deliver, and that pairing is still to be measured.
+
+## The crash, read offline (#537)
+
+From the minidump of the 2026-12-25 session and the executable on disk. Nothing in this section
+has been posted into a game: it is the reading that the next rig session has to test, and the
+layout stays `unsafe` until it has.
+
+**What the check expects.** `COrderGroupCommand`'s validity check (0x18e7340, vtable 0x2a917e0
+slot 9) opens with three typed handle tests:
+
+```
+18e735e: add  rcx, 0x48
+18e7362: call 0x1410f7270      ; +0x48, cast target .?AVCTheatre@@
+18e736f: lea  rcx, [rdi + 0x50]
+18e737c: call 0x1418e61d0      ; +0x50 when not null, cast target .?AVCTheaterGroup@@
+...
+18e73d2: lea  rcx, [rdi + 0x48]
+18e73d6: call 0x14228e830      ; resolve the handle
+18e73db: mov  r15, rax
+18e73e1: call 0x140f7b240      ; a global limit
+18e73e6: cmp  dword ptr [r15 + 0x8c], eax
+18e73f3: lea  rcx, [r15 + 0x48]
+18e73f7: call 0x140c0b990      ; the country of the tag at theatre+0x48
+...
+18e7550: call 0x1410f7150      ; +0x58 when not null, cast target .?AVCArmyGroup@@
+18e7573: cmp  qword ptr [rax + 0x40], r15   ; the army group's theatre is this theatre
+```
+
+So +0x48 is a `CTheatre`, +0x50 a `CTheaterGroup` and +0x58 a `CArmyGroup`. The second
+constructor (0x18d1040) agrees: it takes the units and one `CArmyGroup` and fills +0x48 from the
+army group's +0x40, +0x50 from 0xc49350 of it and +0x58 from its own handle. The execute function
+(0x18de850) calls 0xf755b0 on the theatre when there are no units, and otherwise 0xc45550 with the
+theatre group, the theatre, the units and the mode, then hands the result to the army group
+(0xc44150): it builds an army, and the three handles say where it goes.
+
+**Why an army got through.** Each typed test is this shape (0x10f7270):
+
+```
+10f7279: call 0x142352c40      ; movzx eax, byte ptr [0x143146920]
+10f7280: test al, al
+10f7282: je   0x1410f72af      ; byte 0: resolve and dynamic-cast to the class
+10f729e: call 0x14228e830      ; byte 1: resolve, and test for null only
+10f72a3: test rax, rax
+10f72a6: setne al
+```
+
+The byte at 0x143146920 is 1 in the minidump. With it set, the test is "the handle resolves to
+something", not "to a theatre". The unit test (0x580ec0, `CUnit`) and the army test (0xbbefe0,
+`COrdersGroup`) have the same shape, so this holds for every command: the engine's guard refuses a
+handle that resolves to nothing, as the rig saw, and does not refuse a handle of the wrong class.
+
+**What the dump holds.** `r15`, the object `{53, 15318}` resolved to, is 0x28501784f50:
+
+```
++000: f0b309c4f67f0000 35000000d63b0000    vtable hoi4+0x29db3f0 (COrdersGroup), id {53, 15318}
++040: 00b277fa84020000 a0887aad84020000    +0x48: a pointer, 0x284ad7a88a0
+```
+
+A theatre keeps its country's tag at +0x48; an army keeps a pointer there. 0xc0c530 took the low
+dword of that pointer, 0xad7a88a0, as the tag (`rdx` = 0xffffffffad7a88a0 after the sign
+extension), and read `[0x28474b70c00 + 4*rdx]` = 0x2832aa12e80, the address the dump's
+exception record gives for the read. The posted bytes are on the stack of the dump as well: factory 0x18d8430,
+`(0x48, 4, 0x35)`, `(0x4c, 4, 0x3bd6)`, one append `{0x33, 0x114}`.
+
+**The three candidates of the issue.** The handle type: yes, in the sense that 53 is an army and
+the field wants a theatre (type 67 in that session's save, `theatres={ theatre={ id={ id=1 type=67 }`).
+A wrong field offset: no, +0x28, +0x30 and +0x48 are where the constructor and the check read
+them. The fields the factory leaves at zero: no, the check takes a null +0x50 and +0x58 and the
+crash is before +0x58 is looked at. The three constructors that had not been read (0x18d1040,
+0x18d1400, 0x18d16b0) write the same three fields; 0x18d16b0 sets mode 1 and takes no units.
+
+**The proposed layout** (in `cmd_layouts.json`, `unsafe`): mode 0 at +0x28, one unit handle per
+division appended at +0x30, the theatre's `{type, id}` at +0x48, +0x50 and +0x58 left null. In
+mode 0, unless 0x749210 says otherwise of the theatre's country, the check also wants every unit to be in that theatre already (0xc52e90 of the unit equal
+to the theatre) and at least one of them to pass 0xc54b70, or it returns false with a reason text.
+
+**What this means for the controller.** This is the "new army from the selection" command. The
+same UI function that posts it (0x10f5cc0) posts `COrderAssignCommand` just before (0x10f6039,
+constructor 0x18cfb50, int 0, flag 1) when the drop has an army to go to, and that command's check
+casts its handle at +0x40 to `COrdersGroup`. So the command that moves a division into an existing
+army is probably `COrderAssignCommand` with the army's handle at +0x40. That is the next thing to
+read and test, after this one.
+
+**The rig test** is in #537: a save first, the game paused, a handle that resolves to nothing,
+then one division into a new army in its own theatre. No wrong-class handle is ever posted on
+purpose: the guard does not catch it.

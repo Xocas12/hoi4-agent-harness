@@ -29,7 +29,7 @@ BUILDS = {
     "COrderUnassignCommand": {**UNIT, "order_type": 1, "order_id": 3590},
     "COrderExecuteCommand": {"order_type": 1, "order_id": 3590},
     "CSetOrderGroupExecutionTypeCommand": {"group_type": 53, "group_id": 42, "execution": 2},
-    "COrderGroupCommand": {"group_type": 53, "group_id": 42, "unit_type": [51, 4713],
+    "COrderGroupCommand": {"theatre_type": 67, "theatre_id": 42, "unit_type": [51, 4713],
                            "unit_id": [256, 133371]},
     "COrderAssignCommand": {**UNIT, "order_type": 1, "order_id": 3590},
     "CMassMoveCommand": {"province": [11, 12, 13], "unit_type": [51], "unit_id": [256]},
@@ -198,15 +198,15 @@ def test_528_negative_a_missing_value_names_itself():
         cmdchannel.recipe_for("CMoveCommand", allow_static=True, **UNIT)
     with pytest.raises(ValueError, match="unit_type"):
         cmdchannel.recipe_for("CMoveCommand", allow_static=True, unit_id=1, province=1)
-    with pytest.raises(ValueError, match="group_id"):
-        _group_recipe(group_type=53, **UNIT)
+    with pytest.raises(ValueError, match="theatre_id"):
+        _group_recipe(theatre_type=67, **UNIT)
 
 
 def test_528_factory_appends_carry_handles_and_provinces():
     r = _group_recipe(**BUILDS["COrderGroupCommand"])
     assert r.wire == 3 and r.flags == cmdchannel.FLAG_FACTORY and r.ctor_rva == 0x18D8430
     assert _entries(r.pack(1)) == [
-        (0x28, 1, 0), (0x48, 4, 53), (0x4C, 4, 42),
+        (0x28, 1, 0), (0x48, 4, 67), (0x4C, 4, 42),
         (0x30, cmdchannel.OP_APPEND8, 51), (0x30, cmdchannel.OP_HIGH, 256),
         (0x30, cmdchannel.OP_APPEND8, 4713), (0x30, cmdchannel.OP_HIGH, 133371)]
     path = cmdchannel.recipe_for("CMassMoveCommand", allow_static=True, **BUILDS["CMassMoveCommand"])
@@ -224,8 +224,8 @@ def test_528_negative_appends_are_bounded():
     with pytest.raises(ValueError, match="at most"):               # eight handles are 16 entries
         Recipe.from_factory(1, 0x60, {}, appends=tuple((0x30, 8, i) for i in range(8)))
     with pytest.raises(ValueError, match="same number"):
-        _group_recipe(group_type=53, group_id=42,
-                              unit_type=[51, 51], unit_id=[1])
+        _group_recipe(theatre_type=67, theatre_id=42,
+                      unit_type=[51, 51], unit_id=[1])
 
 
 def test_528_layouts_match_the_installed_executable():
