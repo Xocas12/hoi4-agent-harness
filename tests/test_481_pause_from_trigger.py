@@ -650,6 +650,8 @@ def test_481_the_dll_log_is_read_from_where_the_last_read_ended(tmp_path):
 
     def counting_open(file, *a, **kw):
         fh = real_open(file, *a, **kw)
+        if str(file) != str(path):               # another thread's file (#588): not this log's read
+            return fh
         real_read = fh.read
         fh.read = lambda *x: reads.append(len(out := real_read(*x))) or out
         return fh
