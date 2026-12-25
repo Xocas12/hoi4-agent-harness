@@ -173,6 +173,36 @@ class Country:
     xp: dict[str, float] = field(default_factory=lambda: {"army": 0.0, "navy": 0.0, "air": 0.0})
     advisors: set[str] = field(default_factory=set)
     occupation_law: str = ""
+    #: Live sight (#496): the country's dynamic variables (stability is 0-1, as the game's),
+    #: its faction (a name; None: in none), and whether it has capitulated.
+    stats: dict[str, float] = field(default_factory=dict)
+    faction: str | None = None
+    capitulated: bool = False
+
+
+@dataclass
+class FakeDivision:
+    """A division standing in a state (#496): its owner, strength and organisation (0-1)."""
+    owner: str
+    strength: float = 1.0
+    org: float = 1.0
+    values: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class FakeState:
+    """A state scope for the sight effects (#496): who owns and controls it, its cores, its
+    neighbours, the divisions in it, the state's dynamic variables (``infrastructure_level``,
+    ``building_level@bunker``, ``resistance`` ...) and the variables the script sets on it."""
+    id: int
+    owner: str
+    controller: str
+    cores: set[str] = field(default_factory=set)
+    neighbors: set[int] = field(default_factory=set)
+    divisions: list[FakeDivision] = field(default_factory=list)
+    contested: bool = False
+    dynamic: dict[str, float] = field(default_factory=dict)
+    values: dict[str, float] = field(default_factory=dict)
 
 
 #: Blocks whose ``province =`` 1.20 reads as a literal id only (#456, rehearsal 8).
@@ -219,6 +249,11 @@ class ScriptVM:
         self.queue: list[tuple[int, str, str]] = []           # (fire hour, tag, event id)
         self.events: dict[str, str] = {}                      # event id -> immediate effect name
         self.countries: dict[str, Country] = {}
+        #: Live sight (#496): the states a ``var:llmb_mb_aN = { }`` scope can reach.
+        self.states: dict[int, FakeState] = {}
+        #: ROOT of the effect running, and the scopes entered (PREV is the one before THIS).
+        self.root: Country | None = None
+        self._scopes: list = []
         self.temps: dict[str, float] = {}
         self.ops_run: list[tuple[str, int]] = []
         self._arena_next = HEAP_BASE + ARENA0
@@ -276,6 +311,14 @@ class ScriptVM:
     def get(self, country: Country, name: str) -> float:
         if name in self.temps:
             return self.temps[name]
+        if name.startswith("ROOT.") and self.root is not None:
+            return self.get(self.root, name[5:])
+        if not isinstance(country, Country):           # a state or a division (#496)
+            if name in country.values:
+                return country.values[name]
+            return float(getattr(country, "dynamic", {}).get(name, 0.0))
+        if name in country.stats and name not in country.vars:
+            return float(country.stats[name])
         address = country.vars.get(name)
         if address is None:
             return 0.0
@@ -284,6 +327,9 @@ class ScriptVM:
     def set(self, country: Country, name: str, value: float, temp: bool = False) -> None:
         if temp:
             self.temps[name] = value
+            return
+        if not isinstance(country, Country):
+            country.values[name] = value
             return
         address = country.vars.get(name)
         if address is None:
@@ -324,7 +370,34 @@ class ScriptVM:
     def run(self, tag: str, effect: str) -> None:
         country = self.countries[tag]
         self.temps = {}
+        self.root, self._scopes = country, [country]
         self._call(country, effect)
+
+    def _in(self, scope, block: list) -> None:
+        """Run ``block`` in another scope (THIS = ``scope``, PREV = the one it was entered from)."""
+        self._scopes.append(scope)
+        try:
+            self._block(scope, [n for n in block if n[0] != "limit"])
+        finally:
+            self._scopes.pop()
+
+    def _prev(self):
+        return self._scopes[-2] if len(self._scopes) > 1 else None
+
+    def _target(self, value) -> str:
+        """A trigger's country target as a tag (ROOT, PREV or a tag)."""
+        if value == "ROOT" and self.root is not None:
+            return self.root.tag
+        if value == "PREV" and self._prev() is not None:
+            return getattr(self._prev(), "tag", "")
+        return str(value)
+
+    def _check_in(self, scope, value: list) -> bool:
+        self._scopes.append(scope)
+        try:
+            return self._all(scope, value)
+        finally:
+            self._scopes.pop()
 
     def _call(self, country: Country, name: str) -> None:
         body = self.effects.get(name)
@@ -424,6 +497,28 @@ class ScriptVM:
         if op == "=" and value == "yes" and key in self.effects:
             self._call(country, key)
             return
+        if isinstance(key, str) and key.startswith("var:") and isinstance(value, list):
+            state = self.states.get(int(self.get(country, key[4:])))
+            if state is None:
+                self.unknown.append(f"scope {key} = no such state")
+            else:
+                self._in(state, value)
+            return
+        if isinstance(key, str) and re.fullmatch(r"[A-Z][A-Z0-9]{2}", key) and isinstance(value, list):
+            # a tag scope; a tag nobody holds is a country that does not exist
+            self._in(self.countries.get(key) or Country(key), value)
+            return
+        if key == "every_state_division" and isinstance(country, FakeState):
+            limit = next((v for k, _o, v in value if k == "limit"), [])
+            for division in list(country.divisions):
+                if self._check_in(division, limit):
+                    self._in(division, value)
+            return
+        if key == "every_enemy_country" and isinstance(country, Country):
+            for other in list(self.countries.values()):
+                if other.tag in country.wars:
+                    self._in(other, value)
+            return
         if key == "llmb_test_op":                     # the fake ops' marker (see tests)
             self.ops_run.append((country.tag, int(float(value))))
             return
@@ -435,8 +530,19 @@ class ScriptVM:
             if token.startswith("?"):
                 value = self.get(country, token[1:])
                 return str(int(value)) if value == int(value) else f"{value:g}"
-            if token in ("THIS.GetTag", "ROOT.GetTag"):
-                return country.tag
+            if token == "ROOT.GetTag":
+                return (self.root or country).tag
+            if token == "THIS.GetTag":
+                return getattr(country, "tag", m.group(0))
+            if token == "PREV.GetTag":
+                return getattr(self._prev(), "tag", m.group(0))
+            if isinstance(country, FakeState):
+                if token == "THIS.GetID":
+                    return str(country.id)
+                if token == "THIS.Controller.GetTag":
+                    return country.controller
+                if token == "THIS.Owner.GetTag":
+                    return country.owner
             if token == "GetDateText":
                 return self.date()
             return m.group(0)
@@ -457,7 +563,30 @@ class ScriptVM:
         if key == "AND":
             return self._all(country, value)
         if key == "tag":
-            return country.tag == value
+            return getattr(country, "tag", None) == self._target(value)
+        if key == "OWNER" and isinstance(country, FakeDivision):
+            return self._check_in(self.countries.get(country.owner) or Country(country.owner), value)
+        if key == "CONTROLLER" and isinstance(country, FakeState):
+            held = self.countries.get(country.controller) or Country(country.controller)
+            return self._check_in(held, value)
+        if key in ("unit_strength", "unit_organization") and isinstance(country, FakeDivision):
+            have = country.strength if key == "unit_strength" else country.org
+            return {">": have > float(value), "<": have < float(value)}[op]
+        if key == "is_controlled_by" and isinstance(country, FakeState):
+            return country.controller == self._target(value)
+        if key == "any_neighbor_state" and isinstance(country, FakeState):
+            return any(self._check_in(self.states[n], value) for n in sorted(country.neighbors)
+                       if n in self.states)
+        if key == "is_core_of" and isinstance(country, FakeState):
+            return self._target(value) in country.cores
+        if key == "is_fully_controlled_by" and isinstance(country, FakeState):
+            target = country.controller if value == "CONTROLLER" else self._target(value)
+            return country.controller == target and not country.contested
+        if key == "is_in_faction_with":
+            other = self.countries.get(self._target(value))
+            return bool(other is not None and country.faction and country.faction == other.faction)
+        if key == "has_capitulated":
+            return country.capitulated == (value == "yes")
         if key == "has_variable":
             return value in country.vars
         if key == "has_country_flag":
@@ -471,11 +600,13 @@ class ScriptVM:
         if key == "has_war":
             return bool(country.wars) == (value == "yes")
         if key == "has_war_with":
-            return str(value) in country.wars
+            return self._target(value) in country.wars
         if key == "has_completed_focus":
             return str(value) in country.focuses
         if key == "controls_state":
             return int(value) in country.controls
+        if key == "exists":
+            return (getattr(country, "tag", None) in self.countries) == (value == "yes")
         if key == "country_exists":
             return str(value) in self.countries
         if key == "has_idea":
