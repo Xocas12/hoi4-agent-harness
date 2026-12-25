@@ -74,8 +74,7 @@ SYSTEM_TEXT = (
     "least 50%\"), and it goes from the losing side's war leader to the "
     "strongest opponent. The game's AI decides, for you too, whether to offer one and whether to "
     "accept one; you cannot make or answer an offer yourself. The State of the war says what "
-    "stands in the way of an offer either way, in the game's words; talk about it as a player "
-    "would, and promise no surrender or peace you cannot deliver.")
+    "stands in the way of an offer either way, in the game's words.")
 
 
 #: Added to SYSTEM_TEXT while the held directives are switched on (config.SURRENDER_SWITCH).
