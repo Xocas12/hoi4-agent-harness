@@ -427,12 +427,9 @@ def run(run_dir: Path, *, factory=None, model: str = "sonnet", cap_s: float = CA
         status, text = results.get(tag, ("error", "no answer"))
         if status != "ok":
             out(f"No debrief from {tag}: {text}")
-    cost = cost_section(run_dir)
     if not written:
-        if cost:
-            (run_dir / "cost.md").write_text(cost + "\n", encoding="utf-8")
-            out(f"Model use and cost written to {run_dir / 'cost.md'}")
         return None
+    cost = cost_section(run_dir)
     body = ["# Debrief" + (f": {person} vs " if person else ": ") + ", ".join(t for t, _ in written), ""]
     for tag, text in written:
         body += [f"## {tag}", "", text, ""]

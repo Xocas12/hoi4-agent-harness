@@ -489,6 +489,15 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
     return make
 
 
+def _review_only(job) -> bool:
+    """A job that only goal reviews woke: reviews, every reason a review's, no alert, nobody
+    waiting for an answer (#573). A war alert that picked up a due review stays a plan job."""
+    reasons = list(getattr(job, "reasons", ()) or ())
+    return (bool(getattr(job, "reviews", None)) and not getattr(job, "alerts", None)
+            and not getattr(job, "reply_to", None) and not getattr(job, "more", 0)
+            and all(str(r).startswith("the goal review you scheduled") for r in reasons))
+
+
 def _booked_as(session, role: str) -> dict:
     """``usage_role=role`` for a session whose ``ask`` takes it (a test double may not)."""
     import inspect
@@ -3158,7 +3167,7 @@ class Responder:
         result = TurnResult()
         # A job only goal reviews woke goes to the goal_review session when that role has a model
         # of its own (role_models.py); its tree marks and tier A diffs are keyed to that session.
-        role = "goal_review" if job.reviews and self.review_session is not None else "plan"
+        role = ("goal_review" if self.review_session is not None and _review_only(job) else "plan")
         with self._wake_lock:
             held, self.held_back = list(self.held_back), []
         if held:

@@ -461,10 +461,10 @@ class ClaudeSession:
 
     def _book(self, reply: Reply, usage_role: str | None) -> None:
         """Hand the turn's usage to ``on_usage``; a failing ledger never loses the reply."""
-        if self.on_usage is None:
+        if getattr(self, "on_usage", None) is None:
             return
         try:
-            self.on_usage(reply, usage_role or self.role)
+            self.on_usage(reply, usage_role or getattr(self, "role", ""))
         except Exception as exc:  # noqa: BLE001 - accounting must not break a turn
             self._log(f"claude session: usage not recorded: {type(exc).__name__}: {exc}")
 
@@ -507,7 +507,7 @@ class ClaudeSession:
             kind = event.get("type")
             if kind == "system" and event.get("subtype") == "init":
                 self.init = event
-                self.model_id = str(event.get("model") or self.model_id)
+                self.model_id = str(event.get("model") or getattr(self, "model_id", ""))
                 continue
             if kind == "_eof":
                 reply.is_error = True
@@ -585,7 +585,7 @@ class ClaudeSession:
             reply.cache_read_tokens = int(usage.get("cache_read_input_tokens") or 0)
             reply.cache_write_tokens = int(usage.get("cache_creation_input_tokens") or 0)
             reply.output_tokens = int(usage.get("output_tokens") or 0)
-        reply.model_id = self.model_id
+        reply.model_id = getattr(self, "model_id", "")
         result = event.get("result")
         if isinstance(result, str) and result:
             reply.text = result

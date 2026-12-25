@@ -241,7 +241,7 @@ class ClaudeCliClient(LLMClient):
         write = int(raw.get("cache_creation_input_tokens") or 0)
         usage = Usage(input_tokens=uncached + read + write, output_tokens=int(raw.get("output_tokens") or 0),
                       cached_input_tokens=read, cache_write_input_tokens=write)
-        if self.on_usage is not None:
+        if getattr(self, "on_usage", None) is not None:
             by_model = envelope.get("modelUsage")
             model_id = next(iter(by_model), "") if isinstance(by_model, dict) and by_model else ""
             try:

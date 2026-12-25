@@ -171,6 +171,8 @@ class Line:
     cli_usd: float = 0.0
     list_usd: float | None = 0.0
     estimated: bool = False
+    #: A ledger line's API-equivalent dollars summed turn by turn (None: not from a ledger).
+    usd_sum: float | None = None
 
     @property
     def tokens(self) -> int:
@@ -178,9 +180,10 @@ class Line:
 
     @property
     def usd(self) -> float | None:
-        """The API-equivalent dollars: the CLI's figure when it gave one, else list prices."""
-        if self.cli_usd > 0:
-            return self.cli_usd
+        """The API-equivalent dollars: per turn, the CLI's figure when it gave one, else the list
+        prices; an estimated line, the list prices."""
+        if self.usd_sum is not None:
+            return self.usd_sum
         return self.list_usd
 
 
@@ -227,11 +230,22 @@ def _from_ledger(folder: Path) -> list[Line]:
         line.turns += 1
         for k in ("input", "cache_read", "cache_write", "output"):
             setattr(line, k, getattr(line, k) + int(row.get(k) or 0))
-        line.cli_usd += float(row.get("cli_usd") or 0.0)
+        cli = float(row.get("cli_usd") or 0.0)
+        line.cli_usd += cli
+        # each turn its own figure: the CLI's when it gave one, else the list prices
+        listed = api_usd(line.model, *(int(row.get(k) or 0) for k in
+                                        ("input", "cache_read", "cache_write", "output")))
+        if cli > 0:
+            line.usd_sum = (line.usd_sum or 0.0) + cli
+        elif listed is not None:
+            line.usd_sum = (line.usd_sum or 0.0) + listed
     for line in by.values():
         line.list_usd = api_usd(line.model, line.input, line.cache_read, line.cache_write, line.output)
     return list(by.values())
 
+
+#: The roles that run during the game; a ledger with none of them is a run from before the ledger.
+IN_GAME = frozenset({"planner", "goal_review", "chat", "quick", "speak", "decide", "fact_guard"})
 
 _STARTED = re.compile(r"claude session started \((\w+) (\w+), ([\w.\-]+), pid")
 
@@ -275,11 +289,14 @@ def count_turns(folder: Path) -> tuple[str, dict[str, int], dict[str, str]]:
     reviews = kinds.get("goal_review", 0)
     turns["planner"] = max(0, kinds.get("decided", 0) - reviews)
     turns["goal_review"] = reviews
-    turns["chat"] = paths.get("chat", 0)
-    # a quick answer that timed out leaves a log line, not a chat_reply row
-    turns["quick"] = paths.get("quick", 0) + out_text.count("quick turn: timed out")
+    # every chat_reply row followed a chat-session turn, whichever path answered (chat, quick,
+    # none); a turn that timed out before any row still ran
+    turns["chat"] = max(sum(paths.values()), out_text.count("chat turn timed out"))
+    # the quick fallback: a row it answered, or a timeout line (usually the same turn)
+    turns["quick"] = max(paths.get("quick", 0), out_text.count("quick turn: timed out"))
     turns["speak"] = kinds.get("speak", 0)
-    turns["decide"] = sum(1 for row in _jsonl(folder / "decisions.jsonl") if row.get("what") == "answered")
+    turns["decide"] = sum(1 for row in _jsonl(folder / "decisions.jsonl")
+                          if row.get("what") in ("answered", "no answer", "answer refused"))
     # one resend per turn that had a fixable refusal (a line held back for its words, not a limit)
     stamps = {round(float(row.get("ts") or row.get("t") or 0)) for row in
               _jsonl(folder / "chat_refused.jsonl")
@@ -316,11 +333,15 @@ def report(run: Path, scale: float = 1.0) -> Report:
     run = Path(run)
     rep = Report(run)
     for folder in _country_dirs(run):
-        if (folder / USAGE_FILE).exists():
-            rep.lines += _from_ledger(folder)
-        else:
-            rep.lines += _estimated(folder, scale)
-            rep.estimated.append(folder.name.upper())
+        ledger = _from_ledger(folder) if (folder / USAGE_FILE).exists() else []
+        if any(line.role in IN_GAME for line in ledger):
+            rep.lines += ledger
+            continue
+        # no ledger, or only post-game turns in it (a debrief or a judge run later on an old
+        # run): the game's turns are estimated from the logs, the ledger's rows kept as measured
+        kept = {line.role for line in ledger}
+        rep.lines += ledger + [line for line in _estimated(folder, scale) if line.role not in kept]
+        rep.estimated.append(folder.name.upper())
     if not rep.lines:
         rep.notes.append("no model turns found (no usage.jsonl and no turn in the logs)")
     order = {"planner": 0, "goal_review": 1, "decide": 2, "chat": 3, "quick": 4, "speak": 5,
@@ -348,10 +369,10 @@ def text(rep: Report, *, markdown: bool = False) -> str:
                "cost, what the same tokens would cost at API list prices; it is not spend.")
     if rep.estimated:
         out.append("")
-        out.append(f"ESTIMATED for {', '.join(rep.estimated)}: this run kept no usage ledger, so its "
-                   "turns are counted from the logs and multiplied by an assumed per-turn token "
-                   "profile (usage_ledger.PROFILE). Read them as an order of magnitude: the real "
-                   "figure can be half or twice the point estimate.")
+        out.append(f"ESTIMATED for {', '.join(rep.estimated)}: this run kept no usage ledger of its "
+                   "game turns, so they are counted from the logs and multiplied by an assumed "
+                   "per-turn token profile (usage_ledger.PROFILE). Read them as an order of "
+                   "magnitude: the real figure can be half or twice the point estimate.")
     out.append("")
     cols = ("country", "role", "model", "turns", "input", "cache read", "cache write", "output",
             "API-equiv. $")

@@ -868,10 +868,21 @@ def cmd_baked(args: argparse.Namespace) -> int:
     mod_folders = _playset_mods(user)
     channel = (baked.offline_channel(Path(args.game_dir), tag, mod_folders) if mod_folders
                else baked.offline_channel(Path(args.game_dir), tag))
-    client = ClaudeCliClient(model=args.model, timeout_seconds=600)
+    from . import role_models as RM
+
+    try:
+        writer = RM.gather(getattr(args, "role_model", None),
+                           getattr(args, "models_config", None)).get("planner", args.model)
+    except (RM.RoleModelError, OSError, ValueError) as exc:
+        print(f"models: {exc}; the plan is written by {args.model}", flush=True)
+        writer = args.model
+    client = ClaudeCliClient(model=writer, timeout_seconds=600)
     from .usage_ledger import Recorder, client_hook
 
-    client.on_usage = client_hook(Recorder(run_dir, tag), "planner", args.model)
+    try:
+        client.on_usage = client_hook(Recorder(run_dir, tag), "planner", writer)
+    except AttributeError:          # a stand-in client (tests) takes no hook
+        pass
     instructions = None
     note = run_dir / "instructions.txt"
     if args.instructions:
@@ -975,7 +986,7 @@ def _role_setup(args, tag, run_dir, say):
     if RM.resolve("goal_review", plan_model, chat_model, overrides) != RM.resolve(
             "planner", plan_model, chat_model, overrides):
         split.append("goal_review")
-    if "fact_guard" in overrides:
+    if RM.resolve("fact_guard", plan_model, chat_model, overrides) != chat_model:
         split.append("fact_guard")
     say(f"models: {RM.describe(plan_model, chat_model, overrides)}")
     usage = Recorder(run_dir, tag)

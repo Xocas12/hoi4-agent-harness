@@ -184,7 +184,7 @@ def test_573_role_setup_splits_only_roles_with_their_own_model(tmp_path):
     args = SimpleNamespace(role_model=None, models_config=None, plan_model="sonnet", chat_model="haiku")
     _, _, split = _role_setup(args, "GER", tmp_path, said.append)
     assert split == ()
-    args = SimpleNamespace(role_model=["goal_review=opus,fact_guard=haiku"], models_config=None,
+    args = SimpleNamespace(role_model=["goal_review=opus,fact_guard=sonnet"], models_config=None,
                            plan_model="sonnet", chat_model="haiku")
     overrides, usage, split = _role_setup(args, "GER", tmp_path, said.append)
     assert split == ("goal_review", "fact_guard") and isinstance(usage, UL.Recorder)
@@ -253,3 +253,60 @@ def test_573_a_fact_guard_resend_goes_to_its_own_session_with_the_lines(tmp_path
 def test_573_without_a_split_the_resend_goes_back_to_the_chat_session(tmp_path, monkeypatch):
     r, _result = _guard_world(tmp_path, monkeypatch, ())
     assert r.fact_guard_session is None and len(r.chat_session.prompts) == 2
+
+
+def test_573_a_post_game_ledger_row_keeps_the_estimate_of_an_old_run(tmp_path):
+    ger = tmp_path / "run" / "ger"
+    ger.mkdir(parents=True)
+    (ger / "timeline.jsonl").write_text("\n".join([json.dumps({"kind": "decided"})] * 4), encoding="utf-8")
+    UL.Recorder(ger, "GER").write("debrief", "sonnet", 100, 0, 2000, 900, cli_usd=0.05)
+    rep = UL.report(tmp_path / "run")
+    by = {x.role: x for x in rep.lines}
+    assert by["planner"].estimated and by["planner"].turns == 4
+    assert not by["debrief"].estimated and by["debrief"].usd == pytest.approx(0.05)
+    assert rep.estimated == ["GER"]
+
+
+def test_573_a_ledger_line_prices_each_turn_without_a_cli_figure(tmp_path):
+    rec = UL.Recorder(tmp_path, "GER")
+    rec.write("chat", "sonnet", 1_000_000, 0, 0, 0, cli_usd=0.5)
+    rec.write("chat", "sonnet", 1_000_000, 0, 0, 0, cli_usd=0.0)
+    (line,) = UL.report(tmp_path).lines
+    assert line.usd == pytest.approx(0.5 + 2.0)
+
+
+def test_573_a_job_with_an_alert_besides_the_review_stays_a_plan_job():
+    from hoi4_harness.responder import _review_only
+
+    review = {"id": "spring"}
+    only = SimpleNamespace(reviews=[review], reasons=["the goal review you scheduled: spring (due)"],
+                           alerts=[], reply_to=[], more=0)
+    assert _review_only(only)
+    mixed = SimpleNamespace(reviews=[review], alerts=[], reply_to=[], more=0,
+                            reasons=["the goal review you scheduled: spring (due)",
+                                     "war: GER and POL at war"])
+    assert not _review_only(mixed)
+    asked = SimpleNamespace(**{**only.__dict__, "reply_to": ["person"]})
+    assert not _review_only(asked)
+
+
+def test_573_baked_writes_the_plan_with_the_planner_model(tmp_path, monkeypatch):
+    import hoi4_harness.agent.llm.claude_cli as CC
+
+    made = []
+
+    class Client:
+        def __init__(self, model, timeout_seconds):
+            made.append(model)
+            raise RuntimeError("stop here")
+
+    monkeypatch.setattr(CC, "ClaudeCliClient", Client)
+    monkeypatch.setattr("hoi4_harness.baked.offline_channel", lambda *a, **k: object())
+    game = tmp_path / "game"
+    game.mkdir()
+    (tmp_path / "mod").mkdir()
+    with pytest.raises(RuntimeError, match="stop here"):
+        main(["baked", "--tag", "GER", "--no-person", "--game-dir", str(game),
+              "--run-dir", str(tmp_path / "ger"), "--mod-dir", str(tmp_path / "mod"),
+              "--role-model", "planner=opus"])
+    assert made == ["opus"]
