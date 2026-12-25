@@ -501,6 +501,8 @@ WORLD_DIPLO = frozenset({"war", "government"})
 #: The words a government item that names the new party ends its party with (``_world_line``): such
 #: an item replaces the bare evt 38 one of the same country and day (``WorldNews._add``).
 GOV_NAMED = " now governs"
+#: evt 38's bare text as a speak note (``WorldNews.note``); the country's own reads "you".
+_GOV_NOTE = re.compile(r"^(?P<tag>[A-Z][A-Z0-9]{2}|you) changed its ruling party \(a new government\)$")
 
 
 def _world_line(f: dict[str, str], a: str, me: str, day: str) -> list[Item]:
@@ -654,6 +656,12 @@ class WorldNews:
                 return self._conference(Item(iso, "peace", text, R_FACTION,
                                              f"peace|{code}|{m['a']}|{m['b']}|{iso}", (m["a"], m["b"])))
             if any(it.text == text for it in self.items.values()):
+                return None
+            if (m := _GOV_NOTE.match(text)) and any(
+                    it.kind == "government"
+                    and it.tags[:1] == (self.tag if m["tag"] == "you" else m["tag"],)
+                    and abs(_days(it.day, iso)) <= SAME_DAYS for it in self.items.values()):
+                # evt 38's note (note_text) of a change the feed already has, named or not.
                 return None
             item = Item(iso, "note", text, R_OWN, f"note|{text}")
             return item if self._add(item, reload=False) else None
@@ -909,12 +917,19 @@ class WorldNews:
             if reload and self.day and _days(item.day, self.day) > RELOAD_DAYS:
                 self._rewind(item.day)
             self.day = max(self.day, item.day)
+        if item.kind == "government" and item.tags:
+            # One change of government is one item, whichever of evt 38 (no party) and the world
+            # line (the party) came first, and however many evenings the game logged it.
+            near = [(k, it) for k, it in self.items.items() if it.kind == "government"
+                    and it.tags[:1] == item.tags[:1] and abs(_days(it.day, item.day)) <= SAME_DAYS]
+            named = item.text.endswith(GOV_NAMED)
+            if any(it.text == item.text or (it.text.endswith(GOV_NAMED) and not named) for _k, it in near):
+                return False
+            if named:
+                for k, it in near:
+                    if not it.text.endswith(GOV_NAMED):
+                        del self.items[k]       # the bare item of the same change
         known = self.items.get(item.key)
-        if (known is not None and item.kind == known.kind == "government"
-                and item.text.endswith(GOV_NAMED) and not known.text.endswith(GOV_NAMED)):
-            # The world line names the party; evt 38's item of the same change does not.
-            self.items[item.key] = item
-            return True
         if known is not None and item.state:
             # A relation's new state replaces the old one; the same state again is no news.
             if known.text == item.text:

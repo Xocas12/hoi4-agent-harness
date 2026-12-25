@@ -211,3 +211,36 @@ def test_446_an_unknown_hook_that_is_not_probed_is_still_missing(tmp_path):
         "on_actions = {\n\ton_become_faction_leader = { effect = { log = \"x\" } }\n}\n")
     assert [k for _, k, _ in mod_docs.check(mod).missing] == ["on_become_faction_leader"]
     assert bridge_check.check_tokens(GAME, mod).on_actions_missing == ["on_become_faction_leader"]
+
+
+def test_446_the_same_change_logged_on_two_evenings_is_one_named_item_in_either_order():
+    """Review of #446: evt 38 and the world line, logged again the next evening (DEN, a
+    neighbour of GER's, in rehearsal 6), stay one item."""
+    want = "DEN changed its ruling party: Venstre (Liberalism) now governs"
+    for first_evt in (True, False):
+        feed = world_news.WorldNews("GER")
+        for day in ("1940.02.21", "1940.02.22"):
+            evt = _stamp("LLMB|v5|evt|tag=DEN|kind=38|detail=ruling_party", day)
+            named = _stamp("LLMB|v5|diplo|k=government|tag=DEN|party=Venstre|ideology=Liberalism|on=1", day)
+            for line in ((evt, named) if first_evt else (named, evt)):
+                feed.line(line)
+        assert [it.text for it in feed.current()] == [want], first_evt
+    # A different party within days is a second change, not an echo.
+    feed.line(_stamp("LLMB|v5|diplo|k=government|tag=DEN|party=DNSAP|ideology=Nazism|on=1", "1940.02.23"))
+    assert len(feed.current()) == 2
+
+
+def test_446_evt_38s_speak_note_does_not_come_back_beside_the_named_item():
+    """Review of #446: the tick's note of evt 38 reaches the feed after the perception thread
+    swapped the bare item for the named one; it is the same change."""
+    for tag, me in (("DEN", "GER"), ("GER", "GER")):
+        evt = _stamp(f"LLMB|v5|evt|tag={tag}|kind=38|detail=ruling_party", "1940.02.21")
+        named = _stamp(f"LLMB|v5|diplo|k=government|tag={tag}|party=Venstre|ideology=Liberalism|on=1",
+                       "1940.02.21")
+        feed = world_news.WorldNews(me)
+        feed.line(evt)
+        feed.line(named)
+        note = world_news.note_text(evt, me)
+        assert note is not None
+        assert feed.note("1940.02.21", note) is None
+        assert len(feed.current()) == 1, [it.text for it in feed.current()]
