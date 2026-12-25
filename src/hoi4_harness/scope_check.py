@@ -133,8 +133,11 @@ def _tree(text: str) -> list:
     return root
 
 
-def _opens(key: str, stack: list) -> tuple[bool, str | None, list]:
-    """Whether ``key = { ... }`` changes the scope, and to what (None: unknown) with the stack."""
+def _opens(key: str, stack: list, named: dict[str, str] | None = None) -> tuple[bool, str | None, list]:
+    """Whether ``key = { ... }`` changes the scope, and to what (None: unknown) with the stack.
+    ``named``: scopes a file type fixes for a word (``FROM`` in a project's ai_will_do)."""
+    if named and key in named:
+        return True, named[key], stack + [named[key]]
     if key in _KEEP:
         return False, None, stack         # NOT and AND look like country tags
     if key.isdigit():
@@ -210,3 +213,107 @@ def check(text: str, root: str = "COUNTRY", context: str = "effect",
 def check_scripted_effects(text: str, root: str = "COUNTRY") -> list[Finding]:
     """A ``common/scripted_effects`` file whose effects run in ``root``'s scope."""
     return check(text, root, "effect", definitions=True)
+
+
+# --- special project files (#547) ---------------------------------------------------------------
+
+#: The scope the game calls "Special Project" (error.log: "Invalid Scope, supported: Country,
+#: provided: Special Project"). No trigger of the snapshot lists it, so any trigger with a
+#: scope list is reported in it.
+SPECIAL_PROJECT = "SPECIAL_PROJECT"
+#: A project's ai_will_do as 1.20 runs it: ROOT is the country (every ai_will_do of the install's
+#: project files says ``ROOT = { tag = GER }``, ``ROOT = { is_major = no }``...), FROM the project
+#: (rehearsals 8 and 9: ``FROM = { has_country_flag = ... }`` was "Invalid Scope ... provided:
+#: Special Project" 161 and 68 times), and THIS unknown. projects/documentation.md's "FROM =
+#: country" is wrong there.
+AI_WILL_DO_ROOT, AI_WILL_DO_NAMED = "COUNTRY", {"FROM": SPECIAL_PROJECT}
+#: The keys of a prototype reward's ``option = { }`` (common/special_projects/prototype_rewards/
+#: documentation.md, 1.20: token, default, narrative, iteration_output). Anything else is
+#: "Unexpected token" at load (rehearsals 8 and 9: ai_chance, 144 times).
+OPTION_KEYS = ("default", "iteration_output", "narrative", "token")
+#: A weight block's own keys (base, factor, add) and its modifiers, which hold triggers.
+_WEIGHT_KEYS = {"base", "factor", "add"}
+
+
+def option_keys_from_docs(game_dir: Path) -> tuple[str, ...]:
+    """The keys the install's prototype reward documentation gives an ``option = { }``."""
+    path = Path(game_dir) / "common/special_projects/prototype_rewards/documentation.md"
+    text = path.read_text(encoding="utf-8", errors="replace")
+    keys: set[str] = set()
+
+    def collect(entries) -> None:
+        for key, value, _line in entries:
+            if key == "option" and isinstance(value, list):
+                keys.update(k for k, _v, _l in value if k)
+            elif isinstance(value, list):
+                collect(value)
+
+    collect(_tree(text.replace("[...]", "").replace("...", "")))
+    return tuple(sorted(keys))
+
+
+def _weight_walk(entries, stack: list, named: dict[str, str], table, found: list[Finding]) -> None:
+    """A weight block (``ai_will_do``): its modifiers' triggers in the block's scope."""
+    for key, value, _line in entries:
+        if key == "modifier" and isinstance(value, list):
+            inner = [e for e in value if e[0] not in _WEIGHT_KEYS]
+            found += _walk_triggers(inner, stack, named, table)
+
+
+def _walk_triggers(entries, stack: list, named: dict[str, str], table) -> list[Finding]:
+    found: list[Finding] = []
+
+    def walk(entries, stack: list) -> None:
+        scope = stack[-1]
+        for key, value, line in entries:
+            if key is None:
+                continue
+            supported = table.get("trigger", {}).get(key)
+            if supported and scope is not None and scope not in supported:
+                found.append(Finding(line, "trigger", key, scope, tuple(supported)))
+            if not isinstance(value, list):
+                continue
+            changes, _new, inner = _opens(key, stack, named)
+            if changes:
+                walk(value, inner)
+            elif key in _KEEP:
+                walk(value, stack)
+
+    walk(entries, stack)
+    return found
+
+
+def check_special_projects(text: str, table: dict[str, dict[str, list[str]]] | None = None) -> list[Finding]:
+    """A ``common/special_projects/projects`` file: every trigger of a project's ai_will_do used in
+    a scope its documentation does not list, with ROOT the country and FROM the project
+    (``AI_WILL_DO_*``), and every key of a prototype reward option that is not an option key
+    (``OPTION_KEYS``; kind "key", scope "option")."""
+    table = table if table is not None else load_snapshot()
+    found: list[Finding] = []
+    tree = _tree(text)
+    for _ident, body, _line in tree:
+        if not isinstance(body, list):
+            continue
+        for key, value, _l in body:
+            if key == "ai_will_do" and isinstance(value, list):
+                _weight_walk(value, [AI_WILL_DO_ROOT, None], AI_WILL_DO_NAMED, table, found)
+    found += check_option_keys(text)
+    return sorted(found, key=lambda f: f.line)
+
+
+def check_option_keys(text: str) -> list[Finding]:
+    """Every key of an ``option = { }`` (a prototype reward's) that is not in ``OPTION_KEYS``."""
+    found: list[Finding] = []
+
+    def walk(entries) -> None:
+        for key, value, _line in entries:
+            if not isinstance(value, list):
+                continue
+            if key == "option":
+                for k, _v, ln in value:
+                    if k and k not in OPTION_KEYS:
+                        found.append(Finding(ln, "key", k, "option", OPTION_KEYS))
+            walk(value)
+
+    walk(_tree(text))
+    return found

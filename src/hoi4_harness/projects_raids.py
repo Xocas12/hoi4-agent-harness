@@ -2,9 +2,10 @@
 ``special_projects``, ``raids``, ``nukes``), and the three orders a player's choices on those
 screens come down to: ``raid_priority`` (which country the AI's raids go at),
 ``prefer_special_project`` (which project the next free facility starts) and
-``prefer_prototype_option`` (which option a prototype reward choice takes). All three are steered
-(mechanism (c)): the game's AI still picks the moment, the facility, the scientist and the units,
-and pays every cost. Each also goes live through the mailbox (``LIVE_OPS``: per-playset tables of
+``prefer_prototype_option`` (which option a prototype reward choice takes). The first two are
+steered (mechanism (c)): the game's AI still picks the moment, the facility, the scientist and the
+units, and pays every cost. The third steers nothing in 1.20, which gives an option no AI weight
+(#547): it records the pick. Each also goes live through the mailbox (``LIVE_OPS``: per-playset tables of
 the targets, projects and options, built when the live channel is installed).
 
 ``world_full.view_projects`` already lists the facilities and active projects. A player on the
@@ -405,9 +406,9 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
 PROJECT_ORDERS = {
     "prefer_special_project": "steered: the AI starts this project in the next free facility of "
                               "its kind, with the scientist it picks, paying what the game charges",
-    "prefer_prototype_option": "steered, unverified (may have no effect): when a prototype "
-                               "reward choice comes up, the AI takes this option "
-                               "(prototype_choices lists them)",
+    "prefer_prototype_option": "not steered in 1.20 (#547): the game gives an option no AI "
+                               "weight; this only records the option you want (prototype_choices "
+                               "lists them)",
 }
 
 
@@ -744,55 +745,43 @@ def _live_raid(tag: str, args: dict) -> str:
 
 
 # --- special project preference ------------------------------------------------------------------
-# A project's ai_will_do (common/special_projects/projects/documentation.md:142-148: "AI weight
-# modifier for this project ... current Project scope - FROM = country") decides which project the
-# AI starts in a free facility. The order sets the country flag llmb_sp_<project>; the mod
-# overrides the project files with copies in which every project's ai_will_do gets
-# ``modifier = { add = 1000 FROM = { has_country_flag = llmb_sp_<project> } }``: the flagged
+# A project's ai_will_do decides which project the AI starts in a free facility. The order sets
+# the country flag llmb_sp_<project>; the mod overrides the project files with copies in which
+# every project's ai_will_do gets
+# ``modifier = { add = 1000 ROOT = { has_country_flag = llmb_sp_<project> } }``: the flagged
 # project is started first, in the next facility of its specialisation that is free, with a
 # scientist the AI picks, taking the prototype time and resources the game charges. The patch is
 # the same for every plan, so the live channel can set the flag with no new file.
 #
-# A prototype reward that is a choice (two options or more) is answered the same way: each option
-# gets ``ai_chance = { base = 1 modifier = { add = 1000 FROM = { check_variable = {
-# llmb_po_<reward> = <its position> } } } }``: one variable per reward, so a later pick
-# replaces. ``ai_chance`` on an option is documented in
-# common/special_projects/special_projects_documentation.md:322 ("AI weights - defaults to 1"),
-# which is an early design draft (its options say ``name``/``effects``, not the shipped
-# ``token``/``iteration_output``; prototype_rewards/documentation.md lists no ai_chance), so the game
-# may ignore the key; FROM as the country is the scope the reward's own ``weight`` documents
-# (prototype_rewards/documentation.md: "FROM is the Country"). No 1.20 file uses ai_chance on an
-# option, so this route is steered and NOT verified in a running game: a live test must show a
-# flagged option taken (the project's history line ``option=<token>``).
+# The scope is ROOT, the country (#547). common/special_projects/projects/documentation.md says
+# "current Project scope - FROM = country" for ai_will_do, but the game evaluates FROM there as
+# the project: rehearsals 8 and 9 logged "has_country_flag: Invalid Scope, supported: Country,
+# provided: Special Project" for every patched project (161 and 68 lines), so the flag never
+# counted. Every ai_will_do of 1.20's own project files names the country as ROOT
+# (rocket_projects.txt ``ROOT = { tag = GER }``, nuclear_projects.txt ``ROOT = { original_tag =
+# USA }``, land_projects.txt ``ROOT = { is_major = no }``), and none of those lines is in either
+# error.log.
+#
+# Prototype reward options are not weighted. The patch used to give each option of a choice an
+# ``ai_chance`` block (a key only the design draft special_projects_documentation.md has); 1.20
+# rejects it: "Unexpected token: ai_chance" 144 times at load in rehearsals 8 and 9 (#547). An
+# option takes ``token``, ``default``, ``narrative`` and ``iteration_output``
+# (prototype_rewards/documentation.md; the install's options use only token, default and
+# iteration_output), none of them a weight. So prefer_prototype_option has nothing in the game
+# to steer: it records the pick in a variable nothing reads, and says so.
 
 PROJECT_FOLDER = "common/special_projects/projects"
 REWARD_FOLDER = "common/special_projects/prototype_rewards"
 PROJECT_FLAG = "llmb_sp_"
 OPTION_FLAG = "llmb_po_"
+#: The country inside a project's ai_will_do (#547: not FROM, which is the project there).
+PROJECT_SCOPE = "ROOT"
 _ID = re.compile(r"^[A-Za-z0-9_]{1,80}$")
 
 
 def option_variable(reward: str) -> str:
     """The country variable that holds the chosen option of a reward (its 1-based position)."""
     return f"{OPTION_FLAG}{reward}"
-
-
-def _option_edits(doc, a: int, b: int, reward: str) -> list[tuple[int, str]]:
-    """Edits that weight each option of the choice reward ``(a, b)``: option k is weighted when
-    the country's ``llmb_po_<reward>`` is k, so a later pick replaces the earlier one."""
-    options = _options(doc, a, b)
-    if len(options) < 2 or not reward:
-        return []
-    edits = []
-    for k, (_token, oa, ob) in enumerate(options, 1):
-        mod = (f"modifier = {{ add = 1000 FROM = {{ check_variable = "
-               f"{{ {option_variable(reward)} = {k} }} }} }}")
-        chance = doc.blocks(oa + 1, ob, "ai_chance")
-        if chance:
-            edits.append((chance[0][1], f" {mod} "))
-        else:
-            edits.append((ob, f"\tai_chance = {{ base = 1 {mod} }}\n"))
-    return edits
 
 
 def _apply(text: str, edits: list[tuple[int, str]]) -> str:
@@ -807,47 +796,29 @@ def project_patch(text: str) -> str:
     for ident, a, b in _children(doc, -1, len(text)):
         if not _ID.match(ident):
             continue
-        mod = f"modifier = {{ add = 1000 FROM = {{ has_country_flag = {PROJECT_FLAG}{ident} }} }}"
+        mod = f"modifier = {{ add = 1000 {PROJECT_SCOPE} = {{ has_country_flag = {PROJECT_FLAG}{ident} }} }}"
         ai = doc.blocks(a + 1, b, "ai_will_do")
         if ai:
             edits.append((ai[0][1], f" {mod} "))
         else:
             edits.append((b, f"\tai_will_do = {{ base = 1 {mod} }}\n"))
-        for ua, ub in doc.blocks(a + 1, b, "unique_prototype_rewards"):
-            for reward, ra, rb in _children(doc, ua, ub):
-                edits += _option_edits(doc, ra, rb, reward)
-    return _apply(text, edits)
-
-
-def reward_patch(text: str) -> str:
-    """A generic prototype reward file with each choice reward's options weighted by their flag
-    (unchanged when no reward in it is a choice)."""
-    doc = _Doc(text, strict=False)
-    edits: list[tuple[int, str]] = []
-    for ident, a, b in _children(doc, -1, len(text)):
-        reward = doc.value(a + 1, b, "token") if ident == "prototype_reward" else ident
-        edits += _option_edits(doc, a, b, reward or "")
     return _apply(text, edits)
 
 
 def project_files(index, tag: str) -> dict[str, str]:
-    """Every project file of the playset, and every generic reward file with a choice in it,
-    patched (plan-independent: live-channel ready)."""
+    """Every project file of the playset, patched (plan-independent: live-channel ready). No
+    prototype reward file: options take no weight in 1.20 (#547)."""
     if index is None or getattr(index, "playset", None) is None:
         return {}
     from . import industry_files as files
 
     out = {}
-    for folder, patch, always in ((PROJECT_FOLDER, project_patch, True),
-                                  (REWARD_FOLDER, reward_patch, False)):
-        for rel, path in files.source_files(index, folder).items():
-            try:
-                text = path.read_text(encoding="utf-8-sig", errors="replace")
-            except OSError:
-                continue
-            patched = patch(text)
-            if always or patched != text:
-                out[rel] = hooks.patched_header("projects_raids", tag) + patched
+    for rel, path in files.source_files(index, PROJECT_FOLDER).items():
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        out[rel] = hooks.patched_header("projects_raids", tag) + project_patch(text)
     return out
 
 
@@ -876,12 +847,10 @@ def prefer_special_project(args: dict, tag: str, index) -> list[str]:
 
 
 @hooks.order("prefer_prototype_option",
-             "Steered, UNVERIFIED (may have no effect: the game's own files never weight an "
-             "option, so whether it reads this weight is not yet seen in a game): when a "
-             "prototype reward that is a choice comes up in a project, the AI "
-             "takes this option (the special_projects view lists each project's prototype_choices "
-             "and their option ids). The reward itself is rolled by the game; this only picks "
-             "between its options. A later pick of another option of the same reward replaces it.",
+             "NOT STEERED in 1.20: the game gives a prototype option no AI weight, so this only "
+             "records which option you want (the special_projects view lists each project's "
+             "prototype_choices and their option ids); the game's AI still picks the option "
+             "itself. A later pick of another option of the same reward replaces it.",
              {"type": "object", "properties": {"option": {"type": "string"}},
               "required": ["option"]})
 def prefer_prototype_option(args: dict, tag: str, index) -> list[str]:

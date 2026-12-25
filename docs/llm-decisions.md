@@ -128,8 +128,11 @@ strongest steering the game has.
   `llmb_GER_production.txt` also had 27 "Malformed token: support_ship" errors in rehearsal 8
   (`support_ship` is not an `equipment_production_min_factories` category).
 - **Prototypes.** When the special projects screen lists prototype choices, the LLM picks an
-  option per reward, delivered as `prefer_prototype_option`. That route weighs options by an
-  `ai_chance` key that only the design draft documents (#419), so it may do nothing.
+  option per reward, delivered as `prefer_prototype_option`. In 1.20 that steers nothing: the
+  patch used to weigh options with an `ai_chance` key that only the design draft documents
+  (#419), and the game rejected it at load ("Unexpected token: ai_chance", 144 times in rehearsals
+  8 and 9, #547). An option takes `token`, `default`, `narrative` and `iteration_output`, none a
+  weight, so the patch no longer writes one and the order only records the pick.
 
 ## Routes: the mod today, the command DLL next
 

@@ -758,8 +758,8 @@ def test_prefer_special_project_weights_the_ai_with_a_plan_independent_patch(tmp
     plan = {"rules": [{"do": [{"name": "prefer_special_project", "arguments": {"project": "sp_test_tank"}}]}]}
     files = projects_raids.special_project_files(index, "GER", plan, [])
     text = files["common/special_projects/projects/test_projects.txt"]
-    assert "base = 1\n\t modifier = { add = 1000 FROM = { has_country_flag = llmb_sp_sp_test_tank } }" in text
-    assert "ai_will_do = { base = 1 modifier = { add = 1000 FROM = { has_country_flag = " \
+    assert "base = 1\n\t modifier = { add = 1000 ROOT = { has_country_flag = llmb_sp_sp_test_tank } }" in text
+    assert "ai_will_do = { base = 1 modifier = { add = 1000 ROOT = { has_country_flag = " \
            "llmb_sp_sp_test_rocket } } }" in text
     assert projects_raids.special_project_files(index, "GER", {"rules": []}, []) == {}
     live = projects_raids.live_mod_files(index, "GER")
