@@ -869,6 +869,11 @@ def cmd_baked(args: argparse.Namespace) -> int:
         instructions = given
     elif note.exists():
         instructions = note.read_text(encoding="utf-8")
+    from .situation import keep_brief, read_brief
+
+    if getattr(args, "brief", None):
+        keep_brief(run_dir, args.brief)
+    brief = read_brief(run_dir)
     game_log = (user / "logs" / "game.log") if user else None
     if user:
         # From here a save must belong to this session's game (world.fits): a stale autosave of
@@ -909,7 +914,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
         print(f"planning from {start_save.name if start_save else 'the bookmark alone'}", flush=True)
         plan, compiled = baked.make_plan(client, channel, tag, player, request="",
                                          instructions=instructions, world=world, lookup=lookup,
-                                         person=person is not None, start=args.start)
+                                         person=person is not None, start=args.start, brief=brief)
     else:
         compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())
     for path in baked.install(compiled, mod_dir, tag):
@@ -1106,8 +1111,16 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     for item in args.tell or []:
         tag, _, text = item.partition(":")
         told[tag.strip().upper()] = text.strip()
+    briefs = {}
+    for item in getattr(args, "brief", None) or []:
+        # TAG:PATH for one country, PATH for every AI country ("C:/..." is a path, not a tag).
+        head, sep, rest = item.partition(":")
+        if sep and len(head) == 3 and head.isalnum():
+            briefs[head.upper()] = rest.strip()
+        else:
+            briefs["*"] = item.strip()
     session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
-                                   run_root=runs, model=args.model, instructions=told,
+                                   run_root=runs, model=args.model, instructions=told, briefs=briefs,
                                    new=args.new, spectate=args.spectate,
                                    chat_model=args.chat_model, live_channel=args.live_channel,
                                    start=args.start, hook_docs=args.hook_docs,
@@ -2811,6 +2824,10 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--model", default="sonnet", help="haiku, sonnet or opus (sonnet)")
     play_ai.add_argument("--tell", action="append", metavar="TAG:TEXT",
                          help="instructions for one AI before the game, e.g. 'SOV:be cautious'")
+    play_ai.add_argument("--brief", action="append", metavar="[TAG:]PATH",
+                         help="a brief about the country and the mod situation (text or markdown), read "
+                              "before the AI sets its goals and kept in its context; TAG:PATH for one "
+                              "country, PATH for every AI country")
     play_ai.add_argument("--new", action="store_true",
                          help="a new game: set the last one's chat and plans aside, plan from the bookmark")
     play_ai.add_argument("--start", choices=("1936", "1939"), default=None,
@@ -2887,6 +2904,8 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--remove", action="store_true", help="remove the plan from the mod")
     baked.add_argument("--instructions", help="what the person tells the model before the game (text, "
                        "or @file); kept in the run folder. Without it the model plays by its own judgement")
+    baked.add_argument("--brief", help="a brief about the country and the mod situation (a text or "
+                       "markdown file); kept in the run folder as brief.md")
     baked.add_argument("--chat-model", dest="chat_model", default="haiku",
                        help="the chat session's model (haiku)")
     baked.add_argument("--talk", choices=("quiet", "normal", "chatty"), default="normal",
