@@ -6,7 +6,6 @@ import json
 
 import pytest
 
-from hoi4_harness.adapters import keys as keys_module
 from hoi4_harness.adapters.input_driver import (
     HOTKEYS,
     InputConfig,
