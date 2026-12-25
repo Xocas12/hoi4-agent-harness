@@ -82,6 +82,8 @@ def cost(kind: str, target=None) -> tuple[int, int]:
     if kind == "states":
         n = max(1, len(target or ()))
         return -(-n // 8), 2 + n
+    if kind == "coast":        # front, country, and up to 40 coastal states (#577)
+        return 7, LINES["front"] + LINES["country"] + 12 + 40
     return 1, LINES.get(kind, LINES["map"])
 
 
