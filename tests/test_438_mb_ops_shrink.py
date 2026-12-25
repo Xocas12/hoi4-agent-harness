@@ -119,7 +119,7 @@ def walk(tag: str, text: str, grids: dict, ops) -> tuple[int, list]:
                         posts.append((key, None))
         for key, leaf in posts:
             cells = {"llmb_mb_op": number, **fixed}
-            cells.update({f"llmb_mb_a{slot}": value for slot, value in zip(slots, key)})
+            cells.update({f"llmb_mb_a{slot}": value for slot, value in zip(slots, key, strict=True)})
             got = _run(vm, tag, cells, call=f"llm_bridge_mb_ops_{tag}")
             want = _run(vm, tag, cells, nodes=parse(leaf) if leaf else [])
             checked += 1
@@ -145,7 +145,8 @@ def _fake_body(tag, order):
     args = order["arguments"]
     name = order["name"]
     if name == "set_front_order":      # state-scoped, the same inner body for every state (a sub)
-        return (f'{args["state"]} = {{ set_state_flag = llmb_front_{args["order"]}_on_this_state_padding_to_sixty }}'
+        flag = f'llmb_front_{args["order"]}_on_this_state_padding_to_sixty'
+        return (f'{args["state"]} = {{ set_state_flag = {flag} }}'
                 f' log = "LLMB|v5|click|f{args["order"]}"', 0.0)
     if name == "queue_construction":   # the marker inside the state's scope: ok through GER = { }
         return (f'{args["state"]} = {{ llmb_build_{args["building"]} = yes '
@@ -155,7 +156,8 @@ def _fake_body(tag, order):
     if name == "set_ai_directive":     # head(target) + tail(directive), as the real compiler writes
         return f"llm_bridge_select_{args['target']} = yes\nllm_bridge_raise_{args['directive']} = yes", 0.0
     if name == "diplomacy_act":        # the target inside the order's own guard: does not decompose
-        return (f"if = {{ limit = {{ country_exists = {args['target']} }} {args['action']} = {args['target']} "
+        target = args["target"]
+        return (f"if = {{ limit = {{ country_exists = {target} }} {args['action']} = {target} "
                 f'log = "LLMB|v5|click|d{args["action"]}{args["target"]}" }}', 0.0)
     said = ",".join(f"{k}={v}" for k, v in sorted(args.items()))
     return f'log = "{tag} {name} {said}"', 150.0 if name == "change_law" else 0.0
@@ -265,8 +267,9 @@ def test_438_the_walk_detects_a_wrong_body(synthetic):
     assert bad and all(row[0] == "ai_directive" for row in bad)
     # a guard one value too wide lets a post past the end of the directives run the select
     n = len(_tables().extra["x.kinds"])
-    wide = text.replace(f"check_variable = {{ llmb_mb_a0 < {n + 1} }} check_variable = {{ llmb_mb_a1 > 0 }}",
-                        f"check_variable = {{ llmb_mb_a0 < {n + 2} }} check_variable = {{ llmb_mb_a1 > 0 }}", 1)
+    after = " check_variable = { llmb_mb_a1 > 0 }"
+    wide = text.replace(f"check_variable = {{ llmb_mb_a0 < {n + 1} }}{after}",
+                        f"check_variable = {{ llmb_mb_a0 < {n + 2} }}{after}", 1)
     assert wide != text
     _checked, bad = walk("GER", wide, grids, ops)
     assert [row[:2] for row in bad] == [("ai_directive", (n + 1, 1))]

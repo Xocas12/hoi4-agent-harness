@@ -86,7 +86,8 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 #: A generated op with more leaves than this is refused (the file would be huge). The front order
 #: over every state of 1.20 is 10.8k leaves since #349 added exploit and careful; the shared
-#: state-scoped bodies keep each leaf small, and the 12 MB budget per country is tested.
+#: state-scoped bodies keep each leaf small, and the per-country size budget is tested
+#: (test_349_mod_static.OP_FILE_BUDGET).
 MAX_LEAVES = 16000
 #: The largest argument a post may carry. The cells are int64 at the calibrated scale (100000,
 #: memchannel.encode), so the cell itself holds far more; 2,000,000 is a policy limit that keeps
@@ -654,7 +655,7 @@ def tree(var: str, leaves: Sequence[tuple[int, str]], indent: str = "") -> list[
     About log2(n) comparisons per post instead of n.
 
     No indentation: the game's parser reads braces, not whitespace, and the leading tabs of a
-    tree 12 levels deep were a sixth of a country's 12 MB op file. ``indent`` is kept for a
+    tree 12 levels deep were 2.1 MB of GER's 12 MB op file (#438). ``indent`` is kept for a
     caller that wants it on the tree's own lines; leaf rows are written without leading
     whitespace."""
     leaves = sorted(leaves, key=lambda pair: pair[0])
@@ -924,11 +925,11 @@ def _split(grid: dict[tuple[int, int], list[str]], xs: list[int], ys: list[int],
 
 
 def sequence_tree(grid: dict[tuple[int, int], str | None], names: tuple[str, str]) -> list[str] | None:
-    """Two trees in sequence instead of their product, when the leaves allow it (#E, the
-    size budget): every leaf of a two-argument op is ``head(one argument)`` followed by
-    ``tail(the other)`` (ai_directive: ``llm_bridge_select_<TARGET>``, then
-    ``llm_bridge_raise_<DIRECTIVE>``). The first tree runs the head, the second the tail, so a
-    post runs exactly the lines its nested leaf held, in the same order: n + m leaves for n * m.
+    """Two trees in sequence instead of their product, when the leaves allow it (#438): every
+    leaf of a two-argument op is ``head(one argument)`` followed by ``tail(the other)``
+    (ai_directive: ``llm_bridge_select_<TARGET>``, then ``llm_bridge_raise_<DIRECTIVE>``). The
+    first tree runs the head, the second the tail, so a post runs exactly the lines its nested
+    leaf held, in the same order: n + m leaves for n * m.
 
     Only when every combination of the accepted values compiles and each argument's accepted
     values are one run of integers: a guard of two ranges then lets through exactly the posts the
@@ -955,7 +956,7 @@ def sequence_tree(grid: dict[tuple[int, int], str | None], names: tuple[str, str
         heads, tails = got
         head_var, tail_var = (names[1], names[0]) if head_on == 1 else names
         guard = " ".join(f"{_check(var, '>', run[0] - 1)} {_check(var, '<', run[-1] + 1)}"
-                         for var, run in zip(names, (firsts, seconds)))
+                         for var, run in zip(names, (firsts, seconds), strict=True))
         return [f"if = {{ limit = {{ {guard} }}",
                 *tree(head_var, [(x, "\n".join(body)) for x, body in heads.items()]),
                 *tree(tail_var, [(y, "\n".join(body)) for y, body in tails.items()]),
@@ -1023,7 +1024,7 @@ def ok_call(ok: int) -> str:
 
 def short_ok(lines: list[str]) -> list[str]:
     """``lines`` with every ``set_variable = { llmb_mb_ok = 1|2 }`` written as ``llmb_r1|2 = yes``
-    (13 bytes for 33, at every leaf: 1.9 MB of GER's 12 MB file)."""
+    (13 bytes for 33, at every leaf: 1.9 MB of GER's 12 MB file before #438)."""
     calls = {"1": ok_call(1), "2": ok_call(2)}
     return [_OK_SET.sub(lambda m: calls[m.group(1)], line) for line in lines]
 
@@ -1225,8 +1226,8 @@ def not_live_table(table: str) -> str:
     return f"{table}.not_live"
 #: Provinces besides its own that a country's province-building op holds. Each one costs about
 #: 2.2 KB of op script (measured on 1.20: POL's 151 added 0.34 MB to GER's 11.17 MB, and GER
-#: with POL and its neighbours, 281 more, is 11.80 MB, against the 12 MB budget of
-#: docs/live-channel.md).
+#: with POL and its neighbours, 281 more, was 11.80 MB before #438 shrank the op files,
+#: against the 12 MB budget of docs/live-channel.md).
 EXTRA_PROVINCES = 300
 
 

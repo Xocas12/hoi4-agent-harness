@@ -16,8 +16,8 @@ import pytest
 
 import test_espionage as te
 import test_t9b_spy_dlc as t9b
-from hoi4_harness import baked, espionage, hooks, live_routes, mb_ops, spy_page
-from hoi4_harness.fakememgame import Country, FakeMemory, ScriptVM
+from hoi4_harness import baked, espionage, hooks, live_routes, mb_ops, modgen, spy_page
+from hoi4_harness.fakememgame import MOD, Country, FakeMemory, ScriptVM
 
 INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
 KINDS = ("spy_mission", "spy_operation", "agency_upgrade", "decrypt_cipher")
@@ -68,7 +68,8 @@ def _tables(targets) -> mb_ops.Tables:
 def _vm(tag: str, tables: mb_ops.Tables) -> ArrayVM:
     ops_file = mb_ops.dispatch_text(tag, _ops(), tables)
     static = spy_page.mod_texts()["common/scripted_effects/llm_bridge_spy.txt"]
-    vm = ArrayVM(FakeMemory(seed=3, heap_size=4 << 20, noise_regions=0), [ops_file, static])
+    mailbox = (MOD / modgen.MAILBOX_PATH).read_text(encoding="utf-8")     # llmb_r1 / llmb_r2 (#438)
+    vm = ArrayVM(FakeMemory(seed=3, heap_size=4 << 20, noise_regions=0), [ops_file, static, mailbox])
     vm.countries[tag] = Country(tag)
     return vm
 

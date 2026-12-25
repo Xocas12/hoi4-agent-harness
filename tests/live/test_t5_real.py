@@ -141,13 +141,15 @@ def test_full_install_generation_on_the_real_playset(tmp_path, index):
     assert leaves_ok > 1000
     # 12 MB when this was written; Track 8 made a front order role-aware (it clears and sets the
     # own and the foe flags in two branches, front_orders.effect), so op 13's leaf went from about
-    # 400 to 824 characters and the every-state worst case to ~14 MB. Own states: below, 3 MB.
-    assert sizes["llm_bridge_mb_ops_SOV.txt"] < 16_000_000
+    # 400 to 824 characters and the every-state worst case to ~14 MB. #438 (no indentation, the
+    # llmb_r1/llmb_r2 ok-sets, ai_directive as two trees): 4.55 MB with these tables (every state,
+    # no province domain), and 2.42 MB with SOV's own states below.
+    assert sizes["llm_bridge_mb_ops_SOV.txt"] < 5_000_000
     # with the states a country can order (its own and its neighbours'), as Track 3 should pass
     own = [int(s) for s, info in channel.index.states.items() if info.owner in ("SOV",)]
     small = mb_ops.dispatch_text("SOV", ops, tables, states=own)
     print(json.dumps({"sov_states": len(own), "sov_ops_bytes_own_states": len(small.encode())}))
-    assert len(small.encode()) < 3_000_000
+    assert len(small.encode()) < 2_700_000
     tables_json = json.loads((mod / mb_ops.TABLES_FILE).read_text(encoding="utf-8"))
     assert tables_json["ops"]["change_law"]["op"] == 11
 
