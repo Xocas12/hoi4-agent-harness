@@ -110,7 +110,7 @@ def test_415_the_live_leaf_loops_the_flag_up_to_the_traits_row(bound):
     # The leaf: per-row guard, then the first pass sets the flag and every later one adds 1. The
     # guard and the passes are SOV's scripted triggers and effects (out of the 12 MB dispatch).
     assert ("if = { limit = { llmb_mio_SOV_t1 = yes } if = { limit = { check_variable = { llmb_mb_i = 0 } } "
-            "llmb_mio_SOV_ts1 = yes set_variable = { llmb_mb_ok = 1 } log = ") in text
+            "llmb_mio_SOV_ts1 = yes llmb_r1 = yes log = ") in text
     assert "else = { llmb_mio_SOV_ta1 = yes }" in text and "else = { llmb_mio_SOV_pa1 = yes }" in text
     script = mio.live_script_files(bound, "SOV")
     triggers = script["common/scripted_triggers/llmb_mio_live_SOV.txt"]
@@ -160,7 +160,7 @@ def test_415_the_live_leaf_loops_the_flag_up_to_the_traits_row(bound):
     assert f"modifier = {{ add = 100 {mio.flag_is('llmb_pol', 2)} }}" in policy
     assert "_documentation.md" not in " ".join(mio.live_mod_files(bound, "SOV"))
     # Each leaf acks ok=1 only past the guard (the marker is inside it), ok=2 otherwise.
-    assert re.search(r"set_variable = \{ llmb_mb_ok = 1 \} log = \"LLMB\|v5\|click\|e[0-9a-f]{10}\"", text)
+    assert re.search(r"llmb_r1 = yes log = \"LLMB\|v5\|click\|e[0-9a-f]{10}\"", text)
 
 
 def test_415_ger_gets_no_leaf_for_a_soviet_mio(bound):

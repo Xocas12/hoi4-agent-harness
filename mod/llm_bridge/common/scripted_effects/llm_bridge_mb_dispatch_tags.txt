@@ -4,3 +4,11 @@
 # Empty until mb_ops.install writes the ops (10 and up) for the installed countries.
 llm_bridge_mb_dispatch_tags = {
 }
+
+llmb_r1 = {
+	set_variable = { llmb_mb_ok = 1 }
+}
+
+llmb_r2 = {
+	set_variable = { llmb_mb_ok = 2 }
+}
