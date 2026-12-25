@@ -12,6 +12,8 @@ game goes on. The tests that pass here fail on the old order of things, and each
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -650,6 +652,10 @@ def test_481_the_dll_log_is_read_from_where_the_last_read_ended(tmp_path):
 
     def counting_open(file, *a, **kw):
         fh = real_open(file, *a, **kw)
+        # builtins.open is process-wide: a thread another test left running reads its own files
+        # through it too, and those reads are not this log's (#596). Count this log's reads only.
+        if not isinstance(file, (str, os.PathLike)) or Path(file) != path:
+            return fh
         real_read = fh.read
         fh.read = lambda *x: reads.append(len(out := real_read(*x))) or out
         return fh
