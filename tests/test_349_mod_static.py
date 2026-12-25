@@ -28,7 +28,17 @@ def installed(tmp_path_factory):
     mod = tmp_path_factory.mktemp("mod")
     channel = baked.offline_channel(INSTALL, "GER")
     baked.use_channel("GER", channel)
-    mb_ops.install_live(mod, ["GER"], channel, plan=PLAN, person="POL", first=["POL"])  # widest
+    # steer_patch's switch is per process: an earlier test's live install (test_428's) turns it on,
+    # and the op file would call a dispatch this mod does not hold (#439). Off for this install.
+    from hoi4_harness import steer_patch
+
+    bound = dict(steer_patch._BOUND)
+    steer_patch._BOUND.pop("installed", None)
+    try:
+        mb_ops.install_live(mod, ["GER"], channel, plan=PLAN, person="POL", first=["POL"])  # widest
+    finally:
+        steer_patch._BOUND.clear()
+        steer_patch._BOUND.update(bound)
     files = {rel: (mod / rel).read_text(encoding="utf-8")
              for rel in (mb_ops.ops_file("GER"), mb_ops.sub_file("GER"), mb_ops.DISPATCH_TAGS_FILE)}
     return SimpleNamespace(mod=mod, channel=channel, files=files)
