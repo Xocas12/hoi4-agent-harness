@@ -221,6 +221,14 @@ operation progress, supply per province, exact political power and fuel, mission
 progress. The first probe belongs in the rehearsal rig, after the vtable census (steps 1-2), which
 needs only the executable and a read-only scan.
 
+## Under a clock hold
+
+With `--clock harness` the game is paused while a country decides, and a paused game answers no
+live look. A look a person's question or the model asks for then lets the game run for the hours
+it needs (a peek, at most 3 s, 8 s in any 5 minutes), and one that still cannot be live answers
+from the newest save and says so with its date. The rules and the rig's numbers are in
+[play-ai.md](play-ai.md#the-game-clock) (#545).
+
 ## Rehearsal 9 check
 
 In the rehearsal rig only (`C:/dev/hoi4-rehearse`), with GER as an LLM country and the live channel
