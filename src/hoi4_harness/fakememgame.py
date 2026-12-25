@@ -175,6 +175,30 @@ class Country:
     occupation_law: str = ""
 
 
+#: Blocks whose ``province =`` 1.20 reads as a literal id only (#456, rehearsal 8).
+PROVINCE_LITERAL_BLOCKS = ("add_building_construction", "free_building_slots")
+
+
+def load_errors(nodes: list, inside: str = "") -> list[str]:
+    """The error.log lines 1.20's parser writes for script it rejects at load, of the forms this
+    harness has generated and a live game refused. Rehearsal 8 (#456): ``province =
+    var:ROOT.llmb_mb_a0`` in add_building_construction / free_building_slots logged "Malformed
+    token: var:ROOT.llmb_mb_a0" and the effect then "Province id is required for building type".
+    A state scope from a variable (``var:llmb_mb_a0 = { ... }``) loaded and ran in the same run."""
+    out: list[str] = []
+    for key, _op, value in nodes:
+        if isinstance(value, list):
+            within = inside
+            if key in PROVINCE_LITERAL_BLOCKS:
+                fields = {k: v for k, _o, v in value if not isinstance(v, list)}
+                within = str(fields.get("type") or fields.get("building") or key)
+            out += load_errors(value, within)
+        elif inside and key == "province" and not str(value).isdigit():
+            out.append(f"Malformed token: {value}")
+            out.append(f"Province id is required for building type: {inside}")
+    return out
+
+
 class ScriptVM:
     """Runs the mod's scripted effects for one or more countries over FakeMemory."""
 
@@ -184,6 +208,8 @@ class ScriptVM:
         self.scale = scale
         self.effects: dict[str, list] = {}
         self.triggers: dict[str, list] = {}
+        #: What the game's parser writes to error.log for the loaded files (:func:`load_errors`).
+        self.errors: list[str] = []
         for text in texts:
             self.load(text)
         self.hour = start_hour
@@ -205,7 +231,9 @@ class ScriptVM:
     # --- loading ---------------------------------------------------------------------------
 
     def load(self, text: str, triggers: bool = False) -> None:
-        for key, _, value in parse(text):
+        nodes = parse(text)
+        self.errors.extend(load_errors(nodes))
+        for key, _, value in nodes:
             if key and isinstance(value, list):
                 (self.triggers if triggers else self.effects)[key] = value
 
