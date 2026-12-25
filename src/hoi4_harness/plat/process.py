@@ -162,10 +162,10 @@ def launch_command(game_dir: Path, args: Sequence[str], *, tracer_pid: int | Non
     ``run.sh``); a prefix that starts the game as a child instead of becoming it loses the
     shim's permission, and the game's pid is then found from the process list."""
     osname = osname or current()
-    exe = gamepaths.game_executable(game_dir, osname)
+    exe = gamepaths.native_executable(game_dir, osname)
+    if exe is None:
+        return [str(Path(game_dir) / gamepaths.EXECUTABLES[WINDOWS][0]), *args]
     command = [str(exe), *args]
-    if osname == WINDOWS or gamepaths.is_windows_build(exe):
-        return command
     env = os.environ if environ is None else environ
     prefix = shlex.split(env.get(LAUNCH_PREFIX_ENV, "") or "")
     tracer = os.getpid() if tracer_pid is None else int(tracer_pid)

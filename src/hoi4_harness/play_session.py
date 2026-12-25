@@ -457,13 +457,14 @@ class Session:
                             "(https://claude.com/claude-code), then try again")
         from . import plat
 
-        if self.hook_docs and plat.current() == plat.MACOS:
+        native = gamepaths.native_executable(self.game_dir) is not None
+        if self.hook_docs and native and plat.current() == plat.MACOS:
             # No route was found that makes the macOS game use another Documents folder and can
             # be checked before it writes (docs/platforms.md): refused, not tried.
             problems.append("--hook-docs is not available on macOS: the game cannot be pointed at "
                             "a test folder there. Use --no-launch for a dry run")
         elif self.hook_docs:
-            if plat.is_windows() and importlib.util.find_spec("frida") is None:
+            if not native and importlib.util.find_spec("frida") is None:
                 problems.append("--hook-docs needs the frida package (pip install frida)")
             from .docs_hook import HookError
 
@@ -777,6 +778,10 @@ class Session:
             command = process.launch_command(self.game_dir, GAME_ARGS,
                                              tracer_pid=None if self.live_channel else 0)
             game = self.spawn(command, cwd=str(self.game_dir))
+            if self.live_channel and command[1:2] == [str(process.SHIM)] and sys.platform.startswith("linux"):
+                self.out("Linux: the game is started so that this play-ai session, and nothing else, "
+                         "may read its memory for the live channel (docs/platforms.md). No system "
+                         "setting is changed; --no-live-channel skips it.")
             if isinstance(getattr(game, "pid", None), int):
                 self.game_pids.record(game.pid)
         # Kept current while the session runs: a game started another way (--no-launch, the
@@ -805,7 +810,9 @@ class Session:
         except docs_hook.HookError as exc:
             raise LaunchRefused(f"--hook-docs: {exc}") from exc
         self.dir.mkdir(parents=True, exist_ok=True)
-        if plat.current() == plat.LINUX and not self.windows_build():
+        from .plat import gamepaths
+
+        if plat.current() == plat.LINUX and gamepaths.native_executable(self.game_dir):
             return self.launch_in_data_home(docs)
         status = self.dir / f"hook-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
         self.hook_status = status
@@ -824,13 +831,6 @@ class Session:
             raise LaunchRefused(f"the Documents hook did not report a rewrite ({why}): the game was "
                                 f"stopped. The hook's record: {status}")
         self.out(f"Hearts of Iron IV runs under the Documents hook: its Documents folder is {docs}.")
-
-    def windows_build(self) -> bool:
-        """The game folder holds the Windows build (always on Windows; off it, Proton's, and the
-        fake installs of the tests): the Windows launch paths apply."""
-        from .plat import gamepaths
-
-        return gamepaths.is_windows_build(gamepaths.game_executable(self.game_dir))
 
     def launch_in_data_home(self, docs: Path) -> None:
         """The test mode on Linux (#469): the game finds its user folder under ``$XDG_DATA_HOME``,

@@ -207,7 +207,10 @@ def test_469_session_launches_the_native_game_through_the_shim(tmp_path, monkeyp
     monkeypatch.setattr(sys, "platform", "linux")
     spawned = []
     session = _session(tmp_path, monkeypatch, "hoi4", spawned, live_channel=True)
+    said = []
+    session.out = said.append
     session.launch()
+    assert "may read its memory" in said[0] and "No system setting is changed" in said[0]
     session.game_pids.stop()
     argv = spawned[0].argv
     assert argv[1] == str(process.SHIM) and argv[2] == str(os.getpid())
@@ -216,7 +219,10 @@ def test_469_session_launches_the_native_game_through_the_shim(tmp_path, monkeyp
 
     spawned.clear()
     quiet = _session(tmp_path / "b", monkeypatch, "hoi4", spawned, live_channel=False)
+    quiet.out = said.append
+    del said[:]
     quiet.launch()
+    assert not any("may read its memory" in line for line in said)
     quiet.game_pids.stop()
     assert spawned[0].argv[2] == "0"
 
