@@ -1,4 +1,4 @@
-"""A tiny 64-bit PE image with MSVC-style RTTI, built in memory for the command-map tests (#468).
+"""A tiny 64-bit PE image with MSVC-style RTTI, built in memory for the command-map tests (#474).
 
 Three sections (.text, .rdata, .pdata). ``build()`` lays out a ``CCommand`` base, the command
 classes asked for, one class that is not a command, the session's post function and the AI's

@@ -1,4 +1,4 @@
-"""Map hoi4.exe's player commands, read-only (docs/llm-control-design.md, #468).
+"""Map hoi4.exe's player commands, read-only (docs/llm-control-design.md, #474).
 
 Every order a player gives in the UI, and every order the game's own AI gives for a country, is a
 ``CCommand`` object handed to the session. This module reads the executable as a file and finds,

@@ -1,4 +1,4 @@
-"""#468: the command map reads which player commands exist and which of them the game's AI posts,
+"""#474: the command map reads which player commands exist and which of them the game's AI posts,
 from the executable as a file; the probe compares a running image with it, reading only."""
 
 import struct
@@ -16,7 +16,7 @@ COMMANDS = {
 }
 
 
-def test_468_commands_are_the_classes_deriving_from_ccommand():
+def test_474_commands_are_the_classes_deriving_from_ccommand():
     result = cmdmap.command_map(build(COMMANDS))
     assert sorted(result["classes"]) == sorted(COMMANDS)
     assert "CNotACommand" not in result["classes"] and "CCommand" not in result["classes"]
@@ -24,20 +24,20 @@ def test_468_commands_are_the_classes_deriving_from_ccommand():
     assert move["slots"] == 3 and move["overrides"] == [0] and len(move["builders"]) == 1
 
 
-def test_468_each_class_is_attributed_to_the_paths_that_post_it():
+def test_474_each_class_is_attributed_to_the_paths_that_post_it():
     classes = cmdmap.command_map(build(COMMANDS))["classes"]
     assert {n: c["posted_by"] for n, c in classes.items()} == {
         "CMoveCommand": ["ai", "session"], "COrderNewFrontCommand": ["ai"],
         "CPauseGame": ["session"], "CSetGameSpeedCommand": []}
 
 
-def test_468_post_functions_are_found_by_their_text_not_by_address():
+def test_474_post_functions_are_found_by_their_text_not_by_address():
     result = cmdmap.command_map(build(COMMANDS))
     assert len(result["post"]["session"]) == 1 and len(result["post"]["ai"]) == 1
     assert result["post"]["ai"][0]["rva"] != result["post"]["session"][0]["rva"]
 
 
-def test_468_negative_no_ai_assert_means_no_class_is_called_ai_posted():
+def test_474_negative_no_ai_assert_means_no_class_is_called_ai_posted():
     """Without the AI wrapper's assert text nothing can be told apart as the AI's path, and the
     map says so instead of guessing."""
     result = cmdmap.command_map(build(COMMANDS, ai_assert=b"some other assert"))
@@ -45,31 +45,31 @@ def test_468_negative_no_ai_assert_means_no_class_is_called_ai_posted():
     assert all("ai" not in c["posted_by"] for c in result["classes"].values())
 
 
-def test_468_not_an_image_is_refused():
+def test_474_not_an_image_is_refused():
     with pytest.raises(cmdmap.NotAnImage):
         cmdmap.command_map(b"not a PE file at all" * 10)
 
 
-def test_468_plain_names():
+def test_474_plain_names():
     assert cmdmap.plain(".?AVCMoveCommand@@") == "CMoveCommand"
     assert cmdmap.plain(".?AVCCancelRaidCommand@NNet@NRaids@@") == "NRaids::NNet::CCancelRaidCommand"
 
 
-def test_468_probe_passes_on_the_same_image_loaded_elsewhere():
+def test_474_probe_passes_on_the_same_image_loaded_elsewhere():
     data = build(COMMANDS)
     report = cmdmap.verify_running(data, loader(data, 0x7FF700000000), 0x7FF700000000)
     assert report["ok"] and report["problems"] == []
     assert report["post_functions"] == 2 and report["vtables"] == len(COMMANDS)
 
 
-def test_468_negative_probe_fails_on_another_build():
+def test_474_negative_probe_fails_on_another_build():
     data = build(COMMANDS)
     other = loader(build(COMMANDS, timestamp=999), BASE)
     report = cmdmap.verify_running(data, other, BASE)
     assert not report["ok"] and "PE timestamp" in report["problems"][0]
 
 
-def test_468_negative_probe_fails_on_a_patched_function_or_vtable():
+def test_474_negative_probe_fails_on_a_patched_function_or_vtable():
     data = build(COMMANDS)
     result = cmdmap.command_map(data)
     read = loader(data, BASE)
