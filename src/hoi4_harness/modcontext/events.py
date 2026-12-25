@@ -26,6 +26,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from ..loctext import strip_codes
 from . import script as S
 from .surface import ModContext, english
 
@@ -55,7 +56,7 @@ def _fold(text: str) -> str:
 def fragments(raw: str) -> list[str]:
     """The literal runs of a localised string, folded. ``[ROOT.GetName] sues for peace`` gives
     ``["sues for peace"]``; a string that is all placeholder gives nothing."""
-    text = re.sub(r"§.", "", raw).replace("\\n", " ").replace("\\t", " ")
+    text = strip_codes(raw).replace("\\n", " ").replace("\\t", " ")
     text = re.sub(r"\[[^\]]*\]|\$[\w.|]+\$|£\w+", "\x00", text)
     runs = [_fold(part) for part in text.split("\x00")]
     return [r for r in runs if len(r) >= MIN_FRAGMENT]
@@ -63,7 +64,7 @@ def fragments(raw: str) -> list[str]:
 
 def display(raw: str) -> str:
     """The string as a person reads it, placeholders dropped (as ``ModContext.names``)."""
-    text = re.sub(r"§.", "", raw).replace("\\n", " ").replace("\\t", " ")
+    text = strip_codes(raw).replace("\\n", " ").replace("\\t", " ")
     text = re.sub(r"\[[^\]]*\]|\$[\w.|]+\$|£\w+", "", text)
     return re.sub(r"\s+", " ", text).strip()
 

@@ -67,6 +67,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import date as _date
 
+from .loctext import strip_codes
 from .war_ledger import MAJORS, ago
 
 #: The section's title. No date in it, so the tier A diff resends it only when it changed.
@@ -326,7 +327,7 @@ def _title(events, ident: str, tag: str, field: str = "title") -> str:
         return f"{who}'s faction" if fn == "GetFactionName" else who
 
     text = re.sub(r"\[\??([A-Za-z0-9_]+)\.(Get[A-Za-z]+)\]", name, raw)
-    text = re.sub(r"§.", "", text.replace("§!", ""))
+    text = strip_codes(text)
     text = re.sub(r"\[[^\]]*\]|\$[^$]*\$", "...", text).replace("\\n", " ")
     return " ".join(text.split())
 

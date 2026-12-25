@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from .loctext import clean
+
 _FIRED = re.compile(r"\bid=([\w.\-]+)")
 _DELAYED = re.compile(r'delayed_event=\{\s*event="([\w.\-]+)"\s*hours=(\d+)\s*days=(\d+)\s*months=(\d+)')
 
@@ -53,7 +55,7 @@ def relevant(ids, tag: str, hints: tuple[str, ...] = ()) -> list[str]:
 def brief_lines(new: list[str], scheduled: list[tuple[str, int]], titles: dict[str, str],
                 limit: int = 6) -> list[str]:
     def name(ident: str) -> str:
-        title = re.sub(r"\[[^\]]*\]|\$[^$]*\$|§.", "", titles.get(f"{ident}.t", "")).strip()
+        title = clean(titles.get(f"{ident}.t", "")).strip()
         return f"{title} ({ident})" if title else ident
 
     out = []

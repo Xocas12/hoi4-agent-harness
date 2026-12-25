@@ -8,7 +8,8 @@ screen does, in script, inside one ``if``:
 * the decision's own ``allowed``, ``visible`` and ``available`` blocks, copied
   verbatim into the ``limit`` (the game evaluates them, not the harness);
 * its ``custom_cost_trigger`` where it has one;
-* the political power it costs, tested in the ``limit`` and taken after it;
+* the political power it costs, tested in the ``limit``; ``activate_decision`` charges it
+  (rehearsal 8 saw the surface press, which also took it, charged twice: #428);
 * ``NOT = { has_decision = ID }``, so one that is already running is not
   taken twice.
 
@@ -113,9 +114,8 @@ def plan_decision(decision: Decision, country: str, target: str | None = None,
     if cost:
         guard += f" has_political_power > {cost - 0.01:g}"
     guard += f" NOT = {{ has_decision = {decision.id} }}"
+    # activate_decision charges the decision's cost itself (rehearsal 8, #428): no charge here
     body = f"activate_decision = {decision.id}"
-    if cost:
-        body += f" add_political_power = -{cost:g}"
     return _finish(decision, country, f"if = {{ limit = {{ {guard.strip()} }} {body} }}",
                    cost, unchecked, effect_command)
 
@@ -148,8 +148,7 @@ def _plan_targeted(decision, country, target, conditions, cost, unchecked, effec
     guard = " ".join(S.inline(nodes) for nodes in rewritten if nodes)
     if cost:
         guard += f" has_political_power > {cost - 0.01:g}"
-    body = (f"activate_targeted_decision = {{ target = {target} decision = {decision.id} }}"
-            + (f" add_political_power = -{cost:g}" if cost else ""))
+    body = f"activate_targeted_decision = {{ target = {target} decision = {decision.id} }}"
     return _finish(decision, country, f"if = {{ limit = {{ {guard.strip() or 'always = yes'} }} {body} }}",
                    cost, unchecked, effect_command)
 

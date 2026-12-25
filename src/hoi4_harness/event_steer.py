@@ -35,6 +35,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .loctext import strip_codes
+
 KINDS = ("country_event", "news_event")
 WATCH_FLAG = "llmb_event_watch"
 FLAG_PREFIX = "llmb_ev_"
@@ -588,7 +590,7 @@ def describe(event: Event, loc: dict[str, str]) -> dict:
 
 
 def _clean(text: str) -> str:
-    text = re.sub(r"§.", "", text.replace("§!", ""))
+    text = strip_codes(text)
     text = re.sub(r"\[[^\]]*\]|\$[^$]*\$", "...", text).replace("\\n", " ")
     return " ".join(text.split())
 
