@@ -417,7 +417,8 @@ class ScriptVM:
             country.advisors.discard(str(value))
             country.ideas.discard(str(value))
             return
-        if key == "set_occupation_law" and isinstance(value, str):
+        if key in ("set_occupation_law", "set_occupation_law_where_available") and isinstance(value, str):
+            # the fake keeps the default only; where_available also clears the overrides (#416)
             country.occupation_law = value
             return
         if op == "=" and value == "yes" and key in self.effects:
