@@ -29,7 +29,7 @@ def fresh_routes():
 
 def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-    kinds = sorted(set(tools.kinds(include_refused=True)) | {"steer_air", "agency_branch", "x"})
+    kinds = sorted(set(tools.kinds(include_refused=True)) | {"agency_branch", "x"})
     now = {}
     for kind in kinds:
         found = live_routes.route(kind)

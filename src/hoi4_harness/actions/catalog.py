@@ -1110,22 +1110,6 @@ ACTIONS += [
         ),
     ),
     ActionSpec(
-        name="steer_air",
-        category="steer",
-        description=(
-            "Tell the game's AI which strategic region's air war to weigh most (more / much_more, "
-            "or clear to drop it): its wings are sent where the weight is. It does not fly a "
-            "wing: the AI still needs the planes and the bases. set_region_order "
-            "order=air_superiority is the plain standing order for the same thing; use this one "
-            "for a graded weight."
-        ),
-        parameters=_schema(
-            {"region": {"type": "string", "description": "Strategic region id."},
-             "level": {"type": "string", "enum": STEER_LEVELS}},
-            ["region", "level"],
-        ),
-    ),
-    ActionSpec(
         name="steer_spending",
         category="steer",
         description=(
