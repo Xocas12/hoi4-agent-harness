@@ -1,0 +1,22 @@
+bookmarks = {
+	bookmark = {
+		name = "FTC_EARLY_NAME"
+		desc = "FTC_EARLY_DESC"
+		date = 1955.1.1.1
+		"GER" = { history = "GER_FTC_EARLY_DESC" ideology = national_socialism }
+	}
+	bookmark = {
+		name = "FTC_BOOKMARK_NAME"
+		desc = "FTC_BOOKMARK_DESC"
+		date = 1962.1.1.1
+		default_country = "GER"
+		default = yes
+		"GER" = {
+			history = "GER_FTC_DESC"
+			ideology = national_socialism
+			ideas = { ger_succession_crisis }
+			focuses = { GER_succession }
+		}
+		"FIN" = { history = "FIN_FTC_DESC" ideology = democratic }
+	}
+}

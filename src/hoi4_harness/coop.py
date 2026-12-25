@@ -303,14 +303,14 @@ class Win32HotkeyListener(HotkeyListener):  # pragma: no cover - needs Windows
     """``RegisterHotKey`` on a thread of its own. The hotkey is taken from every program while
     this runs (that is how a global hotkey works), so pick one the game does not use."""
 
-    WM_HOTKEY, WM_QUIT = 0x0312, 0x0012
+    WM_HOTKEY, PM_REMOVE = 0x0312, 0x0001
     MOD_NOREPEAT = 0x4000
 
     def __init__(self, spec: str):
         self.spec = spec
         self.mods, self.vk = parse_hotkey(spec)
         self._thread: threading.Thread | None = None
-        self._thread_id: int | None = None
+        self._stop = threading.Event()
         self._ready = threading.Event()
         self.error: str | None = None
 
@@ -319,8 +319,7 @@ class Win32HotkeyListener(HotkeyListener):  # pragma: no cover - needs Windows
             import ctypes
             from ctypes import wintypes
 
-            user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-            self._thread_id = kernel32.GetCurrentThreadId()
+            user32 = ctypes.windll.user32
             if not user32.RegisterHotKey(None, 1, self.mods | self.MOD_NOREPEAT, self.vk):
                 self.error = f"another program already holds {self.spec}"
                 self._ready.set()
@@ -328,12 +327,18 @@ class Win32HotkeyListener(HotkeyListener):  # pragma: no cover - needs Windows
             self._ready.set()
             msg = wintypes.MSG()
             try:
-                while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                    if msg.message == self.WM_HOTKEY:
+                # Polled, and stopped by a flag: nothing is posted to any thread or window (#568).
+                while not self._stop.is_set():
+                    if not user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, self.PM_REMOVE):
+                        self._stop.wait(0.05)
+                    elif msg.message == self.WM_HOTKEY:
                         on_press()
             finally:
                 user32.UnregisterHotKey(None, 1)
 
+        self._stop.clear()
+        self._ready.clear()
+        self.error = None
         self._thread = threading.Thread(target=run, name="handover-hotkey", daemon=True)
         self._thread.start()
         self._ready.wait(5)
@@ -341,10 +346,7 @@ class Win32HotkeyListener(HotkeyListener):  # pragma: no cover - needs Windows
             raise RuntimeError(self.error)
 
     def stop(self) -> None:
-        import ctypes
-
-        if self._thread_id is not None:
-            ctypes.windll.user32.PostThreadMessageW(self._thread_id, self.WM_QUIT, 0, 0)
+        self._stop.set()
         if self._thread is not None:
             self._thread.join(2)
 

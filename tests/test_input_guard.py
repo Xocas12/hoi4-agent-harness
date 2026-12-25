@@ -11,7 +11,6 @@ import pytest
 from hoi4_harness.adapters.input_driver import InputConfig, InputDriverAdapter, PersonActive
 from hoi4_harness.adapters.input_guard import InputGuard
 from hoi4_harness.adapters.keys import ScanCodeKeys
-from hoi4_harness.adapters.window import FocusCheck
 from hoi4_harness.types import ActionCall
 
 
@@ -205,51 +204,6 @@ def test_33_a_run_file_stops_where_the_person_comes_back_and_closes_only_its_con
     assert len(w.sent) > before
     with pytest.raises(PersonActive):
         driver.press("space")                             # but nothing else goes out
-
-
-# --- the focus --------------------------------------------------------------------------------------
-
-
-def test_33_the_focus_is_not_taken_while_the_person_is_active(tmp_path):
-    w, _, guard = build(tmp_path)
-    taken = []
-    take = guard.gate_take(lambda title: taken.append(title) or True)
-    w.person_acts()
-    assert take("Hearts of Iron IV") is False and taken == []
-    w.t += 10
-    assert take("Hearts of Iron IV") is True and taken == ["Hearts of Iron IV"]
-    assert [o for o, _ in outcomes(guard)] == ["focus_withheld", "focus_taken"]
-
-
-def test_33_a_waiting_patient_focus_does_not_pull_the_window_over_a_person(tmp_path):
-    from hoi4_harness.campaign.watch import PatientFocus
-
-    w, _, guard = build(tmp_path)
-    state = {"front": False}
-    taken = []
-
-    def take(title):
-        taken.append(title)
-        state["front"] = True
-        return True
-
-    def check(title):
-        return FocusCheck(state["front"], "x", reason="elsewhere")
-
-    w.person_acts()
-
-    def sleep(seconds):                  # the person keeps working for a while, then stops
-        w.t += seconds
-        if w.t < 300:
-            w.person_acts()
-        if w.t > 400:
-            state["front"] = True
-
-    patient = PatientFocus(check, sleep=sleep, retry_seconds=60, take=guard.gate_take(take))
-    assert patient("Hearts of Iron IV").focused
-    withheld = [e for e in guard.record if e["outcome"] == "focus_withheld"]
-    assert len(withheld) >= 4            # asked every minute while the person worked: no
-    assert taken == ["Hearts of Iron IV"] and w.t >= 305   # taken only once they had gone quiet
 
 
 # --- the record and the action result ---------------------------------------------------------------

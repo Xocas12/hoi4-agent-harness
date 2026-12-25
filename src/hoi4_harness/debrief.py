@@ -272,10 +272,14 @@ def default_factory(model: str = "sonnet"):
     responders' shape): the plan model, no tools, one turn, no extended thinking so the answer
     fits the cap."""
 
+    from .usage_ledger import Recorder, session_hook
+
     def make(role, system_file, cwd, schema, mcp_config):
+        # the country's folder: its usage.jsonl gets the debrief turn (usage_ledger.py)
+        hook = session_hook(Recorder(Path(cwd), Path(cwd).name), model) if cwd else None
         return _session_class()(model, system_file, cwd, tools=(), json_schema=None, max_turns=1,
                                 mcp_config=None, effort="medium", label=f"debrief {role}".strip(),
-                                thinking=False)
+                                thinking=False, role="debrief", on_usage=hook)
 
     return make
 
@@ -304,6 +308,20 @@ def _session_class():
                 super().kill()
 
     return DebriefSession
+
+
+def cost_section(run_dir: Path) -> str:
+    """The debrief's "Model use and cost" section (usage_ledger.py): tokens per role and country
+    and their API-equivalent cost; '' when it cannot be built (a debrief never fails on it)."""
+    from . import usage_ledger
+
+    try:
+        rep = usage_ledger.report(Path(run_dir))
+    except Exception:  # noqa: BLE001
+        return ""
+    if not rep.lines:
+        return ""
+    return usage_ledger.text(rep, markdown=True)
 
 
 def _holder() -> dict:
@@ -409,11 +427,27 @@ def run(run_dir: Path, *, factory=None, model: str = "sonnet", cap_s: float = CA
         status, text = results.get(tag, ("error", "no answer"))
         if status != "ok":
             out(f"No debrief from {tag}: {text}")
-    if not written:
+    # The production ledger's own section (#570): numbers from the game, not the model's voice,
+    # so it is written even when no country's call answered.
+    from .prod_ledger import section_for
+
+    sections = []
+    for tag in session_tags(run_dir):
+        try:
+            sections.append(section_for(run_dir, tag))
+        except Exception as exc:  # noqa: BLE001 - the model's debrief is kept whatever the ledger does
+            out(f"No production section for {tag}: {type(exc).__name__}: {exc}")
+    sections = [s for s in sections if s]
+    if not written and not sections:
         return None
-    body = ["# Debrief" + (f": {person} vs " if person else ": ") + ", ".join(t for t, _ in written), ""]
+    cost = cost_section(run_dir)
+    body = ["# Debrief" + (f": {person} vs " if person else ": ")
+            + ", ".join(t for t, _ in written or [(n["tag"], "") for n in notes]), ""]
     for tag, text in written:
         body += [f"## {tag}", "", text, ""]
+    body += sections
+    if cost:
+        body += [cost, ""]
     path = run_dir / "debrief.md"
     path.write_text("\n".join(body), encoding="utf-8")
     out("")

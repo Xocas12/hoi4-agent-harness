@@ -31,6 +31,7 @@ from pathlib import Path
 
 from ..baseai import game_version
 from ..config import HarnessConfig
+from ..no_input import removed
 from ..types import ActionCall, ActionResult, GameState
 from .armies import ARMY_UI_ACTIONS, enable_armies
 from .base import AdapterInfo, GameAdapter
@@ -366,10 +367,12 @@ def build_headless(config: HarnessConfig, fake=None) -> CompositeAdapter:
     """The headless composite for ``config``.
 
     ``fake`` (or ``config.fake_game``) is an in-process fake game: its scan-code
-    receiver and its clock replace SendInput and ``time.sleep`` everywhere in the
+    receiver and its clock are the keyboard and ``time.sleep`` everywhere in the
     stack, so a run is instant and deterministic. ``config.fake_game_files`` is a
     ``hoi4-harness fakegame`` process in another terminal: keys go to its
-    ``keys.log``, time is the wall clock. Neither touches the real keyboard.
+    ``keys.log``, time is the wall clock. There is no third case: without a fake game
+    this is a dry run or it is refused (no_input.py), because the real keyboard and
+    mouse are never used.
     """
     if config.headless_clock not in CLOCK_MODES:
         raise ValueError(f"headless_clock {config.headless_clock!r}; known: "
@@ -394,12 +397,16 @@ def build_headless(config: HarnessConfig, fake=None) -> CompositeAdapter:
         send, focus_check = FileKeys(base / "keys.log"), _always_focused
         config.log_path, config.console_dir = base / "logs" / "game.log", base
         config.save_dir = config.save_dir or base / "save games"
+    if send is None and not config.dry_run:
+        raise removed(
+            "the headless adapter on a real game (its pause, console and focus keys)",
+            "Use play-ai, or name a fake game (fake_game / --fake-game).")
     if sleep is None:
         sleep = _scaled_sleep(config.headless_time_scale)
 
     index = config.build_index()
     # An independent campaign may have the mouse (adapters/hands.py); the fake game in another
-    # process has none, and the real pyautogui must never click for it.
+    # process has none.
     hands = Hands(mouse=config.hands_mouse and config.fake_game_files is None)
     if config.hands_mouse and not hands.mouse:
         hands.refuse(sorted(HAND_ACTIONS), "the fake game in another process (fake_game_files) "
@@ -542,19 +549,8 @@ def _watch_for_campaign(adapter, config: HarnessConfig, fake, driver, sleep) -> 
     # Every key the harness sends is gated on this; it now waits for the focus (a minute at
     # a time) where it used to refuse, and still never sends a key to another window.
     inner = driver._focus_check
-    take = None
-    if config.campaign_take_focus and fake is None:
-        from ..rival.safety import system_input_watch
-        from .window import take_focus_fresh
-
-        # From a fresh process: the campaign's own long-lived process was refused the foreground
-        # for 19 minutes on 2026-11-27 (and twice on 11-22), while a new process gets it at once.
-        take = idle_gated(take_focus_fresh, system_input_watch().idle_seconds,
-                          config.campaign_take_focus_idle_seconds)
-        if getattr(adapter, "input_guard", None) is not None:
-            take = adapter.input_guard.gate_take(take)
-    patient = PatientFocus(inner, sleep=sleep, max_wait_seconds=config.campaign_focus_wait_minutes * 60,
-                           take=take)
+    # Nothing brings the game window to the front (no_input.py): the wait is all there is.
+    patient = PatientFocus(inner, sleep=sleep, max_wait_seconds=config.campaign_focus_wait_minutes * 60)
     driver._focus_check = patient
     adapter.patient_focus = patient
 
@@ -578,18 +574,6 @@ def _wire_input_guard(driver, config: HarnessConfig, fake, sleep, watch=None):
     if isinstance(keys, ScanCodeKeys):
         guard.attach_keys(keys)
     return guard
-
-
-def idle_gated(take, idle_seconds, quiet: float):
-    """``take`` (bring the game to the front) only after ``quiet`` seconds with no keyboard or
-    mouse input: a person at the machine keeps their window. An idle clock that cannot be read
-    counts as someone there."""
-    def gated(title: str) -> bool:
-        idle = idle_seconds()
-        if idle is None or idle < quiet:
-            return False
-        return take(title)
-    return gated
 
 
 def _wire_hands(driver, console, config: HarnessConfig, hands: Hands, fake):

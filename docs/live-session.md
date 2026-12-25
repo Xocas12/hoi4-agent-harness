@@ -1,5 +1,10 @@
 # The first live session
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 Everything that can be built without the game has been. What is left needs one
 sitting with a real install, in this order: each step either confirms a piece
 works or produces the output the next piece of code is written from. Paste each
@@ -866,26 +871,22 @@ there. (B's flags are not visible in your decisions tab: the log and `list_flags
 evidence.) Whether POL's AI then *acts* on `contain` is the question of campaign.md's
 pre-flight 5 and takes weeks of game time; for an `invade`, give it a month at speed 5.
 
-**3. Your input clock, and whether our own keys count.** The game need not be in front:
+**3. Your input clock.** (This check used to send a key to see whether the harness's own keys
+moved the clock. It no longer can and no longer needs to: nothing sends a key since #568.) The
+game need not be in front:
 
 ```python
 import time
 from hoi4_harness.rival.safety import system_input_watch
-from hoi4_harness.adapters.keys import ScanCodeKeys
 w = system_input_watch()
 print("supported:", w.supported)
 for i in range(12):
     print(f"{w.idle_seconds():.1f}")          # press a key or move the mouse during this loop
     time.sleep(0.5)
-ScanCodeKeys().chord("shift")                  # a harmless key, sent as the harness sends them
-print("after our own key:", w.idle_seconds())
 ```
 
-Expect `supported: True`, the number resetting to ~0 when you press a key or move the mouse and
-growing otherwise, and **~0 right after our own `shift`**. That is the assumption the guard's
-design rests on: our keys are input too, so it compares stamps and not idle time. If our own
-key does not reset it, the guard still works but the idle gate is looser than documented.
-Paste the output in #31.
+Expect `supported: True` and the number resetting to ~0 when you press a key or move the mouse
+and growing otherwise.
 
 **4. A pause, read from the log.** Game running at speed 1, then speed 5, then paused.
 
@@ -1298,9 +1299,8 @@ Headless runs (`--adapter headless`, not the fake game, not a dry run) wrap ever
    gap after the console key, mid-text, and just before Enter, as #33's comments ask.
 3. **Mid-click.** During a research click path, touch the mouse. The path stops (`aborted` for
    `click`); a drag never leaves the button down.
-4. **Focus.** With `campaign_take_focus` on and the game behind another window, keep typing in
-   that window: it stays in front (`focus_withheld`); stop for 5 s (and the 120 s of
-   `campaign_take_focus_idle_seconds`): it is taken (`focus_taken`).
+4. **Focus.** Removed: nothing brings the game to the front (#568), and the focus gate and
+   `campaign_take_focus` went in #586.
 
 Not covered, in principle: input in the milliseconds between the last look and the event itself
 (also true of rival mode, docs/rival.md).

@@ -1,0 +1,3 @@
+ftc_setup_effect = {
+	GER = { country_event = ftc_intro.4 }
+}

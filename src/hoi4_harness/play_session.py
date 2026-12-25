@@ -13,7 +13,9 @@ AI countries), it:
    compiles it into the mod;
 4. starts one chat responder per AI country (it answers you and may write first) and the chat
    panel on the game window (``chat_overlay.py``);
-5. launches HOI4 and says what to click;
+5. launches HOI4 and says what to click. It clicks nothing itself, ever (no_input.py: an agent
+   does not click): the person loads the save, or ``--continue-save`` has the game load it from
+   its command line (``-continuelastsave``), with no menu at all;
 6. waits for the game to close;
 7. stops what it started and puts the settings back as they were;
 8. asks each AI country for a short debrief in its own voice ("gg - here is what I was really
@@ -62,6 +64,12 @@ def ready_cap(countries: int) -> float:
 READY_LINE = "chat open:"
 #: The game's command line, hooked or not.
 GAME_ARGS = ("-gdpr-compliant",)
+#: The game's own argument for "load the save continue_game.json names, skip the menus". Measured
+#: in the overnight rig on 12-17 (docs/overnight.md): the save was running about 80 s after the
+#: launch, with no input.
+CONTINUE_ARG = "-continuelastsave"
+#: The file in the user folder that names the save the game's Continue button loads.
+CONTINUE_FILE = "continue_game.json"
 #: The bookmark a matchup with no saved plan is planned for, unless --start says otherwise.
 DEFAULT_START = "1936"
 #: Free space on the drive of the user folder or the session folder: below WARN_GB play-ai says
@@ -142,6 +150,32 @@ def use_runs_root(runs: Path, environ=None) -> None:
 
 class LaunchRefused(RuntimeError):
     """The game was not started (or was killed at once): the session ends without playing."""
+
+
+def find_save(user_dir: Path, name: str) -> Path | None:
+    """The save ``name`` (as the game lists it, with or without ``.hoi4``) in the user folder's
+    ``save games``, or None. A path is refused: the game loads from its own folder only."""
+    if not name or Path(name).name != name:
+        raise ValueError(f"{name!r}: give the save's name as the game lists it, not a path")
+    folder = Path(user_dir) / "save games"
+    for candidate in (folder / name, folder / f"{name}.hoi4"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def write_continue(user_dir: Path, save: Path, keep: Path | None = None) -> Path:
+    """Point the game's Continue at ``save``: ``continue_game.json`` in the user folder, as the
+    game writes it (the overnight rig's writer, scripts/overnight.py, measured with P2). The
+    file that was there is copied to ``keep`` first. Returns the file written."""
+    target = Path(user_dir) / CONTINUE_FILE
+    if keep is not None and target.is_file():
+        Path(keep).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(target, keep)
+    target.write_text(json.dumps(
+        {"title": save.stem, "desc": "", "date": time.strftime("%a %b %d %H:%M:%S %Y\n"),
+         "filename": save.name, "is_remote": False}, indent=1), encoding="utf-8")
+    return target
 
 
 def real_user_roots() -> list[Path]:
@@ -341,6 +375,12 @@ def ask_countries(countries: list[tuple[str, str]], ask: Callable[[str], str] = 
         say("That one is yours: pick other countries for the AI.")
 
 
+def role_text(overrides: dict) -> str:
+    from .role_models import to_text
+
+    return to_text(overrides)
+
+
 class Session:
     """``me``: the person's country, or None when only LLM countries play (``ais`` all of them).
     One responder process per AI country (``baked --chat``), each told every LLM tag; the
@@ -361,8 +401,15 @@ class Session:
                  debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None,
                  vanilla: bool = False, decide: dict | None = None,
                  clock_owner: str | None = None, command_dll: Path | None = None,
-                 clock_hold: str = "pause", command_route: str | None = None):
+                 clock_hold: str = "pause", command_route: str | None = None,
+                 continue_save: str | None = None, role_models: dict | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
+        #: play-ai --role-model / --models-config (role_models.py): passed to every responder.
+        self.role_models = dict(role_models or {})
+        #: play-ai --continue-save: the game loads a save from its command line, so nobody walks
+        #: the menus. None: off (the person loads or starts the game). "": the save the game's
+        #: own Continue names. A name: that save, written into continue_game.json before launch.
+        self.continue_save = continue_save
         from .multi_llm import slots_from_env
 
         #: The session's model slots (multi_llm.ModelSlots, #576): HOI4_MODEL_SLOTS or one per
@@ -490,6 +537,10 @@ class Session:
         if self.running():
             problems.append("Hearts of Iron IV is running: close it first")
         try:
+            self.continue_target()                 # before the models plan, not after
+        except LaunchRefused as exc:
+            problems.append(str(exc))
+        try:
             from .agent.llm.claude_cli import find_cli
 
             find_cli(None)
@@ -552,6 +603,10 @@ class Session:
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
              "decide": self.decide, "model_slots": self.slots,
+             # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
+             "clock_owner": self.clock_owner, "user_dir": str(self.user_dir),
+             "command_dll": str(self.command_dll) if self.command_dll else None,
+             "continue_save": self.continue_save,
              "started": time.time()}, indent=2),
             encoding="utf-8")
         if self.vanilla:
@@ -656,7 +711,11 @@ class Session:
                 else:
                     self.out(f"{tag} plans from the bookmark alone: no text save of the {self.start} "
                              "start day was found to show it the start screen.")
-                client = ClaudeCliClient(model=self.model, timeout_seconds=900)
+                writer = self.role_models.get("planner", self.model)
+                client = ClaudeCliClient(model=writer, timeout_seconds=900)
+                from .usage_ledger import Recorder, client_hook
+
+                client.on_usage = client_hook(Recorder(run_dir, tag), "planner", writer)
                 plan, compiled = baked.make_plan(client, channel, tag, other, request="",
                                                  instructions=told, world=world, lookup=lookup,
                                                  person=self.me is not None, start=self.start,
@@ -739,7 +798,8 @@ class Session:
                     + ["--decide", decisions_text(self.decide)]
                     + ["--clock", self.clock_owner, "--clock-hold", self.clock_hold]
                     + (["--command-dll", str(self.command_dll)] if self.command_dll else [])
-                    + (["--command-route", self.command_route] if self.command_route else []))
+                    + (["--command-route", self.command_route] if self.command_route else [])
+                    + (["--role-model", role_text(self.role_models)] if self.role_models else []))
             child = self._spawn_responder(tag, argv, env, flags)
             self.watch.add(tag, child, functools.partial(self._spawn_responder, tag, argv, env, flags),
                            run_dir / STOP_FILE, tail=functools.partial(self._tail, tag),
@@ -838,7 +898,82 @@ class Session:
                      f"Its last lines ({self.responders[tag][1]}):\n{tail}")
         return late
 
+    def game_args(self) -> tuple[str, ...]:
+        """The game's command line: with --continue-save, the game's own "load the last save"."""
+        return GAME_ARGS + ((CONTINUE_ARG,) if self.continue_save is not None else ())
+
+    def continue_target(self) -> Path | None:
+        """The save --continue-save NAME names, or None for the game's own last save (no name)
+        and when the flag is off. LaunchRefused when it cannot work: no such save, or no name
+        and no ``continue_game.json`` for the game to read."""
+        if self.continue_save is None:
+            return None
+        if not self.continue_save:
+            if not (self.user_dir / CONTINUE_FILE).is_file():
+                raise LaunchRefused(
+                    f"--continue-save: {self.user_dir / CONTINUE_FILE} is missing, so the game has "
+                    "no last save to continue: name the save (--continue-save NAME)")
+            return None
+        try:
+            save = find_save(self.user_dir, self.continue_save)
+        except ValueError as exc:
+            raise LaunchRefused(f"--continue-save: {exc}") from exc
+        if save is None:
+            found = sorted((self.user_dir / "save games").glob("*.hoi4"),
+                           key=lambda p: p.stat().st_mtime, reverse=True)
+            raise LaunchRefused(
+                f"--continue-save: no save {self.continue_save!r} in {self.user_dir / 'save games'}"
+                f" (newest there: {', '.join(p.stem for p in found[:8]) or 'none'})")
+        return save
+
+    def point_continue(self) -> None:
+        """--continue-save NAME: the game's Continue is pointed at that save before the launch.
+        LaunchRefused when there is no such save (nothing was written, nothing was started)."""
+        save = self.continue_target()
+        if save is None:
+            return
+        self.dir.mkdir(parents=True, exist_ok=True)
+        kept = self.dir / f"{CONTINUE_FILE}.before"
+        kept.unlink(missing_ok=True)               # an earlier session's copy is not this one's
+        write_continue(self.user_dir, save, keep=kept)
+        self._continue_written = True
+        self.out(f"The game will load {save.name} by itself ({CONTINUE_ARG}); the Continue it had "
+                 f"is kept in {self.dir / (CONTINUE_FILE + '.before')}.")
+
+    def restore_continue(self) -> None:
+        """A launch that was refused after --continue-save NAME repointed the game's Continue:
+        the file that was there is put back, so the person's Continue button loads their save."""
+        kept, was = self.dir / f"{CONTINUE_FILE}.before", getattr(self, "_continue_written", False)
+        if not was:
+            return
+        target = self.user_dir / CONTINUE_FILE
+        try:
+            if kept.is_file():
+                shutil.copyfile(kept, target)
+            else:
+                target.unlink(missing_ok=True)     # there was none before
+        except OSError as exc:
+            self.out(f"Could not put {target} back ({exc}); the copy is {kept}.")
+        self._continue_written = False
+
+    def how_to_start(self) -> str:
+        """What the person reads about getting into the game. play-ai clicks nothing."""
+        if self.continue_save is not None:
+            what = self.continue_save or "your last save"
+            resume = ("  It opens paused. Unpause it yourself (space)"
+                      + (f', or from a terminal: hoi4-harness clock resume --run "{self.dir}"'
+                         if self.command_dll is not None and self.clock_owner == "harness" else "")
+                      + ".\n")
+            return (f"  The game loads {what} by itself: there is nothing to click. If it stops at "
+                    "the main menu instead, load the save yourself.\n" + resume)
+        if self.me:
+            return (f"  New game: Single Player -> {self.start} -> {self.me}.   A saved game: Continue "
+                    "(or Load).\n")
+        return "  Only LLM countries play: start or load a game as an observer.\n"
+
     def launch(self) -> None:
+        if self.launch_game:
+            self.point_continue()
         if self.launch_game and self.hook_docs:
             self.launch_hooked()
             if self.hook_game_pid:
@@ -849,7 +984,7 @@ class Session:
             # Windows: hoi4.exe and its arguments, as always. The native Linux and macOS build
             # goes through the launch shim, which on Linux lets this session (and nothing else)
             # read the game for the live channel; without the channel nothing is asked for.
-            command = process.launch_command(self.game_dir, GAME_ARGS,
+            command = process.launch_command(self.game_dir, self.game_args(),
                                              tracer_pid=None if self.live_channel else 0)
             game = self.spawn(command, cwd=str(self.game_dir))
             if self.live_channel and command[1:2] == [str(process.SHIM)] and sys.platform == "darwin" \
@@ -877,9 +1012,9 @@ class Session:
         self.out(
             ("\nHearts of Iron IV is starting.\n" if self.launch_game
              else "\n--no-launch: the game was not started; this is what the person would read.\n")
-            + (f"  New game: Single Player -> {self.start} -> {self.me}.   A saved game: Continue (or "
-               "Load).\n"
-               if self.me else "  Only LLM countries play: start or load a game as an observer.\n")
+            + self.how_to_start()
+            + "  The harness never clicks or types into the game or any window: what is not done "
+              "through the game's own commands is yours to do.\n"
             + f"  Chat with {names}: the panel at the lower left of the game, or press Ctrl+Enter.\n"
             + f"  From a terminal: hoi4-harness chat --chat \"{self.chat}\" --to {self.ais[0]} \"...\"\n"
             "  Click the panel's title to switch country. They may write to you first.\n"
@@ -903,7 +1038,7 @@ class Session:
         status = self.dir / f"hook-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
         self.hook_status = status
         argv = docs_hook.helper_argv(docs_hook.helper_python(sys.executable), docs=docs, status=status,
-                                     game_dir=self.game_dir, args=list(GAME_ARGS), src=REPO / "src")
+                                     game_dir=self.game_dir, args=list(self.game_args()), src=REPO / "src")
         helper = self.spawn(argv, cwd=str(REPO / "src"),
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.children.append(helper)
@@ -929,7 +1064,7 @@ class Session:
         from .plat import process
 
         env = dict(os.environ, XDG_DATA_HOME=str(docs))
-        command = process.launch_command(self.game_dir, GAME_ARGS,
+        command = process.launch_command(self.game_dir, self.game_args(),
                                          tracer_pid=None if self.live_channel else 0)
         game = self.spawn(command, cwd=str(self.game_dir), env=env)
         self.hook_game_pid = game.pid if isinstance(getattr(game, "pid", None), int) else None
@@ -1014,7 +1149,8 @@ class Session:
 
         self.out("Asking the AI for its debrief (up to a minute and a half; Ctrl+C skips it)...")
         try:
-            debrief.run(self.dir, factory=self.debrief_factory, model=self.model, out=self.out,
+            debrief.run(self.dir, factory=self.debrief_factory,
+                        model=self.role_models.get("debrief", self.model), out=self.out,
                         cap_s=self.debrief_cap_s or debrief.CAP_S)
         except KeyboardInterrupt:
             self.out("Debrief skipped.")
@@ -1056,6 +1192,7 @@ class Session:
             if self.launch_game:
                 self.wait()
         except LaunchRefused as exc:
+            self.restore_continue()
             self.out(f"Cannot start the game: {exc}")
             code = 1
         except KeyboardInterrupt:

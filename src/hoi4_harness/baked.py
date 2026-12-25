@@ -451,6 +451,14 @@ class Delivery:
         args = (order or {}).get("arguments") or {}
         if name == EVENT_ORDER and isinstance(args.get("events"), dict):
             return self._deliver_events(order, rule)
+        if name == "production_target":
+            # refused before it is queued, not queued and then dropped by the encode (#578)
+            from .production import family_refusal
+
+            refused = family_refusal(args.get("equipment"), self.index)
+            if refused is not None:
+                return self._done(order, Delivered("plan", False, text=f"{name} refused: {refused}"),
+                                  refused)
         if self.queue is not None:
             return self._enqueue(order, rule)
         why = self.why_not_live()

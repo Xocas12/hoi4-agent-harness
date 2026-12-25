@@ -191,7 +191,7 @@ def test_496_not_ready_falls_back_to_the_screen_with_its_date():
     assert out["screen"] == {"view": "state", "id": "206", "save_date": "1943.10.30"}
     battles = sight.look("battles", fallback=lambda view, ident: {"view": view, "save_date": "1943.10.30"})
     assert battles["live"] is False and battles["as_of"] == "save of 1943.10.30"
-    assert "CCombat" in battles["why"]
+    assert "memory route: land battles" in battles["why"] and "memory" not in battles
 
 
 def test_496_every_checklist_area_has_a_route():

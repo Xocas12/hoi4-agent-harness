@@ -83,6 +83,21 @@ factions, neighbours) comes from the start save. The briefing agent ([briefing.m
 is a separate, campaign-mode tool that writes an orientation with a model; `--brief` is a file you
 write.
 
+## Nothing is clicked for you
+
+play-ai never sends a key or a click to the game or to any window, and neither does anything it
+starts ([no-input.md](no-input.md)). It tells you what to pick in the menus. Two options take the
+menus away without input:
+
+- `--continue-save [SAVE]` starts the game with `-continuelastsave`, so it loads a save by
+  itself. `SAVE` is a save in your `save games`, named as the game lists it: play-ai points the
+  game's Continue at it first and keeps the file that was there in the session folder. With no
+  name, the game loads what its own Continue button names. A save that is not there is refused
+  before the AI plans. The game opens paused; unpause it yourself.
+- `hoi4-harness clock state|pause|resume|speed N|save --run <session folder>` works the clock and
+  the autosave of a session whose clock is the harness's (below), through the command DLL. It
+  refuses a clock you own.
+
 ## The game clock
 
 When you play, the clock is yours: you set the speed and you pause, and the harness never does
@@ -124,10 +139,81 @@ paused when a hold begins (the pause at load, a menu) is left paused, so an unat
 has to be started once: `python scripts/cmdpost.py ... clock resume`, or a country's `game_clock`.
 Each country's `timeline.jsonl` has a `clock_hold` row for every begin, apply and end.
 
-While the game is paused the live channel answers "game paused": the mod reads its mailbox on the
-game's hourly tick. So during a paused hold a `look view=now` falls back to the newest save, and
-orders go out when the hold lets the clock run again. `--clock-hold slow` keeps live looks
-working, at the price of about half a game hour per second of thinking.
+**Where a hold lands.** The pause is posted from the place the harness first sees the reason for a
+decision (the log line that wakes a plan job, the question that reaches the decision desk), before
+anything is written or queued, in one message to the DLL. The decision that follows takes that
+hold over; one that nothing takes over within a minute is let go. What that gives, measured in the
+rig on 25 December (speed 5, 1940):
+
+| | rehearsal 9 | now |
+|---|---|---|
+| reason seen to pause acknowledged | not recorded | 63 ms median, 125 ms at the 90th percentile |
+| reason seen to the game saying it stands | 714 ms median, 2.6 s at the 90th percentile | 172 ms median |
+| game hours from a state changing hands to the hold | 10 median, 40 at the 90th percentile (82 holds) | 1 to 2 (4 holds) |
+
+So the clause is in wall time: the pause is acknowledged within 150 ms of the reason being seen
+(90th percentile), and the game stands about 110 ms after that (the game runs a command a few
+frames after it takes it; nothing outside the game shortens that). In game hours that is within
+1 at speeds 1 to 3 (a game hour is 309 ms or more), 1 to 2 at speed 4 (186 ms) and 2 to 6 at speed
+5, which is unpaced (9 to 22 game hours a second, 45 to 110 ms an hour). A session that needs the
+hour at any price runs at speed 3.
+
+Two things are outside that clause, and the rows show both:
+
+- A reason seen while the orders of the decision before are going out (`step: carry`). The game
+  is then running at speed 1 so the mod can take those orders, one an hour. It stays at speed 1
+  until they are in and is paused again without going back to its own speed in between; in
+  rehearsal 9 it ran at full speed there, 413 ms at the median.
+- The hours a live look costs under the hold (a peek: #545).
+
+A pause whose acknowledgement does not come in time (frames stalled for longer than the 5 s the
+clock waits) is not known to have stopped a running game: the game may have been paused by its own
+load. Until the late acknowledgement is in, the hold folder's record says only that a post is
+pending; nobody resumes on it and no new hold begins over it. The process that posted settles it
+on its next hold or sweep: the post paused the game (the record becomes an ordinary one, with the
+speed to put back) or it did not (the record goes, and the game's own pause is left alone).
+
+Every hold row names its hold (`hold: ger-plan`, `ger-desk`), and a hold that could not be taken
+is a row too (`step: refused`, with the reason and the milliseconds it took to fail). The `wake`
+row's `hour` is read before the pause is posted, so it is the trigger's hour and not the hold's.
+`plan_start` and `decided` carry `hour`, the newest hour stamp in `game.log` once the log stands
+still, so the two can be compared: in rehearsal 9 their `date` came from the last tick and
+differed in 122 of 233 cycles while the game had not moved. A `begin` row carries `early`,
+`pre_ms`, `post_ms` and `held_ms` (to just before the post, to its acknowledgement, to the game
+saying it stands). `python scripts/clock_hold_check.py <run>/<tag>/timeline.jsonl <logs>/game.log
+--max-lag 3 --max-post-ms 150 --min-live 0.7` prints all of it for a session and exits 1 when a
+limit is not met.
+
+**Looking while the clock is held (#545).** While the game is paused the live channel answers
+"game paused": the mod reads its mailbox on the game's hourly tick. In rehearsal 9 the clock was
+held 70% of the run (86% of its second half), 31 of the 51 looks made under a hold came back with
+nothing, and the country answered "I don't know". Now a look that a person's question or the
+model itself asks for lets the held game run just long enough to be answered (a *peek*):
+
+- the game runs at speed 3 until the look is in and is paused again, at most 3 s a peek and 8 s
+  of peeks in any 5 minutes for each country. The looks made before a chat turn share one peek,
+  and when that peek runs out the rest of them are answered from the save. A look the model
+  makes itself during the turn (`look view=now`), and the check of a drafted line against the
+  game, open their own, inside the same 8 s;
+- a peek never runs a clock that is not the harness's pause: a person's clock, the game's own
+  pause, a game that runs, a pause made while the peek is open that is not a new decision's.
+  If the command that pauses the game again is not acknowledged, it is tried again every 2 s;
+- measured in the rig (25 December): a chat turn's looks took 0.72 s at the median and let the
+  game run 3 game hours (12 at most); 12 of 16 looks under a hold were live, and the other 4 came
+  after the 8 s were spent. At speed 1 the same looks took 29 s, because the mod takes one mailbox
+  op a game hour; that is why a peek does not run at the slowest speed;
+- a look that cannot be live is never silent. The turn's prompt carries the newest save's answer
+  as `NOT LIVE, from the save of <date>` or, with no save either, `could not be looked at (<why>)`,
+  and the country says which it is: "As of the save of 1 January, yes: Warsaw is under our
+  control. I couldn't check it live just now because the game is paused";
+- the watch list and other background looks never peek: they wait for the clock to run.
+
+A peek is a `clock_hold` row with `step: peek`, and `peek_end` with its seconds. Its game hours
+are why `decided` can carry a later `hour` than `plan_start`: the check script counts them as the
+looks' own. A person's clock is never touched, nor is the game's own pause (at load, in a menu).
+`--clock-hold slow` needs none of this, at the price of about half a game hour per second of
+thinking. Serving a look on a paused game with no game time at all needs the DLL to run the
+mod's effect itself; that is #563.
 
 ## What the AI does not control
 

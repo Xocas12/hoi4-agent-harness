@@ -87,6 +87,28 @@ def log_date(path) -> str | None:
     return f"{y:04d}-{m:02d}-{d:02d}"
 
 
+_LOG_HOUR = re.compile(rb"(?m)^\[[^\]\n]*\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,2})\]")
+
+
+def log_hour(path, tail_bytes: int = 16 * 1024) -> str | None:
+    """The game hour of the newest stamped line in game.log ``path`` ("1939.09.09.19", the
+    game's own stamp), read from the file's end at this moment; None without one (#481: what a
+    clock hold's timeline rows are stamped with, since the tick's date is days behind at speed 5)."""
+    try:
+        with Path(path).open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - tail_bytes))
+            data = handle.read()
+    except (OSError, TypeError, ValueError):
+        return None
+    stamps = _LOG_HOUR.findall(data)
+    if not stamps:
+        return None
+    y, m, d, h = (int(x) for x in stamps[-1])
+    return f"{y:04d}.{m:02d}.{d:02d}.{h:02d}"
+
+
 def _day(date) -> int | None:
     """A game date ("1939-08-16", "1939.8.16.12") as a comparable day number, or None."""
     parts = re.findall(r"\d+", str(date or ""))

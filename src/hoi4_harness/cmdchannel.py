@@ -235,7 +235,12 @@ class Ack:
     """One ``LLMB|v5|dll|ack|`` or ``|refused|`` line. ``posted``: the session took the command.
     ``guard``: the command's own validity check refused it (the engine, not the harness).
     ``skip``: an only-if-paused / only-if-running post found the other state. ``paused`` and
-    ``speed`` (0 slowest .. 4): the clock just before the post; None when the DLL could not tell."""
+    ``speed`` (0 slowest .. 4): the clock just before the post; None when the DLL could not tell.
+    ``check`` (#542): how the validity check was asked, ``wrapper`` (the engine's own, class tests
+    on: a handle of the wrong class is refused) or ``raw`` (the slot itself: only a handle that
+    resolves to nothing is); empty from a DLL built before it said. ``lax``: the engine's
+    class-test byte read after the check, 1 at rest (on the raw path, off the main thread, it
+    can catch the engine's own window and read 0); None when the DLL did not say."""
     seq: int
     posted: bool = False
     guard: bool = False
@@ -244,6 +249,8 @@ class Ack:
     paused: bool | None = None
     speed: int | None = None
     line: str = ""
+    check: str = ""
+    lax: int | None = None
 
 
 def parse_ack(line: str) -> Ack | None:
@@ -265,10 +272,17 @@ def parse_ack(line: str) -> Ack | None:
         except (KeyError, ValueError):
             return None
 
-    paused, speed = num("paused"), num("speed")
+    paused, speed, lax = num("paused"), num("speed"), num("lax")
+    check = kv.get("check", "")
     return Ack(seq, posted=num("posted") == 1, guard=num("guard") == 1, skip=num("skip") == 1,
                paused=None if paused is None or paused < 0 else bool(paused),
-               speed=None if speed is None or speed < 0 else speed, line=line.strip())
+               speed=None if speed is None or speed < 0 else speed, line=line.strip(),
+               check=check if check in VALIDATION_PATHS else "",
+               lax=None if lax is None or lax < 0 else lax)
+
+
+#: How the DLL asks a command whether it is valid (#542).
+VALIDATION_PATHS = ("wrapper", "raw")
 
 
 #: Ack lines and parsed acks kept: a responder lives for a whole campaign.
@@ -307,10 +321,25 @@ def recipe_version(transport) -> int:
     return int(ask()) if callable(ask) else 2
 
 
+def validation(transport) -> str:
+    """What the DLL behind ``transport`` was built with (#542): ``wrapper`` when it logged that
+    the engine's own validity wrapper is compiled in, else ``raw`` (a DLL built before #542, one
+    for an image where the wrapper was not found, or a transport that says nothing). ``wrapper``
+    here is necessary, not sufficient: the DLL takes the wrapper only on the engine's main
+    thread, decided per post. What tells that a wrong-class handle is refused is an ack with
+    ``check == "wrapper"``, which a state read gives without posting
+    (:meth:`CommandChannel.class_tests_on`). The raw check refuses only a handle that resolves
+    to nothing, and a wrong-class handle can crash the game inside it (#537)."""
+    ask = getattr(transport, "validation", None)
+    got = ask() if callable(ask) else "raw"
+    return got if got in VALIDATION_PATHS else "raw"
+
+
 class Transport(Protocol):
     def inject(self, dll: Path) -> None: ...
     def signatures_matched(self) -> bool | None: ...   # None: not known yet (no log line)
     # optional: recipe_version() -> int, the newest recipe the injected DLL takes (2 when absent)
+    # optional: validation() -> "wrapper" | "raw", how the DLL asks the validity check (#542)
     def send(self, message: bytes) -> None: ...
     def acks(self) -> list[str]: ...                    # new 'LLMB|v5|dll|ack|' / '|refused|' lines
 
@@ -344,6 +373,8 @@ class CommandChannel:
     #: The session's rate limit and journal (multi_llm.CommandGate, #576): set by Link for the
     #: responder's country. None: no limit (a probe, a test).
     gate: object = field(default=None, repr=False, compare=False)
+    #: Sequence numbers whose ack did not come within the wait and is still wanted (``late``).
+    _late: set[int] = field(default_factory=set)
 
     def adopt(self) -> None:
         """The DLL is already in this game (another process loaded it): post without injecting."""
@@ -404,14 +435,16 @@ class CommandChannel:
                     self._seen[ack.seq] = ack
             del self._acks[:-ACKS_KEPT]
             for seq in list(self._seen)[:-ACKS_KEPT]:      # other processes' acks, never asked for
-                del self._seen[seq]
+                if seq not in self._late:
+                    del self._seen[seq]
         return fresh
 
     def post_wait(self, recipe: Recipe, timeout: float = 5.0, *, sleep=time.sleep,
-                  clock=time.monotonic) -> Ack | None:
+                  clock=time.monotonic, lost: list | None = None) -> Ack | None:
         """Post one command and wait for its own ack line. None when none came within ``timeout``
         (the game is in a menu or on a loading screen: the DLL drains its queue only while frames
-        are drawn). Raises NotReady as ``post`` does."""
+        are drawn). Raises NotReady as ``post`` does. ``lost``: a list that gets the sequence
+        number of a command whose ack did not come; ``late(seq)`` has the ack once it is in."""
         seq = self.post(recipe)
         deadline = clock() + timeout
         while True:
@@ -420,12 +453,39 @@ class CommandChannel:
             if ack is not None:
                 return ack
             if clock() >= deadline:
+                if lost is not None:
+                    with self._lock:
+                        self._late.add(seq)
+                    lost.append(seq)
                 return None
             sleep(0.005)
+
+    def late(self, seq: int) -> Ack | None:
+        """The ack of a command ``post_wait`` gave up on, once the DLL has logged it. The DLL
+        takes its messages in order: a later command acknowledged while this one is not means
+        this one was never taken."""
+        self.deliver()
+        with self._lock:
+            ack = self._seen.pop(seq, None)
+            if ack is not None:
+                self._late.discard(seq)
+        return ack
+
+    def forget(self, seq: int) -> None:
+        with self._lock:
+            self._late.discard(seq)
+            self._seen.pop(seq, None)
 
     def state(self, timeout: float = 5.0, **kw) -> Ack | None:
         """The clock as the DLL reads it now (``paused``, ``speed``); nothing is posted."""
         return self.post_wait(STATE, timeout, **kw)
+
+    def class_tests_on(self, timeout: float = 5.0, **kw) -> bool:
+        """Whether a post made now is validated through the engine's wrapper, so a handle of the
+        wrong class is refused (#542): the DLL's own answer to a state read, which posts nothing.
+        False for a DLL that does not say, one on the raw path, and no answer."""
+        ack = self.state(timeout, **kw)
+        return bool(ack) and ack.check == "wrapper"
 
 
 # --- the live Windows transport (CreateRemoteThread + named pipe + the DLL log) -------------------
@@ -445,24 +505,24 @@ class DllLog:
         self.pid = pid
         self.start = self.path.stat().st_size if self.path.exists() else 0
         self.pos = self.start
+        # The verdict lines read so far. The log grows by a line per command (263 KB over
+        # rehearsal 9) and both answers below are asked before every post: only what was
+        # appended since the last call is read (#481).
+        self._scan_lock = threading.Lock()
+        self._scan_from: int | None = None
+        self._scanned = self.start
+        self._verdict: bool | None = None
+        self._v3 = False
 
     def _mine(self, line: str) -> bool:
         return self.pid is None or (line.endswith(f"llmb-cmd-{self.pid}")
                                     or line.endswith(f"(pid {self.pid})"))
 
-    def signatures_matched(self) -> bool | None:
-        """True once the DLL wrote its ready line, False if it refused (another image), None before
-        it said anything. A second copy standing down ("already loaded") is a refusal on its own,
-        and changes nothing after the first copy's ready line: that copy is still there (#481,
-        two responders attaching to one game)."""
-        if not self.path.exists():
-            return None
-        with open(self.path, "rb") as fh:
-            fh.seek(self.start)
-            text = fh.read().decode("utf-8", errors="replace")
-        verdict = None
-        for line in text.splitlines():
+    def _judge(self, lines, verdict: bool | None, v3: bool) -> tuple[bool | None, bool]:
+        want = "llmb_cmd recipe v3" + (f" (pid {self.pid})" if self.pid is not None else "")
+        for line in lines:
             line = line.strip()
+            v3 = v3 or want in line
             if not self._mine(line):
                 continue
             if "already loaded" in line:
@@ -471,17 +531,52 @@ class DllLog:
                 verdict = False
             elif "ready: signatures matched" in line:
                 verdict = True
-        return verdict
+        return verdict, v3
+
+    def _scan(self) -> tuple[bool | None, bool]:
+        """``(verdict, v3)`` over the log from ``start``: the complete lines are judged once and
+        kept, a half-written last line is judged again on every call."""
+        with self._scan_lock:
+            if self._scan_from != self.start:               # first call, or ``start`` was moved
+                self._scan_from, self._scanned = self.start, self.start
+                self._verdict, self._v3 = None, False
+            try:
+                with open(self.path, "rb") as fh:
+                    if fh.seek(0, 2) < self._scanned:       # a shorter file: another log
+                        self._scanned, self._verdict, self._v3 = self.start, None, False
+                    fh.seek(self._scanned)
+                    chunk = fh.read()
+            except OSError:
+                return None, False
+            end = chunk.rfind(b"\n") + 1
+            self._scanned += end
+            self._verdict, self._v3 = self._judge(
+                chunk[:end].decode("utf-8", errors="replace").splitlines(), self._verdict, self._v3)
+            return self._judge(chunk[end:].decode("utf-8", errors="replace").splitlines(),
+                               self._verdict, self._v3)
+
+    def signatures_matched(self) -> bool | None:
+        """True once the DLL wrote its ready line, False if it refused (another image), None before
+        it said anything. A second copy standing down ("already loaded") is a refusal on its own,
+        and changes nothing after the first copy's ready line: that copy is still there (#481,
+        two responders attaching to one game)."""
+        return self._scan()[0]
 
     def recipe_version(self) -> int:
         """3 when this game's DLL logged ``llmb_cmd recipe v3 (pid N)``, else 2."""
+        return 3 if self._scan()[1] else 2
+
+    def validation(self) -> str:
+        """``wrapper`` when this game's DLL logged ``llmb_cmd validation wrapper (pid N)`` (the
+        wrapper is compiled in; whether a post takes it is in each ack), else ``raw`` (it said
+        raw, or it is a build from before #542 and said nothing)."""
         if not self.path.exists():
-            return 2
+            return "raw"
         with open(self.path, "rb") as fh:
             fh.seek(self.start)
             text = fh.read().decode("utf-8", errors="replace")
-        want = "llmb_cmd recipe v3" + (f" (pid {self.pid})" if self.pid is not None else "")
-        return 3 if any(want in line for line in text.splitlines()) else 2
+        want = "llmb_cmd validation wrapper" + (f" (pid {self.pid})" if self.pid is not None else "")
+        return "wrapper" if any(want in line for line in text.splitlines()) else "raw"
 
     def acks(self) -> list[str]:
         """New complete ``|dll|ack|`` and ``|dll|refused|`` lines since the last call."""
@@ -565,6 +660,9 @@ class WindowsTransport:
 
     def recipe_version(self) -> int:
         return self._log.recipe_version()
+
+    def validation(self) -> str:
+        return self._log.validation()
 
     def send(self, message: bytes) -> None:
         """One message, the pipe opened and closed around it: the DLL's pipe serves one client at a

@@ -1,5 +1,4 @@
 import json
-import sys
 
 import pytest
 
@@ -124,7 +123,14 @@ def test_a_dry_run_loads_without_asking_for_a_screen(tmp_path):
 
 
 @pytest.mark.parametrize("probe", [screen_size, mouse_position])
-def test_screen_probes_name_the_missing_extra(monkeypatch, probe):
-    monkeypatch.setitem(sys.modules, "pyautogui", None)
-    with pytest.raises(RuntimeError, match=r"hoi4-agent-harness\[input\]"):
+def test_screen_probes_read_the_machine_and_say_so_where_they_cannot(monkeypatch, probe):
+    """#568: no input library behind them; they read the pointer and the display (Windows)."""
+    from hoi4_harness.adapters import window
+
+    monkeypatch.setattr(window, "desktop_size", lambda: None)
+    monkeypatch.setattr(window, "pointer_position", lambda: None)
+    with pytest.raises(RuntimeError, match="only be read on Windows"):
         probe()
+    monkeypatch.setattr(window, "desktop_size", lambda: (1920, 1080))
+    monkeypatch.setattr(window, "pointer_position", lambda: (7, 9))
+    assert probe() in ((1920, 1080), (7, 9))

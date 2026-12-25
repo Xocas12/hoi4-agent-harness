@@ -1,0 +1,6 @@
+GER_succession_category = {
+	allowed = { tag = GER }
+}
+FIN_winter_category = {
+	allowed = { tag = FIN }
+}

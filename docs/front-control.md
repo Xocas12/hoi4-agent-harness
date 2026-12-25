@@ -1,5 +1,10 @@
 # Front control: how far an LLM can micromanage a front
 
+> **Since #568 nothing here can act on a real game.** An agent does not click
+> ([no-input.md](no-input.md)): the code that sent keys and clicks was deleted, and the hotkey
+> and click adapters this page describes run against the fake game and in a dry run only. What
+> follows is kept as the record of how they worked and of what was measured live before.
+
 Three levels, from the most direct to the most hands-off. Which one a run gets depends on whose seat the LLM is in.
 
 ## 1. The mouse, in the LLM's own seat (campaign mode)
