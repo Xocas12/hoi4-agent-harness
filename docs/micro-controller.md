@@ -17,7 +17,7 @@ class (`boosted.py`, see "The ML model class" below).
 | piece | file | what it does |
 |---|---|---|
 | Interface | `interface.py` | `Intent` (front, sector, posture, concentration) and `Observation` (sectors with forces in contact, tired and unsupplied divisions, front movement, the orders standing) go in; `MicroOrder`s (`push`/`attack`/`probe`/`hold`/`reserve` on a state) come out and become `set_front_order` calls (`orders_to_calls`). `build_observation` reads a `world.Picture` and the front history. |
-| Baseline | `baseline.py` | `RuleController`: the LLM's intent decides the main sector; with none, push or attack the weakest enemy sector by force ratio; hold everywhere else on that front; rotate sectors with 25% or more of their divisions low on organisation by putting a reserve order on the rear state. A front the LLM stood down gets no offensive of the controller's own. Orders that already stand are not repeated. |
+| Baseline | `baseline.py` | `RuleController`: the LLM's intent decides the main sector; with none, push on a sector whose capture would cut off enemy divisions when its effective ratio is 0.9 or better, else push or attack the weakest enemy sector by effective ratio (force ratio times the attack multiplier for terrain, river crossings, forts and stacking, `docs/front-odds.md`); besides the main effort, up to 2 sectors per front attack where the effective ratio is already 2:1 or better (secondary attacks), and an enemy state with no defender seen is attacked outright; hold everywhere else on that front; rotate sectors with 25% or more of their divisions low on organisation by putting a reserve order on the rear state. A front the LLM stood down gets no offensive of the controller's own. Orders that already stand are not repeated. |
 | Features | `features.py` | One nine-number sector vector shared by the live controller, the dataset and the learner. |
 | Data capture | `dataset.py` | Rows of (features, action, outcome over the next N days) from run directories. |
 | Learner | `learn.py` | `LinearBandit`: one ridge model per order predicting the outcome; the policy takes the best predicted order among those with at least 5 logged examples, else the baseline's. `LearnedController` is the rule controller with its main-effort order chosen by the model. |
@@ -43,11 +43,35 @@ is woken, the supervisor reads the newest save's picture, takes the front orders
 controller order the rest through the same `set_front_order` the LLM uses (so it ends up as the same
 state flags in the mod, see `docs/front-control.md`). The LLM's own orders are never overwritten, and a
 controller that raises costs only its own turn's orders. It needs `observe_world` and a text save
-(the observation comes from saves, which the game writes monthly), so it cannot react inside a month.
+(the observation comes from saves: monthly unless `campaign_save_days` asks for more), so it cannot react
+inside the save interval.
 It has not been run against the real game; see "Live check" in the PR.
 
 Every order it gives is appended to `micro_decisions.jsonl` in the run directory with the sector's
 features. That file is the data the learner wants.
+
+### Under game_ai: `"assist"`, not `"rule"` (#304)
+
+Live 12-15 (Republican Spain, vanilla, normal difficulty) the rule controller ended below the game's
+AI alone in every run it was on, and worst with no model above it. A `hold` front order is
+`execute_order = no manual_attack = no` at priority 300 (`front_orders.py`), above the AI's own front
+plans: the rule's "hold elsewhere" switched the attack off along most of the line, and its `reserve`
+rotations pulled divisions out of it. `python -m hoi4_harness.micro outcomes <run dirs>` groups the
+orders by the rule behind them and scores each on its sector over the next 30 days; on those runs:
+
+| rule | orders | mean sector reward | better | worse |
+|---|---|---|---|---|
+| hold elsewhere | 96 | +0.27 | 18 | 24 |
+| rotate (reserve) | 8 | -0.09 | 0 | 3 |
+| secondary attack (2:1+) | 58 | +0.50 | 13 | 12 |
+| push, weakest sector | 24 | +0.53 | 5 | 3 |
+
+`"micro_controller": "assist"` (`micro/assist.py`) keeps the attacks and drops the rest: the main
+effort only at odds worth attacking (`frontodds.ATTACK`), secondary attacks at 2:1, a state with
+nobody seen in it only on a picture at most `FRESH_DAYS` old, never `hold` or `reserve` of its own,
+and `clear` on a sector it ordered before and no longer has a reason for, so the AI's plan takes the
+stretch back. The model's own orders are its intent and are never cleared. A fresh picture needs
+saves more often than monthly: `campaign_save_days` (the bench profile sets 7).
 
 ## Exploration: data a different policy can be scored on
 
@@ -289,3 +313,22 @@ Not run. On a campaign profile with `observe_world: true`, `micro_controller: "r
 record per sector per turn with `propensity` 0.9 or 0.025, that `front_history.json` snapshots carry
 `gained_by_state`, and that `python -m hoi4_harness.micro extract <run> --horizon 30` gives rows with
 `reward_kind: sector` for decisions at least a month old.
+
+## Air and navy support (`micro_support`)
+
+`"micro_support": true` in the profile runs `micro/support.py` each turn after the ground controller
+(or on its own). It gives the orders the LLM could give itself, and clears only its own
+(`support_orders.json` in the run folder):
+
+| What | Rule | Order |
+|---|---|---|
+| Air | Each land strategic region on the front scores its divisions in contact (both sides), doubled where the sector's order attacks; x1.5 where the air is the enemy's or nobody's, x0.5 where it is already ours (airsup.py's estimate). Best 2 regions, only with own fighters. | `set_region_order air_superiority` |
+| Sea | A sea region with own or faction ports and enemy coast on its shores: ports (to 6) plus half the enemy coast provinces (to 12). Best 2, only with ships. | `set_region_order dominate` |
+| Convoys | With submarines and a war: the enemy holding most states. | `steer_navy raiding <tag> more` |
+
+A region keeps its order while it ranks within one place of the cut, so orders do not flap. On the
+April 1939 CHI save it sends the fighters to the Yangtze River Region (Japanese air superiority, the
+heaviest front) and Northern China; China has no ships, so no sea order.
+
+Not done: naval invasions, carrier strike and close air support are left to the game's AI; the
+planner weighs a region, it does not size a wing or a task force to it.

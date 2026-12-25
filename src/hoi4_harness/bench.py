@@ -17,10 +17,18 @@ better or worse than the game's AI left alone. This answers that, one scenario a
 Results go to ``<runs>/results.jsonl``; :func:`report` puts the arms side by side per scenario.
 One run per arm is an anecdote: the game varies between runs, so ``--repeats`` exists, and the
 report shows the spread.
+
+Rounds (improving from each run): a round is one ``bench`` call, usually one model run (and an AI
+run until the AI arm has three). After each model run the bench writes ``review-checks.md``
+(runcheck.py: refusals, order flips, standing economy checks, unspent manpower, micro rules that
+hurt, the run against the AI's mean). Its findings are fixed in the harness before the next round;
+a new round's runs take the next free repeat numbers, and each result row records the commit it
+ran on, so the report never mixes code without saying so.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -33,6 +41,33 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 ARMS = ("ai", "model")
+#: The base profile's key for extra arms: ``{"bench_arms": {"model-nosupport": {"micro_support":
+#: false}}}`` plays an arm named ``model-nosupport`` as the model arm with those keys changed, so one
+#: layer at a time can be measured against the same base (#304).
+ARMS_KEY = "bench_arms"
+#: Arms the bench knows without a profile entry (a profile's ``bench_arms`` of the same name wins).
+#: ``sovereign`` is #307: human_ai off, the model runs the country by hand (focus and research by
+#: click, production, construction and laws by console), the game's AI runs only the armies, each
+#: handed a front by the harness itself (auto_fronts.py). The contested-production and micro
+#: layers are for a country the game's AI runs, so they are off here.
+BUILTIN_ARMS: dict[str, dict] = {
+    "sovereign": {
+        "control": "sovereign",
+        "guidance": "sovereign+strategy",
+        "headless_reader": "log+save",
+        "army_ui": True,
+        "campaign_input": "mouse",
+        "unit_orders": True,
+        "sovereign_auto_fronts": True,
+        "campaign_contested_production": False,
+        "micro_controller": "off",
+        "micro_support": False,
+    },
+}
+#: The protected copies of the scenarios' start saves, under the runs folder. Live 12-15 each run's
+#: opening recovery save had the same date-stamped name as the scenario's save and wrote over it,
+#: so the second run on did not start where the first did.
+STARTS = "bench_starts"
 
 
 @dataclass
@@ -42,6 +77,12 @@ class Scenario:
     country: str
     months: int
     note: str = ""
+    #: The campaign's objective for this scenario, in the model's brief. Empty: the profile's
+    #: (live 12-15 a civil-war scenario ran under "Conquer the world", and the model spread its
+    #: attacks over five sectors).
+    goal: str = ""
+    #: Profile keys this scenario changes for every arm (``guidance`` that fits the goal, say).
+    profile: dict | None = None
 
 
 def load_scenarios(path: Path) -> list[Scenario]:
@@ -82,15 +123,44 @@ def score(path: Path, tag: str) -> dict:
         "civ": factories.get("civ", 0), "mil": factories.get("mil", 0),
         "capitulated": bool(getattr(own, "capitulated", False)),
         "enemies": len(world.enemies),
+        # states the enemies at war hold: 0 with enemies before means every war was won
+        "enemy_states": sum(1 for st in world.states.values()
+                            if (st.controller or st.owner) in set(world.enemies)),
         "manpower": ((getattr(full, "economy", None) or {}).get("manpower") or {}).get("available")
         if full is not None else None,
     }
 
 
-def prepare(scn: Scenario, save_dir: Path, clock: Callable[[], float] = time.time) -> Path:
+def _digest(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def pristine(scn: Scenario, save_dir: Path, runs_root: Path, log: Callable[[str], None] = print) -> Path:
+    """The scenario's start save as it was on the bench's first use: copied once under
+    ``<runs>/bench_starts/<key>/``, and every run starts from that copy. A save in the save folder that
+    no longer matches it (written over by a run) is reported, not used."""
+    source = save_path(scn, save_dir)
+    # the save's own name is kept: its date is what a binary start save is dated by
+    keep = Path(runs_root) / STARTS / scn.key / source.name
+    if not keep.exists():
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, keep)
+        log(f"bench {scn.key}: start save kept as {keep}")
+    elif source.exists() and _digest(source) != _digest(keep):
+        log(f"bench {scn.key}: {source.name} in the save folder has changed since the bench kept "
+            f"it (a run's save of the same date wrote over it); every run starts from {keep}")
+    return keep
+
+
+def prepare(scn: Scenario, save_dir: Path, clock: Callable[[], float] = time.time,
+            source: Path | None = None) -> Path:
     """Copy the scenario's save to ``BENCH_<key>.hoi4`` with a fresh mtime: the newest file, so
     the top of the Load list."""
-    source = save_path(scn, save_dir)
+    source = source or save_path(scn, save_dir)
     target = Path(save_dir) / f"BENCH_{scn.key}.hoi4"
     shutil.copyfile(source, target)
     now = clock()
@@ -98,13 +168,34 @@ def prepare(scn: Scenario, save_dir: Path, clock: Callable[[], float] = time.tim
     return target
 
 
+def config_keys(base: dict) -> dict:
+    """The base profile without the bench's own keys, for a ``HarnessConfig``."""
+    return {k: v for k, v in base.items() if k != ARMS_KEY}
+
+
+def arm_names(base: dict) -> tuple[str, ...]:
+    return ARMS + tuple(sorted({*BUILTIN_ARMS, *(base.get(ARMS_KEY) or {})}))
+
+
 def profile_for(base: dict, scn: Scenario, arm: str, start_date: str) -> dict:
-    out = dict(base)
+    out = config_keys(base)
     out.update({"campaign": True, "country": scn.country.upper(), "start_date": start_date,
                 "campaign_until": add_months(start_date, scn.months),
                 "campaign_save_months": 1})
+    if scn.goal:
+        out["objective"] = scn.goal
+    out.update(scn.profile or {})
+    extra = (base.get(ARMS_KEY) or {}).get(arm) or BUILTIN_ARMS.get(arm)
+    if extra:
+        out.update(extra)
+    elif arm not in ARMS:
+        raise ValueError(f"arm {arm!r} is neither ai, model, a built-in arm "
+                         f"({', '.join(BUILTIN_ARMS)}) nor in the profile's {ARMS_KEY}")
     if arm == "ai":
+        # the game's AI alone: no model, and no controller or support orders under it either
         out["planner_enabled"] = False
+        out["micro_controller"] = "off"
+        out["micro_support"] = False
         out["campaign_briefing"] = False
         out["campaign_rebrief"] = []
     return out
@@ -157,7 +248,7 @@ def run_one(scn: Scenario, arm: str, rep: int, *, base: dict, save_dir: Path, ga
             scorer: Callable[[Path, str], dict] = score, log: Callable[[str], None] = print) -> dict:
     """One scenario, one arm, one repeat. Returns the result row (also appended to results)."""
     run = run or (lambda cmd: subprocess.call(cmd))
-    source = save_path(scn, save_dir)
+    source = pristine(scn, save_dir, runs_root, log)
     try:
         start = scorer(source, scn.country)
     except ValueError as exc:
@@ -171,7 +262,7 @@ def run_one(scn: Scenario, arm: str, rep: int, *, base: dict, save_dir: Path, ga
     run_dir.mkdir(parents=True, exist_ok=True)
     profile = run_dir / "profile.json"
     profile.write_text(json.dumps(profile_for(base, scn, arm, start["date"]), indent=2), encoding="utf-8")
-    prepared = prepare(scn, save_dir)
+    prepared = prepare(scn, save_dir, source=source)
     log(f"bench {scn.key} {arm} #{rep}: loading {prepared.name} ({start['date']}, "
         f"{scn.months} months)")
     load_game(prepared)
@@ -183,9 +274,11 @@ def run_one(scn: Scenario, arm: str, rep: int, *, base: dict, save_dir: Path, ga
         start = scorer(first, scn.country) if first is not None else None
     row = {"key": scn.key, "arm": arm, "rep": rep, "country": scn.country, "returncode": code,
            "start": start, "end": end, "end_save": end_save.name if end_save else None,
-           "at": time.strftime("%Y-%m-%d %H:%M")}
+           "at": time.strftime("%Y-%m-%d %H:%M"), "commit": commit()}
     with open(Path(runs_root) / "results.jsonl", "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
+    if arm != "ai":
+        write_checks(run_dir, runs_root, log)
     log(f"bench {scn.key} {arm} #{rep}: done (exit {code}); end "
         + (json.dumps({k: end[k] for k in ('date', 'controlled_states', 'divisions', 'capitulated')})
            if end else "UNSCORED: no save from the run"))
@@ -205,9 +298,10 @@ def report(rows: list[dict]) -> str:
             by.setdefault((r["key"], r["arm"]), []).append(r)
     for key in sorted({k for k, _ in by}):
         out.append(f"## {key}")
-        out.append("| arm | runs | " + " | ".join(f"d {m}" for m in METRICS) + " | capitulated |")
-        out.append("|---|---|" + "---|" * len(METRICS) + "---|")
-        for arm in ARMS:
+        out.append("| arm | runs | " + " | ".join(f"d {m}" for m in METRICS) + " | capitulated | wars won |")
+        out.append("|---|---|" + "---|" * len(METRICS) + "---|---|")
+        present = sorted({a for k, a in by if k == key}, key=lambda a: (a not in ARMS, a))
+        for arm in present:
             got = by.get((key, arm), [])
             if not got:
                 continue
@@ -218,9 +312,18 @@ def report(rows: list[dict]) -> str:
                 spread = f" [{min(deltas):+d}..{max(deltas):+d}]" if len(deltas) > 1 else ""
                 cells.append(f"{mean:+.1f}{spread}")
             cap = sum(1 for r in got if r["end"]["capitulated"])
-            out.append(f"| {arm} | {len(got)} | " + " | ".join(cells) + f" | {cap}/{len(got)} |")
+            won = sum(1 for r in got if won_wars(r))
+            out.append(f"| {arm} | {len(got)} | " + " | ".join(cells)
+                       + f" | {cap}/{len(got)} | {won}/{len(got)} |")
         out.append("")
     return "\n".join(out) if out else "No scored runs yet."
+
+
+def won_wars(row: dict) -> bool:
+    """At war at the start, at peace and standing at the end: every enemy beaten (or a white peace,
+    which a civil war or a capitulation-only war does not have)."""
+    start, end = row.get("start") or {}, row.get("end") or {}
+    return bool(start.get("enemies")) and not end.get("enemies") and not end.get("capitulated")
 
 
 def read_results(runs_root: Path) -> list[dict]:
@@ -232,3 +335,39 @@ def read_results(runs_root: Path) -> list[dict]:
 
 def as_dict(scn: Scenario) -> dict:
     return asdict(scn)
+
+
+def commit() -> str | None:
+    """The harness's git commit: rounds of the bench run on different code, and a result is
+    compared only with the code it ran on."""
+    try:
+        out = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--short",
+                              "HEAD"], capture_output=True, text=True, timeout=10)
+        return out.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def next_rep(runs_root: Path, key: str, arm: str) -> int:
+    """The first repeat number with no run folder: a later round of the bench adds runs instead of
+    writing into the first round's folders."""
+    n = 1
+    while (Path(runs_root) / f"{key}-{arm}-{n}").exists():
+        n += 1
+    return n
+
+
+def write_checks(run_dir: Path, runs_root: Path, log: Callable[[str], None] = print) -> Path | None:
+    """runcheck.py on a finished run, against the bench's results so far: ``review-checks.md``."""
+    from . import runcheck as RC
+
+    try:
+        found = RC.check_run(run_dir, read_results(runs_root))
+        path = Path(run_dir) / "review-checks.md"
+        path.write_text(RC.render(run_dir, found), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - the checks are a report; a failure costs only it
+        log(f"bench: checks of {Path(run_dir).name} failed: {type(exc).__name__}: {exc}")
+        return None
+    log(f"bench: {len(found)} finding(s) in {path}")
+    return path
+

@@ -212,6 +212,9 @@ class FullCountry:
     supply: dict = field(default_factory=dict)
     mios: list[str] = field(default_factory=list)
     commanders: list[dict] = field(default_factory=list)
+    #: Aces of the country's air force (own only; read_aces) and its railway guns (read_railway_guns).
+    aces: dict = field(default_factory=dict)
+    railway_guns: list[dict] = field(default_factory=list)
 
 
 def read_politics(block: dict, chars: Characters | None) -> tuple[dict, dict]:
@@ -511,6 +514,61 @@ def read_equipment(block: dict, names: dict[str, str]) -> tuple[dict[str, int], 
     return _by_amount(stock), _by_amount(held)
 
 
+def read_trains(stockpile: dict[str, int]) -> dict[str, int]:
+    """Trains in stock by type: the stockpile entries of the 1.20 ``train_equipment`` archetype
+    (train_equipment_1..3 in common/units/equipment; railway guns are equipment of their own)."""
+    return {name: n for name, n in stockpile.items() if name.lower().startswith("train_equipment")}
+
+
+#: ``ace.modifier`` is ``<kind>_<grade>`` (fighter_good, support_genius, read on a 1942 save
+#: 12-25); the air screen names the kind of plane and the ace's grade.
+#: ``common/aces/00_aces.txt`` defines three kinds: fighter_*, bomber_* and support_* (support
+#: covers close air support, tactical and naval bombers).
+_ACE_KINDS = {"fighter": "fighter", "bomber": "bomber",
+              "support": "support (close air support, tactical or naval bomber)"}
+
+
+def read_aces(block: dict) -> dict:
+    """``countries.<TAG>.ace``: one block per ace ever, ``alive=no`` for those killed (with the
+    killer's country). The air screen lists the living ones; the dead are counted."""
+    alive, lost = [], 0
+    for ace in sg._as_list(block.get("ace")):
+        if not isinstance(ace, dict):
+            continue
+        if ace.get("alive") == "no":
+            lost += 1
+            continue
+        kind, _, grade = str(ace.get("modifier") or "").partition("_")
+        alive.append({"name": f"{ace.get('name', '')} {ace.get('surname', '')}".strip(),
+                      "callsign": ace.get("callsign"), "kind": _ACE_KINDS.get(kind, kind or "?"),
+                      **({"grade": grade} if grade else {})})
+    return {"alive": alive, "lost": lost} if alive or lost else {}
+
+
+#: ``max_strength`` of each railway gun sub-unit (common/units/railway_gun.txt, 1.20).
+_RAILWAY_GUN_MAX = {"railway_gun": 2000, "super_heavy_railway_gun": 3500}
+
+
+def read_railway_guns(block: dict, layer=None) -> list[dict]:
+    """``countries.<TAG>.units.railway_gun``: each gun's name, province, strength, manpower, the
+    army it is assigned to (``army``, an army id; none: unassigned) and whether it is moving
+    (``path``). Read on a 1.20 save of 1947 (ITA's Cannone da 381/40, 12-25)."""
+    out = []
+    for gun in sg._as_list(_dig(block, "units", "railway_gun")):
+        if not isinstance(gun, dict):
+            continue
+        location = _int(gun.get("location"))
+        out.append({"name": gun.get("name"), "id": sg._ident(gun.get("id")) or None,
+                    "province": location or None,
+                    "state": layer.state_of(location) if layer is not None and location else None,
+                    "strength": round(_num(gun.get("strength")), 1),
+                    "manpower": _int(gun.get("manpower")),
+                    "max_strength": _RAILWAY_GUN_MAX.get(str(gun.get("definition") or "railway_gun")),
+                    "army_id": sg._ident(gun.get("army")) or None,
+                    "moving": bool(_items(gun.get("path")))})
+    return out
+
+
 def read_fleets(block: dict, layer=None) -> list[dict]:
     out = []
     for fleet in sg._as_list(_dig(block, "units", "fleet")):
@@ -613,12 +671,19 @@ def read_country(block: dict, tag: str, *, names: dict[str, str], chars: Charact
     full = FullCountry(tag, politics, ideas, relations, wargoals, read_fleets(block, layer),
                        read_air(air_top, tag, names, base_state), stock, held)
     full.economy = read_economy(block, states_owned)
+    # Research and doctrines of every parsed country: a human sees another's through intel
+    # (INTEL_TO_SHOW_TECH_COUNT / _PREVIOUSLY_RESEARCHED / _CURRENTLY_RESEARCHED, _GRAND_DOCTRINE,
+    # _SUBDOCTRINES; 00_defines.lua:4061-4067), view_research_of gates them (fog.py).
+    full.research = read_research(block)
+    full.doctrines = read_doctrines(doctrine_top, index)
+    # Every parsed country's railway guns: another's are shown only where they stand in a
+    # province its reader sees (view_railway_guns).
+    full.railway_guns = read_railway_guns(block, layer)
     if own:
+        full.aces = read_aces(block)
         full.agency = read_agency(block, chars)
         full.projects = read_projects(block, chars, province_state)
         full.projects["scientists"] = read_scientists(block, chars)
-        full.research = read_research(block)
-        full.doctrines = read_doctrines(doctrine_top, index)
         full.decisions = read_decisions(block)
         full.trade = read_trade(block)
         full.mios = read_mios(block)
@@ -763,12 +828,22 @@ def _band(intel: dict[str, Intel], tag: str, kind: str) -> tuple[str, bool]:
     return band(value, kind), assumed
 
 
-def _shown(intel: dict, tag: str, kind: str, true: int, what: str) -> str:
-    """A foreign number as the game shows it at this branch's intel (intel.py, fair play)."""
-    from . import intel as I
+#: The save date ranges are seeded with (fog.show's seed_date), set by query() per picture.
+_SEED = {"date": ""}
 
-    got = intel.get(tag)
-    return I.shown(int(true), getattr(got, kind, None) if got else None, f"{tag}|{kind}|{what}", kind)
+
+def _shown(intel: dict, tag: str, item: str, true, sub: str = "") -> str:
+    """A foreign number as the game shows it at this intel (fog.show, the per-item defines)."""
+    from . import fog
+
+    return fog.show(f"{item}.{sub}" if sub else item, true, tag, intel.get(tag), _SEED["date"])
+
+
+def _note(intel: dict, tag: str, kind: str) -> str:
+    from . import fog
+
+    value = fog.level(intel.get(tag), kind)
+    return "no reading (???)" if value is None else f"{kind} intel {round(value * 100)}%"
 
 
 def _round5(value: float) -> int:
@@ -796,6 +871,11 @@ def view_diplomacy(full: FullWorld, me: str, tag: str | None, intel, limit: int)
         return {"view": "diplomacy", "tag": tag, "known": False,
                 "note": "not a neighbour, an enemy, a faction partner or the person's country in this save"}
     wars = {other: rel["war"] for other, rel in country.relations.items() if "war" in rel}
+    if tag != me:
+        # Another country's wars: whom and since when are public; casualties and war score of
+        # a war the reader is not in are not (the war screen shows the reader's own wars).
+        wars = {other: (war if other == me else {k: v for k, v in war.items() if k == "since"})
+                if isinstance(war, dict) else war for other, war in wars.items()}
     treaties = {other: {k: v for k, v in rel.items() if k not in ("opinion", "attitude", "war")}
                 for other, rel in country.relations.items()
                 if set(rel) - {"opinion", "attitude", "war"}}
@@ -822,14 +902,17 @@ def view_politics(full: FullWorld, me: str, tag: str | None, intel) -> dict:
     if tag == me:
         return {"view": "politics", "tag": tag, **pol, **ideas,
                 "economy_law": [law for law in ideas["laws"]]}
-    civ, assumed = _band(intel, tag, "civilian")
+    from . import fog
+
     out = {"view": "politics", "tag": tag, "ruling_party": pol.get("ruling_party"),
-           "intel": civ + (" (assumed)" if assumed else "")}
-    if civ == "exact":
-        out.update(parties=pol["parties"], leaders=pol["leaders"], laws=ideas["laws"],
-                   spirits=ideas["spirits"], advisors=ideas["advisors"])
-    elif civ == "estimate":
-        out.update(parties={k: _round5(v) for k, v in pol["parties"].items()}, laws=ideas["laws"])
+           "intel": _note(intel, tag, "civilian")}
+    # Ideas (laws, spirits, advisors) show at any intel: INTEL_TO_SHOW_IDEAS = 0.0
+    # (00_defines.lua:4069); party support is on the diplomacy screen for anyone.
+    got = intel.get(tag)
+    if fog.allowed("ideas", got):
+        parties = {k: fog.show("ideas", v, tag, got, _SEED["date"]) for k, v in pol["parties"].items()}
+        out.update(parties=parties, leaders=pol["leaders"], laws=ideas["laws"], spirits=ideas["spirits"],
+                   advisors=ideas["advisors"])
     return out
 
 
@@ -853,17 +936,20 @@ def view_navy(full: FullWorld, me: str, tag: str | None, intel, limit: int) -> d
     total = sum(ships.values())
     if tag == me:
         return {"view": "navy", "tag": tag, "ships": total, "by_type": ships, "task_forces": fleets[:limit]}
-    level, assumed = _band(intel, tag, "navy")
-    note = level + (" (assumed)" if assumed else "")
-    if level == "exact":
-        return {"view": "navy", "tag": tag, "intel": note, "ships": total, "by_type": ships,
-                "task_forces": [{k: v for k, v in f.items() if k in (
-                    "task_force", "ships", "location", "state", "mission")} for f in fleets[:limit]]}
-    if level == "estimate":
-        return {"view": "navy", "tag": tag, "intel": note,
-                "ships": _shown(intel, tag, "navy", total, "ships"),
-                "by_type": {k: _shown(intel, tag, "navy", v, k) for k, v in ships.items()}}
-    return {"view": "navy", "tag": tag, "intel": note, "ships": "unknown"}
+    from . import fog
+
+    got = intel.get(tag)
+    # Where another country's task forces are and what they do is never in the ledger: only
+    # spotting shows a fleet (fog.NEVER "fleet_positions"); the task_forces view has the spotted.
+    out = {"view": "navy", "tag": tag, "intel": _note(intel, tag, "navy"),
+           "ships": _shown(intel, tag, "ships", total),
+           "task_forces": _shown(intel, tag, "task_forces", len(fleets))}
+    if fog.allowed("ship_types", got):
+        # By name: the own view's order by count would rank another country's ships (a leak).
+        out["by_type"] = {k: _shown(intel, tag, "ship_types", v, k) for k, v in sorted(ships.items())}
+    elif fog.allowed("ship_categories", got) and ships:
+        out["types_seen"] = sorted(ships)
+    return out
 
 
 def view_air(full: FullWorld, me: str, tag: str | None, intel, limit: int) -> dict:
@@ -875,18 +961,24 @@ def view_air(full: FullWorld, me: str, tag: str | None, intel, limit: int) -> di
     by_type = _count_types(wings, "type", "planes")
     total = sum(by_type.values())
     if tag == me:
-        return {"view": "air", "tag": tag, "planes": total, "by_type": by_type, "wings": wings[:limit]}
-    level, assumed = _band(intel, tag, "air")
-    note = level + (" (assumed)" if assumed else "")
-    if level == "exact":
-        return {"view": "air", "tag": tag, "intel": note, "planes": total, "by_type": by_type,
-                "wings": [{k: v for k, v in w.items() if k in ("type", "planes", "state", "mission")}
-                          for w in wings[:limit]]}
-    if level == "estimate":
-        return {"view": "air", "tag": tag, "intel": note,
-                "planes": _shown(intel, tag, "air", total, "planes"),
-                "by_type": {k: _shown(intel, tag, "air", v, k) for k, v in by_type.items()}}
-    return {"view": "air", "tag": tag, "intel": note, "planes": "unknown"}
+        out = {"view": "air", "tag": tag, "planes": total, "by_type": by_type, "wings": wings[:limit]}
+        if country.aces:
+            # The air screen's aces: the living ones by name; another country's are never shown.
+            out["aces"] = {"alive": country.aces.get("alive", [])[:limit],
+                           "lost": country.aces.get("lost", 0)}
+        return out
+    from . import fog
+
+    got = intel.get(tag)
+    # Wing bases and missions are not shown by intel (fog.NEVER "wing_positions").
+    out = {"view": "air", "tag": tag, "intel": _note(intel, tag, "air"),
+           "air_wings": _shown(intel, tag, "air_wings", len(wings))}
+    if fog.allowed("wing_types", got):
+        out["planes_by_type"] = {k: _shown(intel, tag, "wing_types", v, k)
+                                 for k, v in sorted(by_type.items())}
+    elif fog.allowed("wing_classes", got) and by_type:
+        out["types_seen"] = sorted(by_type)
+    return out
 
 
 def view_economy(full: FullWorld, me: str, tag: str | None, intel, production) -> dict:
@@ -900,15 +992,24 @@ def view_economy(full: FullWorld, me: str, tag: str | None, intel, production) -
                 "industrial_organisations": country.mios, "trade_routes": country.trade,
                 "note": "equipment need per template is not in the save, so deficits are read as "
                         "stockpile against what the lines make; resource income is the top bar's"}
-    level, assumed = _band(intel, tag, "army")
-    note = level + (" (assumed)" if assumed else "")
-    if level == "exact":
-        return {"view": "economy", "tag": tag, "intel": note, "stockpile": country.stockpile}
-    if level == "estimate":
-        return {"view": "economy", "tag": tag, "intel": note,
-                "stockpile": {k: _shown(intel, tag, "army", v, k)
-                              for k, v in list(country.stockpile.items())[:6]}}
-    return {"view": "economy", "tag": tag, "intel": note, "stockpile": "unknown"}
+    from . import fog
+
+    got = intel.get(tag)
+    econ = country.economy or {}
+    out = {"view": "economy", "tag": tag, "intel": _note(intel, tag, "army") + ", "
+           + _note(intel, tag, "civilian")}
+    # The ledger's own rows: stockpile (army), manpower, fuel, convoys (civilian).
+    if fog.allowed("stockpile", got):
+        # By name (the reader keeps them by amount: the top six by the true amount would rank them).
+        out["stockpile"] = {k: _shown(intel, tag, "stockpile", v, k)
+                            for k, v in sorted(country.stockpile.items())[:15]}
+    else:
+        out["stockpile"] = fog.show("stockpile", 0, tag, got, _SEED["date"])
+    manpower = (econ.get("manpower") or {}).get("available")
+    out["manpower"] = _shown(intel, tag, "manpower", manpower)
+    out["fuel"] = _shown(intel, tag, "fuel", (econ.get("fuel") or {}).get("stock"))
+    out["convoys"] = _shown(intel, tag, "convoys", econ.get("convoys"))
+    return out
 
 
 def view_intel(full: FullWorld, me: str, intel: dict[str, Intel]) -> dict:
@@ -920,7 +1021,8 @@ def view_intel(full: FullWorld, me: str, intel: dict[str, Intel]) -> dict:
            "networks": full.networks,
            "agency": own.agency if own else {}}
     if not ledger:
-        out["note"] = "no intel line from the mod yet: other countries are unknown until it logs one"
+        out["note"] = ("no intel ledger in the save yet: every number about another country "
+                       "reads ??? until one is read")
     return out
 
 
@@ -934,6 +1036,39 @@ def view_research(full: FullWorld, me: str) -> dict:
     if own is None:
         return {"view": "research", "known": False}
     return {"view": "research", **own.research, "doctrines": own.doctrines, **own.decisions}
+
+
+def view_research_of(full: FullWorld, me: str, tag: str, intel) -> dict:
+    """Another country's research and doctrines as the intel ledger shows them (fog.py rows
+    tech_count 0.5, researched 0.7, researching 0.8 civilian; grand doctrine 0.3 and
+    subdoctrines 0.5 of the matching army/navy/air intel)."""
+    from . import fog
+
+    tag = tag.upper()
+    country = full.countries.get(tag)
+    if country is None or not country.research:
+        return {"view": "research", "tag": tag, "known": False}
+    got = intel.get(tag)
+    research = country.research
+    out: dict = {"view": "research", "tag": tag, "intel": _note(intel, tag, "civilian")}
+    out["technologies_researched"] = fog.show("tech_count", research.get("researched", 0), tag, got,
+                                              _SEED["date"])
+    if fog.allowed("researched", got):
+        out["latest_researched"] = list(research.get("latest") or [])
+    if fog.allowed("researching", got):
+        out["researching"] = [r.get("technology") for r in research.get("researching") or []]
+    doctrines = []
+    for entry in country.doctrines or []:
+        folder = str(entry.get("folder") or "")
+        kind = "navy" if "naval" in folder else "air" if "air" in folder else "army"
+        if not fog.allowed(f"grand_doctrine.{kind}", got):
+            continue
+        row = {"folder": folder, "doctrine": entry.get("doctrine")}
+        if fog.allowed(f"subdoctrines.{kind}", got):
+            row["sub_doctrines"] = [t.get("sub_doctrine") for t in entry.get("tracks") or []]
+        doctrines.append(row)
+    out["doctrines"] = doctrines if doctrines else fog.HIDDEN
+    return out
 
 
 # --- the brief ------------------------------------------------------------------------------------------
@@ -1060,7 +1195,14 @@ def view_supply(world, me: str, pic, layer, limit: int) -> dict:
             rails.append(rail)
     low = sorted((d for d in pic.own if d.supply is not None and d.supply < 70), key=lambda d: d.supply)
     values = [d.supply for d in pic.own if d.supply is not None]
-    return {"view": "supply", "system": getattr(world.full, "supply", {}),
+    own = (getattr(world.full, "countries", None) or {}).get(me)
+    system = dict(getattr(world.full, "supply", {}) or {})
+    # The logistics screen's trains: those in stock by type (another country's are never shown).
+    # How many the network wants is computed by the game and not in the save.
+    trains = read_trains(own.stockpile) if own is not None else {}
+    system["trains_in_stock"] = sum(trains.values())
+    system["trains_by_type"] = trains
+    return {"view": "supply", "system": system,
             "hubs": hubs[:limit], "provinces_with_railway": len(rails),
             "average_railway_level": round(sum(rails) / len(rails), 2) if rails else 0,
             "divisions": {"count": len(values),
@@ -1070,7 +1212,34 @@ def view_supply(world, me: str, pic, layer, limit: int) -> dict:
 
 
 NEW_VIEWS = ("faction", "intel", "projects", "navy", "air", "politics", "economy", "diplomacy",
-             "research", "occupation", "supply", "commanders")
+             "research", "occupation", "supply", "commanders", "railway_guns")
+
+
+def view_railway_guns(full: FullWorld, me: str, tag: str | None, seen: set[int], limit: int,
+                      allies: set[str] | None = None) -> dict:
+    """Railway guns (W9): your own all, with army and strength; another country's only those in
+    a province you see (your land, where your units stand and next to them: world.picture's
+    ``seen``), as the map shows them, with the name and where only."""
+    tag = (tag or me).upper()
+    country = full.countries.get(tag)
+    if tag == me:
+        guns = country.railway_guns if country is not None else []
+        return {"view": "railway_guns", "tag": tag, "count": len(guns), "railway_guns": guns[:limit]}
+    if country is None:
+        return {"view": "railway_guns", "tag": tag, "seen": [],
+                "note": "that country was not read from the save (not a neighbour, enemy or partner)"}
+    if tag in (allies or set()):
+        # A player sees every allied unit on the map (world.picture: faction partners, subjects,
+        # overlord): where each gun stands, not its strength or army.
+        spotted = [{"name": g["name"], "province": g["province"], "state": g["state"]}
+                   for g in country.railway_guns]
+        return {"view": "railway_guns", "tag": tag, "seen": spotted[:limit],
+                "note": "an ally: its railway guns are on your map wherever they stand"}
+    spotted = [{"name": g["name"], "province": g["province"], "state": g["state"]}
+               for g in country.railway_guns if g.get("province") in seen]
+    return {"view": "railway_guns", "tag": tag, "seen": spotted[:limit],
+            "note": "only the railway guns standing where you can see: your land, your units and "
+                    "the provinces next to them"}
 
 
 def query(pic, view: str, ident: str | None, layer=None, limit: int = 60) -> dict | None:
@@ -1083,6 +1252,7 @@ def query(pic, view: str, ident: str | None, layer=None, limit: int = 60) -> dic
         return {"error": "the save's other panels could not be read"
                          + (f" ({world.full_error})" if getattr(world, "full_error", None) else "")}
     me, intel = pic.me, pic.intel
+    _SEED["date"] = getattr(world, "date", None) or getattr(pic, "date", None) or ""
     if view == "faction":
         return view_faction(full, me, ident)
     if view == "intel":
@@ -1100,6 +1270,8 @@ def query(pic, view: str, ident: str | None, layer=None, limit: int = 60) -> dic
     if view == "diplomacy":
         return view_diplomacy(full, me, ident, intel, limit)
     if view == "research":
+        if ident and ident.upper() != me:
+            return view_research_of(full, me, ident, intel)
         return view_research(full, me)
     if view == "commanders":
         own = full.countries.get(me)
@@ -1110,4 +1282,7 @@ def query(pic, view: str, ident: str | None, layer=None, limit: int = 60) -> dic
         return {"view": "commanders", "count": len(found), "by_rank": by_rank, "commanders": found[:limit]}
     if view == "occupation":
         return view_occupation(world, me, layer, limit)
+    if view == "railway_guns":
+        return view_railway_guns(full, me, ident, set(getattr(pic, "seen", ()) or ()), limit,
+                                 set(getattr(pic, "allies", ()) or ()))
     return view_supply(world, me, pic, layer, limit)

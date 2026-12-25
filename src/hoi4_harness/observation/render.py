@@ -86,16 +86,17 @@ def war_lines(wars, intel: dict | None = None, date: str | None = None) -> list[
     """A line per war; with many (a world war: Germany at war with 17 in 1940, most of them a
     British dominion or mandate with no border and no divisions), the far ones share one line."""
     wars = list(wars)
-    # Fair play (#246 item 3): the mod reads every enemy's exact division total; a player sees it
-    # only by army intel (exact from 70%, a range from 5%, unknown below or with no reading).
-    shown: dict[str, str] = {}
-    if intel is not None:
-        from ..intel import shown as by_intel
+    # Fair play (#246 item 3, fog audit F5): the mod reads every enemy's exact division total; a
+    # player sees it only by army intel (fog.py: ARMY_ARMY_COUNT 0.05 / 0.7). ``intel`` is the
+    # ledger by tag (fog.intel_for); without one every count reads unknown, never exact.
+    from ..intel import shown as by_intel
 
-        for w in wars:
-            if w.enemy_divisions is not None:
-                level = (intel.get(w.against) or {}).get("army")
-                shown[w.against] = by_intel(w.enemy_divisions, level, f"{w.against}|army|{date}")
+    intel = intel or {}
+    shown: dict[str, str] = {}
+    for w in wars:
+        if w.enemy_divisions is not None:
+            level = (intel.get(w.against) or {}).get("army")
+            shown[w.against] = by_intel(w.enemy_divisions, level, f"{w.against}|army|{date}")
     # Live 11-29 two of four headline war lines were POL and EST at 100% surrender: gone
     # countries read as live wars. They share one line at the end.
     fallen = [w for w in wars if (w.surrender_progress or 0) >= 0.999]
@@ -128,23 +129,66 @@ def war_lines(wars, intel: dict | None = None, date: str | None = None) -> list[
     return lines + tail
 
 
-def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> str:
+def _read(state: GameState, field: str):
+    """A tooltip number of the state line (parity wave 4d), None when unread or unexpanded."""
+    value = getattr(state, field, None)
+    return None if value is None or not state.known(field) else value
+
+
+def _pp_detail(state: GameState) -> str:
+    """The PP tooltip's daily gain beside the net trend the reader derives from the PP readings."""
+    bits = []
+    growth = _read(state, "pp_growth")
+    if growth is not None:
+        bits.append(f"gain {growth:+.2f}/day")
+    if getattr(state, "pp_per_day", None) is not None:
+        bits.append(f"net {state.pp_per_day:+.1f}/day over {state.pp_trend_days} days, after what "
+                    "the AI spent")
+    return f" ({'; '.join(bits)})" if bits else ""
+
+
+#: The war support tooltip's maluses, and the smallest one shown (half a point).
+WS_MALUSES = (("ws_bombing", "bombing"), ("ws_casualties", "casualties"), ("ws_convoys", "convoys sunk"))
+WS_MALUS_MIN = 0.005
+
+
+def _ws_detail(state: GameState) -> str:
+    """What the war support tooltip takes off for bombing, casualties and sunk convoys. The game
+    keeps them negative (vanilla compares them with < 0); the size is what is shown."""
+    bits = [f"{label} -{abs(value) * 100:.0f}%" for field, label in WS_MALUSES
+            if (value := _read(state, field)) is not None and abs(value) >= WS_MALUS_MIN]
+    return f" (lost to {', '.join(bits)})" if bits else ""
+
+
+def _manpower_detail(state: GameState) -> str:
+    """Manpower in the deployment view and in the field, beside the pool."""
+    bits = []
+    deploying = _read(state, "manpower_deploying")
+    if deploying is not None:
+        bits.append(f"{deploying:,} in training/deployment")
+    field_k = _read(state, "army_manpower_k")
+    if field_k is not None:
+        bits.append(f"{field_k * 1000:,.0f} in the army")
+    return f" ({'; '.join(bits)})" if bits else ""
+
+
+def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
+                front: bool = True) -> str:
     """A complete situation brief.
 
     Fronts are capped at ``max_fronts`` full lines plus one folded line, however
-    many the war has -- see observation/fronts.py.
+    many the war has -- see observation/fronts.py. ``front=False`` leaves out the fronts, the
+    front picture and the front orders (tiers.build_tier_a has its own front section).
     """
     lines: list[str] = []
     lines.append(f"## {_country_label(state)} -- {state.date}")
 
     lines.append(
         "PP {pp} | stability {stab} | war support {ws} | manpower {mp}".format(
-            pp=_val(state, "political_power", lambda v: f"{v:.0f}") + (
-                f" (net {state.pp_per_day:+.1f}/day over {state.pp_trend_days} days, after what "
-                f"the AI spent)" if getattr(state, "pp_per_day", None) is not None else ""),
+            pp=_val(state, "political_power", lambda v: f"{v:.0f}") + _pp_detail(state),
             stab=_val(state, "stability", _pct),
-            ws=_val(state, "war_support", _pct),
-            mp=_val(state, "manpower", lambda v: f"{v:,}"),
+            ws=_val(state, "war_support", _pct) + _ws_detail(state),
+            mp=_val(state, "manpower", lambda v: f"{v:,}") + _manpower_detail(state),
         )
     )
     from .delta import own_surrender_text, pp_spend_text, trend_text
@@ -245,13 +289,17 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3) -> s
         lines.append("Stockpile: " + ", ".join(f"{k} {v:,}" for k, v in top))
 
     if state.wars:
-        lines.extend(war_lines(state.wars, getattr(state, "intel", None) or {}, state.date))
+        from .. import fog
+
+        # The save's ledger (published by the last save read), never the mod's raw intel line.
+        lines.extend(war_lines(state.wars, fog.intel_for(state.country), state.date))
     elif unnamed_enemies(state):
         lines.append(_unnamed_war_line(state))
     lines.extend(mechanics_lines(state))
-    lines.extend(summarise_fronts(state.fronts, limit=max_fronts))
-    lines.extend(forces_lines(state))
-    lines.extend(order_lines(state))
+    if front:
+        lines.extend(summarise_fronts(state.fronts, limit=max_fronts))
+        lines.extend(forces_lines(state))
+        lines.extend(order_lines(state))
 
     if state.delegated_armies or state.ai_directives or state.posture or state.theater_postures:
         bits = []

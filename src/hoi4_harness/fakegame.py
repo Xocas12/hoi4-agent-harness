@@ -136,6 +136,16 @@ def _parse_block(tokens: list[str], pos: int, top: bool = False) -> tuple[list[E
     return entries, pos
 
 
+def _shared_effects() -> dict[str, str]:
+    from .policy_effects import guarantee_effects
+
+    return guarantee_effects()
+
+
+_VARIABLE_EFFECTS = frozenset({"set_variable", "add_to_variable", "subtract_from_variable",
+                               "multiply_variable", "clear_variable"})
+
+
 def _number(raw: str) -> float:
     try:
         return float(raw)
@@ -524,6 +534,8 @@ class FakeGame:
         self.faction: str | None = "demo_faction"
         self.faction_leader = False
         self.guaranteed: set[str] = set()
+        #: Country variables (set_variable and friends: the guarantee's price, #459).
+        self.variables: dict[str, float] = {}
         self.at_war_with: set[str] = set()
         self.existing_countries = {"GER", "POL", "FIN", "ENG", "SOV", "FRA", "ITA", "USA", "JAP"}
         self.occupied_countries: set[str] = {"POL"}
@@ -675,9 +687,10 @@ class FakeGame:
             self._write(self._llmb("evt", tag=declarer, other=target, kind=1, detail=0))
 
     def capitulation(self, enemy: str) -> None:
-        """``enemy`` capitulates: the mod's ``on_capitulation`` line (kind 2)."""
+        """``enemy`` capitulates: the mod's ``on_capitulation`` line (kind 2), with no ``other``,
+        as the real mod writes it (12-18 rehearsal: ``evt|tag=POL|kind=2|detail=0``, #371)."""
         if self.visible:
-            self._write(self._llmb("evt", tag=enemy, other=self.country, kind=2, detail=0))
+            self._write(self._llmb("evt", tag=enemy, kind=2, detail=0))
 
     def player_capitulates(self, to: str = "") -> None:
         """The player's own country capitulates: the same ``on_capitulation`` line, but in
@@ -1437,7 +1450,14 @@ class FakeGame:
             elif key == "activate_advisor":
                 self._activate_advisor(str(entry.value))
             elif key == "add_political_power":
-                self.world.state.political_power += _number(str(entry.value))
+                self.world.state.political_power += self._value(str(entry.value))
+            elif key in _VARIABLE_EFFECTS:
+                self._variable(key, entry)
+            elif key == "every_other_country":
+                self._every_other_country(entry, scope)
+            elif key in _shared_effects() and entry.value == "yes":
+                # the committed mod's shared effects the harness writes calls to (#459)
+                self._effects(parse_script(_shared_effects()[key]), scope)
             elif key == "activate_decision":
                 self._scripted(self._decision_effect(str(entry.value)))
             elif key in ("set_state_flag", "clr_state_flag"):
@@ -1451,9 +1471,11 @@ class FakeGame:
             elif key in ("add_ideas", "remove_ideas"):
                 (self.ideas.add if key == "add_ideas" else self.ideas.discard)(str(entry.value))
             elif key == "deactivate_advisor":
+                who = str(entry.value)
+                who = (self.index.advisor_character(who) if self.index else None) or who
                 for seated in self.advisors.values():
-                    if str(entry.value) in seated:
-                        seated.remove(str(entry.value))
+                    if who in seated:
+                        seated.remove(who)
                         self.world._advisor_pp_bonus -= 0.15
             elif key == "give_guarantee":
                 self.guaranteed.add(str(entry.value))
@@ -1485,6 +1507,42 @@ class FakeGame:
                 self._log(str(entry.value))
             else:
                 raise ScriptError(f"Unknown effect-type: {key}")
+
+    def _value(self, raw: str) -> float:
+        """A number, a country variable, or the ``political_power`` game variable."""
+        if raw == "political_power":
+            return self.world.state.political_power
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", raw):
+            return self.variables.get(raw, 0.0)
+        return _number(raw)
+
+    def _variable(self, key: str, entry: Entry) -> None:
+        if key == "clear_variable":
+            self.variables.pop(str(entry.value), None)
+            return
+        body = entry.value if isinstance(entry.value, list) else []
+        if len(body) != 1:
+            raise ScriptError(f"{key} = {{ name = value }}")
+        name, value = body[0].key, self._value(str(body[0].value))
+        held = self.variables.get(name, 0.0)
+        self.variables[name] = {"set_variable": value, "add_to_variable": held + value,
+                                "subtract_from_variable": held - value,
+                                "multiply_variable": held * value}[key]
+
+    def _every_other_country(self, entry: Entry, scope: dict) -> None:
+        """Only the form the guarantee price uses: ``limit = { is_guaranteed_by = <us> }`` and a
+        body in our own scope (``<us> = { ... }``; ``us`` is our tag or PREV, the scope the loop
+        started in), run once for each country we guarantee."""
+        body = entry.value if isinstance(entry.value, list) else []
+        limit = _get(body, "limit")
+        rest = [e for e in body if e.key != "limit"]
+        us = (self.country, "PREV")
+        if (limit is None or len(limit.value) != 1 or limit.value[0].key != "is_guaranteed_by"
+                or str(limit.value[0].value) not in us or any(e.key not in us for e in rest)):
+            raise ScriptError("every_other_country: only limit = { is_guaranteed_by = <us> } is modelled")
+        for _other in sorted(self.guaranteed):
+            for e in rest:
+                self._effects(e.value, scope)
 
     def _move_balance(self, entry: Entry) -> None:
         body = entry.value if isinstance(entry.value, list) else []
@@ -1567,6 +1625,22 @@ class FakeGame:
             if state is None:
                 raise ScriptError("is_controlled_by needs a state scope")
             return (state.controller or state.owner) == str(entry.value)
+        if key == "CONTROLLER" and isinstance(entry.value, list):
+            # A state's controller as scope; only has_war_with is modelled, against the one
+            # country the fake game plays (its at_war_with list is all the wars it knows).
+            state = scope.get("state")
+            if state is None:
+                raise ScriptError("CONTROLLER needs a state scope")
+            holder = state.controller or state.owner
+            for inner in entry.value:
+                if inner.key != "has_war_with":
+                    raise ScriptError(f"Unknown trigger in CONTROLLER: {inner.key}")
+                other = self.country if str(inner.value) == "ROOT" else str(inner.value)
+                at_war = ((holder == self.country and other in self.at_war_with)
+                          or (other == self.country and holder in self.at_war_with))
+                if not at_war:
+                    return False
+            return True
         if key.isdigit() and isinstance(entry.value, list):
             state = self.states.get(key)
             if state is None:
@@ -1599,6 +1673,14 @@ class FakeGame:
             return (self.faction is not None) == (entry.value == "yes")
         if key == "is_faction_leader":
             return self.faction_leader == (entry.value == "yes")
+        if key == "check_variable":
+            body = entry.value if isinstance(entry.value, list) else []
+            if len(body) != 1:
+                raise ScriptError("check_variable = { name > value } (the short form)")
+            return _compare(self._value(body[0].key), body[0].op, self._value(str(body[0].value)))
+        if key == "is_guaranteed_by":
+            # only inside every_other_country (the other country's scope): _every_other_country
+            raise ScriptError("is_guaranteed_by needs another country's scope")
         if key == "any_occupied_country":
             inner = _get(entry.value, "tag")
             return inner is not None and str(inner.value) in self.occupied_countries
@@ -1732,6 +1814,10 @@ class FakeGame:
         s.production.append(ProductionLine(equipment=name, factories=min(wanted, free)))
 
     def _activate_advisor(self, character: str) -> None:
+        # The game's effect takes the role's idea token (effects_documentation.md:640); the seat
+        # holds the character it names (#416). A character id is still accepted here.
+        if self.index:
+            character = self.index.advisor_character(character) or character
         roles = self.index.advisor_roles(character) if self.index else None
         if not roles:
             raise ScriptError(f"Unknown character: {character}")

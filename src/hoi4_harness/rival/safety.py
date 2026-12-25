@@ -356,6 +356,19 @@ class KeyWatch:
             self.tripped = self.policy.interrupted()
 
 
+def hook_keys(driver, keys, watch: KeyWatch) -> None:
+    """Point ``keys``' send hooks at ``watch``, keeping the shared input guard's.
+
+    The driver's ``InputGuard`` (adapters/input_guard.py) hooks the same key layer when the
+    adapter is built, to take each stamp of ours as its own. Overwriting its hooks left it
+    counting our own keys as a person's, so every window stopped at its first typed character
+    (12-16, live). Its ``attach_keys`` chains whatever hooks are already there."""
+    keys.on_send, keys.before_send = watch.own_input, watch.check
+    guard = getattr(driver, "input_guard", None)
+    if guard is not None and getattr(guard, "keys_hooked", False):
+        guard.attach_keys(keys)
+
+
 class IdlePolicy(PausedPolicy):
     """Nobody is at the keyboard (an unattended run, or a person away): act when the keyboard and
     mouse have been idle and the game is in front, whether or not the game is paused. The console

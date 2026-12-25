@@ -45,7 +45,7 @@ OPERATIONAL_ACTIONS = frozenset({
 DIRECTIVE_ACTIONS = frozenset(
     {"delegate_army_to_ai", "set_ai_posture", "set_ai_directive", "clear_ai_directives",
      "set_front_order", "set_region_order", "steer_production", "steer_intelligence", "steer_research",
-     "steer_navy", "steer_air", "steer_spending", "steer_market", "steer_army"}
+     "steer_navy", "steer_spending", "steer_market", "steer_army"}
 )
 
 #: What the game's AI does for itself once it runs the whole country (the console's

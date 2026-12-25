@@ -58,7 +58,17 @@ class LoadWalker(NewGameWalker):
         if any(ln.y < top for ln in self._named(page)):
             return True
         joined = "".join(norm(ln.text).replace(" ", "") for ln in page.lines if ln.y < top)
-        return bool(self.save) and self.save.replace(" ", "") in joined
+        want = self.save.replace(" ", "")
+        if not want:
+            return False
+        if want in joined:
+            return True
+        # OCR misreads letters in the joined header too (live 12-15: '1936-WIN-HISSIONS' for
+        # ...-missions, so START was never clicked): the closest window of the save's length counts
+        # when it is a close match
+        n = len(want)
+        return any(difflib.SequenceMatcher(None, want, joined[i:i + n]).ratio() >= 0.85
+                   for i in range(0, max(len(joined) - n, 0) + 1))
 
     def screen(self, page: OcrPage) -> str:
         has = lambda text: bool(self._find(page, text))  # noqa: E731

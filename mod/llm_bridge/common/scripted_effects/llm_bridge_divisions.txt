@@ -86,7 +86,35 @@ llm_bridge_emit_front = {
 				set_variable = { llmb_f_foe = llmb_foe }
 				set_variable = { llmb_f_foe_weak = llmb_foe_weak }
 				add_to_temp_variable = { llmb_front_n = 1 }
-				log = "LLMB|v5|div|tag=[ROOT.GetTag]|state=[THIS.GetID]|ctl=[THIS.Controller.GetTag]|own=[?llmb_f_own]|own_weak=[?llmb_f_own_weak]|foe=[?llmb_f_foe]|foe_weak=[?llmb_f_foe_weak]"
+				# Live front tier (src/hoi4_harness/live_front.py FrontState): who owns the state,
+				# whether it is one of the player's cores, and whether the line runs through it.
+				# Map facts every player sees on the political and control map: no fog. Additive
+				# fields; older readers ignore them. Same loop, same states.
+				#   owner: State promotion Owner, documentation/loc_objects_documentation.md:640;
+				#          GetTag documentation/loc_objects_documentation.md:253
+				#   is_core_of: STATE scope, targets include ROOT and CONTROLLER,
+				#          documentation/triggers_documentation.md:5439
+				#   is_fully_controlled_by: STATE scope, targets include CONTROLLER and OWNER,
+				#          documentation/triggers_documentation.md:5663. Vanilla uses the scope
+				#          keywords as this kind of state target: NOT = { is_fully_controlled_by =
+				#          OWNER } in common/factions/goals/faction_goals_long_term.txt:974, and
+				#          is_core_of = CONTROLLER in faction_goals_short_term.txt:1195 (the spec's
+				#          citation, achievements.txt:7458, is is_fully_controlled_by = ROOT).
+				#   NOT: documentation/triggers_documentation.md:6648 (scope any); if: effects_documentation.md:4678
+				# cont=1: part of the state is held by someone other than its controller.
+				# VERIFY LIVE: div lines print owner= a tag, core= and cont= 0 or 1 (not "[?"), and a
+				# state the front cuts through shows cont=1.
+				set_variable = { llmb_f_core = 0 }
+				if = {
+					limit = { is_core_of = ROOT }
+					set_variable = { llmb_f_core = 1 }
+				}
+				set_variable = { llmb_f_cont = 0 }
+				if = {
+					limit = { NOT = { is_fully_controlled_by = CONTROLLER } }
+					set_variable = { llmb_f_cont = 1 }
+				}
+				log = "LLMB|v5|div|tag=[ROOT.GetTag]|state=[THIS.GetID]|ctl=[THIS.Controller.GetTag]|own=[?llmb_f_own]|own_weak=[?llmb_f_own_weak]|foe=[?llmb_f_foe]|foe_weak=[?llmb_f_foe_weak]|owner=[THIS.Owner.GetTag]|core=[?llmb_f_core]|cont=[?llmb_f_cont]"
 			}
 		}
 	}

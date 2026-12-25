@@ -1,156 +1,139 @@
 # Roadmap
 
-Where the project is, what "finished" means, and what is open. Everything here is checked against
-the issue tracker and the docs it links; nothing is claimed beyond what has run. Issues and
-milestones: [github.com/Xocas12/hoi4-agent-harness/issues](https://github.com/Xocas12/hoi4-agent-harness/issues).
-The live checklist is [live-session.md](live-session.md).
+The goal: an LLM plays a HOI4 1.20 country as a person would. It sees what a player sees and does
+what a player can do, at the same cost, including mods' decisions, scripted GUIs and minigames.
+It uses no console and puts nothing on screen. This page says how far that has got. Every line
+points at an issue, a PR or a doc; nothing here is a date or a promise.
 
-## Where it stands (2026-11-20)
+State as of 2026-12-25, after parity waves 0-4 (PRs #404-#462). The gap list behind the waves is
+the 12-24 parity audit; its counts are in
+[player-surface-checklist.md](player-surface-checklist.md#counts): 154 of 274 player-surface items
+covered, 59 partial, 61 missing at the time of the audit, before waves 1-4 merged.
 
-The first plan was a ladder: a mod and telemetry, then input, then hybrid control, then wartime,
-evaluation and harness quality, each milestone a claim the repo could not yet make. The offline half
-of that is built and tested against the mock, the fake game, the fake army and the tactical
-simulator. What changed since is the shape of control and what has been learned about the game's
-own AI.
+## Where it stands
 
-### Control is modular, not a ladder of levels
+- **Covered**: merged, with offline tests (fake game VM, fixture saves, the 1.20 install's files).
+- **Steered**: the order sets a weight or an `ai_strategy`; the game's AI picks the moment, as
+  the `ai_will_do` of a decision would. Not steered means the order runs the guarded effect
+  itself and charges the screen's cost.
+- **Live-verified**: seen working in a running 1.20 game.
 
-`operational_control` and `campaign_control` used to be levels (`llm` / `ai` / `game_ai`). They are
-now presets of a **map**: each domain (focus, research, construction, production, politics,
-diplomacy, army, navy, air) is run by exactly one of `llm`, `script`, `game` (the game's own AI)
-or `off`, chosen independently, with the LLM steering layer (directives, postures, delegation) as
-its own switch. The design, the hard constraint on what the game's AI can be handed (the whole
-country under `human_ai`, or individual armies) and the contested-domain rule are in
-[modular-control.md](modular-control.md). Built and tested on simulators only (#109).
+| Area | Covered | Steered | Live-verified | Source |
+|---|---|---|---|---|
+| Telemetry: state line, focus, research, own wars | yes | - | yes | #1 |
+| Live channel: orders reach a running game, conditional rules | yes | - | yes, for the kinds used in rehearsal 5 (front orders, production_target, postures, air_mission, directives); effects not read back | #349 |
+| Directives aimed at a named country | yes | yes | targeting yes; behaviour change not seen | #7 |
+| Advisors, occupation law, doctrines | yes | no | no | #424, #416 |
+| Focus path | yes | yes (variable-gated `ai_will_do`) | no | #443, #439 |
+| Event answers, announced events | yes | yes (variable-gated `ai_chance`) | no | #441, #437 |
+| Weights for any focus, option, decision, continuous focus, ability, diplomatic action | yes | yes | no | #434, #457, #417, #451 |
+| Decisions, scripted-GUI buttons, focus-inlay buttons (`press`) | yes | no | no | #430, #433, #428 |
+| What each decision, window and minigame shows and allows (`you/surfaces.md`) | yes | - | no | #422, #429, #427 |
+| The person's own playset (mods load, `llm_bridge` last) | yes | - | no | #436, #435 |
+| Diplomacy: embargo, volunteers, attaché, guarantee, licence answers | yes | no | no | #431, #461, #418 |
+| Diplomacy: other buttons (NAP, access, faction invites, autonomy...) | yes | yes; most targets unproven | no | #431, `diplo_live.STEER_ACTIONS` |
+| Peace aims | yes | yes (variable-gated `ai_peace`) | no | #442, #440 |
+| Conditional Surrender | shown | off behind `HOI4_SURRENDER_DIRECTIVES` | no | #395, #394 |
+| Faction: goals, kick, dismantle, initiative, rules | yes | rules steered | no | #425, #462, #420 |
+| Espionage: missions, operations, upgrades, decryption | yes | yes | no | #432, #413 |
+| MIOs: traits, policies | yes | trait preference steered | no | #426, #415 |
+| Raids, special projects, prototype choices | yes | yes | no | #423, #419 |
+| Production targets for ships and planes | yes | yes | no | #421, #412 |
+| Fronts: orders per named state | yes | yes | front orders acked live | #405, #349 |
+| World lines: every war pair, government changes, faction joins | yes | - | no | #449, #446 |
+| Replies to our requests, docking and air access | yes | - | no | #452, #450 |
+| Own screens: armies, training, officers, tech tree | yes | - | no | #460, #448 |
+| Opinion modifiers, tension thresholds, trains, weather, aces, railway guns | yes | - | no | #454, #447 |
+| State line: PP gain, war support maluses, manpower in deployment | yes | - | no | #455, #453 |
 
-### What the game's AI is, and is not
+## Next: verify the open live clauses
 
-- **Expert AI is the base AI** (#108). It is detected from `dlc_load.json`, checked by
-  `campaign-check`, and when it is on the directive weights go up so the model's steering is not
-  drowned out by its country plans ([expert-ai.md](expert-ai.md)). Whether it changes behaviour
-  under a directive in a real game is not verified.
-- **It does not change how a front is fought.** That is engine code. The harness's answer is the
-  **battle-plan planner** (#110, [tactics.md](tactics.md)). Its results are mostly negative and
-  are reported that way:
-  - the **learned plan chooser** (#111) did not learn to see what the coarse picture hides; where
-    it beats the planner, the gain traces to its keep rule and candidate set, not to training;
-  - the planner's **96 h axis patience** (#112) was tested against alternatives and kept; the gain
-    that motivated the question is not the clock, and where it comes from inside the chooser is
-    not isolated (follow-ups #116 and #117);
-  - all of it is tuned against a simulator, and the plan executor's rules are assumptions about
-    the engine (the gap list in tactics.md).
+Each issue below is open only on its running-game clause; the code clauses are met with tests and
+negative controls (see each issue's last comment). Rehearsal 8 in the isolated rig is the run that
+checks them. The rig is described in [live-channel.md](live-channel.md) ("Scope arguments").
 
-### Playing without the game's AI
+| Group | What the game must show | Issues |
+|---|---|---|
+| Direct live orders | ack `ok=1`, the cost charged once, the effect in the next save | #416, #418, #420, #413, #415, #419, #412 |
+| Steered weights | a weight set mid-game changes the AI's next pick | #417, #439, #437, #440 |
+| Surface layer | a vanilla decision and a `ROM_diplomacy` list-row press log `act ok=1`; the probe fills `you/surfaces.md` | #428, #427 |
+| Mods | one Workshop mod loads before `llm_bridge`; a mod-only item is acked | #435 |
+| Perception | the new lines and views show numbers that match the screen | #446, #450, #447, #448, #453 |
+| Chat | rehearsal 7's fixes hold in a live rehearsal | #410 |
 
-- **Independent mode** (`--control llm`, #106): the model plays the country itself, with the mouse
-  for what the console cannot do: **research and armies** (#107) and **production** (#114, editing
-  a line instead of duplicating it). The click paths are drafts until walked in a real game
-  (live-session.md sections 14 and 14b).
-- **Play on after capitulation** (#105): a campaign no longer stops when the player's own country
-  capitulates. It continues as a government in exile, wakes the model the turn it is seen, and
-  records it; `campaign_stop_on_capitulation` restores the old stop.
-- **A guidance inbox** (#106): `hoi4-harness guide` leaves a running campaign advice in
-  `guidance_inbox.jsonl`; the model is woken for it and sees it in every brief until cleared. It is
-  advice the model weighs, never executed by the harness ([campaign.md](campaign.md)).
+Two things are behind switches until a live probe passes:
 
-### Verified in a real game (HOI4 1.19.5 and 1.20, two sittings)
+- **Scope arguments** (#456, #458). With `HOI4_MB_SCOPE_ARGS=1`, ops 13, 14 and 24 take the state
+  or province from a cell instead of one leaf per id. SOV's op file goes from 11.67 to 3.22 MB
+  ([live-channel.md](live-channel.md)). The probe has not run. SOV is at 11.76 MB against the
+  12 MB guard (`OP_FILE_BUDGET`, comment on #462), so this decides how much room later live kinds
+  have. The default goes on in its own PR after the probe.
+- **Surrender directives** (#394). Live tests A/B/C in
+  [peace-surrender-live-tests.md](peace-surrender-live-tests.md), then the switch.
 
-- the mod loads without errors and its telemetry is real: daily state, the running focus and
-  research, focus completion, and war and capitulation lines for the player's own wars (#1);
-- directives and theater posture raised through decisions and read back in the brief (#7 and #9,
-  the read-back half only; #7 itself is open);
-- keys as hardware scan codes, and `set_national_focus` end to end (#3, one of five actions);
-- the save adapter against a real 1.19.5 text save (#6), and playset indexing of a total
-  conversion (#53);
-- Anthropic passes the provider conformance suite (#22, one of the two providers it needs).
+Assumptions a live run should settle:
 
-### Built and tested, not yet seen in a real game
+- A focus or event option with no weight block weighs 1. This is inferred from the install's
+  special-project documentation, not stated for focuses or events (#451,
+  [steer-patch.md](steer-patch.md), live test 8).
+- `prefer_prototype_option` uses an `ai_chance` key from a design draft and may do nothing (#419).
+- The guarantee price scales by `GUARANTEE_COST` per guarantee held; the exact scaling is the
+  engine's (#461, `policy_effects.py`).
+- The diplomacy steer targets marked unproven in `diplo_live.STEER_ACTIONS` (NAP, access, attaché,
+  war goal, faction invite, licence request, autonomy, state control, manpower) come from the
+  executable, not from a vanilla `ai_strategy` file (#418).
 
-- the `start_research`, `queue_construction`, `set_production` and `hire_advisor` click paths (#3);
-- army delegation (#8) and the independent-mode research, army and production click paths;
-- the headless console channel (#83) and rival mode (#31, #33, #91);
-- every control map, the Expert AI directive weights, and the battle-plan executor.
+## Then: remaining parity gaps
 
-### Measured on simulators only
+Ranked by how soon a human opponent would notice (the audit's P0-P3).
 
-- Cost with a real model on the mock (#14): the scripted estimate was 2.2x low on input in peace and
-  3.2x in war ([cost-and-timing.md](cost-and-timing.md)).
-- The hybrid experiment (#10, [results/10-hybrid-experiment.md](results/10-hybrid-experiment.md)):
-  a result about the harness against a scripted world, not about HOI4.
+1. **Op-file headroom.** Every new live kind adds to the per-country op file. Without #456 on,
+   SOV has 0.24 MB left (#462).
+2. **The model's cannot-do page is incomplete.** `reference/cannot_do.md` is generated by
+   `tools.cannot_do_text()`; it lists declare-war, fronts, air wings and task forces, but not the
+   rest of the list under "Not possible faithfully" below.
+3. **Directive behaviour** (#7): the right country gets the directive, but Sweden at weight 150
+   did not act on it. A major and the strong weights are still to try.
+4. **Low supply** is seen only from monthly saves; 1.20 has no trigger for it (audit W2;
+   [observation.md](observation.md)).
+5. **Production deficit.** The deficit window and the equipment the army still needs are not in
+   the save ([features/production.md](features/production.md)). The mod's weekly `equip` lines
+   carry stock, army and need ([observation.md](observation.md) row 48).
+6. **Older open threads**, each partly built: custom GUIs (#136, now mostly the surface layer),
+   balance of power (#135), observation (#139), direct control at a human's level (#137, #113),
+   campaign memory growth (#157), a priority focus under `game_ai` (#302), the first plan's start
+   year (#327), and the rehearsal 5-6 news and chat issues (#388, #390, #391, #396, #397, #398).
+7. **Provider and cost checks**: a second provider passing conformance (#22); token accounting
+   against a real invoice (#23).
 
-## What "finished" means
+## Not possible faithfully
 
-Finished is a short list of things that have happened in a real game, not a list of features. The
-project is finished when all four are true and written up:
+No effect or AI hook does these at a player's price, so the harness does not pretend to. The
+reasons are from the audit's "Stays (d)" list and Appendix B, and the docs named.
 
-1. **A live Germany overnight rerun completes.** The unattended campaign (`campaign-ger-world`)
-   passes its pre-flight, plays a night against HOI4, and ends on its end date, its budget or a
-   clean stop with a usable report: not a crash, not a silent hang.
-2. **One live year of independent mode.** `--control llm` with the mouse plays one in-game year of
-   its own country, with research, armies and production through the click paths, and the report
-   says which actions were verified, unverified or rejected.
-3. **#3, #7 and #8 are verified live.** The five peacetime actions change a real game and report
-   failure rather than success when the UI is not as expected (#3); directing `protect FIN` and
-   then `protect POL` visibly changes the AI's behaviour toward the right country (#7);
-   delegating an army is visible in-game and in the next brief, and un-delegating puts it back (#8).
-4. **One real-game comparison of LLM+AI against either alone.** The same scenario in the real game
-   three ways: the model alone, the game's AI alone, and the model steering the AI, with the numbers
-   reported. #10 asked this of the mock; nobody has asked it of the game.
+| Action | Why |
+|---|---|
+| Game speed | A UI or console control (`gamespeed`, [headless.md](headless.md)); the console is ruled out, and with a person playing the clock is theirs (`--player-clock`). |
+| Move or order one division or army; create armies; paradrop targets; exercises | No effect orders a unit except cheats (`teleport_armies`); the AI draws fronts ([unit-orders.md](unit-orders.md), `front_orders.cannot_do_text`). |
+| Garrison templates | UI-only command; no effect sets one. |
+| Edit, reorder or cancel production lines and queued construction | No effect; the AI does these ([features/production.md](features/production.md)). Steer targets are the substitute. |
+| XP research boosts | No script route (audit R7). |
+| Preferred tactic | No script route (audit R3). |
+| Joint research facility | No script route (audit D8). |
+| Refit, repair, shore bombardment; creating or merging task forces | Not reachable by script ([navy_page.py](../src/hoi4_harness/navy_page.py)). |
+| One air wing's mission or base | No effect; the AI re-plans air every 4 days. `air_mission` per region instead. |
+| MIO assignment to a line or research | No effect ([features/production.md](features/production.md)). |
+| Requesting lend-lease | The engine's request action has no script route (audit D11). |
+| Declaring war without a justified goal | A player needs the goal first; `justify_war_goal`, then a directive. |
+| Reading stability's breakdown | No variable or trigger in 1.20 (#453). |
 
-Not on the list, on purpose: more scenarios, more models, a better learned controller. Those are
-research around the harness, not the harness being finished.
+## Later
 
-## Open work, by milestone
-
-From `gh issue list --state open`, 2026-11-20. The milestones v0.1.1 Robustness, v0.4 Wartime state
-and v0.5 Evaluation worth trusting have nothing open.
-
-### v0.2 Live bridge
-
-*The harness plays a real game of HOI4, not a mock.*
-
-- #3 Input driver: UI scripts with verification for the five peacetime actions (one of five
-  verified live; "finished" item 3)
-- #83 Headless action channel: run script effects through the console instead of walking the UI
-
-### v0.2.5 Co-op play
-
-*The model plays alongside a person, in the same campaign.*
-
-- #31 Co-op: the LLM plays alongside a human, not instead of one
-- #33 Action handover: the harness must not type over the player
-- #91 Multiplayer: the harness plays one country while a person plays another
-
-### v0.3 Hybrid control
-
-*The model commands and the game's own AI executes.*
-
-- #7 Directives must target the country the agent actually named ("finished" item 3)
-- #8 Delegate armies to the AI through the real UI ("finished" item 3)
-
-### v0.6 Harness quality
-
-*The machinery is boring and trustworthy.*
-
-- #22 Provider conformance tests against live keys: the opt-in suite passes on Anthropic; a second
-  provider is what is left
-- #23 Verify token accounting against a real invoice: pricing is audited; comparing a run with a
-  real usage export is what is left
-
-### No milestone
-
-- #113 Independent mode: production by mouse (the code landed in #114; the live clause is open;
-  "finished" item 2)
-- #85 A learned micro controller under the LLM, good enough to beat competitive players (research;
-  not on the "finished" list)
-- #116 `evaluate()` leaks a planner's committed axis between games when given an instance
-- #117 Isolate why the plan chooser beats the planner on France
-- #24 This roadmap
-
-## Non-goals
-
-- Beating good human players. The question is whether an agent can play coherently for a decade of
-  game time on a budget, not whether it can win.
-- Multiplayer, in any form.
-- Hooking the engine or reading process memory. The bridge stays at the level a player operates at:
-  files the game writes, and input a person could send.
+- **Multiplayer and co-op**: the harness plays one country while a person plays another (#91), or
+  alongside them (#31), without typing over them (#33).
+- **Mods beyond vanilla**: the surface layer reads any playset (#436), but only vanilla fixtures
+  test it (`ROM_diplomacy`, the focus inlays). Scripted diplomatic actions are empty in vanilla
+  and only mods use them (audit G7).
+- **Play quality**: the model-play epic (#183), sensing (#234), the 11-29 mechanics audit (#246),
+  economy to the model with armies to the AI (#307), model-owned production (#161), and the
+  learned micro controller (#85, parked).

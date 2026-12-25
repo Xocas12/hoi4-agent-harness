@@ -20,6 +20,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+def _front_order_enum() -> list[str]:
+    """front_orders.ORDER_ENUM: the orders the front compiler takes (one list, not two)."""
+    from ..front_orders import ORDER_ENUM
+
+    return list(ORDER_ENUM)
+
+
+def _chat_max_chars() -> int:
+    from ..chat import MAX_CHARS
+
+    return MAX_CHARS
+
+
 @dataclass(frozen=True)
 class ActionSpec:
     name: str
@@ -305,7 +318,8 @@ ACTIONS += [
             "coastal_fortification, naval_base (a port province) or supply_hub. Province ids are "
             "on inspect_world view=state. It queues construction that your civilian factories "
             "then build, under the game's own slot rule for that province (what is already "
-            "queued counts); count is the levels (1 to 10). Railways are not offered: they run "
+            "queued counts); count is the levels (1 to 10). Only in a province you own: one you "
+            "occupy is yours once a peace hands it over. Railways are not offered: they run "
             "between two provinces on a path the screen picks."
         ),
         parameters=_schema(
@@ -380,17 +394,22 @@ ACTIONS += [
         description=(
             "Tell your armies what to do on the stretch of front at one state, and the game's AI "
             "carries it out: push (all-out attack, more divisions), attack (a steady offensive), "
-            "probe (careful, small attacks), hold (no attacks, more defenders), reserve (keep a "
-            "tenth of the army stationed in that state, behind the line), invade (aim the naval "
-            "invasion planner at that coastal state), clear (drop the order). "
+            "exploit (rush the weak points of the line, for a breakthrough or an encirclement), "
+            "careful (a slow offensive with no manual pokes), "
+            "probe (careful, small attacks), hold (no attacks, more defenders: it switches the "
+            "attack off on that stretch above the AI's own plans, so use it to stop a losing "
+            "attack, not as a default), reserve (keep a tenth of the army stationed in that state, "
+            "behind the line), invade (aim the naval invasion planner at that coastal state), "
+            "clear (drop the order: the AI's own plan takes the stretch back). "
+            "An order needs weeks to show: changing one every review undoes the last before it "
+            "lands. "
             "push and attack also aim the AI's concentrated offensives at that state. It stands "
             "until changed. Pick states from the Forces and map section or "
             "inspect_world view=borders; an order on an enemy state facing your line works best."
         ),
         parameters=_schema(
             {"state": {"type": "string", "description": "State id (or name)."},
-             "order": {"type": "string",
-                       "enum": ["push", "attack", "probe", "hold", "reserve", "invade", "clear"]}},
+             "order": {"type": "string", "enum": _front_order_enum()}},
             ["state", "order"],
         ),
     ),
@@ -423,7 +442,11 @@ ACTIONS += [
             "view=fronts is the report per enemy front: how the line moved since the last save and "
             "over about 90 days, the battles over the period (won and lost by side, piecemeal "
             "attacks), the force in contact, and why a front is stuck and what addresses it; "
-            "view=state id=<state id> shows one "
+            "view=odds shows, for every enemy state on the line, each province you can attack from "
+            "where your divisions stand: terrain, river crossings, forts, stacking and the effective "
+            "ratio after them (the brief lists the best few); view=pockets shows divisions cut off "
+            "from every capital and port on both sides and the provinces that, taken, would cut "
+            "off more enemy divisions; view=state id=<state id> shows one "
             "state, both sides; view=country id=<TAG> shows what your intelligence knows of a country "
             "(army, factories, production: exact, estimated or unknown by your intel); view=borders "
             "lists the states across your borders. The other panels: view=faction (members, leader, "
@@ -436,20 +459,22 @@ ACTIONS += [
             "research (slots, doctrines, decisions, focus), occupation (resistance, victory points), "
             "supply (hubs, railways, trucks, divisions short of supply), commanders (generals, "
             "marshals and admirals with skills and traits), templates (your division templates: battalions, "
-            "support, combat width, divisions using each, and your army, navy and air experience). "
+            "support, combat width, divisions using each, and your army, navy and air experience), "
+            "railway_guns (yours with army and strength; id=TAG: only those where you can see). "
             "A panel whose feature the active DLCs "
             "leave out (projects, the MIOs in economy) says it does not exist and which DLC it "
             "needs. The result comes back on your next call."
         ),
         parameters=_schema(
             {"view": {"type": "string", "enum": [
-                "divisions", "battles", "fronts", "state", "country", "borders", "faction", "intel",
+                "divisions", "battles", "fronts", "odds", "pockets", "state", "country", "borders",
+                "faction", "intel",
                 "projects",
                 "navy",
                 "air", "politics", "economy", "diplomacy", "research", "occupation", "supply",
-                "commanders", "templates"]},
+                "commanders", "templates", "railway_guns"]},
              "id": {"type": "string", "description": "State id for view=state; a country tag for "
-                    "country, faction, navy, air, politics, economy and diplomacy."},
+                    "country, faction, navy, air, politics, economy, diplomacy and railway_guns."},
              "limit": {"type": "integer", "minimum": 1, "maximum": 120}},
             ["view"],
         ),
@@ -578,8 +603,9 @@ ACTIONS += [
             "including your intentions; others may do the same, so judge them by their acts."
         ),
         parameters=_schema(
-            {"to": {"type": "string", "description": "person, global, or a country tag."},
-             "text": {"type": "string", "maxLength": 800}},
+            {"to": {"type": "string", "description": "person, global, a country tag, or "
+                                                     "faction:<id> (your faction's members)."},
+             "text": {"type": "string", "maxLength": _chat_max_chars()}},
             ["to", "text"],
         ),
     ),
@@ -621,7 +647,29 @@ def names() -> list[str]:
 
 AI_DIRECTIVES = ["invade", "protect", "contain", "befriend", "antagonize", "ignore",
                  "prepare_war", "declare_war", "avoid_war", "volunteers", "lend_lease", "ally",
-                 "spy_on", "sabotage", "steal_tech"]
+                 "spy_on", "sabotage", "steal_tech",
+                 # Diplomacy that needs the other side's answer: the AI asks or offers, with its
+                 # own timing, and the other side decides (diplo_action_desire); and how this
+                 # country answers the target's own requests (diplo_action_acceptance).
+                 "ask_military_access", "ask_docking_rights", "ask_air_base_access",
+                 "offer_docking_rights", "offer_air_base_access", "ask_market_access",
+                 "call_to_arms", "join_their_war", "accept_requests", "refuse_requests"]
+
+#: Held behind a switch that is off by default (config.SURRENDER_SWITCH, #394): lean the game's AI
+#: towards offering a Conditional Surrender to a country, or accepting or refusing one from it
+#: (diplo_action_desire / diplo_action_acceptance, target = peace_proposal: modgen.STRATEGIES).
+#: The target name is read off the loc key DIPLOMACY_PEACE_PROPOSAL_*; no vanilla file uses it.
+SURRENDER_DIRECTIVES = ["offer_conditional_surrender", "accept_surrender", "refuse_surrender"]
+
+
+def _surrender_on() -> bool:
+    from ..config import surrender_directives_enabled
+
+    return surrender_directives_enabled()
+
+
+if _surrender_on():
+    AI_DIRECTIVES += SURRENDER_DIRECTIVES
 
 ACTIONS += [
     ActionSpec(
@@ -1059,22 +1107,6 @@ ACTIONS += [
              "id": {"type": "string", "description": "Sea region id, or a country tag for raiding."},
              "level": {"type": "string", "enum": STEER_LEVELS}},
             ["kind", "id", "level"],
-        ),
-    ),
-    ActionSpec(
-        name="steer_air",
-        category="steer",
-        description=(
-            "Tell the game's AI which strategic region's air war to weigh most (more / much_more, "
-            "or clear to drop it): its wings are sent where the weight is. It does not fly a "
-            "wing: the AI still needs the planes and the bases. set_region_order "
-            "order=air_superiority is the plain standing order for the same thing; use this one "
-            "for a graded weight."
-        ),
-        parameters=_schema(
-            {"region": {"type": "string", "description": "Strategic region id."},
-             "level": {"type": "string", "enum": STEER_LEVELS}},
-            ["region", "level"],
         ),
     ),
     ActionSpec(

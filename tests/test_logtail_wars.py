@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from hoi4_harness.adapters.logtail import LogTailAdapter
 from hoi4_harness.agent.policy import Policy
 from hoi4_harness.observation.render import render_full
@@ -89,9 +91,18 @@ def test_the_brief_says_what_the_enemy_is(tmp_path):
     # Fair play (#246): with no intel reading the enemy's total is unknown, not the mod's count.
     assert ("AT WAR with POL since 1939-09-02 (enemy divisions unknown (by your intel), "
             "no shared border, surrender progress 12%)") in brief
+    # The mod's raw intel line is not trusted (fog audit F1): only the save's ledger counts.
     state.intel = {"POL": {"army": 0.9}}
-    assert ("AT WAR with POL since 1939-09-02 (enemy divisions 40 (by your intel), "
-            "no shared border, surrender progress 12%)") in render_full(state)
+    assert "enemy divisions unknown (by your intel)" in render_full(state)
+    from hoi4_harness import fog
+    from hoi4_harness.world import Intel
+
+    fog.publish(state.country, {"POL": Intel(army=0.9)}, "1939-09-01")
+    try:
+        assert ("AT WAR with POL since 1939-09-02 (enemy divisions 40 (by your intel), "
+                "no shared border, surrender progress 12%)") in render_full(state)
+    finally:
+        fog.forget()
 
 
 def test_a_war_line_that_did_not_expand_is_a_missing_number_not_zero(tmp_path):
@@ -125,7 +136,46 @@ def test_183_a_small_far_enemy_joining_is_notable_not_critical(tmp_path):
     state = _read(tmp_path, _day(1), _day(2, {"LIB": (2, 0, 0)}), _day(3, {"LIB": (2, 0, 0)}),
                   _day(4))
     (event,) = [e for e in state.events if e.kind == "war_declared"]
-    assert event.severity == "notable" and "no border, 2 divisions" in event.text
-    state = _read(tmp_path, _day(1), _day(2, {"POL": (40, 0, 0)}), _day(3, {"POL": (40, 0, 0)}),
-                  _day(4))
+    # The size is the ledger's (fog audit row 10): with no reading it is ???, never the mod's 2,
+    # and an unknown size stays critical (review of prog/t1-fog-tree).
+    assert event.severity == "critical" and "???" not in event.text
+    from hoi4_harness import fog
+    from hoi4_harness.world import Intel
+
+    fog.publish("SWE", {"LIB": Intel(army=0.9)}, "1939-09-01")      # LIB shown exactly: 2
+    try:
+        state = _read(tmp_path, _day(1), _day(2, {"LIB": (2, 0, 0)}), _day(3, {"LIB": (2, 0, 0)}),
+                      _day(4))
+    finally:
+        fog.forget()
+    (event,) = [e for e in state.events if e.kind == "war_declared"]
+    assert event.severity == "notable" and "no border, divisions 2 by your intel" in event.text
+
+    fog.publish("SWE", {"POL": Intel(army=0.9)}, "1939-09-01")      # POL shown exactly: 40
+    try:
+        state = _read(tmp_path, _day(1), _day(2, {"POL": (40, 0, 0)}), _day(3, {"POL": (40, 0, 0)}),
+                      _day(4))
+    finally:
+        fog.forget()
+    assert [e.severity for e in state.events if e.kind == "war_declared"] == ["critical"]
+
+
+def test_a_far_enemy_whose_shown_range_reaches_ten_stays_critical(tmp_path):
+    """Review of prog/t1-fog-tree: severity came from the LOW end of the fogged range, so a big
+    far enemy at low army intel was often downgraded to notable. Only a range wholly under 10 is
+    small."""
+    from hoi4_harness import fog
+    from hoi4_harness.world import Intel
+
+    if fog.status():
+        pytest.skip(f"no intel table: {fog.status()}")
+    fog.publish("SWE", {"USA": Intel(army=0.06)}, "1939-09-01")
+    try:
+        shown = fog.show("divisions", 12, "USA", {"army": 0.06}, "1939-09-01")
+        low, high = (int(x) for x in shown.split("-"))
+        assert low < 10 <= high                      # the case the old rule got wrong
+        state = _read(tmp_path, _day(1), _day(2, {"USA": (12, 0, 0)}), _day(3, {"USA": (12, 0, 0)}),
+                      _day(4))
+    finally:
+        fog.forget()
     assert [e.severity for e in state.events if e.kind == "war_declared"] == ["critical"]

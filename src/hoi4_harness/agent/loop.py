@@ -163,6 +163,8 @@ class AgentLoop:
                 wake_gap_days=self.config.campaign_wake_gap_days)
                 if self.config.paced else None),
         )
+        self.policy.auto_fronts = (self.control.alias == "sovereign"
+                                   and bool(getattr(self.config, "sovereign_auto_fronts", False)))
         self.supervisor = supervisor
         #: The script controllers of a control map, run every turn (None: there are none).
         self.auto = build_layer(self.control, self.config, env) if self.control.explicit else None
@@ -280,8 +282,12 @@ class AgentLoop:
         """Days the clock runs this turn: ``days_per_turn``, or in a campaign what is left
         until the next scheduled review (a critical event still cuts the wait short)."""
         if self.policy.campaign is None:
-            return self.config.days_per_turn
-        return max(1, self.policy.review_days(state) - days_since_planner)
+            days = self.config.days_per_turn
+        else:
+            days = max(1, self.policy.review_days(state) - days_since_planner)
+        # A supervisor may stop the clock sooner (law_queue: the day a waiting law is affordable).
+        cap = getattr(self.policy, "clock_cap_days", None)
+        return min(days, cap) if cap else days
 
     def _run_turns(self, turns: int, until: str | None) -> None:
         self.begin()

@@ -1531,6 +1531,126 @@ llm_bridge_target_category = {
 		ai_will_do = { factor = 0 }
 	}
 
+	llmb_directive_ask_military_access = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_ask_military_access = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
+	llmb_directive_ask_docking_rights = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_ask_docking_rights = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
+	llmb_directive_ask_air_base_access = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_ask_air_base_access = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
+	llmb_directive_offer_docking_rights = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_offer_docking_rights = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
+	llmb_directive_offer_air_base_access = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_offer_air_base_access = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
+	llmb_directive_ask_market_access = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_ask_market_access = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
+	llmb_directive_call_to_arms = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_call_to_arms = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
+	llmb_directive_join_their_war = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_join_their_war = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
+	llmb_directive_accept_requests = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_accept_requests = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
+	llmb_directive_refuse_requests = {
+		icon = generic_political_actions
+		cost = 0
+		fire_only_once = no
+		days_re_enable = 0
+		available = { always = yes }
+		complete_effect = {
+			llm_bridge_raise_refuse_requests = yes
+		}
+		ai_will_do = { factor = 0 }
+	}
+
 	llmb_theater_defensive = {
 		icon = generic_political_actions
 		cost = 0

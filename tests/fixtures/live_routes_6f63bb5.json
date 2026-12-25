@@ -1,0 +1,435 @@
+{
+ "ops": [
+  [
+   1,
+   "echo"
+  ],
+  [
+   2,
+   "noop"
+  ],
+  [
+   10,
+   "research"
+  ],
+  [
+   11,
+   "change_law"
+  ],
+  [
+   12,
+   "steer_production"
+  ],
+  [
+   13,
+   "front_order"
+  ],
+  [
+   14,
+   "construction"
+  ],
+  [
+   15,
+   "diplomacy"
+  ],
+  [
+   16,
+   "steer"
+  ],
+  [
+   17,
+   "ai_directive"
+  ],
+  [
+   18,
+   "ai_posture"
+  ],
+  [
+   19,
+   "clear_directives"
+  ],
+  [
+   20,
+   "region_order"
+  ],
+  [
+   21,
+   "prod_target"
+  ],
+  [
+   22,
+   "build_target"
+  ],
+  [
+   24,
+   "province_building"
+  ],
+  [
+   25,
+   "cond"
+  ],
+  [
+   26,
+   "plan_off"
+  ],
+  [
+   100,
+   "air_navy.an_air_mission"
+  ],
+  [
+   101,
+   "air_navy.an_coast_defense"
+  ],
+  [
+   102,
+   "air_navy.an_invasion_sea_control"
+  ],
+  [
+   103,
+   "air_navy.an_naval_invasion_priority"
+  ],
+  [
+   104,
+   "air_navy.an_naval_mission_priority"
+  ],
+  [
+   105,
+   "air_navy.an_navy_reflex"
+  ],
+  [
+   106,
+   "espionage.agency_branch"
+  ],
+  [
+   107,
+   "espionage.agency_upgrade"
+  ],
+  [
+   108,
+   "espionage.decrypt_cipher"
+  ],
+  [
+   109,
+   "espionage.recruit_operative"
+  ],
+  [
+   110,
+   "espionage.spy_mission"
+  ],
+  [
+   111,
+   "espionage.spy_operation"
+  ],
+  [
+   112,
+   "espionage.spy_tables"
+  ],
+  [
+   113,
+   "faction_detail.add_faction_goal"
+  ],
+  [
+   114,
+   "faction_detail.dismantle_faction"
+  ],
+  [
+   115,
+   "faction_detail.faction_initiative_priority"
+  ],
+  [
+   116,
+   "faction_detail.kick_from_faction"
+  ],
+  [
+   117,
+   "faction_detail.set_faction_rule"
+  ],
+  [
+   120,
+   "mio.attach_mio_policy"
+  ],
+  [
+   121,
+   "mio.unlock_mio_trait"
+  ],
+  [
+   122,
+   "projects_raids.prefer_prototype_option"
+  ],
+  [
+   123,
+   "projects_raids.prefer_special_project"
+  ],
+  [
+   124,
+   "projects_raids.raid_priority"
+  ],
+  [
+   125,
+   "surface_probe.surface_probe"
+  ]
+ ],
+ "routes": {
+  "add_faction_goal": [
+   "Live",
+   "faction_detail.add_faction_goal"
+  ],
+  "add_production_line": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "agency_branch": [
+   "Hidden",
+   "no live route yet"
+  ],
+  "agency_upgrade": [
+   "Live",
+   "espionage.agency_upgrade"
+  ],
+  "air_mission": [
+   "Live",
+   "air_navy.an_air_mission"
+  ],
+  "answer_events": [
+   "Hidden",
+   "its per-plan event files are read at launch (the game reads its files only at launch)"
+  ],
+  "attach_mio_policy": [
+   "Live",
+   "mio.attach_mio_policy"
+  ],
+  "change_law": [
+   "Live",
+   "change_law"
+  ],
+  "clear_ai_directives": [
+   "Live",
+   "clear_directives"
+  ],
+  "click_gui_button": [
+   "Hidden",
+   "no live route yet"
+  ],
+  "coast_defense": [
+   "Live",
+   "air_navy.an_coast_defense"
+  ],
+  "construction_level_target": [
+   "Hidden",
+   "one target per building and place is too many combinations for a table the game loads at launch"
+  ],
+  "construction_target": [
+   "Live",
+   "build_target"
+  ],
+  "decrypt_cipher": [
+   "Live",
+   "espionage.decrypt_cipher"
+  ],
+  "design_division_template": [
+   "Hidden",
+   "its arguments are lists, which do not fit the mailbox's 8 numbers"
+  ],
+  "design_equipment": [
+   "Hidden",
+   "its arguments are lists, which do not fit the mailbox's 8 numbers"
+  ],
+  "diplomacy_act": [
+   "Live",
+   "diplomacy"
+  ],
+  "diplomacy_steer": [
+   "Live",
+   "diplo_live.diplomacy_steer"
+  ],
+  "dismantle_faction": [
+   "Live",
+   "faction_detail.dismantle_faction"
+  ],
+  "edit_template": [
+   "Hidden",
+   "its arguments are lists, which do not fit the mailbox's 8 numbers"
+  ],
+  "faction_initiative_priority": [
+   "Live",
+   "faction_detail.faction_initiative_priority"
+  ],
+  "fire_advisor": [
+   "Live",
+   "politics_live.fire_advisor"
+  ],
+  "grant_license": [
+   "Live",
+   "diplo_live.grant_license"
+  ],
+  "hire_advisor": [
+   "Live",
+   "politics_live.hire_advisor"
+  ],
+  "invasion_sea_control": [
+   "Live",
+   "air_navy.an_invasion_sea_control"
+  ],
+  "kick_from_faction": [
+   "Live",
+   "faction_detail.kick_from_faction"
+  ],
+  "naval_blockade": [
+   "Hidden",
+   "its blocks are written per plan (a country times a sea region), and the game reads its files only at launch"
+  ],
+  "naval_invasion_priority": [
+   "Live",
+   "air_navy.an_naval_invasion_priority"
+  ],
+  "naval_mission_priority": [
+   "Live",
+   "air_navy.an_naval_mission_priority"
+  ],
+  "navy_reflex": [
+   "Live",
+   "air_navy.an_navy_reflex"
+  ],
+  "peace_aims": [
+   "Hidden",
+   "its per-plan files are read at launch (the game reads its files only at launch)"
+  ],
+  "prefer_mio_trait": [
+   "Live",
+   "mio.unlock_mio_trait"
+  ],
+  "prefer_prototype_option": [
+   "Live",
+   "projects_raids.prefer_prototype_option"
+  ],
+  "prefer_special_project": [
+   "Live",
+   "projects_raids.prefer_special_project"
+  ],
+  "press": [
+   "Hidden",
+   "no live route yet"
+  ],
+  "production_target": [
+   "Live",
+   "prod_target"
+  ],
+  "queue_construction": [
+   "Live",
+   "construction"
+  ],
+  "queue_province_building": [
+   "Live",
+   "province_building"
+  ],
+  "raid_priority": [
+   "Live",
+   "projects_raids.raid_priority"
+  ],
+  "recall_attache": [
+   "Live",
+   "diplo_live.recall_attache"
+  ],
+  "recall_volunteers": [
+   "Live",
+   "diplo_live.recall_volunteers"
+  ],
+  "recruit_operative": [
+   "Live",
+   "espionage.recruit_operative"
+  ],
+  "release_subject": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "revoke_guarantee": [
+   "Live",
+   "diplo_live.revoke_guarantee"
+  ],
+  "set_ai_directive": [
+   "Live",
+   "ai_directive"
+  ],
+  "set_ai_posture": [
+   "Live",
+   "ai_posture"
+  ],
+  "set_doctrine": [
+   "Live",
+   "politics_live.set_doctrine"
+  ],
+  "set_faction_rule": [
+   "Live",
+   "faction_detail.set_faction_rule"
+  ],
+  "set_focus_path": [
+   "Hidden",
+   "the national focus path is patched into the focus tree, which the game reads it only at launch"
+  ],
+  "set_front_order": [
+   "Live",
+   "front_order"
+  ],
+  "set_occupation_law": [
+   "Live",
+   "politics_live.set_occupation_law"
+  ],
+  "set_region_order": [
+   "Live",
+   "region_order"
+  ],
+  "spy_mission": [
+   "Live",
+   "espionage.spy_mission"
+  ],
+  "spy_operation": [
+   "Live",
+   "espionage.spy_operation"
+  ],
+  "steer_army": [
+   "Live",
+   "steer"
+  ],
+  "steer_intelligence": [
+   "Live",
+   "steer"
+  ],
+  "steer_market": [
+   "Live",
+   "steer"
+  ],
+  "steer_navy": [
+   "Live",
+   "steer"
+  ],
+  "steer_production": [
+   "Live",
+   "steer"
+  ],
+  "steer_research": [
+   "Live",
+   "research"
+  ],
+  "steer_spending": [
+   "Live",
+   "steer"
+  ],
+  "take_decision": [
+   "Hidden",
+   "it needs a per-country table that is not built yet"
+  ],
+  "trade_embargo": [
+   "Live",
+   "diplo_live.trade_embargo"
+  ],
+  "unlock_mio_trait": [
+   "Live",
+   "mio.unlock_mio_trait"
+  ],
+  "x": [
+   "Hidden",
+   "no live route yet"
+  ]
+ },
+ "source": "origin/main 6f63bb5, before #402; wave 1e: the five faction kinds live (ops 108-112)"
+}

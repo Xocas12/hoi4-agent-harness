@@ -1,0 +1,48 @@
+guiTypes = {
+	containerWindowType = {
+		name = "FIN_council_window"
+		size = { width = 400 height = 200 }
+		buttonType = {
+			name = "fin_call_session"
+			buttonText = "FIN_call_session_button"
+		}
+		buttonType = {
+			name = "fin_end_the_world"
+			text = "FIN_end_the_world_button"
+		}
+		buttonType = {
+			name = "fin_charm_neighbours"
+		}
+		iconType = {
+			name = "fin_mood_icon"
+		}
+		instantTextboxType = {
+			name = "fin_support_text"
+			text = "FIN_council_support_text"
+		}
+		gridBoxType = {
+			name = "fin_member_grid"
+		}
+	}
+	containerWindowType = {
+		name = "FIN_council_member_entry"
+		buttonType = {
+			name = "fin_member_pick"
+			pdx_tooltip = "FIN_member_pick_tt"
+		}
+		instantTextboxType = {
+			name = "fin_member_loyalty"
+			text = "[?THIS.FIN_loyalty]"
+		}
+	}
+	containerWindowType = {
+		name = "fin_reform_inlay_container"
+		progressbarType = {
+			name = "fin_reform_bar"
+		}
+		instantTextboxType = {
+			name = "fin_reform_text"
+			text = "FIN_reform_text"
+		}
+	}
+}

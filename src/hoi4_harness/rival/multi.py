@@ -58,7 +58,7 @@ from .runner import (
     _read_rival,
     build_policy,
 )
-from .safety import KeyWatch
+from .safety import KeyWatch, hook_keys
 from .setup import apply_defaults, human_tags_in_log, planner_config_for, share_weights
 
 SUMMARY_FILE = "rival-summary.json"
@@ -386,7 +386,7 @@ def build_session(members: list[Member], config: HarnessConfig, log: CampaignLog
         driver = m.env.adapter.writer.router.driver
         driver.key_watch = watch
         keys = driver._keys()
-        keys.on_send, keys.before_send = watch.own_input, watch.check
+        hook_keys(driver, keys, watch)
         m.queue.attach(policy, watch)
     session = MultiRivalSession(members, config, policy, watch, log, now=now, sleep=sleep,
                                 alive=alive)

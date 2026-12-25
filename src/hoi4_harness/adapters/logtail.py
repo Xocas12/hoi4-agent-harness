@@ -87,6 +87,8 @@ EVENT_CODES = {
     "36": ("nuke_dropped", "critical"),      # ROOT dropped a nuclear bomb, anywhere
     "37": ("operative_captured", "notable"), # in ROOT's country, working for FROM
     "38": ("ruling_party_changed", "notable"),  # THIS changed its ruling party, anywhere
+    # on_before_peace_conference_start (#394): ROOT a winner, FROM a loser, before kind 34.
+    "39": ("peace_conference_before", "notable"),
 }
 
 #: Event kinds that say the same thing every pulse: reported once per (kind, tag, other).
@@ -94,6 +96,8 @@ ONCE_PER_PAIR = ("justifying",)
 #: Codes the mod emits for wars touching the player or map changes anywhere: never filtered
 #: by tag (the mod did that).
 WORLD_CODES = ("21", "23", "24", "25", "36", "38")
+#: The mod's capitulation code; logged in the capitulating country's scope.
+CAPITULATION_CODE = "2"
 
 #: Counters on the state line that only ever go up. The game has no on_action
 #: for a finished tech or building (1.19.5.0), so a rise between two state
@@ -119,6 +123,13 @@ FIELDS = {
     "mp": ("manpower", int),
     # Own surrender progress, 0-1 (additive in v5; absent from older mods: stays None).
     "surr": ("surrender_progress", lambda v: float(v) / 100.0),
+    # The top bar's tooltips (parity wave 4d, additive in v5; absent from older mods: stay None).
+    "ppg": ("pp_growth", float),
+    "wsb": ("ws_bombing", lambda v: float(v) / 100.0),
+    "wsc": ("ws_casualties", lambda v: float(v) / 100.0),
+    "wsv": ("ws_convoys", lambda v: float(v) / 100.0),
+    "mpdep_k": ("manpower_deploying", lambda v: round(float(v) * 1000)),
+    "dep_k": ("army_manpower_k", float),
 }
 
 #: How much of the log's start identifies it: a session's first line carries
@@ -147,6 +158,11 @@ NOT_EMITTED = [
     # Per-theater posture is learned from theater_posture events, as posture is.
     "theater_postures",
 ]
+
+#: The live map's world-wide lines (mod llm_bridge_live.txt and on_state_control_changed): every
+#: state's controller flip and the owner sweep. They carry no country of the player's and are
+#: read by live_front.py; this reader ignores them.
+LIVE_MAP_KINDS = frozenset({"ctl", "own", "ownbegin", "ownend"})
 
 #: Events that say what the AI's posture now is.
 POSTURE_EVENTS = {"posture_defensive": "defensive", "posture_offensive": "offensive"}
@@ -417,7 +433,10 @@ class LogTailAdapter(GameAdapter):
         """
         tags = [fields.get("tag")]
         if kind == "evt":
-            if fields.get("kind", "").strip() in WORLD_CODES:
+            code = fields.get("kind", "").strip()
+            if code in WORLD_CODES or (code == CAPITULATION_CODE and not fields.get("other")):
+                # A capitulation comes with no ``other`` (12-18: POL, HOL, BEL, LUX, FRA and NOR
+                # all fell unseen, #371); the mod logs only one that touches a harness country.
                 # The mod already kept these to wars that touch the player, or to rare map
                 # changes anywhere (#234 item 4): "ENG entered the war against CZE" while CZE
                 # fights the player names neither side as the player.
@@ -427,6 +446,8 @@ class LogTailAdapter(GameAdapter):
         return not tags or self.country.upper() in tags
 
     def _apply(self, kind: str, fields: dict[str, str]) -> None:
+        if kind in LIVE_MAP_KINDS:
+            return      # the world map's lines (live_front.py reads them); nothing of this country
         state = self._state
         if self.country and not self._concerns_player(kind, fields):
             if kind == "state" and fields.get("ai", "").strip() == "0" and fields.get("tag"):
@@ -443,6 +464,10 @@ class LogTailAdapter(GameAdapter):
                 fields.get("date", "") or fields.get("start", "")
             )
             if iso:
+                if state.capitulations and state.date and _days(iso, state.date) > 1:
+                    # A save from an earlier day was loaded: a capitulation after it is another
+                    # timeline's (#371). The log's own jitter is at most a day.
+                    state.capitulations = {t: d for t, d in state.capitulations.items() if d <= iso}
                 state.date = iso
                 # The hour belongs to the date it came with; a date from the printed token
                 # has none, and a stale hour beside a new date would mislead.
@@ -489,6 +514,9 @@ class LogTailAdapter(GameAdapter):
             event_kind, severity = EVENT_CODES.get(code, (code or "unknown", "info"))
             if event_kind == "war_declared":
                 self._announce_war(fields)
+            if event_kind == "capitulation" and fields.get("tag", "").strip():
+                fell = fields["tag"].strip().upper()
+                state.capitulations.setdefault(fell, fields.get("_engine_date") or state.date)
             if event_kind in POSTURE_EVENTS or event_kind == "directives_cleared":
                 state.posture = POSTURE_EVENTS.get(event_kind)
                 if "posture" in state.unknown_fields:
@@ -528,7 +556,9 @@ class LogTailAdapter(GameAdapter):
                     kind=event_kind,
                     text=_event_text(event_kind, fields.get("detail", ""), fields),
                     severity=severity,
-                    date=state.date,
+                    # The line's own day: the kept country's clock stops when its lines do,
+                    # and a war of 05-15 was filed under 05-02 (12-17 review).
+                    date=fields.get("_engine_date") or state.date,
                 )
             )
 
@@ -578,6 +608,9 @@ class LogTailAdapter(GameAdapter):
             return
         self._state.state_forces = sorted(picture, key=lambda f: f.state)
         self._state.state_forces_date = fields.get("_engine_date") or self._state.date
+        # A complete run is a real answer, n=0 included: the front is known from here on.
+        if "fronts" in self._state.unknown_fields:
+            self._state.unknown_fields.remove("fronts")
 
     def _open_tick(self, fields: dict[str, str]) -> None:
         """A state line starts a tick: the probe lines after it say what is running.
@@ -735,13 +768,24 @@ class LogTailAdapter(GameAdapter):
                 else:
                     # A small enemy far away (no border, under 10 divisions) is news, not an
                     # emergency: 11-28 Liberia joining the war against Germany woke the planner
-                    # as a critical event. An unread border or size stays critical.
+                    # as a critical event. An unread border stays critical. The size is what
+                    # the player's intel ledger shows (fog.show), never the mod's exact count
+                    # (fog audit row 10). Only a range wholly under 10 is small: a size shown
+                    # as ??? (no reading, or before the first save) or a range reaching 10
+                    # stays critical, since a big far enemy downgraded is the worse mistake.
+                    from .. import fog
+
                     found = self._war(enemy, fields)
-                    minor = (found.borders is False and found.enemy_divisions is not None
-                             and found.enemy_divisions < MINOR_ENEMY_DIVISIONS)
+                    shown = (fog.show("divisions", found.enemy_divisions, enemy,
+                                      fog.intel_for(self._state.country).get(enemy),
+                                      fog.seed_date(self._state.country, self._state.date))
+                             if found.enemy_divisions is not None else fog.HIDDEN)
+                    numbers = [int(x) for x in re.findall(r"\d+", fog.untag(shown))]
+                    minor = (found.borders is False and bool(numbers)
+                             and numbers[-1] < MINOR_ENEMY_DIVISIONS)
                     self._pending.append(GameEvent(
                         kind="war_declared", text=f"at war with {enemy}"
-                        + (f" (no border, {found.enemy_divisions} divisions)" if minor else ""),
+                        + (f" (no border, divisions {shown} by your intel)" if minor else ""),
                         severity="notable" if minor else "critical", date=self._state.date))
         # Positive evidence shows at once, like a probe line; only a complete day
         # without the enemy takes it off the list.
@@ -952,3 +996,11 @@ class LogTailAdapter(GameAdapter):
         or the writer set.
         """
         return wait_for_days(self.read_state, days, self.poll_seconds)
+
+
+def _days(earlier: str, later: str) -> int:
+    """Days from ``earlier`` to ``later`` (ISO dates); 0 when either does not parse."""
+    try:
+        return (date.fromisoformat(later[:10]) - date.fromisoformat(earlier[:10])).days
+    except ValueError:
+        return 0

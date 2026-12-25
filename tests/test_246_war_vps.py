@@ -27,9 +27,10 @@ def test_vp_lines_for_an_enemy_in_contact_and_own_losses(monkeypatch):
     pic = SimpleNamespace(world=world, me="GER", contact={"FRA": [object()]})
     monkeypatch.setattr(W, "vp_names", lambda index: {100: "Paris", 101: "Lyon", 200: "Aachen"})
     lines = W._war_vp_lines(pic, layer, None)
-    assert lines[0] == ("  To capitulate FRA, take its victory points: Paris 50, Lyon 15 (held by GER), "
-                        "province 102 10; it still holds 60 of its 75")
-    assert lines[1].startswith("  YOUR victory points held by others: 20 of 20 (Aachen 20 (held by FRA))")
+    assert lines[0] == ("  To capitulate FRA, take its victory points: Paris 50 in state 1, "
+                        "Lyon 15 in state 2 (held by GER), province 102 10 in state 3; "
+                        "it still holds 60 of its 75")
+    assert lines[1].startswith("  YOUR victory points held by others: 20 of 20 (Aachen 20 in state")
     assert all("ENG" not in line for line in lines)           # no contact with ENG: no line
 
 

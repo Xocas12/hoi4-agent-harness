@@ -32,6 +32,11 @@ def make_user(tmp_path, pdx=PDX):
     return user, repo
 
 
+def backup_name(user) -> str:
+    """restore names its backup since e7305bf (there is no default: the newest can be modded)."""
+    return ls.list_backups(user)[-1].name
+
+
 def run(user, repo, *args):
     lines = []
     code = ls.main([*args, "--user-dir", str(user)], lister=lambda: ["explorer.exe"], repo_mod=repo,
@@ -59,7 +64,7 @@ def test_157_dry_run_leaves_pdx_settings_alone(tmp_path):
 def test_157_restore_puts_the_renderer_back(tmp_path):
     user, repo = make_user(tmp_path)
     run(user, repo, "prepare", "--apply")
-    assert run(user, repo, "restore", "--apply")[0] == 0
+    assert run(user, repo, "restore", "--apply", "--backup", backup_name(user))[0] == 0
     assert (user / "pdx_settings.txt").read_bytes().decode() == PDX
 
 
@@ -72,7 +77,7 @@ def test_157_dx11_or_no_file_is_left_alone(tmp_path):
     user2, repo2 = make_user(tmp_path / "b", pdx=None)
     run(user2, repo2, "prepare", "--apply")
     assert not (user2 / "pdx_settings.txt").exists()            # prepare never creates it
-    assert run(user2, repo2, "restore", "--apply")[0] == 0
+    assert run(user2, repo2, "restore", "--apply", "--backup", backup_name(user2))[0] == 0
 
 
 def test_157_restore_from_a_backup_made_before_pdx_settings_was_tracked(tmp_path):
@@ -83,7 +88,7 @@ def test_157_restore_from_a_backup_made_before_pdx_settings_was_tracked(tmp_path
     del manifest["files"]["pdx_settings.txt"]
     (backup / "manifest.json").write_text(json.dumps(manifest))
     (backup / "pdx_settings.txt").unlink()
-    assert run(user, repo, "restore", "--apply")[0] == 0
+    assert run(user, repo, "restore", "--apply", "--backup", backup.name)[0] == 0
     assert (user / "pdx_settings.txt").exists()                 # not renamed away
 
 

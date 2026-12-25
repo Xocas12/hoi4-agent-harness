@@ -1,0 +1,415 @@
+# LLM Bridge -- the world's diplomacy, as a player hears of it: faction joins and leaves,
+# guarantees, non-aggression pacts, military access, lend-lease, peace conferences and pockets.
+#
+# One line per change, never a running state dump:
+#
+#   LLMB|v5|diplo|k=<kind>|tag=<X>|other=<Y>|on=<1|0>
+#
+#   k=faction_join    tag joined the faction led by other                      on=1
+#   k=faction_leave   tag left the faction led by other                        on=0
+#   k=faction_create  tag now leads a faction of its own, no other: on=1; its faction was
+#                     dissolved (it leads none and is in none): on=0 (docs/llmb-diplo.md)
+#   k=guarantee       tag guarantees other's independence (on=0: no longer; why=war when other
+#                     is at war with tag; not printed when other joined tag's faction)
+#   k=nap             tag and other signed a non-aggression pact (on=0: it ended); ally=1 when
+#                     the two were already in one faction or at war together
+#   k=access          tag has military access through other (on=0: lost it)
+#   k=lendlease       tag lend-leases to other (on=0: stopped)
+#   k=peace           tag (a winner) and other (a loser) at a peace conference: on=1 opened,
+#                     on=0 ended (llm_bridge_world_on_actions.txt); conferences with no
+#                     harness country in them only (theirs are evt kinds 34/35)
+#   k=encircled       some of tag's divisions stand in a pocket (llm_bridge_wd_pocket); other
+#                     is empty; on=0 when none do any more
+#   k=supply_low      never printed: 1.20 has no trigger for a unit's or country's supply
+#                     (triggers_documentation.md has none), so there is nothing to read
+#
+# Why a poll: 1.20 has no on_action for guarantees, pacts, access or lend-lease
+# (common/on_actions/_documentation.md lists none), and on_join_faction "DOES NOT FIRE ON
+# ADD_TO_FACTION EFFECT" (vanilla common/on_actions/00_on_actions.txt:649), which is how events,
+# focuses and the join request itself (events/Generic.txt generic.2, `add_to_faction = FROM`) add
+# a member: rehearsal 5 logged one on_join_faction line for about 14 Axis joins.
+#
+# State is kept in the game, so a line prints only on a change and a reload repeats nothing:
+#   faction: country flags llmb_wd_fac (in a faction), llmb_wd_leads (leads it) and the country
+#     variable llmb_wd_lead (its leader), on every country.
+#   relations: a flag on the TARGET named after the actor, llmb_wd_gu@ACTOR, llmb_wd_ma@ACTOR,
+#     llmb_wd_ll@ACTOR; a pact sets llmb_wd_nap@OTHER on both sides. Each direction of each pair
+#     has one home whichever country's pass sees it first, so two watched countries do not both
+#     print the same change.
+#   A country's first pass records what already holds without printing (flags llmb_wd_fseen,
+#   llmb_wd_base): the game start is not news. For faction membership that holds only in the
+#   first two days after the mod first ran (global flag llmb_wd_start); a country first seen
+#   later (one released or created mid-game: CRO on 1940.10.26 in rehearsal 5, in the Axis's wars
+#   within hours) prints the faction it is already in, as a join (or a create when it leads).
+#
+# Cost (worst case): llm_bridge_wd_faction_check is 3-6 trigger checks per country per day.
+# llm_bridge_wd_relations is one every_other_country pass (~150 countries x ~20 checks, about 3k
+# trigger evaluations), daily for each harness country and weekly for each watched one (majors
+# and the harness countries' neighbours, typically 15-25): a few thousand checks per game day
+# spread over the day's ticks, never every_country x every_country. llm_bridge_wd_encircled_check
+# is one any_state pass (~1000 states, cheapest test first) per harness country per day, at war
+# only: the same order as the front picture llm_bridge_emit_front already runs every tick.
+#
+# Scopes: ROOT is the country whose on_daily/on_weekly tick runs the effect (vanilla's on_daily:
+# "ROOT set to that country", llm_bridge_on_actions.txt). Inside every_other_country THIS is the
+# other country and PREV the ticking one; inside `ROOT = { }` from there, PREV is the other country.
+# Scoped flags `name@ROOT` / `name@PREV`: vanilla events/Generic.txt `alliance_inviter@ROOT`,
+# common/** `political_platform_@PREV` (500 uses). `var:x = { }` as a scope and as a trigger
+# target: vanilla common/scripted_effects/00_scripted_effects.txt:938 and
+# INS_scripted_effects.txt:2469. `set_variable = { v = THIS.faction_leader }`: vanilla
+# common/national_focus/finland.txt:5916 (faction_leader: dynamic_variables_documentation.md).
+# Loc [PREV.GetTag]: loc_objects_documentation.md "Prev"; vanilla events log "[PREV.GetName]".
+#
+# VERIFY LIVE (no console): over a few game months game.log holds diplo lines for the Axis and
+# Comintern joins the news shows, and none repeats after a save is reloaded.
+
+# --- faction membership: every country, every day, and on each faction hook -------------------
+
+llm_bridge_wd_faction_check = {
+	if = {
+		limit = { NOT = { has_global_flag = llmb_wd_start } }
+		set_global_flag = llmb_wd_start
+	}
+	if = {
+		limit = {
+			NOT = { has_country_flag = llmb_wd_fseen }
+			# effects_documentation.md has_global_flag: "days since set"; vanilla
+			# common/ai_strategy/SOV.txt:2743 `has_country_flag = { flag = ... days > 15 }`.
+			NOT = { has_global_flag = { flag = llmb_wd_start days > 1 } }
+		}
+		# First look at the game (or mod) start: record, print nothing.
+		set_country_flag = llmb_wd_fseen
+		if = {
+			limit = { is_in_faction = yes }
+			set_country_flag = llmb_wd_fac
+			if = {
+				limit = { is_faction_leader = yes }
+				set_country_flag = llmb_wd_leads
+				set_variable = { llmb_wd_lead = THIS }
+			}
+			else = {
+				set_variable = { llmb_wd_lead = THIS.faction_leader }
+			}
+		}
+	}
+	else_if = {
+		limit = { NOT = { has_country_flag = llmb_wd_fseen } }
+		# First look later in the game: a new country. Mark it seen and fall through to the
+		# checks below in the same call, which print the faction it came into the world in.
+		set_country_flag = llmb_wd_fseen
+		llm_bridge_wd_faction_change = yes
+	}
+	else = {
+		llm_bridge_wd_faction_change = yes
+	}
+}
+
+# What changed since the last look (flags llmb_wd_fac / llmb_wd_leads, variable llmb_wd_lead).
+llm_bridge_wd_faction_change = {
+	if = {
+		limit = { is_in_faction = yes is_faction_leader = yes }
+		if = {
+			limit = {
+				NOT = { has_country_flag = llmb_wd_leads }
+				has_country_flag = llmb_wd_fac
+				has_variable = llmb_wd_lead
+				OR = {
+					is_in_faction_with = var:llmb_wd_lead
+					var:llmb_wd_lead = { is_faction_leader = no }
+				}
+			}
+			# A member that took over the lead of its own faction (the old leader is still in
+			# it, or leads nothing now): the same faction, nothing to print.
+			set_country_flag = llmb_wd_leads
+			set_variable = { llmb_wd_lead = THIS }
+		}
+		else_if = {
+			limit = { NOT = { has_country_flag = llmb_wd_leads } }
+			# A member that now leads a faction of its own left its old one first.
+			if = {
+				limit = { has_country_flag = llmb_wd_fac has_variable = llmb_wd_lead }
+				var:llmb_wd_lead = {
+					log = "LLMB|v5|diplo|k=faction_leave|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=0"
+				}
+			}
+			set_country_flag = llmb_wd_fac
+			set_country_flag = llmb_wd_leads
+			set_variable = { llmb_wd_lead = THIS }
+			log = "LLMB|v5|diplo|k=faction_create|tag=[THIS.GetTag]|on=1"
+		}
+	}
+	else_if = {
+		limit = { is_in_faction = yes }
+		if = {
+			limit = { has_country_flag = llmb_wd_leads }
+			# Was the leader, now a member: the lead passed to another (on_assume_faction_
+			# leadership). Same faction, so nothing to print; track the new leader.
+			clr_country_flag = llmb_wd_leads
+			set_country_flag = llmb_wd_fac
+			set_variable = { llmb_wd_lead = THIS.faction_leader }
+		}
+		else_if = {
+			limit = { NOT = { has_country_flag = llmb_wd_fac } }
+			set_country_flag = llmb_wd_fac
+			set_variable = { llmb_wd_lead = THIS.faction_leader }
+			var:llmb_wd_lead = {
+				log = "LLMB|v5|diplo|k=faction_join|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=1"
+			}
+		}
+		else_if = {
+			limit = { NOT = { is_in_faction_with = var:llmb_wd_lead } }
+			if = {
+				# The old leader still leads a faction: this country moved from one to another.
+				limit = { var:llmb_wd_lead = { is_faction_leader = yes } }
+				var:llmb_wd_lead = {
+					log = "LLMB|v5|diplo|k=faction_leave|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=0"
+				}
+				set_variable = { llmb_wd_lead = THIS.faction_leader }
+				var:llmb_wd_lead = {
+					log = "LLMB|v5|diplo|k=faction_join|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=1"
+				}
+			}
+			else = {
+				# The old leader left or is gone and the faction carries on under another.
+				set_variable = { llmb_wd_lead = THIS.faction_leader }
+			}
+		}
+	}
+	else_if = {
+		limit = { has_country_flag = llmb_wd_fac }
+		# In no faction any more.
+		if = {
+			limit = { has_country_flag = llmb_wd_leads }
+			# Its faction is gone: the contract's "X's faction was dissolved".
+			log = "LLMB|v5|diplo|k=faction_create|tag=[THIS.GetTag]|on=0"
+		}
+		else_if = {
+			limit = { has_variable = llmb_wd_lead }
+			var:llmb_wd_lead = {
+				log = "LLMB|v5|diplo|k=faction_leave|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=0"
+			}
+		}
+		clr_country_flag = llmb_wd_fac
+		clr_country_flag = llmb_wd_leads
+		clear_variable = llmb_wd_lead
+	}
+}
+
+# --- guarantees, pacts, access, lend-lease: one pass over the other countries ----------------
+# Run in the polling country's own scope from its on_daily/on_weekly tick (ROOT = THIS).
+
+llm_bridge_wd_relations = {
+	every_other_country = {
+		# ROOT guarantees THIS.
+		if = {
+			limit = { is_guaranteed_by = ROOT NOT = { has_country_flag = llmb_wd_gu@ROOT } }
+			set_country_flag = llmb_wd_gu@ROOT
+			if = {
+				limit = { ROOT = { has_country_flag = llmb_wd_base } }
+				log = "LLMB|v5|diplo|k=guarantee|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=1"
+			}
+		}
+		else_if = {
+			limit = { has_country_flag = llmb_wd_gu@ROOT NOT = { is_guaranteed_by = ROOT } }
+			clr_country_flag = llmb_wd_gu@ROOT
+			llm_bridge_wd_guarantee_off = yes
+		}
+		# THIS guarantees ROOT.
+		if = {
+			limit = { ROOT = { is_guaranteed_by = PREV NOT = { has_country_flag = llmb_wd_gu@PREV } } }
+			ROOT = { set_country_flag = llmb_wd_gu@PREV }
+			if = {
+				limit = { ROOT = { has_country_flag = llmb_wd_base } }
+				log = "LLMB|v5|diplo|k=guarantee|tag=[THIS.GetTag]|other=[ROOT.GetTag]|on=1"
+			}
+		}
+		else_if = {
+			limit = { ROOT = { has_country_flag = llmb_wd_gu@PREV NOT = { is_guaranteed_by = PREV } } }
+			ROOT = { clr_country_flag = llmb_wd_gu@PREV }
+			ROOT = { llm_bridge_wd_guarantee_off = yes }
+		}
+		# ROOT has military access through THIS.
+		if = {
+			limit = { gives_military_access_to = ROOT NOT = { has_country_flag = llmb_wd_ma@ROOT } }
+			set_country_flag = llmb_wd_ma@ROOT
+			if = {
+				limit = { ROOT = { has_country_flag = llmb_wd_base } }
+				log = "LLMB|v5|diplo|k=access|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=1"
+			}
+		}
+		else_if = {
+			limit = { has_country_flag = llmb_wd_ma@ROOT NOT = { gives_military_access_to = ROOT } }
+			clr_country_flag = llmb_wd_ma@ROOT
+			log = "LLMB|v5|diplo|k=access|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=0"
+		}
+		# THIS has military access through ROOT.
+		if = {
+			limit = { ROOT = { gives_military_access_to = PREV NOT = { has_country_flag = llmb_wd_ma@PREV } } }
+			ROOT = { set_country_flag = llmb_wd_ma@PREV }
+			if = {
+				limit = { ROOT = { has_country_flag = llmb_wd_base } }
+				log = "LLMB|v5|diplo|k=access|tag=[THIS.GetTag]|other=[ROOT.GetTag]|on=1"
+			}
+		}
+		else_if = {
+			limit = { ROOT = { has_country_flag = llmb_wd_ma@PREV NOT = { gives_military_access_to = PREV } } }
+			ROOT = { clr_country_flag = llmb_wd_ma@PREV }
+			log = "LLMB|v5|diplo|k=access|tag=[THIS.GetTag]|other=[ROOT.GetTag]|on=0"
+		}
+		# ROOT lend-leases to THIS.
+		if = {
+			limit = { ROOT = { is_lend_leasing = PREV } NOT = { has_country_flag = llmb_wd_ll@ROOT } }
+			set_country_flag = llmb_wd_ll@ROOT
+			if = {
+				limit = { ROOT = { has_country_flag = llmb_wd_base } }
+				log = "LLMB|v5|diplo|k=lendlease|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=1"
+			}
+		}
+		else_if = {
+			limit = { has_country_flag = llmb_wd_ll@ROOT ROOT = { NOT = { is_lend_leasing = PREV } } }
+			clr_country_flag = llmb_wd_ll@ROOT
+			log = "LLMB|v5|diplo|k=lendlease|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=0"
+		}
+		# THIS lend-leases to ROOT.
+		if = {
+			limit = { is_lend_leasing = ROOT ROOT = { NOT = { has_country_flag = llmb_wd_ll@PREV } } }
+			ROOT = { set_country_flag = llmb_wd_ll@PREV }
+			if = {
+				limit = { ROOT = { has_country_flag = llmb_wd_base } }
+				log = "LLMB|v5|diplo|k=lendlease|tag=[THIS.GetTag]|other=[ROOT.GetTag]|on=1"
+			}
+		}
+		else_if = {
+			limit = { ROOT = { has_country_flag = llmb_wd_ll@PREV } NOT = { is_lend_leasing = ROOT } }
+			ROOT = { clr_country_flag = llmb_wd_ll@PREV }
+			log = "LLMB|v5|diplo|k=lendlease|tag=[THIS.GetTag]|other=[ROOT.GetTag]|on=0"
+		}
+		# A pact is mutual: one flag on each side, set and cleared together.
+		if = {
+			limit = {
+				has_non_aggression_pact_with = ROOT
+				NOT = { has_country_flag = llmb_wd_nap@ROOT }
+				ROOT = { NOT = { has_country_flag = llmb_wd_nap@PREV } }
+			}
+			set_country_flag = llmb_wd_nap@ROOT
+			ROOT = { set_country_flag = llmb_wd_nap@PREV }
+			# ally=1: the two are already on the same side (one faction, or at war together), so
+			# the pact adds nothing. Rehearsal 6 (12-19): FRA-POL on 1939.09.03, ENG-GRE and
+			# FRA-GRE on 1940.10.14, YUG-GRE, GER-BUL a day after BUL joined the Axis.
+			# is_in_faction_with: triggers_documentation.md:5773; has_war_together_with: :5091.
+			if = {
+				limit = {
+					ROOT = { has_country_flag = llmb_wd_base }
+					OR = { is_in_faction_with = ROOT has_war_together_with = ROOT }
+				}
+				log = "LLMB|v5|diplo|k=nap|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=1|ally=1"
+			}
+			else_if = {
+				limit = { ROOT = { has_country_flag = llmb_wd_base } }
+				log = "LLMB|v5|diplo|k=nap|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=1"
+			}
+		}
+		else_if = {
+			limit = {
+				OR = {
+					has_country_flag = llmb_wd_nap@ROOT
+					ROOT = { has_country_flag = llmb_wd_nap@PREV }
+				}
+				NOT = { has_non_aggression_pact_with = ROOT }
+			}
+			clr_country_flag = llmb_wd_nap@ROOT
+			ROOT = { clr_country_flag = llmb_wd_nap@PREV }
+			log = "LLMB|v5|diplo|k=nap|tag=[ROOT.GetTag]|other=[THIS.GetTag]|on=0"
+		}
+	}
+	set_country_flag = llmb_wd_base
+}
+
+# A guarantee that ended, in the guaranteed country's scope (THIS) with the guarantor as PREV:
+# called from both directions of the pass above. Rehearsal 6 (12-19): every one of its seven
+# "guarantee on=0" lines (ENG and FRA of POL 1939.09.03, FRA of ROM, ENG of NOR, DEN, HOL, BEL)
+# came within a week of the guaranteed country joining a faction, never from a guarantor walking
+# away; the harness read "ENG's guarantee of POL ended" the day POL became ENG's ally.
+#   - Joined the guarantor's own faction: the faction_join line already says it, nothing printed.
+#   - At war with the guarantor: why=war.
+#   - Anything else (it joined the other side, or the guarantee was really withdrawn): the bare
+#     line.
+# A watched country is polled weekly (llm_bridge_world_on_actions.txt on_weekly), so its lines
+# carry the poll's date, up to six days after the change; the harness country's own are daily.
+llm_bridge_wd_guarantee_off = {
+	if = {
+		limit = { NOT = { is_in_faction_with = PREV } has_war_with = PREV }
+		log = "LLMB|v5|diplo|k=guarantee|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=0|why=war"
+	}
+	else_if = {
+		limit = { NOT = { is_in_faction_with = PREV } }
+		log = "LLMB|v5|diplo|k=guarantee|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=0"
+	}
+}
+
+# --- pockets: a harness country's own divisions cut off ---------------------------------------
+
+llm_bridge_wd_encircled_check = {
+	if = {
+		limit = { has_war = yes llm_bridge_wd_pocket = yes }
+		if = {
+			limit = { NOT = { has_country_flag = llmb_wd_encircled } }
+			set_country_flag = llmb_wd_encircled
+			log = "LLMB|v5|diplo|k=encircled|tag=[THIS.GetTag]|other=|on=1"
+		}
+	}
+	else_if = {
+		limit = { has_country_flag = llmb_wd_encircled }
+		clr_country_flag = llmb_wd_encircled
+		log = "LLMB|v5|diplo|k=encircled|tag=[THIS.GetTag]|other=|on=0"
+	}
+}
+
+# --- peace conferences: one line per loser, for the conferences no harness country is in -----
+# Called from on_peaceconference_started/_ended (ROOT a winner, FROM a loser, "called for all
+# winners against all losers": common/on_actions/_documentation.md:27-28). A world conference
+# fires once per winner-loser pair (China 1942 in rehearsal 5: JAP and its puppets against seven
+# Chinese tags), so a loser prints once, under the first winner the game hands us. Flag
+# llmb_wd_peace on the loser while its conference runs. A pair with a harness country in it is
+# left to evt kinds 34/35 (llm_bridge_on_actions.txt, #394), which the harness already reads as
+# the same "peace conference began" item: printing it here too would show it twice.
+#
+# The filter has to be per conference, not per pair: rehearsal 6 (12-19) printed "k=peace
+# tag=ITA other=GRE" beside GER's own kinds 34/35 for the same conference (1941.02.19, game.log
+# 63036-63042), because the ITA-GRE pair has no harness country in it. A loser is left out when a
+# harness country is still at war with it on the winner's side, or when the kind 39/34 handler
+# flagged it (llmb_pc_harness, llm_bridge_on_actions.txt): the hooks' order is not documented, so
+# both. The winner's side matters (review of #399): GER at war with SOV must not hide a JAP-SOV
+# conference of a separate war, which GER is not in and hears of only from this line.
+# When neither holds (the war gone by _started and no kind 39) the line still prints; the
+# harness folds it into the same conference item as kinds 34/35 (world_news._conference, by
+# loser and day), so it is one item either way.
+# any_country: triggers_documentation.md:1341; has_war_with: :5100; has_war_together_with: :5091.
+# VERIFY LIVE: a conference GER is a winner in prints kinds 34/35 and no k=peace line.
+
+llm_bridge_wd_peace_started = {
+	if = {
+		limit = {
+			NOT = { llm_bridge_is_harness = yes }
+			FROM = {
+				NOT = { llm_bridge_is_harness = yes }
+				NOT = { has_country_flag = llmb_wd_peace }
+				NOT = { has_country_flag = llmb_pc_harness }
+				NOT = { any_country = { llm_bridge_is_harness = yes has_war_with = PREV has_war_together_with = ROOT } }
+			}
+		}
+		FROM = { set_country_flag = llmb_wd_peace }
+		log = "LLMB|v5|diplo|k=peace|tag=[ROOT.GetTag]|other=[FROM.GetTag]|on=1"
+	}
+}
+
+llm_bridge_wd_peace_ended = {
+	if = {
+		limit = {
+			NOT = { llm_bridge_is_harness = yes }
+			FROM = { NOT = { llm_bridge_is_harness = yes } has_country_flag = llmb_wd_peace }
+		}
+		FROM = { clr_country_flag = llmb_wd_peace }
+		log = "LLMB|v5|diplo|k=peace|tag=[ROOT.GetTag]|other=[FROM.GetTag]|on=0"
+	}
+}

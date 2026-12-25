@@ -5,6 +5,7 @@
     python -m hoi4_harness.micro eval data/micro.jsonl --model data/micro-model.json
     python -m hoi4_harness.micro report runs/overnight-ger-1936      # extract + train + eval in one go
     python -m hoi4_harness.micro simulate -o data/sim --episodes 60  # toy-simulator runs to practise on
+    python -m hoi4_harness.micro outcomes runs/bench/spr-*           # what each rule's orders led to
 
 ``train`` fits on the earlier part of the data and ``eval`` scores on the held-out part with the
 same split, so a model is never judged on rows it learned from.
@@ -43,6 +44,9 @@ def main(argv: list[str] | None = None) -> int:
     ex.add_argument("runs", nargs="+")
     ex.add_argument("-o", "--out", required=True)
     ex.add_argument("--horizon", type=int, default=D.HORIZON_DAYS)
+    oc = sub.add_parser("outcomes", help="per controller rule: what its orders led to (#304)")
+    oc.add_argument("runs", nargs="+")
+    oc.add_argument("--horizon", type=int, default=30)
     for name in ("train", "eval", "report"):
         p = sub.add_parser(name)
         p.add_argument("data", nargs="+", help="dataset files or run directories")
@@ -73,6 +77,10 @@ def main(argv: list[str] | None = None) -> int:
                             run_dir=Path(args.out) / f"sim-{n:03d}")
         print(f"wrote {args.episodes} toy episodes to {args.out}; "
               f"next: python -m hoi4_harness.micro report {args.out}/sim-* --horizon 30")
+        return 0
+    if args.cmd == "outcomes":
+        rows = D.extract_runs([Path(r) for r in args.runs], args.horizon)
+        print(D.render_outcomes(D.outcomes(rows)))
         return 0
     if args.cmd == "extract":
         rows = D.extract_runs([Path(r) for r in args.runs], args.horizon)

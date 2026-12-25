@@ -282,6 +282,17 @@ CONTESTED = (
 )
 
 
+#: Issue #302 (``campaign_contested_focus``): said when the game's AI runs the country and the
+#: model is nonetheless given the national focus.
+CONTESTED_FOCUS = (
+    "Priority focus: the game's AI runs your country, but you ALSO have set_national_focus. The AI "
+    "picks a focus only when none is running, so use it sparingly, for a focus that decides "
+    "something the AI would not see coming (one that ends a mission against you, one a war "
+    "needs). The brief's Focus line on the next save says whether yours is running; if it is "
+    "not, say so with `note` rather than sending it every turn."
+)
+
+
 #: #246 item 26: mechanics of HOI4 1.20 that exist in the game and that no tool reaches (checked
 #: against the action catalog 11-29: no raid, nuke, missile, project, MIO, commander or peace-bid
 #: action). Said once, so the model does not plan a move it cannot make.
@@ -322,6 +333,7 @@ def build_system(
     skills_text: str = "",
     contested: bool = False,
     country: str = "",
+    contested_focus: bool = False,
 ) -> str:
     """Assemble the system prompt.
 
@@ -341,6 +353,8 @@ def build_system(
              else describe(operational_control, campaign=independent, hands=hands)]
     if contested:
         parts.append(CONTESTED)
+    if contested_focus:
+        parts.append(CONTESTED_FOCUS)
     if advisor:
         # Sits with the mechanics, before any guidance: it corrects the fiction
         # that the harness executes what the model calls.
@@ -452,6 +466,8 @@ def system_for(config, index=None) -> str:
         contested=bool(getattr(config, "campaign_contested_production", False)
                        and getattr(config, "campaign", False)),
         country=getattr(config, "country", "") or "",
+        contested_focus=bool(getattr(config, "campaign_contested_focus", False)
+                             and getattr(config, "campaign", False)),
     )
 
 

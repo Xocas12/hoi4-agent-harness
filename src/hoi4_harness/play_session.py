@@ -1,0 +1,940 @@
+"""``hoi4-harness play-ai``: play single player against LLM countries, set up in one go.
+
+For someone who does not want to know how it works. Asked for what is missing (your country, the
+AI countries), it:
+
+1. checks HOI4 is installed and closed, and that Claude Code is there to run the models;
+2. backs up the game's settings and adds the harness mod to the person's playset, last, after
+   their own mods (``scripts/live_setup.py prepare``: the backup it makes is what step 7
+   restores); every table the harness builds is built from that merged playset and stamped
+   with its hash, and a start whose installed tables carry another hash is refused (wave 3d).
+   ``--vanilla`` switches the playset to vanilla plus the harness mod instead (#332);
+3. has each AI country write its plan, or reuses the one it wrote last time (``baked.py``), and
+   compiles it into the mod;
+4. starts one chat responder per AI country (it answers you and may write first) and the chat
+   panel on the game window (``chat_overlay.py``);
+5. launches HOI4 and says what to click;
+6. waits for the game to close;
+7. stops what it started and puts the settings back as they were;
+8. asks each AI country for a short debrief in its own voice ("gg - here is what I was really
+   doing", ``debrief.py``), written to ``debrief.md`` and printed; ``--no-debrief`` skips it.
+
+Nothing is typed into the game. Everything of a session is in ``<runs>/play-<you>-vs-<ais>/``
+(``~/.hoi4-harness/play/runs`` unless --runs or --user-dir says otherwise, not the working folder);
+running the same matchup again reuses the plans, so a saved game can be continued. ``--new``
+starts a new game: the last game's chat, plans and history move to ``<folder>.old-<time>`` and
+the models plan from the bookmark alone (#384), as they do when ``--start`` names another bookmark.
+
+The test mode (#339): ``--user-dir PATH`` makes PATH the user folder for everything (cli.py also
+moves the session folder and the harness's own files under it), and ``--hook-docs`` launches
+the game under the Frida Documents hook (``docs_hook.py``), its Documents a folder whose
+``Paradox Interactive/Hearts of Iron IV`` is PATH, so the game never sees the real folder.
+"""
+
+from __future__ import annotations
+
+import functools
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+GAME_EXE = "hoi4.exe"
+#: How long the game waits for the responders to install their plans and open the chat (#328).
+READY_CAP_S = 300.0
+#: What ``baked --chat`` prints once its plan is installed and its chat is open (cli._baked_chat).
+READY_LINE = "chat open:"
+#: The game's command line, hooked or not.
+GAME_ARGS = ("-gdpr-compliant",)
+#: The bookmark a matchup with no saved plan is planned for, unless --start says otherwise.
+DEFAULT_START = "1936"
+#: Free space on the drive of the user folder or the session folder: below WARN_GB play-ai says
+#: so, below REFUSE_GB it does not start (autosaves are 70-90 MB each, and the game's memory needs
+#: pagefile room; the overnight rig asks for 12 GB).
+WARN_GB, REFUSE_GB = 10.0, 3.0
+
+
+def default_runs_root() -> Path:
+    """Where play-ai keeps its sessions without --runs or --user-dir: one fixed folder under the
+    person's home (``<harness home>/play/runs``), not the folder play-ai happens to start in. A
+    Continue from another folder, or from the desktop shortcut, then finds the same plans, chat and
+    world tree, and nothing is written into a OneDrive-synced checkout."""
+    from .home import home_dir
+
+    return home_dir() / "play" / "runs"
+
+
+def matchup_name(me: str | None, ais: list[str]) -> str:
+    """The session folder's name for this matchup: ``play-<you>-vs-<ais>``."""
+    mine = me.lower() if me else "none"
+    return f"play-{mine}-vs-{'-'.join(t.lower() for t in ais)}"
+
+
+def earlier_runs_roots(cwd: Path | None = None) -> list[Path]:
+    """The folders play-ai kept its sessions in before default_runs_root: ``runs`` under the
+    folder it was started in, and ``runs`` in the checkout (the old desktop shortcut started there)."""
+    found: list[Path] = []
+    for folder in (Path.cwd() if cwd is None else Path(cwd), REPO):
+        candidate = Path(folder) / "runs"
+        if all(candidate.resolve() != seen.resolve() for seen in found):
+            found.append(candidate)
+    return found
+
+
+def _last_touched(folder: Path) -> float:
+    times = [folder.stat().st_mtime]
+    for child in folder.iterdir():
+        try:
+            times.append(child.stat().st_mtime)
+        except OSError:
+            pass
+    return max(times)
+
+
+def choose_runs_root(root: Path, name: str, *, new: bool = False, earlier: list[Path] | None = None,
+                     out: Callable[[str], None] = print) -> Path:
+    """The session root for matchup ``name`` when no --runs was given. ``root`` (the default) when it
+    has this matchup's session, or with --new; otherwise the earlier folder that has one (the newest,
+    when several do), so a Continue after the move keeps its plans, chat and world tree instead of
+    starting a 1936 game over a 1939 save. Every earlier session not used is named, with the way
+    back to it."""
+    root = Path(root)
+    earlier = earlier_runs_roots() if earlier is None else earlier
+    found = [Path(c) for c in earlier
+             if (Path(c) / name).is_dir() and Path(c).resolve() != root.resolve()]
+    chosen = root
+    if found and not new and not (root / name).is_dir():
+        chosen = max(found, key=lambda c: _last_touched(c / name))
+        out(f"Continuing the session in {chosen / name}, kept there by an earlier play-ai. "
+            f"Add --new to start a new game in {root} instead.")
+    for other in found:
+        if other is not chosen:
+            out(f"A session for this matchup is also in {other / name}. This run does not use it. "
+                f'To continue that one, add --runs "{other}" (it is not moved).')
+    return chosen
+
+
+def use_runs_root(runs: Path, environ=None) -> None:
+    """The world tree and the run folder under ``runs`` for this process and what it starts, as
+    the test mode does (use_user_dir). They are set, not defaulted: a HOI4_TREE_ROOT or
+    HOI4_RUN_DIR left in the shell by another rig must not point this session at another
+    campaign's world tree while its files go to ``runs``."""
+    environ = os.environ if environ is None else environ
+    environ["HOI4_TREE_ROOT"] = str(Path(runs) / "world")
+    environ["HOI4_RUN_DIR"] = str(runs)
+
+
+class LaunchRefused(RuntimeError):
+    """The game was not started (or was killed at once): the session ends without playing."""
+
+
+def real_user_roots() -> list[Path]:
+    """The person's own folders a test-mode user folder must stay out of (#339): their Documents
+    folders and every place the game's real user folder may be (paths.default_game_dirs, which
+    ignores ``HOI4_USER_DIR``)."""
+    from . import docs_hook, paths
+
+    return [*docs_hook.real_documents_roots(), *paths.default_game_dirs()]
+
+
+def check_user_dir(user_dir: Path, real_roots=None) -> None:
+    """HookError when ``user_dir`` is, is inside, or contains one of the person's own folders:
+    the test mode would then write into the real Documents (#339)."""
+    from . import docs_hook
+
+    real = docs_hook.overlapping(Path(user_dir).resolve(),
+                                 real_user_roots() if real_roots is None else real_roots)
+    if real is not None:
+        raise docs_hook.HookError(f"{user_dir} overlaps your own folder {real}: use a folder "
+                                  "outside Documents, with copies of the files")
+
+
+def hook_docs_folder(user_dir: Path, *, real_roots=None, make_junction=None, create: bool = True) -> Path:
+    """The Documents folder the hooked game is given (#339): its ``Paradox Interactive/Hearts of
+    Iron IV`` is ``user_dir``. A user folder already at that place has its grandparent; any other
+    gets ``<user_dir>-docs`` beside it, with a junction to ``user_dir`` (made only with
+    ``create``: the pre-flight check makes nothing). HookError for a folder that overlaps the
+    person's Documents (docs_hook.check_docs_path), or a junction that cannot be made."""
+    from . import docs_hook
+
+    user_dir = Path(user_dir).resolve()
+    tail = [part.lower() for part in docs_hook.GAME_SUBDIR.parts]
+    if [part.lower() for part in user_dir.parts[-2:]] == tail:
+        docs = user_dir.parents[1]
+        docs_hook.check_docs_path(docs, real_roots)
+        return docs
+    docs = user_dir.parent / f"{user_dir.name}-docs"
+    docs_hook.check_docs_path(docs, real_roots)
+    if create:
+        try:
+            docs_hook.ensure_docs(docs, user_dir, make_junction=make_junction)
+        except OSError as exc:
+            raise docs_hook.HookError(f"could not make {docs / docs_hook.GAME_SUBDIR}: {exc}") from exc
+    return docs
+
+
+#: Variables that point the harness at a log, save or console folder of their own: the test mode
+#: drops them, so everything is read from its user folder (#339).
+FOLDER_ENV = ("HOI4_SAVE_DIR", "HOI4_LOG_PATH", "HOI4_CONSOLE_DIR")
+
+
+def use_user_dir(user_dir: Path, runs: Path, environ=None) -> None:
+    """The test mode (#339): ``user_dir`` for this process and everything it starts (the
+    responders and the overlay inherit the environment): the user folder outright
+    (``HOI4_USER_DIR``), the harness's own small files (``HOI4_HARNESS_HOME``, unless set) under
+    it, the LLM's world view (``HOI4_TREE_ROOT``) and the run folder under ``runs``."""
+    from .paths import USER_DIR_ENV
+
+    environ = os.environ if environ is None else environ
+    environ[USER_DIR_ENV] = str(user_dir)
+    environ.setdefault("HOI4_HARNESS_HOME", str(Path(user_dir) / "harness-home"))
+    environ.setdefault("HOI4_TREE_ROOT", str(Path(runs) / "world"))
+    environ.setdefault("HOI4_RUN_DIR", str(runs))
+    for name in FOLDER_ENV:
+        environ.pop(name, None)
+
+
+def kill_pid(pid: int) -> None:
+    """End ``pid`` and its children (the hooked game, before its helper)."""
+    if sys.platform != "win32":
+        try:
+            os.kill(int(pid), 9)
+        except OSError:
+            pass
+        return
+    subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True, timeout=30,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+class HelperJob:  # pragma: no cover - Windows kernel object
+    """A Windows job object with KILL_ON_JOB_CLOSE (#374): the helpers put in it (responders, the
+    overlay) end when this process does, however it ends: a closed console window or a crash
+    skips ``finish``. The game is never put in it. Off Windows, or when the job cannot be made,
+    ``add`` does nothing and returns False (``finish`` still terminates the helpers)."""
+
+    def __init__(self):
+        self.handle = None
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.CreateJobObjectW.restype = wintypes.HANDLE
+            k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+            k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                  wintypes.DWORD]
+            k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+
+            class Basic(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                            ("PerJobUserTimeLimit", ctypes.c_int64), ("LimitFlags", wintypes.DWORD),
+                            ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t),
+                            ("ActiveProcessLimit", wintypes.DWORD), ("Affinity", ctypes.c_size_t),
+                            ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+            class Io(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+            class Extended(ctypes.Structure):
+                _fields_ = [("Basic", Basic), ("Io", Io), ("ProcessMemoryLimit", ctypes.c_size_t),
+                            ("JobMemoryLimit", ctypes.c_size_t),
+                            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                            ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+            job = k.CreateJobObjectW(None, None)
+            if not job:
+                return
+            info = Extended()
+            info.Basic.LimitFlags = 0x2000           # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                k.CloseHandle(job)
+                return
+            self.k, self.handle = k, job             # never closed: it closes when we exit
+        except (OSError, AttributeError):
+            self.handle = None
+
+    def add(self, child) -> bool:
+        """Only a real ``subprocess.Popen`` this process started, by the process handle Popen holds,
+        never by PID: a PID can name another process (a test's stand-in child, or a PID Windows
+        gave out again), and the job kills whatever is in it when play-ai exits."""
+        handle = getattr(child, "_handle", None) if isinstance(child, subprocess.Popen) else None
+        if not self.handle or not handle or child.poll() is not None:
+            return False
+        return bool(self.k.AssignProcessToJobObject(self.handle, int(handle)))
+
+
+@functools.cache
+def _live_setup():
+    """``scripts/live_setup.py`` as a module (the tested prepare/restore with backups), loaded once
+    so its ``SetupError`` is one class for every caller."""
+    path = REPO / "scripts" / "live_setup.py"
+    spec = importlib.util.spec_from_file_location("hoi4_live_setup", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"{path} is missing: play-ai runs from a clone of the repository")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def vanilla_dlc_load(text: str) -> str:
+    """``dlc_load.json`` with the harness mod as the only mod (DLC choices kept)."""
+    data = json.loads(text) if text and text.strip() else {}
+    data["enabled_mods"] = ["mod/llm_bridge.mod"]
+    data.setdefault("disabled_dlcs", [])
+    return json.dumps(data, indent=4)
+
+
+def ask_countries(countries: list[tuple[str, str]], ask: Callable[[str], str] = input,
+                  say: Callable[[str], None] = print) -> tuple[str, list[str]]:
+    """The two questions, in words: your country, and the AI countries."""
+    names = dict(countries)
+    majors = [t for t in ("GER", "SOV", "ENG", "FRA", "USA", "ITA", "JAP", "CHI", "POL") if t in names]
+    say("Some countries: " + ", ".join(f"{t} ({names[t]})" for t in majors))
+
+    def pick(question: str, many: bool) -> list[str]:
+        while True:
+            raw = ask(question).strip()
+            tags = [t.strip().upper() for t in raw.replace(";", ",").split(",") if t.strip()]
+            for i, tag in enumerate(tags):
+                if tag not in names:                       # a name instead of a tag
+                    found = [t for t, n in countries if n.lower() == tag.lower()]
+                    if found:
+                        tags[i] = found[0]
+            bad = [t for t in tags if t not in names]
+            if tags and not bad and (many or len(tags) == 1):
+                return tags
+            say(f"Not understood: {raw!r}. Use a country tag like GER or a full name."
+                + ("" if many else " One country."))
+
+    me = pick("Which country will you play? ", many=False)[0]
+    while True:
+        ais = pick("Which countries should the AI play? (comma separated, e.g. SOV) ", many=True)
+        if me not in ais:
+            return me, ais
+        say("That one is yours: pick other countries for the AI.")
+
+
+class Session:
+    """``me``: the person's country, or None when only LLM countries play (``ais`` all of them).
+    One responder process per AI country (``baked --chat``), each told every LLM tag; the
+    overlay opens on Everyone (global). ``spectate``: the person also sees the LLM countries'
+    private lines (the overlay's Overheard, HOI4_CHAT_SPECTATE)."""
+
+    def __init__(self, me: str | None, ais: list[str], *, game_dir: Path, user_dir: Path,
+                 run_root: Path, model: str = "sonnet", instructions: dict[str, str] | None = None,
+                 new: bool = False, out: Callable[[str], None] = print,
+                 running: Callable[[], bool] | None = None, spawn=subprocess.Popen,
+                 launch_game: bool = True, spectate: bool = False, chat_model: str = "haiku",
+                 live_channel: bool = False, start: str | None = None, hook_docs: bool = False,
+                 talk: str = "normal", kill: Callable[[int], None] = kill_pid,
+                 clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep, find_games=None, job=None,
+                 free_bytes: Callable[[Path], int] | None = None,
+                 debrief: bool = True, debrief_factory=None, debrief_cap_s: float | None = None,
+                 vanilla: bool = False):
+        self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
+        #: play-ai --vanilla: the game runs vanilla plus llm_bridge (#332), not the person's mods.
+        self.vanilla = vanilla
+        #: The mod folders the game will load, in order (llm_bridge not among them), and the hash
+        #: of that playset (playset_files.playset_hash); set by prepare_playset.
+        self.mod_folders: list[Path] = []
+        self.playset_hash: str | None = None
+        self.spectate, self.chat_model, self.live_channel = spectate, chat_model, live_channel
+        #: play-ai --talk, passed to every responder (initiative.TALK).
+        self.talk = talk or "normal"
+        self.game_dir, self.user_dir = Path(game_dir), Path(user_dir)
+        self.model, self.instructions, self.new = model, instructions or {}, new
+        self.out, self.spawn, self.launch_game = out, spawn, launch_game
+        #: The post-game debrief (debrief.py): on unless --no-debrief; only after a game launched.
+        self.debrief, self.debrief_factory, self.debrief_cap_s = debrief, debrief_factory, debrief_cap_s
+        self.played = False
+        self.running = running or game_running
+        self.free_bytes = free_bytes or (lambda path: shutil.disk_usage(path).free)
+        self.dir = Path(run_root).resolve() / matchup_name(self.me, self.ais)
+        from .baked import start_text
+
+        #: start None (no --start): the bookmark the saved plans were written for, so a Continue
+        #: keeps them; 1936 for a matchup without one, or with --new (a new game).
+        self.start_given = start is not None
+        self.start = str(start) if start is not None else self.saved_start() or DEFAULT_START
+        start_text(self.start)                     # refuse an unknown bookmark before anything runs
+        self.mod_dir = self.user_dir / "mod" / "llm_bridge"
+        #: This matchup's own chat (#329): a new game does not open on another game's talk.
+        self.chat = self.dir / "chat.jsonl"
+        self.children: list[subprocess.Popen] = []
+        #: tag -> (responder process, its chat.out, the size of chat.out before it started).
+        self.responders: dict[str, tuple[subprocess.Popen, Path, int]] = {}
+        self.backup: str | None = None
+        #: Test mode (#339): the game starts under the Documents hook; its report and the game's pid.
+        self.hook_docs, self.kill, self.clock, self.sleep = hook_docs, kill, clock, sleep
+        #: The kill-on-close job the helpers go in (#374); made when they start.
+        self.job = job
+        self.hook: dict | None = None
+        self.hook_game_pid: int | None = None
+        #: The helper's status file: its ``spawned`` row names the game before any rewrite does.
+        self.hook_status: Path | None = None
+        #: The session's pids.json (#354): the game rows the responders' live channel attaches to.
+        from .session_pids import GamePids, list_processes
+
+        self.game_pids = GamePids(self.dir / "pids.json", since=time.time(),
+                                  find=find_games or list_processes)
+
+    def saved_start(self) -> str | None:
+        """The bookmark this matchup's saved plans were written for (the first AI's that has one),
+        None without a saved plan or with --new."""
+        if self.new:
+            return None
+        from . import baked
+
+        for tag in self.ais:
+            was = baked.saved_start(self.dir / tag.lower())
+            if was is not None:
+                return was
+        return None
+
+    # --- steps -----------------------------------------------------------------------------
+
+    def check_disk(self) -> list[str]:
+        """The free-space check: a line for the person below WARN_GB, a problem below REFUSE_GB."""
+        lowest = None
+        for folder in (self.user_dir, self.dir):
+            where = Path(folder)
+            while not where.exists() and where.parent != where:
+                where = where.parent              # the session folder may not exist yet
+            try:
+                free = self.free_bytes(where)
+            except OSError:
+                continue
+            if lowest is None or free < lowest[0]:
+                lowest = (free, where)
+        if lowest is None:
+            return []
+        free_gb, where = lowest[0] / 1024 ** 3, lowest[1]
+        drive = where.anchor or str(where)
+        clear = (f"Free some space on {drive}: empty the Recycle Bin, delete old saves in "
+                 f"{self.user_dir / 'save games'} and old sessions under {self.dir.parent}, and "
+                 "clear %TEMP%.")
+        if free_gb < REFUSE_GB:
+            return [f"only {free_gb:.1f} GB free on {drive} (play-ai needs {REFUSE_GB:.0f} GB, "
+                    f"{WARN_GB:.0f} GB for a long game): a save would fail or the game crash. {clear}"]
+        if free_gb < WARN_GB:
+            self.out(f"Warning: only {free_gb:.1f} GB free on {drive}. A long game's autosaves and "
+                     f"memory can fill it, and then a save fails or the game crashes. {clear}")
+        return []
+
+    def check(self) -> list[str]:
+        problems = self.check_disk()
+        if not (self.game_dir / GAME_EXE).exists():
+            problems.append(f"Hearts of Iron IV was not found in {self.game_dir}")
+        if self.running():
+            problems.append("Hearts of Iron IV is running: close it first")
+        try:
+            from .agent.llm.claude_cli import find_cli
+
+            find_cli(None)
+        except Exception:  # noqa: BLE001
+            problems.append("Claude Code was not found: install it and sign in once "
+                            "(https://claude.com/claude-code), then try again")
+        if self.hook_docs:
+            if importlib.util.find_spec("frida") is None:
+                problems.append("--hook-docs needs the frida package (pip install frida)")
+            from .docs_hook import HookError
+
+            try:
+                hook_docs_folder(self.user_dir, create=False)
+            except HookError as exc:
+                problems.append(f"--hook-docs: {exc}")
+        return problems
+
+    def prepare_playset(self) -> None:
+        live = _live_setup()
+        before = {p.name for p in live.list_backups(self.user_dir)}
+        live.prepare(self.user_dir, apply=True, expert_ai=False, repo_mod=REPO / "mod",
+                     lister=live.list_processes, out=lambda line: None, game_dir=self.game_dir)
+        after = [p.name for p in live.list_backups(self.user_dir) if p.name not in before]
+        self.backup = after[-1] if after else None
+        from .playset_files import enabled_mod_dirs, playset_hash, stale
+
+        dlc = self.user_dir / "dlc_load.json"
+        if self.vanilla:
+            dlc.write_text(vanilla_dlc_load(dlc.read_text(encoding="utf-8") if dlc.exists() else ""),
+                           encoding="utf-8")
+            # prepare built the playset files for the person's own mods; this game runs vanilla
+            # (#332), so they are built again for it.
+            line = live.regenerate_playset(self.user_dir, self.mod_dir, self.game_dir)
+        else:
+            # The person's playset (wave 3d): prepare kept their mods, in their order, and put
+            # llm_bridge last, and it built the playset files for exactly those mods.
+            line = "built by prepare"
+        entries, folders = enabled_mod_dirs(self.user_dir)
+        self.mod_folders = [f for f in folders if f.is_dir()]
+        if stale(self.mod_dir, self.user_dir):
+            # The installed probe, reserve and region ids are another playset's: front, reserve
+            # and region orders would point at wrong ids.
+            raise live.SetupError(f"the AI mod's playset files were not rebuilt for "
+                                  f"{'vanilla' if self.vanilla else 'your playset'} ({line})")
+        self.playset_hash = playset_hash(self.game_dir, self.mod_folders)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / "session.json").write_text(json.dumps(
+            {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
+             "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
+             "started": time.time()}, indent=2),
+            encoding="utf-8")
+        if self.vanilla:
+            self.out(f"Your game settings are backed up ({self.backup}); the playset is now vanilla "
+                     "plus the AI mod.")
+        else:
+            missing = len(entries) - len(self.mod_folders)
+            mods = ", ".join(f.name for f in self.mod_folders) or "none"
+            self.out(f"Your game settings are backed up ({self.backup}); the playset is yours "
+                     f"({len(self.mod_folders)} mod(s): {mods}) with the AI mod loaded last."
+                     + (f" {missing} enabled mod(s) were not found on disk and will not load."
+                        if missing else ""))
+
+    def check_tables(self, late=()) -> None:
+        """Wave 3d: refuse to launch when the installed tables were built for another playset
+        than the one the game will load (LaunchRefused, which restores the settings). ``late``:
+        the countries whose responder never got ready (wait_ready): they post nothing, and the
+        person was told their chat is off, so their leftover tables do not stop the game."""
+        from .playset_files import check_installed, running_hash
+
+        if self.playset_hash is None:
+            return
+        now = running_hash(self.user_dir, self.game_dir)
+        if now != self.playset_hash:
+            raise LaunchRefused("the mods in dlc_load.json changed while play-ai was setting up "
+                                f"(playset {self.playset_hash}, now {now}): close the launcher "
+                                "and start play-ai again")
+        ready = [t for t in self.ais if t not in set(late or ())]
+        why = check_installed(self.mod_dir, ready, now, live=self.live_channel)
+        if why:
+            raise LaunchRefused(why)
+
+    def plans(self) -> None:
+        from . import baked
+
+        watch = (self.me,) if self.me else ()
+
+        # A country whose saved plan is for another bookmark starts a new game as surely as --new
+        # does (#384): either way the last game's chat, plans and history leave the matchup first,
+        # so no chat, speak or plan turn of the new game reads them.
+        was_by = {tag: baked.saved_start(self.dir / tag.lower()) for tag in self.ais}
+        moved = {tag: was for tag, was in was_by.items() if was is not None and was != self.start}
+        was = self.saved_start()
+        if not self.start_given and was is not None:
+            self.out(f"Continuing the plans written for the {self.start} start (pass --start to plan "
+                     "for another bookmark).")
+        if not self.new:
+            for tag, old in moved.items():
+                self.out(f"{tag}'s saved plan was written for the {old} start, not {self.start}: "
+                         "it writes a new one.")
+        aside = None
+        if self.new or moved:
+            from .matchup_aside import set_aside_matchup
+
+            why = ("a new game (play-ai --new)" if self.new else
+                   f"a new game: the {self.start} start, not the {next(iter(moved.values()))} one")
+            aside = set_aside_matchup(self.dir, why)
+            if aside is not None:
+                self.out(f"The last game's files in this matchup are set aside in {aside.folder}.")
+                if aside.failed:
+                    self.out("These could not be moved (in use, likely by a helper of an earlier "
+                             "session that is still running) and the new game will see them: "
+                             + ", ".join(aside.failed))
+
+        def one(tag: str) -> str:
+            other = self.me or next((t for t in self.ais if t != tag), "NONE")
+            run_dir = self.dir / tag.lower()
+            # The merged playset's index (wave 3d): the person's mods in load order. Passed only
+            # when there are mods, so a vanilla session builds exactly what it always did.
+            channel = (baked.offline_channel(self.game_dir, tag, self.mod_folders) if self.mod_folders
+                       else baked.offline_channel(self.game_dir, tag))
+            told = self.instructions.get(tag)
+            if told:
+                run_dir.mkdir(parents=True, exist_ok=True)
+                (run_dir / "instructions.txt").write_text(told, encoding="utf-8")
+            elif (run_dir / "instructions.txt").exists():
+                told = (run_dir / "instructions.txt").read_text(encoding="utf-8")
+            plan = None if self.new else baked.load(run_dir, self.start)
+            if self.new:
+                # A new game starts a new world tree: the last one is moved aside, not read (#376).
+                from .world_file import TREE_ROOT, set_aside
+
+                set_aside(TREE_ROOT(tag, other), "a new game (play-ai --new)")
+            if plan is None:
+                from .agent.llm.claude_cli import ClaudeCliClient
+
+                # Every plan written here is a new game's (#384): a saved plan for this bookmark
+                # is kept above, and any other was set aside with its game. It sees the world of
+                # the bookmark's start day when a save of that day exists (X2, #406), never the
+                # newest save, which may be another game's.
+                world, lookup, start_save = baked.start_context(
+                    self.user_dir, self.game_dir, channel.index, tag, other, self.start,
+                    keep_dir=run_dir, person=self.me is not None)
+                if start_save is not None:
+                    self.out(f"{tag} plans from the {self.start} start's world ({start_save.name}).")
+                else:
+                    self.out(f"{tag} plans from the bookmark alone: no text save of the {self.start} "
+                             "start day was found to show it the start screen.")
+                client = ClaudeCliClient(model=self.model, timeout_seconds=900)
+                plan, compiled = baked.make_plan(client, channel, tag, other, request="",
+                                                 instructions=told, world=world, lookup=lookup,
+                                                 person=self.me is not None, start=self.start)
+                verb = "wrote its plan"
+            else:
+                compiled = baked.compile_plan(plan, tag, channel, watch)
+                verb = "kept its plan from last time"
+            baked.install(compiled, self.mod_dir, tag)
+            saved = run_dir / baked.PLAN_FILE
+            replaced = aside.folder / tag.lower() / baked.PLAN_FILE if aside is not None else saved
+            if verb == "wrote its plan" and replaced.exists():
+                # The plan it replaces is kept (#327): a replan for the wrong bookmark is undone
+                # by copying it back (with the rest of its game, from the set-aside folder).
+                bak = saved.with_name(saved.name + ".bak")
+                bak.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(replaced, bak)
+                self.out(f"{tag}'s previous plan (for the {was_by[tag]} start) is kept in {bak}.")
+            baked.save(run_dir, plan, compiled, self.start)
+            return f"{tag} {verb}: {len(compiled.rules)} rules. {plan.get('summary', '')}"
+
+        self.out("The AI countries are planning (a few minutes the first time)...")
+        with ThreadPoolExecutor(max_workers=len(self.ais)) as pool:
+            for line in pool.map(one, self.ais):
+                self.out(line)
+
+    def start_helpers(self) -> None:
+        python = sys.executable
+        windowless = Path(python).with_name("pythonw.exe")
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+            [str(REPO / "src"), os.environ.get("PYTHONPATH", "")]).strip(os.pathsep))
+        if self.spectate:
+            env["HOI4_CHAT_SPECTATE"] = "1"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        if self.job is None:
+            self.job = HelperJob()
+        # The last session's game date is not this game's: the responders write it again once
+        # they read the log, and until then a line is stamped with no date rather than an old one.
+        from .chat import GAME_DATE_FILE
+
+        (self.dir / GAME_DATE_FILE).unlink(missing_ok=True)
+        env["HOI4_CHAT"] = str(self.chat)
+        # The responders install into, and read, this session's user folder, not one they look up
+        # again (#335): a lookup that disagreed wrote a dry run's plan into the real folder.
+        env["HOI4_USER_DIR"] = str(self.user_dir)
+        # No game yet: the responders' live channel waits for the row launch() and its watcher
+        # write (#354). Only a hoi4.exe created from now on can be this session's game.
+        self.game_pids.since = time.time()
+        self.game_pids.reset()
+        for tag in self.ais:                       # one responder per AI country
+            run_dir = self.dir / tag.lower()
+            run_dir.mkdir(parents=True, exist_ok=True)
+            out = run_dir / "chat.out"
+            # chat.out is appended across sessions: readiness reads only what this one writes.
+            offset = out.stat().st_size if out.exists() else 0
+            log = out.open("a", encoding="utf-8")
+            child = self.spawn(
+                [python, "-m", "hoi4_harness.cli", "baked", "--tag", tag]
+                + (["--player", self.me] if self.me else ["--no-person"])
+                + ["--llm-tags", ",".join(self.ais),
+                   "--game-dir", str(self.game_dir), "--model", self.model, "--start", self.start,
+                   "--chat-model", self.chat_model, "--run-dir", str(run_dir), "--chat",
+                   "--chat-file", str(self.chat), "--mod-dir", str(self.mod_dir),
+                   "--pid-file", str(self.game_pids.path)]
+                + (["--live-channel"] if self.live_channel else [])
+                + (["--talk", self.talk] if self.talk != "normal" else []),
+                stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=flags)
+            self.children.append(child)
+            self.job.add(child)
+            self.responders[tag] = (child, out, offset)
+        overlay = windowless if windowless.exists() else Path(python)
+        err = (self.dir / "overlay.err").open("a", encoding="utf-8")
+        # The overlay ends with this session (#374): it exits once play-ai is gone, follows only
+        # this session's game (pids.json), and sits in the kill-on-close job with the responders.
+        # It lists this session's countries, not the global registry's or the last game.log's,
+        # and with one AI country it opens on that country's channel.
+        panel = self.spawn(
+            [str(overlay), "-m", "hoi4_harness.cli", "chat-overlay", "--to", self.overlay_channel(),
+             "--chat", str(self.chat), "--parent-pid", str(os.getpid()),
+             "--pid-file", str(self.game_pids.path)]
+            + (["--me", self.me] if self.me else [])
+            + ["--ai", ",".join(self.ais)]
+            + (["--spectate"] if self.spectate else []),
+            stdout=err, stderr=subprocess.STDOUT, env=env, creationflags=flags)
+        self.children.append(panel)
+        self.job.add(panel)
+
+    def overlay_channel(self) -> str:
+        """The channel the panel opens on: the AI country's in a 1v1 (what the person types goes
+        to it), Everyone otherwise."""
+        return self.ais[0] if len(self.ais) == 1 else "global"
+
+    def _written(self, tag: str) -> str:
+        """What ``tag``'s responder wrote to its chat.out in this session."""
+        _, out, offset = self.responders[tag]
+        try:
+            with out.open("rb") as handle:
+                handle.seek(offset)
+                return handle.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    def wait_ready(self, cap: float = READY_CAP_S, sleep: Callable[[float], None] = time.sleep,
+                   clock: Callable[[], float] = time.monotonic) -> list[str]:
+        """Wait until every responder has installed its plan and opened its chat (#328), so the
+        game never reads a plan file being rewritten. A responder that exited first will never be
+        ready: the wait ends without it, and the person is told its chat is off. The tags not
+        ready, in order."""
+        started = clock()
+        while True:
+            ready = {t for t in self.responders if READY_LINE in self._written(t)}
+            gone = {t for t, (child, _, _) in self.responders.items()
+                    if t not in ready and child.poll() is not None}
+            if len(ready) + len(gone) == len(self.responders) or clock() - started >= cap:
+                break
+            sleep(2.0)
+        late = [t for t in self.responders if t not in ready]
+        for tag in late:
+            tail = "\n".join(self._written(tag).strip().splitlines()[-8:]) or "(no output)"
+            why = ("stopped before its chat opened" if tag in gone
+                   else f"was not ready after {cap:.0f} s")
+            self.out(f"{tag}'s chat {why}: you can play, but {tag} will not answer the chat. "
+                     f"Its last lines ({self.responders[tag][1]}):\n{tail}")
+        return late
+
+    def launch(self) -> None:
+        if self.launch_game and self.hook_docs:
+            self.launch_hooked()
+            if self.hook_game_pid:
+                self.game_pids.record(self.hook_game_pid)
+        elif self.launch_game:
+            game = self.spawn([str(self.game_dir / GAME_EXE), *GAME_ARGS], cwd=str(self.game_dir))
+            if isinstance(getattr(game, "pid", None), int):
+                self.game_pids.record(game.pid)
+        # Kept current while the session runs: a game started another way (--no-launch, the
+        # launcher), one that exits (dead) and a relaunch (a new live row) (#354).
+        self.game_pids.start()
+        names = ", ".join(self.ais)
+        self.out(
+            ("\nHearts of Iron IV is starting.\n" if self.launch_game
+             else "\n--no-launch: the game was not started; this is what the person would read.\n")
+            + (f"  New game: Single Player -> {self.start} -> {self.me}.   A saved game: Continue (or "
+               "Load).\n"
+               if self.me else "  Only LLM countries play: start or load a game as an observer.\n")
+            + f"  Chat with {names}: the panel at the lower left of the game, or press Ctrl+Enter.\n"
+            + f"  From a terminal: hoi4-harness chat --chat \"{self.chat}\" --to {self.ais[0]} \"...\"\n"
+            "  Click the panel's title to switch country. They may write to you first.\n"
+            "  When you are done, save and quit the game: this window then tidies up.\n")
+
+    def launch_hooked(self) -> None:
+        """Start the game through the Documents hook's helper (docs_hook.py), as the overnight rig
+        and live_check do. LaunchRefused, the game killed, unless the helper reports a rewrite of
+        the Documents folder within its timeout: an unhooked game would use the real folder."""
+        from . import docs_hook
+
+        try:
+            docs = hook_docs_folder(self.user_dir)
+        except docs_hook.HookError as exc:
+            raise LaunchRefused(f"--hook-docs: {exc}") from exc
+        self.dir.mkdir(parents=True, exist_ok=True)
+        status = self.dir / f"hook-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+        self.hook_status = status
+        argv = docs_hook.helper_argv(docs_hook.helper_python(sys.executable), docs=docs, status=status,
+                                     game_dir=self.game_dir, args=list(GAME_ARGS), src=REPO / "src")
+        helper = self.spawn(argv, cwd=str(REPO / "src"),
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.children.append(helper)
+        got = docs_hook.wait_for_rewrite(status, clock=self.clock, sleep=self.sleep)
+        self.hook = got.to_json() | {"status_file": str(status), "docs": str(docs)}
+        self.hook_game_pid = int(got.game_pid) if got.game_pid else None
+        if not got.rewrites:
+            why = "; ".join(got.errors) or ("the helper killed the game" if got.killed_no_rewrite
+                                            else "no rewrite reported")
+            self.stop_hooked_game()
+            raise LaunchRefused(f"the Documents hook did not report a rewrite ({why}): the game was "
+                                f"stopped. The hook's record: {status}")
+        self.out(f"Hearts of Iron IV runs under the Documents hook: its Documents folder is {docs}.")
+
+    def stop_hooked_game(self) -> None:
+        """The hooked game first, its helper after: a helper that detaches first would leave the
+        game asking Windows for the real Documents folder. Only while a game runs: a pid that
+        exited may have been given to another process. Before the wait for a rewrite has returned
+        (Ctrl+C, a timeout), the pid is the one the helper's ``spawned`` row names."""
+        if self.hook_game_pid is None and self.hook_status is not None:
+            from . import docs_hook
+
+            pid = docs_hook.summarize(docs_hook.read_events(self.hook_status)).game_pid
+            self.hook_game_pid = int(pid) if pid else None
+        if self.hook_game_pid and self.running():
+            try:
+                self.kill(self.hook_game_pid)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        self.hook_game_pid, self.hook_status = None, None    # once: a later call kills nothing
+
+    def wait(self, poll: float = 5.0, sleep: Callable[[float], None] = time.sleep) -> None:
+        started = time.time()
+        while not self.running() and time.time() - started < 120:
+            sleep(1.0)                             # the game takes a moment to appear
+        while self.running():
+            sleep(poll)
+
+    def finish(self) -> None:
+        self.game_pids.stop()
+        self.stop_hooked_game()
+        for child in self.children:
+            try:
+                child.terminate()
+            except OSError:
+                pass
+        self.children.clear()
+        if self.backup:
+            live = _live_setup()
+            try:
+                live.restore(self.user_dir, apply=True, backup_name=self.backup,
+                             lister=live.list_processes, out=lambda line: None)
+            except live.SetupError as exc:     # in words, with the command that finishes it (#331)
+                self.out(f"Your game settings were NOT put back: {exc}\nWhen the game is closed, run:\n"
+                         f"  {restore_command(self.backup, self.user_dir)}")
+            else:
+                self.out("Your game settings and mods are back as they were.")
+        self.out(f"Plans and chats are kept in {self.dir}: play the same countries again to "
+                 "continue.")
+        if self.debrief and self.played:
+            self.run_debrief()
+
+    def run_debrief(self) -> None:
+        """The debrief, last: the settings are back and the helpers stopped before it starts, and
+        nothing it does (a failed call, a timeout, Ctrl+C) gets out of here."""
+        from . import debrief
+
+        self.out("Asking the AI for its debrief (up to a minute and a half; Ctrl+C skips it)...")
+        try:
+            debrief.run(self.dir, factory=self.debrief_factory, model=self.model, out=self.out,
+                        cap_s=self.debrief_cap_s or debrief.CAP_S)
+        except KeyboardInterrupt:
+            self.out("Debrief skipped.")
+        except Exception as exc:  # noqa: BLE001 - the session has ended; say it and go
+            self.out(f"No debrief: {exc}")
+
+    def run(self) -> int:
+        problems = self.check()
+        if problems:
+            for problem in problems:
+                self.out(f"Cannot start: {problem}")
+            return 1
+        try:
+            self.prepare_playset()
+        except _live_setup().SetupError as exc:    # e.g. the last session was not tidied up (#331)
+            self.out(f"Cannot start: {exc}")
+            if self.backup:                        # this session changed the settings: put them back
+                self.finish()
+                return 1
+            last = self.last_backup()
+            if last:
+                self.out("Your last session's backup is " + last + ". To put your playset back:\n  "
+                         + restore_command(last, self.user_dir) + "\nthen start again.")
+            else:
+                clean = self.clean_backup()
+                if clean:
+                    self.out("No session here recorded a backup. The newest backup of your settings "
+                             f"without the AI mod is {clean}. To put your playset back:\n  "
+                             + restore_command(clean, self.user_dir) + "\nthen start again.")
+            return 1
+        code = 0
+        try:
+            self.plans()
+            self.start_helpers()
+            late = self.wait_ready()
+            self.check_tables(late or ())
+            self.launch()
+            self.played = self.launch_game
+            if self.launch_game:
+                self.wait()
+        except LaunchRefused as exc:
+            self.out(f"Cannot start the game: {exc}")
+            code = 1
+        except KeyboardInterrupt:
+            self.out("Stopped.")
+        finally:
+            self.finish()
+        return code
+
+
+    def last_backup(self) -> str | None:
+        """The backup an earlier session of any matchup recorded in its session.json, newest."""
+        found = []
+        for path in self.dir.parent.glob("play-*/session.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("backup"):
+                found.append((float(data.get("started") or 0), str(data["backup"])))
+        return max(found)[1] if found else None
+
+    def clean_backup(self) -> str | None:
+        """When the playset enables the AI mod: the newest backup (live_setup's listing) whose
+        dlc_load.json does not, the one to restore. None otherwise, or without one."""
+        live = _live_setup()
+        dlc = self.user_dir / "dlc_load.json"
+        try:
+            text = dlc.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        if live.MOD_ENTRY not in live.enabled_mods(text):
+            return None
+        clean = [row["name"] for row in live.describe_backups(self.user_dir)
+                 if not row["has_llm_bridge"]]
+        return clean[-1] if clean else None
+
+
+def restore_command(backup: str, user_dir: Path | None = None) -> str:
+    """The command that puts the person's playset back from ``backup`` (scripts/live_setup.py),
+    in ``user_dir`` when given: the folder the session prepared, not one found again (#339)."""
+    where = f' --user-dir "{user_dir}"' if user_dir is not None else ""
+    return f'python "{REPO / "scripts" / "live_setup.py"}" restore --apply --backup {backup}{where}'
+
+
+def game_running() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {GAME_EXE}", "/NH"],
+                             capture_output=True, text=True, timeout=20,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True            # cannot tell: treat as running, so nothing is changed under it
+    return GAME_EXE in out.lower()
+
+
+def shortcut_script(link: Path, workdir: Path, python: str | None = None) -> str:
+    """The PowerShell that writes the shortcut: play-ai in ``workdir`` (the sessions' folder, not
+    the checkout, which may be in OneDrive)."""
+    return (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{link}');"
+            f"$s.TargetPath='{python or sys.executable}';"
+            f"$s.Arguments='-m hoi4_harness.cli play-ai --pause-at-end';"
+            f"$s.WorkingDirectory='{workdir}';$s.Save()")
+
+
+def make_shortcut(target_dir: Path | None = None) -> Path:  # pragma: no cover - Windows shell
+    """A desktop shortcut that opens play-ai in a console window (it asks the two questions)."""
+    desktop = target_dir or Path(os.environ.get("USERPROFILE", "~")).expanduser() / "Desktop"
+    link = desktop / "Play HOI4 vs AI.lnk"
+    workdir = default_runs_root().parent
+    workdir.mkdir(parents=True, exist_ok=True)
+    script = shortcut_script(link, workdir)
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return link

@@ -312,6 +312,20 @@ def test_a_recovery_save_is_asked_for_every_n_months(tmp_path):
     assert len(fake.saves_written) >= 3
 
 
+def test_campaign_save_days_saves_on_a_days_cadence_instead(tmp_path):
+    # #304: the micro layers read the newest save; monthly saves gave them a month-old picture
+    config, env, fake, report, summary, _ = play(
+        tmp_path, nap=30, campaign_until="1936-08-15", campaign_save_months=2,
+        campaign_save_days=60)
+    log = (tmp_path / "run" / "campaign.log").read_text(encoding="utf-8")
+    monthly = log.count("recovery save asked for")
+    config, env, fake, report, summary, _ = play(
+        tmp_path / "b", nap=30, campaign_until="1936-08-15", campaign_save_months=2,
+        campaign_save_days=30)
+    log = (tmp_path / "b" / "run" / "campaign.log").read_text(encoding="utf-8")
+    assert log.count("recovery save asked for") > monthly >= 3
+
+
 # --- resume -------------------------------------------------------------------------------
 
 

@@ -327,6 +327,7 @@ class CampaignSupervisor(Supervisor):
         self.briefing = None
         #: The micro controller's runtime (micro/runtime.py), built on the first turn it is on.
         self.micro = None
+        self.support = None
         self._rule_misses = 0
         self._path_misses = 0
         #: The automatic restart (campaign/restart.py), when ``campaign_on_memory = "restart"``
@@ -386,7 +387,121 @@ class CampaignSupervisor(Supervisor):
             self.note_rule()
         self._rebrief(state)
         self._micro(state)
+        self._queued_law(state)
+        self._auto_fronts(state)
         return self._memory_check(state)
+
+    def _auto_fronts(self, state: GameState) -> None:
+        """auto_fronts.py (#307): in sovereign mode, every idle army is handed a front."""
+        from .. import auto_fronts as AF
+        from .. import sovereign
+        from ..types import ActionCall
+
+        if (self.config.dry_run or not self.config.sovereign_auto_fronts
+                or not state.wars or not sovereign.is_sovereign(self.config.control_map())):
+            return
+        tried = AF.load(self.run_dir)
+        pairs = AF.plan(state, tried, state.date)
+        if not pairs:
+            return
+        try:
+            results = self.env.act_many(
+                [ActionCall("assign_army_front", {"army": army, "enemy": enemy, "mode": AF.MODE},
+                            rationale="auto front: an army with divisions and no front")
+                 for army, enemy in pairs], state.date or "", auto=True)
+        except Exception as exc:  # noqa: BLE001 - a click path failing must not end the run
+            self.log.line(f"auto fronts: {type(exc).__name__}: {exc}")
+            return
+        AF.save(self.run_dir, AF.note(tried, pairs, state.date))
+        for (army, enemy), result in zip(pairs, results, strict=False):
+            # a click is unverified until a save shows the plan: sent, not refused
+            how = ("sent" if result.ok else "sent, unverified" if (result.error_kind == "unverified"
+                                                       or "UNVERIFIED" in (result.message or ""))
+                   else "refused")
+            self.log.line(f"auto front: {army} vs {enemy}: {how} ({result.message or ''})"[:300])
+
+    def _queued_law(self, state: GameState) -> None:
+        """law_queue.py: a law refused only for political power goes out the first turn there is
+        enough. While it waits the AI is steered off its own political-power spends and the clock
+        stops the day the cost is projected to be in hand. Any other refusal drops it, with the
+        reason in the log."""
+        from .. import law_queue
+        from ..types import ActionCall
+
+        policy = getattr(getattr(self, "loop", None), "policy", None)
+        if policy is not None:
+            policy.clock_cap_days = None
+        if self.config.dry_run:
+            return
+        queued = law_queue.load(self.run_dir)
+        if not queued:
+            return
+        power = getattr(state, "political_power", None)
+        if law_queue.due(queued, power):
+            try:
+                (result,) = self.env.act_many(
+                    [ActionCall("change_law", {"law": queued["law"]},
+                                rationale="queued law: political power reached")],
+                    state.date or "", auto=True)[:1]
+            except Exception as exc:  # noqa: BLE001 - a queued law must not end the run
+                self.log.line(f"queued law {queued['law']}: {type(exc).__name__}: {exc}")
+                return
+            if result.ok:
+                law_queue.drop(self.run_dir)
+                self._release_pp(queued, state)
+                self.log.line(f"queued law {queued['law']} sent at {power:g} political power")
+                return
+            if "political power" not in (result.message or ""):
+                law_queue.drop(self.run_dir)
+                self._release_pp(queued, state)
+                self.log.line(f"queued law {queued['law']} dropped: {result.message}")
+                return
+        queued = law_queue.observe(self.run_dir, queued, power, state.date)
+        if queued.get("held") is None:
+            queued["held"] = self._hold_pp(state)
+            law_queue.save(self.run_dir, queued)
+        days = law_queue.days_until(queued, power)
+        if policy is not None and days is not None:
+            policy.clock_cap_days = max(1, days)
+
+    def _hold_pp(self, state: GameState) -> list[str]:
+        """Steer the AI off its political-power spends; returns the steers this set (a steer the
+        model already gave at ``less`` is its own and is left alone)."""
+        from .. import law_queue
+        from .. import steering as ST
+        from ..types import ActionCall
+
+        standing = ST.Standing(self.run_dir).orders
+        pairs = [(k, i) for k, i in law_queue.HOLD if standing.get(f"{k} {i}") != "less"]
+        if not pairs:
+            return []
+        try:
+            results = self.env.act_many(
+                [ActionCall("steer_spending", {"kind": k, "id": i, "level": "less"},
+                            rationale="queued law: keep political power in hand") for k, i in pairs],
+                state.date or "", auto=True)
+        except Exception as exc:  # noqa: BLE001 - holding power is a help, not a must
+            self.log.line(f"queued law: holding political power failed: {type(exc).__name__}: {exc}")
+            return []
+        held = [f"{k} {i}" for (k, i), r in zip(pairs, results, strict=False) if r.ok]
+        if held:
+            self.log.line(f"queued law: AI steered off political-power spends ({', '.join(held)})")
+        return held
+
+    def _release_pp(self, queued: dict, state: GameState) -> None:
+        from .. import steering as ST
+        from ..types import ActionCall
+
+        held = [key.split(" ", 1) for key in queued.get("held") or [] if " " in key]
+        if not held:
+            return
+        try:
+            self.env.act_many(
+                [ActionCall("steer_spending", {"kind": k, "id": i, "level": ST.CLEAR},
+                            rationale="queued law gone: the AI spends political power again")
+                 for k, i in held], state.date or "", auto=True)
+        except Exception as exc:  # noqa: BLE001
+            self.log.line(f"queued law: releasing political power failed: {type(exc).__name__}: {exc}")
 
     def _own_missions(self, state: GameState) -> list[tuple[str, int]]:
         from .. import missions as MI
@@ -409,7 +524,8 @@ class CampaignSupervisor(Supervisor):
         if not hasattr(self, "_missions_warned"):
             self._missions_warned: set[str] = set()
         self._missions_warned &= {name for name, _ in running}
-        for event in MI.alerts(running, state.date, self._missions_warned):
+        ends = self._mission_ends(running)
+        for event in MI.alerts(running, state.date, self._missions_warned, ends, self._mission_says(ends)):
             self._queue_event(state, event)
 
     def _queue_event(self, state: GameState, event) -> None:
@@ -425,11 +541,25 @@ class CampaignSupervisor(Supervisor):
                 pending.insert(0, event)
                 break
 
+    def _mission_ends(self, running) -> dict[str, list[str]]:
+        from .. import missions as MI
+
+        index = getattr(self.env, "index", None)
+        return MI.escapes(getattr(index, "playset", None), [name for name, _ in running])
+
+    def _mission_says(self, ends: dict[str, list[str]]) -> dict[str, str]:
+        from .. import missions as MI
+
+        index = getattr(self.env, "index", None)
+        return MI.focus_says(getattr(index, "playset", None), [f for fs in ends.values() for f in fs])
+
     def mission_brief_lines(self, state: GameState) -> list[str]:
         from .. import missions as MI
 
         try:
-            return MI.brief_lines(self._own_missions(state))
+            running = self._own_missions(state)
+            ends = self._mission_ends(running)
+            return MI.brief_lines(running, ends, self._mission_says(ends))
         except Exception:  # noqa: BLE001
             return []
 
@@ -510,20 +640,40 @@ class CampaignSupervisor(Supervisor):
         """#85: the micro controller under the LLM, when the profile asks for one (off by default).
         A controller that fails costs its own turn's orders, never the run."""
         kind = getattr(self.config, "micro_controller", "off")
-        if kind == "off" or self.config.dry_run:
+        if self.config.dry_run:
             return
-        try:
-            if self.micro is None:
-                from ..micro.runtime import MicroRuntime, build_controller
+        if kind != "off":
+            try:
+                if self.micro is None:
+                    from ..micro.runtime import MicroRuntime, build_controller
 
-                controller = build_controller(
-                    kind, self.config.micro_model, float(getattr(self.config, "micro_explore", 0.0)),
-                    int(getattr(self.config, "micro_explore_seed", 0)))
-                self.micro = MicroRuntime(controller, self.env, self.run_dir, self.log.line)
-            for line in self.micro.step(state):
-                self.log.line(line)
-        except Exception as exc:  # noqa: BLE001
-            self.log.line(f"micro controller: {type(exc).__name__}: {exc}")
+                    controller = build_controller(
+                        kind, self.config.micro_model, float(getattr(self.config, "micro_explore", 0.0)),
+                        int(getattr(self.config, "micro_explore_seed", 0)))
+                    self.micro = MicroRuntime(controller, self.env, self.run_dir, self.log.line)
+                for line in self.micro.step(state):
+                    self.log.line(line)
+            except Exception as exc:  # noqa: BLE001
+                self.log.line(f"micro controller: {type(exc).__name__}: {exc}")
+        if getattr(self.config, "micro_support", False) is True:
+            try:
+                if self.support is None:
+                    from ..micro.support import SupportRuntime
+
+                    self.support = SupportRuntime(self.env, self.run_dir, self.log.line)
+                current = {}
+                obs = getattr(self.micro, "last_obs", None) if self.micro is not None else None
+                if obs is not None:
+                    current = dict(obs.current)
+                    current.update({int(k): v for k, v in self.micro.ours.items() if k.isdigit()})
+                else:
+                    from ..front_orders import Standing
+
+                    current = {int(k): v for k, v in Standing(self.run_dir).orders.items() if k.isdigit()}
+                for line in self.support.step(state, current, obs):
+                    self.log.line(line)
+            except Exception as exc:  # noqa: BLE001
+                self.log.line(f"micro support: {type(exc).__name__}: {exc}")
 
     def _rebrief(self, state: GameState) -> None:
         """#165: brief again when the schedule says so (a date, a year, a new war, a
@@ -741,8 +891,15 @@ class CampaignSupervisor(Supervisor):
         months = self.config.campaign_save_months
         if not months or self.config.dry_run:
             return
-        if self.last_save is not None and _months_between(self.last_save, state.date) < months:
-            return
+        days = int(getattr(self.config, "campaign_save_days", 0) or 0)
+        if self.last_save is not None and state.date:
+            if days > 0:
+                from ..adapters.clock import days_between
+
+                if days_between(self.last_save, state.date) < days:
+                    return
+            elif _months_between(self.last_save, state.date) < months:
+                return
         console = getattr(getattr(self.env.adapter, "writer", None), "router", None)
         console = getattr(console, "console", None)
         if console is None:
@@ -965,7 +1122,12 @@ def begin(env: HOI4Env, config: HarnessConfig, log: CampaignLog,
                     "sovereign mode cannot start (the model owns the country and the game's AI "
                     "runs only the armies, which are handed over by clicks): "
                     + " | ".join(problems))
-            env.brief_hooks.append(sovereign.brief_lines)
+            if config.sovereign_auto_fronts:
+                import functools
+
+                env.brief_hooks.append(functools.partial(sovereign.brief_lines, auto_fronts=True))
+            else:
+                env.brief_hooks.append(sovereign.brief_lines)
         if state.ai_controlled is True:
             raise CampaignStartError(
                 f"independent mode (campaign_control=llm) needs {tag} to be a human country, but "

@@ -52,6 +52,38 @@ state line on every tick (see "Telemetry cadence" below), and the reader keeps a
 `n` of them arrived: see
 [unit-orders.md](unit-orders.md).
 
+The world's diplomacy comes as one `diplo` line per change (#390,
+`scripted_effects/llm_bridge_world.txt`, read by `hoi4_harness.world_news`; the contract is
+[llmb-diplo.md](llmb-diplo.md)):
+
+```
+LLMB|v5|diplo|k=faction_join|tag=HUN|other=GER|on=1
+LLMB|v5|diplo|k=faction_create|tag=JAP|on=1
+LLMB|v5|diplo|k=guarantee|tag=ENG|other=ROM|on=1
+LLMB|v5|diplo|k=peace|tag=JAP|other=CHI|on=0
+LLMB|v5|diplo|k=encircled|tag=GER|other=|on=1
+```
+
+The mod prints `faction_join`, `faction_leave`, `faction_create` (on=0: the faction was
+dissolved), `guarantee`, `nap`, `access`, `lendlease`, `peace` and `encircled`. Faction
+membership is polled daily for every country (events and focuses join with `add_to_faction`,
+which fires no `on_join_faction`); a country first seen after the first two days (one released
+mid-game) prints the faction it was born into. Guarantees, pacts, access and lend-lease have no
+on_action in 1.20 and are polled daily for the harness countries and weekly for the majors and
+the harness countries' neighbours; a pair where neither side is watched is not seen, and nor is a
+refused offer (no hook). `peace` covers the conferences no harness country is in, one line per
+loser (the harness countries' are `evt` 34/35 below). `encircled` is a state of the harness
+country's own, inland, with its divisions in it and every land neighbour held by an enemy.
+`supply_low` is never printed: 1.20 has no supply trigger.
+
+Peace conferences (#394, `llm_bridge_on_actions.txt`): `evt` kind 39
+(`on_before_peace_conference_start`), 34 (started) and 35 (ended), each with ROOT a winner as `tag`
+and FROM a loser as `other`, only when a harness country is one of the two. The three hooks also
+count every call, every country's, in `global.llmb_pc_before/_started/_ended`, and once any of the
+three is above 0 each harness country prints them weekly:
+`LLMB|v5|pcn|tag=GER|before=8|started=8|ended=8`. A conference opens only when a whole war ends; a
+capitulation does not open one (rehearsal 5 had eight and no conference line).
+
 Rules the parser holds to, all of them tested in
 [`tests/test_logtail.py`](../tests/test_logtail.py):
 

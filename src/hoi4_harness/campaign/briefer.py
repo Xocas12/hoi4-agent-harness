@@ -155,8 +155,9 @@ def _newest_not_after(save_dir: Path, game_date: str, tag: str | None) -> Path |
     import re
 
     from ..adapters import savegame as sg
+    from ..adapters.savegame import save_files
 
-    for path in sorted(save_dir.glob("*.hoi4"), key=lambda p: p.stat().st_mtime, reverse=True):
+    for path, _ in save_files(save_dir):
         try:
             head = path.open("rb").read(4096).decode("utf-8", errors="replace")
         except OSError:

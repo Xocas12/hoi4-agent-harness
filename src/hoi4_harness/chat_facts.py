@@ -1,0 +1,633 @@
+"""A cheap check of a chat line's world claims against what the turn was shown.
+
+Rehearsal 3 (12-18) chat id 24: GER told the person "soviets have been grabbing the baltic
+states". Nothing in the log said so: the timeline's only SOV control lines are the Polish
+partition. Rehearsal 2 made the same claim ("started annexing the baltics too"). The prompt rule
+of #372 ("say only what this shows, or hedge") did not stop it, and nothing checked a reply
+before it went out.
+
+``unsupported(text, facts, me)`` finds the sentences of a line that pair a country (a name, an
+adjective or a tag: "soviets", "the baltics", "britain") with an event verb (annex, grab, join,
+declare, fall, capitulate) and names the countries for which ``facts`` (the State of the war,
+its "Lately elsewhere" line, the situation and the news the turn showed) has no line about such
+an event. A question, a hedge ("heard", "maybe"), a negation or a prediction ("will", "if") is
+not a claim. The responder sends such a line back once to hedge or drop the claim;
+``drop_unsupported`` cuts what still makes one from the second answer, and ``hedge`` softens a
+line that would be left with nothing.
+
+It is a filter, not a fact checker: a claim worded with no listed verb passes, and so does any
+claim about a country that a fitting line of ``facts`` names.
+"""
+
+from __future__ import annotations
+
+import re
+
+#: Country names and adjectives a player types, by tag. "the baltics" stands for three.
+NAMES: dict[str, tuple[str, ...]] = {
+    "SOV": ("soviet", "soviets", "soviet union", "ussr", "russia", "russian", "russians", "stalin"),
+    "ENG": ("britain", "british", "brits", "uk", "england", "english", "great britain"),
+    "FRA": ("france", "french"),
+    "GER": ("germany", "german", "germans"),
+    "ITA": ("italy", "italian", "italians", "mussolini"),
+    "JAP": ("japan", "japanese"),
+    "USA": ("usa", "america", "american", "americans", "u.s.", "united states"),
+    "POL": ("poland", "polish", "poles"),
+    "ROM": ("romania", "romanian", "romanians", "rumania"),
+    "HUN": ("hungary", "hungarian", "hungarians"),
+    "BUL": ("bulgaria", "bulgarian", "bulgarians"),
+    "YUG": ("yugoslavia", "yugoslav", "yugoslavs", "yugoslavian"),
+    "GRE": ("greece", "greek", "greeks"),
+    "TUR": ("turkey", "turks", "turkish"),
+    "SPR": ("spain", "spanish"),
+    "POR": ("portugal", "portuguese"),
+    "SWE": ("sweden", "swedish", "swedes"),
+    "NOR": ("norway", "norwegian", "norwegians"),
+    "DEN": ("denmark", "danish", "danes"),
+    "FIN": ("finland", "finnish", "finns"),
+    "HOL": ("netherlands", "holland", "dutch"),
+    "BEL": ("belgium", "belgian", "belgians"),
+    "LUX": ("luxembourg", "luxemburg"),
+    "CZE": ("czechoslovakia", "czechs", "czech"),
+    "AUS": ("austria", "austrian", "austrians"),
+    "SWI": ("switzerland", "swiss"),
+    "EST": ("estonia", "estonian", "estonians"),
+    "LAT": ("latvia", "latvian", "latvians"),
+    "LIT": ("lithuania", "lithuanian", "lithuanians"),
+    "CHI": ("china", "chinese"),
+    "CAN": ("canada", "canadian", "canadians"),
+    "AST": ("australia", "australian", "australians"),
+    "ALB": ("albania", "albanian", "albanians"),
+    "IRE": ("ireland",),
+}
+#: Names that stand for several countries: a claim about them needs a line about any one.
+GROUPS: dict[str, tuple[str, ...]] = {
+    "the baltics": ("EST", "LAT", "LIT"),
+    "baltic states": ("EST", "LAT", "LIT"),
+    "baltic": ("EST", "LAT", "LIT"),
+    "baltics": ("EST", "LAT", "LIT"),
+    "benelux": ("HOL", "BEL", "LUX"),
+    "low countries": ("HOL", "BEL", "LUX"),
+    "lowlands": ("HOL", "BEL", "LUX"),
+    "scandinavia": ("NOR", "SWE", "DEN"),
+}
+
+#: The claim kinds: the verbs that make one, and the words a line of the facts must carry, beside
+#: the country, to back it.
+KINDS: dict[str, tuple[str, str]] = {
+    "fall": (r"fallen|falling|fell|capitulated|capitulating|surrendered|surrendering|went down|"
+             r"gone down|folded|collapsed|knocked out",
+             r"capitulat|surrender|annex|subject|\bfell\b|fallen"),
+    "annex": (r"annexed|annexing|grabbed|grabbing|swallowed|swallowing|gobbled|gobbling|took over|"
+              r"taken over|taking over|absorbed|absorbing|puppeted|occupied|occupying|"
+              # Rehearsal 6 (12-19): "we both carved it up", "they're taking their slice".
+              r"carv\w* (?:\w+ )?up|partitioned|partitioning|split (?:it|them)(?: up)?|"
+              r"(?:took|taking|take|takes|got|getting) (?:their|a|its|his) (?:slice|cut|share)",
+
+              r"annex|subject|\btook\b|taken|\blost\b|handed|capitulat|control|puppet"),
+    "war": (r"declared|declaring|joined|joining|jumped in|jumping in|entered the war|"
+            r"came in on|got in on|"
+            # Rehearsal 6 (12-19): "did the soviets just go into poland too?" - "yeah looks like it".
+            r"invade[ds]?|invading|attack(?:ed|ing|s)?|go(?:ne|es)? into|went into|going into|"
+            r"moved into|rolled into|marched into",
+            r"\bwar\b|since|declar|join|entered|fighting|faction"),
+}
+_VERBS = {kind: re.compile(rf"\b(?:{verbs})\b", re.I) for kind, (verbs, _b) in KINDS.items()}
+#: A line backs a claim with its own words too: the person's "france folded" backs "france folded".
+_BACKS = {kind: re.compile(rf"{backs}|\b(?:{verbs})\b", re.I) for kind, (verbs, backs) in KINDS.items()}
+
+#: A sentence with one of these is a question, a hedge, a negation or a prediction, not a claim
+#: of a fact: "if britain joins", "i heard romania joined", "nobody has annexed anyone",
+#: "poland will fall".
+_NOT_A_CLAIM = re.compile(
+    r"\?\s*$|\b(?:if|unless|whether|will|won'?t|would|could|should|might|may|maybe|perhaps|"
+    r"probably|likely|heard|hear|rumou?rs?|not sure|i think|i guess|i bet|seems|looks like|"
+    r"apparently|supposedly|wonder|gonna|going to|about to|wants? to|plans? to|planning|not|"
+    r"never|nobody|nothing|neither|nor)\b|n['’]t\b|\w['’]ll\b", re.I)
+
+_SENTENCE = re.compile(r"[^.!?…]+(?:[.!?…]+|$)")
+#: Where a sentence splits into clauses: ", ", "; ", " - ", " and ", " but ", " while ".
+_CLAUSE = re.compile(r"(\s*[,;:]\s+|\s+[-–—]\s+|\s+(?:and|but|while|so)\s+)", re.I)
+
+
+def _pattern(name: str) -> re.Pattern:
+    return re.compile(rf"(?<![\w.]){re.escape(name)}(?![\w])", re.I)
+
+
+_MENTIONS: list[tuple[re.Pattern, tuple[str, ...], str]] = sorted(
+    [(_pattern(n), (tag,), n) for tag, names in NAMES.items() for n in names]
+    + [(_pattern(n), tags, n) for n, tags in GROUPS.items()],
+    key=lambda item: -len(item[2]))
+
+
+def mentions(text: str) -> list[tuple[str, tuple[str, ...]]]:
+    """(the words as written, the tags they stand for) for each country named in ``text``, longest
+    name first so "soviet union" is one mention; a bare tag in capitals counts too."""
+    out: list[tuple[str, tuple[str, ...]]] = []
+    taken: list[tuple[int, int]] = []
+    for pattern, tags, _name in _MENTIONS:
+        for m in pattern.finditer(text or ""):
+            if any(a < m.end() and m.start() < b for a, b in taken):
+                continue
+            taken.append((m.start(), m.end()))
+            out.append((m.group(0), tags))
+    for m in re.finditer(r"\b([A-Z]{3})\b", text or ""):
+        if m.group(1) in NAMES and not any(a < m.end() and m.start() < b for a, b in taken):
+            out.append((m.group(1), (m.group(1),)))
+    return out
+
+
+def _segments(line: str) -> list[str]:
+    """The events of one facts line: the news, "Lately elsewhere" and the war groups put several
+    on one line, joined by "; ". Each part keeps the line's label (the words before its first
+    ": "), so "- Capitulated elsewhere: POL ..." still says what its list is."""
+    parts = [p for p in line.split(";") if p.strip()]
+    if len(parts) < 2:
+        return [line]
+    label = parts[0].split(": ", 1)[0] + ": " if ": " in parts[0] else ""
+    return [parts[0]] + [label + p.strip() for p in parts[1:]]
+
+
+def _backed(tag: str, kind: str, facts_lines: list[str]) -> bool:
+    """Some one event of ``facts_lines`` names ``tag`` and carries a word that backs ``kind``. An
+    event, not a line: on one news line "GER declared war on FRA; POL capitulated" backs no fall
+    of France (12-18 review of #387)."""
+    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in NAMES.get(tag, ())]
+    back = _BACKS[kind]
+    # "ITA annexed ALB" says Albania fell, not Italy: the taker of an annexation did not fall.
+    taker = re.compile(rf"(?:\b{tag}\b|{'|'.join(re.escape(n) for n in NAMES.get(tag, ()))})"
+                       r"\s+(?:annex|puppet|took|subjugat)", re.I)
+    return any(back.search(seg) and any(w.search(seg) for w in words)
+               and not (kind == "fall" and taker.search(seg))
+               for line in facts_lines for seg in _segments(line))
+
+
+#: Words that make us the one who acted: "we swallowed czechoslovakia", "annexed by us".
+_US = re.compile(r"\b(?:we|we'?ve|we'?re|we'?d|i|i'?ve|i'?m|us|our|ours|my|me)\b", re.I)
+
+
+def _ours(clause: str, start: int, end: int, me: str) -> bool:
+    """The event verb at ``start``:``end`` of ``clause`` is our own deed: we (or our country by
+    name) are named before the verb, or after it as the agent ("annexed by us"). A country named
+    beside it is then the object, and our own deeds are not rumours to check."""
+    mine = [re.compile(rf"\b{me}\b")] + [_pattern(n) for n in NAMES.get(me, ())]
+
+    def us(text: str) -> bool:
+        return bool(_US.search(text)) or any(w.search(text) for w in mine)
+
+    agent = re.match(r"\s+by\s+(?:the\s+)?(\S+)", clause[end:], re.I)
+    return us(clause[:start]) or bool(agent and us(agent.group(1)))
+
+
+#: A clause that has another country start a war on us (rehearsal 5, 12-18: "greece just went to
+#: war against us", "greece just dragged themselves into this mess", when Italy had declared on
+#: Greece and GER came in on Italy's side). Only checked against our own declaration
+#: (``_we_started``): GER joining Italy's war on Greece is logged like ENG joining Poland's
+#: defence, so that line alone cannot say Greece did not start it.
+_ON_US = re.compile(
+    r"\b(?:went to war (?:against|with|on) (?:us|me)|declared (?:war )?on (?:us|me)|"
+    r"attacked (?:us|me)|jumped (?:on|at) (?:us|me)|came (?:at|for) (?:us|me)|"
+    r"dragged (?:themselves|itself|themself) in(?:to)?|started (?:a|the) war (?:on|with|against) "
+    r"(?:us|me))\b", re.I)
+
+
+def _we_started(tag: str, me: str, facts_lines: list[str]) -> bool:
+    """Some event of ``facts_lines`` says we (``me``) declared war on ``tag``: our declaration's
+    news line, or the State of the war's "you declared war on them" beside it. Only a declaration
+    (kind 1) says who started a war: the kind 21 line ("GER and ENG at war (GER on the attacking
+    side)", "your side is the attacker") names the sides, not who joined, and ENG joining POL's
+    defence is logged as GER attacking ENG (#389 review), so "britain declared on us over poland"
+    is not the war turned around. A line that does not say who started a war backs neither
+    reading, and the check lets it be (the #387 guard's "war" kind still asks for a line about the
+    war at all)."""
+    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in NAMES.get(tag, ())]
+    direct = re.compile(rf"\b{me} declared war on {tag}\b")
+    ours = re.compile(r"you declared war on them")
+    return any(direct.search(seg) or (ours.search(seg) and any(w.search(seg) for w in words))
+               for line in facts_lines for seg in _segments(line))
+
+
+#: A join that names a faction: "finland joined the allies", "japan joined the axis".
+_FACTION_WORD = re.compile(r"\b(?:allies|axis|comintern|faction|alliance)\b", re.I)
+
+
+def _did(tag: str, role: str, facts_lines: list[str]) -> bool:
+    """Some event of ``facts_lines`` has ``tag`` as the one who acted: named before "declar" for
+    a declaration, before "join"/"entered" for a faction join. Not just named beside a war word:
+    "Wars between other countries: SOV declared war on FIN" backs no "finland joined the allies"
+    and "ITA declared war on GRE" no "greece declared war on italy" (review of #392)."""
+    names = "|".join([rf"\b{tag}\b"] + [rf"(?<![\w.]){re.escape(n)}(?![\w])" for n in NAMES.get(tag, ())])
+    verb = r"declar" if role == "declare" else r"(?:join|entered)"
+    pattern = re.compile(rf"(?:{names})[^;]*?\b{verb}", re.I)
+    return any(pattern.search(seg.split(": ", 1)[-1])
+               for line in facts_lines for seg in _segments(line))
+
+
+def _subject_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
+    """The countries a clause says declared war on another country, or joined a faction, that no
+    event shows doing it (``_did``). A declaration on us is the older checks' (``_ON_US`` and the
+    "war" kind): ENG joining POL's defence is logged as a war, not as who declared (#389)."""
+    m = _VERBS["war"].search(clause)
+    if not m or _ours(clause, m.start(), m.end(), me):
+        return []
+    verb, after = m.group(0).lower(), clause[m.end():]
+    if verb.startswith("declar"):
+        mine = [re.compile(rf"\b{me}\b")] + [_pattern(n) for n in NAMES.get(me, ())]
+        if _US.search(after) or any(w.search(after) for w in mine) or not any(
+                b >= m.end() for _a, b, _t in _spans(clause)):
+            return []
+        role = "declare"
+    elif verb.startswith("join") and _FACTION_WORD.search(after):
+        role = "join"
+    else:
+        return []
+    out = []
+    for start, end, tags in sorted(_spans(clause)):
+        others = tuple(t for t in tags if t != me)
+        if end <= m.start() and others and not any(_did(t, role, facts_lines) for t in others):
+            out.append((clause[start:end], "war"))
+    return out
+
+
+def _clause_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
+    """(the country as written, the claim kind) for each unbacked claim of one clause: a country
+    named in the clause paired with an event verb in the same clause, unless an annexation or a
+    declaration is our own deed (``_ours``). A fall is checked whoever caused it: the State of the
+    war lists every capitulation, ours included, for good. A country said to have started a war
+    on us (``_ON_US``) when a line shows our side started it is the war turned around (kind
+    "on_us")."""
+    if on_us := _ON_US.search(clause):
+        # Only who the clause says started it, named before the verb: "britain and france declared
+        # on us over poland" says nothing of who started the war with Poland (#389 review).
+        out = [(clause[a:b], "on_us") for a, b, named in sorted(_spans(clause))
+               if b <= on_us.start() and (others := [t for t in named if t != me])
+               and any(_we_started(t, me, facts_lines) for t in others)]
+        if out:
+            return out
+    if strict := _subject_claims(clause, facts_lines, me):
+        return strict
+    kinds = []
+    for kind, verb in _VERBS.items():
+        m = verb.search(clause)
+        if m and not (kind != "fall" and _ours(clause, m.start(), m.end(), me)):
+            kinds.append(kind)
+    if not kinds:
+        return []
+    out = []
+    for words, tags in mentions(clause):
+        tags = tuple(t for t in tags if t != me)
+        if not tags:
+            continue
+        for kind in kinds:
+            if not any(_backed(t, kind, facts_lines) for t in tags):
+                out.append((words, kind))
+                break
+    return out
+
+
+def _clauses(sentence: str) -> tuple[list[str], list[str]]:
+    parts = _CLAUSE.split(sentence)
+    return parts[0::2], parts[1::2]
+
+
+#: Two other countries fighting each other (rehearsal 7, 12-24): "they've already taken four states
+#: off italy" (they: Bulgaria, named earlier in the sentence) and "bulgaria's been fighting italy",
+#: when ITA had handed BUL four of BUL's own states and the two were never at war.
+_PAIR = re.compile(
+    r"\b(?:fight(?:ing|s)?|fought|at war with|(?:been )?in it against|went to war with|"
+    # "off", not "from": "hungary got a chunk of land from romania" is how a handover is told.
+    r"(?:took|taken|taking|take|takes|grabbed|grabbing)\s+(?:\w+\s+){0,3}?"
+    r"(?:states?|land|territory|provinces?|bits?|chunks?|pieces?)\s+off(?:\s+of)?)\s+",
+    re.I)
+#: A facts event that backs a war between two countries: it names both and says war, not a handover.
+_PAIR_BACK = re.compile(r"\bwar\b|declar|fighting|\btook\b|attack|capitulated to", re.I)
+_PAIR_NOT = re.compile(r"handed|not at war|same side|transfer", re.I)
+
+
+def _pair_backed(a: str, b: str, facts_lines: list[str]) -> bool:
+    return any(_PAIR_BACK.search(seg) and not _PAIR_NOT.search(seg) and _named(a, seg) and _named(b, seg)
+               for line in facts_lines for seg in _segments(line))
+
+
+def _named(tag: str, text: str) -> bool:
+    return bool(re.search(rf"\b{tag}\b", text)) or any(_pattern(n).search(text) for n in NAMES.get(tag, ()))
+
+
+def _pair_contrary(a: str, b: str, facts_lines: list[str]) -> bool:
+    """``facts_lines`` show ``a`` and ``b`` not at war: an event naming both says a handover or
+    one side, both are listed as fighting our enemies, or both joined our faction. Without such a
+    line a war between them is not checked: one the log never declared (JAP and CHI) is real
+    (PR #411 review: "britain is at war with italy in africa" was sent back)."""
+    for line in facts_lines:
+        if line.lstrip("- ").startswith("Also fighting your enemies") and _named(a, line) and _named(b, line):
+            return True
+        if any(_PAIR_NOT.search(seg) and _named(a, seg) and _named(b, seg) for seg in _segments(line)):
+            return True
+    joined = [seg for line in facts_lines for seg in _segments(line) if "joined your faction" in seg]
+    return any(_named(a, seg) for seg in joined) and any(_named(b, seg) for seg in joined)
+
+
+def _pair_claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
+    """(the second country as written, "pair") for each "X fighting / took states off Y" of
+    ``sentence`` between two other countries that ``facts_lines`` show not at war
+    (``_pair_contrary``) and no event of them shows at war. X is
+    the last country named before the verb in the sentence (a "they" after "bulgaria joined my
+    side and"), Y the first after it; our own fights are not checked here."""
+    out = []
+    spans = sorted(_spans(sentence))
+    for m in _PAIR.finditer(sentence):
+        before = [t for a, b, t in spans if b <= m.start()]
+        after = [(a, b, t) for a, b, t in spans if a >= m.end() - 1]
+        if not before or not after:
+            continue
+        subject = [t for t in before[-1] if t != me]
+        obj = [t for t in after[0][2] if t != me]
+        # "i'm fighting stalin", "we took three states off them": our own deed.
+        lead = sentence[:m.start()]
+        last = max((b for a, b, t in spans if b <= m.start()), default=0)
+        between = lead[last:]
+        if not subject or not obj or (_US.search(between) and not re.search(r"\bthey\b", between, re.I)):
+            continue
+        pairs = [(x, y) for x in subject for y in obj if x != y]
+        if pairs and not any(_pair_backed(x, y, facts_lines) for x, y in pairs) \
+                and any(_pair_contrary(x, y, facts_lines) for x, y in pairs):
+            out.append((sentence[after[0][0]:after[0][1]], "pair"))
+    return out
+
+
+#: We started a war (rehearsal 7, 12-24): "i jumped greece around 8 oct", when ITA had declared on
+#: GRE the day before and GER came in on Italy's side.
+_WE_STARTED = re.compile(r"\b(?:i|we)(?:['’]ve| have)?\s+(?:just\s+)?(?:jumped|attacked|invaded|hit|"
+                         r"went after|went into|declared (?:war )?on)\s+", re.I)
+
+
+def _joined_claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
+    """(the country as written, "joined") for "i jumped X" where the State of the war says we
+    joined another country's war on X (war_ledger.JOINED)."""
+    out = []
+    for m in _WE_STARTED.finditer(sentence):
+        after = [(a, b, t) for a, b, t in sorted(_spans(sentence)) if a >= m.end()]
+        if not after:
+            continue
+        a, b, tags = after[0]
+        if any(re.search(rf"\b{t}\b[^;]*you joined \w+'s war on them", line)
+               for t in tags for line in facts_lines):
+            out.append((sentence[a:b], "joined"))
+    return out
+
+
+def _claims(sentence: str, facts_lines: list[str], me: str) -> list[tuple[str, str]]:
+    """The unbacked claims of one sentence, clause by clause; none when the sentence is a
+    question, a hedge, a negation or a prediction."""
+    if _NOT_A_CLAIM.search(sentence):
+        return []
+    out = [c for c in _pair_claims(sentence, facts_lines, me) + _joined_claims(sentence, facts_lines, me)]
+    for clause in _clauses(sentence)[0]:
+        out += [c for c in _clause_claims(clause, facts_lines, me) if c not in out]
+    return out
+
+
+def _sentences(text: str) -> list[str]:
+    return [s for s in _SENTENCE.findall(text or "") if s.strip()]
+
+
+def asserted(text: str) -> str:
+    """The sentences of ``text`` that state something: without its questions, hedges, negations
+    and predictions. What another player asked or denied backs no claim ("did the soviets annex
+    latvia?" is no evidence that they did)."""
+    return " ".join(s.strip() for s in _sentences(text) if not _NOT_A_CLAIM.search(s))
+
+
+def unsupported(text: str, facts: str, me: str) -> list[tuple[str, str]]:
+    """The unbacked claims of ``text``: (the country as written, the kind: fall, annex or war).
+    [] when every claim it makes has a line in ``facts``."""
+    lines = (facts or "").splitlines()
+    out: list[tuple[str, str]] = []
+    for sentence in _sentences(text):
+        for claim in _claims(sentence, lines, me.upper()):
+            if claim not in out:
+                out.append(claim)
+    return out
+
+
+def note(claims: list[tuple[str, str]]) -> str:
+    """The send-back reason for a line with these unbacked claims."""
+    what = {"fall": "fell or capitulated", "annex": "annexed or grabbed something",
+            "war": "joined a war or declared one", "pair": "was fought or had land taken off it"}
+    joined = [w for w, k in claims if k == "joined"]
+    if joined:
+        return (f'you said you started the war with "{joined[0]}", but what you were shown says you '
+                "joined another country's war on them: say it that way, or drop it")
+    turned = [w for w, k in claims if k == "on_us"]
+    if turned:
+        return (f'you said "{turned[0]}" started the war with you, but what you were shown says '
+                "you declared war on them: say it the right way round, or drop it")
+    said = "; ".join(f'"{w}" {what[k]}' for w, k in claims[:3])
+    return (f"you said {said}, but nothing you were shown (the State of the war, its Lately "
+            "elsewhere line, the news) says that happened in this game: hedge it as something you "
+            "haven't seen or heard for sure, or drop it")
+
+
+def drop_unsupported(text: str, facts: str, me: str) -> str:
+    """``text`` without the clauses that make an unbacked claim. '' when nothing is left."""
+    lines = (facts or "").splitlines()
+    me = me.upper()
+    kept = []
+    for sentence in _sentences(text):
+        if not _claims(sentence, lines, me):
+            kept.append(sentence.strip())
+            continue
+        clauses, seps = _clauses(sentence)
+        pair = bool(_pair_claims(sentence, lines, me))
+        out = ""
+        for i, clause in enumerate(clauses):
+            if _clause_claims(clause, lines, me) or (pair and _PAIR.search(clause + " ")) \
+                    or _joined_claims(clause, lines, me):
+                continue
+            out += (seps[i - 1] if out and i else "") + clause
+        out = out.strip(" ,;:-–—")
+        end = sentence.rstrip()[-1:]
+        if out and out[-1] not in ".!?…" and end in ".!?…":
+            out += end
+        if re.search(r"\w", out):
+            kept.append(out)
+    return " ".join(kept).strip()
+
+
+def hedge(text: str) -> str:
+    """``text`` as something heard, not seen: the claim stays, marked as a rumour."""
+    text = (text or "").strip()
+    if not text:
+        return text
+    return "not sure but i heard " + text[0].lower() + text[1:]
+
+
+# --- talk about our own next operations (rehearsal 5) --------------------------------------------
+
+#: Words that put an operation of ours in the future. Rehearsal 5 (12-18), to everyone, the person
+#: included: "denmark and norway first, benelux right behind" (on 1940-06-06; those wars began in
+#: January and February) and "the east is coming into focus sooner than i thought" (two days
+#: after GER declared on the USSR).
+_NEXT = re.compile(
+    r"\b(?:next|right behind|(?:coming )?into focus|up next|on deck|lined up|after that|coming for|"
+    # Rehearsal 6 (12-19), to the person, the pact with the USSR just gone and no war yet: "got
+    # some business to handle in the east now".
+    r"business to (?:handle|take care of|attend to)|(?:got|have) (?:plans|work) (?:for|in)|"
+    r"going after|(?:gonna|going to|i'?ll|we'?ll) (?:hit|take|attack|invade|go after|deal with|"
+    r"turn on)|heading (?:for|into)|turn(?:ing)? (?:east|west|on))\b", re.I)
+#: "next" as a time ("next month") or a place ("next to us"), not a target.
+_NEXT_TIME = re.compile(r"next\s+(?:month|week|year|time|turn|day|spring|summer|autumn|fall|winter)\b",
+                        re.I)
+_NEXT_TO = re.compile(r"next\s+(?:to|door)\b", re.I)
+#: _NEXT phrases that are an act with a subject ("coming for", "going after", "heading into"): with
+#: another country as the subject the act is theirs, not ours (#389 review: "the soviets are coming
+#: for warsaw", "italy is heading into greece now").
+_ACT = re.compile(r"^(?:coming for|going after|gonna|going to|heading|turn|business|got|have)", re.I)
+#: A first-person subject: the act is ours ("we'll hit", "i'm going after", "let's turn on").
+_WE = re.compile(r"\b(?:we|i|let)(?:['’](?:ll|re|m|ve|d|s))?\b", re.I)
+#: The words between a country and the act that keep it the act's subject: "the soviets are
+#: coming for", "italy is now heading into", "the brits just went going after".
+_AUX = re.compile(r"^(?:\s*(?:['’]s|['’]re|is|are|was|were|will|be|been|has|have|had|just|now|"
+                  r"already|also|still|really|clearly|probably|finally|seem|seems|look|looks|"
+                  r"might|may|could|must)\b)*\s*$", re.I)
+#: Directions a player names an enemy by.
+REGIONS: dict[str, tuple[str, ...]] = {"the east": ("SOV",), "eastern front": ("SOV",)}
+#: A question or a denial names no operation: "are you next?", "i'm not going after sweden".
+_ASKED_OR_DENIED = re.compile(r"\?\s*$|\b(?:not|never|no)\b|n['’]t\b", re.I)
+
+
+def named_tags(text: str, me: str) -> list[str]:
+    """The countries ``text`` names (by name, adjective, tag or REGIONS), ``me`` left out."""
+    me = me.upper()
+    tags: list[str] = []
+    for _words, ts in mentions(text):
+        tags += [t for t in ts if t != me and t not in tags]
+    for name, ts in REGIONS.items():
+        if _pattern(name).search(text):
+            tags += [t for t in ts if t != me and t not in tags]
+    return tags
+
+
+def _spans(text: str) -> list[tuple[int, int, tuple[str, ...]]]:
+    """(start, end, tags) of each country ``mentions`` finds in ``text``."""
+    out: list[tuple[int, int, tuple[str, ...]]] = []
+    for pattern, tags, _name in _MENTIONS:
+        for m in pattern.finditer(text or ""):
+            if not any(a < m.end() and m.start() < b for a, b, _t in out):
+                out.append((m.start(), m.end(), tags))
+    for m in re.finditer(r"\b([A-Z]{3})\b", text or ""):
+        if m.group(1) in NAMES and not any(a < m.end() and m.start() < b for a, b, _t in out):
+            out.append((m.start(), m.end(), (m.group(1),)))
+    return out
+
+
+def _ours_next(sentence: str, me: str) -> bool:
+    """Some ``_NEXT`` phrase of ``sentence`` speaks of an operation of ours: not "next" as a time
+    without us as the subject ("romania is coming in on our side next month") or as a place ("next
+    to us"), and not an act ("coming for", "heading into") whose subject is another country ("the
+    soviets are coming for warsaw")."""
+    spans = [(a, b) for a, b, tags in _spans(sentence) if any(t != me for t in tags)]
+    for m in _NEXT.finditer(sentence):
+        rest = sentence[m.start():]
+        if _NEXT_TO.match(rest):
+            continue
+        if _NEXT_TIME.match(rest) and not _WE.search(sentence):
+            continue
+        if _ACT.match(m.group(0)):
+            before = re.split(r"[,;:—–]", sentence[:m.start()])[-1]
+            off = m.start() - len(before)
+            if any(off <= a and b <= m.start() and _AUX.match(sentence[b:m.start()]) for a, b in spans):
+                continue
+        return True
+    return False
+
+
+def plan_talk(text: str, me: str, begun) -> list[tuple[str, str, tuple[str, ...]]]:
+    """``(sentence, kind, tags)`` for each sentence of ``text`` that speaks of an operation of
+    ours as still to come (``_NEXT`` beside a country or a region, ``_ours_next``). ``kind``
+    "stale": every country it names is in ``begun`` (at war with us or beaten already), so it is
+    not to come; "next": it names one we are not at war with, our next operation for whoever reads
+    it."""
+    me = me.upper()
+    begun = {t.upper() for t in begun}
+    out = []
+    for sentence in _sentences(text):
+        if not _NEXT.search(sentence) or _ASKED_OR_DENIED.search(sentence):
+            continue
+        if not _ours_next(sentence, me):
+            continue
+        tags = named_tags(sentence, me)
+        if tags:
+            kind = "stale" if all(t in begun for t in tags) else "next"
+            out.append((sentence.strip(), kind, tuple(tags)))
+    return out
+
+
+def drop_sentences(text: str, sentences) -> str:
+    """``text`` without ``sentences`` (as ``plan_talk`` returned them). '' when nothing is left."""
+    gone = {s.strip() for s in sentences}
+    return " ".join(s.strip() for s in _sentences(text) if s.strip() not in gone).strip()
+
+
+# --- agreeing with what the other player asked (rehearsal 6) -----------------------------------
+
+#: A reply that opens by agreeing: "yeah looks like it", "yep", "they did".
+_AFFIRM = re.compile(
+    r"^\s*(?:(?:yeah|yep|yup|yes|ya|yea|sure|correct|looks like it|seems so|they did|it did|for sure|"
+    r"definitely)\b|"
+    # Words that only say yes on their own (PR #401 review): "right now i'm only watching the west",
+    # "true story", "it is what it is", "exactly what i was wondering" are not a yes.
+    r"(?:true|right|exactly|it is|they are|they have)\s*(?:[,.!…;:-]|$))", re.I)
+_NEGATION = re.compile(r"\b(?:no|not|nah|nope|never|nothing|haven'?t|didn'?t|don'?t|dunno)\b|n['’]t\b",
+                       re.I)
+#: The words a question starts with before its claim: "yo did the soviets just go into poland".
+_ASKING = re.compile(r"^\s*(?:(?:yo|hey|so|and|ok|okay|wait|btw|also|oh|lol|hm+|wow|"
+                     r"did|do|does|is|are|has|have|was|were|u|ya)\b[\s,]*)+", re.I)
+
+
+def premise(question: str) -> str:
+    """The claim a yes/no question carries ("yo did the soviets just go into poland too?" -> "the
+    soviets just go into poland too"), with "you" made "we": the reply speaks for us. '' when the
+    question carries no claim: a hedge ("heard ..."), a modal ("could britain ...")."""
+    parts = [s for s in _sentences(question or "") if "?" in s]
+    if not parts:
+        return ""
+    text = parts[-1].replace("?", " ").strip()
+    text = _ASKING.sub("", text).strip()
+    text = re.sub(r"\byou\b", "we", text, flags=re.I)
+    text = re.sub(r"\byour\b", "our", text, flags=re.I)
+    if not text or _NOT_A_CLAIM.search(text):
+        return ""
+    return text
+
+
+def agreed_premise(reply: str, question: str, facts: str, me: str) -> list[tuple[str, str]]:
+    """The unbacked claims of ``question`` that ``reply`` agrees with: the reply's first sentence
+    says yes ("yeah looks like it"), with no negation in it. Rehearsal 6 (12-19): "yo did the soviets
+    just go into poland too?" got "yeah looks like it. they're taking their slice...", with no
+    Soviet move on Poland in the game; the reply's own words named nobody, so ``unsupported``
+    found nothing to check."""
+    first = next(iter(_sentences(reply or "")), "")
+    if not _AFFIRM.match(first) or _NEGATION.search(first):
+        return []
+    claim = premise(question)
+    return unsupported(claim, facts, me) if claim else []
+
+
+def premise_note(claims: list[tuple[str, str]], question: str) -> str:
+    """The send-back reason for a reply that agreed with an unbacked premise."""
+    return (f'they asked "{question.strip()[:120]}" and you said yes, but nothing you were shown '
+            f'(the State of the war, its Lately elsewhere line, the news) says "{claims[0][0]}" did '
+            "that in this game: say you haven't seen it, or what you did see")
+
+
+#: What goes out instead of a yes nothing backs, when there is no time to ask again.
+UNCONFIRMED = "not sure, haven't seen that myself"
+
+
+def unconfirm(reply: str) -> str:
+    """``reply`` with its agreeing first sentence made UNCONFIRMED. A later sentence stays when it
+    names a country (it answers something else: "anyway italy's in and britain's still holding");
+    one that names nobody goes with the yes it carries on ("they're taking their slice")."""
+    rest = [s.strip() for s in _sentences(reply or "")[1:] if s.strip() and mentions(s)]
+    return " ".join([UNCONFIRMED + ("." if rest else ""), *rest])

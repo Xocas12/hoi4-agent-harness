@@ -64,7 +64,7 @@ CONSOLE_ACTIONS = frozenset({
     "set_ai_directive", "set_ai_posture", "clear_ai_directives", "take_decision",
     "click_gui_button", "set_front_order", "set_region_order",
     "change_law", "set_occupation_law", "diplomacy_act", "fire_advisor",
-    "steer_production", "steer_intelligence", "steer_research", "steer_navy", "steer_air",
+    "steer_production", "steer_intelligence", "steer_research", "steer_navy",
     "steer_spending", "steer_market", "steer_army",
 })
 #: The actions whose effect logs a marker inside its guard: the line in the game's log is the
@@ -73,7 +73,7 @@ MARKED_ACTIONS = frozenset({
     "click_gui_button", "set_front_order", "set_region_order", "change_law", "set_occupation_law",
     "diplomacy_act", "hire_advisor", "queue_province_building", "design_division_template",
     "design_equipment", "fire_advisor", "steer_production", "steer_intelligence", "steer_research",
-    "steer_navy", "steer_air", "steer_spending", "steer_market", "steer_army",
+    "steer_navy", "steer_spending", "steer_market", "steer_army",
     "add_production_line",
 })
 #: Where ``add_production_line`` records each line the game confirmed (one JSON object per line),
@@ -132,7 +132,7 @@ COASTAL_PROVINCE_BUILDINGS = frozenset({"coastal_bunker", "naval_base"})
 
 #: The steering actions (``steering.py``): country flags the mod's ``ai_strategy`` blocks key on.
 STEER_CALLS = frozenset({"steer_production", "steer_intelligence", "steer_research", "steer_navy",
-                        "steer_air", "steer_spending", "steer_market", "steer_army"})
+                        "steer_spending", "steer_market", "steer_army"})
 
 _TAG = re.compile(r"^[A-Z0-9]{3}$")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.\-]+$")
@@ -820,10 +820,16 @@ class ConsoleChannel:
             raise Refused("the reader cannot see political power, so affordability is unknown")
         if state.political_power < cost:
             raise Refused(f"{advisor} costs {cost:g} political power, {state.political_power:g} held")
+        # The slot must have room, as on the screen (#416): the country's other advisors of that
+        # slot, fewer than the slot holds.
+        others = [a.get("token") for a in ctx.advisors(country)
+                  if a.get("slot") == role.slot and a.get("token") != role.token]
+        capacity = policy_effects.slot_capacity(index).get(role.slot or "")
+        free = policy_effects.slot_free_trigger(role.slot, capacity, others)
         plan = policy_effects.plan_advisor(advisor, char, role.token, cost, by_role[0], country,
                                            effect_command=self.config.effect_command,
                                            console=self.transport != "inbox",
-                                           dlcs=index.playset.dlcs)
+                                           dlcs=index.playset.dlcs, slot_free=free)
         if not plan.executable:
             raise Refused(f"{advisor} cannot be hired faithfully: {plan.reason}")
         return self._marked(call, plan.nonce, plan.line, plan.done, plan.unchecked)
@@ -883,7 +889,7 @@ class ConsoleChannel:
         nonce = "f" + secrets.token_hex(5)
         self.click_markers[id(call)] = nonce
         self.front_pending[id(call)] = (int(found.id), order)
-        body = f'{front_orders.effect(int(found.id), order)} log = "LLMB|v5|click|{nonce}"'
+        body = f'{front_orders.effect(int(found.id), order, orderer=country)} log = "LLMB|v5|click|{nonce}"'
         return Planned(call, [self._inline(country, body)],
                        ["whether the state lies on a front: an order away from any front is "
                         "harmless and does nothing"])
@@ -923,8 +929,16 @@ class ConsoleChannel:
                     raise Refused("the reader cannot see political power, so affordability is "
                                   "unknown")
                 if state.political_power < plan.cost:
+                    from .. import law_queue
+
+                    run_dir = getattr(self.config, "archive_dir", None)
+                    if run_dir:
+                        law_queue.queue(run_dir, law, plan.cost, getattr(state, "date", None))
                     raise Refused(f"{law} costs {plan.cost:g} political power, "
-                                  f"{state.political_power:g} held")
+                                  f"{state.political_power:g} held"
+                                  + ("; queued: the harness sends it the first turn political power "
+                                     f"reaches {plan.cost:g} (see Queued law in the brief)"
+                                     if run_dir else ""))
             # Live 11-28: war_economy at 49% war support went out and came back "unverified";
             # the game's own condition (has_war_support > 0.5) was unmet and the state line said so.
             from ..policy_effects import threshold_failure
@@ -967,9 +981,9 @@ class ConsoleChannel:
             raise Refused(f"{advisor}'s role names no idea token, so whether it is hired cannot be tested")
         if not role.can_be_fired:
             raise Refused(f"{advisor} cannot be fired: the role says can_be_fired = no")
-        char = index.advisor_character(advisor)
         nonce = "d" + secrets.token_hex(5)
-        body = (f'if = {{ limit = {{ has_idea = {role.token} }} deactivate_advisor = {char} '
+        # deactivate_advisor takes the idea token, as activate_advisor does (#416 review)
+        body = (f'if = {{ limit = {{ has_idea = {role.token} }} deactivate_advisor = {role.token} '
                 f'log = "LLMB|v5|click|{nonce}" }}')
         self.click_markers[id(call)] = nonce
         self.click_done[id(call)] = f"{advisor} dismissed"
@@ -996,10 +1010,7 @@ class ConsoleChannel:
                     if level != steering.CLEAR else f"the research preference for {tech} is dropped")
         else:
             area = call.name.removeprefix("steer_")
-            if call.name == "steer_air":
-                kind, ident = "importance", args.get("region")
-            else:
-                kind, ident = str(args["kind"]), args.get("id")
+            kind, ident = str(args["kind"]), args.get("id")
             known = steering.known_ids(self.index) if self.index is not None else None
             ident = steering.normalise(area, kind, ident)
             why = steering.refusal(area, kind, ident, level, known)

@@ -205,7 +205,7 @@ def extract_run(run_dir: Path, horizon: int = HORIZON_DAYS) -> list[dict]:
                "features": rec["features"], "controller": rec.get("controller"),
                "reward": None, "reward_kind": "theatre", "horizon_days": horizon}
         for k in ("propensity", "valid", "alternatives", "explored", "epsilon", "seed", "base_order",
-                  "enemy", "sector_state", "is_sector"):
+                  "enemy", "sector_state", "is_sector", "reason"):
             if k in rec:
                 row[k] = rec[k]
         enemy, sector = rec.get("enemy"), rec.get("sector_state")
@@ -285,3 +285,44 @@ def summary(rows: list[dict]) -> dict:
     return {"rows": len(rows), "with_outcome": len(labelled), "censored": len(rows) - len(labelled),
             "episodes": len({r["episode"] for r in rows}),
             "sources": sorted({r["source"] for r in rows}), "by_action": by_action}
+
+
+def reason_kind(reason: str | None) -> str:
+    """The rule behind an order, from its logged reason: ``main effort``, ``secondary``,
+    ``nobody seen``, ``intent offensive``, ``hold elsewhere`` and so on."""
+    text = (reason or "").strip()
+    if not text:
+        return "unlogged"
+    head = re.sub(r"\s+of\s+\d+$", "", text.split(":", 1)[0])
+    return " ".join(head.split()[:2]) if head.startswith("intent") else head
+
+
+def outcomes(rows: list[dict]) -> list[dict]:
+    """#304: what each kind of controller order led to, the sector reward over the horizon
+    (provinces and battles on that sector), grouped by controller, order and the rule behind it.
+    Read it with the caveat of the module docstring: other orders on the same front confound it."""
+    groups: dict[tuple, list[float | None]] = {}
+    for r in rows:
+        if r.get("source") != "micro":
+            continue
+        key = (r.get("controller") or "?", r.get("action"), reason_kind(r.get("reason")))
+        groups.setdefault(key, []).append(r.get("reward") if r.get("reward_kind") == "sector" else None)
+    out = []
+    for (ctl, action, kind), rewards in sorted(groups.items()):
+        scored = [x for x in rewards if x is not None]
+        out.append({"controller": ctl, "order": action, "rule": kind, "orders": len(rewards),
+                    "scored": len(scored),
+                    "mean_reward": round(sum(scored) / len(scored), 2) if scored else None,
+                    "better": sum(1 for x in scored if x > 0), "worse": sum(1 for x in scored if x < 0)})
+    return out
+
+
+def render_outcomes(found: list[dict]) -> str:
+    lines = ["| controller | order | rule | orders | scored | mean sector reward | better | worse |",
+             "|---|---|---|---|---|---|---|---|"]
+    for g in found:
+        mean = "-" if g["mean_reward"] is None else f"{g['mean_reward']:+.2f}"
+        lines.append(f"| {g['controller']} | {g['order']} | {g['rule']} | {g['orders']} | {g['scored']} | "
+                     f"{mean} | {g['better']} | {g['worse']} |")
+    return "\n".join(lines)
+

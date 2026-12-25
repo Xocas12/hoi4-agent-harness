@@ -17,6 +17,9 @@ from ..types import ActionCall
 
 #: The orders a controller may emit (the subset of set_front_order that steers a sector).
 ORDERS = ("push", "attack", "probe", "hold", "reserve")
+#: Takes a controller's own order off a state, leaving it to the game's AI (assist.py). Not a
+#: learned class: datasets and models keep ORDERS.
+CLEAR = "clear"
 POSTURES = ("offensive", "defensive", "hold")
 #: condition.py's problem text for a division low on organisation.
 LOW_ORG = "low organisation"
@@ -56,6 +59,16 @@ class SectorState:
     unchanged_days: int | None = None
     #: The own state where most of the sector's divisions stand: where a reserve order goes.
     rear_state: int | None = None
+    #: The best approach's attack multiplier (frontodds.py: terrain, river crossings, forts,
+    #: stacking); 1.0 when no odds were read. Not a learned feature yet: saved models keep their shape.
+    attack_mult: float = 1.0
+    #: That approach in words, for the order's reason.
+    odds_reason: str = ""
+    #: Enemy divisions a cut through this state would trap (pockets.py), 0 when none.
+    cut_gain: int = 0
+    #: The best approach's effective ratio with power counted (frontodds.py: size, organisation,
+    #: strength, entrenchment, width, the ground and what intel shows); None when not read.
+    power_ratio: float | None = None
 
 
 @dataclass
@@ -64,6 +77,10 @@ class Observation:
     sectors: list[SectorState] = field(default_factory=list)
     #: The orders standing now: state id -> order.
     current: dict[int, str] = field(default_factory=dict)
+    #: Days between the save the picture comes from and the game's date now, when known.
+    age_days: int | None = None
+    #: For the controller's own standing orders: days since it gave each (state -> days).
+    ours_age: dict[int, int] = field(default_factory=dict)
 
     def sector(self, state: int) -> SectorState | None:
         return next((s for s in self.sectors if s.state == state), None)
@@ -76,7 +93,7 @@ class MicroOrder:
     reason: str = ""
 
     def __post_init__(self) -> None:
-        if self.order not in ORDERS:
+        if self.order not in ORDERS and self.order != CLEAR:
             raise ValueError(f"order must be one of {ORDERS}, not {self.order!r}")
 
 
@@ -93,9 +110,11 @@ def orders_to_calls(orders: list[MicroOrder]) -> list[ActionCall]:
             for o in orders]
 
 
-def build_observation(pic, layer=None, history=None, current: dict[int, str] | None = None) -> Observation:
+def build_observation(pic, layer=None, history=None, current: dict[int, str] | None = None,
+                      odds: dict | None = None, encirclement=None) -> Observation:
     """The sectors of the line from a world picture (world.Picture) and, when there is one, the
-    front history (frontreport.FrontHistory). Duck-typed so tests can pass plain objects."""
+    front history (frontreport.FrontHistory) and the attack odds by state (frontodds.by_sector).
+    Duck-typed so tests can pass plain objects."""
     from .. import frontreport as FR
 
     world = pic.world
@@ -146,4 +165,11 @@ def build_observation(pic, layer=None, history=None, current: dict[int, str] | N
                 sec.gained = move["window"]["gained"]
                 sec.lost = move["window"]["lost"]
                 sec.unchanged_days = move.get("unchanged_days")
+        so = (odds or {}).get(sid)
+        if so is not None and so.best is not None:
+            sec.attack_mult = so.multiplier
+            sec.odds_reason = ", ".join(so.best.reasons)
+            sec.power_ratio = so.ratio
+        if encirclement is not None:
+            sec.cut_gain = encirclement.cut_gain(sid)
     return Observation(pic.date, [found[k] for k in sorted(found)], dict(current or {}))

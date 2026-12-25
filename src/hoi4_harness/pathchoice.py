@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections import deque
 from dataclasses import asdict, dataclass, field
 
@@ -118,19 +119,49 @@ class PathChoice:
 # --- reading the files ---------------------------------------------------------
 
 
+#: playset identity -> every English localisation key's text, read once per process: the focus
+#: and spirits screens and the path choice each asked for a few keys and re-read all ~600 yml
+#: files every time (25-30 s on a first read, 8-14 s on the first focus or spirits look).
+#: The playset is kept with its entry, so an id() key is never reused by another object.
+_LOC_CACHE: dict[tuple, tuple[object, dict[str, str]]] = {}
+_LOC_LOCK = threading.Lock()
+
+
+def _playset_key(playset) -> tuple:
+    """The game folder and the mods in load order; a playset without a game folder (a test's
+    stand-in) is keyed by the object itself."""
+    game = getattr(playset, "game_dir", None)
+    if not game:
+        return ("object", id(playset))
+    return (str(game), tuple(str(getattr(m, "path", m)) for m in (getattr(playset, "mods", None) or ())))
+
+
+def _all_localisation(index: IdentifierIndex) -> dict[str, str]:
+    """Every English key of the playset; a later (or ``replace/``) definition wins, as in the game."""
+    key = _playset_key(index.playset)
+    with _LOC_LOCK:
+        held = _LOC_CACHE.get(key)
+        if held is not None:
+            return held[1]
+        found: dict[str, str] = {}
+        files = [p for p in index.playset.layered("localisation", "*.yml")
+                 if "english" in p.as_posix().lower()]
+        files.sort(key=lambda p: "replace" in p.parent.parts)
+        for path in files:
+            replacing = "replace" in path.parent.parts
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            for k, value in re.findall(r'^\s*([\w.]+):\d*\s*"(.*)"', text, flags=re.M):
+                if replacing or k not in found:
+                    found[k] = value
+        _LOC_CACHE[key] = (index.playset, found)
+        return found
+
+
 def _localisation(index: IdentifierIndex, wanted: set[str]) -> dict[str, str]:
-    """English text for ``wanted`` keys; a later (or ``replace/``) definition wins, as in the game."""
-    found: dict[str, str] = {}
-    files = [p for p in index.playset.layered("localisation", "*.yml")
-             if "english" in p.as_posix().lower()]
-    files.sort(key=lambda p: "replace" in p.parent.parts)
-    for path in files:
-        replacing = "replace" in path.parent.parts
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
-        for key, value in re.findall(r'^\s*([\w.]+):\d*\s*"(.*)"', text, flags=re.M):
-            if key in wanted and (replacing or key not in found):
-                found[key] = value
-    return found
+    """English text for ``wanted`` keys; a later (or ``replace/``) definition wins, as in the game.
+    The playset's files are read once per process (``_all_localisation``)."""
+    every = _all_localisation(index)
+    return {k: every[k] for k in wanted if k in every}
 
 
 def _clean(text: str) -> str:

@@ -237,6 +237,12 @@ class Focus:
     id: str
     #: All groups must be met; any focus within a group meets it.
     prerequisites: list[list[str]] = field(default_factory=list)
+    #: Weeks it takes (the file's ``cost``; the game counts 7 days a point), None when unset.
+    cost: float | None = None
+    #: Focuses that taking this one closes for good (``mutually_exclusive``).
+    exclusive: list[str] = field(default_factory=list)
+    #: The ``completion_reward`` block as parsed, None when there is none.
+    reward: dict | None = None
 
 
 @dataclass
@@ -256,6 +262,20 @@ class StateInfo:
     owner: str | None
     #: The province ids of the state (``history/states``' ``provinces = { ... }``).
     provinces: frozenset[str] = frozenset()
+    #: Owner changes from the dated history blocks (``1938.3.12 = { owner = GER }``), oldest
+    #: first, as ``((year, month, day), owner)``. ``owner`` is the 1936 owner; a later bookmark
+    #: starts after these changes (#327).
+    owner_changes: tuple[tuple[tuple[int, int, int], str], ...] = ()
+
+    def owner_at(self, date: tuple[int, int, int] | None = None) -> str | None:
+        """The owner on ``date`` (the 1936 owner when None): the last dated change on or before it."""
+        owner = self.owner
+        if date is None:
+            return owner
+        for when, who in self.owner_changes:
+            if when <= date:
+                owner = who
+        return owner
 
 
 @dataclass(frozen=True)
@@ -331,6 +351,11 @@ class IdentifierIndex:
     _equipment: set[str] | None = field(default=None, repr=False)
     _equipment_active: set[str] = field(default_factory=set, repr=False)
     _archetypes: set[str] = field(default_factory=set, repr=False)
+    #: equipment -> its ``archetype`` (the family the AI's production strategies name).
+    _equipment_archetype: dict[str, str] = field(default_factory=dict, repr=False)
+    #: archetype -> its ``type`` values (infantry, armor, fighter, screen_ship, convoy, ...), the
+    #: derived families of ``duplicate_archetypes`` (small_plane_cas_airframe) included.
+    _archetype_types: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False)
     _advisor_tokens: dict[str, str] = field(default_factory=dict, repr=False)
     _mod_context: object | None = field(default=None, repr=False)
     _designers: object | None = field(default=None, repr=False)
@@ -384,13 +409,22 @@ class IdentifierIndex:
                 key = str(block.get("name", f"STATE_{state_id}"))
                 history = _first(block.get("history")) or {}
                 owner = history.get("owner")
+                changes = []
+                for date_key, dated in history.items():
+                    when = _history_date(date_key)
+                    if when is None:
+                        continue
+                    for item in _as_list(dated):
+                        new_owner = item.get("owner") if isinstance(item, dict) else None
+                        if isinstance(new_owner, str):
+                            changes.append((when, new_owner))
                 provinces = frozenset(
                     str(p) for group in _as_list(block.get("provinces")) if isinstance(group, dict)
                     for p in group.get("_items", []))
                 index.states[state_id] = StateInfo(
                     id=state_id, key=key, name=names.get(key, key),
                     owner=str(owner) if isinstance(owner, str) else None,
-                    provinces=provinces,
+                    provinces=provinces, owner_changes=tuple(sorted(changes)),
                 )
         return index
 
@@ -514,24 +548,55 @@ class IdentifierIndex:
             found: set[str] = set()
             active: set[str] = set()
             archetypes: set[str] = set()
+            family: dict[str, str] = {}
+            types: dict[str, tuple[str, ...]] = {}
             for path in self.playset.layered("common/units/equipment"):
-                for block in _as_list(_parse(path).get("equipments")):
+                parsed = _parse(path)
+                # x_tank_chassis.txt / x_plane_airframes.txt: families derived from an archetype
+                # (medium_tank_destroyer_chassis, small_plane_cas_airframe). They have no
+                # is_archetype, but equipment names them as its archetype and the game's own AI
+                # strategies target them (GER.txt: medium_tank_destroyer_chassis).
+                for block in _as_list(parsed.get("duplicate_archetypes")):
+                    for key, body in (block.items() if isinstance(block, dict) else []):
+                        if isinstance(body, dict):
+                            types[key] = _type_values(body)
+                for block in _as_list(parsed.get("equipments")):
                     for key, body in (block.items() if isinstance(block, dict) else []):
                         if isinstance(body, dict) and str(_first(body.get("is_archetype"))) == "yes":
                             archetypes.add(key)
+                            types[key] = _type_values(body)
                         if isinstance(body, dict) and str(_first(body.get("is_archetype"))) != "yes":
                             found.add(key)
                             if str(_first(body.get("active"))) == "yes":
                                 active.add(key)
+                            archetype = _first(body.get("archetype"))
+                            if isinstance(archetype, str):
+                                family[key] = archetype
             self._equipment = found
             self._equipment_active = active
             self._archetypes = archetypes
+            self._equipment_archetype = family
+            self._archetype_types = types
         return self._equipment
 
     def equipment_archetypes(self) -> set[str]:
         """The equipment archetypes (families such as ``infantry_equipment``) of the playset."""
         self.equipment_types()
         return set(self._archetypes)
+
+    def equipment_archetype(self, equipment: str) -> str | None:
+        """The archetype of an equipment (``medium_tank_chassis_2`` -> ``medium_tank_chassis``), an
+        archetype itself, or None when the playset has neither."""
+        self.equipment_types()
+        if equipment in self._archetypes or equipment in self._archetype_types:
+            return equipment
+        return self._equipment_archetype.get(equipment)
+
+    def equipment_archetype_types(self, archetype: str) -> tuple[str, ...]:
+        """The ``type`` values of an archetype (``small_plane_cas_airframe`` -> ``("cas",)``),
+        empty when the playset does not say."""
+        self.equipment_types()
+        return self._archetype_types.get(archetype, ())
 
     def sub_units(self) -> dict[str, SubUnit]:
         """The land battalions and support companies of ``common/units``, by id."""
@@ -801,6 +866,13 @@ class IdentifierIndex:
             law = str(args.get("law", ""))
             laws = [o["id"] for options in ctx.ideas()["laws"].values() for o in options]
             if laws and ctx.find_law(law) is None:
+                # The one law holding every word the model gave ("partial_mobilisation" for
+                # "partial_economic_mobilisation"): live 12-15 all five change_law calls of two runs
+                # were refused for the id, and the model wrote that political power blocked it.
+                guess = law_guess(law, laws)
+                if guess is not None:
+                    args["law"] = law = guess
+            if laws and ctx.find_law(law) is None:
                 return self._reject(call, f"There is no law '{law}' in this playset", law, laws)
         if call.name == "set_occupation_law":
             law = str(args.get("law", ""))
@@ -814,14 +886,13 @@ class IdentifierIndex:
             if known and law not in known:
                 return self._reject(call, f"There is no occupation law '{law}' in this playset",
                                     law, known)
-        if call.name in ("steer_production", "steer_intelligence", "steer_navy", "steer_air",
+        if call.name in ("steer_production", "steer_intelligence", "steer_navy",
                          "steer_spending", "steer_market", "steer_army"):
             from . import steering
 
             area = call.name.removeprefix("steer_")
-            kind, ident = (("importance", args.get("region")) if call.name == "steer_air"
-                           else (str(args.get("kind", "")), args.get("id")))
-            if call.name != "steer_air" and ident:
+            kind, ident = str(args.get("kind", "")), args.get("id")
+            if ident:
                 # The alias step ran only in the console's planner, after this check had
                 # already refused "motorized_equipment" (overnight campaign, 2026-11-22).
                 fixed = steering.normalise(area, kind, str(ident))
@@ -970,10 +1041,27 @@ def _parse(path: Path) -> dict:
     return parse_clausewitz(_uncommented(path))
 
 
+def _history_date(key) -> tuple[int, int, int] | None:
+    """``(year, month, day)`` of a dated history block's key ("1938.3.12"), else None."""
+    parts = str(key).split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return None
+    year, month, day = (int(part) for part in parts)
+    return year, month, day
+
+
 def _as_list(value) -> list:
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
+
+
+def _type_values(body: dict) -> tuple[str, ...]:
+    """An equipment's ``type``: one word or a list (``type = { armor anti_tank }``)."""
+    value = body.get("type")
+    if isinstance(value, dict):
+        value = value.get("_items")
+    return tuple(str(v) for v in _as_list(value) if isinstance(v, str))
 
 
 def _first(value):
@@ -1066,5 +1154,29 @@ def _focus(block) -> Focus | None:
             members = [str(f) for f in _as_list(prerequisite.get("focus")) if isinstance(f, str)]
             if members:
                 groups.append(members)
-    return Focus(id=str(block["id"]), prerequisites=groups)
+    try:
+        cost = float(_first(block.get("cost")))
+    except (TypeError, ValueError):
+        cost = None
+    exclusive = [str(f) for group in _as_list(block.get("mutually_exclusive"))
+                 if isinstance(group, dict)
+                 for f in _as_list(group.get("focus")) if isinstance(f, str)]
+    reward = _first(block.get("completion_reward"))
+    return Focus(id=str(block["id"]), prerequisites=groups, cost=cost, exclusive=exclusive,
+                 reward=reward if isinstance(reward, dict) else None)
+
+
+def _law_words(text: str) -> set[str]:
+    words = text.lower().replace("mobilization", "mobilisation").replace("-", "_").split("_")
+    return {w for w in words if w and w != "law"}
+
+
+def law_guess(law: str, laws: Iterable[str]) -> str | None:
+    """The one real law whose id holds every word of ``law`` (spelling and a ``_law`` suffix
+    forgiven), or None when there is none or more than one."""
+    want = _law_words(law)
+    if not want:
+        return None
+    hits = [real for real in laws if want <= _law_words(real)]
+    return hits[0] if len(hits) == 1 else None
 

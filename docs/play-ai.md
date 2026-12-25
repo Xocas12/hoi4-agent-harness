@@ -1,0 +1,75 @@
+# Play Hearts of Iron IV against an AI player
+
+You play one country in a normal single-player game. An AI (Claude) plays one or more other
+countries the way a person would: it plans its focuses, research, factories, army, laws and
+diplomacy, and you can chat with it in a panel on the game screen. It may write to you first.
+Nothing is ever typed into your game.
+
+## What you need
+
+- Hearts of Iron IV on Steam (version 1.20).
+- **Claude Code**, signed in once with your Claude account: https://claude.com/claude-code.
+  The AI runs on your Claude subscription; there is no API key to set up.
+- This project, installed once (`pip install -e .` in its folder), so `hoi4-harness` works.
+- The game in **borderless** or **windowed** mode (Settings > Video), so the chat panel can sit
+  on top of it.
+
+## Start a game
+
+Double-click **Play HOI4 vs AI** on your desktop. To create that shortcut, run this once:
+
+```
+hoi4-harness play-ai --shortcut
+```
+
+Or type `hoi4-harness play-ai` in a terminal. It asks two questions:
+
+1. Which country will you play? (e.g. `GER` or `Germany`)
+2. Which countries should the AI play? (e.g. `SOV`, or `SOV, ENG`)
+
+Then it:
+
+- backs up your game settings and adds the AI mod to your playset, after your own mods (your
+  settings come back afterwards; `--vanilla` plays vanilla plus the AI mod instead);
+- lets each AI country write its plan (a few minutes the first time);
+- opens the chat panel and starts Hearts of Iron IV.
+
+In the game, choose **Single Player > 1936 (or 1939 with `--start 1939`) > your country**, or **Continue** for a saved game.
+
+## While you play
+
+- **Chat:** the panel at the lower left of the game. Press **Ctrl+Enter** (or click its bottom
+  line), type, press **Enter**. **Esc** goes back to the map. Click the panel's title to switch
+  between AI countries; the **–** button folds it away.
+- The AI answers as a player. Its words bind nobody: what it does is its own call.
+- It decides its moves before the game starts. If a conversation changes its mind, it rewrites
+  its plan, and the new plan applies the next time you start the game.
+
+## When you are done
+
+Save and quit the game. The window that started it stops the AI, puts your settings and mods
+back, and closes. To continue later, start again with the same countries and click
+**Continue**: the AIs keep their plans and the chat. `--new` is for a new game, not a Continue: the
+AIs plan from the bookmark, and the last game's chat, plans and history are moved to a folder
+named `play-<you>-vs-<ais>.old-<time>` beside the session (nothing is deleted).
+
+## Options
+
+```
+hoi4-harness play-ai --me GER --ai SOV,ENG          # skip the questions
+hoi4-harness play-ai --model opus                   # haiku (fast), sonnet (default), opus (strongest)
+hoi4-harness play-ai --tell "SOV:play defensively"  # instructions for one AI, before the game
+hoi4-harness play-ai --new                          # a new game: fresh plans, last game set aside
+hoi4-harness play-ai --start 1939                   # the bookmark you will pick; the AIs plan for it
+```
+
+The step-by-step for one evening, with what to do when something breaks:
+[play-vs-llm.md](play-vs-llm.md).
+
+Without `--tell`, each AI plays by its own judgement.
+
+## What the AI does not control
+
+Battle plans and moving single divisions stay with the game's own AI: without typing into the
+game, no other way exists to give those orders. How the plan works is described in
+[baked-plan.md](baked-plan.md).

@@ -8,13 +8,32 @@
 # as they are: events are what wake the planner early, and they are cheap.
 
 on_actions = {
+	# on_startup (common/on_actions/_documentation.md:8; the entry is the name only, it says
+	# nothing about loads). NOT SEEN LIVE: whether it fires when a save is loaded. The boot line
+	# below has been in the installed mod since 2026-11-29 and the real game.log of 12-16 (one
+	# session launched from a 1936 save, 4 reloads) holds no LLMB|v5|boot line at all, so either it
+	# does not fire on a load or it fires before the harness countries qualify. Nothing relies on it
+	# alone: llm_bridge_emit_owner_sweep also sweeps once on a save that has never been swept, and
+	# the reader (src/hoi4_harness/live_front.py) keeps a usable map after a reload with no sweep.
 	on_startup = {
 		effect = {
+			# Owner sweep (live front tier): set_global_flag is scope any (documentation/effects_
+			# documentation.md:7087). The next harness state tick prints every state's owner and
+			# controller once and clears the flag (llm_bridge_live.txt, llm_bridge_emit_owner_sweep).
+			# VERIFY LIVE (no console): load a save, let one daily tick pass, then read game.log for a
+			# boot line and one `own` run (ownbegin ... ownend|n=) dated after the load, and only one
+			# however many harness countries tick.
+			set_global_flag = llmb_owner_sweep
 			every_country = {
 				limit = { llm_bridge_is_harness = yes }
 				set_variable = { llmb_ai_delegated_armies = 0 }
 				log = "LLMB|v5|boot|tag=[THIS.GetTag]|start=[GetDateText]"
 				llm_bridge_emit_state = yes
+				# The 1-hour reflex chain (plan rules, live mailbox, domain reflexes) and the
+				# mailbox registers (llm_bridge_hourly.txt, llm_bridge_mailbox.txt, both generated
+				# by modgen). on_startup: common/on_actions/_documentation.md:8.
+				llm_bridge_mb_startup = yes
+				llm_bridge_hour_start = yes
 			}
 		}
 	}
@@ -31,6 +50,9 @@ on_actions = {
 			if = {
 				limit = { llm_bridge_is_harness = yes }
 				llm_bridge_daily_tick = yes
+				# Restarts a lost 1-hour chain, and sets up the mailbox of a country marked after
+				# on_startup (llm_bridge_hourly.txt). on_daily: common/on_actions/_documentation.md:9.
+				llm_bridge_hour_watchdog = yes
 			}
 			# The inbox (docs/inbox.md): once a day run the orders the harness has written
 			# into llm_bridge_inbox_events.txt since the game last reloaded it. Fired by every
@@ -54,6 +76,21 @@ on_actions = {
 				llm_bridge_emit_campaign = yes
 				llm_bridge_emit_intel = yes
 				llm_bridge_emit_observe = yes
+				# Peace conference counters (#394): how many winner/loser calls of the three conference
+				# hooks the game has made in this game, every country's, not only the harness's. Once
+				# a week and only after the first conference: the proof that the hooks fire for an
+				# AI-only conference too (rehearsal 5 had none with GER in it). Any one counter opens
+				# it: a hook that never fires must not hide the two that do.
+				if = {
+					limit = {
+						OR = {
+							check_variable = { global.llmb_pc_before > 0 }
+							check_variable = { global.llmb_pc_started > 0 }
+							check_variable = { global.llmb_pc_ended > 0 }
+						}
+					}
+					log = "LLMB|v5|pcn|tag=[THIS.GetTag]|before=[?global.llmb_pc_before]|started=[?global.llmb_pc_started]|ended=[?global.llmb_pc_ended]"
+				}
 			}
 		}
 	}
@@ -124,8 +161,10 @@ on_actions = {
 	}
 
 	# Annexations, puppets and faction joins anywhere: rare, and they move the map.
+	# on_annex (common/on_actions/_documentation.md:41) moves every state of the annexed country.
 	on_annex = {
 		effect = {
+			set_global_flag = llmb_owner_sweep   # effects_documentation.md:7087; see on_startup
 			set_variable = { llmb_event_kind = 23 }   # annexed
 			llm_bridge_emit_war = yes
 		}
@@ -148,16 +187,64 @@ on_actions = {
 	# (12_wuw: Kyiv falling, FROM original_tag SOV, ROOT not). The state's name is printed, not an
 	# id: no id token is documented for a state scope. Kind 27 when the player loses one of its
 	# own cores: that is the line the harness wakes the model for.
+	#
+	# The old controller is bound as an event target before the state scope is entered. Rehearsal
+	# 6 (12-19) had `FROM.FROM = { is_core_of = FROM }` here, and inside the state scope that FROM
+	# did not read as the old controller: all 22 kind 27 lines with other=GER were states GER had
+	# only occupied, going back to a country they are cores of (FRA Brittany and Var and nine D04
+	# states at FRA's capitulation, 1940.04.19; HOL Brabant, BEL Antwerpen, LIT Vilnius, the
+	# Yugoslav and Greek states), while the Polish states GER handed to SOV printed 26. GER then
+	# told the person "france of all countries took some of my core territory". Which country the
+	# inner FROM named is unknown (vanilla 12_wuw_on_actions.txt:2827 writes the same form);
+	# event_target is the documented way to carry it in: effects_documentation.md:6497
+	# save_event_target_as, vanilla 07_nsb_on_actions.txt:1407 `is_core_of = event_target:...`,
+	# 03_wtt_on_actions.txt:41 an event target saved in on_state_control_changed.
+	# VERIFY LIVE: a GER-occupied French state handed back at FRA's capitulation logs kind 26.
 	on_state_control_changed = {
 		effect = {
+			FROM = { save_event_target_as = llmb_ctl_old }
 			if = {
-				limit = { FROM = { llm_bridge_is_harness = yes } FROM.FROM = { is_core_of = FROM } }
+				limit = { FROM = { llm_bridge_is_harness = yes } FROM.FROM = { is_core_of = event_target:llmb_ctl_old } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=27|detail=[FROM.FROM.GetName]"
 			}
 			else_if = {
 				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=26|detail=[FROM.FROM.GetName]"
 			}
+			# Live control, world-wide (live front tier, src/hoi4_harness/live_front.py): one line
+			# per flip, AI against AI included, so the harness keeps the political and control map
+			# a day old instead of as old as the save. A map fact every player sees: no fog.
+			# on_state_control_changed: common/on_actions/_documentation.md:69; scopes from vanilla
+			# common/on_actions/00_on_actions.txt:5205 "ROOT is new controller #FROM is old
+			# controller #FROM.FROM is state ID". log: documentation/effects_documentation.md:4803
+			# (scope any). State GetID and the Owner promotion: documentation/loc_objects_
+			# documentation.md:645 and :640; GetTag on a country: loc_objects_documentation.md:253.
+			# Fires for every flip in the world, so it stays a single log: no every_*, no variables.
+			# VERIFY LIVE: one ctl line per flip with state= a number and owner= a tag (not "[?").
+			log = "LLMB|v5|ctl|state=[FROM.FROM.GetID]|to=[ROOT.GetTag]|from=[FROM.GetTag]|owner=[FROM.FROM.Owner.GetTag]"
+		}
+	}
+
+	# Civil wars and releases redraw ownership without a peace conference: owner sweep, as
+	# on_startup (set_global_flag: documentation/effects_documentation.md:7087).
+	#   on_civil_war_end      common/on_actions/_documentation.md:43
+	#   on_release_as_free    common/on_actions/_documentation.md:47
+	#   on_release_as_puppet  common/on_actions/_documentation.md:48
+	# VERIFY LIVE (no console): they fire rarely; when one did, game.log holds an ownbegin ... ownend
+	# run on the next daily tick.
+	on_civil_war_end = {
+		effect = {
+			set_global_flag = llmb_owner_sweep
+		}
+	}
+	on_release_as_free = {
+		effect = {
+			set_global_flag = llmb_owner_sweep
+		}
+	}
+	on_release_as_puppet = {
+		effect = {
+			set_global_flag = llmb_owner_sweep
 		}
 	}
 
@@ -172,11 +259,11 @@ on_actions = {
 		effect = {
 			if = {
 				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
-				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=30|detail=[THIS.GetName]"
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=30|detail=[THIS.GetName]"
 			}
 			else_if = {
 				limit = { ROOT = { llm_bridge_is_harness = yes } }
-				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=31|detail=[THIS.GetName]"
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=31|detail=[THIS.GetName]"
 			}
 		}
 	}
@@ -184,27 +271,72 @@ on_actions = {
 		effect = {
 			if = {
 				limit = { OWNER = { llm_bridge_is_harness = yes } ROOT = { NOT = { llm_bridge_is_harness = yes } } }
-				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=32|detail=[THIS.GetName]"
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=32|detail=[THIS.GetName]"
 			}
 			else_if = {
 				limit = { ROOT = { llm_bridge_is_harness = yes } }
-				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[OWNER.GetTag]|kind=33|detail=[THIS.GetName]"
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[THIS.Owner.GetTag]|kind=33|detail=[THIS.GetName]"
+			}
+		}
+	}
+	# Rehearsal 5 (12-18, #394) logged no kind 34/35 line: none of GER's wars ended. The eight
+	# countries that capitulated to GER stayed at war with it while ENG fought on: a capitulation
+	# is not a peace, and a conference opens only when one whole side is out. Each hook below also
+	# counts its calls in a global variable for every conference in the world (the weekly pcn line
+	# prints the counts), so the next run shows whether the hooks fire when no harness country
+	# takes part. Tags and the date only: the old weekly `peace` line read pc_* triggers outside a
+	# conference and the game crashed after it (11-22).
+	# on_before_peace_conference_start (common/on_actions/_documentation.md:26): ROOT a winner,
+	# FROM a loser. Kind 39. The documentation says "called for all winners against all losers",
+	# but in rehearsal 6 (12-19) it fired for one conference of five: Greece's on 1941.02.19, the
+	# one that followed a capitulation (before=10, started +10). The conferences that ended a war
+	# by event or by a faction switch (ENG-DEN 1940.02.21, SOV-FIN 1940.06.18, ECU-PRU 1941.03.12,
+	# JAP-SIK 1941.06.09) ran _started and _ended only: before=0 while started went 0 -> 17 -> 20.
+	# The counter is right (it counts every call, outside the filter). So a conference with
+	# kinds 34/35 and no 39 is normal: never wait for 39, never read its absence as an error.
+	#
+	# A harness winner flags the loser (llmb_pc_harness) here and at kind 34, so the world line
+	# (llm_bridge_world.txt llm_bridge_wd_peace_started) leaves a conference the harness country
+	# is in to kinds 34/35; kind 35 clears it.
+	on_before_peace_conference_start = {
+		effect = {
+			add_to_variable = { global.llmb_pc_before = 1 }
+			if = {
+				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=39|detail=before"
+			}
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				FROM = { set_country_flag = llmb_pc_harness }
 			}
 		}
 	}
 	on_peaceconference_started = {
 		effect = {
+			add_to_variable = { global.llmb_pc_started = 1 }
 			if = {
 				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=34|detail=started"
 			}
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				FROM = { set_country_flag = llmb_pc_harness }
+			}
 		}
 	}
+	# on_peaceconference_ended (common/on_actions/_documentation.md:28) hands states over: owner
+	# sweep. Fires once per winner and loser pair; setting a set flag again is harmless.
 	on_peaceconference_ended = {
 		effect = {
+			set_global_flag = llmb_owner_sweep   # effects_documentation.md:7087; see on_startup
+			add_to_variable = { global.llmb_pc_ended = 1 }
 			if = {
 				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=35|detail=ended"
+			}
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				FROM = { clr_country_flag = llmb_pc_harness }
 			}
 		}
 	}
@@ -215,8 +347,9 @@ on_actions = {
 	}
 	on_operative_captured = {
 		effect = {
+			# Scope is the operative (a character); ROOT and FROM are the countries.
 			if = {
-				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				limit = { OR = { ROOT = { llm_bridge_is_harness = yes } FROM = { llm_bridge_is_harness = yes } } }
 				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=37|detail=operative"
 			}
 		}

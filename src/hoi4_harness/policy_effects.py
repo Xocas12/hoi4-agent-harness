@@ -60,11 +60,13 @@ def _refuse(reason: str) -> PolicyPlan:
 
 
 def _finish(country: str, guard: str, body: str, cost: float, unchecked: list[str], done: str,
-            effect_command: str, console: bool) -> PolicyPlan:
+            effect_command: str, console: bool, *, before: str = "", after: str = "") -> PolicyPlan:
+    """``before``/``after``: effects around the ``if`` (a price the guard reads, worked out first)."""
     from .adapters.console import UnsafeConsoleLine, check_console_line
 
     nonce = "p" + secrets.token_hex(5)
     inner = f'if = {{ limit = {{ {guard or "always = yes"} }} {body} log = "{marker(nonce)}" }}'
+    inner = " ".join(x for x in (before, inner, after) if x)
     line = f"{effect_command} {country} = {{ {inner} }}"
     limit = CONSOLE_LINE if console else INBOX_LINE
     if len(line) > limit:
@@ -200,12 +202,96 @@ def plan_law(law: dict, siblings: list[dict], country: str, *, effect_command: s
 CHARACTER_TRIGGERS = {"has_character_flag", "is_hired_as_advisor", "not_already_hired_except_as",
                       "has_trait", "is_country_leader", "has_unit_leader", "is_unit_leader"}
 
+#: The vanilla 1.20 advisor slots and how many a country has (common/idea_tags/00_idea.txt
+#: ``character_slot`` lines), for a playset whose idea_tags cannot be read.
+DEFAULT_SLOTS = {"political_advisor": 3, "theorist": 1, "army_chief": 1, "navy_chief": 1,
+                 "air_chief": 1, "high_command": 3}
+
+
+def slot_capacity(index) -> dict[str, int]:
+    """Slot -> how many advisors of it a country can hire: the ``character_slot`` lines of the
+    playset's common/idea_tags (the politics screen's and officer corps' slots), summed over the
+    idea categories. A category is counted once (#459): a mod that defines ``government`` again
+    in a file of its own replaces it, it does not add three more political advisor places; the
+    definition read last in load order (playset.layered's file order) is the one kept. Which of
+    two the engine keeps is not documented; the last is the override a mod means."""
+    categories: dict[str, list[str]] = {}
+    try:
+        files = index.playset.layered("common/idea_tags")
+    except Exception:  # noqa: BLE001 - no playset: the vanilla slots
+        files = []
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        for key, _op, body in S.parse(text):
+            if key != "idea_categories" or not isinstance(body, list):
+                continue
+            for category, _o, spec in body:
+                if category and isinstance(spec, list):
+                    categories[category] = [str(v) for k, _x, v in spec
+                                            if k == "character_slot" and isinstance(v, str)]
+    found: dict[str, int] = {}
+    for slots in categories.values():
+        for slot in slots:
+            found[slot] = found.get(slot, 0) + 1
+    return found or dict(DEFAULT_SLOTS)
+
+
+def slot_free_trigger(slot: str | None, capacity: int | None, others: list[str]) -> str:
+    """A country-scope trigger that holds while ``slot`` has room: fewer than ``capacity`` of the
+    other advisors that can fill it (their idea tokens, ``others``) are hired. The screen offers
+    no hire into a full slot; ``activate_advisor`` is not documented to refuse one. "" when the
+    slot cannot be full (fewer candidates than places) or is not known.
+    count_triggers / has_idea: triggers_documentation.md."""
+    tokens = sorted({t for t in others if t and _SAFE_ID.match(t)})
+    if not slot or not capacity or len(tokens) < capacity:
+        return ""
+    return (f"NOT = {{ count_triggers = {{ amount = {capacity} "
+            + " ".join(f"has_idea = {t}" for t in tokens) + " } }")
+
+
+def advisor_guard(character: str, token: str | None, cost: float, conditions: dict[str, list],
+                  slot_free: str | None = None, *, with_allowed: bool = True) -> tuple[str, str, str]:
+    """``(refusal, guard, body)`` of one advisor hire in the country's scope: the role's
+    ``allowed``/``visible``/``available`` blocks, the political power, not hired already, the
+    slot's room (``slot_free``); the body hires and charges. ``refusal`` is "" when it can be
+    written. Shared by :func:`plan_advisor` and the live shared effects (politics_live), which
+    leave ``allowed`` out (``with_allowed=False``): a country gets a leaf for the advisor only when
+    its ``allowed`` block holds for it outright (ModContext.advisors), so the test is spent."""
+    allowed, visible, available = (conditions.get(k) or [] for k in ("allowed", "visible", "available"))
+    blocks = [allowed, visible, available]
+    if any(S.mentions(block, _UNSCOPED) for block in blocks):
+        return "its conditions read FROM/PREV, which have no value in a console scope", "", ""
+    if any(S.mentions(block, CHARACTER_TRIGGERS) for block in blocks):
+        return ("its visible/available conditions test the character itself (a character flag "
+                "or whether it is already hired), which a country-scope guard cannot copy: "
+                "hire it on the screen"), "", ""
+    parts = [_inline(*(blocks if with_allowed else blocks[1:]))]
+    if cost:
+        parts.append(f"has_political_power > {cost - 0.01:g}")
+    if token and _SAFE_ID.match(token):
+        parts.append(f"NOT = {{ has_idea = {token} }}")
+    if slot_free:
+        parts.append(slot_free)
+    guard = " ".join(p for p in parts if p)
+    # activate_advisor takes the role's idea token (effects_documentation.md:640, "activate_advisor
+    # = GER_character_token_air_chief"; every vanilla use names a token, e.g. IRQ_abd_al_ilah_regent),
+    # which also picks the role of a character with several (#416 review).
+    hire = token if token and _SAFE_ID.match(token) else character
+    body = f"activate_advisor = {hire}" + (f" add_political_power = -{cost:g}" if cost else "")
+    return "", guard, body
+
+
 def plan_advisor(advisor: str, character: str, token: str | None, cost: float,
                  conditions: dict[str, list], country: str, *, effect_command: str = "eval_effect",
-                 console: bool = True, dlcs=None) -> PolicyPlan:
+                 console: bool = True, dlcs=None, slot_free: str | None = None) -> PolicyPlan:
     """The line that hires ``character`` as ``country``'s advisor: the role's own ``allowed``,
     ``visible`` and ``available`` blocks in the ``limit`` (the game evaluates them), the political
-    power cost tested in it and taken after it, and a marker logged inside it."""
+    power cost tested in it and taken after it, and a marker logged inside it. ``slot_free``: the
+    trigger that the role's slot has room (:func:`slot_free_trigger`); None when it is not known,
+    and the result then says the slot is unchecked."""
     if not _SAFE_ID.match(character):
         return _refuse("its id has characters the console would split on")
     if cost < 0:
@@ -216,23 +302,15 @@ def plan_advisor(advisor: str, character: str, token: str | None, cost: float,
         return needs
     if S.tag_truth(allowed, country, dlcs) is False:
         return _refuse(f"its allowed block rules {country} out: this country never has this advisor")
-    blocks = [allowed, visible, available]
-    if any(S.mentions(block, _UNSCOPED) for block in blocks):
-        return _refuse("its conditions read FROM/PREV, which have no value in a console scope")
-    if any(S.mentions(block, CHARACTER_TRIGGERS) for block in blocks):
-        return _refuse("its visible/available conditions test the character itself (a character flag "
-                       "or whether it is already hired), which a country-scope guard cannot copy: "
-                       "hire it on the screen")
-    parts = [_inline(*blocks)]
-    if cost:
-        parts.append(f"has_political_power > {cost - 0.01:g}")
-    if token and _SAFE_ID.match(token):
-        parts.append(f"NOT = {{ has_idea = {token} }}")
-    guard = " ".join(p for p in parts if p)
-    body = f"activate_advisor = {character}" + (f" add_political_power = -{cost:g}" if cost else "")
+    refused, guard, body = advisor_guard(character, token, cost, conditions, slot_free)
+    if refused:
+        return _refuse(refused)
+    slot_note = ("an advisor of that slot hired from outside this country's own list (an event's "
+                 "add_advisor_role), or a slot added by script, is not counted" if slot_free is not None
+                 else "whether the slot is free (activate_advisor into a full slot is unverified)")
     unchecked = [COST_MODIFIER_NOTE.format(names="army_advisor_cost_factor, navy_advisor_cost_factor, "
                                                 "air_advisor_cost_factor"),
-                 "whether the slot is free (activate_advisor into a full slot is unverified)",
+                 slot_note,
                  "the role's visible/available blocks are evaluated here in country scope; where the "
                  "game evaluates them in another the guard fails closed (nothing is hired)"]
     return _finish(country, guard, body, cost, unchecked,
@@ -350,9 +428,72 @@ def plan_diplomacy(action: str, target: str | None, country: str, *,
         return _refuse("guarantee needs a target: a country tag")
     if tag == country:
         return _refuse("a country cannot guarantee itself")
+    before, guard_price, charge, after = guarantee_price(country)
     guard = (f"country_exists = {tag} NOT = {{ has_war_with = {tag} }} "
-             f"NOT = {{ has_guaranteed = {tag} }}")
-    unchecked = ["the engine's own limits on who may be guaranteed (no trigger exposes them), and "
-                 "the world tension a guarantee adds"]
-    return _finish(country, guard, f"give_guarantee = {tag}", 0.0, unchecked,
-                   f"{country} now guarantees {tag}", effect_command, console)
+             f"NOT = {{ has_guaranteed = {tag} }} {guard_price}")
+    unchecked = ["the engine's own limits on who may be guaranteed (\"they are too powerful compared "
+                 "to us\", GU_NOT_THEY_ARE_TOO_POWERFUL: no trigger exposes them), and the world "
+                 "tension a guarantee changes",
+                 f"the price is {GUARANTEE_COST} political power for each guarantee held plus this "
+                 "one (GUARANTEE_COST, \"each guarantee increases the cost\"); the exact scaling is "
+                 "the engine's and unverified in a live game; cost modifiers are not applied"]
+    return _finish(country, guard, f"{charge} give_guarantee = {tag}", float(GUARANTEE_COST),
+                   unchecked, f"{country} now guarantees {tag}", effect_command, console,
+                   before=before, after=after)
+
+
+#: The base price of a guarantee (common/defines/00_defines.lua:169, 1.20: ``GUARANTEE_COST =
+#: 15, -- Scale with the number of already guaranteed countries.``). The screen's tooltip:
+#: "We currently guarantee $COUNT$ nations, and guaranteeing $NAME$ will then cost $COST$, as each
+#: guarantee increases the cost" (diplomacy_l_english.yml:708, GUARANTEEE_COST2).
+GUARANTEE_COST = 15
+#: The country variables the price is worked out in.
+GUARANTEE_VARS = ("llmb_gq_n", "llmb_gq_left")
+#: The committed mod file with the two shared effects (guarantee_text): every guarantee leaf of
+#: the live op calls them, so the price costs each per-country op file a few bytes a target, not
+#: the whole count (the op files have a 12 MB budget, test_349_mod_static).
+GUARANTEE_FILE = "common/scripted_effects/llm_bridge_guarantee.txt"
+GUARANTEE_PRICE = "llm_bridge_guarantee_price"
+GUARANTEE_PAY = "llm_bridge_guarantee_pay"
+
+
+def guarantee_effects() -> dict[str, str]:
+    """The two shared effects, name -> body, in the acting country's scope. ``price`` counts the
+    countries it guarantees now (every_other_country, PREV the acting country as in vanilla
+    SWI_scripted_effects.txt:701-704) plus this one, times GUARANTEE_COST, and leaves its political
+    power minus that (the ``political_power`` game variable, dynamic_variables_documentation.md)
+    in ``llmb_gq_left``; ``pay`` takes the price (add_political_power of a variable, as vanilla
+    WTT_politcal_power_struggle_decisions.txt:7899 does). every_other_country, set_variable,
+    add_to_variable, multiply_variable, subtract_from_variable, clear_variable:
+    effects_documentation.md; is_guaranteed_by: triggers_documentation.md."""
+    n, left = GUARANTEE_VARS
+    return {
+        GUARANTEE_PRICE: (f"set_variable = {{ {n} = 1 }} every_other_country = {{ limit = {{ "
+                          f"is_guaranteed_by = PREV }} PREV = {{ add_to_variable = {{ {n} = 1 }} }} }} "
+                          f"multiply_variable = {{ {n} = {GUARANTEE_COST} }} "
+                          f"set_variable = {{ {left} = political_power }} "
+                          f"subtract_from_variable = {{ {left} = {n} }}"),
+        GUARANTEE_PAY: (f"multiply_variable = {{ {n} = -1 }} add_political_power = {n} "
+                        f"clear_variable = {n} clear_variable = {left}"),
+    }
+
+
+def guarantee_text() -> str:
+    """The committed ``GUARANTEE_FILE`` (a test checks it matches)."""
+    out = ["# GENERATED by hoi4-harness policy_effects.guarantee_text(): do not edit (a test checks it).",
+           f"# The price of a guarantee (#459): GUARANTEE_COST = {GUARANTEE_COST} political power for "
+           "each country guaranteed now",
+           "# plus this one (common/defines/00_defines.lua:169; GUARANTEEE_COST2, "
+           "diplomacy_l_english.yml:708).", ""]
+    for name, body in guarantee_effects().items():
+        out += [f"{name} = {{", f"\t{body}", "}", ""]
+    return "\n".join(out)
+
+
+def guarantee_price(country: str) -> tuple[str, str, str, str]:
+    """``(before, guard, charge, after)`` for a guarantee: the price worked out first (the shared
+    effect), the guard that holds while the country can pay it, and the charge. ``after`` is
+    empty: a refused guarantee leaves the two variables, which the next price overwrites.
+    check_variable: triggers_documentation.md."""
+    return (f"{GUARANTEE_PRICE} = yes", f"check_variable = {{ {GUARANTEE_VARS[1]} > -0.01 }}",
+            f"{GUARANTEE_PAY} = yes", "")

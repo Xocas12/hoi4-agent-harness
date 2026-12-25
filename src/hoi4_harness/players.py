@@ -4,8 +4,9 @@
 start and mark it when they end, so the chat window can list every LLM country and say whether it
 is still there. A record: ``tag``, ``provider``, ``model``, ``status``, ``pid``, ``started`` and
 ``updated`` (epoch seconds), ``run_dir``. A status that says a run is alive (starting, running,
-waiting) is read back as ``stopped`` when its process no longer exists, so a crash that never got to
-mark itself does not leave a ghost.
+waiting, and ``planned``: a baked responder that compiled its plan and now answers the chat) is
+read back as ``stopped`` when its process no longer exists, so a crash that never got to mark
+itself does not leave a ghost.
 
 Never holds a key: only names, a pid and a status.
 """
@@ -21,7 +22,9 @@ from pathlib import Path
 
 from .home import home_dir
 
-LIVE = ("starting", "running", "waiting")
+#: Statuses that claim a live process. "planned" is one (live 12-16 a dead baked responder's row
+#: read "planned" for ever, and the overlay offered a country nobody answered for).
+LIVE = ("starting", "running", "waiting", "planned")
 FILENAME = "players.json"
 
 
@@ -67,6 +70,14 @@ class Player:
     @property
     def alive(self) -> bool:
         return self.status in LIVE
+
+    def badge(self) -> str:
+        """``AI · <model>`` for the chat channel list (``AI`` when no model is recorded)."""
+        model = (self.model or "").strip()
+        for prefix in ("claude-", "anthropic/"):
+            if model.startswith(prefix):
+                model = model[len(prefix):]
+        return f"AI · {model}" if model else "AI"
 
 
 class PlayersRegistry:

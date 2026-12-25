@@ -1,0 +1,1686 @@
+"""What every player can see of the whole world, read from the game's newest text save.
+
+``world.py`` reads one country's own picture (its army, its fronts, what its intel shows of its
+neighbours). A person playing also sees the rest of the world on the map and in the diplomacy
+screens: every war, faction, guarantee, pact, puppet, embargo, volunteer force, civil war and the
+world-tension log. This module reads those public facts for every country, in one pass over the
+save (about 20 s for a 60 MB save; ``WorldWatch`` runs it in a thread).
+
+Paths were checked against a 1.20 autosave of 1937 (12-16): relations sit under
+``countries/<A>/diplomacy/active_relations/<B>/<kind>={ first second start_date }``, volunteers
+under ``countries/<A>/volunteers_sent`` (division ids) and ``theatres/theatre/volunteers_theatre``
+(where they fight), divisions in transit under ``countries/<A>/volunteers_transfer``, the tension
+log under ``threat/threat``, factions under top-level ``faction``.
+
+Checked again on a 1.20.2 save of 1940.1.1 (12-16): ``countries/<T>/cosmetic_tag`` (the name the
+game shows: FRA_FREE, SOV_left_opposition, LIVONIA), ``capital`` / ``original_capital`` (state
+ids) and ``diplomacy/{capitulated, capitulated_date, last_surrender_date}`` (the flag stays after
+the peace: France keeps it holding only French India), ``puppet={ autonomy_state }``,
+``non_aggression_pact={ end_date }``, ``active_relations/<B>/truce_until``, war goals under
+``diplomacy/wargoals/<type>={ wargoaldata_actor wargoaldata_recipient states expire }``,
+expeditionary forces as divisions in the holder's ``units`` with ``expeditionary_owner``, and
+each tension entry's ``date`` (the log is in save order, grouped by country, not by date).
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+_TOKEN = re.compile(rb'"[^"]*"|[{}=]|[^\s{}="]+')
+
+#: Relations kept, and how a line about each reads. Trade and market access are left out:
+#: hundreds of them, and a player does not read them as news.
+RELATIONS = {
+    "war_relation": "at war with",
+    "guarantee": "guarantees",
+    "non_aggression_pact": "has a non-aggression pact with",
+    "puppet": "has as a subject",
+    "military_access": "has military access from",
+    "docking_rights": "has docking rights from",
+    "air_base_access": "has air base access from",
+    "embargo": "embargoes",
+}
+MAX_FACTS = 120
+MAX_MAP = 150
+MAX_GOALS = 40
+MAX_TENSION = 15
+
+
+class SaveUnreadable(Exception):
+    pass
+
+
+@dataclass
+class Country:
+    tag: str
+    original_tag: str = ""
+    ruling_party: str = ""
+    civil_war_target: str = ""
+    #: The name the game shows comes from this before the tag (FRA_FREE: "Free France").
+    cosmetic_tag: str = ""
+    capital: int = 0
+    original_capital: int = 0
+    capitulated: bool = False
+    capitulated_date: str = ""
+    divisions: int = 0
+    volunteers_sent: int = 0
+    volunteer_theatres: set[str] = field(default_factory=set)
+    focus: str = ""
+    completed: list[str] = field(default_factory=list)
+    #: Spirits and laws (the save's ``ideas``), timed ones' days left, dynamic modifiers' values.
+    ideas: list[str] = field(default_factory=list)
+    timed: dict[str, int] = field(default_factory=dict)
+    dynamic: dict[str, list[float]] = field(default_factory=dict)
+
+
+@dataclass
+class PublicWorld:
+    date: str = ""
+    countries: dict[str, Country] = field(default_factory=dict)
+    #: (kind, first, second) -> start date
+    relations: dict[tuple[str, str, str], str] = field(default_factory=dict)
+    factions: list[tuple[str, str, list[str]]] = field(default_factory=list)
+    transfers: set[tuple[str, str]] = field(default_factory=set)
+    tension: list[tuple[str, str, float]] = field(default_factory=list)
+    #: The same entries with their dates: (tag, label, threat, date).
+    threat_log: list[tuple[str, str, float, str]] = field(default_factory=list)
+    #: (overlord, subject) -> autonomy level ("puppet", "reichsprotectorate"...).
+    autonomy: dict[tuple[str, str], str] = field(default_factory=dict)
+    #: (first, second) -> the day a non-aggression pact runs out.
+    pact_ends: dict[tuple[str, str], str] = field(default_factory=dict)
+    #: (a, b) with a < b -> the day a truce after a peace ends (only those after the save's date).
+    truces: dict[tuple[str, str], str] = field(default_factory=dict)
+    #: (owner, holder) -> divisions the owner lent as expeditionary forces.
+    expeditionaries: dict[tuple[str, str], int] = field(default_factory=dict)
+    #: (actor, target, type, number of states, expire date) per war goal held.
+    wargoals: list[tuple[str, str, str, int, str]] = field(default_factory=list)
+    #: state id -> owner tag, and controller tag where the save gives one (occupied states).
+    owners: dict[int, str] = field(default_factory=dict)
+    controllers: dict[int, str] = field(default_factory=dict)
+    #: (holder, target) -> the holder's opinion of the target as its diplomacy screen totals it
+    #: (``countries/<holder>/diplomacy/active_relations/<target>/cached_sum``; world.opinions_of).
+    opinions: dict[tuple[str, str], int] = field(default_factory=dict)
+    #: (holder, target) -> the opinion modifiers behind that total, in save order:
+    #: (modifier, value, date, permanent). ``date`` is the save's own: after the save's date it is
+    #: when a timed modifier runs out (``months = 36`` from the day it was given, checked 12-25).
+    opinion_modifiers: dict[tuple[str, str], list[tuple[str, float, str, bool]]] = field(
+        default_factory=dict)
+    #: strategic region id -> {"weather": [kinds], "temperature": float}, from ``weather/regions``.
+    weather_regions: dict[int, dict] = field(default_factory=dict)
+    #: province id -> (temperature, mud, snow cover), from ``weather/provinces``.
+    ground: dict[int, tuple[float, bool, float]] = field(default_factory=dict)
+
+    def alive(self, tag: str) -> bool:
+        """A country exists while it owns land; a save without states falls back on divisions."""
+        if self.owners:
+            return tag in self.owners.values()
+        country = self.countries.get(tag)
+        return bool(country and country.divisions)
+
+    def at_war(self, a: str, b: str) -> bool:
+        return (("war_relation", a, b) in self.relations
+                or ("war_relation", b, a) in self.relations)
+
+
+def _raw(path: Path) -> bytes:
+    from .adapters.savegame import save_bytes
+
+    data = save_bytes(Path(path))       # the read the other readers of this save share
+    if data[:2] == b"PK":
+        with zipfile.ZipFile(Path(path)) as archive:
+            inner = [n for n in archive.namelist() if n != "meta"] or archive.namelist()
+            data = archive.read(inner[0])
+    if data.startswith(b"HOI4bin"):
+        raise SaveUnreadable("the save is binary: set save_as_binary=no in the game's settings")
+    if not data.startswith(b"HOI4txt"):
+        raise SaveUnreadable("not a HOI4 save")
+    return data
+
+
+def _text(value: bytes) -> str:
+    return value.strip(b'"').decode("utf-8", "replace")
+
+
+def _collects(path: list[str]) -> bool:
+    """Whether the block at ``path`` is one whose fields are gathered and kept on closing."""
+    depth = len(path)
+    return ((depth == 6 and path[0] == "countries" and path[3] == "active_relations"
+             and path[5] in RELATIONS)
+            or (depth == 3 and path[0] == "countries" and path[2] == "volunteers_transfer")
+            or (depth == 5 and path[0] == "countries" and path[2] == "diplomacy"
+                and path[3] == "wargoals")
+            or (depth == 1 and path[0] == "faction")
+            or (depth == 2 and path[0] == "threat" and path[1] == "threat"))
+
+
+#: The weather a strategic region can have (``weather/regions/<id>/<kind>=yes``, read on 1.20
+#: saves of 1940-12 and 1942-09; clear weather writes no key).
+WEATHER_KINDS = ("rain_light", "rain_heavy", "snow", "blizzard", "sandstorm", "arctic_water")
+
+
+def _relation_path(path: list[str]) -> bool:
+    """``countries/<A>/diplomacy/active_relations/<B>``: A's relation with B."""
+    return (len(path) >= 5 and path[0] == "countries" and path[2] == "diplomacy"
+            and path[3] == "active_relations")
+
+
+def _float(value: bytes) -> float | None:
+    try:
+        return float(_text(value))
+    except ValueError:
+        return None
+
+
+class _Reader:
+    def __init__(self) -> None:
+        self.world = PublicWorld()
+        self.block: dict = {}
+        self._timed: str | None = None
+        self._dynamic: str | None = None
+        #: the opinion modifier or weather entry being read
+        self._opinion: dict | None = None
+        self._weather: dict | None = None
+
+    def country(self, tag: str) -> Country:
+        if tag not in self.world.countries:
+            self.world.countries[tag] = Country(tag)
+        return self.world.countries[tag]
+
+    def opened(self, path: list[str]) -> None:
+        if len(path) == 4 and path[0] == "countries":
+            if path[2] == "units" and path[3] == "division":
+                self.country(path[1]).divisions += 1
+            elif path[2] == "volunteers_sent":
+                self.country(path[1]).volunteers_sent += 1
+        if len(path) == 6 and path[5] == "opinion" and _relation_path(path):
+            self._opinion = {}
+        elif len(path) == 3 and path[0] == "weather" and path[1] in ("regions", "provinces"):
+            self._weather = {}
+        if _collects(path):
+            self.block = {}
+
+    def _read_extra(self, path: list[str], key: str | None, value: bytes) -> bool:
+        """Opinions and weather (parity 4e): True when the value was one of theirs."""
+        depth = len(path)
+        if path[0] == "weather":
+            if depth == 3 and self._weather is not None and key is not None:
+                self._weather[key] = _text(value)
+            return True
+        if depth == 6 and path[5] == "opinion" and self._opinion is not None and _relation_path(path):
+            if key is not None:
+                self._opinion[key] = _text(value)
+            return True
+        if depth == 5 and key == "cached_sum" and _relation_path(path):
+            found = _float(value)
+            if found is not None:
+                self.world.opinions[(path[1], path[4])] = round(found)
+            return True
+        return False
+
+    def _close_extra(self, path: list[str]) -> None:
+        depth = len(path)
+        if depth == 6 and path[5] == "opinion" and self._opinion is not None and _relation_path(path):
+            got, self._opinion = self._opinion, None
+            try:
+                amount = float(got.get("value", "0"))
+            except ValueError:
+                amount = 0.0
+            if got.get("modifier"):
+                self.world.opinion_modifiers.setdefault((path[1], path[4]), []).append(
+                    (got["modifier"], amount, got.get("date", ""), got.get("do_not_expire") == "yes"))
+        elif depth == 3 and path[0] == "weather" and self._weather is not None:
+            got, self._weather = self._weather, None
+            try:
+                temperature = round(float(got.get("temperature", "0")), 1)
+            except ValueError:
+                temperature = 0.0
+            if path[1] == "regions":
+                try:
+                    region = int(got.get("region") or path[2])
+                except ValueError:
+                    return
+                if region <= 0:            # the save's sentinel entry "0"={ region=0 ... }
+                    return
+                self.world.weather_regions[region] = {
+                    "weather": [k for k in WEATHER_KINDS if got.get(k) == "yes"],
+                    "temperature": temperature}
+            else:
+                try:
+                    province = int(got.get("province") or path[2])
+                    snow = float(got.get("snow", "0"))
+                except ValueError:
+                    return
+                if province <= 0:
+                    return
+                self.world.ground[province] = (temperature, got.get("mud") == "yes", round(snow, 1))
+
+    def value(self, path: list[str], key: str | None, value: bytes) -> None:
+        depth = len(path)
+        if depth == 0:
+            if key == "date":
+                self.world.date = _text(value)
+            return
+        if self._read_extra(path, key, value):
+            return
+        if depth == 2 and path[0] == "states" and key in ("owner", "controller"):
+            try:
+                state = int(path[1])
+            except ValueError:
+                return
+            (self.world.owners if key == "owner" else self.world.controllers)[state] = _text(value)
+            return
+        if _collects(path):
+            if key is not None:
+                self.block[key] = _text(value)
+            return
+        if (depth == 6 and path[3] == "wargoals" and path[5] == "states" and key is None
+                and path[0] == "countries"):
+            self.block["n_states"] = self.block.get("n_states", 0) + 1
+            return
+        if path[0] == "faction" and depth == 2 and path[1] == "members" and key is None:
+            self.block.setdefault("members", []).append(_text(value))
+            return
+        if path[0] != "countries" or depth < 2:
+            return
+        tag = path[1]
+        if depth == 2 and key in ("original_tag", "civil_war_target", "cosmetic_tag"):
+            setattr(self.country(tag), key, _text(value))
+        elif depth == 2 and key in ("capital", "original_capital"):
+            try:
+                setattr(self.country(tag), key, int(_text(value)))
+            except ValueError:
+                pass
+        elif depth == 3 and path[2] == "diplomacy" and key == "capitulated":
+            self.country(tag).capitulated = _text(value) == "yes"
+        elif depth == 3 and path[2] == "diplomacy" and key == "capitulated_date":
+            self.country(tag).capitulated_date = _text(value)
+        elif depth == 5 and path[3] == "active_relations" and key == "truce_until":
+            until = _text(value)
+            if _date_key(until) > _date_key(self.world.date):
+                pair = tuple(sorted((tag, path[4])))
+                self.world.truces[pair] = until            # type: ignore[index]
+        elif depth == 4 and path[2] == "units" and key == "expeditionary_owner":
+            pair = (_text(value), tag)
+            self.world.expeditionaries[pair] = self.world.expeditionaries.get(pair, 0) + 1
+        elif depth == 3 and path[2] == "politics" and key == "ruling_party":
+            self.country(tag).ruling_party = _text(value)
+        elif depth == 3 and path[2] == "focus" and key == "current":
+            self.country(tag).focus = _text(value)
+        elif depth == 3 and path[2] == "focus" and key == "completed":
+            self.country(tag).completed.append(_text(value))
+        # The spirits sit in the country's politics block (countries/SOV/politics/ideas).
+        elif depth == 4 and path[2] == "politics" and path[3] == "ideas" and key is None:
+            self.country(tag).ideas.append(_text(value))
+        elif depth == 4 and path[2] == "politics" and path[3] == "timed_idea" and key == "idea":
+            self._timed = _text(value)
+        elif (depth == 4 and path[2] == "politics" and path[3] == "timed_idea" and key == "days"
+              and self._timed):
+            self.country(tag).timed[self._timed] = int(float(_text(value)))
+        elif depth == 4 and path[2] == "dynamic_modifier" and key == "modifier":
+            self._dynamic = _text(value)
+            self.country(tag).dynamic[self._dynamic] = []
+        elif (depth == 5 and path[2] == "dynamic_modifier" and path[4] == "value" and key is None
+              and self._dynamic):
+            try:
+                self.country(tag).dynamic[self._dynamic].append(float(_text(value)))
+            except ValueError:
+                pass
+        elif depth == 4 and path[2] == "theatres" and key == "volunteers_theatre":
+            self.country(tag).volunteer_theatres.add(_text(value))
+
+    def closed(self, path: list[str]) -> None:
+        if self._opinion is not None or self._weather is not None:
+            self._close_extra(path)
+        if not _collects(path):
+            return
+        block, self.block, world = self.block, {}, self.world
+        if path[0] == "countries" and len(path) == 6:
+            if block.get("first") and block.get("second"):
+                pair = (block["first"], block["second"])
+                world.relations[(path[5], *pair)] = block.get("start_date", "")
+                if path[5] == "puppet" and block.get("autonomy_state"):
+                    world.autonomy[pair] = block["autonomy_state"].replace("autonomy_", "")
+                if path[5] == "non_aggression_pact" and block.get("end_date"):
+                    world.pact_ends[pair] = block["end_date"]
+        elif path[0] == "countries" and len(path) == 5:
+            actor = block.get("wargoaldata_actor") or path[1]
+            if block.get("wargoaldata_recipient"):
+                world.wargoals.append((actor, block["wargoaldata_recipient"],
+                                       block.get("type") or path[4], block.get("n_states", 0),
+                                       block.get("expire", "")))
+        elif path[0] == "countries":
+            if block.get("from") and block.get("to"):
+                world.transfers.add((block["from"], block["to"]))
+        elif path[0] == "faction":
+            name = block.get("name") or block.get("template") or "faction"
+            name = name.replace("faction_template_", "").replace("_", " ")
+            if block.get("members"):
+                world.factions.append((name, block.get("ideology", ""), list(block["members"])))
+        elif path[0] == "threat" and block.get("tag") and block.get("label", "").strip():
+            try:
+                amount = float(block.get("threat", 0))
+            except ValueError:
+                amount = 0.0
+            world.tension.append((block["tag"], block["label"].strip(), amount))
+            world.threat_log.append((block["tag"], block["label"].strip(), amount,
+                                     block.get("date", "")))
+
+
+def _date_key(text: str) -> tuple[int, ...]:
+    """``1940.1.3.12`` -> (1940, 1, 3, 12); () when there is no date."""
+    try:
+        return tuple(int(x) for x in text.split(".") if x)
+    except ValueError:
+        return ()
+
+
+def _day(text: str) -> str:
+    return ".".join(text.split(".")[:3])
+
+
+def parse(data: bytes) -> PublicWorld:
+    """The public world in the text of a save."""
+    reader = _Reader()
+    path: list[str] = []
+    pending: str | None = None
+    for match in _TOKEN.finditer(data):
+        token = match.group()
+        if token == b"=":
+            continue
+        if token == b"{":
+            path.append(pending if pending is not None else "")
+            pending = None
+            reader.opened(path)
+        elif token == b"}":
+            if path:
+                reader.closed(path)
+                path.pop()
+            pending = None
+        elif data[match.end():match.end() + 8].lstrip()[:1] == b"=":
+            pending = _text(token)
+        else:
+            reader.value(path, pending, token)
+            pending = None
+    return reader.world
+
+
+#: Set by WorldWatch.check around its read: the bytes then ride along as ``world._bytes``, and
+#: the watch takes them off and shares them with the plugin views (other readers keep nothing).
+_KEEP_BYTES = threading.local()
+
+
+def read(path: Path) -> PublicWorld:
+    """The public world of the save at ``path``."""
+    data = _raw(path)
+    world = parse(data)
+    if getattr(_KEEP_BYTES, "on", False):
+        world.__dict__["_bytes"] = data
+    return world
+
+
+# --- names --------------------------------------------------------------------------------
+
+_LOC = re.compile(r'^\s*([A-Za-z][A-Za-z0-9_]*):\d*\s*"([^"]*)"')
+_REF = re.compile(r"\$([A-Za-z0-9_]+)\$")
+
+
+def country_names(game_dir: Path | None) -> dict[str, str]:
+    """Tag -> English name from the game's localisation ({} when it cannot be read). The
+    ideology forms (``SOV_communism``) and cosmetic names (``FRA_FREE_democratic``) are kept
+    too: the game shows those (display_name)."""
+    names: dict[str, str] = {}
+    if game_dir is None:
+        return names
+    for path in sorted((Path(game_dir) / "localisation" / "english").glob("countries*_l_english.yml")):
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if m := _LOC.match(line):
+                names.setdefault(m[1], m[2])
+    return names
+
+
+def _loc(names: dict[str, str], key: str) -> str | None:
+    text = names.get(key)
+    for _ in range(3):
+        if text is None or "$" not in text:
+            break
+        text = _REF.sub(lambda m: names.get(m[1], m[0]), text)
+    if not text or "$" in text or "[" in text:
+        return None
+    return re.sub(r"\u00a7.", "", text).strip() or None
+
+
+def display_name(world: PublicWorld, names: dict[str, str], tag: str) -> str:
+    """The name the game shows: the cosmetic tag's, then the tag's, each in the ruling
+    ideology's form first (``SOV_left_opposition_communism`` "Union of Soviet Republics",
+    ``MAN_fascism`` "Qing China"); a civil-war tag without its own takes its original tag's."""
+    country = world.countries.get(tag)
+    party = country.ruling_party if country else ""
+    keys = []
+    if country and country.cosmetic_tag:
+        keys += [f"{country.cosmetic_tag}_{party}", country.cosmetic_tag]
+    base = (country.original_tag if country and country.original_tag
+            and country.original_tag != tag and tag not in names else tag)
+    keys += [f"{base}_{party}", base]
+    for key in keys:
+        if key.endswith("_"):
+            continue
+        if found := _loc(names, key):
+            return found
+    return names.get(base, base)
+
+
+def name(world: PublicWorld, names: dict[str, str], tag: str) -> str:
+    """``German Reich (GER)``; a civil-war side reads ``Vapsid Estonia rebels (D05, fascism)``
+    only while it is at war with the government it broke from, ``... (D05, fascism; the side
+    that won ...)`` once that old tag is gone, and ``... (D08, fascism; broke away from FRA in a
+    civil war that has ended)`` otherwise: live 12-16 the model read "Estonia rebels" in the Axis
+    as a faction inside a war, while those rebels had won and held all of Estonia, and read three
+    subjects of Germany as rebels in wars that had ended."""
+    country = world.countries.get(tag)
+    shown = display_name(world, names, tag)
+    if country and country.original_tag and country.original_tag != tag:
+        original = country.original_tag
+        side = f", {country.ruling_party}" if country.ruling_party else ""
+        if world.owners and not world.alive(original) and world.alive(tag):
+            base = names.get(original, original)
+            return f"{shown} ({tag}{side}; won {base}'s civil war, the old {original} is gone)"
+        if world.at_war(tag, original):
+            return f"{shown} rebels ({tag}{side})"
+        return f"{shown} ({tag}{side}; broke from {original}, that civil war is over)"
+    return f"{shown} ({tag})"
+
+
+# --- the map ------------------------------------------------------------------------------
+
+_STATE_ID = re.compile(r"\bid\s*=\s*(\d+)")
+_STATE_LOC = re.compile(r'^\s*STATE_(\d+):\d*\s*"([^"]*)"')
+_MAP_CACHE: dict[str, tuple[dict[int, str], dict[int, str]]] = {}
+
+
+def _owner_in_history(text: str) -> str | None:
+    """The ``owner =`` directly inside a state file's ``history`` block (not in a dated block)."""
+    start = re.search(r"\bhistory\s*=\s*\{", text)
+    if not start:
+        return None
+    depth, i = 1, start.end()
+    for m in re.compile(r"#[^\n]*|[{}]|\bowner\s*=\s*([A-Z][A-Z0-9]{2})\b").finditer(text, i):
+        token = m.group()
+        if token.startswith("#"):
+            continue
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth -= 1
+            if depth == 0:
+                return None
+        elif depth == 1:
+            return m.group(1)
+    return None
+
+
+def start_map(game_dir: Path | None) -> tuple[dict[int, str], dict[int, str]]:
+    """``(state id -> owner in the game's 1936 history, state id -> English name)`` from the
+    game files ({} each when they cannot be read)."""
+    if game_dir is None:
+        return {}, {}
+    key = str(game_dir)
+    if key in _MAP_CACHE:
+        return _MAP_CACHE[key]
+    owners: dict[int, str] = {}
+    for path in sorted((Path(game_dir) / "history" / "states").glob("*.txt")):
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        state, owner = _STATE_ID.search(text), _owner_in_history(text)
+        if state and owner:
+            owners[int(state.group(1))] = owner
+    labels: dict[int, str] = {}
+    for path in sorted((Path(game_dir) / "localisation" / "english").glob("state_names*_l_english.yml")):
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if m := _STATE_LOC.match(line):
+                labels.setdefault(int(m[1]), m[2])
+    _MAP_CACHE[key] = owners, labels
+    return owners, labels
+
+
+def _states(ids: list[int], labels: dict[int, str], most: int = 8) -> str:
+    shown = [f"{labels.get(i, 'state')} ({i})" for i in sorted(ids)[:most]]
+    more = f" and {len(ids) - most} more" if len(ids) > most else ""
+    return ", ".join(shown) + more
+
+
+def territory(world: PublicWorld, names: dict[str, str], start: dict[int, str],
+              labels: dict[int, str]) -> list[str]:
+    """The political map as any player sees it: countries gone since 1936 and who holds their
+    land, land that changed hands, and land occupied in war (controller is not the owner)."""
+    if not world.owners:
+        return []
+
+    def n(tag: str) -> str:
+        return name(world, names, tag)
+
+    moved: dict[tuple[str, str], list[int]] = {}
+    for state, owner in world.owners.items():
+        first = start.get(state)
+        if first and owner != first:
+            moved.setdefault((first, owner), []).append(state)
+    lines = []
+    for first in sorted(set(start.values())):
+        if world.alive(first):
+            continue
+        holders = {owner: ids for (was, owner), ids in moved.items() if was == first}
+        if not holders:
+            continue
+        lines.append(f"{n(first)} no longer exists; its 1936 land is held by "
+                     + "; ".join(f"{n(owner)}: {len(ids)} state(s): {_states(ids, labels)}"
+                                 for owner, ids in sorted(holders.items(), key=lambda kv: -len(kv[1]))))
+    for (first, owner), ids in sorted(moved.items(), key=lambda kv: (kv[0][1], -len(kv[1]))):
+        if world.alive(first):
+            lines.append(f"{n(owner)} owns {len(ids)} state(s) that were {n(first)}'s in 1936: "
+                         f"{_states(ids, labels)}")
+    occupied: dict[tuple[str, str], list[int]] = {}
+    for state, controller in world.controllers.items():
+        owner = world.owners.get(state)
+        if owner and controller and controller != owner:
+            occupied.setdefault((controller, owner), []).append(state)
+    for (controller, owner), ids in sorted(occupied.items(), key=lambda kv: -len(kv[1])):
+        lines.append(f"{n(controller)} occupies {len(ids)} state(s) owned by {n(owner)}: "
+                     f"{_states(ids, labels)}")
+    return lines
+
+
+def _map_facts(world: PublicWorld, names: dict[str, str], start: dict[int, str]) -> list[str]:
+    """Short map lines that change only when the map does (they feed the news)."""
+    if not world.owners or not start:
+        return []
+    out = []
+    holders: dict[str, set[str]] = {}
+    for state, owner in world.owners.items():
+        first = start.get(state)
+        if first and owner != first:
+            holders.setdefault(first, set()).add(owner)
+    for first in sorted(set(start.values())):
+        if not world.alive(first) and first in holders:
+            out.append(f"{name(world, names, first)} no longer exists")
+        for owner in sorted(holders.get(first, ())):
+            out.append(f"{name(world, names, owner)} holds land that was "
+                       f"{name(world, names, first)}'s in 1936")
+    return out
+
+
+# --- what the model reads -----------------------------------------------------------------
+
+def facts(world: PublicWorld, names: dict[str, str], start_owners: dict[int, str] | None = None) -> list[str]:
+    """One line per public fact, worded the same from save to save so two saves can be compared."""
+    def n(tag: str) -> str:
+        return name(world, names, tag)
+
+    lines: list[str] = []
+    for (kind, first, second), start in sorted(world.relations.items()):
+        if world.alive(first) and world.alive(second):
+            extra = ""
+            if kind == "war_relation":
+                extra = f" (since {_day(start)})"
+            elif kind == "puppet" and (first, second) in world.autonomy:
+                extra = f" ({world.autonomy[(first, second)]})"
+            elif kind == "non_aggression_pact" and (first, second) in world.pact_ends:
+                extra = f" (until {_day(world.pact_ends[(first, second)])})"
+            lines.append(f"{n(first)} {RELATIONS[kind]} {n(second)}{extra}")
+    # A peace leaves a truce between the loser and every winner: one line per country and date.
+    truces = [(a, b, until) for (a, b), until in sorted(world.truces.items())
+              if world.alive(a) and world.alive(b)]
+    count: dict[str, int] = {}
+    for a, b, _ in truces:
+        count[a], count[b] = count.get(a, 0) + 1, count.get(b, 0) + 1
+    grouped: dict[tuple[str, str], list[str]] = {}
+    for a, b, until in truces:
+        hub, other = (a, b) if (count[a], b) >= (count[b], a) else (b, a)
+        grouped.setdefault((hub, _day(until)), []).append(other)
+    for (hub, until), others in sorted(grouped.items()):
+        lines.append(f"{n(hub)} has a truce until {until} with " + ", ".join(n(o) for o in others))
+    for tag, country in sorted(world.countries.items()):
+        if not world.alive(tag):
+            continue
+        if country.capitulated:
+            lines.append(f"{n(tag)} capitulated on {_day(country.capitulated_date) or 'a past date'}")
+        if (country.original_tag and country.original_tag != tag and country.civil_war_target
+                and world.at_war(tag, country.original_tag)):
+            lines.append(f"civil war in {display_name(world, names, country.original_tag)}: "
+                         f"{n(country.civil_war_target)} against {n(tag)}")
+        if country.volunteers_sent:
+            where = ", ".join(n(t) for t in sorted(country.volunteer_theatres)) or "abroad"
+            lines.append(f"{n(tag)} has {country.volunteers_sent} volunteer division(s) "
+                         f"fighting for {where}")
+    for (owner, holder), count in sorted(world.expeditionaries.items()):
+        if world.alive(owner) and world.alive(holder):
+            lines.append(f"{n(owner)} has lent {count} division(s) as expeditionary forces to "
+                         f"{n(holder)}")
+    for sender, receiver in sorted(world.transfers):
+        lines.append(f"volunteers on the move: {n(sender)} -> {n(receiver)}")
+    for faction, ideology, members in world.factions:
+        # The game keeps the leader first in ``members`` (faction_detail reads it the same way).
+        lines.append(f"faction {faction} ({ideology}), led by {n(members[0])}: "
+                     + ", ".join(n(m) for m in members))
+    goals = [g for g in sorted(world.wargoals) if world.alive(g[0]) and world.alive(g[1])]
+    for actor, target, kind, states, expire in goals[:MAX_GOALS]:
+        bits = [kind.replace("_", " ")] + ([f"{states} state(s)"] if states else []) \
+            + ([f"expires {_day(expire)}"] if expire else [])
+        lines.append(f"{n(actor)} holds a war goal on {n(target)} ({', '.join(bits)})")
+    if len(goals) > MAX_GOALS:
+        lines.append(f"... {len(goals) - MAX_GOALS} more war goals: open claims with id=TAG")
+    lines += _map_facts(world, names, start_owners or {})
+    return lines
+
+
+def capitulations(world: PublicWorld, names: dict[str, str],
+                  labels: dict[int, str] | None = None) -> list[str]:
+    """Each capitulated country that still exists: when, what it holds, where its capital went.
+    The flag stays after the peace (France holding only French India in 1940)."""
+    labels = labels or {}
+    out = []
+    for tag, country in sorted(world.countries.items()):
+        if not (country.capitulated and world.alive(tag)):
+            continue
+        line = f"{name(world, names, tag)} capitulated on {_day(country.capitulated_date) or '?'}"
+        held = [s for s, owner in world.owners.items() if owner == tag]
+        if held:
+            line += f"; holds {len(held)} state(s): {_states(held, labels, 5)}"
+        if country.capital:
+            line += f"; capital {labels.get(country.capital, 'state')} ({country.capital})"
+            if country.original_capital and country.original_capital != country.capital:
+                line += (f", was {labels.get(country.original_capital, 'state')} "
+                         f"({country.original_capital})")
+        if any(world.at_war(tag, other) for other in world.countries):
+            line += "; still at war"
+        out.append(line)
+    return out
+
+
+#: What a player reads first in the diplomacy screens; access rights last (there are hundreds).
+_WEIGHTS = (" at war with ", "civil war in ", " capitulated on ", "faction ", " has as a subject ",
+            " holds a war goal on ", " guarantees ", "volunteer", "expeditionary",
+            " has a non-aggression pact with ", " has a truce until ", " embargoes ")
+
+
+def _weight(fact: str) -> int:
+    return next((i for i, mark in enumerate(_WEIGHTS) if mark in fact), len(_WEIGHTS))
+
+
+def governments(world: PublicWorld, keep: set[str] | None = None) -> str:
+    """One line: the ruling ideology of every country with an army or a tie to ``keep``, as the
+    ideology map mode shows it."""
+    keep = keep or set()
+    tied = {t for (_, a, b) in world.relations for t in (a, b) if keep & {a, b}}
+    by_party: dict[str, list[str]] = {}
+    for tag, country in sorted(world.countries.items()):
+        if country.ruling_party and world.alive(tag) and (country.divisions or tag in tied
+                                                         or tag in keep):
+            by_party.setdefault(country.ruling_party, []).append(tag)
+    if not by_party:
+        return ""
+    return "Governments by ruling ideology (tags): " + "; ".join(
+        f"{party}: {', '.join(tags)}"
+        for party, tags in sorted(by_party.items(), key=lambda kv: (-len(kv[1]), kv[0])))
+
+
+def tension_lines(world: PublicWorld, names: dict[str, str], other: str = "") -> list[str]:
+    """The world-tension log newest first with dates and the total, and the other player's own
+    entries in full: the save keeps the log grouped by country, so its tail is not the news."""
+    log = world.threat_log or [(t, label, v, "") for t, label, v in world.tension]
+    if not log:
+        return []
+    newest = sorted(log, key=lambda e: _date_key(e[3]), reverse=True)
+
+    def entry(e: tuple[str, str, float, str], who: bool = True) -> str:
+        when = f" {_day(e[3])}" if e[3] else ""
+        return (f"{name(world, names, e[0])}: " if who else "") + f"{e[1]}{when} ({e[2]:+.1f})"
+
+    total = world_tension(world)
+    lines = [f"World tension {total:.0f}% (the log's {len(log)} entries summed); newest first: "
+             + "; ".join(entry(e) for e in newest[:MAX_TENSION])]
+    theirs = [e for e in newest if e[0] == other.upper()]
+    if other and theirs:
+        lines.append(f"Tension raised by {name(world, names, other.upper())}, newest first: "
+                     + "; ".join(entry(e, who=False) for e in theirs))
+    return lines
+
+
+def brief_sections(world: PublicWorld, names: dict[str, str], other: str,
+                   start: dict[int, str] | None = None, labels: dict[int, str] | None = None,
+                   me: str | None = None) -> dict[str, str]:
+    """``brief`` in its parts, in the order ``brief`` joins them: ``header``, ``other_player``,
+    ``capitulated``, ``elsewhere``, ``governments``, ``map`` and ``tension`` (empty parts are
+    "")."""
+    all_facts = facts(world, names, start)
+    other_name = name(world, names, other.upper())
+    # Every later line about a capitulated country says so (France guaranteeing Romania).
+    marked = {name(world, names, t): name(world, names, t)[:-1] + ", capitulated)"
+              for t, c in world.countries.items()
+              if c.capitulated and world.alive(t) and name(world, names, t).endswith(")")}
+
+    def mark(fact: str) -> str:
+        for plain, flagged in marked.items():
+            fact = fact.replace(plain, flagged)
+        return fact
+
+    theirs = [f for f in all_facts if other_name in f]
+    mapped = set(_map_facts(world, names, start or {}))      # the map section says these in full
+    rest = sorted((f for f in all_facts if other_name not in f and f not in mapped
+                   and " capitulated on " not in f), key=_weight)
+    parts: dict[str, list[str]] = {k: [] for k in SECTIONS}
+    parts["header"] = [f"The whole world on {_day(world.date)}, as any player sees it on "
+                       "the map and in the diplomacy screens:"]
+    if theirs:
+        parts["other_player"].append(f"About {other_name}, the other player:")
+        parts["other_player"] += [f"- {mark(f)}" for f in theirs]
+        parts["other_player"] += _focus_lines(world.countries.get(other.upper(), Country(other)),
+                                              other_name, intel=_ledger_row(me, other, world))
+    fallen = capitulations(world, names, labels)
+    if fallen:
+        parts["capitulated"].append("Capitulated (the flag stays after the peace):")
+        parts["capitulated"] += [f"- {f}" for f in fallen]
+    parts["elsewhere"].append("Elsewhere:")
+    parts["elsewhere"] += [f"- {mark(f)}" for f in rest[:MAX_FACTS]]
+    if len(rest) > MAX_FACTS:
+        parts["elsewhere"].append(f"- ... {len(rest) - MAX_FACTS} more: open public with id=TAG")
+    if gov := governments(world, {t for t in (other.upper(), (me or "").upper()) if t}):
+        parts["governments"].append(gov)
+    land = territory(world, names, start or {}, labels or {})
+    if land:
+        parts["map"].append("The map (who holds what, as on the political map; 1936 owners from "
+                            "the game's history):")
+        parts["map"] += [f"- {f}" for f in land[:MAX_MAP]]
+        if len(land) > MAX_MAP:
+            parts["map"].append(f"- ... {len(land) - MAX_MAP} more: open public with id=TAG")
+    parts["tension"] = tension_lines(world, names, other)
+    return {k: "\n".join(v) for k, v in parts.items()}
+
+
+#: The parts of ``brief``, in order.
+SECTIONS = ("header", "other_player", "capitulated", "elsewhere", "governments", "map", "tension")
+
+
+def brief(world: PublicWorld, names: dict[str, str], other: str,
+          start: dict[int, str] | None = None, labels: dict[int, str] | None = None,
+          me: str | None = None) -> str:
+    """The public world for the LLM player; ``other`` is the person's country, shown first."""
+    parts = brief_sections(world, names, other, start, labels, me)
+    return "\n".join(parts[k] for k in SECTIONS if parts[k])
+
+
+#: The public screen without an id stays under this (the whole world was 20k+ characters).
+PUBLIC_SUMMARY_CHARS = 6000
+#: The majors whose wars, factions and treaties the summary lists.
+MAJORS = ("GER", "SOV", "ENG", "FRA", "ITA", "JAP", "USA")
+#: Fact kinds counted in the summary, by the words the fact uses.
+_KINDS = (("wars", " at war with "), ("civil wars", "civil war in "),
+          ("capitulations", " capitulated on "), ("factions", "faction "),
+          ("subjects", " has as a subject "), ("war goals", " holds a war goal on "),
+          ("guarantees", " guarantees "), ("non-aggression pacts", " has a non-aggression pact with "),
+          ("truces", " has a truce until "), ("volunteers", "volunteer"),
+          ("expeditionary forces", "expeditionary"), ("embargoes", " embargoes "),
+          ("military access", " has military access from "), ("docking rights", " has docking rights from "),
+          ("air base access", " has air base access from "))
+
+
+def public_summary(world: PublicWorld, names: dict[str, str], known: list[str],
+                   majors: tuple[str, ...] = MAJORS, limit: int = PUBLIC_SUMMARY_CHARS) -> dict:
+    """The ``public`` screen without an id: how many facts of each kind, then the wars, factions
+    and treaties of the majors, under ``limit`` characters. ``id=TAG`` gives one country in full."""
+    counts: dict[str, int] = {}
+    for fact in known:
+        kind = next((k for k, mark in _KINDS if mark in fact), "map and other")
+        counts[kind] = counts.get(kind, 0) + 1
+    shown = {t: name(world, names, t) for t in majors if world.alive(t) or t in world.countries}
+    lines: list[str] = []
+    used = 0
+    left_out = 0
+    for kind in ("wars", "factions", "subjects", "guarantees", "non-aggression pacts", "war goals"):
+        mark = dict(_KINDS)[kind]
+        for fact in known:
+            if mark in fact and any(n in fact for n in shown.values()):
+                if used + len(fact) + 3 > limit - 600:
+                    left_out += 1
+                    continue
+                lines.append(fact)
+                used += len(fact) + 3
+    out = {"view": "public", "id": None, "date": _day(world.date),
+           "counts": dict(sorted(counts.items(), key=lambda kv: -kv[1])),
+           "majors": lines,
+           "how": "open public with id=TAG for every fact about one country"}
+    if left_out:
+        out["more"] = f"{left_out} more facts about the majors: open public with id=TAG"
+    return out
+
+
+def _ledger_row(me: str | None, tag: str, world: PublicWorld | None = None):
+    """``me``'s intel on ``tag`` from the save ledger the last save read published (fog.publish);
+    None (everything gated reads ???) without one."""
+    from . import fog
+
+    got = fog.published(me) if me else None
+    return got[0].get(tag.upper()) if got else None
+
+
+def _focus_lines(country: Country, who: str, recent: int = 12, you: bool = False,
+                 intel=None) -> list[str]:
+    """The focus lines; another country's only as far as civilian intel shows them: taken
+    focuses from 50%, the current one from 70% (CIVILIAN_INTEL_NEEDED_TO_SHOW_FOCUS_TREE /
+    _CURRENT_FOCUS, 00_defines.lua:4048-4049; fog audit F3)."""
+    from . import fog
+
+    is_, has = ("are", "have") if you else ("is", "has")
+    lines = []
+    if country.focus:
+        if you or fog.allowed("current_focus", intel):
+            lines.append(f"- {who} {is_} working on the national focus {country.focus}")
+        else:
+            lines.append(f"- {who} {is_} working on a national focus: ??? (civilian intel under 70%)")
+    if country.completed:
+        if you or fog.allowed("focus_tree", intel):
+            lines.append(f"- {who} {has} completed {len(country.completed)} focuses; the latest, oldest "
+                         "first: " + ", ".join(country.completed[-recent:]))
+        else:
+            lines.append(f"- {who}'s completed focuses: ??? (civilian intel under 50%)")
+    return lines
+
+
+def holding(country: Country):
+    from .spirits import Holding
+
+    return Holding(list(country.ideas), dict(country.timed), dict(country.dynamic))
+
+
+def government(world: PublicWorld, names: dict[str, str], me: str, politics: dict | None,
+               spirits=None) -> str:
+    """The AI country's own government, first in what it reads: live 12-16 the model went on
+    calling itself Stalin's USSR after a Trotskyist coup and a civil war it had not looked at."""
+    me = me.upper()
+    country = world.countries.get(me, Country(me))
+    who = name(world, names, me)
+    lines = [f"Your country, {who}, as the game shows it on {'.'.join(world.date.split('.')[:3])} "
+             "(this, not history, is what you play):"]
+    politics = politics if isinstance(politics, dict) and "error" not in politics else {}
+    party = politics.get("ruling_party") or country.ruling_party
+    if party:
+        leader = (politics.get("leaders") or {}).get(party)
+        share = (politics.get("parties") or {}).get(party)
+        lines.append(f"- ruling party {party}" + (f" ({share:g}% support)" if share is not None else "")
+                     + (f", led by {leader}" if leader else ""))
+    if spirits is not None and (country.ideas or country.dynamic):
+        lines.append("- national spirits, advisors and designers (name (id, days left if timed): "
+                     "what each does now):")
+        lines += spirits.lines(holding(country))
+    elif politics.get("spirits"):
+        lines.append("- national spirits: " + ", ".join(politics["spirits"]))
+    lines += _focus_lines(country, "you", you=True)
+    for tag, other in sorted(world.countries.items()):
+        if other.original_tag == me and tag != me and world.alive(tag) and world.at_war(tag, me):
+            from . import fog
+
+            # Its size as the ledger shows it (fog audit row 11): the breakaway is another country.
+            size = fog.show("divisions", other.divisions, tag, _ledger_row(me, tag),
+                            fog.seed_date(me, world.date))
+            lines.append(f"- CIVIL WAR: {name(world, names, tag)} broke away from you "
+                         f"(divisions {size} by your intel); the two of you are at war")
+        elif (tag == me and other.original_tag and other.original_tag != me
+              and world.alive(other.civil_war_target) and world.at_war(me, other.civil_war_target)):
+            lines.append(f"- CIVIL WAR: you are the side that broke away from "
+                         f"{name(world, names, other.civil_war_target)}")
+    if country.capitulated:
+        lines.append(f"- you capitulated on {_day(country.capitulated_date) or '?'}")
+    wars = sorted({b if a == me else a for (kind, a, b) in world.relations
+                   if kind == "war_relation" and me in (a, b)})
+    if wars:
+        lines.append("- at war with: " + ", ".join(name(world, names, t) for t in wars))
+    return "\n".join(lines)
+
+
+#: Tag -> the name the game shows, from the newest save read (world.country_label uses it, so
+#: the own picture and the public world call a country the same: live 12-16 one said "Estonia
+#: split-off (D05)" and the other "Vapsid Estonia (D05)").
+SHOWN: dict[str, str] = {}
+
+
+def shown_names(world: PublicWorld, names: dict[str, str]) -> dict[str, str]:
+    """Tag -> the name every fact uses for it (``name``), to tell a rename from a change."""
+    return {tag: name(world, names, tag) for tag in world.countries}
+
+
+def changes(before: list[str], after: list[str], renamed: dict[str, str] | None = None) -> list[str]:
+    """What is new and what ended between two saves' facts. ``renamed`` maps a country's old
+    name in the facts to its new one (a new government, a civil war that ended): its facts are
+    compared under the new name, so a rename is one line, not every relation "ended" and "new"."""
+    renamed = {a: b for a, b in (renamed or {}).items() if a != b}
+    shown = list(before)
+    if renamed:
+        pattern = re.compile("|".join(re.escape(k) for k in sorted(renamed, key=len, reverse=True)))
+        shown = [pattern.sub(lambda m: renamed[m[0]], f) for f in before]
+    old, new = set(shown), set(after)
+    return ([f"now called: {a} is shown as {b}" for a, b in sorted(renamed.items())]
+            + [f"new: {f}" for f in after if f not in old]
+            + [f"ended: {f}" for f, norm in zip(before, shown, strict=True) if norm not in new])
+
+
+#: A save that fails to read is tried this many times, then left until it changes (a 70 MB
+#: save takes ~30 s to parse, on the PC the person plays on).
+MAX_TRIES = 3
+
+
+def newest_save(save_dir: Path, game_date: str | None = None) -> Path | None:
+    """The save the own-country half reads too (world.newest_save): finished saves only (no
+    ``_temp``), text saves, and within the game's date when it is known, so a save left by another
+    campaign is not read as this one's."""
+    from .world import newest_save as pick
+
+    try:
+        return pick(Path(save_dir), game_date)
+    except OSError:
+        return None
+
+
+def _game_date(state) -> str | None:
+    """The live date when the reader knows it (world.WorldObserver.refresh's rule)."""
+    if state is None:
+        return None
+    date = getattr(state, "date", None)
+    known = getattr(state, "known", lambda _: True)
+    return date if date and not (date == "1936-01-01" and not known("date")) else None
+
+
+_CONTEXT_CLASS: list = []
+
+
+def _context_class():
+    """A hooks.ViewContext whose ``text()`` is the watch's one decoded copy of the save
+    (hooks.save_text read and decoded the whole file again for every plugin that asked)."""
+    if _CONTEXT_CLASS:
+        return _CONTEXT_CLASS[0]
+    from . import hooks
+
+    class SharedContext(hooks.ViewContext):
+        def text(self) -> str:
+            if self._text is None:
+                loader = getattr(self, "loader", None)
+                self._text = loader() if loader is not None else super().text()
+            return self._text
+
+    _CONTEXT_CLASS.append(SharedContext)
+    return SharedContext
+
+
+#: Views a look never takes from the cache: the world file follows game.log, ``changes`` and
+#: ``map`` are built from live data each time (baked.GameSight), ``everything`` is kept as text.
+UNCACHED = frozenset({"world", "changes", "map", "everything"})
+#: Views built from the save alone (the save's focuses, spirits, relations; the game's events):
+#: kept for the whole save. Every other view also reads live data (world.WorldObserver.query lays
+#: view_extras and the economy's top bar from the live GameState over the screen, builds the
+#: picture with intel_from(live state), and claims lists the war goals game.log says are being
+#: justified), so it is kept per save AND live tick: a new telemetry day renders it again.
+SAVE_ONLY = frozenset({"public", "spirits", "focus", "event"})
+#: What the watch thread renders after each new save, in this order, one at a time.
+PREWARM = (("focus", None), ("spirits", None), ("public", None), ("event", None),
+           ("economy", None), ("fronts", None))
+
+
+class WorldWatch:
+    """Rereads the newest save in a thread whenever the game writes one.
+
+    ``text`` is the world for the model (None until a save has been read); ``news()`` returns
+    once what changed between two saves. ``own`` (optional) gives the country's own picture
+    from ``world.py`` for a save path, to put in front of the public part.
+
+    Each new save is read from disk once: the same bytes are parsed for the public world and
+    decoded once for the plugin views (ViewContext.text). Rendered views are kept per save
+    (view_cache.ViewCache), so a second look at a screen costs nothing; after a new save the
+    watch thread renders the usual screens (PREWARM) before anyone asks."""
+
+    def __init__(self, save_dir: Path, game_dir: Path | None, other: str, own=None,
+                 poll_seconds: float = 20.0, own_query=None, me: str | None = None,
+                 focus_view=None, spirits=None, index=None, state=None, observer=None):
+        from .view_cache import ViewCache
+
+        self.save_dir, self.other, self.own = Path(save_dir), other.upper(), own
+        #: ``() -> GameState`` (baked.OwnView._state): its date picks this campaign's saves.
+        self.state = state
+        #: ``() -> world.WorldObserver | None``: the own-country reader that already read the
+        #: save (baked.OwnView), handed to the plugin views so none reads the save again.
+        self.observer = observer
+        #: the playset index, for the plugin views (hooks.VIEWS).
+        self.index = index
+        self._path: Path | None = None
+        self._world = None
+        self.me = me.upper() if me else None
+        self.own_query = own_query
+        #: ``(ident, completed focuses, current focus) -> dict``, the focus screen (focus_info.view).
+        self.focus_view = focus_view
+        self._completed: list[str] = []
+        self._current: str | None = None
+        #: spirits.Spirits: names and effects of every country's spirits (the ``spirits`` view).
+        self.spirits = spirits
+        self._holdings: dict = {}
+        self.names = country_names(game_dir)
+        #: 1936 state owners and state names, to read the map against.
+        self.start_owners, self.labels = start_map(game_dir)
+        self.poll = poll_seconds
+        self.text: str | None = None
+        #: The parts of ``text``: government, own, and brief_sections' parts.
+        self.sections: dict[str, str] = {}
+        self.error: str | None = None
+        self._facts: list[str] | None = None
+        self._land: list[str] = []
+        self._news: list[str] = []
+        self._seen: tuple | None = None
+        #: tag -> name in the last facts (changes: a rename is not every relation ending).
+        self._shown: dict[str, str] = {}
+        self._tries: dict[tuple, int] = {}
+        #: the last good text, to put a read error in front of.
+        self._good: str | None = None
+        #: (save key, raw bytes) of the save read, and its text once a plugin asked for it.
+        self._data: tuple | None = None
+        self._decoded: tuple | None = None
+        self.cache = ViewCache()
+        #: Views rendered by the watch thread after the last save, and seconds it took.
+        self.prewarmed: list[str] = []
+        self.prewarm_seconds: float | None = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        #: ``fn(path)`` called after each new save is read, in the reading thread (baked.GameSight
+        #: hangs the world tree's on_new_save here: the tree is built from this read, no parse).
+        self.listeners: list = []
+        self.listener_error: str | None = None
+
+    def start(self) -> WorldWatch:
+        threading.Thread(target=self._run, name="world-watch", daemon=True).start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    # -- what the save says, for the live overlay and the tiers --------------------------------
+
+    @property
+    def save_key(self) -> tuple | None:
+        """``(path, mtime, size)`` of the save the text and the views come from."""
+        return self._seen
+
+    @property
+    def world(self) -> PublicWorld | None:
+        return self._world
+
+    def controllers(self) -> dict[int, str]:
+        """State id -> controller in the save read (the owner where the save gives none)."""
+        with self._lock:
+            world = self._world
+        if world is None:
+            return {}
+        return {**world.owners, **world.controllers}
+
+    def owners(self) -> dict[int, str]:
+        with self._lock:
+            world = self._world
+        return dict(world.owners) if world is not None else {}
+
+    def save_date(self) -> str | None:
+        """The save's date as ISO ``1941-05-01``, or None before a save was read."""
+        with self._lock:
+            world = self._world
+        if world is None or not world.date:
+            return None
+        parts = _date_key(world.date)[:3]
+        return f"{parts[0]:04d}-{parts[1]:02d}-{parts[2]:02d}" if len(parts) == 3 else None
+
+    def save_stamp(self) -> str | None:
+        """The save's own date with its hour ("1941.5.1.1"), for the live reader's seed: a flip
+        later on the save's own day is after the save. None before a save was read."""
+        with self._lock:
+            world = self._world
+        return world.date if world is not None and world.date else None
+
+    def save_text(self) -> str:
+        """The save read, as text (decoded once per save, as hooks.save_text decodes it)."""
+        with self._lock:
+            data, decoded = self._data, self._decoded
+        if data is None or data[1] is None:
+            with self._lock:
+                path = self._path
+            from .hooks import save_text
+            return save_text(path) if path is not None else ""
+        if decoded is not None and decoded[0] == data[0]:
+            return decoded[1]
+        text = data[1].decode("utf-8", errors="replace")
+        with self._lock:
+            if self._data is not None and self._data[0] == data[0]:
+                self._decoded = (data[0], text)
+        return text
+
+    # -- the screens ---------------------------------------------------------------------------
+
+    def query(self, view: str, ident: str | None) -> dict:
+        """One screen, from the cache when it was rendered for this save already."""
+        name_ = (view or "").lower()
+        key = self._seen
+        if name_ in UNCACHED or key is None:
+            return self._query(view, ident)
+        slot = self._slot(name_, ident)
+        hit = self.cache.get(key, name_, slot)
+        if hit is not None:
+            return hit
+        out = self._query(view, ident)
+        if self._seen == key:                   # a newer save came in meanwhile: not this one's
+            self.cache.put(key, name_, slot, out)
+        return out
+
+    def live_stamp(self) -> tuple | None:
+        """The live tick the live-dependent views were rendered at: the live state's date and
+        telemetry tick count. None without a live reader (then the save alone decides)."""
+        if self.state is None:
+            return None
+        try:
+            state = self.state()
+        except Exception:  # noqa: BLE001 - no live state: the save alone decides
+            return None
+        return (getattr(state, "date", None), getattr(state, "telemetry_ticks", None))
+
+    def _slot(self, view: str, ident: str | None):
+        """The cache slot: ``ident`` for a view from the save alone, ``(ident, live tick)`` for
+        one with live parts, so those parts are as new as the last telemetry tick."""
+        ident = ident or None
+        stamp = None if view in SAVE_ONLY else self.live_stamp()
+        return ident if stamp is None else (ident, stamp)
+
+    def _query(self, view: str, ident: str | None) -> dict:
+        """One screen: ``public`` from this module, any other view from ``own_query``."""
+        if (view or "").lower() == "public":
+            with self._lock:
+                known = list(self._facts or []) + list(self._land)
+                world = self._world
+            if not known:
+                why = f": {self.error}" if self.error else " (the game autosaves monthly)"
+                return {"error": f"no save has been read yet{why}"}
+            if not ident:
+                return public_summary(world or PublicWorld(), self.names, known)
+            tag = ident.upper()
+            known = [f for f in known if f"({tag})" in f or f"({tag}," in f]
+            return {"view": "public", "id": ident, "facts": known}
+        if (view or "").lower() == "spirits" and self.spirits is not None:
+            with self._lock:
+                holdings = dict(self._holdings)
+            if not holdings:
+                return {"error": "no save has been read yet (the game autosaves monthly)"}
+            return self.spirits.view(ident, holdings, self.me or "")
+        if (view or "").lower() == "focus" and self.focus_view is not None:
+            with self._lock:
+                completed, current = list(self._completed), self._current
+            return self.focus_view(ident, completed, current)
+        from . import hooks
+        hooks.load()
+        plugin = hooks.VIEWS.get((view or "").lower())
+        if plugin is not None:
+            try:
+                return plugin.fn(self._context(), ident)
+            except Exception as exc:  # noqa: BLE001 - a broken screen is an error, not a crash
+                return {"error": f"view {view} failed: {type(exc).__name__}: {exc}"}
+        if self.own_query is None:
+            return {"error": f"view {view} is not available here"}
+        return self.own_query(view, ident)
+
+    def _observer(self):
+        if self.observer is None:
+            return None
+        try:
+            return self.observer()
+        except Exception:  # noqa: BLE001 - without it the plugins wait for the next save
+            return None
+
+    def _make_context(self, path, world):
+        ctx = _context_class()(self.index, self.me or "", self.other, path, world)
+        ctx.observer = self._observer()
+        ctx.loader = self.save_text
+        ctx.save_key = self._data[0] if self._data is not None else None
+        return ctx
+
+    def _context(self):
+        with self._lock:
+            path, world = self._path, self._world
+        return self._make_context(path, world)
+
+    def news(self) -> list[str]:
+        with self._lock:
+            out, self._news = self._news, []
+        return out
+
+    def prewarm(self, views=PREWARM) -> list[str]:
+        """Render the usual screens for the save just read, one after another in this thread
+        (never a second parser beside it). Stops when a newer save appears. A look that comes
+        meanwhile renders on its own and does not wait."""
+        key = self._seen
+        done: list[str] = []
+        started = time.time()
+        for view, ident in views:
+            if self._stop.is_set() or self._seen != key or self._newer_than(key):
+                break
+            if self.cache.has(key, view, self._slot(view, ident)):
+                continue
+            try:
+                self.query(view, ident)
+            except Exception:  # noqa: BLE001 - a screen that fails is rendered when asked
+                continue
+            done.append(view)
+        self.prewarmed, self.prewarm_seconds = done, time.time() - started
+        return done
+
+    def _newer_than(self, key) -> bool:
+        """Whether the newest save on disk is no longer the one ``key`` names."""
+        if key is None:
+            return True
+        try:
+            path = newest_save(self.save_dir, None)
+            if path is None:
+                return False
+            stat = path.stat()
+        except OSError:
+            return False
+        return (str(path), stat.st_mtime, stat.st_size) != key and stat.st_mtime > key[1]
+
+    def check(self, settle_seconds: float = 5.0) -> bool:
+        """Read the newest save if it is new and the game has finished writing it."""
+        try:
+            date = _game_date(self.state() if self.state is not None else None)
+        except Exception:  # noqa: BLE001 - without a live date every finished save is a candidate
+            date = None
+        path = newest_save(self.save_dir, date)
+        if path is None:
+            self._drop_if_foreign(date)
+            from .adapters.savegame import save_files
+
+            try:
+                files = save_files(self.save_dir)
+            except OSError:
+                files = []
+            if files:
+                why = (f"no save of this campaign to read: the newest, {files[0][0].name}, is "
+                       "binary (set save_as_binary=no) or from another date")
+                if self._good is None:
+                    # Nothing of this game read yet: the text stays None (the model works from
+                    # the log alone) rather than a note that reads as a save being there (#355).
+                    self.error = why
+                else:
+                    self._failed(why)
+            return False
+        try:
+            stat = path.stat()
+        except OSError:
+            return False
+        mark = (str(path), stat.st_mtime, stat.st_size)
+        if (mark == self._seen or self._tries.get(mark, 0) >= MAX_TRIES
+                or time.time() - stat.st_mtime < settle_seconds):
+            return False
+        try:
+            _KEEP_BYTES.on = True
+            try:
+                world = read(path)
+            finally:
+                _KEEP_BYTES.on = False
+        except (SaveUnreadable, OSError, ValueError, zipfile.BadZipFile) as exc:
+            self._tries[mark] = self._tries.get(mark, 0) + 1
+            self._failed(f"{path.name}: {exc}")
+            return False
+        # Read once: the public parse and the plugins' text share these bytes.
+        data = world.__dict__.pop("_bytes", None)
+        now = facts(world, self.names, self.start_owners)
+        shown = shown_names(world, self.names)
+        # Only real names: with no localisation display_name is the bare tag, and keeping that
+        # made world.country_label say "GER (GER)" (and leaked between tests via this global).
+        SHOWN.update({t: n for t in world.countries if (n := display_name(world, self.names, t)) != t})
+        parts = brief_sections(world, self.names, self.other, self.start_owners, self.labels,
+                               me=self.me)
+        text = "\n".join(parts[k] for k in SECTIONS if parts[k])
+        own = ""
+        if self.own is not None:
+            try:
+                own = self.own(path)
+            except Exception as exc:  # noqa: BLE001 - the public part stands on its own
+                own = f"(your own country's picture could not be read: {type(exc).__name__})"
+            if own:
+                text = own + "\n\n" + text
+        head = ""
+        if self.me:
+            politics = None
+            if self.own_query is not None:
+                try:
+                    politics = self.own_query("politics", None)
+                except Exception:  # noqa: BLE001 - the header stands without the politics screen
+                    politics = None
+            try:
+                head = government(world, self.names, self.me, politics, self.spirits)
+            except Exception:  # noqa: BLE001 - the spirits' names are a help, not the header
+                head = government(world, self.names, self.me, politics)
+            from . import hooks
+            hooks.load()
+            with self._lock:
+                self._data = (mark, data)    # the plugins' context reads this save's text
+            ctx = self._make_context(path, world)
+            for fn in hooks.GOVERNMENT:
+                try:
+                    head += "".join(f"\n{line}" for line in fn(ctx))
+                except Exception:  # noqa: BLE001 - one plugin must not cost the header
+                    continue
+            text = head + "\n\n" + text
+        sections = {"government": head, "own": own or "", **parts}
+        with self._lock:
+            if self._facts is not None:
+                renamed = {self._shown[t]: shown[t] for t in shown.keys() & self._shown.keys()}
+                self._news += changes(self._facts, now, renamed)
+            self._facts, self.text, self.error, self._good = now, text, None, text
+            self.sections = sections
+            self._shown = shown
+            self._seen, self._tries = mark, {}
+            self._path, self._world = path, world
+            self._data = (mark, data)
+            if self._decoded is not None and self._decoded[0] != mark:
+                self._decoded = None
+            self._land = territory(world, self.names, self.start_owners, self.labels)
+            if self.me and self.me in world.countries:
+                self._completed = list(world.countries[self.me].completed)
+                self._current = world.countries[self.me].focus or None
+            self._holdings = {tag: holding(c) for tag, c in world.countries.items()
+                              if c.ideas or c.dynamic}
+        # The old save's screens served every look until now; from here they are this save's.
+        self.cache.clear_except(mark)
+        for listener in list(self.listeners):
+            try:
+                listener(path)
+            except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
+                self.listener_error = f"{type(exc).__name__}: {exc}"
+        return True
+
+    def _drop_if_foreign(self, date: str | None) -> bool:
+        """Forget the save read before when it no longer fits this campaign (world.fits): read
+        while the date was unknown, it may be another campaign's (rehearsal 12-18). Until a save
+        of this game is read, the model works from the log alone: no text, no screens."""
+        from . import world as W
+
+        with self._lock:
+            world, seen = self._world, self._seen
+        if world is None or W.fits(getattr(world, "date", None), seen[1] if seen else None, date,
+                                   W.CAMPAIGN):
+            return False
+        with self._lock:
+            self._world = self._path = self._data = self._decoded = self._seen = None
+            self.text, self._good, self.sections, self._facts = None, None, {}, None
+            self._land, self._news, self._holdings = [], [], {}
+            self._completed, self._current = [], None
+        self.cache.clear_except(None)
+        return True
+
+    def _failed(self, error: str) -> None:
+        """Say in the text that the newest save was not read, above the last one that was."""
+        with self._lock:
+            self.error = error
+            note = f"(The newest save could not be read: {error}."
+            self.text = (note + " What follows is from the last save that was read.)\n\n" + self._good
+                         if self._good else note + ")")
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                if self.check():
+                    self.prewarm()
+            except Exception as exc:  # noqa: BLE001 - the watch must never take the chat down
+                self.error = f"{type(exc).__name__}: {exc}"
+            self._stop.wait(self.poll)
+
+
+# --- parity 4e: opinions with their reasons, the tension rules, the weather ---------------------------
+#
+# Read-only views over the public world (the ``opinions``, ``tension`` and ``weather`` views and
+# their world-tree pages, world_extras_view.py). What each shows is what the person playing sees:
+# the diplomacy screen's opinion tooltip between them and one other country (never between two
+# others), the action tooltips' tension thresholds, and the weather map mode.
+
+
+def world_tension(world: PublicWorld) -> float:
+    """World tension in percent: the save's log summed, 0..100 (the game shows tension between 0
+    and 100 %; the log's sum can run past either end). tension_lines and the tension view."""
+    log = world.threat_log or [(t, label, v, "") for t, label, v in world.tension]
+    return min(max(sum(e[2] for e in log), 0.0), 100.0)
+
+
+def _modifiers(world: PublicWorld, holder: str, target: str, label=None) -> list[dict]:
+    out = []
+    for modifier, value, when, permanent in world.opinion_modifiers.get((holder, target), []):
+        row: dict = {"modifier": label(modifier) if label else modifier, "value": round(value, 1)}
+        if permanent:
+            row["permanent"] = True
+        elif when and _date_key(when) > _date_key(world.date):
+            row["expires"] = _day(when)
+        out.append(row)
+    return out
+
+
+def opinion_rows(world: PublicWorld, me: str, other: str, label=None) -> dict:
+    """``other``'s opinion of ``me`` and ``me``'s of ``other``, each with its modifiers."""
+    row: dict = {}
+    if (other, me) in world.opinions:
+        row["their_opinion_of_you"] = world.opinions[(other, me)]
+    why = _modifiers(world, other, me, label)
+    if why:
+        row["why_theirs"] = why
+    if (me, other) in world.opinions:
+        row["your_opinion_of_them"] = world.opinions[(me, other)]
+    why = _modifiers(world, me, other, label)
+    if why:
+        row["why_yours"] = why
+    return row
+
+
+def opinions_view(world: PublicWorld, me: str, ident: str | None, label=None, limit: int = 40) -> dict:
+    """Opinions between ``me`` and others, with the modifiers behind them (D5). ``ident``: one
+    country. Never two other countries' opinions of each other: no screen shows those."""
+    me = me.upper()
+    if ident:
+        other = ident.upper()
+        if other == me:
+            return {"error": "id is another country's tag: your own opinion of yourself is not a thing"}
+        if other not in world.countries and not any(other in pair for pair in world.opinions):
+            return {"error": f"no country {ident!r} in the last save"}
+        return {"view": "opinions", "country": other, **(opinion_rows(world, me, other, label)
+                                                         or {"note": "no opinion either way in the save"})}
+    others = {b for a, b in world.opinions if a == me} | {a for a, b in world.opinions if b == me}
+    others |= {b for a, b in world.opinion_modifiers if a == me}
+    others |= {a for a, b in world.opinion_modifiers if b == me}
+    others.discard(me)
+
+    def weight(tag: str) -> tuple:
+        mods = (len(world.opinion_modifiers.get((tag, me), []))
+                + len(world.opinion_modifiers.get((me, tag), [])))
+        return (-mods, -abs(world.opinions.get((tag, me), 0)), tag)
+
+    # Countries with a reason first (a modifier either way), then the strongest feelings.
+    chosen = [t for t in sorted(others, key=weight) if world.alive(t) or not world.owners][:limit]
+    rows = {t: opinion_rows(world, me, t, label) for t in chosen}
+    rows = {t: r for t, r in rows.items() if r.get("why_theirs") or r.get("why_yours")
+            or abs(r.get("their_opinion_of_you", 0)) >= 25 or abs(r.get("your_opinion_of_them", 0)) >= 25}
+    return {"view": "opinions", "country": me, "countries": rows,
+            "note": "their_opinion_of_you and your_opinion_of_them are the totals the diplomacy screen "
+                    "shows; why_* are the opinion modifiers the save holds (the total also has parts "
+                    "the save does not list, such as ideology and being at war). Countries with no "
+                    "modifier either way and less than 25 either way are left out; id=TAG shows one."}
+
+
+#: The tension a country's ideology needs for an action (``common/ideologies`` modifiers; read on
+#: the 1.20 install 12-25: democratic guarantee_tension = 0.25, join_faction_tension = 0.80 ...).
+TENSION_ACTIONS = {"generate_wargoal_tension": "justify a war goal",
+                   "join_faction_tension": "join a faction",
+                   "lend_lease_tension": "send lend-lease",
+                   "send_volunteers_tension": "send volunteers",
+                   "guarantee_tension": "guarantee independence"}
+_TENSION_LINE = re.compile(r"\b(" + "|".join(TENSION_ACTIONS) + r")\s*=\s*(-?[0-9.]+)")
+
+
+def ideology_tension(index) -> dict[str, dict[str, float]]:
+    """ideology -> action modifier -> the world tension (0..1) its ideology needs, from every
+    ``modifiers`` block of ``common/ideologies`` (a ``hidden_modifier`` in it counts too: the game
+    applies it). An ideology without a line needs none."""
+    from .event_steer import _Doc
+    from .spirits import _children
+
+    out: dict[str, dict[str, float]] = {}
+    if index is None:
+        return out
+    try:
+        paths = index.playset.layered("common/ideologies")
+    except (AttributeError, OSError):
+        return out
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            doc = _Doc(text, strict=False)
+        except (OSError, ValueError):
+            continue
+        for a, b in doc.blocks(0, len(text), "ideologies"):
+            for ideology, ia, ib in _children(doc, a, b):
+                found: dict[str, float] = {}
+                for x, y in doc.blocks(ia + 1, ib, "modifiers"):
+                    body = re.sub(r"#[^\n]*", "", text[x + 1:y])
+                    for key, value in _TENSION_LINE.findall(body):
+                        found[key] = found.get(key, 0.0) + float(value)
+                out[ideology] = found
+    return out
+
+
+def idea_tension(index, ideas: list[str]) -> dict[str, list[tuple[str, float]]]:
+    """action modifier -> [(idea, amount)] for the ``*_tension`` lines of ``ideas``' effects."""
+    from .spirits import _ideas
+
+    out: dict[str, list[tuple[str, float]]] = {}
+    if index is None or not ideas:
+        return out
+    try:
+        known = _ideas(index)
+    except (AttributeError, OSError):
+        return out
+    for token in ideas:
+        idea = known.get(token)
+        for key, value in _TENSION_LINE.findall(idea.effects if idea else ""):
+            out.setdefault(key, []).append((token, float(value)))
+    return out
+
+
+def tension_view(world: PublicWorld, me: str, by_ideology: dict[str, dict[str, float]],
+                 own_ideas: dict[str, list[tuple[str, float]]] | None = None,
+                 ident: str | None = None) -> dict:
+    """World tension against what each ideology needs for each action (D10). Your own line adds
+    your spirits' and laws' ``*_tension`` modifiers (``own_ideas``, idea_tension)."""
+    now = world_tension(world)
+    me = me.upper()
+    mine = world.countries.get(me)
+    ruling = mine.ruling_party if mine else ""
+    table = {ideology: {TENSION_ACTIONS[k]: f"{round(max(v, 0.0) * 100)}%" for k, v in sorted(found.items())}
+             for ideology, found in sorted(by_ideology.items())}
+    out: dict = {"view": "tension", "world_tension_percent": round(now, 1)}
+    if ident:
+        key = ident.lower()
+        if key not in by_ideology:
+            return {"error": f"no ideology {ident!r} in common/ideologies (ideologies: "
+                             + ", ".join(sorted(by_ideology)) + ")"}
+        out["ideology"], out["needs"] = key, table[key] or "no tension needed for any of these actions"
+        return out
+    own: dict = {}
+    base = by_ideology.get(ruling, {})
+    for key, action in TENSION_ACTIONS.items():
+        extra = (own_ideas or {}).get(key, [])
+        need = max(base.get(key, 0.0) + sum(v for _t, v in extra), 0.0)
+        row = {"needs": f"{round(need * 100)}%", "open_now": now >= need * 100 - 1e-9}
+        if extra:
+            row["from_spirits_and_laws"] = {t: f"{v * 100:+.0f}%" for t, v in extra}
+        own[action] = row
+    out["you"] = {"ruling_ideology": ruling or "unknown", "actions": own}
+    out["by_ideology"] = table
+    out["note"] = ("World tension is the save's log summed (world/tension.md). An ideology needs at "
+                   "least its percent before its countries may take the action; an ideology with no "
+                   "line needs none. Your own line adds your spirits' and laws' modifiers; focus and "
+                   "leader effects are not added, and the game waives some of these in its own "
+                   "cases (a country already at war with the target, for one), as its tooltip says.")
+    return out
+
+
+#: Weather kinds as the weather map mode names them.
+WEATHER_NAMES = {"rain_light": "light rain", "rain_heavy": "heavy rain", "snow": "snow",
+                 "blizzard": "blizzard", "sandstorm": "sandstorm", "arctic_water": "arctic water"}
+
+
+def weather_view(world: PublicWorld, regions: dict | None, ident: str | None, limit: int = 60) -> dict:
+    """The weather map mode (W12): each strategic region's weather and temperature, and how many
+    of its provinces lie under mud or snow. ``regions``: id -> regions.Region (named, with its
+    provinces), or None. ``ident``: a region id or name, or ``p<province>``."""
+    if not world.weather_regions and not world.ground:
+        return {"error": "the last save has no weather block"}
+    regions = regions or {}
+
+    def name(rid: int) -> str:
+        found = regions.get(rid)
+        return (getattr(found, "name", "") or f"region {rid}") if found else f"region {rid}"
+
+    def ground(rid: int) -> dict:
+        found = regions.get(rid)
+        provinces = getattr(found, "provinces", []) if found else []
+        mud = sum(1 for p in provinces if world.ground.get(p, (0, False, 0))[1])
+        snow = sum(1 for p in provinces if world.ground.get(p, (0, False, 0))[2] > 0)
+        return {k: v for k, v in (("provinces_in_mud", mud), ("provinces_under_snow", snow)) if v}
+
+    def row(rid: int) -> dict:
+        got = world.weather_regions.get(rid, {})
+        return {"region": rid, "name": name(rid),
+                "weather": [WEATHER_NAMES[k] for k in got.get("weather", [])] or ["clear"],
+                "temperature_c": got.get("temperature"), **ground(rid)}
+
+    if ident:
+        text = ident.strip().lower()
+        if text.startswith("p") and text[1:].isdigit():
+            province = int(text[1:])
+            if province not in world.ground:
+                return {"error": f"no province {province} in the save's weather"}
+            temperature, mud, snow = world.ground[province]
+            rid = next((r for r, reg in regions.items() if province in getattr(reg, "provinces", [])), None)
+            out = {"view": "weather", "province": province, "temperature_c": temperature,
+                   "mud": mud, "snow_cover": snow}
+            if rid is not None:
+                out["region"] = row(rid)
+            return out
+        rid = int(text) if text.isdigit() else next(
+            (r for r in regions if name(r).lower() == text), None)
+        if rid is None:
+            rid = next((r for r in regions if text in name(r).lower()), None)
+        if rid is None or rid not in world.weather_regions:
+            return {"error": f"no strategic region {ident!r} (a region id, a region name or p<province>)"}
+        return {"view": "weather", **row(rid)}
+    bad = [rid for rid in sorted(world.weather_regions) if world.weather_regions[rid].get("weather")
+           or ground(rid)]
+    counts: dict[str, int] = {}
+    for rid in world.weather_regions:
+        for kind in world.weather_regions[rid].get("weather", []) or ["clear"]:
+            label = WEATHER_NAMES.get(kind, kind)
+            counts[label] = counts.get(label, 0) + 1
+    return {"view": "weather", "date": world.date, "regions_by_weather": counts,
+            "provinces_in_mud": sum(1 for g in world.ground.values() if g[1]),
+            "provinces_under_snow": sum(1 for g in world.ground.values() if g[2] > 0),
+            "regions_not_clear": [row(r) for r in bad[:limit]],
+            **({"more": len(bad) - limit} if len(bad) > limit else {}),
+            "note": "weather as the weather map mode shows it on the save's date; id=<region id or "
+                    "name> for one region, id=p<province> for one province's temperature, mud and snow"}

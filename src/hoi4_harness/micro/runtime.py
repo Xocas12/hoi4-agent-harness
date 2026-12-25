@@ -19,8 +19,10 @@ from .features import sector_features
 from .interface import Intent, MicroController, Observation, build_observation, orders_to_calls
 
 OWN_FILE = "micro_orders.json"
+#: When the controller gave each of its standing orders (state -> date), for its hysteresis.
+SINCE_FILE = "micro_orders_since.json"
 DECISIONS_FILE = "micro_decisions.jsonl"
-KINDS = ("off", "rule", "learned")
+KINDS = ("off", "rule", "assist", "learned")
 
 
 def build_controller(kind: str, model_path: Path | None = None, explore: float = 0.0,
@@ -32,6 +34,10 @@ def build_controller(kind: str, model_path: Path | None = None, explore: float =
         return None
     if kind == "rule":
         ctl = RuleController()
+    elif kind == "assist":
+        from .assist import AssistController
+
+        ctl = AssistController()
     elif kind == "learned":
         from .learn import LearnedController, load_model
 
@@ -45,6 +51,17 @@ def build_controller(kind: str, model_path: Path | None = None, explore: float =
 
         return ExploringController(ctl, explore, seed)
     return ctl
+
+
+def _age(picture_date: str | None, now: str | None) -> int | None:
+    if not picture_date or not now:
+        return None
+    from ..adapters.clock import days_between
+
+    try:
+        return max(0, int(days_between(picture_date, now)))
+    except (TypeError, ValueError):
+        return None
 
 
 def intents_from_standing(standing: dict[str, str], ours: dict[str, str], obs: Observation) -> list[Intent]:
@@ -72,11 +89,18 @@ class MicroRuntime:
         self.run_dir = Path(run_dir)
         self.log = log or (lambda text: None)
         self.standing = Standing(run_dir)
+        self.last_obs = None
         path = self.run_dir / OWN_FILE
         try:
             self.ours: dict[str, str] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         except (OSError, ValueError):
             self.ours = {}
+        try:
+            since = self.run_dir / SINCE_FILE
+            self.since: dict[str, str] = (json.loads(since.read_text(encoding="utf-8"))
+                                          if since.is_file() else {})
+        except (OSError, ValueError):
+            self.since = {}
 
     def step(self, state) -> list[str]:
         """One turn. Returns the short lines of the orders given (for the turn line)."""
@@ -88,7 +112,13 @@ class MicroRuntime:
             return []
         self.standing = Standing(self.run_dir)       # the file is the record the adapter keeps
         current = {int(k): v for k, v in self.standing.orders.items() if k.isdigit()}
-        obs = build_observation(pic, world.layer, world.history, current)
+        odds = world.front_odds(pic) if hasattr(world, "front_odds") else None
+        enc = world.encirclement(pic) if hasattr(world, "encirclement") else None
+        obs = build_observation(pic, world.layer, world.history, current, odds, enc)
+        obs.age_days = _age(pic.date, state.date)
+        obs.ours_age = {int(k): _age(d, state.date) for k, d in self.since.items()
+                        if k.isdigit() and k in self.ours and _age(d, state.date) is not None}
+        self.last_obs = obs
         intents = intents_from_standing(self.standing.orders, self.ours, obs)
         orders = self.controller.decide(intents, obs)
         decisions = getattr(self.controller, "decisions", None)
@@ -101,7 +131,13 @@ class MicroRuntime:
                     refused.add(order.state)
                     self.log(f"micro: {order.order} {order.state} refused: {result.message}")
                     continue
-                self.ours[str(order.state)] = order.order
+                if order.order == "clear":
+                    self.ours.pop(str(order.state), None)
+                    self.since.pop(str(order.state), None)
+                else:
+                    self.ours[str(order.state)] = order.order
+                    if state.date:
+                        self.since[str(order.state)] = state.date
                 if decisions is None:
                     self._record(state.date, order.state, order.order, order.reason, obs)
                 lines.append(f"micro {order.order} {order.state}")
@@ -134,5 +170,6 @@ class MicroRuntime:
     def _save(self) -> None:
         try:
             (self.run_dir / OWN_FILE).write_text(json.dumps(self.ours, sort_keys=True), encoding="utf-8")
+            (self.run_dir / SINCE_FILE).write_text(json.dumps(self.since, sort_keys=True), encoding="utf-8")
         except OSError:
             pass

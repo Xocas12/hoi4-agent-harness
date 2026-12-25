@@ -56,7 +56,8 @@ def test_an_order_leaves_one_flag_on_the_country():
 def test_invade_aims_the_invasion_planner_at_a_state():
     text = (MOD / front_orders.FILE).read_text(encoding="utf-8")
     assert "ordertype = invasion execution_type = rush execute_order = yes" in text
-    assert "type = invasion_unit_request state_trigger = { has_state_flag = llmb_front_invade }" in text
+    assert ("type = invasion_unit_request state_trigger = { "
+            f"{front_orders.state_trigger('invade')} }}") in text
 
 
 class _Driver:

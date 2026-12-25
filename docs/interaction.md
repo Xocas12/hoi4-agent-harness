@@ -100,7 +100,7 @@ route exists, left out; the reason is given), **not feasible** (no faithful rout
 | 58 | Army | Assign or change a commander, army group, theatre | none | AI | feasible, not built | seat by click; no effect assigns a leader to a unit |
 | 59 | Navy | Give a fleet a mission in a region | none live (`set_naval_mission` is simulator-only; no script scope reaches a task force, so a seat needs clicks, not recorded) | inbox `steer_navy` | built now | rival: `naval_dominance id = <sea region>` (percent) and `convoy_raiding_target id = <TAG>`, blocks generated per playset region (`llm_bridge_regions.txt`); a preference, the AI still needs the fleet. `naval_blockade` and `coast_defense` are left out |
 | 60 | Navy | Build ships | n/a | inbox `steer_production kind=equipment / units` | built now | `equipment_production_factor` and `unit_ratio` on `capital_ship`, `screen_ship`, `submarine`, `carrier`, `convoy` |
-| 61 | Air | Give a wing a mission in a region | none live (`set_air_mission` is simulator-only; a seat needs clicks, not recorded) | inbox `steer_air` | built now | rival: `strategic_air_importance id = <region> value = 10000 / 40000`; a preference, the AI still needs planes and bases |
+| 61 | Air | Give a wing a mission in a region | none live (`set_air_mission` is simulator-only; a seat needs clicks, not recorded) | `air_mission` (`steer_air` removed as its duplicate, #412) | built now | rival: `strategic_air_importance id = <region> value = 10000 / 40000`; a preference, the AI still needs planes and bases |
 | 62 | Air | Build planes | n/a | inbox `steer_production kind=equipment / units` | built now | `equipment_production_factor` and `unit_ratio` on `fighter`, `cas`, `tactical_bomber`, ... |
 | 63 | Occupation | Change the default occupation law | console/inbox `set_occupation_law` | inbox | built now | `set_occupation_law = <law>` guarded by the law's `visible` and `available`; laws that read `FROM` (DLC, per-country) are refused with the reason |
 | 64 | Occupation | Override the law for one occupied country | console/inbox `set_occupation_law occupied=<TAG>` | inbox | built now | `<TAG> = { set_occupation_law = <law> }` guarded by `any_occupied_country` |
@@ -141,7 +141,7 @@ An audit (`C:/dev/audit-table.md`, outside the repo) walked 122 actions a player
 * **missing**: no faithful route known (no effect, no token with documented syntax, or the other side's answer), or
   built on another branch (the event rows 1, 2 and 4).
 
-Now: **43** covered, **33** steered only, **13** refused, **24** needs recording, **9** missing (122); rows 39 to 41 moved from needs recording to covered with the designers (`docs/designers.md`). Before: 35 covered, 21 steered only, 11 refused, 55 missing. Row 119 and row 48 are mixed rows: the seat route covers the part
+Now: **43** covered, **34** steered only, **12** refused, **24** needs recording, **9** missing (122); row 91 moved from refused to steered only with the `peace_aims` route (#394); rows 39 to 41 moved from needs recording to covered with the designers (`docs/designers.md`). Before: 35 covered, 21 steered only, 11 refused, 55 missing. Row 119 and row 48 are mixed rows: the seat route covers the part
 the table names first (hubs, forts) and refuses the rest (railways); the class is the better route.
 
 | # | Screen | Action | Audit | Now | How |
@@ -220,7 +220,7 @@ the table names first (hubs, forts) and refuses the rest (railways); the class i
 | 72 | Navy | Create / merge / split task forces, assign ships | MISSING | NEEDS RECORDING | task forces: clicks not recorded |
 | 73 | Navy | Assign admiral to fleet | MISSING | NEEDS RECORDING | admiral assignment: clicks not recorded |
 | 74 | Navy | Convoy escort and raiding assignment | STEERED ONLY | STEERED ONLY | steer_navy raiding |
-| 75 | Air | Wing mission per region (superiority, CAS, bombing, interception...) | STEERED ONLY | STEERED ONLY | steer_air / set_region_order (set_air_mission is simulator-only) |
+| 75 | Air | Wing mission per region (superiority, CAS, bombing, interception...) | STEERED ONLY | STEERED ONLY | air_mission / set_region_order (set_air_mission is simulator-only) |
 | 76 | Air | Assign wings to air base / rebase / set range | MISSING | NEEDS RECORDING | wing rebasing: clicks not recorded |
 | 77 | Air | Build air bases | COVERED | COVERED | queue_construction air_base |
 | 78 | Air | Carrier wing composition, ace assignment | MISSING | NEEDS RECORDING | carrier wings, aces: clicks not recorded |
@@ -235,8 +235,8 @@ the table names first (hubs, forts) and refuses the rest (railways); the class i
 | 87 | Diplomacy | Declare war | STEERED ONLY | STEERED ONLY |  |
 | 88 | Diplomacy | Choose which wargoal (state, puppet, liberate, annex) and which state | MISSING | MISSING | invade / conquer directives pick the country, not the war goal or state |
 | 89 | Diplomacy | Call allies to war / answer calls | MISSING | MISSING | calling allies: no effect asks them |
-| 90 | Diplomacy | Offer or accept white peace / capitulation / surrender | REFUSED | REFUSED |  |
-| 91 | Diplomacy | Peace conference: claim states, split spoils, puppets, reparations | REFUSED | REFUSED |  |
+| 90 | Diplomacy | Offer or accept white peace / capitulation / surrender | REFUSED | REFUSED | white peace and a forced capitulation stay refused (`white_peace` skips the answer). Conditional Surrender: shown read-only (`surrender.py`: who could offer one now, in the game's words); the directives `offer_conditional_surrender` / `accept_surrender` / `refuse_surrender` are built but held behind `HOI4_SURRENDER_DIRECTIVES`, off, unproven (#394; `docs/peace-surrender-live-tests.md` A, B) |
+| 91 | Diplomacy | Peace conference: claim states, split spoils, puppets, reparations | REFUSED | STEERED ONLY | built since this audit: the `peace_aims` order compiles to flag-gated `common/peace_conference/ai_peace` desires, so the game's AI bids for the country as told (take, give, puppet, liberate, force government, leave, only; aims add up, `clear` drops them); navy, reparations, DMZ, resource rights and dismantling stay the AI's. Live proof pending (`docs/peace-surrender-live-tests.md` F, H). A conference opens only when a whole war ends: a capitulation is not one (#394) |
 | 92 | Diplomacy | Release a country | REFUSED | REFUSED |  |
 | 93 | Diplomacy | Annex / integrate a puppet, change autonomy, grant independence | REFUSED | REFUSED |  |
 | 94 | Diplomacy | Declare/accept border war, embargo, join economic zone | MISSING | MISSING | border war, embargo, economic zone: only where a decision does it |
@@ -330,7 +330,7 @@ for members are not readable) and 40.
   open window is read by Windows OCR and matched to the playset's events; the option is clicked where its text was read.
   Refused with nothing clicked when no window is open, it is not matched, the option is not shown to the country, or the
   game is not in front. Whole story and the live steps: `docs/events.md`.
-* **`steer_production`, `steer_intelligence`, `steer_research`, `steer_navy`, `steer_air`, `steer_spending`, `steer_market`, `steer_army`** (`steering.py`). One block per (kind, id, level) in
+* **`steer_production`, `steer_intelligence`, `steer_research`, `steer_navy`, `steer_spending`, `steer_market`, `steer_army`** (`steering.py`; the air region weight is `air_mission`'s, #412). One block per (kind, id, level) in
   `llm_bridge_steering.txt`, one per technology in `llm_bridge_research.txt`, one per strategic region or country in
   `llm_bridge_regions.txt` (the last two generated per playset by `hoi4-harness mod-probe`); the inbox sets the flag, replacing the
   level. The brief lists what stands ("AI steering standing: ..."). Values are the documented scales, a starting point.

@@ -28,7 +28,10 @@ def deficits(observed: ModObserved) -> list[tuple[str, float, dict[str, float]]]
     out = []
     for name, line in observed.equipment.items():
         if "army" in line and "need" in line and line["need"] > line["army"]:
-            out.append((name, line["need"] - line["army"], line))
+            gap = line["need"] - line["army"]
+            if gap <= line.get("stock", 0) or gap < 0.01 * line["need"]:
+                continue        # the stockpile covers it, or it is noise (short 1 of 3,000)
+            out.append((name, gap, line))
     return sorted(out, key=lambda t: (-t[1], t[0]))
 
 

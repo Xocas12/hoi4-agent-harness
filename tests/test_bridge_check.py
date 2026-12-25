@@ -10,14 +10,30 @@ GAME = Path(__file__).parent / "fixtures" / "playset" / "game"
 
 def test_on_actions_the_mod_hooks_are_found_in_the_install():
     report = check_tokens(GAME)
-    assert report.on_actions_found == [
-        "on_annex", "on_capitulation", "on_daily", "on_declare_war", "on_join_faction",
+    # Track 9b's spy and dlc on_actions files (llm_bridge_spy_on_actions.txt,
+    # llm_bridge_dlc_on_actions.txt) add their hooks to the list.
+    track_9b = ["on_activated_active_decryption_bonuses", "on_assume_faction_leadership",
+                "on_coup_succeeded", "on_exile_government_reinstated", "on_fully_decrypted_cipher",
+                "on_government_exiled", "on_leave_faction",
+                "on_operation_completed", "on_operative_death",
+                "on_operative_detected_during_operation", "on_operative_on_mission_spotted",
+                "on_send_volunteers", "on_subject_autonomy_level_change"]
+    assert report.on_actions_found == sorted([
+        "on_annex", "on_capitulation", "on_civil_war_end", "on_daily", "on_declare_war", "on_join_faction",
         "on_justifying_wargoal_pulse", "on_naval_invasion", "on_nuke_drop", "on_operative_captured",
         "on_paradrop", "on_peaceconference_ended", "on_peaceconference_started", "on_puppet",
-        "on_ruling_party_change", "on_startup", "on_state_control_changed",
-        "on_war_relation_added",
-        "on_weekly"]
+        "on_release_as_free", "on_release_as_puppet", "on_ruling_party_change", "on_startup",
+        "on_state_control_changed", "on_war_relation_added",
+        "on_weekly", *track_9b,
+        # the world diplomacy watch (llm_bridge_world_on_actions.txt)
+        "on_create_faction", "on_faction_formed", "on_offer_join_faction",
+        # the conference hook of #394
+        "on_before_peace_conference_start"])
     assert report.on_actions_missing == []
+    # Listed in common/on_actions/_documentation.md though no vanilla file defines it: accepted,
+    # and reported apart.
+    assert report.on_actions_documented == ["on_recall_volunteers"]
+    assert "documented only" in report.render() and "on_recall_volunteers" in report.render()
     assert report.ok
 
 

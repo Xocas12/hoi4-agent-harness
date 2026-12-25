@@ -1,0 +1,173 @@
+"""What the industry screens take from the game's files: buildings, state categories, building-slot
+modifiers, names. Shared by production.py and mio.py; each is read once per playset index.
+
+* ``common/buildings``: each building's ``level_cap`` (``state_max``, ``province_max`` which makes
+  it a province building, ``shares_slots``) and ``base_cost``;
+* ``common/state_category``: ``local_building_slots`` of each category;
+* ``common/technologies`` and ``common/ideas``: ``global_building_slots_factor`` (the industry
+  technologies give +20% each in 1.20);
+* ``localisation/english``: names, with one level of ``$key$`` references resolved
+  (``SOV_morozov_design_bureau_organization: "$morozov_design_bureau$"``).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from .event_steer import _Doc
+from .spirits import _children
+
+_SLOT_FACTOR = re.compile(r"\bglobal_building_slots_factor\s*=\s*(-?[\d.]+)")
+_REF = re.compile(r"\$([A-Za-z0-9_.]+)\$")
+
+
+@dataclass(frozen=True)
+class Building:
+    id: str
+    provincial: bool
+    shares_slots: bool
+    state_max: int | None
+    province_max: int | None
+    base_cost: float
+
+
+def _cached(index, name: str, build):
+    hit = getattr(index, name, None)
+    if hit is not None:
+        return hit
+    value = build()
+    try:
+        setattr(index, name, value)
+    except AttributeError:
+        pass
+    return value
+
+
+def _texts(index, folder: str) -> list[tuple[Path, str]]:
+    playset = getattr(index, "playset", None)
+    if playset is None:
+        return []
+    out = []
+    for path in playset.layered(folder):
+        try:
+            out.append((path, path.read_text(encoding="utf-8-sig", errors="replace")))
+        except OSError:
+            continue
+    return out
+
+
+def buildings(index) -> dict[str, Building]:
+    def build() -> dict[str, Building]:
+        found: dict[str, Building] = {}
+        for _path, text in _texts(index, "common/buildings"):
+            doc = _Doc(text, strict=False)
+            for a, b in doc.blocks(0, len(text), "buildings"):
+                for ident, x, y in _children(doc, a, b):
+                    caps = doc.blocks(x + 1, y, "level_cap")
+                    cap = caps[0] if caps else (x, x)
+                    state_max = doc.value(cap[0] + 1, cap[1], "state_max") if caps else None
+                    prov_max = doc.value(cap[0] + 1, cap[1], "province_max") if caps else None
+                    shares = (doc.value(cap[0] + 1, cap[1], "shares_slots") == "yes") if caps else False
+                    cost = doc.value(x + 1, y, "base_cost")
+                    found[ident] = Building(
+                        ident, prov_max is not None, shares,
+                        int(float(state_max)) if state_max else None,
+                        int(float(prov_max)) if prov_max else None,
+                        float(cost) if cost and cost.replace(".", "", 1).isdigit() else 0.0)
+        return found
+    return _cached(index, "_llmb_buildings", build)
+
+
+def categories(index) -> dict[str, int]:
+    def build() -> dict[str, int]:
+        found: dict[str, int] = {}
+        for _path, text in _texts(index, "common/state_category"):
+            doc = _Doc(text, strict=False)
+            for a, b in doc.blocks(0, len(text), "state_categories"):
+                for ident, x, y in _children(doc, a, b):
+                    slots = doc.value(x + 1, y, "local_building_slots")
+                    if slots is not None:
+                        found[ident] = int(float(slots))
+        return found
+    return _cached(index, "_llmb_state_categories", build)
+
+
+def tech_slot_factors(index) -> dict[str, float]:
+    def build() -> dict[str, float]:
+        found: dict[str, float] = {}
+        for _path, text in _texts(index, "common/technologies"):
+            if "global_building_slots_factor" not in text:
+                continue
+            doc = _Doc(text, strict=False)
+            for a, b in doc.blocks(0, len(text), "technologies"):
+                for ident, x, y in _children(doc, a, b):
+                    value = doc.value(x + 1, y, "global_building_slots_factor")
+                    if value is not None:
+                        found[ident] = float(value)
+        return found
+    return _cached(index, "_llmb_tech_slot_factors", build)
+
+
+def slot_factor(index, technologies, idea_effects: dict[str, str] | None = None) -> float:
+    """``global_building_slots_factor`` from the researched technologies and the held ideas
+    (``idea id -> effects text``, as spirits.Spirits gives them)."""
+    techs = tech_slot_factors(index)
+    total = sum(techs.get(t, 0.0) for t in technologies)
+    for effects in (idea_effects or {}).values():
+        total += sum(float(v) for v in _SLOT_FACTOR.findall(effects or ""))
+    return total
+
+
+def shared_slots(category_slots: int, factor: float, extra: int) -> int:
+    """A state's shared building slots: the category's, times the slot factor, plus the state's
+    extra ones. The game's rounding is not documented; this rounds down."""
+    return int(math.floor(category_slots * (1.0 + factor) + 1e-9)) + extra
+
+
+def names(index, keys) -> dict[str, str]:
+    """English names for ``keys`` (a key without one is left out)."""
+    cache: dict[str, str] = _cached(index, "_llmb_loc", dict)
+    wanted = {k for k in keys if k and k not in cache}
+    if wanted and getattr(index, "playset", None) is not None:
+        from .pathchoice import _localisation
+
+        found = _localisation(index, wanted)
+        refs = {m for v in found.values() for m in _REF.findall(v)} - set(cache) - set(found)
+        if refs:
+            found.update(_localisation(index, refs))
+        for key in wanted:
+            value = found.get(key, "")
+            value = _REF.sub(lambda m: found.get(m.group(1), cache.get(m.group(1), m.group(1))), value)
+            cache[key] = _clean(value)
+    return {k: cache[k] for k in keys if cache.get(k)}
+
+
+def _clean(text: str) -> str:
+    text = re.sub(r"§.", "", text.replace("§!", ""))
+    return " ".join(text.replace("\\n", " ").split())
+
+
+def source_files(index, folder: str) -> dict[str, Path]:
+    """``relative path -> file`` the game loads under ``folder``, walked WITHOUT the bridge mod:
+    the bridge holds our own patched copies, and reading those as the originals would patch a
+    patch (event_steer.files has the same rule)."""
+    playset = index.playset
+    if hasattr(playset, "game_dir") and hasattr(playset, "mods"):
+        from .identifiers import _is_bridge, _walk
+
+        found: dict[str, Path] = {}
+        layers = [(playset.game_dir, [])] + [(m.path, m.replace_paths) for m in playset.mods
+                                             if not _is_bridge(m)]
+        for root, replace in layers:
+            if any(folder == r or folder.startswith(r + "/") for r in replace):
+                found.clear()
+            for key, path in _walk(root, folder, "*.txt"):
+                found[key] = path
+        return {k: found[k] for k in sorted(found)}
+    out = {}
+    for path in playset.layered(folder):
+        out[f"{folder}/{path.name}"] = path
+    return out
