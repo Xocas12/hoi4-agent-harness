@@ -675,6 +675,14 @@ class Responder:
             from . import watch as watch_mod
 
             self.watch = watch_mod.WatchList(self.run_dir, resolve=self.live_sight.resolve)
+        #: The production ledger (#570): each production order, whether the lines took it, stock
+        #: and fill by month; views/production.md and the model's own production_watch alerts.
+        from . import prod_ledger
+
+        self.production = prod_ledger.Ledger(
+            self.tag, self.run_dir, tree_dir=self.tree_dir, log=self._log,
+            save_fn=lambda: prod_ledger.newest_save(self.sight, self._date()))
+        self.production.launch(self.plan)
         #: The front intents (#530): the model's hold / attack / pull back / reserve / move, kept
         #: in <run_dir>/front_intents.json. ``front_command`` is the command route of the
         #: ``fronts`` kind (micro/tactical.command_route); without it the intents steer the
@@ -712,6 +720,7 @@ class Responder:
                                         channel_on=live, rule_check=check,
                                         review_fn=self._review_tool, watch=self.watch)
         self.chat_host.controls_fn = self.plan_host.controls_fn = self._controls     # #516
+        self.plan_host.production_fn = self.production.tool                         # #570
         if self.clock_tool is not None:                                              # #481
             self.chat_host.clock_fn = self.plan_host.clock_fn = self.clock_tool.call
         self.plan_host.fronts = self.fronts
@@ -3406,6 +3415,9 @@ class Responder:
             out += dlc_page.detect_lines(lines, self.tag)
         except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
             self._log(f"responder {self.tag}: line detectors: {exc}")
+        ledger = getattr(self, "production", None)
+        if ledger is not None:
+            out += ledger.tick(lines)                   # never raises (#570)
         from . import say_rules
 
         interest = self.interest()

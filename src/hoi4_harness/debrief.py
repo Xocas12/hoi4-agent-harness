@@ -409,11 +409,18 @@ def run(run_dir: Path, *, factory=None, model: str = "sonnet", cap_s: float = CA
         status, text = results.get(tag, ("error", "no answer"))
         if status != "ok":
             out(f"No debrief from {tag}: {text}")
-    if not written:
+    # The production ledger's own section (#570): numbers from the game, not the model's voice,
+    # so it is written even when no country's call answered.
+    from .prod_ledger import section_for
+
+    sections = [s for s in (section_for(run_dir, tag) for tag in session_tags(run_dir)) if s]
+    if not written and not sections:
         return None
-    body = ["# Debrief" + (f": {person} vs " if person else ": ") + ", ".join(t for t, _ in written), ""]
+    body = ["# Debrief" + (f": {person} vs " if person else ": ")
+            + ", ".join(t for t, _ in written or [(n["tag"], "") for n in notes]), ""]
     for tag, text in written:
         body += [f"## {tag}", "", text, ""]
+    body += sections
     path = run_dir / "debrief.md"
     path.write_text("\n".join(body), encoding="utf-8")
     out("")

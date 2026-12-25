@@ -1452,6 +1452,27 @@ def cmd_debrief(args: argparse.Namespace) -> int:
     return 0 if path else 1
 
 
+def cmd_production_ledger(args: argparse.Namespace) -> int:
+    """``production-ledger``: the production ledger of a session after the fact (#570): what each
+    production order did, from the session's rows, its game.log and any saves."""
+    from . import prod_ledger
+
+    run = Path(args.run)
+    folder = run / args.tag.lower() if (run / args.tag.lower()).is_dir() else run
+    if not (folder / "deliver.jsonl").exists() and not args.log:
+        print(f"production-ledger: no deliver.jsonl in {folder} and no --log", file=sys.stderr)
+        return 1
+    led = prod_ledger.build(folder, args.tag, Path(args.log) if args.log else None,
+                            [Path(p) for p in args.save or []])
+    text = led.page() + "\n" + led.section()
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+        print(f"production ledger written to {args.out}")
+    else:
+        print(text)
+    return 0
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     """``setup``: the window for who plays which country, with which model (docs/setup.md)."""
     from .setup_gui import run
@@ -3218,6 +3239,16 @@ def build_parser() -> argparse.ArgumentParser:
     debrief_p.add_argument("--model", default="sonnet", help="the plan model (sonnet)")
     debrief_p.add_argument("--cap", type=float, default=90.0, help="seconds to wait at most (90)")
     debrief_p.set_defaults(func=cmd_debrief)
+
+    ledger_p = sub.add_parser(
+        "production-ledger", help="after a game: each production order, whether the lines took it, "
+                                  "and the stock and fill month by month (#570)")
+    ledger_p.add_argument("--run", required=True, help="the session folder or the country's folder in it")
+    ledger_p.add_argument("--tag", required=True, help="the LLM's country, e.g. GER")
+    ledger_p.add_argument("--log", help="the session's game.log (the equip, res and ack lines)")
+    ledger_p.add_argument("--save", action="append", help="a text save of the session (repeat)")
+    ledger_p.add_argument("--out", help="write the page and the debrief section here")
+    ledger_p.set_defaults(func=cmd_production_ledger)
 
     baked = sub.add_parser(
         "baked", help="an LLM country with no console: its plan is compiled into the mod before the "
