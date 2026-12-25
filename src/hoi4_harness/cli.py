@@ -984,6 +984,9 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
         clear_queue(run_dir)
         LiveRules.reset_at_install(run_dir, plan, tag)
+        from .focus_steer import reset_at_install as reset_focus_steer
+
+        reset_focus_steer(run_dir, tag)      # the save may not hold the last live focus path
         pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
         link = LiveLink(tag, pid_files=pid_files, save_dir=user / "save games", game_log=game_log,
                         mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=say).start()

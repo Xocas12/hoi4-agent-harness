@@ -863,7 +863,10 @@ def _gated(item) -> bool:
     held = _GATED.get(key)
     if held is None:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
-        held = frozenset(int(r) for r in re.findall(r"check_variable = \{ llmb_w_event_(\d+) = 1 \}", text))
+        # Only our composed copy: steer_patch's own event copy has the gates but not the clears
+        # (live_patch), so an answer there would never be spent.
+        held = frozenset(int(r) for r in re.findall(r"check_variable = \{ llmb_w_event_(\d+) = 1 \}", text)
+                         ) if text.startswith(HEADER) else frozenset()
         if len(_GATED) > 256:
             _GATED.clear()
         _GATED[key] = held

@@ -43,6 +43,8 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
                 "answer_events": ["Live", "steer_patch.want"]}
     # #440 (wave 2d): peace_aims is live through peace.aims
     expected["peace_aims"] = ["Live", "peace.aims"]
+    # parity 2b (#439): the focus path goes live as steer_patch wants (focus_steer.deliver_live)
+    expected["set_focus_path"] = ["Live", "steer_patch.want"]
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

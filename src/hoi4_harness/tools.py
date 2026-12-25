@@ -94,8 +94,13 @@ SCHEMA_OVERRIDES: dict[str, dict] = {
 FOCUS_SCHEMA = {
     "type": "object",
     "properties": {"focuses": {"type": "array", "items": {"type": "string"}, "minItems": 1,
-                               "description": "Focus ids, in the order you want them."}},
-    "required": ["focuses"], "additionalProperties": False}
+                               "description": "Focus ids, in the order you want them."},
+                   "goal": {"type": "string",
+                            "description": "A focus id to work towards: its prerequisites are "
+                                           "taken first (after any focuses named)."},
+                   "avoid": {"type": "array", "items": {"type": "string"},
+                             "description": "Focus ids the AI must not take (live only)."}},
+    "minProperties": 1, "additionalProperties": False}
 EVENT_SCHEMA = {
     "type": "object",
     "properties": {"events": {"type": "object", "minProperties": 1,
@@ -103,9 +108,10 @@ EVENT_SCHEMA = {
                               "description": "{event id: option number from 1, or the option's "
                                              "name}"}},
     "required": ["events"], "additionalProperties": False}
-FOCUS_DESCRIPTION = ("The national focuses you want, in the order you want them; the game's AI then "
-                     "takes these over any other it could take (a later set_focus_path replaces the "
-                     "path).")
+FOCUS_DESCRIPTION = ("The national focuses you want, in the order you want them, or a goal focus to "
+                     "work towards; the game's AI then takes these over any other it could take, "
+                     "and (live) never one in avoid; a later set_focus_path replaces the path. It still "
+                     "takes only a focus whose prerequisites and conditions hold.")
 EVENT_DESCRIPTION = ("How you answer event windows: the option you pick in each (a number from 1, or "
                      "the option's name; 0 or \"ai\" withdraws your live answer), for "
                      "country and news events open in your window or expected (the alerts list both, "

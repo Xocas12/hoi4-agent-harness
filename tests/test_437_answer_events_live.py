@@ -254,6 +254,9 @@ def test_437_no_live_answer_without_the_gates_in_the_mod(live, monkeypatch):
     live.copy.write_text(E.header(["GER"]) + E.patch(EVENTS, {})[0], encoding="utf-8")
     with pytest.raises(E.LiveRefused, match="has no gate"):
         E.live_orders(order({"t.1": 1}), live.index, "GER")
+    live.copy.write_text(sp.with_header(sp.patch_text("event", EVENTS, None)[0]), encoding="utf-8")
+    with pytest.raises(E.LiveRefused, match="has no gate"):       # steer_patch's copy: no clears
+        E.live_orders(order({"t.1": 1}), live.index, "GER")
     monkeypatch.setattr(sp, "_BOUND", {})
     with pytest.raises(E.LiveRefused, match="not installed"):
         E.live_orders(order({"t.1": 1}), live.index, "GER")
