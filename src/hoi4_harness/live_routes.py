@@ -48,7 +48,6 @@ HIDDEN: dict[str, Hidden] = {
     "design_equipment": Hidden(_LIST_ARGS),
     "edit_template": Hidden(_LIST_ARGS),
     "design_division_template": Hidden(_LIST_ARGS),
-    "answer_events": Hidden(f"its per-plan event files are read at launch ({_AT_LAUNCH})"),
     "naval_blockade": Hidden("its blocks are written per plan (a country times a sea region), "
                              f"and {_AT_LAUNCH}"),
     "construction_level_target": Hidden("one target per building and place is too many "

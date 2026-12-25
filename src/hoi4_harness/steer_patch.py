@@ -771,7 +771,7 @@ def _live_ops():
 
     return [LiveOp("want", (Arg("kind", VALUE_TABLE, len(KINDS)), Arg("row", VALUE_TABLE, ROW_LIMIT),
                             Arg("step", VALUE_TABLE, len(STEPS) - 1)),
-                   want_body, routes=("set_focus_path",))]
+                   want_body, routes=("set_focus_path", "answer_events"))]
 
 
 LIVE_OPS = _live_ops()

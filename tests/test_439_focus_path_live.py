@@ -191,7 +191,7 @@ def test_439_route_table_lists_set_focus_path_live_on_the_want_op():
     assert live_routes.route("set_focus_path") == live_routes.Live(sp.OP_NAME)
     assert "set_focus_path" not in live_routes.HIDDEN
     op = next(o for o in sp.LIVE_OPS)
-    assert mb_ops.route_kinds(op) == ("set_focus_path",)
+    assert "set_focus_path" in mb_ops.route_kinds(op)          # 2c appends answer_events
 
 
 # --- clause 3: plan-time behaviour ----------------------------------------------------------------
