@@ -156,7 +156,9 @@ def test_416_the_generated_ops_are_documented_script(ger):
                              also_defined=mod_docs.playset_defined(INSTALL))
     assert checker.missing == [], checker.missing[:5]
     for word in ("activate_advisor", "deactivate_advisor", "set_sub_doctrine",
-                 "set_grand_doctrine", "has_doctrine", "army_experience", "set_occupation_law",
+                 # the default law: where_available since rehearsal 8 (#416)
+                 "set_grand_doctrine", "has_doctrine", "army_experience",
+                 "set_occupation_law_where_available",
                  "has_idea", "has_army_experience"):
         assert word in checker.used, word
     # count_triggers is a container to the checker (its body is walked, not looked up)
