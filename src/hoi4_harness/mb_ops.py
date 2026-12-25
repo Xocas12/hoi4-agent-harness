@@ -1501,12 +1501,26 @@ def order_to_op(order: dict, op_table_: dict[str, dict] | None = None) -> tuple[
     return op, ({k: v for k, v in args.items() if k in names} if names else args)
 
 
-def normalise_order(order: dict, index) -> dict:
+class TablesIndex:
+    """The installed number tables standing in for the playset index where a caller has none
+    (``python -m hoi4_harness.memchannel order`` starts a Session without one): the state ids and
+    the tags ``peace.live_args`` checks an order against. The tags are the whole playset's, sorted,
+    as the install numbered them (``Tables.from_index``), which is the order ``peace.tag_numbers``
+    gives the installed desires: a country's number is the same either way."""
+
+    def __init__(self, tables: Tables):
+        self.tags = set(tables.tags)
+        self.states = {str(s): None for s in tables.states}
+
+
+def normalise_order(order: dict, index, tables: Tables | None = None) -> dict:
     """``order`` with the names a model writes resolved to the ids the live tables hold: a state
     name to its id (the console's resolver, identifiers.resolve_state), a strategic region name
     to its id, a tag in upper case, an equipment id to its family (production_target) or its
     steer category (``infantry``, ``infantry_equipment_1`` -> ``infantry``). Unchanged where
-    nothing fits; the encode then names what is wrong."""
+    nothing fits; the encode then names what is wrong. ``tables``: the installed tables, which
+    stand in for ``index`` where it is None (a peace_aims order is turned into the op's cells
+    either way: without, the post failed with "missing argument 'head'", rehearsal 8)."""
     from . import steering
 
     name = str((order or {}).get("name"))
@@ -1515,10 +1529,11 @@ def normalise_order(order: dict, index) -> dict:
         from .surface_ops import normalise_args
 
         args = normalise_args(name, args)       # decision_id / gui + button -> item (#428)
-    if name == "peace_aims" and index is not None:
+    if name == "peace_aims":
         from .peace import live_args
 
-        args = live_args(args, index)       # the whole order in the op's eight cells (wave 2d)
+        source = index if index is not None else TablesIndex(tables) if tables is not None else None
+        args = live_args(args, source)      # the whole order in the op's eight cells (wave 2d)
     if index is not None:
         if "state" in args and not str(args["state"]).strip().isdigit():
             resolve = getattr(index, "resolve_state", None)

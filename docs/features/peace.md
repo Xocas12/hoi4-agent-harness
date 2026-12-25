@@ -141,6 +141,9 @@ unit) are read.
     newest (setting one clears the other two; one order naming a country under two keys is refused).
   - On the country itself, `llmb_pa_<TAG>_only` = 1 while `only` is on.
   - Unset, every desire is off and the AI bids as the game's own rules say.
+  - A save writes these names in lower case (`llmb_pa_ger`, `llmb_pa_ger_puppet`), as it does every
+    variable name; `peace.saved_aims(text, tag)` reads them back. A search for `llmb_pa_GER` finds
+    nothing even when the aims are set (rehearsal 8, #440).
 - **Live.** The route table lists `peace_aims` as Live through the op `peace.aims`. One post
   carries a whole order: a0 (`head`) is the switches (1 clear first, 2 only on, 4 only off), a1-a7
   one aim each as `kind * 100000 + id` (1 take, 2 leave, 3 give, 4 drop a state; 5 the country
