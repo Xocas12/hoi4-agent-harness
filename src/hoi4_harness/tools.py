@@ -1103,8 +1103,8 @@ def cannot_do_text() -> str:
 
 
 def _domain_cannot_do() -> list[str]:
-    """The levers each domain module says no effect reaches (fronts: Track 8; navy and air:
-    Track 9a), so the model reads one file for everything it cannot order."""
+    """The levers each domain module says no effect reaches (fronts: Track 8) and the roadmap's
+    "Not possible faithfully" rows, so the model reads one file for everything it cannot order."""
     out: list[str] = []
     try:
         from . import front_orders
@@ -1112,13 +1112,39 @@ def _domain_cannot_do() -> list[str]:
         out += [front_orders.cannot_do_text(), ""]
     except Exception:          # noqa: BLE001 - a broken domain module must not hide the rest
         pass
-    out += ["## Navy and air", "",
-            "- A single air wing's mission or base: no effect sets it, and the game's AI re-plans "
-            "air every 4 days. Order the region's air_mission instead; the AI then picks the "
-            "wings.",
-            "- Creating, splitting or merging task forces, refit and repair: not reachable by "
-            "script. Steer naval missions and priorities with the navy orders.", ""]
+    out += ["## Not possible faithfully", ""]
+    out += [f"- {action}: {why}" for action, why in NOT_FAITHFUL]
+    out.append("")
     return out
+
+
+#: docs/roadmap.md "Not possible faithfully", one row each with its reason and the substitute
+#: where there is one (#465). The test reads the roadmap table, so a new row there fails it until
+#: it is added here. Steerable kinds (diplo_live.STEER_ACTIONS) do not belong on this list.
+NOT_FAITHFUL: tuple[tuple[str, str], ...] = (
+    ("Game speed", "a UI or console control; the console is ruled out, and when a person plays, "
+                   "the clock is theirs."),
+    ("Move or order one division or army; create armies; paradrop targets; exercises",
+     "no effect orders a unit except cheats; the game's AI draws the fronts. Steer it with "
+     "set_front_order and steer_army."),
+    ("Garrison templates", "a UI-only command; no effect sets one."),
+    ("Edit, reorder or cancel production lines and queued construction",
+     "no effect does it; the game's AI does. Set production_target and construction_target "
+     "instead."),
+    ("XP research boosts", "no script route."),
+    ("Preferred tactic", "no script route."),
+    ("Joint research facility", "no script route."),
+    ("Refit, repair, shore bombardment; creating or merging task forces",
+     "not reachable by script. Steer naval missions and priorities with the navy orders."),
+    ("One air wing's mission or base", "no effect sets it, and the game's AI re-plans air every 4 "
+     "days. Order the region's air_mission instead."),
+    ("MIO assignment to a line or research", "no effect does it."),
+    ("Requesting lend-lease", "the engine's request action has no script route. Sending it is "
+     "set_ai_directive lend_lease."),
+    ("Declaring war without a justified goal", "a player needs the goal first: diplomacy_act "
+     "action=justify_war_goal, then a directive."),
+    ("Reading stability's breakdown", "no variable or trigger in 1.20 gives it."),
+)
 
 
 def orders_text(tag: str, live: bool = False) -> str:
