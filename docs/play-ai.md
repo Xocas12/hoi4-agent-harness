@@ -101,6 +101,9 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   with no value one built for your game under the sessions folder; that needs clang). The
   environment variable `HOI4_COMMAND_DLL` (a path, or `build`) does the same. With neither,
   nothing here happens.
+- `--command-route production` also has the LLM's production answers edit the country's
+  production lines through that DLL, beside the mod's minimum ([llm-decisions.md](llm-decisions.md)).
+  It does not depend on who owns the clock.
 - `--clock harness` says nobody is at the clock although `--me` names a country. It is the
   default with `--no-person`. If you watch a `--no-person` game and want the speed buttons to
   yourself, say `--clock player` (or set `HOI4_CLOCK_OWNER=player`): then nothing is held and the

@@ -126,9 +126,9 @@
           "kind": "imm"
         }
       ],
-      "effect": "moves a production line in the list (the AI passes 0)",
-      "status": "static",
-      "evidence": "ctor: qword [rdx+8] -> +0x28, r8d -> +0x30. Rig: ENG line {56,12} -> 0 posted (guard=0), line 999999 refused (guard=1); the save shows priority 0 but ENG's line 11 above it also left the list, so the effect is not separated from that"
+      "effect": "moves a production line to that place in the list (0 is the top); the lines between shift by one",
+      "status": "confirmed",
+      "evidence": "ctor: qword [rdx+8] -> +0x28, r8d -> +0x30. Rig 2026-12-25 pid 38748, HAI with three lines (6103 artillery, 6094 infantry_0, 6102 infantry_1 at priority 0, 1, 2), each step read from a save written while paused (CAutosave): {56,6102} -> 0 gave 6102, 6103, 6094; then {56,6103} -> 2 gave 6102, 6094, 6103. Nothing else on the lines changed (factories, equipment, amount). Engine refused (guard=1): priority -1, line 999999"
     },
     "CSelectEventOptionCommand": {
       "ctor_rva": "0x15dcec0",
@@ -637,6 +637,99 @@
       "effect": "marches several divisions along one path",
       "status": "static",
       "evidence": "ctor 0x13fee00: the path array copied to +0x28, the units' handles to +0x40 (0x11d1dd0), r9d -> +0x58 (3 at the site 0x2c376c; the factory's default is 1). Not posted"
+    },
+    "CAddProductionLineCommand": {
+      "ctor_rva": "0x11d37d0",
+      "size": 64,
+      "args": [
+        {
+          "name": "country",
+          "kind": "blob",
+          "struct": "<I4x",
+          "fields": [
+            "country"
+          ],
+          "note": "a pointer to the country's tag index: its 1-based place in common/country_tags (GER 1, HAI 74 in vanilla 1.20.2.1)"
+        },
+        {
+          "name": "equipment",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "design_type",
+            "design_id"
+          ],
+          "note": "an equipment design: 8 bytes, then its {type, id} (type 70 in 1.20.2.1; the save's equipment_variant_index={ id type })"
+        },
+        {
+          "name": "mio",
+          "kind": "imm",
+          "default": 0,
+          "note": "a pointer to a military industrial organisation's id, or 0 for none"
+        },
+        {
+          "name": "at_top",
+          "kind": "imm",
+          "default": 0,
+          "note": "1 puts the line first (stored at +0x3c)"
+        }
+      ],
+      "effect": "opens a military production line for a design with one factory asked for",
+      "status": "confirmed",
+      "evidence": "rig 2026-12-25 pid 38748 (session1-llmb_cmd.log, ctor=0x11d37d0): HAI (74) design {70,222} infantry_equipment_0 posted (guard=0) and line 6094 is in the next save; {70,4862} gave line 6102 last in the list, {70,5285} with at_top=1 gave line 6103 at priority 0. For GER (1), an AI country, design {70,3} gave line 6104, which GER's AI had removed two game days later. Engine refused (guard=1): country 0, the design as id-first, design 999999. Country 73 with HAI's design was taken (guard=0): the check does not tie the design to the country"
+    },
+    "CAddProductionLineFactoriesCommand": {
+      "ctor_rva": "0x11d3940",
+      "size": 56,
+      "args": [
+        {
+          "name": "line",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "line_type",
+            "line_id"
+          ],
+          "note": "a production line: 8 bytes, then its {type, id} (type 56 for military lines in 1.20.2.1)"
+        },
+        {
+          "name": "delta",
+          "kind": "imm",
+          "note": "factories to add (negative takes them off); stored at +0x30"
+        }
+      ],
+      "effect": "changes the factories a production line asks for by delta",
+      "status": "confirmed",
+      "evidence": "rig 2026-12-25 pid 38748 (ctor=0x11d3940): HAI line {56,6102} +2 posted (guard=0), the next save has requested_factories 1 -> 3 (2 active). GER line {56,4} +3: requested 6 -> 9, and GER's AI had it at 8 two game days later. Engine refused (guard=1): -9 and +200 on the same line"
+    },
+    "CSetProductionLineCommand": {
+      "ctor_rva": "0x11d7ab0",
+      "size": 56,
+      "args": [
+        {
+          "name": "line",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "line_type",
+            "line_id"
+          ],
+          "note": "a production line: 8 bytes, then its {type, id} (type 56 for military lines in 1.20.2.1)"
+        },
+        {
+          "name": "equipment",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "design_type",
+            "design_id"
+          ],
+          "note": "an equipment design: 8 bytes, then its {type, id} (type 70 in 1.20.2.1; the save's equipment_variant_index={ id type })"
+        }
+      ],
+      "effect": "changes what a production line builds to another design (the equipment blob is copied to +0x30)",
+      "status": "confirmed",
+      "evidence": "rig 2026-12-25 pid 38748 (ctor=0x11d7ab0): HAI line {56,6094} infantry_equipment_0 -> design {70,4862} posted (guard=0), the next save shows the line on infantry_equipment_1 with its id, priority and factories kept. Engine refused (guard=1): design 999999"
     }
   }
 }

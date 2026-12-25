@@ -141,10 +141,10 @@ prototype option.
 
 - `mod` (built, the default): the mailbox ops and patched weights described above. It needs
   nothing injected, so it is also the route on Linux and macOS.
-- `command` (not built): the command DLL (#479, [llm-control-design.md](llm-control-design.md))
+- `command`: the command DLL (#479, [llm-control-design.md](llm-control-design.md))
   posting the command object the UI posts for the same choice, at the engine's own cost and checks.
-  That would make all five kinds exact. The classes, from the 1.20.2.1 command map
-  (`scripts/hoi4_command_map.py`; `posted_by` in brackets):
+  Built for production (below); the other four kinds stay on the mod route. The classes, from
+  the 1.20.2.1 command map (`scripts/hoi4_command_map.py`; `posted_by` in brackets):
 
 | Kind | Classes |
 |---|---|
@@ -153,6 +153,36 @@ prototype option.
 | diplomacy | `CIncomingDiplomaticActionActingCommand` [ai], `CDiplomaticActionCommand` [ai, session] |
 | production | `CSetProductionLineCommand` [ai, session], `CAddProductionLineCommand` [session], `CAddProductionLineFactoriesCommand` [session], `CRemoveProductionLineCommand` [session], `CChangeProductionLinePriorityCommand` [ai, session], `CSetProductionLinePriorityCommand` [ai] |
 | prototypes | `CPrototypeRewardOptionCommand` [session] |
+
+### Production through the command route (#502)
+
+`play-ai --command-dll [PATH] --command-route production` (Windows, game 1.20.2.1). A
+`production_target` then does two things: the mod's order as before (the AI is told to keep at
+least N factories on the family), and the edit itself on the country's military lines
+(`prodcmd.ProductionRoute`):
+
+- the family's lines ask for more: `CAddProductionLineFactoriesCommand` on its first line;
+- for fewer: factories come off its last lines, and a line left with none is closed
+  (`CRemoveProductionLineCommand`); a dropped family has all its lines closed;
+- the family has no line: `CAddProductionLineCommand` for the country's newest own design of it,
+  then the factories on the new line.
+
+What the lines are is read from a save the route asks the game for (`CAutosave`; it writes while
+paused too), so each production answer costs one autosave, two when a line is opened. Each command
+passes the game's own check before it is posted; a refusal (more factories than the country
+has, a design it cannot build) comes back as the order's result with `guard` set, and the mod's
+minimum still stands.
+
+The AI still runs the country's production: in the rig it took a direct edit back within two
+game days when no minimum stood behind it. That is why both are sent.
+
+It stays on the mod route alone, and says why in the order's text, when the DLL is not in the
+game, a layout is not confirmed for the game build (`data/cmd_layouts.json`), the playset has
+country tags of its own (a new line names the country by its place in `common/country_tags`), the
+save cannot be read, or the target is a ship or convoys (dockyard lines are not proven).
+`CSetProductionLineCommand` (a line switched to another design) and
+`CChangeProductionLinePriorityCommand` (a line moved in the list) are proven and recorded; no
+order uses them yet.
 
 "none" means the map found no post site for the class; the AI picks a focus without posting a
 command, so the focus class is the UI's, posted for an AI country. The event and prototype classes

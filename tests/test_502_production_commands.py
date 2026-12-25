@@ -1,0 +1,365 @@
+"""#502: the production command route. A production_target becomes edits of the country's own
+production lines, posted through the command DLL, with the mod's minimum set as well.
+
+The game here is a fake that reads each recipe as the DLL would (by constructor and blob), keeps
+lines, refuses what the engine refused in the rig, and writes a text save when asked to.
+"""
+
+import os
+import struct
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from hoi4_harness import cmdchannel, decisions, prodcmd
+from hoi4_harness import industry_save as save
+from hoi4_harness.baked import Delivered
+
+LAY = cmdchannel.load_layouts()
+RVA = {int(LAY["commands"][n].get("ctor_rva") or LAY["commands"][n]["factory_rva"], 16): n
+       for n in (*prodcmd.NEEDED, "CSetProductionLineCommand", "CChangeProductionLinePriorityCommand")}
+HAI = 74
+#: design id -> (equipment, creator)
+DESIGNS = {222: ("infantry_equipment_0", "HAI"), 4862: ("infantry_equipment_1", "HAI"),
+           5285: ("artillery_equipment_1", "HAI"), 3: ("infantry_equipment_2", "GER"),
+           900: ("ship_hull_light_1", "HAI")}
+
+
+class Index:
+    """The playset's equipment files: family of an equipment, types of a family."""
+
+    def equipment_archetype(self, ident):
+        for family in ("infantry_equipment", "artillery_equipment", "ship_hull_light"):
+            if ident == family or ident.startswith(family + "_"):
+                return family
+        return None
+
+    def equipment_archetype_types(self, family):
+        return ("screen_ship",) if family.startswith("ship_hull") else ("infantry",)
+
+
+class Game:
+    """A country's military lines, edited by the commands the route posts."""
+
+    def __init__(self, folder: Path, lines=(), factories: int = 10, attached: bool = True):
+        self.autosave = folder / "autosave.hoi4"
+        self.lines = [dict(row) for row in lines]      # id, design, factories
+        self.free, self.next_id, self.attached = factories, 6100, attached
+        self.posted: list[tuple] = []
+        self.saves = 0
+        self.refuse_designs: set[int] = set()
+        self.wrong_country = False
+        self.tick = 0.0
+        self.stamp = 1_700_000_000
+
+    # the DLL's side
+    def post_wait(self, recipe, timeout=5.0, **_kw):
+        name = RVA[recipe.ctor_rva]
+        blob = recipe.blob
+        ok = True
+        if name == "CAutosave":
+            self.saves += 1
+            self.write()
+            self.posted.append((name,))
+            return cmdchannel.Ack(1, posted=True)
+        if name == "CAddProductionLineCommand":
+            country, = struct.unpack_from("<I", blob, recipe.args[0].offset)
+            kind, design = struct.unpack_from("<8xII", blob, recipe.args[1].offset)
+            ok = country == HAI and kind == 70 and design in DESIGNS and design not in self.refuse_designs
+            if ok and not self.wrong_country:
+                self.lines.append({"id": self.next_id, "design": design, "factories": 1})
+                self.next_id += 1
+            self.posted.append((name, country, design, ok))
+        else:
+            kind, ident = struct.unpack_from("<8xII", blob, recipe.args[0].offset)
+            row = next((r for r in self.lines if r["id"] == ident), None) if kind == 56 else None
+            if name == "CRemoveProductionLineCommand":
+                ok = row is not None
+                if ok:
+                    self.lines.remove(row)
+                self.posted.append((name, ident, ok))
+            else:
+                delta = recipe.args[1]
+                used = sum(r["factories"] for r in self.lines)
+                ok = row is not None and row["factories"] + delta >= 1 and used + delta <= self.free
+                if ok:
+                    row["factories"] += delta
+                self.posted.append((name, ident, delta, ok))
+        return cmdchannel.Ack(1, posted=ok, guard=not ok)
+
+    def write(self):
+        rows = "".join(
+            f"\t\t\tmilitary_lines={{\n\t\t\t\tid={{\n\t\t\t\t\tid={r['id']}\n\t\t\t\t\ttype=56\n\t\t\t\t}}\n"
+            f"\t\t\t\tequipment_variant_index={{\n\t\t\t\t\tid={r['design']}\n\t\t\t\t\ttype=70\n\t\t\t\t}}\n"
+            f"\t\t\t\tpriority={i}\n\t\t\t\tactive_factories={r['factories']}\n"
+            f"\t\t\t\trequested_factories={r['factories']}\n\t\t\t}}\n"
+            for i, r in enumerate(self.lines))
+        designs = "".join(f"\t{kind}={{\n\t\tid={{\n\t\t\tid={ident}\n\t\t\ttype=70\n\t\t}}\n"
+                          f"\t\tcreator=\"{who}\"\n\t}}\n" for ident, (kind, who) in DESIGNS.items())
+        self.autosave.write_text(
+            'HOI4txt\ndate="1944.12.12.20"\n'
+            f"countries={{\n\tHAI={{\n\t\tproduction={{\n{rows}\t\t}}\n\t}}\n}}\n"
+            f"equipments={{\n{designs}}}\n", encoding="utf-8")
+        self.stamp += 10                   # a later write is a later file, whatever the disk's clock
+        os.utime(self.autosave, (self.stamp, self.stamp))
+
+    # the route's clock: every look moves it on, so a wait ends
+    def clock(self):
+        self.tick += 0.25
+        return self.tick
+
+    def total(self, family):
+        return sum(r["factories"] for r in self.lines if DESIGNS[r["design"]][0].startswith(family))
+
+
+def route(game, tmp_path, mod=None, layouts=None, indexes=None, **kw):
+    said = []
+    mod = mod or (lambda order: Delivered("live", True, text="minimum set"))
+    r = prodcmd.ProductionRoute(
+        "HAI", mod, lambda: game if game.attached else None, game.autosave, Index(),
+        indexes or (lambda: {"GER": 1, "HAI": HAI}), layouts=layouts, log=said.append,
+        clock=game.clock, sleep=lambda s: None, **kw)
+    r.said = said
+    return r
+
+
+def order(equipment, factories=None):
+    args = {"equipment": equipment, "clear": True} if factories is None else {
+        "equipment": equipment, "factories": factories}
+    return {"name": "production_target", "arguments": args}
+
+
+THREE = ({"id": 6103, "design": 5285, "factories": 1}, {"id": 6094, "design": 222, "factories": 1},
+         {"id": 6102, "design": 4862, "factories": 3})
+
+
+def test_502_more_factories_go_on_the_familys_first_line(tmp_path):
+    game = Game(tmp_path, THREE)
+    got = route(game, tmp_path)(order("infantry_equipment", 6))
+    assert game.total("infantry_equipment") == 6 and game.total("artillery") == 1
+    assert ("CAddProductionLineFactoriesCommand", 6094, 2, True) in game.posted
+    assert got.channel == "live" and got.ok and "minimum set" in got.text and "line 6094 +2" in got.text
+
+
+def test_502_fewer_factories_come_off_the_last_line_and_an_emptied_line_is_closed(tmp_path):
+    game = Game(tmp_path, THREE)
+    r = route(game, tmp_path)
+    r(order("infantry_equipment", 3))
+    assert [p for p in game.posted if p[0] != "CAutosave"] == [
+        ("CAddProductionLineFactoriesCommand", 6102, -1, True)]
+    r(order("infantry_equipment", 1))                 # 6102 has 2 left: closed; 6094 keeps its one
+    assert game.posted[-1] == ("CRemoveProductionLineCommand", 6102, True)
+    assert [row["id"] for row in game.lines] == [6103, 6094]
+
+
+def test_502_a_dropped_family_has_its_lines_closed_and_the_others_kept(tmp_path):
+    game = Game(tmp_path, THREE)
+    got = route(game, tmp_path)(order("infantry_equipment"))
+    assert [row["id"] for row in game.lines] == [6103] and got.ok
+    assert "closed line 6102" in got.text and "closed line 6094" in got.text
+
+
+def test_502_a_family_with_no_line_gets_one_for_the_newest_own_design(tmp_path):
+    game = Game(tmp_path, THREE[:1])
+    got = route(game, tmp_path)(order("infantry_equipment", 4))
+    adds = [p for p in game.posted if p[0] == "CAddProductionLineCommand"]
+    # infantry_equipment_1 (4862), not _0 (222), and never GER's infantry_equipment_2
+    assert adds == [("CAddProductionLineCommand", HAI, 4862, True)]
+    assert game.total("infantry_equipment") == 4 and "opened line 6100" in got.text
+    assert game.saves == 2                             # one to see the lines, one for the new id
+
+
+def test_502_a_design_the_engine_refuses_is_followed_by_the_next_one(tmp_path):
+    game = Game(tmp_path, THREE[:1])
+    game.refuse_designs = {4862}
+    got = route(game, tmp_path)(order("infantry_equipment", 2))
+    assert [p[2:] for p in game.posted if p[0] == "CAddProductionLineCommand"] == [(4862, False), (222, True)]
+    assert got.ok and game.total("infantry_equipment") == 2
+
+
+def test_502_one_save_serves_a_whole_answer_and_the_lines_follow_what_was_posted(tmp_path):
+    game = Game(tmp_path, THREE)
+    r = route(game, tmp_path)
+    r(order("infantry_equipment", 6))
+    r(order("artillery_equipment", 2))
+    r(order("infantry_equipment", 5))                  # from 6, as posted: not from the save's 4
+    assert game.saves == 1
+    assert game.total("infantry_equipment") == 5 and game.total("artillery") == 2
+
+
+def test_502_what_the_lines_already_ask_for_posts_nothing(tmp_path):
+    game = Game(tmp_path, THREE)
+    got = route(game, tmp_path)(order("infantry_equipment", 4))
+    assert [p[0] for p in game.posted] == ["CAutosave"] and "already ask for 4" in got.text
+
+
+# --- negative controls ----------------------------------------------------------------------------
+
+def test_502_the_engines_refusal_is_reported_as_the_guard_and_the_mod_minimum_stands(tmp_path):
+    game = Game(tmp_path, THREE, factories=6)          # 5 in use: +3 is over what the country has
+    asked = []
+    r = route(game, tmp_path, mod=lambda o: asked.append(o) or Delivered("live", True, text="minimum set"))
+    got = r(order("infantry_equipment", 7))
+    assert asked and game.total("infantry_equipment") == 4          # the mod route ran; no line moved
+    assert got.channel == "live" and not got.ok and got.guard and "refused +3" in got.text
+    game.free = 20                     # a refusal forgets the lines: the next order looks again
+    r(order("infantry_equipment", 7))
+    assert game.saves == 2 and game.total("infantry_equipment") == 7
+
+
+def test_502_without_the_dll_in_the_game_the_mod_route_carries_it_alone(tmp_path):
+    game = Game(tmp_path, THREE, attached=False)
+    r = route(game, tmp_path)
+    got = r(order("infantry_equipment", 6))
+    assert game.posted == [] and got.channel == "live" and got.ok
+    assert "not edited" in got.text and "not in the game" in got.text
+
+
+@pytest.mark.parametrize("name", prodcmd.NEEDED)
+def test_502_an_unconfirmed_layout_keeps_the_mod_route(tmp_path, name):
+    import copy
+
+    lay = copy.deepcopy(LAY)
+    lay["commands"][name]["status"] = "static"
+    game = Game(tmp_path, THREE)
+    got = route(game, tmp_path, layouts=lay)(order("infantry_equipment", 6))
+    assert game.posted == [] and got.ok and name in got.text
+
+
+def test_502_an_order_the_mod_route_refuses_is_not_posted(tmp_path):
+    game = Game(tmp_path, THREE)
+    got = route(game, tmp_path, mod=lambda o: Delivered("plan", False, text="no such equipment"))(
+        order("infantry_equipment", 6))
+    assert game.posted == [] and got.text == "no such equipment"
+
+
+def test_502_ship_lines_stay_with_the_mod_route(tmp_path):
+    game = Game(tmp_path, THREE)
+    got = route(game, tmp_path)(order("ship_hull_light", 2))
+    assert game.posted == [] and got.ok and "ship" in got.text
+
+
+def test_502_a_playset_with_its_own_country_tags_keeps_the_mod_route_for_a_new_line(tmp_path):
+    game = Game(tmp_path, THREE[:1])
+
+    def indexes():
+        raise prodcmd.NotNow("the playset's bigmod changes the country tags")
+
+    got = route(game, tmp_path, indexes=indexes)(order("infantry_equipment", 2))
+    assert not [p for p in game.posted if p[0] == "CAddProductionLineCommand"]
+    assert got.ok and "country tags" in got.text
+
+
+def test_502_a_line_that_is_not_in_the_countrys_save_is_said_not_assumed(tmp_path):
+    game = Game(tmp_path, THREE[:1])
+    game.wrong_country = True                          # the command was taken; the line went elsewhere
+    got = route(game, tmp_path)(order("infantry_equipment", 3))
+    assert "not in HAI's save" in got.text
+    assert not [p for p in game.posted if p[0] == "CAddProductionLineFactoriesCommand"]
+
+
+def test_502_no_save_written_means_no_edit(tmp_path):
+    game = Game(tmp_path, THREE)
+    game.write = lambda: None
+    got = route(game, tmp_path, save_wait_s=3.0)(order("infantry_equipment", 6))
+    assert [p[0] for p in game.posted] == ["CAutosave"] and "did not write the save" in got.text
+
+
+# --- the parts ------------------------------------------------------------------------------------
+
+def test_502_steps():
+    line = prodcmd.Line
+    a, b = line(1, 56, 10, "x_1", 3, 0), line(2, 56, 11, "x_2", 2, 1)
+    assert prodcmd.steps([a, b], 5) == []
+    assert prodcmd.steps([a, b], 8) == [("factories", 1, 3)]
+    assert prodcmd.steps([a, b], 4) == [("factories", 2, -1)]
+    assert prodcmd.steps([a, b], 3) == [("remove", 2)]
+    assert prodcmd.steps([a, b], 1) == [("remove", 2), ("factories", 1, -2)]
+    assert prodcmd.steps([a, b], 0) == [("remove", 2), ("remove", 1)]
+    assert prodcmd.steps([], 4) == [("add", 4)] and prodcmd.steps([], 0) == []
+
+
+def test_502_lines_are_read_from_the_save_in_list_order(tmp_path):
+    game = Game(tmp_path, THREE)
+    game.write()
+    got = prodcmd.lines(save.read(game.autosave.read_text(encoding="utf-8"), "HAI"))
+    assert [(r.id, r.type, r.design, r.kind, r.factories) for r in got] == [
+        (6103, 56, 5285, "artillery_equipment_1", 1), (6094, 56, 222, "infantry_equipment_0", 1),
+        (6102, 56, 4862, "infantry_equipment_1", 3)]
+
+
+def test_502_the_tag_index_is_the_place_in_the_installs_country_tags(tmp_path):
+    folder = tmp_path / "game" / "common" / "country_tags"
+    folder.mkdir(parents=True)
+    (folder / "00_countries.txt").write_text(
+        '#comment\nGER = "countries/Germany.txt"\nENG\t= "countries/United Kingdom.txt"\n', encoding="utf-8")
+    (folder / "zz_dynamic_countries.txt").write_text('dynamic_tags = yes\nD01 = "countries/D01.txt"\n',
+                                                     encoding="utf-8")
+    assert prodcmd.tag_indexes(tmp_path / "game") == {"GER": 1, "ENG": 2, "D01": 3}
+    mod = tmp_path / "mod" / "common" / "country_tags"
+    mod.mkdir(parents=True)
+    assert prodcmd.tag_indexes(tmp_path / "game", [tmp_path / "mod"])     # an empty folder changes nothing
+    (mod / "01_more.txt").write_text('XXX = "countries/X.txt"\n', encoding="utf-8")
+    with pytest.raises(prodcmd.NotNow, match="country tags"):
+        prodcmd.tag_indexes(tmp_path / "game", [tmp_path / "mod"])
+
+
+def test_502_the_recipes_are_the_bytes_the_rig_took():
+    r = cmdchannel.recipe_for("CAddProductionLineCommand", country=74, design_type=70, design_id=222)
+    assert r.blob.hex() == "4a00000000000000000000000000000046000000de000000"
+    assert r.args == (cmdchannel.Blob(0), cmdchannel.Blob(8), 0, 0) and r.ctor_rva == 0x11d37d0
+    r = cmdchannel.recipe_for("CAddProductionLineFactoriesCommand", line_type=56, line_id=6102, delta=2)
+    assert r.blob == struct.pack("<8xII", 56, 6102) and r.args == (cmdchannel.Blob(0), 2)
+    r = cmdchannel.recipe_for("CSetProductionLineCommand", line_type=56, line_id=6094, design_type=70,
+                              design_id=4862)
+    assert r.blob == struct.pack("<8xII", 56, 6094) + struct.pack("<8xII", 70, 4862)
+    assert r.args == (cmdchannel.Blob(0), cmdchannel.Blob(16))
+    for name in ("CAddProductionLineCommand", "CAddProductionLineFactoriesCommand",
+                 "CSetProductionLineCommand", "CChangeProductionLinePriorityCommand"):
+        assert cmdchannel.confirmed(name) and "38748" in LAY["commands"][name]["evidence"], name
+
+
+# --- the wiring -----------------------------------------------------------------------------------
+
+def _args(tmp_path, **kw):
+    base = dict(command_route=None, command_dll=None, pid_files=[], live_save=None,
+                game_dir=str(tmp_path / "game"))
+    return SimpleNamespace(**{**base, **kw})
+
+
+def test_502_the_desk_gets_the_command_route_only_when_asked_and_only_with_a_dll(tmp_path, monkeypatch):
+    from hoi4_harness import cli
+
+    monkeypatch.delenv(cmdchannel.ENV, raising=False)
+    monkeypatch.setattr(cli, "_playset_mods", lambda user: [])
+    delivery = SimpleNamespace(deliver=lambda order: Delivered("live", True))
+    said = []
+    dll = tmp_path / "llmb_cmd.dll"
+    dll.write_bytes(b"MZ")
+
+    def routes(**kw):
+        return cli._command_routes(_args(tmp_path, **kw), "GER", delivery, Index(), tmp_path, tmp_path,
+                                   said.append)
+
+    # not asked: every kind on the mod route, DLL or not
+    assert set(routes(command_dll=str(dll)).values()) == {delivery.deliver}
+    # asked without a DLL: the mod route, and a line saying why
+    assert set(routes(command_route="production").values()) == {delivery.deliver}
+    assert any("no command DLL" in line for line in said)
+    # asked with one: production alone goes through the command route
+    got = routes(command_route="production,events", command_dll=str(dll))
+    assert isinstance(got["production"], prodcmd.ProductionRoute)
+    assert all(got[k] is delivery.deliver for k in decisions.KINDS if k != "production")
+    assert got["production"].autosave == tmp_path / "save games" / "autosave.hoi4"
+    assert any("events has no command route" in line for line in said)
+
+
+def test_502_play_ai_hands_the_flag_to_each_responder():
+    import inspect
+
+    from hoi4_harness import play_session
+
+    assert "command_route" in inspect.signature(play_session.Session.__init__).parameters
+    text = inspect.getsource(play_session.Session)
+    assert '["--command-route", self.command_route] if self.command_route else []' in text
